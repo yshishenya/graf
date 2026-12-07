@@ -769,3 +769,16 @@ capacity, actual rights, legal/provider/browser readback и операционн
 ## Phase 17: Convergence — просмотр карт 16.11.2026
 
 - [X] T122 [US2] (Issue #8058) Разрешить безопасный просмотр карт только двух automatic replay страниц в официальных HTTPS окнах Метрики: `apps/server/src/twobrain_rec_server/public/{analytics,templates}.py`, `public/static/public/metrica.js`; сохранить CSP/X-Frame-Options остальных страниц и блокировку посторонних frame. Проверки границ заголовков в `apps/server/tests/unit/test_public_analytics.py`, trusted/untrusted frame в `apps/server/tests/browser/public-metrica-automatic.test.cjs`; независимый пересмотр требований и кода. Основание — официальный раздел «Показ данных в iframe» документации карт; фактический показ остаётся T121.
+
+## Подтверждение происхождения регистрации для M02
+
+- [ ] T124 [US3] Перенести серверный признак первого создания в запись
+  атрибуции через `apps/server/src/twobrain_rec_server/{api/auth.py,cabinet/web_routes/auth.py,product_analytics/acquisition.py,db/models/product_analytics.py}`
+  и миграцию в `apps/server/src/twobrain_rec_server/db/migrations/versions/`.
+  Переиспользовать закрытый без приёмки допуск T113. Проверить все три пути,
+  поздний вход, старые данные, повтор, отзыв основания, ошибку записи и
+  удаление в `apps/server/tests/contract/test_product_analytics_registration_handoff_contract.py`
+  и `apps/server/tests/contract/test_auth_contracts.py`. Контракт закрытой
+  сверки REG-004 проверить в учебной PostgreSQL. До точного принятого пути
+  T113, независимого ревью требований, анализа и связи с задачей реализация
+  остаётся открытой. Задача не включает отчёт T123/#8114 и его рабочий запуск.
