@@ -51,6 +51,17 @@ TWOBRAIN_RETENTION_SCHEDULER_DRY_RUN_ONLY=true
 5. Only after that review set `TWOBRAIN_RETENTION_SCHEDULER_DRY_RUN_ONLY=false`.
 6. Monitor the first destructive pass and keep the backup/prune evidence.
 
+`rec-maintenance` reads both flags from the operator `.env` on the production
+host. Source it before recreating the container, otherwise Compose falls back
+to the safe defaults and silently disables the scheduler:
+
+```sh
+set -a; . ./.env; set +a
+docker compose --profile operations -f infra/docker-compose.yml up -d --no-deps rec-maintenance
+```
+
+A release applies the same values because the deploy script sources `.env`.
+
 Do not enable destructive retention before the public policy and support flow
 have been checked. The privacy page only promises automatic deletion after the
 operator enables it.
