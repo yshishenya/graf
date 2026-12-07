@@ -1174,12 +1174,17 @@ def test_real_commit_acknowledgement_and_idle_return_keep_pair_and_foreign_gener
                     await second.close()
                     assert not any(k in foreign_generation["entry"].info for k in keys)
                     before_operations = len(http_period)
-                    began = asyncio.get_running_loop().time()
-                    watchdog = asyncio.get_running_loop().call_later(3, release_for_failed_test)
+                    loop = asyncio.get_running_loop()
+                    began = loop.time()
+                    watchdog_deadline = began + 3
+                    watchdog = loop.call_at(watchdog_deadline, release_for_failed_test)
                     observer = asyncio.create_task(observe_committed_pair(), context=Context())
                     post = asyncio.create_task(client.post(path + "/result-viewed", json={"proof": proof},
                                                           headers=_headers(session_id)))
-                    response, _ = await asyncio.gather(post, observer)
+                    async with asyncio.timeout_at(watchdog_deadline):
+                        response = await post
+                        assert entered.is_set(), "result-view POST finished before COMMIT"
+                        await observer
                     armed = False
                     hard = target["facts"]["cleanup_deadline"]
                     async with asyncio.timeout_at(hard):
