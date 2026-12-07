@@ -3,6 +3,97 @@
 Полоса: чтение без изменения настроек; сохранение отчёта — docs-only / mechanical.
 Это частичный проход G061, а не приёмка измерения F273 или коммерческой цели.
 
+## Сверка небрендовых кликов для AC03
+
+Google исключает анонимизированные строки запросов, а API может возвращать
+только верхнюю часть строк. Начальная и конечная даты API включаются, сутки
+определяются по тихоокеанскому времени. В Яндекс Вебмастере запрос и URL
+доступны как разные разрезы, поэтому общий показатель и разбивки нельзя
+складывать. Часовой пояс фактической выгрузки Яндекса нужно подтвердить
+отдельно. [Google, фильтрация и лимиты](https://developers.google.com/search/blog/2022/10/performance-data-deep-dive) ·
+[Даты API Google](https://developers.google.com/webmaster-tools/v1/searchanalytics/query) ·
+[Разрезы Яндекс Вебмастера](https://yandex.ru/support/webmaster/ru/service/popular-queries).
+
+Для обоих источников фиксируются ресурс `rec.2brain.pro`, веб-поиск,
+согласованные границы 28 завершённых дней и настройки выгрузки. Внутри
+правила даты хранятся как `[первый день, исключённый конец)`. Период,
+часовой пояс и ограничения сохраняются рядом с результатом каждого
+кабинета. При несовместимых сутках отчёты показываются раздельно без
+суммы за общий интервал, пока сопоставимость не подтверждена.
+
+Одна таблица запросов на источник формируется из принятой выгрузки
+без подмешивания разбивки по URL, странам или устройствам. У дубля экспорта
+один ключ. Одинаковый текст из двух кабинетов может иметь разные клики и
+показывается в строках разных поисковиков. Восемь целевых фраз имеют
+прежнюю классификацию. Запросы с названием сервиса или его доменом
+считаются брендовыми. Двусмысленное «граф» без признака сервиса и другие
+неясные фразы выделяются отдельно. Закрытые строки и разница с общим
+числом кликов тоже остаются без классификации.
+[Карта поисковых намерений](search-intents-2026-10-21.md).
+
+`verified_search_snapshots` — по одной строке на поисковик с подтверждением
+ресурса, типа поиска, завершённого окна и источника таблицы запросов.
+`total_comparable` означает, что общий счётчик относится к тем же фильтрам
+и единице счёта. `disclosed_search_queries` содержит раскрытые строки,
+включая классификацию и число кликов. Ключ строки остаётся в закрытом
+сеансе, в результат попадают только числа по поисковикам.
+
+```sql
+WITH requested(engine) AS (VALUES ('google'), ('yandex')),
+queries AS (
+    SELECT DISTINCT engine, query_key, query_class, clicks
+    FROM disclosed_search_queries
+), counts AS (
+    SELECT q.engine, sum(q.clicks) AS disclosed,
+           sum(q.clicks) FILTER (WHERE q.query_class = 'nonbrand') AS nonbrand,
+           sum(q.clicks) FILTER (WHERE q.query_class = 'brand') AS brand,
+           sum(q.clicks) FILTER (WHERE q.query_class IS DISTINCT FROM 'nonbrand'
+                                 AND q.query_class IS DISTINCT FROM 'brand') AS ambiguous
+    FROM queries q GROUP BY q.engine
+), usable AS (
+    SELECT s.engine, s.total_clicks, s.total_comparable, c.disclosed,
+           coalesce(c.nonbrand, 0) AS nonbrand,
+           coalesce(c.brand, 0) AS brand,
+           coalesce(c.ambiguous, 0) AS ambiguous
+    FROM verified_search_snapshots s LEFT JOIN counts c USING (engine)
+    WHERE s.scope_verified IS TRUE
+      AND s.window_start = :'first_day'::date AND s.window_end = :'end_day'::date
+      AND s.window_end - s.window_start = 28
+      AND s.completed_window IS TRUE
+      AND (s.total_clicks IS NULL OR s.total_clicks >= 0)
+      AND (s.total_comparable IS NOT TRUE OR s.total_clicks IS NULL
+           OR s.total_clicks >= coalesce(c.disclosed, 0))
+      AND NOT EXISTS (
+          SELECT FROM queries q WHERE q.engine = s.engine
+          GROUP BY q.query_key HAVING count(*) > 1
+      )
+      AND NOT EXISTS (
+          SELECT FROM queries q WHERE q.engine = s.engine
+            AND (q.query_key IS NULL OR q.clicks IS NULL OR q.clicks < 0)
+      )
+)
+SELECT r.engine, CASE WHEN u.engine IS NULL THEN 'unavailable' ELSE 'lower_bound' END AS state,
+       u.nonbrand, u.brand, u.ambiguous, u.total_clicks,
+       CASE WHEN u.total_comparable AND u.total_clicks >= coalesce(u.disclosed, 0)
+            THEN u.total_clicks - coalesce(u.disclosed, 0) END AS unclassified_remainder
+FROM requested r LEFT JOIN usable u USING (engine)
+ORDER BY r.engine;
+```
+
+При принятой пустой таблице ноль означает 0 подтверждённых кликов по
+раскрытым строкам. Недоступный кабинет, конфликт дублей или незавершённое
+окно не дают чисел. Достигнутые 30 подтверждённых небрендовых кликов
+устанавливают нижний порог в принятом сопоставимом окне даже при скрытых
+строках. Доля всех небрендовых кликов при неполноте остаётся неизвестной.
+Клики не прибавляются к M01 как визиты.
+
+На учебной PostgreSQL 17.12 прошли 13 сценариев. Среди них — разный вклад
+Google и Яндекса при совпавшем тексте запроса, точные и конфликтующие
+дубли, скрытые строки, разница фильтров, незавершённый период, недоступный
+кабинет и отказ `SELECT`. Несопоставимый общий счётчик не используется
+для вычисления остатка. Контрольная сумма проверенного блока
+`fc709989d5a7c570733e5ea7196fa27c34302d162495e3baa59cd896892b9880`. Нового чтения рабочих кабинетов в этом срезе не было.
+
 ## Подтверждённое чтение Google
 
 В05:28UTC открыт существующий авторизованный Google Search Console,
