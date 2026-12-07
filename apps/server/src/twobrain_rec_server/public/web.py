@@ -7,12 +7,20 @@ from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote_from_bytes, urlparse
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.routing import Route
+from starlette.types import Receive, Scope, Send
 
 from twobrain_rec_server.config import Settings
 from twobrain_rec_server.db.tenant_context import TenantDatabaseContext, apply_tenant_context
@@ -91,6 +99,16 @@ PUBLIC_SEARCH_PAGES = {
         "Как записать онлайн-встречу без бота в списке участников, получить расшифровку по спикерам и итоги. Порядок работы и ограничения ГРАФ.",
     ),
 }
+PUBLIC_SITEMAP_PATHS = (
+    "/download",
+    "/privacy",
+    "/cookies",
+    "/terms",
+    "/offer",
+    "/analytics-consent",
+    *PUBLISHED_CONTENT_PATHS,
+    *PUBLIC_SEARCH_PAGES,
+)
 
 
 @asynccontextmanager
@@ -512,19 +530,30 @@ async def public_robots(request: Request) -> PlainTextResponse:
 @router.get("/sitemap.xml", include_in_schema=False)
 async def public_sitemap(request: Request) -> Response:
     base_url = _public_base_url(request)
-    locations = (
-        "/",
-        "/download",
-        "/privacy",
-        "/cookies",
-        "/terms",
-        "/offer",
-        "/analytics-consent",
-        *PUBLISHED_CONTENT_PATHS,
-        *PUBLIC_SEARCH_PAGES,
-    )
+    locations = ("/", *PUBLIC_SITEMAP_PATHS)
     urls = "".join(f"<url><loc>{base_url}{path}</loc></url>" for path in locations)
     return Response(
         f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
         media_type="application/xml",
     )
+
+
+class _PublicSlashRedirect:
+    def __init__(self, path: str) -> None:
+        self.path = path
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # A relative Location preserves the scheme at the browser, before TLS termination.
+        root_path = scope.get("root_path", "").strip("/")
+        target = f"/{root_path}{self.path}" if root_path else self.path
+        query = scope["query_string"]
+        if query:
+            target += "?" + quote_from_bytes(query, safe="!$&'()*+,;=:/?@%[]")
+        await RedirectResponse(target)(scope, receive, send)
+
+
+# A Starlette ASGI route preserves the automatic redirect for every HTTP method.
+router.routes.extend(
+    Route(f"{path}/", _PublicSlashRedirect(path), include_in_schema=False)
+    for path in PUBLIC_SITEMAP_PATHS
+)
