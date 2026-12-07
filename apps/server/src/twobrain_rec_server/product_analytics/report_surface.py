@@ -209,9 +209,10 @@ def parse_report_counts(text: str, *, state_path: str = "") -> ReportCounts:
         errors.append("report_counts_period_reversed")
     # Файл без дат читается, но оба отчёта указывают, что период неизвестен.
 
-    consent_visits = _parse_count(payload.get("consent_visits"))
-    if consent_visits is None:
-        errors.append("report_counts_consent_visits_missing")
+    raw_consent_visits = payload.get("consent_visits")
+    consent_visits = _parse_count(raw_consent_visits)
+    if raw_consent_visits is not None and consent_visits is None:
+        errors.append("report_counts_consent_visits_invalid")
 
     conversions: dict[str, dict[str, int]] = {}
     raw_conversions = payload.get("conversions")
@@ -325,8 +326,9 @@ def _build_consent_share(
 ) -> dict[str, Any]:
     """Долю считает продукт: числитель и знаменатель соединяет одна функция."""
     period_unknown = counts.usable and not counts.has_period
+    consent_counts_unavailable = counts.usable and counts.consent_visits is None
     report = build_public_consent_share_report(
-        aggregate_visits=None if period_unknown else aggregate_visits,
+        aggregate_visits=None if period_unknown or consent_counts_unavailable else aggregate_visits,
         consent_visits=counts.consent_visits if counts.usable and counts.has_period else None,
     )
     report["report_id"] = "R11"
@@ -346,6 +348,8 @@ def _build_consent_share(
             report["blocked_reason"] = "aggregate_unavailable"
         elif not counts.usable:
             report["blocked_reason"] = "counts_unavailable"
+        elif consent_counts_unavailable:
+            report["blocked_reason"] = "consent_counts_unavailable"
     else:
         report["blocked_reason"] = None
     return report

@@ -43,7 +43,7 @@ async def _seed_buckets(client, buckets: list[dict]) -> None:
 
 
 def _write_report_inputs(
-    monkeypatch, tmp_path: Path, *, consent_visits: int, with_period: bool = True
+    monkeypatch, tmp_path: Path, *, consent_visits: int | None, with_period: bool = True
 ) -> None:
     counts_path = tmp_path / "report-counts.json"
     counts_path.write_text(
@@ -55,7 +55,7 @@ def _write_report_inputs(
                     if with_period
                     else {}
                 ),
-                "consent_visits": consent_visits,
+                **({"consent_visits": consent_visits} if consent_visits is not None else {}),
                 "conversions": {"brand-search": {"first_value": 4}},
             },
             ensure_ascii=False,
@@ -135,6 +135,34 @@ def test_reports_endpoint_hides_unbounded_consent_share(client, monkeypatch, tmp
     assert share["aggregate_visits"] is None
     assert share["consent_visits"] is None
     assert share["consent_share_label"] is None
+
+
+def test_reports_endpoint_keeps_cost_data_when_consent_count_is_missing(client, monkeypatch, tmp_path: Path) -> None:
+    asyncio.run(_seed_buckets(client, [{"visits": 100}]))
+    _write_report_inputs(monkeypatch, tmp_path, consent_visits=None)
+
+    response = client.get("/api/v1/product-analytics/reports", headers=auth_headers())
+
+    assert response.status_code == 200
+    payload = response.json()
+    share = payload["consent_share"]
+    assert share["blocked_reason"] == "consent_counts_unavailable"
+    assert share["published"] is False
+    assert share["aggregate_visits"] is None
+    assert share["consent_visits"] is None
+    assert share["consent_share_percent"] is None
+    cost = payload["cost_per_result"]
+    assert cost["blocked_reason"] is None
+    rows = {row["label"]: row for row in cost["report"]["rows"]}
+    assert rows["brand-search"]["cost_per_result"] == 5000.0
+
+    _write_report_inputs(monkeypatch, tmp_path, consent_visits=0)
+    response = client.get("/api/v1/product-analytics/reports", headers=auth_headers())
+    assert response.status_code == 200
+    share = response.json()["consent_share"]
+    assert share["published"] is True
+    assert share["consent_visits"] == 0
+    assert share["consent_share_percent"] == 0
 
 
 def test_reports_endpoint_requires_an_authenticated_operator(client) -> None:
