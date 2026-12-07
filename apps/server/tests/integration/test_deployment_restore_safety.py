@@ -558,7 +558,7 @@ def test_restore_reader_stop_finishes_cleanup_under_lock(restore_env, stop, targ
 
 
 @pytest.mark.parametrize("phase", ["shell-bucket-cleanup", "shell-database-cleanup"])
-@pytest.mark.parametrize("kill_phase", ["before", "during"])
+@pytest.mark.parametrize("kill_phase", ["before", "during", "after-notify"])
 def test_restore_cleanup_timeout_survives_killed_supervisor(restore_env, phase, kill_phase):
     root = Path(restore_env["RESTORE_TEST_ROOT"])
     checker = root / "scripts/rec-object-verify.py"
@@ -588,8 +588,14 @@ def test_restore_cleanup_timeout_survives_killed_supervisor(restore_env, phase, 
         started = time.monotonic()
         time.sleep(1.1)
         (root / "cleanup-release").touch()
-        output, error = first.communicate(timeout=10)
-        assert time.monotonic() - started < 3
+        if kill_phase == "after-notify":
+            while not (root / "create-started").exists() and time.monotonic() - started < 1.8:
+                time.sleep(0.01)
+            assert (root / "create-started").exists()
+            first.kill()
+            first.wait(timeout=5)
+        output, error = first.communicate(timeout=3)
+        assert time.monotonic() - started < 4.2
     finally:
         (root / "mirror-release").touch()
         (root / "create-release").touch()

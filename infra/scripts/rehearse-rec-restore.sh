@@ -183,7 +183,6 @@ cleanup() {
   failed=0
   reader_safe=1
   if ! staging_owned 2>/dev/null; then reader_safe=0; failed=1; fi
-  cleanup_watchdog=""
   cleanup_deadline=""
   if [ "$reader_safe" != 1 ] || ! cleanup_deadline="$(GRAF_RESTORE_CLEANUP_FD="$restore_cleanup_fd" python3 - "$script_dir/rec-object-verify.py" "$manifest" "$staging_identity" <<'PY'
 import ast, importlib.util, os, sys
@@ -200,8 +199,9 @@ raise SystemExit(0 if notified else 1)
 PY
 )"; then
     failed=1
-    # SIGKILL cannot be forwarded; bound our cleanup even if its supervisor died.
-    python3 - "$$" "$cleanup_deadline" <<'PY' &
+  fi
+  # The supervisor can die even after acknowledging the deadline.
+  python3 - "$$" "$cleanup_deadline" <<'PY' &
 import os, signal, sys, time
 group = int(sys.argv[1])
 if os.getpgrp() != group:
@@ -214,8 +214,7 @@ time.sleep(remaining)
 print('restore_rehearsal_result=failed\nreason=cleanup_timeout_resources_unverified', flush=True)
 os.killpg(group, signal.SIGKILL)
 PY
-    cleanup_watchdog=$!
-  fi
+  cleanup_watchdog=$!
   if [ "$reader_attempted" = 1 ]; then
     if [ ! -f "$manifest.cleanup" ] || [ -L "$manifest.cleanup" ] || [ "$(cat "$manifest.cleanup")" != 'container_cleanup=pass' ]; then
       reader_safe=0
@@ -242,10 +241,8 @@ PY
   if [ "$reader_safe" = 1 ]; then
     if ! staging_owned 2>/dev/null || ! rm -rf -- "$staging" 2>&9 || [ -e "$staging" ]; then failed=1; fi
   fi
-  if [ -n "$cleanup_watchdog" ]; then
-    kill -TERM "$cleanup_watchdog" 2>/dev/null || failed=1
-    wait "$cleanup_watchdog" 2>/dev/null || :
-  fi
+  kill -TERM "$cleanup_watchdog" 2>/dev/null || failed=1
+  wait "$cleanup_watchdog" 2>/dev/null || :
   [ "$failed" = 0 ] && [ "$stop_requested" = 0 ] || result=1
   if [ "$result" = 0 ]; then
     object_mode=verified-legacy-file-readback
