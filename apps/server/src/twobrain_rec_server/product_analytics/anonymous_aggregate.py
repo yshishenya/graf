@@ -529,16 +529,15 @@ async def sum_reportable_aggregate_visits(
     bucket_date_from: date | None = None,
     bucket_date_to: date | None = None,
 ) -> int:
-    """Сумма визитов по раскрытым корзинам уровня 1 (FR-009, FR-012, FR-057).
+    """Сумма просмотров публичных страниц из раскрытых корзин уровня 1.
 
-    Это знаменатель доли согласия: он не зависит от согласия и потому считает
-    всех посетителей, включая отказавшихся. Читаются только отчитываемые классы
-    трафика и только раскрытые корзины, поэтому сумма является нижней границей, а
-    не точным числом, и оговорка об этом выдается вместе с долей.
+    Шаги регистрации и выдачи установщика используют ту же таблицу, но не
+    входят в число просмотров. Порог раскрытия применяется до суммирования.
     """
     table = AnonymousPageAggregateBucketRow.__table__
     statement = select(func.coalesce(func.sum(table.c.visits), 0)).where(
-        *reportable_aggregate_criteria()
+        *reportable_aggregate_criteria(),
+        table.c.surface.in_(ANONYMOUS_AGGREGATE_SURFACES),
     )
     if surface is not None:
         statement = statement.where(table.c.surface == surface)

@@ -78,7 +78,9 @@ def test_reports_endpoint_computes_the_consent_share_and_the_cost(
             client,
             [
                 {"visits": 60},
-                {"visits": 40, "landing_path": "/download"},
+                {"visits": 40, "surface": "public_download", "landing_path": "/download"},
+                {"visits": 30, "surface": "public_signup_completed", "landing_path": "/sign-up"},
+                {"visits": 70, "surface": "public_installer_delivery", "campaign": "brand-search"},
             ],
         )
     )
@@ -92,6 +94,7 @@ def test_reports_endpoint_computes_the_consent_share_and_the_cost(
     assert payload["consent_share"]["aggregate_visits"] == 100
     assert payload["consent_share"]["published"] is True
     assert payload["aggregate_state"] == "measured"
+    assert payload["cost_per_result"]["results_by_campaign"]["brand-search"]["installer_downloads"] == 70
     rows = {row["label"]: row for row in payload["cost_per_result"]["report"]["rows"]}
     assert rows["brand-search"]["cost_per_result"] == 5000.0
     assert rows["generic-search"]["results"] is None
@@ -106,6 +109,7 @@ def test_reports_endpoint_hides_the_share_when_the_denominator_is_empty(
     monkeypatch,
     tmp_path: Path,
 ) -> None:
+    asyncio.run(_seed_buckets(client, [{"visits": 70, "surface": "public_installer_delivery"}]))
     _write_report_inputs(monkeypatch, tmp_path, consent_visits=0)
 
     response = client.get("/api/v1/product-analytics/reports", headers=auth_headers())
