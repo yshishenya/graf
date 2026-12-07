@@ -95,13 +95,21 @@ def _bounded_projection(statement):
 
 
 def _size_query(source):
-    sizes = [_field_bytes(column) for column in source.c]
-    row_size = sum(sizes)
+    # Give each size expression a name before reusing it in the row aggregates.
+    sizes = [
+        _field_bytes(column).label(f"field_{index}")
+        for index, column in enumerate(source.c)
+    ]
+    fields = select(*sizes).select_from(source).subquery()
+    rows = select(
+        sum(fields.c).label("row_bytes"),
+        func.greatest(*fields.c).label("field_bytes"),
+    ).select_from(fields).subquery()
     return select(
-        func.count(), func.coalesce(func.sum(row_size), 0),
-        func.coalesce(func.max(row_size), 0),
-        func.coalesce(func.max(func.greatest(*sizes)), 0),
-    ).select_from(source)
+        func.count(), func.coalesce(func.sum(rows.c.row_bytes), 0),
+        func.coalesce(func.max(rows.c.row_bytes), 0),
+        func.coalesce(func.max(rows.c.field_bytes), 0),
+    ).select_from(rows)
 
 
 def _shape_query(source):
