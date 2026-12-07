@@ -124,6 +124,43 @@ def test_cost_per_activation_is_computed_per_campaign_by_the_product() -> None:
     assert [row.rendered_cost for row in report.rows] == ["2 000.00", "7 500.00"]
 
 
+def test_cost_ignores_export_rows_outside_the_report_period() -> None:
+    export = build_ad_cabinet_spend_export(
+        "date,campaign,ad,spend_rub\n"
+        "2026-09-01,brand-search,ad-brand,70000\n"
+        "2026-09-01,prior-only,ad-prior,1000\n"
+        "2026-09-01,,ad-unmatched,500\n"
+        "2026-09-02,brand-search,ad-brand,20000\n"
+    )
+    report = build_cost_join_report(
+        export, {"brand-search": {"first_value": 4}},
+        period_start=date(2026, 9, 2), period_end=date(2026, 9, 2),
+    )
+
+    assert report.spend_period_complete is True
+    assert [(row.campaign, row.spend_rub, row.cost_per_result) for row in report.rows] == [
+        ("brand-search", 20000.0, 5000.0),
+    ]
+    assert report.unmatched_rows == ()
+
+
+def test_outside_period_spend_does_not_remove_ambiguity_for_a_reused_ad() -> None:
+    export = build_ad_cabinet_spend_export(
+        "date,campaign,ad,spend_rub\n"
+        "2026-09-01,prior-only,shared-ad,70000\n"
+        "2026-09-02,brand-search,shared-ad,20000\n"
+    )
+    report = build_cost_join_report(
+        export, {"brand-search": {"first_value": 4}},
+        period_start=date(2026, 9, 2), period_end=date(2026, 9, 2),
+    )
+
+    assert report.spend_period_complete is True
+    assert report.ambiguous_labels == ("shared-ad",)
+    assert [(row.campaign, row.spend_rub) for row in report.ambiguous_rows] == [("brand-search", 20000.0)]
+    assert report.rows[0].cost_per_result is None
+
+
 def test_zero_results_is_not_a_zero_cost() -> None:
     report = _report(conversions={"brand-search": {"first_value": 0}})
     row = next(row for row in report.rows if row.label == "brand-search")
