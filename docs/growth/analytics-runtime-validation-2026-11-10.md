@@ -771,6 +771,118 @@ HTTP-клиент передавал адрес предыдущей стран�
 раньше, и не сверяет банковские зачисления, другие источники оплат или
 привязку к внешним аккаунтам. Дата начала измерения T0 не назначена.
 
+## Сверка первых оплат для AC01 и AC05
+
+В рабочей схеме `provider_paid_at` в снимке счёта может содержать время
+создания объекта, если провайдер не передал время списания. У записи
+наблюдавшегося возврата есть время наблюдения, у ответа провайдера есть
+время создания. Эти даты не устанавливают момент завершения возврата.
+Текущий владелец подписки может измениться после слияния. Для сверки
+нужны время фактического списания, состояние возвратов на дату сверки
+и подтверждённая связь покупки с клиентом.
+[Сохранение даты платежа](https://github.com/yshishenya/graf/blob/edd9a8e6a12cc5014969d67d21b19effbb5beddd/apps/server/src/twobrain_rec_server/billing/webhook_reconciliation.py#L135-L149) ·
+[Наблюдение возврата](https://github.com/yshishenya/graf/blob/edd9a8e6a12cc5014969d67d21b19effbb5beddd/apps/server/src/twobrain_rec_server/billing/reconciliation.py#L60-L72) ·
+[Перенос владельца при слиянии](https://github.com/yshishenya/graf/blob/edd9a8e6a12cc5014969d67d21b19effbb5beddd/apps/server/src/twobrain_rec_server/auth/account_merge.py#L1756-L1763).
+
+Ниже правило для закрытой сверки. Имена входов относятся к учебной модели.
+Перед запуском оператор подтверждает ожидаемый рабочий магазин, доступ и
+полноту чтения. При отсутствии разрешённого источника, принятого T0 или
+подтверждения периода итог неизвестен.
+
+- `verified_customers` содержит одну строку на подтверждённого клиента
+  с учётом нескольких аккаунтов и слияний. Берётся самое раннее создание
+  аккаунта клиента. Внешний статус подтверждается независимо,
+  служебные и тестовые клиенты исключаются. `capture_history_verified`
+  подтверждает достаточную историю списаний, включая период до отчётного окна.
+- `verified_charge_facts` содержит только возможные первые реальные покупки
+  из подтверждённого магазина. Подтверждённые тестовые операции, бесплатные
+  выдачи, отмены и незавершённые платежи туда не входят. Если факт списания
+  правдоподобен, а дата неизвестна, строка остаётся с `captured_at = NULL`.
+  Ключ платежа учитывает магазин и среду, повторные одинаковые наблюдения
+  объединяются. Суммы хранятся в минимальных единицах одной валюты платежа.
+  `refunded_minor` — сумма подтверждённых завершённых возвратов по платежу
+  на дату сверки, с удалением дублей возвратов. Ноль допустим после
+  полного чтения по платежу, незавершённая или недоступная сверка даёт `NULL`.
+- `source_class` берётся из принятой связи первого платежа, клиента и
+  источника привлечения. Подтверждённый бесплатный источник и подтверждённый
+  иной источник учитываются раздельно. Неизвестное происхождение остаётся
+  неизвестным. Самоотчёт клиента хранится отдельно от технической привязки.
+- Для AC01 используется первый подтверждённый платёж клиента по времени
+  списания. Полный возврат исключает эту первую оплату из зачёта, повторная
+  покупка не переносит дату первой. Если у двух разных платежей неразличимо
+  время и различается итог возврата, платёж остаётся неподтверждённым.
+  При различии источников одинаково датированных покупок подтверждается
+  максимум сам факт оплаты, источник остаётся неизвестным.
+
+```sql
+WITH payments AS (
+    SELECT DISTINCT customer_key, payment_key, captured_at, gross_minor,
+                    refunded_minor, source_class
+    FROM verified_charge_facts
+), first_capture AS (
+    SELECT customer_key, min(captured_at) AS paid_at
+    FROM payments
+    GROUP BY customer_key
+), outcomes AS (
+    SELECT CASE
+           WHEN c.customer_class = 'excluded' THEN 'excluded'
+           WHEN c.customer_class IS DISTINCT FROM 'external_verified' THEN 'status_unknown'
+           WHEN c.first_account_created_at <= :'accepted_t0'::timestamptz THEN 'excluded'
+           WHEN c.first_account_created_at IS NULL
+             OR c.capture_history_verified IS NOT TRUE
+             OR EXISTS (SELECT FROM payments p WHERE p.customer_key = c.customer_key AND p.captured_at IS NULL)
+             THEN 'payment_unknown'
+           WHEN f.paid_at < :'window_start'::timestamptz OR f.paid_at >= :'window_end'::timestamptz THEN 'outside_window'
+           WHEN f.paid_at < c.first_account_created_at THEN 'payment_unknown'
+           WHEN min(p.gross_minor) <= 0 OR count(p.gross_minor) <> count(*) OR count(p.refunded_minor) <> count(*)
+             OR min(p.refunded_minor) < 0 OR bool_or(p.refunded_minor > p.gross_minor) THEN 'payment_unknown'
+           WHEN bool_and(p.refunded_minor = p.gross_minor) THEN 'fully_refunded'
+           WHEN bool_and(p.refunded_minor < p.gross_minor AND p.source_class IS NOT DISTINCT FROM 'free_verified')
+             THEN 'free_verified'
+           WHEN bool_and(p.refunded_minor < p.gross_minor AND p.source_class IS NOT DISTINCT FROM 'known_other')
+             THEN 'known_other'
+           WHEN bool_and(p.refunded_minor < p.gross_minor) THEN 'source_unknown'
+           ELSE 'payment_unknown'
+           END AS outcome
+    FROM first_capture f
+    JOIN verified_customers c USING (customer_key)
+    JOIN payments p ON p.customer_key = f.customer_key
+       AND p.captured_at IS NOT DISTINCT FROM f.paid_at
+    GROUP BY c.customer_key, c.customer_class, c.first_account_created_at,
+             c.capture_history_verified, f.paid_at
+)
+SELECT count(*) FILTER (WHERE outcome IN ('free_verified', 'known_other', 'source_unknown')) AS new_paying,
+       count(*) FILTER (WHERE outcome = 'free_verified') AS free_verified,
+       count(*) FILTER (WHERE outcome = 'known_other') AS known_other,
+       count(*) FILTER (WHERE outcome = 'source_unknown') AS source_unknown,
+       count(*) FILTER (WHERE outcome = 'payment_unknown') AS payment_unknown,
+       count(*) FILTER (WHERE outcome = 'status_unknown') AS status_unknown,
+       count(*) FILTER (WHERE outcome = 'fully_refunded') AS fully_refunded
+FROM outcomes
+HAVING :'window_start'::timestamptz < :'window_end'::timestamptz
+   AND NOT EXISTS (SELECT FROM payments GROUP BY payment_key HAVING count(*) > 1)
+   AND NOT EXISTS (
+       SELECT FROM payments p
+       LEFT JOIN verified_customers c USING (customer_key) WHERE c.customer_key IS NULL
+   );
+```
+
+Значение 3 в `free_verified` после проверки разных клиентов и полноты
+истории по каждому подтверждают абсолютный порог продаж из бесплатных
+источников. `new_paying` показывает оплачивавших новых клиентов шире.
+Он не заменяет привязку к бесплатному источнику. При меньшем числе
+и неполном охвате результат критерия остаётся неизвестным. Строки
+покупок, ключи клиентов и счета в итог не выводятся.
+
+На изолированной PostgreSQL 17.12 прошли 16 проверок. Проверены три разных
+клиента, повтор наблюдения, частичный и полный возвраты, прежнее списание,
+границы T0 и периода, смена часового пояса, неизвестные суммы, неразличимые
+покупки и отказ доступа. При конфликте ключа платежа или платеже без
+подтверждённой привязки к клиенту запрос вернул пустой результат.
+Контрольная сумма проверенного блока
+`139eeca954c165a9c76d55cbf9cacae5ab11e95359a04627245a1f1db6215dca`.
+Запрос не исполнялся на рабочей базе или в рабочем магазине.
+
 ## Исправление чтения отказа: состояние PR #8011
 
 В Firefox 156 при первом открытии страницы фокус иногда появлялся раньше
