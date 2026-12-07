@@ -184,6 +184,29 @@ def test_aliases_count_repeated_fields_and_jsonb_transport_byte(postgres_seeded_
     _run(postgres_seeded_database_url, scenario)
 
 
+@pytest.mark.parametrize("count,nonnull,text_bytes", [
+    (0, 0, 33), (1, 1, 1), (100, 100, 33), (101, 101, 33), (200, 0, 0), (211, 1, 0),
+])
+def test_fixed_width_groups_preserve_row_and_field_sizes(postgres_seeded_database_url, count, nonnull, text_bytes):
+    from twobrain_rec_server.cabinet.result_projection_budget import (
+        _bounded_projection,
+        _size_query,
+    )
+
+    async def scenario(sessions):
+        async with sessions() as db:
+            await _prepare(db)
+            number = literal(1, Integer())
+            columns = [literal(None, Integer())] * (count - nonnull) + [number] * nonnull
+            statement = select(*columns, literal("a" * text_bytes))
+            result = await db.execute(_size_query(_bounded_projection(statement)))
+            row_bytes = nonnull * 32 + text_bytes
+            field_bytes = max(32 if nonnull else 0, text_bytes)
+            assert tuple(result.one()) == (1, row_bytes, row_bytes, field_bytes)
+
+    _run(postgres_seeded_database_url, scenario)
+
+
 def test_scalar_without_limit_counts_all_sql_rows_and_closes_budget(postgres_seeded_database_url):
     async def scenario(sessions):
         async with sessions() as db:

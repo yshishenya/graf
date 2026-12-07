@@ -37,6 +37,8 @@ _TOTAL_ROWS = 16384
 _TOTAL_BYTES = 8 * 1024 * 1024
 _ROW_BYTES = 512 * 1024
 _FIELD_BYTES = 256 * 1024
+_FIXED_WIDTH_BYTES = 32
+_POSTGRES_FUNCTION_ARG_LIMIT = 100
 _JSON_DEPTH = 32
 _JSON_NODES = 65536
 _READ_FUNCTIONS = frozenset({
@@ -50,7 +52,7 @@ class ProjectionBudgetExceeded(Exception):
         super().__init__("result projection unavailable")
 
 
-def _field_bytes(column):
+def _variable_field_bytes(column):
     kind = column.type
     if isinstance(kind, (String, JSON)):
         length = func.octet_length(func.convert_to(cast(column, Text), "UTF8"))
@@ -62,7 +64,7 @@ def _field_bytes(column):
         # SQL expression type metadata does not bound the returned numeric.
         length = func.octet_length(func.pg_catalog.numeric_send(column))
     elif isinstance(kind, (Boolean, Integer, Float, Uuid, Date, Time, DateTime, Interval)):
-        length = literal(32)  # Covers the fixed PostgreSQL binary scalar formats.
+        return None  # Fixed scalar formats are counted together in SQL.
     else:
         raise ProjectionBudgetExceeded
     return case((column.is_(None), 0), else_=length)
@@ -95,15 +97,27 @@ def _bounded_projection(statement):
 
 
 def _size_query(source):
-    # Give each size expression a name before reusing it in the row aggregates.
-    sizes = [
-        _field_bytes(column).label(f"field_{index}")
-        for index, column in enumerate(source.c)
-    ]
+    sizes = []
+    fixed_columns = []
+    for index, column in enumerate(source.c):
+        size = _variable_field_bytes(column)
+        if size is None:
+            fixed_columns.append(column)
+        else:
+            sizes.append(size.label(f"field_{index}"))
+    if fixed_columns:
+        fixed_count = sum(
+            func.pg_catalog.num_nonnulls(*fixed_columns[start:start + _POSTGRES_FUNCTION_ARG_LIMIT])
+            for start in range(0, len(fixed_columns), _POSTGRES_FUNCTION_ARG_LIMIT)
+        )
+        sizes.append((fixed_count * _FIXED_WIDTH_BYTES).label("fixed_bytes"))
     fields = select(*sizes).select_from(source).subquery()
+    largest_fields = list(fields.c)
+    if fixed_columns:
+        largest_fields[-1] = case((fields.c.fixed_bytes > 0, _FIXED_WIDTH_BYTES), else_=0)
     rows = select(
         sum(fields.c).label("row_bytes"),
-        func.greatest(*fields.c).label("field_bytes"),
+        func.greatest(*largest_fields).label("field_bytes"),
     ).select_from(fields).subquery()
     return select(
         func.count(), func.coalesce(func.sum(rows.c.row_bytes), 0),
