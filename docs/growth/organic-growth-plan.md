@@ -161,15 +161,22 @@ GitHub показывает опубликованный `v2026.11.20.1` на
   `codex/f273-analytics-followup-20261115` от `e44aae0a3`.
   [Отчёт и пределы](https://github.com/yshishenya/graf/blob/98fd43f7599a8512f799fa712bb1de42d20f4349/specs/273-paid-traffic-analytics/validation/t078-signup-completed-validation-20261116.md).
 - [ ] Принять обязательные GitHub checks точного SHA/base и merge PR #8057.
-  GitHub `governance-fast` [run43764890120](https://github.com/yshishenya/graf/actions/runs/43764890120)
-  завершился FAIL: `legacy-impact` обнаружил истёкшее compatibility exception
-  в F273/spec.md (T098). API-основа совпала с `e44aae0a3`; срок исключения,
-  классификация и проверка не менялись. `pr-metadata` PASS; исходный
-  `macos-pr` [run43764889939](https://github.com/yshishenya/graf/actions/runs/43764889939)
-  completed/success. Повторная metadata-проверка не приняла reuse неуспешного
-  governance code proof. Слияние запрещено; T078 и
-  [#8054](https://github.com/yshishenya/graf/issues/8054) остаются открытыми.
-  Это не выпуск и не полная приёмка F273; Stalwart не причина остановки.
+  Первый ноябрьский `governance-fast` обнаружил истёкшее исключение T098.
+  23 ноября новый `governance-fast` прошёл для `53bd7bcb8` на основе `f5d37f891`.
+  К 7 декабря эта основа устарела. Ветка обновлена обычным push до
+  `74ae1ce33ea8ef6ccdc6819eae0f5fedfba989a0` на основе
+  `edd9a8e6a12cc5014969d67d21b19effbb5beddd`. Все 13 файлов изменения и сам
+  патч T078 совпали с прежней версией. Проверки описания, Legacy Impact и
+  `git diff --check` прошли локально. GitHub подтвердил обновлённые SHA,
+  основу и описание. Независимое ревью подтвердило прежний патч с P1/P2=0
+  и прежний список требований 12/12. Полный двоичный diff имеет SHA-256
+  `f8fe9840b82726b51bd2f5ff3d7503b1dc23ade7a95c4ec07b1aa6fd0b9e8d8e`.
+  GitHub запустил [governance-fast](https://github.com/yshishenya/graf/actions/runs/47862617800)
+  и [macos-pr](https://github.com/yshishenya/graf/actions/runs/47862617476).
+  [PR #8057](https://github.com/yshishenya/graf/pull/8057).
+  T078 и [#8054](https://github.com/yshishenya/graf/issues/8054) остаются
+  открыты до приёмки текущих проверок и слияния. Рабочий сбор и исключение
+  T098 этим обновлением не менялись.
 - [ ] Отдельно подтвердить полный агрегат новых внешних аккаунтов через
   уже запрошенный разрешённый источник. Счётчик шагов не является полным
   реестром клиентов; внутренние и неизвестные аккаунты не считать внешними.
