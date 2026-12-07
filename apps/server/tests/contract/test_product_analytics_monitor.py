@@ -13,15 +13,15 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
+
+from tests.conftest import _seed_database
+from tests.fakes.auth_contexts import DEVICE_ID, ORG_ID, USER_ID, WORKSPACE_ID
 from twobrain_rec_server.db.models import (
     ClientAcquisitionAttribute,
     Meeting,
     ProductActivationMilestone,
     UserIdentity,
 )
-
-from tests.conftest import _seed_database
-from tests.fakes.auth_contexts import DEVICE_ID, ORG_ID, USER_ID, WORKSPACE_ID
 
 SCRIPT = Path(__file__).resolve().parents[4] / "infra/scripts/product-analytics-monitor.py"
 
