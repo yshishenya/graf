@@ -769,3 +769,13 @@ capacity, actual rights, legal/provider/browser readback и операционн
 ## Phase 17: Convergence — просмотр карт 16.11.2026
 
 - [X] T122 [US2] (Issue #8058) Разрешить безопасный просмотр карт только двух automatic replay страниц в официальных HTTPS окнах Метрики: `apps/server/src/twobrain_rec_server/public/{analytics,templates}.py`, `public/static/public/metrica.js`; сохранить CSP/X-Frame-Options остальных страниц и блокировку посторонних frame. Проверки границ заголовков в `apps/server/tests/unit/test_public_analytics.py`, trusted/untrusted frame в `apps/server/tests/browser/public-metrica-automatic.test.cjs`; независимый пересмотр требований и кода. Основание — официальный раздел «Показ данных в iframe» документации карт; фактический показ остаётся T121.
+
+## Закрытый отчёт T123
+
+- [ ] T123 [US3] [#8114](https://github.com/yshishenya/graf/issues/8114)
+  Подготовить `infra/scripts/product-analytics-monitor.py` и соседний
+  `infra/scripts/product-analytics-monitor.sql`. Покрыть MON-001–MON-007
+  в `apps/server/tests/unit/test_product_analytics_monitor.py` и
+  `apps/server/tests/contract/test_product_analytics_monitor.py`.
+  После независимого ревью требований и анализа выполнить учебную
+  проверку, ревью кода, точные проверки PR и разрешённый рабочий запуск.
