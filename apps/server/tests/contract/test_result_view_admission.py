@@ -43,7 +43,7 @@ from twobrain_rec_server.db.models import (
 from twobrain_rec_server.ingest.media_revisions import source_fingerprint_for_revision
 from twobrain_rec_server.product_analytics import ingest, milestones
 
-pytestmark = pytest.mark.usefixtures("isolated_admission")
+pytestmark = [pytest.mark.usefixtures("isolated_admission"), pytest.mark.serial_performance]
 
 SECRET = "synthetic-result-view-admission-secret"
 SESSION_ID = UUID("50000000-0000-0000-0000-000000000001")

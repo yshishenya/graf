@@ -13,6 +13,8 @@ from twobrain_rec_server.cabinet.result_projection_budget import ProjectionBudge
 from twobrain_rec_server.cabinet.result_projection_session import result_projection_session
 from twobrain_rec_server.db.tenant_context import WorkspaceAuthContext
 
+pytestmark = pytest.mark.serial_performance
+
 
 class ProbeBase(DeclarativeBase):
     pass

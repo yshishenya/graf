@@ -44,7 +44,7 @@ from twobrain_rec_server.db.models import (
 )
 from twobrain_rec_server.product_analytics import ingest
 
-pytestmark = pytest.mark.usefixtures("isolated_admission")
+pytestmark = [pytest.mark.usefixtures("isolated_admission"), pytest.mark.serial_performance]
 
 
 async def _real_app(engine, *, ordinary=False):
