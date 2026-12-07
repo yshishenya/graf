@@ -294,7 +294,16 @@ async def load_result_view_source(
     if not _known_time(started_at) or not _known_time(now) or started_at > now:
         return None
     row = (await db.execute(
-        select(Meeting, MediaRevision, ProcessingResult, ProcessingWorkflow)
+        select(
+            Meeting.id.label("meeting_id"),
+            Meeting.create_request_fingerprint_sha256,
+            Meeting.deletion_epoch,
+            MediaRevision,
+            ProcessingResult.id.label("result_id"),
+            ProcessingResult.result_version,
+            ProcessingWorkflow.source_fingerprint,
+        )
+        .select_from(Meeting)
         .join(MediaRevision, MediaRevision.meeting_id == Meeting.id)
         .join(ProcessingResult, ProcessingResult.media_revision_id == MediaRevision.id)
         .join(ProcessingWorkflow, ProcessingWorkflow.id == ProcessingResult.processing_workflow_id)
@@ -347,19 +356,19 @@ async def load_result_view_source(
     )).first()
     if row is None:
         return None
-    meeting, revision, result, workflow = row
-    if not re.fullmatch(r"[0-9a-f]{64}", meeting.create_request_fingerprint_sha256 or ""):
+    revision = row.MediaRevision
+    if not re.fullmatch(r"[0-9a-f]{64}", row.create_request_fingerprint_sha256 or ""):
         return None
     try:
         fingerprint = source_fingerprint_for_revision(revision)
     except ValueError:
         return None
-    if fingerprint != workflow.source_fingerprint:
+    if fingerprint != row.source_fingerprint:
         return None
     return ResultViewSource(
-        owner_id=owner_id, workspace_id=workspace_id, meeting_id=meeting.id,
+        owner_id=owner_id, workspace_id=workspace_id, meeting_id=row.meeting_id,
         media_revision_id=revision.id, source_fingerprint=fingerprint,
-        result_id=result.id, result_version=result.result_version, deletion_epoch=meeting.deletion_epoch,
+        result_id=row.result_id, result_version=row.result_version, deletion_epoch=row.deletion_epoch,
         first_recording_completed=False if revision.source_kind == "manual_upload" else None,
     )
 

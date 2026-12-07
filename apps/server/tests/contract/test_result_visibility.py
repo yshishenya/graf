@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from tests.fakes.auth_contexts import DEVICE_ID, USER_ID, WORKSPACE_ID
+from twobrain_rec_server.cabinet.result_projection_session import result_projection_session
 from twobrain_rec_server.db.models import (
     IngestAuditEvent,
     MediaRevision,
@@ -246,16 +247,35 @@ def test_incomplete_or_mismatched_lineage_never_becomes_a_fact(postgres_seeded_d
     _run(postgres_seeded_database_url, scenario)
 
 
-def test_source_reloads_after_committed_change_in_another_session(postgres_seeded_database_url):
+@pytest.mark.parametrize("changed", ["meeting_epoch", "revision_immutability"])
+def test_source_reloads_after_committed_change_in_another_session(postgres_seeded_database_url, changed):
     async def scenario(sessions):
         async with sessions() as db:
             rows = await _seed_source(db)
             assert await _load(db, rows) is not None
             async with sessions() as writer:
-                meeting = await writer.get(Meeting, rows[0].id)
-                meeting.deletion_epoch = 1
+                if changed == "meeting_epoch":
+                    meeting = await writer.get(Meeting, rows[0].id)
+                    meeting.deletion_epoch = 1
+                else:
+                    revision = await writer.get(MediaRevision, rows[1].id)
+                    revision.immutable = False
                 await writer.commit()
             # db still has an old identity-map instance; it must not authorize it.
             assert await _load(db, rows) is None
+
+    _run(postgres_seeded_database_url, scenario)
+
+
+def test_source_provenance_does_not_read_unrelated_result_payload(postgres_seeded_database_url):
+    async def scenario(sessions):
+        async with sessions() as db:
+            rows = await _seed_source(db)
+            expected = await _load(db, rows)
+            assert expected is not None
+            rows[4].downloads_json = {"synthetic": "x" * (256 * 1024 + 1)}
+            await db.commit()
+        async with result_projection_session(sessions) as owner:
+            assert await _load(owner.db, rows) == expected
 
     _run(postgres_seeded_database_url, scenario)
