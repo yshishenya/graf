@@ -171,9 +171,16 @@ GitHub показывает опубликованный `v2026.11.20.1` на
   основу и описание. Независимое ревью подтвердило прежний патч с P1/P2=0
   и прежний список требований 12/12. Полный двоичный diff имеет SHA-256
   `f8fe9840b82726b51bd2f5ff3d7503b1dc23ade7a95c4ec07b1aa6fd0b9e8d8e`.
-  GitHub запустил [governance-fast](https://github.com/yshishenya/graf/actions/runs/47862617800)
-  и [macos-pr](https://github.com/yshishenya/graf/actions/runs/47862617476).
-  [PR #8057](https://github.com/yshishenya/graf/pull/8057).
+  Исходные [governance-fast](https://github.com/yshishenya/graf/actions/runs/47862617800),
+  [macos-pr](https://github.com/yshishenya/graf/actions/runs/47862617476) и
+  [проверка Windows](https://github.com/yshishenya/graf/actions/runs/47862617738)
+  завершились успешно. Оба запуска `pr-metadata` получили `STARTUP_FAILURE`.
+  В аннотации GitHub указал политику, блокирующую `pull_request_target` в
+  публичных репозиториях. Защита `master` по-прежнему требует проверку
+  `pr-metadata`. Владелец должен подтвердить узкое разрешение для одного
+  файла `.github/workflows/pr-metadata.yml` перед изменением политики.
+  [Аннотация GitHub](https://github.com/yshishenya/graf/actions/runs/47862709232) ·
+  [Документация политики](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target).
   T078 и [#8054](https://github.com/yshishenya/graf/issues/8054) остаются
   открыты до приёмки текущих проверок и слияния. Рабочий сбор и исключение
   T098 этим обновлением не менялись.
