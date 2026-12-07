@@ -120,8 +120,8 @@ class SyntheticCalendarConnectionProvider:
         return CalendarEventPage()
 
 
-async def _seed_database(database_url: str) -> None:
-    seed_engine = create_async_engine(database_url, poolclass=NullPool)
+async def _seed_database(database_url: str, *, connect_args=None) -> None:
+    seed_engine = create_async_engine(database_url, poolclass=NullPool, connect_args=connect_args or {})
     seed_sessionmaker = async_sessionmaker(seed_engine, expire_on_commit=False)
     try:
         async with seed_sessionmaker() as session:

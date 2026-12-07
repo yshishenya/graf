@@ -87,10 +87,10 @@ def _headers(session_id, transport="native", csrf=True):
             **({"X-CSRF-Token": issue_csrf_token(session_id=session_id, secret=SECRET)} if csrf else {})}
 
 
-def _run(url, scenario, *, pool_size=1):
+def _run(url, scenario, *, pool_size=1, connect_args=None):
     async def run():
         engine = create_async_engine(url, pool_size=pool_size, max_overflow=0, pool_timeout=10,
-                                     pool_pre_ping=True)
+                                     pool_pre_ping=True, connect_args=connect_args or {})
         try:
             await scenario(engine)
         finally:
@@ -366,13 +366,27 @@ def test_native_driver_close_finishes_with_its_socket_within_the_request_budget(
 
 @pytest.mark.parametrize("fault", [False, True])
 def test_pool_generation_replacement_before_checkout_is_bounded(postgres_seeded_database_url, fault):
+    _exercise_pool_generation_replacement(postgres_seeded_database_url, fault)
+
+
+def _exercise_pool_generation_replacement(database_url, fault, *, tls_context=None):
+    connect_args = {"ssl": tls_context} if tls_context is not None else {}
+
+    async def assert_tls(observer, *, target_pid, foreign_pid, primer_pid):
+        count = await observer.scalar(text(
+            "SELECT count(*) FROM pg_stat_ssl WHERE ssl AND pid IN (:target, :foreign, :primer)"
+        ), {"target": target_pid, "foreign": foreign_pid, "primer": primer_pid})
+        assert count == 3
+
     async def scenario(engine):
         streams, generations, invalidations, returns, target = [], [], [], [], {}
         close_seen = asyncio.Event()
         request_roots = []
         close_armed = True
-        async with _postgres_response_gate(postgres_seeded_database_url, streams=streams) as (url, gate, relay_tasks):
-            request_engine = create_async_engine(url, pool_size=3, max_overflow=0, pool_pre_ping=True)
+        async with _postgres_response_gate(database_url, streams=streams) as (url, gate, relay_tasks):
+            request_engine = create_async_engine(
+                url, pool_size=3, max_overflow=0, pool_pre_ping=True, connect_args=connect_args,
+            )
             app, sessions, session_id = await _setup(engine)
             app.state.db_sessionmaker = async_sessionmaker(request_engine, expire_on_commit=False)
             foreign = primer = old_target = observer_db = observer = watchdog = post = None
@@ -496,6 +510,11 @@ def test_pool_generation_replacement_before_checkout_is_bounded(postgres_seeded_
                 primer_pid = await primer.scalar(text("SELECT pg_backend_pid()"))
                 assert primer_pid != primer_generation["pid"]
                 await primer.commit()
+                if tls_context is not None:
+                    await assert_tls(observer_db, target_pid=target["pid"], foreign_pid=foreign_generation["pid"],
+                                     primer_pid=primer_pid)
+                    assert await observer_db.scalar(select(func.count()).select_from(ProductActivationMilestone)) == 0
+                    await observer_db.rollback()
                 async with asyncio.timeout(1):
                     await primer_generation["stream"]["done"].wait()
                     while not primer_generation["stream"]["root"].done():
@@ -558,6 +577,10 @@ def test_pool_generation_replacement_before_checkout_is_bounded(postgres_seeded_
                         assert not new_target["entry"].in_use and not new_target["driver"].is_closed()
                         assert not new_target["driver"].is_in_transaction()
                         new_pid = new_target["driver"].get_server_pid()
+                        if tls_context is not None:
+                            assert new_pid != target["pid"]
+                            await assert_tls(observer_db, target_pid=new_pid, foreign_pid=foreign_generation["pid"],
+                                             primer_pid=primer_pid)
                         row = (await observer_db.execute(text(
                             "SELECT state, xact_start FROM pg_stat_activity WHERE pid=:pid"
                         ), {"pid": new_pid})).one()
@@ -575,6 +598,10 @@ def test_pool_generation_replacement_before_checkout_is_bounded(postgres_seeded_
                         assert await observer_db.scalar(select(func.count()).select_from(ProductActivationMilestone)) == 0
                         await observer_db.rollback()
                         assert not watchdog_fired and monotonic() - began < 2
+                        if tls_context is not None:
+                            print({"tls_confirmed_before_after": True, "tls_target_gate_held": fault,
+                                   "tls_old_backend_gone": True, "tls_two_foreign_connections_preserved": True,
+                                   "tls_result_http": response.status_code, "tls_milestones_written": 0})
                 assert set(asyncio.all_tasks()) - relay_tasks <= before
                 target["stream"]["eof_gate"].set()
                 async with request_engine.connect() as db:
@@ -613,7 +640,7 @@ def test_pool_generation_replacement_before_checkout_is_bounded(postgres_seeded_
                     cleanup.cancel()
                     pytest.fail("separate cleanup timeout: own handles/dispose")
                 cleanup.result()
-    _run(postgres_seeded_database_url, scenario)
+    _run(database_url, scenario, connect_args=connect_args)
 
 
 @pytest.mark.parametrize("auth", ["missing", "csrf"])
