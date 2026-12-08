@@ -11,9 +11,9 @@ from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.api.product_analytics_guard import _run_result_view_operation
 from twobrain_rec_server.auth.context import AuthenticatedPrincipal, TenantScope
 from twobrain_rec_server.cabinet.result_visibility import (
+    find_result_view_proof_binding,
     load_fresh_result_view_bindings,
     result_view_proof_age,
-    verify_result_view_proof,
 )
 from twobrain_rec_server.cabinet.web_routes.support import (
     PrincipalDependency,
@@ -123,13 +123,11 @@ async def result_viewed(
                     selected_summary_template_key=summary_key, source_result_id=source_result_id,
                 )
                 owner = db.sync_session._projection_owner
-                for binding in bindings.values():
-                    owner.checkpoint()
-                    status = verify_result_view_proof(proof, binding, secret=secret, now=datetime.now(UTC))
-                    owner.checkpoint()
-                    if status == "valid":
-                        return binding
-                return None
+                return find_result_view_proof_binding(
+                    proof, bindings.values(), secret=secret,
+                    required_status="valid", clock=lambda: datetime.now(UTC),
+                    checkpoint=owner.checkpoint,
+                )
 
             if await service.admit_result_view(**common, verify_view=verify):
                 response = {"status": "accepted"}

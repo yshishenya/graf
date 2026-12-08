@@ -104,6 +104,56 @@ def test_result_proof_round_trip_is_bounded_and_expires_without_acceptance(resul
     assert "https" not in serialized and "stable_pseudonymous_user_id" not in serialized
 
 
+@pytest.mark.parametrize(("seconds_old", "required_status", "matches"), [
+    (10, "valid", True),
+    (610, "expired", True),
+    (610, "valid", False),
+])
+def test_proof_selection_fully_verifies_each_binding_with_the_signed_digest(
+    result_binding, monkeypatch, seconds_old, required_status, matches,
+):
+    from twobrain_rec_server.cabinet import result_visibility
+
+    secret = "synthetic-csrf-secret"
+    now = datetime(2026, 11, 16, 10, tzinfo=UTC)
+    token = result_visibility.issue_result_view_proof(
+        result_binding, secret=secret, issued_at=now - timedelta(seconds=seconds_old),
+    )
+    uncertain_session = replace(result_binding, auth_session_id=uuid4())
+    different_digest = replace(result_binding, block_digest="c" * 64)
+    verified = []
+    original_verify = result_visibility.verify_result_view_proof
+
+    def observe(proof, binding, **kwargs):
+        verified.append(binding)
+        return original_verify(proof, binding, **kwargs)
+
+    monkeypatch.setattr(result_visibility, "verify_result_view_proof", observe)
+    assert result_visibility.find_result_view_proof_binding(
+        token, (uncertain_session, different_digest, result_binding), secret=secret,
+        required_status=required_status, clock=lambda: now, checkpoint=lambda: None,
+    ) == (result_binding if matches else None)
+    assert verified == [uncertain_session, result_binding]
+
+
+def test_proof_selection_does_not_scan_bindings_before_accepting_the_signature(result_binding):
+    from twobrain_rec_server.cabinet import result_visibility
+
+    now = datetime(2026, 11, 16, 10, tzinfo=UTC)
+    token = result_visibility.issue_result_view_proof(
+        result_binding, secret="synthetic-issuer", issued_at=now,
+    )
+
+    def candidates():
+        pytest.fail("an invalid signature must be rejected before iterating candidate bindings")
+        yield result_binding
+
+    assert result_visibility.find_result_view_proof_binding(
+        token, candidates(), secret="synthetic-different-verifier",
+        required_status="valid", clock=lambda: now, checkpoint=lambda: None,
+    ) is None
+
+
 @pytest.mark.parametrize("field", [
     "owner_id", "workspace_id", "meeting_id", "media_revision_id", "result_id",
     "source_fingerprint", "result_version", "deletion_epoch", "auth_session_id",

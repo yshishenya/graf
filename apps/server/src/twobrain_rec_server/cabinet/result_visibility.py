@@ -7,7 +7,7 @@ import binascii
 import hmac
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -561,7 +561,7 @@ def _decode_result_view_proof(proof, *, secret, now):
             return None
     except OverflowError:
         return None
-    return encoded, issued_at
+    return encoded, issued_at, payload["binding"].get("block_digest")
 
 
 def result_view_proof_age(proof, *, secret, now) -> Literal["valid", "expired", "invalid"]:
@@ -577,7 +577,34 @@ def verify_result_view_proof(
     decoded = _decode_result_view_proof(proof, secret=secret, now=now)
     if decoded is None:
         return "invalid"
-    encoded, issued_at = decoded
+    encoded, issued_at, _ = decoded
     if not hmac.compare_digest(encoded, _proof_payload(binding, issued_at)):
         return "invalid"
     return "expired" if now.timestamp() - issued_at >= _PROOF_TTL_SECONDS else "valid"
+
+
+def find_result_view_proof_binding(
+    proof: str | None,
+    bindings: Iterable[ResultViewBinding],
+    *,
+    secret: str | None,
+    required_status: Literal["valid", "expired"],
+    clock: Callable[[], datetime],
+    checkpoint: Callable[[], None],
+) -> ResultViewBinding | None:
+    """Use the signed digest to select candidates for full verification."""
+    checkpoint()
+    decoded = _decode_result_view_proof(proof, secret=secret, now=clock())
+    checkpoint()
+    if decoded is None or not isinstance(decoded[2], str):
+        return None
+    block_digest = decoded[2]
+    for binding in bindings:
+        checkpoint()
+        if binding.block_digest != block_digest:
+            continue
+        status = verify_result_view_proof(proof, binding, secret=secret, now=clock())
+        checkpoint()
+        if status == required_status:
+            return binding
+    return None

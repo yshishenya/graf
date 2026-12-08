@@ -464,9 +464,9 @@ class ProductAnalyticsIngestService:
         selected_summary_template_key=None, source_result_id=None,
     ) -> str | None:
         from twobrain_rec_server.cabinet.result_visibility import (
+            find_result_view_proof_binding,
             issue_result_view_proof,
             load_fresh_result_view_bindings,
-            verify_result_view_proof,
         )
 
         async def inspect(db, started_at, owner):
@@ -475,15 +475,16 @@ class ProductAnalyticsIngestService:
                 started_at=started_at, selected_summary_template_key=selected_summary_template_key,
                 source_result_id=source_result_id,
             )
-            for binding in bindings.values():
-                owner.checkpoint()
-                status = verify_result_view_proof(proof, binding, secret=secret, now=datetime.now(UTC))
-                owner.checkpoint()
-                if status == "expired":
-                    renewed = issue_result_view_proof(binding, secret=secret, issued_at=datetime.now(UTC))
-                    owner.checkpoint()
-                    return renewed
-            return None
+            binding = find_result_view_proof_binding(
+                proof, bindings.values(), secret=secret,
+                required_status="expired", clock=lambda: datetime.now(UTC),
+                checkpoint=owner.checkpoint,
+            )
+            if binding is None:
+                return None
+            renewed = issue_result_view_proof(binding, secret=secret, issued_at=datetime.now(UTC))
+            owner.checkpoint()
+            return renewed
 
         return await self._inspect_result_view(
             principal=principal, workspace_id=workspace_id, sessionmaker=sessionmaker,

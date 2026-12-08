@@ -839,13 +839,12 @@ def test_sync_budget_exhaustion_stops_before_processing_the_next_http_candidate(
     import time
 
     from twobrain_rec_server.cabinet import result_visibility
-    from twobrain_rec_server.cabinet.web_routes import result_views
 
     calls = []
     matching = False
     digest = result_visibility.result_view_block_digest
     comparator = result_visibility.matching_render_bindings
-    verifier = result_views.verify_result_view_proof
+    verifier = result_visibility.verify_result_view_proof
 
     def slow_digest(*args, **kwargs):
         if phase == "fresh_digest" or phase == "rendered_digest" and matching:
@@ -874,7 +873,7 @@ def test_sync_budget_exhaustion_stops_before_processing_the_next_http_candidate(
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as client:
             if phase == "valid_verifier":
                 proof = _proofs((await client.get(path, headers=_headers(session_id))).text)[-1]
-                monkeypatch.setattr(result_views, "verify_result_view_proof", slow_verify)
+                monkeypatch.setattr(result_visibility, "verify_result_view_proof", slow_verify)
                 response = await client.post(path + "/result-viewed", json={"proof": proof}, headers=_headers(session_id))
                 assert response.json() == {"status": "unavailable"}
             else:
