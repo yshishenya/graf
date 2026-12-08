@@ -1498,15 +1498,18 @@ async def _prefetch_meeting_review_reads(
         MeetingSummarySlot.meeting_id == meeting_id,
         MeetingSummarySlot.is_meeting_default.is_(True),
     ))
-    selected_slot = one(MeetingSummarySlot, select(MeetingSummarySlot).where(
-        MeetingSummarySlot.workspace_id == workspace_id,
-        MeetingSummarySlot.meeting_id == meeting_id,
-        MeetingSummarySlot.template_key == selected_summary_template_key,
-    ))
     rows = {"revision": revision, "workflow": workflow, "result": result,
-            "effective": effective, "default_slot": default_slot, "selected_slot": selected_slot}
+            "effective": effective, "default_slot": default_slot}
+    slots = {"default": default_slot}
+    if selected_summary_template_key is not None:
+        selected_slot = one(MeetingSummarySlot, select(MeetingSummarySlot).where(
+            MeetingSummarySlot.workspace_id == workspace_id,
+            MeetingSummarySlot.meeting_id == meeting_id,
+            MeetingSummarySlot.template_key == selected_summary_template_key,
+        ))
+        rows["selected_slot"] = slots["selected"] = selected_slot
     outcome_models = []
-    for prefix, slot in (("default", default_slot), ("selected", selected_slot)):
+    for prefix, slot in slots.items():
         outcome = one(MeetingOutcomeSet, select(MeetingOutcomeSet).where(
             MeetingOutcomeSet.workspace_id == workspace_id,
             MeetingOutcomeSet.meeting_id == meeting_id,
@@ -1551,10 +1554,10 @@ async def _prefetch_meeting_review_reads(
         TrackArtifact.media_revision_id == accepted.id,
         TrackArtifact.id == normalization.canonical_track_artifact_id,
     ))
-    archive = one(UploadSession, select(UploadSession).where(
+    archive = select(UploadSession.archive_audio).where(
         UploadSession.workspace_id == workspace_id, UploadSession.meeting_id == meeting_id,
         UploadSession.media_revision_id == accepted.id, UploadSession.status == "finalized",
-    ).order_by(UploadSession.created_at.desc(), UploadSession.id.desc()))
+    ).order_by(UploadSession.created_at.desc(), UploadSession.id.desc()).limit(1).lateral()
     calendar = one(RecordingCalendarContextLink, select(RecordingCalendarContextLink).where(
         RecordingCalendarContextLink.workspace_id == workspace_id,
         RecordingCalendarContextLink.meeting_id == meeting_id,
@@ -1580,13 +1583,16 @@ async def _prefetch_meeting_review_reads(
         MeetingOutcomeGenerationAttempt.media_revision_id == revision.id,
     ).order_by(MeetingOutcomeGenerationAttempt.created_at.desc(), MeetingOutcomeGenerationAttempt.id.desc()))
     rows.update({"accepted": accepted, "policy": policy, "normalization": normalization,
-                 "canonical": canonical, "archive": archive, "calendar": calendar,
+                 "canonical": canonical, "calendar": calendar,
                  "dependency": dependency, "personal_default": personal_default, "attempt": attempt})
-    query = select(Workspace, *rows.values()).select_from(Workspace).where(Workspace.id == workspace_id)
+    query = select(Workspace, *rows.values(), archive.c.archive_audio).select_from(Workspace).where(
+        Workspace.id == workspace_id
+    )
     for model in rows.values():
         query = query.outerjoin(model, true())
+    query = query.outerjoin(archive, true())
     loaded = (await db.execute(query.execution_options(populate_existing=True))).one()
-    workspace, *values = loaded
+    workspace, *values, archive_audio = loaded
     data = dict(zip(rows, values, strict=True))
     prefetch = CabinetReadPrefetch(workspace_id=workspace_id, viewer_user_id=viewer_user_id,
                                   cache_access=False)
@@ -1632,10 +1638,7 @@ async def _prefetch_meeting_review_reads(
     prefetch.calendar_links[meeting_id] = data["calendar"]
     if accepted_row is not None:
         accepted_pair = (meeting_id, accepted_row.id)
-        prefetch.archive_audio[accepted_pair] = (
-            True if data["archive"] is None or data["archive"].archive_audio is None
-            else bool(data["archive"].archive_audio)
-        )
+        prefetch.archive_audio[accepted_pair] = True if archive_audio is None else archive_audio
         job = data["normalization"]
         prefetch.normalization_jobs[accepted_pair] = job
         if job is not None:

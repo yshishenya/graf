@@ -17,6 +17,7 @@ from twobrain_rec_server.db.models import (
     MeetingEgressAuditEvent,
     ProcessingDependencyState,
     ProcessingWorkflow,
+    UploadSession,
 )
 
 
@@ -71,6 +72,69 @@ def test_dependency_tie_uses_id_after_update_time(postgres_seeded_database_url, 
                     selected_summary_template_key=None, source_result_id=None,
                 )
                 assert prefetch.dependencies[meeting.id].id == (other.id if new_wins else original.id)
+    _run(postgres_seeded_database_url, scenario)
+
+
+@pytest.mark.parametrize("selected_key", [None, "", "missing"])
+def test_review_prefetch_preserves_missing_selected_slot(postgres_seeded_database_url, selected_key):
+    async def scenario(sessions):
+        async with sessions() as db:
+            meeting, revision, _, _, result, _ = await _seed_source(db)
+            with _meeting_review_read_scope(db):
+                prefetch = await _prefetch_meeting_review_reads(
+                    db, meeting=meeting, viewer_user_id=USER_ID,
+                    selected_summary_template_key=selected_key, source_result_id=result.id,
+                )
+                assert prefetch.summary_slots == {
+                    (meeting.id, None): None,
+                    (meeting.id, selected_key): None,
+                }
+                assert prefetch.accepted_media_revisions[meeting.id].id == revision.id
+    _run(postgres_seeded_database_url, scenario)
+
+
+def test_archive_flag_uses_latest_finalized_upload_for_accepted_revision(postgres_seeded_database_url):
+    async def scenario(sessions):
+        async with sessions() as db:
+            meeting, revision, original, *_ = await _seed_source(db)
+
+            def upload(number, *, revision_id, status, created_at, archive_audio):
+                return UploadSession(
+                    id=UUID(int=number), workspace_id=WORKSPACE_ID, meeting_id=meeting.id,
+                    media_revision_id=revision_id, status=status, created_at=created_at,
+                    archive_audio=archive_audio, device_id=original.device_id,
+                    created_by_user_id=original.created_by_user_id, expires_at=original.expires_at,
+                    max_package_bytes_snapshot=4096, max_track_bytes_snapshot=4096,
+                )
+
+            async def archive_flag():
+                with _meeting_review_read_scope(db):
+                    prefetch = await _prefetch_meeting_review_reads(
+                        db, meeting=meeting, viewer_user_id=USER_ID,
+                        selected_summary_template_key=None, source_result_id=None,
+                    )
+                    return prefetch.archive_audio[(meeting.id, revision.id)]
+
+            newer = original.created_at + timedelta(seconds=1)
+            tied = upload(2**128-2, revision_id=revision.id, status="finalized",
+                          created_at=original.created_at, archive_audio=False)
+            later = upload(1, revision_id=revision.id, status="finalized",
+                           created_at=newer, archive_audio=True)
+            db.add_all([
+                tied, later,
+                upload(2**128-1, revision_id=revision.id, status="pending",
+                       created_at=newer, archive_audio=True),
+                upload(2, revision_id=None, status="finalized",
+                       created_at=newer, archive_audio=False),
+            ])
+            await db.flush()
+            assert await archive_flag() is True
+            later.status = "pending"
+            await db.flush()
+            assert await archive_flag() is False
+            original.status = tied.status = "pending"
+            await db.flush()
+            assert await archive_flag() is True
     _run(postgres_seeded_database_url, scenario)
 
 
