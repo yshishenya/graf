@@ -21,6 +21,21 @@ class MetaParser(HTMLParser):
             self.tags[key] = attrs.get("content")
 
 
+def assert_public_png(client, address, filename, dimensions, size_limit):
+    url = urlsplit(address)
+    assert (url.scheme, url.netloc) == ("https", "rec.2brain.pro")
+    assert url.query.startswith("v=") and len(url.query) == 14
+    assert url.path == f"/static/public/{filename}"
+    image = client.get(url.path + "?" + url.query)
+    assert image.status_code == 200
+    assert image.headers["content-type"] == "image/png"
+    assert "immutable" in image.headers["cache-control"]
+    assert image.content[:8] == b"\x89PNG\r\n\x1a\n"
+    assert struct.unpack(">II", image.content[16:24]) == dimensions
+    assert len(image.content) < size_limit
+    assert "noindex" not in image.headers.get("x-robots-tag", "")
+
+
 def test_public_previews_are_pngs_on_the_canonical_origin():
     previews = (
         ("/", "graf-summary-landing.png", "summary", (1600, 1000), 120000),
@@ -39,23 +54,16 @@ def test_public_previews_are_pngs_on_the_canonical_origin():
             parser.feed(response.text)
             tags = parser.tags
             assert tags["twitter:card"] == card
-            assert tags["twitter:image"] == tags["og:image"]
-            assert tags["twitter:image:alt"] == tags["og:image:alt"]
+            if path == "/":
+                assert tags["twitter:image:alt"] == "Знак приложения ГРАФ"
+                assert_public_png(client, tags["twitter:image"], "graf-app-icon-dark-512.png", (512, 512), 25000)
+            else:
+                assert tags["twitter:image"] == tags["og:image"]
+                assert tags["twitter:image:alt"] == tags["og:image:alt"]
             assert "ГРАФ" in tags["og:image:alt"]
             assert (tags["og:image:width"], tags["og:image:height"]) == tuple(map(str, dimensions))
             assert tags["og:image:type"] == "image/png"
-            url = urlsplit(tags["og:image"])
-            assert (url.scheme, url.netloc) == ("https", "rec.2brain.pro")
-            assert url.query.startswith("v=") and len(url.query) == 14
-            assert url.path == f"/static/public/{filename}"
-            image = client.get(url.path + "?" + url.query)
-            assert image.status_code == 200
-            assert image.headers["content-type"] == "image/png"
-            assert "immutable" in image.headers["cache-control"]
-            assert image.content[:8] == b"\x89PNG\r\n\x1a\n"
-            assert struct.unpack(">II", image.content[16:24]) == dimensions
-            assert len(image.content) < size_limit
-            assert "noindex" not in image.headers.get("x-robots-tag", "")
+            assert_public_png(client, tags["og:image"], filename, dimensions, size_limit)
         for path in ("/download", "/privacy", "/guides", "/transcription"):
             parser = MetaParser()
             response = client.get(path)
