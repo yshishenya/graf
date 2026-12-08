@@ -14,6 +14,8 @@ the server does not serve.
 from __future__ import annotations
 
 import json
+import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -65,12 +67,11 @@ def _valid_file_name(name: object, suffix: str) -> bool:
 
 def _read_manifest(directory: Path) -> dict[str, object] | None:
     manifest = directory / RELEASE_MANIFEST
-    if manifest.is_symlink():
-        return None
     try:
-        if not manifest.is_file():
-            return None
-        if not 0 < manifest.stat().st_size <= MAX_MANIFEST_BYTES:
+        # lstat inspects the path itself: a symlink is rejected without being
+        # followed, and a file replaced mid-read fails closed below.
+        info = os.lstat(manifest)
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_MANIFEST_BYTES:
             return None
         payload = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -100,10 +101,15 @@ def load_windows_release(directory: Path | None = None) -> WindowsRelease | None
         return None
     if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
         return None
-    for name in (appinstaller, package):
-        candidate = directory / name
-        if candidate.is_symlink() or not candidate.is_file() or candidate.stat().st_size <= 0:
-            return None
+    try:
+        for name in (appinstaller, package):
+            info = os.lstat(directory / name)
+            if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+                return None
+    except OSError:
+        # A file removed or replaced while the page renders must not fail the
+        # request: the card simply stays planned.
+        return None
     return WindowsRelease(
         version=version,
         appinstaller=appinstaller,

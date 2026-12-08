@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -84,6 +85,41 @@ def test_invalid_manifest_keeps_the_card_planned(tmp_path: Path, changes: dict[s
 
 def test_manifest_without_published_files_keeps_the_card_planned(tmp_path: Path) -> None:
     directory = _write_feed(tmp_path / "windows", files=False)
+
+    assert load_windows_release(directory) is None
+
+
+def test_artifact_replaced_by_symlink_is_rejected(tmp_path: Path) -> None:
+    directory = _write_feed(tmp_path / "windows")
+    package = directory / "GRAF-Windows.msix"
+    target = tmp_path / "elsewhere.msix"
+    target.write_bytes(b"signed package")
+    package.unlink()
+    package.symlink_to(target)
+
+    assert load_windows_release(directory) is None
+
+
+def test_artifact_removed_while_reading_keeps_the_card_planned(tmp_path: Path, monkeypatch) -> None:
+    directory = _write_feed(tmp_path / "windows")
+    real_lstat = os.lstat
+    calls = {"msix": 0}
+
+    def remove_then_lstat(path):  # noqa: ANN001 - test double for os.lstat
+        if str(path).endswith("GRAF-Windows.msix") and calls["msix"] == 0:
+            calls["msix"] += 1
+            Path(path).unlink()
+        return real_lstat(path)
+
+    monkeypatch.setattr("twobrain_rec_server.public.windows_feed.os.lstat", remove_then_lstat)
+
+    assert load_windows_release(directory) is None
+
+
+def test_manifest_directory_instead_of_file_is_rejected(tmp_path: Path) -> None:
+    directory = _write_feed(tmp_path / "windows")
+    (directory / "release.json").unlink()
+    (directory / "release.json").mkdir()
 
     assert load_windows_release(directory) is None
 
