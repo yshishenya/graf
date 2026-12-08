@@ -3,6 +3,7 @@
 WITH report_window AS (
     SELECT :'window_start'::date AS first_day,
            :'window_end'::date AS end_day,
+           :'report_day'::date AS report_day,
            :'window_start'::date::timestamp AT TIME ZONE 'Europe/Moscow' AS starts_at,
            :'window_end'::date::timestamp AT TIME ZONE 'Europe/Moscow' AS ends_at,
            :'accepted_t0'::timestamptz AS t0,
@@ -11,7 +12,8 @@ WITH report_window AS (
     SELECT w.*, (SELECT bool_and(signature_scope_complete) FROM accepted_m01_signatures)
         AS signature_scope_complete
     FROM report_window w
-    WHERE w.end_day - w.first_day = 7 AND w.t0 IS NOT NULL
+    WHERE w.end_day - w.first_day = 7 AND w.end_day <= w.report_day
+      AND w.t0 IS NOT NULL
       AND w.registration_coverage IN ('complete', 'partial')
       AND EXISTS (SELECT 1 FROM accepted_m01_signatures)
       AND NOT EXISTS (
