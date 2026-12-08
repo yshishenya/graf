@@ -69,17 +69,39 @@
 (`infra/nginx/rec.2brain.pro.conf`). Адрес выбран владельцем 2026-11-23:
 
 ```
-https://rec.2brain.pro/downloads/windows/GRAF-Windows.appinstaller
-https://rec.2brain.pro/downloads/windows/GRAF-Windows.msix
-https://rec.2brain.pro/downloads/windows/Microsoft.VCLibs.x64.14.00.Desktop.appx
-https://rec.2brain.pro/downloads/windows/Microsoft.WindowsAppRuntime.2.msix
+https://rec.2brain.pro/static/public/downloads/windows/GRAF-Windows.appinstaller
+https://rec.2brain.pro/static/public/downloads/windows/GRAF-Windows.msix
+https://rec.2brain.pro/static/public/downloads/windows/Microsoft.VCLibs.x64.14.00.Desktop.appx
+https://rec.2brain.pro/static/public/downloads/windows/Microsoft.WindowsAppRuntime.2.msix
 ```
 
+Путь совпадает с уже действующей раздачей macOS: каталог
+`infra/runtime/public-downloads` на хосте смонтирован только для чтения поверх
+`static/public/downloads` внутри контейнера, и по этому пути уже отдаётся
+`graf.pkg` и appcast. Поэтому для Windows ничего нового в nginx не нужно.
+
 Файлы не кладутся в git: 15 МБ пакета и 54 МБ зависимостей в репозитории не
-нужны. Каталог отдаётся nginx с отдельного тома либо из MinIO; в git попадает
-только JSON с версией и хешами, по которому страница `/download` показывает
-кнопку. Пока JSON нет, карточка Windows остаётся «Скоро» — страница не обещает
-того, чего нет.
+нужны. Рядом с ними кладётся `release.json` — маленький манифест, по которому
+страница `/download` показывает кнопку. Пока манифеста нет, карточка Windows
+остаётся «Скоро»: страница не обещает того, чего нет.
+
+Манифест строгий, лишние поля и тестовый издатель отклоняются. Ровно пять
+ключей:
+
+```json
+{
+  "version": "2026.12.08.1",
+  "appinstaller": "GRAF-Windows.appinstaller",
+  "package": "GRAF-Windows.msix",
+  "package_sha256": "<64 hex, нижний регистр>",
+  "publisher": "<Publisher из манифеста пакета, не CN=GRAF>"
+}
+```
+
+Правила: `version` — четыре числа не больше 65535; имена файлов без путей и
+каталогов; оба файла обязаны существовать рядом с манифестом; `publisher`
+не может быть `CN=GRAF`. Если что-то не так, карточка остаётся «Скоро», а
+причина видна в `release.json` на сервере.
 
 ## Порядок выпуска
 
@@ -110,14 +132,17 @@ https://rec.2brain.pro/downloads/windows/Microsoft.WindowsAppRuntime.2.msix
    `apps/windows/scripts/prepare-public-appinstaller.ps1` из `.psd1` с
    фактическими хешами; он не принимает `Publisher = CN=GRAF` и проверяет
    достижимость всех зависимостей.
-8. Выложить пакет, зависимости и `.appinstaller` по утверждённым адресам,
-   проверить `Content-Type` (`application/appinstaller`, `application/msix`)
-   и отсутствие перенаправлений.
+8. Выложить пакет, зависимости, `.appinstaller` и `release.json` в
+   `infra/runtime/public-downloads/windows/` на хосте атомарно: сначала файлы,
+   манифест последним. Проверить `Content-Type`
+   (`application/appinstaller`, `application/msix`) и отсутствие
+   перенаправлений.
 9. Приёмка на чистой Windows x64 обычной учётной записью: установка,
    первый запуск, вход, запись, перезапуск, обновление A → B, отказ при
    подмене источника, сохранность профиля, очереди и записей.
-10. Только после этого включить кнопку в карточке Windows на `/download` и
-    записать evidence в `validation-*.md`.
+10. Карточка Windows на `/download` включается сама по опубликованному
+    `release.json`; отдельного переключения интерфейса нет. Записать evidence в
+    `validation-*.md` и проверить страницу после деплоя.
 
 Если после приёмки меняется сам пакет, установочная и аппаратная приёмка
 повторяются на новом пакете: сборка и проверка подписи их не заменяют.
