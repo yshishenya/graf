@@ -1127,6 +1127,8 @@ def test_throttled_browser_provider_start_precedes_state_growth_and_adapter(
 
     assert response.status_code == 429
     assert response.headers["retry-after"] == "60"
+    assert response.headers.get("referrer-policy") == "no-referrer"
+    assert response.headers.get("cache-control") == "private, no-store"
     assert "Слишком много попыток" in response.text
     assert '<a class="auth-provider" href="/login/yandex/start?next=%2Fmeetings">' in response.text
     assert '<a class="auth-provider" href="/login/vk/start?next=%2Fmeetings">' in response.text
@@ -2626,6 +2628,83 @@ def test_browser_auth_entry_protects_the_page_address(
     assert f'name="next" value="{expected_next}"' in response.text
     assert response.headers.get("referrer-policy") == "no-referrer"
     assert response.headers.get("cache-control") == "private, no-store"
+
+
+@pytest.mark.parametrize("entry", ["/login", "/sign-up"])
+@pytest.mark.parametrize("action", ["start", "verify"])
+def test_browser_auth_invalid_input_protects_retry_form(
+    client: TestClient, entry: str, action: str,
+) -> None:
+    response = client.post(
+        f"{entry}/email/{action}",
+        data={"email": "invalid", "code": "000000", "state": "test", "next": "/meetings"},
+    )
+
+    assert response.status_code == 400
+    assert f'action="{entry}/email/start"' in response.text
+    assert response.headers.get("referrer-policy") == "no-referrer"
+    assert response.headers.get("cache-control") == "private, no-store"
+
+
+@pytest.mark.parametrize("entry", ["/login", "/sign-up"])
+@pytest.mark.parametrize("action", ["start", "verify"])
+def test_browser_auth_throttling_protects_retry_form(
+    client: TestClient, monkeypatch, entry: str, action: str,
+) -> None:
+    async def limited(*args, **kwargs) -> int:
+        return 23
+
+    monkeypatch.setattr(
+        "twobrain_rec_server.cabinet.web_routes.auth.enforce_auth_rate_limits", limited
+    )
+    response = client.post(
+        f"{entry}/email/{action}",
+        data={"email": "fixture@example.test", "code": "000000", "state": "test"},
+    )
+
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "23"
+    assert response.headers.get("referrer-policy") == "no-referrer"
+    assert response.headers.get("cache-control") == "private, no-store"
+
+
+@pytest.mark.parametrize("entry", ["/login", "/sign-up"])
+def test_browser_auth_wrong_code_preserves_protected_retry(
+    client: TestClient, entry: str,
+) -> None:
+    email = "protected-retry@example.test"
+    entry_url = f"https://testserver{entry}"
+    started = client.post(f"{entry_url}/email/start", data={"email": email, "next": "/meetings"})
+    assert started.status_code == 200
+    state = re.search(r'name="state" value="([^"]+)"', started.text)
+    issued = re.search(r"Код для локальной проверки: <strong>([0-9]{6})</strong>", started.text)
+    assert state is not None
+    assert issued is not None
+
+    correct_code = issued.group(1)
+    wrong_code = "000001" if correct_code == "000000" else "000000"
+    fields = {"email": email, "state": state.group(1), "next": "/meetings"}
+    retry = client.post(
+        f"{entry_url}/email/verify",
+        data={**fields, "code": wrong_code},
+        headers={"Origin": "null"},
+    )
+    assert retry.status_code == 400
+    assert f'action="{entry}/email/verify"' in retry.text
+    assert retry.headers.get("referrer-policy") == "no-referrer"
+    assert retry.headers.get("cache-control") == "private, no-store"
+    assert started.headers.get("referrer-policy") == "no-referrer"
+    assert started.headers.get("cache-control") == "private, no-store"
+
+    completed = client.post(
+        f"{entry_url}/email/verify",
+        data={**fields, "code": correct_code},
+        headers={"Origin": "null"},
+        follow_redirects=False,
+    )
+    assert completed.status_code == 303
+    assert completed.headers["location"] == "/meetings"
+    assert completed.cookies.get(AUTH_SESSION_COOKIE_NAME)
 
 
 def test_email_signup_reuses_new_and_existing_identities_without_internal_enrollment(
