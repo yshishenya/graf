@@ -1,4 +1,5 @@
 # Metadata-only PR validator; kept separate from code checks.
+# Сброс startup-кэша GitHub Actions (как в #8103): логика проверки не меняется.
 name: pr-metadata
 
 on:
