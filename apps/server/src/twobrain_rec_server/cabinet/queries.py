@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import lru_cache
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from sqlalchemy import (
     String,
     and_,
     asc,
+    bindparam,
     case,
     cast,
     column,
@@ -1462,16 +1464,12 @@ def _meeting_review_read_scope(db: AsyncSession):
             install_read_prefetch(db, previous)
 
 
-async def _prefetch_meeting_review_reads(
-    db: AsyncSession,
-    *,
-    meeting: Meeting,
-    viewer_user_id: UUID,
-    selected_summary_template_key: str | None,
-    source_result_id: UUID | None,
-) -> CabinetReadPrefetch:
-    """One row of bounded single-meeting reads; collections stay separate."""
-    workspace_id, meeting_id = meeting.workspace_id, meeting.id
+@lru_cache(maxsize=4)
+def _meeting_review_prefetch_query(has_template_key: bool, has_source_result: bool):
+    """Reuse only the SQL structure. Each snapshot supplies its own values."""
+    workspace_id = bindparam("review_workspace_id", type_=Workspace.id.type)
+    meeting_id = bindparam("review_meeting_id", type_=Meeting.id.type)
+    viewer_user_id = bindparam("review_viewer_user_id", type_=UserIdentity.id.type)
 
     def one(model, query):
         return aliased(model, query.limit(1).lateral())
@@ -1502,11 +1500,12 @@ async def _prefetch_meeting_review_reads(
     rows = {"revision": revision, "workflow": workflow, "result": result,
             "effective": effective, "default_slot": default_slot}
     slots = {"default": default_slot}
-    if selected_summary_template_key is not None:
+    if has_template_key:
+        template_key = bindparam("review_template_key", type_=MeetingSummarySlot.template_key.type)
         selected_slot = one(MeetingSummarySlot, select(MeetingSummarySlot).where(
             MeetingSummarySlot.workspace_id == workspace_id,
             MeetingSummarySlot.meeting_id == meeting_id,
-            MeetingSummarySlot.template_key == selected_summary_template_key,
+            MeetingSummarySlot.template_key == template_key,
         ))
         rows["selected_slot"] = slots["selected"] = selected_slot
     outcome_models = []
@@ -1575,12 +1574,15 @@ async def _prefetch_meeting_review_reads(
         SummaryTemplate.version == Workspace.default_summary_template_version,
         SummaryTemplate.status == "active",
     ))
-    attempt_key = selected_summary_template_key or default_slot.template_key
+    attempt_key = (func.coalesce(func.nullif(template_key, ""), default_slot.template_key)
+                   if has_template_key else default_slot.template_key)
+    attempt_result_id = (bindparam("review_source_result_id", type_=ProcessingResult.id.type)
+                         if has_source_result else result.id)
     attempt = one(MeetingOutcomeGenerationAttempt, select(MeetingOutcomeGenerationAttempt).where(
         MeetingOutcomeGenerationAttempt.workspace_id == workspace_id,
         MeetingOutcomeGenerationAttempt.meeting_id == meeting_id,
         MeetingOutcomeGenerationAttempt.template_key == attempt_key,
-        MeetingOutcomeGenerationAttempt.processing_result_id == (source_result_id or result.id),
+        MeetingOutcomeGenerationAttempt.processing_result_id == attempt_result_id,
         MeetingOutcomeGenerationAttempt.media_revision_id == revision.id,
     ).order_by(MeetingOutcomeGenerationAttempt.created_at.desc(), MeetingOutcomeGenerationAttempt.id.desc()))
     rows.update({"accepted": accepted, "policy": policy, "normalization": normalization,
@@ -1592,9 +1594,32 @@ async def _prefetch_meeting_review_reads(
     for model in rows.values():
         query = query.outerjoin(model, true())
     query = query.outerjoin(archive, true())
-    loaded = (await db.execute(query.execution_options(populate_existing=True))).one()
+    return query.execution_options(populate_existing=True), tuple(rows)
+
+
+async def _prefetch_meeting_review_reads(
+    db: AsyncSession,
+    *,
+    meeting: Meeting,
+    viewer_user_id: UUID,
+    selected_summary_template_key: str | None,
+    source_result_id: UUID | None,
+) -> CabinetReadPrefetch:
+    """One row of bounded single-meeting reads; collections stay separate."""
+    workspace_id, meeting_id = meeting.workspace_id, meeting.id
+    query, row_names = _meeting_review_prefetch_query(
+        selected_summary_template_key is not None, source_result_id is not None,
+    )
+    params = {
+        "review_workspace_id": workspace_id,
+        "review_meeting_id": meeting_id,
+        "review_viewer_user_id": viewer_user_id,
+        "review_template_key": selected_summary_template_key,
+        "review_source_result_id": source_result_id,
+    }
+    loaded = (await db.execute(query, params)).one()
     workspace, *values, archive_audio = loaded
-    data = dict(zip(rows, values, strict=True))
+    data = dict(zip(row_names, values, strict=True))
     prefetch = CabinetReadPrefetch(workspace_id=workspace_id, viewer_user_id=viewer_user_id,
                                   cache_access=False)
     install_read_prefetch(db, prefetch)
