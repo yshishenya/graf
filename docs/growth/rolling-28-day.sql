@@ -1,4 +1,4 @@
--- Read-only calculation on the prepared weekly report inputs, never product tables.
+-- Read-only calculation of M03 and AC02 on the prepared report inputs.
 WITH report_window AS (
     SELECT :'window_start'::date AS first_day,
            :'window_end'::date AS end_day,
@@ -63,6 +63,9 @@ SELECT w.first_day, w.end_day, w.report_day, v.*, r.*,
        CASE WHEN confirmed_visits >= 300 THEN 'met'
             WHEN v.visit_coverage = 'complete' AND unknown_visits = 0 THEN 'not_met'
             ELSE 'unknown' END AS visit_target,
+       CASE WHEN confirmed_visits >= 100 THEN 'met'
+            WHEN v.visit_coverage = 'complete' AND unknown_visits = 0 THEN 'not_met'
+            ELSE 'unknown' END AS ac02_visit_target,
        CASE WHEN external_registrations >= 20 THEN 'met'
             WHEN full_window AND unknown_external_status = 0 THEN 'not_met'
             ELSE 'unknown' END AS external_registration_target
