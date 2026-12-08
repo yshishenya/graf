@@ -77,6 +77,10 @@ MEETING_TARGET_REGISTRY = (
     / "0030_meeting_target_registry.json"
 )
 PUBLIC_WEB_CONTEXT_ID = UUID(int=0)
+PUBLIC_GUIDE_LASTMOD = {
+    PROTOCOL_GUIDE_PATH: "2026-11-01",
+    ZOOM_GUIDE_PATH: "2026-10-27",
+}
 PUBLIC_SEARCH_PAGES = {
     "/transcription": (
         "Расшифровка аудио и видео в текст — ГРАФ",
@@ -523,7 +527,12 @@ async def public_sitemap(request: Request) -> Response:
         *PUBLISHED_CONTENT_PATHS,
         *PUBLIC_SEARCH_PAGES,
     )
-    urls = "".join(f"<url><loc>{base_url}{path}</loc></url>" for path in locations)
+    entries = []
+    for path in locations:
+        modified = PUBLIC_GUIDE_LASTMOD.get(path)
+        lastmod = f"<lastmod>{modified}</lastmod>" if modified is not None else ""
+        entries.append(f"<url><loc>{base_url}{path}</loc>{lastmod}</url>")
+    urls = "".join(entries)
     return Response(
         f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
         media_type="application/xml",
