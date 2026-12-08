@@ -119,6 +119,17 @@ Chrome 157 и WebKit 26.6 подтвердили 16 сравнений на ши
 [Черновик #8180](https://github.com/yshishenya/graf/pull/8180) ·
 [Метаданные](https://github.com/yshishenya/graf/actions/runs/48098273041).
 
+На новом исходнике прошли `governance-fast` и проверка Windows. Квитанция
+`governance-fast` принята штатным валидатором: SHA запрошенного и
+прочитанного исходника совпали, база и PR #8180 подтверждены, SHA-256
+журнала совпал с указанным в квитанции. Проверка macOS после изменения
+описания завершилась отказом при чтении GitHub API для исходного
+запуска. Первичная сборка Swift того же исходника ещё стояла в очереди.
+[Проверка кода](https://github.com/yshishenya/graf/actions/runs/48098107064) ·
+[Windows](https://github.com/yshishenya/graf/actions/runs/48098106743) ·
+[Сборка macOS](https://github.com/yshishenya/graf/actions/runs/48098106882) ·
+[Чтение исходной проверки macOS](https://github.com/yshishenya/graf/actions/runs/48098272295/job/147590467686).
+
 | Квитанция в `/private/tmp/graf-font-preload.UwSX8N` | SHA-256 |
 | --- | --- |
 | `versioned/compare.log` | `fcce424a2765d48ee3849e69c5c36ea9b292069d75ee84d2f8b5a15a5404370a` |
