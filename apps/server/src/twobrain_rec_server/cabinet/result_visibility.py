@@ -42,7 +42,6 @@ from twobrain_rec_server.db.models import (
 )
 from twobrain_rec_server.ingest.media_revisions import source_fingerprint_for_revision
 from twobrain_rec_server.outcomes.templates import OUTCOME_CATEGORIES, built_in_template_for_version
-from twobrain_rec_server.processing.fences import lock_meeting_fence
 from twobrain_rec_server.processing.results import complete_processing_result_clause
 from twobrain_rec_server.product_analytics.milestones import USEFUL_RESULT_TYPES
 
@@ -493,17 +492,10 @@ async def load_fresh_result_view_bindings(
     """
     from twobrain_rec_server.cabinet.queries import get_cabinet_meeting_review
 
-    meeting = await lock_meeting_fence(db, workspace_id=workspace_id, meeting_id=meeting_id)
-    if (
-        meeting is None or meeting.created_by_user_id != principal.user_id
-        or meeting.deletion_state != "none" or meeting.deleted_at is not None
-        or meeting.deletion_requested_at is not None
-    ):
-        return {}
     review = await get_cabinet_meeting_review(
         db, workspace_id=workspace_id, meeting_id=meeting_id, viewer_user_id=principal.user_id,
         selected_summary_template_key=selected_summary_template_key,
-        source_result_id=source_result_id, storage=None,
+        source_result_id=source_result_id, storage=None, lock_for_result_view=True,
     )
     if review is None:
         return {}

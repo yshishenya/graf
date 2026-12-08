@@ -168,6 +168,7 @@ from twobrain_rec_server.outcomes.progress import (
 )
 from twobrain_rec_server.outcomes.service import load_outcome_items
 from twobrain_rec_server.outcomes.templates import built_in_template_for_version
+from twobrain_rec_server.processing.fences import lock_meeting_fence
 from twobrain_rec_server.processing.results import (
     complete_processing_result_clause,
     effective_processing_result_query,
@@ -1667,17 +1668,26 @@ async def get_cabinet_meeting_review(
     invitation_encryption_key: bytes | None = None,
     recipient_proof: ShareRecipientAccessProof | None = None,
     result_view_selection: dict | None = None,
+    lock_for_result_view: bool = False,
 ) -> MeetingReviewResponse | None:
     if result_view_selection is not None:
         result_view_selection.clear()
     with _meeting_review_read_scope(db):
-        meeting = await db.scalar(
-            select(Meeting).where(
-                Meeting.workspace_id == workspace_id,
-                Meeting.id == meeting_id,
+        if lock_for_result_view:
+            meeting = await lock_meeting_fence(db, workspace_id=workspace_id, meeting_id=meeting_id)
+        else:
+            meeting = await db.scalar(
+                select(Meeting).where(
+                    Meeting.workspace_id == workspace_id,
+                    Meeting.id == meeting_id,
+                )
             )
-        )
-        if meeting is None:
+        if meeting is None or (lock_for_result_view and (
+            meeting.created_by_user_id != viewer_user_id
+            or meeting.deletion_state != "none"
+            or meeting.deleted_at is not None
+            or meeting.deletion_requested_at is not None
+        )):
             return None
         decision = await decide_meeting_access(
             db,
