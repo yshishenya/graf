@@ -945,6 +945,14 @@ GitHub подтвердил в черновике #8178 три файла, дв�
 [Черновик PR #8178](https://github.com/yshishenya/graf/pull/8178) ·
 [Запуск метаданных](https://github.com/yshishenya/graf/actions/runs/48063479536).
 
+GitHub завершил `governance-fast`, `macos-pr` со сборкой и тестами Swift
+и диагностику Windows на том же исходнике. Все три кодовых запуска прошли.
+Общий `validate-pr-checks.py` вернул `latest code run or gate is not successful`.
+Обязательная проверка метаданных остаётся препятствием для слияния.
+[Код](https://github.com/yshishenya/graf/actions/runs/48063479817) ·
+[macOS](https://github.com/yshishenya/graf/actions/runs/48063479954) ·
+[Windows](https://github.com/yshishenya/graf/actions/runs/48063479750).
+
 Учебный профиль проверяет серверную обработку `Origin: null`. Для полного
 FR-022 остаются журналы первого запроса рабочего прокси, установленное
 приложение, выпуск и приёмка с действующим провайдером.
