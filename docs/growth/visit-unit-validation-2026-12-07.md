@@ -1120,6 +1120,83 @@ M01. Например, 25 проверенных внешних визитов �
 | `.dev/growth/ac02-rolling-readout-20261209/results.txt` | `0b7fa9131ac5911ffe4f670c9b277229fd52fa3f1713f8a3a33bc88a4986e6d5` |
 | `.dev/growth/ac02-rolling-readout-20261209/prior-regression.txt` | `53ddaab335e8fd06b29f9aeed63c8beeef535e6e7713e7d073225968833cf85f` |
 
+### Повторяемость бесплатного источника для AC06
+
+В [недельном отчёте](weekly-visits.sql) `eligible_sources` содержит
+нормализованные источники хотя бы одного подтверждённого допустимого
+визита. Список доступен и при частичном охвате. Источник с нулём визитов,
+неизвестная атрибуция и исключённые обращения в него не входят.
+`repeated_sources` по-прежнему проверяет два разных дня внутри одного окна
+M01. Для AC06 используем календарные недели с понедельника по воскресенье
+по Москве. Сравниваем разные завершённые недели, поэтому повторная выгрузка
+одной недели не даёт второй случай.
+
+Для сверки используются обезличенные итоговые таблицы:
+
+- `accepted_weekly_visits(first_day date, end_day date, eligible_sources jsonb)` —
+  строки из проверенных недельных отчётов. `end_day` — исключающая граница.
+- `source_activation_evidence(source text, activated_accounts bigint)` —
+  число подтверждённых первых активаций из данного бесплатного источника
+  после T0 к дате отчёта. Правило AC04 применяется к каждой активации:
+  новый внешний аккаунт, принятая после T0 запись, готовый результат и его
+  видимое открытие владельцем. Источник подтверждается на той же когорте.
+- `source_delivery_evidence(source text, actual_minutes bigint, instructions_verified boolean)` —
+  фактически записанное время работы с каналом и подтверждение, что
+  существует воспроизводимая инструкция продолжения. Плановая оценка
+  трудозатрат остаётся `NULL`.
+
+Таблицы активаций и работы с каналом содержат по одной проверенной строке
+на источник к `report_day`. При конфликте между выгрузками подтверждение
+оставляют пустым до сверки.
+
+```sql
+WITH repeated AS (
+    SELECT origin.source, count(DISTINCT w.first_day) AS confirmed_weeks
+    FROM accepted_weekly_visits w
+    CROSS JOIN LATERAL jsonb_array_elements_text(w.eligible_sources) AS origin(source)
+    WHERE w.end_day - w.first_day = 7
+      AND extract(isodow FROM w.first_day) = 1
+      AND w.end_day <= :'report_day'::date
+      AND nullif(btrim(origin.source), '') IS NOT NULL
+    GROUP BY origin.source
+    HAVING count(DISTINCT w.first_day) >= 2
+)
+SELECT r.source, r.confirmed_weeks,
+       CASE WHEN EXISTS (
+                    SELECT 1 FROM source_activation_evidence a
+                    WHERE a.source = r.source AND a.activated_accounts > 0
+                 ) AND EXISTS (
+                    SELECT 1 FROM source_delivery_evidence d
+                    WHERE d.source = r.source
+                      AND d.actual_minutes >= 0 AND d.instructions_verified IS TRUE
+                 ) THEN 'met' ELSE 'unknown' END AS ac06
+FROM repeated r
+ORDER BY r.source;
+```
+
+Хотя бы одна строка `met` подтверждает весь критерий. Отсутствие строк
+в выборке означает, что повторяемость не доказана этой сверкой. Наличие
+визитов в двух неделях при пробеле в активации, трудозатратах или инструкции
+даёт `unknown` для AC06. Отчёты источников с разной классификацией визитов
+нельзя объединять по совпадению текстовой метки.
+
+На PostgreSQL 14.13 прошли десять профильных проверок AC06 и 24 прежних
+проверки M01/M02 с учебными датами начала визитов. В основном сценарии
+каждая неделя имела только один день с визитами Product Radar. Визиты из
+обеих недель подтвердили повтор источника. Пропуск активации или
+отсутствие учтённых трудозатрат оставляли AC06 неизвестным. Повторы
+выгрузок, незавершённые и смещённые окна, нулевые и исключённые наблюдения
+не создали ложное подтверждение. Учебная база удалена.
+Приёмка рабочего источника, активаций и AC06 остаётся открытой.
+
+| Проверенный материал | SHA-256 |
+| --- | --- |
+| `weekly-visits.sql` | `b25e4f0341c054d60d21e57bd3f825916dafedad23f8c8b1f99f785b57e7b794` |
+| SQL сверки AC06 выше | `0f78bf57b6d7772c8352e4a4a619ea5019c1ba1e7c99abfac1c81329a6278f8e` |
+| `.dev/growth/ac06-weekly-sources-20261209/check.py` | `51c8c7340d3d26d3bb6f2e3cfb298b16162595cfcc4bb3b7dcb806a11087d484` |
+| `.dev/growth/ac06-weekly-sources-20261209/results.txt` | `042304a54f6e71154496e3264fddb4c720c027b214d443721cfd0efbe900a298` |
+| `.dev/growth/ac06-weekly-sources-20261209/prior-regression.txt` | `8216520f56bea6154c01627b6a4206daed1421135aa1f396b38b8cc67a119c42` |
+
 ## Сквозной расчёт недельной цели — 8 декабря
 
 [Запрос недельных визитов](weekly-visits.sql) считает M01 и подготавливает

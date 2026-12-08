@@ -35,16 +35,19 @@ WITH report_window AS (
            coalesce(sum(visits) FILTER (WHERE qualification = 'unknown'), 0) AS unknown_visits,
            coalesce(sum(visits) FILTER (WHERE qualification = 'excluded'), 0) AS excluded_visits
     FROM m01_day_rows
-), repeating AS (
-    SELECT source, count(DISTINCT visit_day) AS days
+), eligible_days AS (
+    SELECT visit_day, source, medium, campaign, content, signature_confirmed
     FROM m01_day_rows
     WHERE qualification = 'eligible' AND visits > 0
+), repeating AS (
+    SELECT source, count(DISTINCT visit_day) AS days
+    FROM eligible_days
     GROUP BY source
     HAVING count(DISTINCT visit_day) >= 2
 ), signatures AS (
     SELECT DISTINCT source, medium, campaign, content
-    FROM m01_day_rows
-    WHERE qualification = 'eligible' AND visits > 0 AND signature_confirmed
+    FROM eligible_days
+    WHERE signature_confirmed
 )
 SELECT w.first_day, w.end_day, w.coverage, t.*,
        coalesce((SELECT jsonb_object_agg(source, days) FROM repeating), '{}'::jsonb) AS repeated_sources,
@@ -67,5 +70,7 @@ SELECT w.first_day, w.end_day, w.coverage, t.*,
                           ) ORDER BY source, medium, campaign, content)
                           FROM signatures s), '[]'::jsonb)
            ELSE '[]'::jsonb
-       END AS accepted_m01_signatures
+       END AS accepted_m01_signatures,
+       coalesce((SELECT jsonb_agg(DISTINCT source ORDER BY source) FROM eligible_days), '[]'::jsonb)
+           AS eligible_sources
 FROM valid_window w CROSS JOIN totals t;
