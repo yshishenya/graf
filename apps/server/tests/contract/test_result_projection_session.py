@@ -1,7 +1,8 @@
 """Actual Session entry points and connection bypass on disposable PostgreSQL."""
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import JSON, Integer, Text, event, insert, select, text
@@ -9,6 +10,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from tests.contract.test_result_visibility import _run
 from tests.fakes.auth_contexts import USER_ID, WORKSPACE_ID, principal
+from twobrain_rec_server.cabinet import result_projection_session as projection_session
 from twobrain_rec_server.cabinet.result_projection_budget import ProjectionBudgetExceeded
 from twobrain_rec_server.cabinet.result_projection_session import result_projection_session
 from twobrain_rec_server.db.tenant_context import WorkspaceAuthContext
@@ -25,6 +27,31 @@ class Probe(ProbeBase):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     body: Mapped[str] = mapped_column(Text)
     details: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+def test_statement_timeout_updates_only_shorten_the_remaining_budget(monkeypatch):
+    remaining = 510
+    clock = SimpleNamespace(time=lambda: 10 - (remaining + 0.25) / 1000)
+    monkeypatch.setattr(projection_session, "asyncio", SimpleNamespace(get_running_loop=lambda: clock))
+    commands = []
+    owner = SimpleNamespace(
+        deadline=10, _statement_ms=500, failed=False, budget=SimpleNamespace(failed=False),
+        checkpoint=lambda: None, _permit=nullcontext, _connection=SimpleNamespace(execute=commands.append),
+    )
+    owner._refuse = lambda: projection_session.ResultProjectionSession._refuse(owner)
+
+    for remaining in range(510, 0, -1):
+        projection_session.ResultProjectionSession._limit_statement(owner)
+        assert 1 <= owner._statement_ms <= min(500, remaining)
+
+    remaining = 0
+    with pytest.raises(ProjectionBudgetExceeded):
+        projection_session.ResultProjectionSession._limit_statement(owner)
+    assert owner.failed and owner.budget.failed
+    expected = [*range(490, 0, -10), *range(9, 0, -1)]
+    assert [command.text for command in commands] == [
+        f"SET LOCAL statement_timeout = '{milliseconds}ms'" for milliseconds in expected
+    ]
 
 
 @pytest.mark.parametrize("next_action", ["checkpoint", "read", "exit"])

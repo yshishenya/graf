@@ -140,6 +140,9 @@ class ResultProjectionSession:
         milliseconds = min(500, int((self.deadline - asyncio.get_running_loop().time()) * 1000))
         if milliseconds < 1:
             self._refuse()
+        # Round down so a small time change does not consume another SQL slot.
+        if milliseconds >= 10:
+            milliseconds -= milliseconds % 10
         if milliseconds < self._statement_ms:
             statement = text(f"SET LOCAL statement_timeout = '{milliseconds}ms'")
             with self._permit(statement):
