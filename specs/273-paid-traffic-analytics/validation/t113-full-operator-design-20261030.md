@@ -120,11 +120,15 @@ Runtime остаётся read-only; запись marker разрешена то�
    полный source RR snapshot текущего ledger/closure/category disposition и
    текущие основания/раскрытие/access/until_decision/resource checks. История
    маркетинга до T0 не проверяется; текущее состояние и обязанности проверяются.
-6. Только теперь PostgreSQL clock_timestamp() задаёт T0; в том же закрытом
-   source snapshot проверяются все user_identities.created_at: NULL/будущее >T0
-   запрещает старт. Нет новых writers. history_proof_sha256 хеширует T0/binding/
+6. Только теперь в новом снимке PostgreSQL один вызов `clock_timestamp()`
+   задаёт T0. Снимок должен начаться после подтверждённой остановки записи
+   и завершения действующих транзакций. В этой же транзакции штатная роль
+   обслуживания с действующим контекстом и проверенной политикой RLS читает
+   все `user_identities.created_at`. `NULL`, бесконечное время или время
+   после T0 запрещают старт. Нет новых writers. history_proof_sha256 хеширует T0/binding/
    текущие schema/roles/ledger/lifecycle coverage digests и результат этого счёта,
    без списка клиентов. Все post-T0 события до initial отсутствуют по построению.
+   [Проверка снимка и границ](t113-platform-invalidation-design-20261031.md#снимок-postgresql-для-установления-t0--9-декабря).
 7. Начальный JSON формата INITIAL_FIELDS строится из этого результата. Перед
    созданием marker в том же lock inode необратимо меняется на attempted+digest,
    fsync. Затем initial.json создаётся только O_CREAT|O_EXCL|O_NOFOLLOW0600,
