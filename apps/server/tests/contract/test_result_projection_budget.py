@@ -288,7 +288,19 @@ def test_cumulative_rows_and_empty_original_query(postgres_seeded_database_url):
         async with sessions() as db:
             await _prepare(db)
             empty = ProjectionReadBudget()
-            await _check(db, empty, select(_PROBE.c.j))
+            query_count = 0
+            connection = (await db.connection()).sync_connection
+
+            def capture(conn, cursor, statement, parameters, context, executemany):
+                nonlocal query_count
+                query_count += 1
+
+            event.listen(connection, "before_cursor_execute", capture)
+            try:
+                await _check(db, empty, select(_PROBE.c.j))
+            finally:
+                event.remove(connection, "before_cursor_execute", capture)
+            assert query_count == 1
             assert (empty.rows, empty.raw_bytes, empty.json_nodes) == (0, 0, 0)
             await db.execute(text("INSERT INTO t112_projection_probe(id) SELECT generate_series(1,4096)"))
             budget = ProjectionReadBudget()

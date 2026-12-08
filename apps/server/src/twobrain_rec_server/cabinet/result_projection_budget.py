@@ -189,7 +189,8 @@ class ProjectionReadBudget:
                     or self.raw_bytes > _TOTAL_BYTES or row_bytes > _ROW_BYTES
                     or field_bytes > _FIELD_BYTES):
                 raise ProjectionBudgetExceeded
-            shape = _shape_query(source)
+            # An empty result in this snapshot has no JSON nodes to inspect.
+            shape = _shape_query(source) if rows else None
             if shape is not None:
                 nodes, depth = connection.execute(shape, parameters or {}).one()
                 self.json_nodes += int(nodes)
