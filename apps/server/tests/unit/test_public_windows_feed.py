@@ -69,6 +69,8 @@ def test_published_release_is_returned_with_its_public_url(tmp_path: Path) -> No
         {"publisher": "  "},
         {"version": "2026.12.08"},
         {"version": "2026.12.08.70000"},
+        {"version": "2026.12.08.²"},
+        {"version": "2026.12.08.١٢"},
         {"digest": "A" * 64},
         {"digest": "abc"},
         {"appinstaller": "../GRAF-Windows.appinstaller"},

@@ -52,7 +52,11 @@ def _valid_quad(version: object) -> bool:
     if not isinstance(version, str):
         return False
     parts = version.split(".")
-    if len(parts) != 4 or not all(part.isdigit() and len(part) <= 5 for part in parts):
+    # isdigit() also accepts non-ASCII digits such as superscripts, which int()
+    # then rejects; require plain ASCII decimal before any conversion.
+    if len(parts) != 4 or not all(
+        part.isascii() and part.isdigit() and len(part) <= 5 for part in parts
+    ):
         return False
     return all(int(part) <= 65535 for part in parts)
 
