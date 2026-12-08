@@ -1244,7 +1244,14 @@ SELECT count(*) FILTER (WHERE outcome IN ('free_verified', 'known_other', 'sourc
        count(*) FILTER (WHERE outcome = 'fully_refunded') AS fully_refunded
 FROM outcomes
 HAVING :'window_start'::timestamptz < :'window_end'::timestamptz
-   AND NOT EXISTS (SELECT FROM payments GROUP BY payment_key HAVING count(*) > 1)
+   AND NOT EXISTS (
+       SELECT FROM verified_customers
+       GROUP BY customer_key HAVING customer_key IS NULL OR count(*) > 1
+   )
+   AND NOT EXISTS (
+       SELECT FROM payments
+       GROUP BY payment_key HAVING payment_key IS NULL OR count(*) > 1
+   )
    AND NOT EXISTS (
        SELECT FROM payments p
        LEFT JOIN verified_customers c USING (customer_key) WHERE c.customer_key IS NULL
@@ -1263,9 +1270,34 @@ HAVING :'window_start'::timestamptz < :'window_end'::timestamptz
 границы T0 и периода, смена часового пояса, неизвестные суммы, неразличимые
 покупки и отказ доступа. При конфликте ключа платежа или платеже без
 подтверждённой привязки к клиенту запрос вернул пустой результат.
-Контрольная сумма проверенного блока
+Контрольная сумма исходного проверенного блока
 `139eeca954c165a9c76d55cbf9cacae5ab11e95359a04627245a1f1db6215dca`.
 Запрос не исполнялся на рабочей базе или в рабочем магазине.
+
+### Защита от двойного зачёта — 8 декабря
+
+Прежний запрос мог вернуть три первых оплаты из бесплатных источников
+при двух клиентах. Это воспроизвелось, когда в выгрузке один ключ клиента
+имел две разные даты первого создания. Новая проверка требует ровно
+одну строку на каждый ключ клиента и заполненные ключи клиента и платежа.
+Выгрузка с нарушением возвращает пустой результат. В отчёте за такое
+окно показатель остаётся неизвестным. Одинаковые повторные наблюдения
+одного платежа продолжают объединяться в одну запись.
+
+На изолированной PostgreSQL 14.13 прошли 11 сценариев на обеих версиях
+запроса. Два клиента с дублем больше не дают ложные три оплаты. Ввод
+с пропущенным ключом клиента или платежа, повторной строкой клиента,
+общим ключом платежа у разных клиентов и платежом без клиента отклонён.
+Три разные покупки сохранили зачёт, включая частичный возврат. Полный
+возврат первой покупки, неизвестный возврат и неизвестный источник
+сохранили свои категории. Временная база удалена.
+
+SHA-256 SQL с завершающим переводом строки:
+`657eeafcd77c80e43acac38cef8d953f41e143a80f2f76d45ace91bec90eb532`.
+В `/private/tmp/graf-growth-first-payment.RPFAfc` сохранены
+`check_report.py` (`03d3ec0805796bd5194a903346f03c123d863038f507aebd314b7c8034e7e3d4`)
+и `final.log` (`709041e805ed7d764a2b458a5c4333a74564ca578e5a1b443c73a03203ee5cdd`).
+Сверка рабочего магазина и банковских зачислений остаётся открытой.
 
 ## Исправление чтения отказа: состояние PR #8011
 
