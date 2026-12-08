@@ -884,10 +884,14 @@ def test_http_inspection_renewal_and_pair_keep_original_size_limits(
 ):
     import sys
 
+    from twobrain_rec_server.cabinet import result_projection_session as projection_session
     from twobrain_rec_server.cabinet.result_projection_session import ResultProjectionSession
 
     first_refusals = {}
+    work_timeouts = {}
     refuse = ResultProjectionSession._refuse
+    timeout_at = asyncio.timeout_at
+    context_code = projection_session._result_session_context.__wrapped__.__code__
 
     def observed_refuse(owner):
         first_refusals.setdefault(id(owner), dict(
@@ -899,7 +903,17 @@ def test_http_inspection_renewal_and_pair_keep_original_size_limits(
         ))
         return refuse(owner)
 
+    def observed_timeout_at(when):
+        timeout = timeout_at(when)
+        frame = sys._getframe(1)
+        if frame.f_code is context_code:
+            owner = frame.f_locals["owner"]
+            if when == owner.deadline and asyncio.current_task() is owner._task:
+                work_timeouts[id(owner)] = timeout
+        return timeout
+
     monkeypatch.setattr(ResultProjectionSession, "_refuse", observed_refuse)
+    monkeypatch.setattr(asyncio, "timeout_at", observed_timeout_at)
 
     async def scenario(engine):
         ordinary = envelope.startswith("hour")
@@ -927,10 +941,15 @@ def test_http_inspection_renewal_and_pair_keep_original_size_limits(
                 owner = http_period[-1]["owner"]
                 assert 7_900_000 < owner.budget.raw_bytes <= 8 * 1024 * 1024
                 assert owner.budget.failed and owner.sql_count <= 128
-                refusal = first_refusals[id(owner)]
-                assert refusal["origin"] == "checkpoint" and refusal["expired"]
-                assert not refusal["failed"] and (not refusal["budget_failed"] or refusal["numeric"])
-                assert refusal["same_task"] and not refusal["pending"]
+                refusal = first_refusals.get(id(owner))
+                if refusal is None:
+                    # A suspended operation can be cancelled before the next checkpoint.
+                    timeout = work_timeouts.get(id(owner))
+                    assert timeout is not None and timeout.expired()
+                else:
+                    assert refusal["origin"] == "checkpoint" and refusal["expired"]
+                    assert not refusal["failed"] and (not refusal["budget_failed"] or refusal["numeric"])
+                    assert refusal["same_task"] and not refusal["pending"]
                 allowed = False
             if allowed:
                 assert len(proofs) >= (601 if ordinary else 2)
