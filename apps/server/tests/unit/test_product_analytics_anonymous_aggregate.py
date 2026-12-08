@@ -273,6 +273,8 @@ def test_minimum_bucket_size_rule_hides_small_buckets() -> None:
     assert disclosure["minimum_bucket_size"] == MINIMUM_AGGREGATE_BUCKET_SIZE
     assert disclosure["suppressed_buckets"] == 2
     assert "not disclosed" in disclosure["caveat"]
+    assert build_minimum_bucket_size_disclosure()["suppressed_buckets"] is None
+    assert build_minimum_bucket_size_disclosure(suppressed_buckets=0)["suppressed_buckets"] == 0
 
 
 def test_report_criteria_combine_traffic_class_and_bucket_size() -> None:

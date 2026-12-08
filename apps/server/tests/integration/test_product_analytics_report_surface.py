@@ -81,6 +81,12 @@ def test_reports_endpoint_hides_unverified_consent_but_computes_the_cost(
                 {"visits": 40, "surface": "public_download", "landing_path": "/download"},
                 {"visits": 30, "surface": "public_signup_completed", "landing_path": "/sign-up"},
                 {"visits": 70, "surface": "public_installer_delivery", "campaign": "brand-search"},
+                {
+                    "visits": 2,
+                    "surface": "public_installer_delivery",
+                    "landing_path": "/download",
+                    "campaign": "brand-search",
+                },
             ],
         )
     )
@@ -99,6 +105,8 @@ def test_reports_endpoint_hides_unverified_consent_but_computes_the_cost(
     assert share["denominator_source"] is None
     assert share["published"] is False
     assert payload["aggregate_state"] == "measured"
+    assert payload["minimum_bucket_size"]["minimum_bucket_size"] == 3
+    assert payload["minimum_bucket_size"]["suppressed_buckets"] is None
     assert payload["cost_per_result"]["results_by_campaign"]["brand-search"]["installer_downloads"] == 70
     rows = {row["label"]: row for row in payload["cost_per_result"]["report"]["rows"]}
     assert rows["brand-search"]["cost_per_result"] == 5000.0
