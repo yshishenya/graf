@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import gc
 import hmac
 import json
 import re
@@ -72,6 +73,13 @@ async def _real_app(engine, *, ordinary=False):
     return app, sessions, session_id, review, current, old
 
 
+@pytest.fixture(autouse=True)
+def collect_retired_http_apps():
+    yield
+    # Each case disposes its own app and engine; reclaim their cycles between cases.
+    gc.collect()
+
+
 @pytest.fixture
 def http_period(monkeypatch):
     observations = []
@@ -100,7 +108,15 @@ def http_period(monkeypatch):
                 event.remove(owner._connection, "commit", commit)
 
     monkeypatch.setattr(ingest.ProductAnalyticsIngestService, "_result_period_context", period)
-    return observations
+    yield observations
+    try:
+        assert all(
+            facts["owner"].failed and not facts["owner"]._listeners
+            and not facts["owner"].db.in_transaction()
+            for facts in observations
+        )
+    finally:
+        observations.clear()
 
 
 def _proofs(html):
