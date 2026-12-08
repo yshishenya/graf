@@ -5,94 +5,62 @@
 подходит: это текущие активные участники одной корпоративной рабочей области;
 даты фильтруют дневные показатели использования, а не дату создания аккаунта.
 
-Ниже разовый запрос для штатной роли с полной видимостью обеих таблиц.
-Он не запрашивает имена, адреса, идентификаторы или строки пользователей.
-Перед исполнением оператор подтверждает рабочую БД и область видимости роли.
+## Агрегат через штатную роль оператора
+
+[Запрос сверки](operator-registration-reconciliation.sql) использует
+предварительно разрешённый профиль штатной роли
+`twobrain_rec_maintenance` и контекст `operator_diagnostics` в транзакции
+`REPEATABLE READ READ ONLY`. Он сверяет БД, роль, право чтения и действующую
+политику видимости. PostgreSQL также проверяет доступ к `auth_sessions`,
+на которую ссылается политика таблицы аккаунтов. Запрос возвращает только
+агрегаты и не меняет права или конфигурацию.
+[Правило роли и видимости в T123](https://github.com/yshishenya/graf/blob/1a146f6b353524a770df13e8d94257b8a6f9f1e5/specs/273-paid-traffic-analytics/contracts/operator-monitor.md).
+
+Перед исполнением оператор подтверждает рабочую БД и штатный профиль
+libpq. Переменные psql `expected_database` и `operator_id` содержат ожидаемое
+имя БД и утверждённый служебный идентификатор. `since` и `until` задают
+начало и исключающий конец окна с явным смещением или `Z`. Для исходной
+исторической сверки это `2026-11-02T00:00:00Z` и `2026-11-09T00:00:00Z`.
+Для нового периода после T0 дополнительно указывается фактический
+серверный `accepted_t0`. Отсутствие этой переменной оставляет агрегат
+историческим.
+
 `excluded_ids` и `external_ids` — UUID-массивы из разрешённой операторской
-классификации, которую не нужно прикладывать к отчёту. Если такой классификации
-нет, оставить оба пустыми: новые аккаунты будут в группе с неизвестным
-статусом, даже если для них есть метка кампании. Реальные списки подставляются
-только через разрешённый закрытый сеанс оператора, где параметры не попадут
-в командную строку или журналы клиента и сервера. Если такой путь не
-подтверждён, исполнить без списков и сохранить статус как неизвестный.
+классификации. Если её нет или профиль не позволяет передать списки без
+записи в командную строку или журналы, переменные оставляют пустыми.
+При неполной классификации оставшиеся новые аккаунты получают
+`status_unknown`, даже если у них есть метка кампании. В ответе есть
+период, T0 при его наличии и агрегаты, без идентификаторов, имён и адресов.
 
-Запрос объединяет известные слияния и относит аккаунт к дате самой ранней
-записи в его цепочке. Исключение любой записи цепочки имеет приоритет над
-подтверждением внешнего статуса. Источник признаётся связанным, только если
-на оставшемся аккаунте к концу периода записан непустой `source` с признаком
-`linked`; слабая, отсутствующая или слишком поздняя запись остаётся неизвестной.
-Это сверка по сохранившимся записям и известным слияниям: она не восстанавливает
-стёртые записи и не объединяет аккаунты по предполагаемому общему владельцу.
+Известные слияния дают одну регистрацию по дате самой ранней записи.
+Исключение любой записи цепочки имеет приоритет. Если часть цепочек
+недостижима, отчёт возвращает `unavailable`. `source_on_current_account`
+показывает наличие связанной метки на итоговом аккаунте до конца окна.
+Для M02 нужны отдельные доказательства привязки при создании и конкретного
+визита. Отчёт учитывает сохранившуюся историю. При `unavailable`, ошибке
+или неполной видимости числа не переносятся в отчёт роста.
 
-```sql
-\set ON_ERROR_STOP on
-\if :{?excluded_ids}
-\else
-    \set excluded_ids '{}'
-\endif
-\if :{?external_ids}
-\else
-    \set external_ids '{}'
-\endif
+### Проверка штатной роли с действующей политикой PostgreSQL
 
-BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
-SET LOCAL row_security = on;
-SET LOCAL statement_timeout = '15s';
-SET LOCAL lock_timeout = '2s';
-SELECT has_table_privilege('public.user_identities', 'SELECT')
-   AND has_table_privilege('public.client_acquisition_attributes', 'SELECT')
-   AND NOT row_security_active('public.user_identities')
-   AND NOT row_security_active('public.client_acquisition_attributes') AS full_read
-\gset
-\if :full_read
-WITH RECURSIVE lineage(account_id, member_id, created_at) AS (
-    SELECT id, id, created_at
-    FROM public.user_identities
-    WHERE merged_into_user_id IS NULL
-      AND created_at >= TIMESTAMPTZ '2026-11-02 00:00:00+00'
-    UNION ALL
-    SELECT l.account_id, u.id, u.created_at
-    FROM lineage l
-    JOIN public.user_identities u ON u.merged_into_user_id = l.member_id
-), cohort AS (
-    SELECT account_id,
-           CASE
-               WHEN bool_or(member_id = ANY (:'excluded_ids'::uuid[])) THEN 'excluded'
-               WHEN bool_or(member_id = ANY (:'external_ids'::uuid[])) THEN 'external_verified'
-               ELSE 'status_unknown'
-           END AS account_class
-    FROM lineage
-    GROUP BY account_id
-    HAVING min(created_at) >= TIMESTAMPTZ '2026-11-02 00:00:00+00'
-       AND min(created_at) <  TIMESTAMPTZ '2026-11-09 00:00:00+00'
-)
-SELECT account_class, count(c.account_id) AS accounts,
-       count(a.account_id) AS source_linked,
-       count(c.account_id) - count(a.account_id) AS source_unknown
-FROM (VALUES ('excluded'), ('external_verified'), ('status_unknown')) AS classes(account_class)
-LEFT JOIN cohort c USING (account_class)
-LEFT JOIN public.client_acquisition_attributes a ON a.account_id = c.account_id
-   AND a.attribution_confidence = 'linked'
-   AND nullif(btrim(a.source), '') IS NOT NULL
-   AND a.captured_at < TIMESTAMPTZ '2026-11-09 00:00:00+00'
-GROUP BY account_class
-ORDER BY account_class;
-\else
-    \echo unavailable: role does not have full table visibility
-\endif
-ROLLBACK;
-```
+На учебном PostgreSQL 17 с миграциями выпуска прежняя форма запроса
+отказала штатной роли, поскольку требовала отсутствия действующего RLS.
+Первый запуск новой формы обнаружил дополнительную зависимость политики
+от права `SELECT` на `auth_sessions`. Запрос теперь проверяет это право
+заранее и при его отсутствии возвращает `unavailable`.
 
-При `unavailable`, ошибке или неполном периоде числа в отчёт
-не переносятся. При успешной сверке `external_verified` — подтверждённая
-часть; ненулевая `status_unknown` оставляет итоговое число внешних регистраций
-неизвестным. Метка источника сама по себе не делает аккаунт внешним.
+Финальный прогон прошёл 13 сценариев. Штатная роль получила агрегаты
+для точного окна. Обычная роль с `SELECT`, неверная БД, незавершённый
+период, дата без смещения, отключённая либо дополнительно ограниченная
+политика и пропущенное право не вернули чисел. Проверены граница T0, слияние и отдельная группа с
+неизвестным статусом. Временная база удалена. Рабочая сверка через оператора
+ожидается по прежнему запросу.
+[Историческая форма запроса](https://github.com/yshishenya/graf/blob/b9a1742de27d034935169870ad717ef723368868/docs/growth/registration-reconciliation-2026-11-10.md).
 
-Проверено на временной PostgreSQL 14.13 с учебными строками и ограниченной
-ролью: границы окна одинаковы при UTC и Europe/Istanbul, слияния по обе
-стороны границы не искажают когорту, исключение имеет приоритет, пустая
-когорта даёт нули, ограничение видимости или отсутствие `SELECT` даёт
-`unavailable` без чисел. На рабочей БД запрос не исполнялся.
+| Проверенный материал | SHA-256 |
+| --- | --- |
+| `operator-registration-reconciliation.sql` | `5d83c5395808382edde7a8338ae547ebc93cfc3ba4001deefcf48404333d3fb5` |
+| `.dev/growth/operator-registration-rls-20261208/test_operator_registration.py` | `8f447940406700349a261a0859c53189b653c6287b002b84434ef1b0db072ded` |
+| `.dev/growth/operator-registration-rls-20261208/pytest.log` | `530c9b43ebd3480520ef5d1425cf27d8cef67cbc3a37ae92694a1cb6e85421fd` |
 
 ## Сверка регистраций с источниками M01
 
