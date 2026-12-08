@@ -265,14 +265,20 @@ G042 сохраняет открытый пункт о фактическом п
 Обязательный процесс `pr-metadata` получил `startup_failure` до первого
 задания. [Запуск проверки метаданных](https://github.com/yshishenya/graf/actions/runs/48153466998).
 
-Для этого SHA запущены проверки кода. Их состояние проверяется отдельно
-от результата метаданных. Независимое ревью обновлённого исходника
-остаётся открытым.
+Для этого SHA прошли `governance-fast`, `macos-pr` со сборкой и тестами
+Swift и диагностические тесты Windows x64. Последующие проверки
+подтвердили использование результатов для того же SHA. Общий валидатор
+`validate-pr-checks.py` отказал в приёмке, а обязательный `pr-metadata`
+зафиксирован с `startup_failure` и нулём заданий. GitHub показывает
+`blocked`. Независимое ревью обновлённого исходника остаётся открытым.
 [governance-fast](https://github.com/yshishenya/graf/actions/runs/48153400934) ·
 [macos-pr](https://github.com/yshishenya/graf/actions/runs/48153401195) ·
-[Windows](https://github.com/yshishenya/graf/actions/runs/48153401002).
+[Windows](https://github.com/yshishenya/graf/actions/runs/48153401002) ·
+[Повторное использование кода](https://github.com/yshishenya/graf/actions/runs/48153466446) ·
+[Повторное использование macOS](https://github.com/yshishenya/graf/actions/runs/48153466460).
 
 | Локальный материал в `.dev/growth/g042-square-card-20261208` | SHA-256 |
 | --- | --- |
 | `common-base-parity.log` | `eac87d58294fdaccff35e07e656e5c25161f6900cebafcb70bde0ef79d5ab5b8` |
 | `pr-8177-candidate.md` | `b76e81330f4d37005b6c99d02ca3ff9028ec05205f810979d92c08b1165fdc8d` |
+| `g042-pr-checks-terminal.log` | `6c3b9d67794d07a9db05311ebe4584cf8d849f446384fc595c65e694d6569db3` |
