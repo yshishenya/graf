@@ -55,7 +55,16 @@ SELECT w.first_day, w.end_day, w.coverage, t.*,
        END AS m01,
        CASE
            WHEN confirmed_visits >= 25 AND EXISTS (SELECT 1 FROM repeating)
-           THEN coalesce((SELECT jsonb_agg(to_jsonb(s) ORDER BY source, medium, campaign, content)
+           THEN coalesce((SELECT jsonb_agg(to_jsonb(s) || jsonb_build_object(
+                              'window_start', w.first_day,
+                              'window_end', w.end_day,
+                              'signature_scope_complete',
+                                  w.coverage = 'complete' AND t.unknown_visits = 0 AND NOT EXISTS (
+                                      SELECT 1 FROM m01_day_rows r
+                                      WHERE r.qualification = 'eligible' AND r.visits > 0
+                                        AND NOT r.signature_confirmed
+                                  )
+                          ) ORDER BY source, medium, campaign, content)
                           FROM signatures s), '[]'::jsonb)
            ELSE '[]'::jsonb
        END AS accepted_m01_signatures
