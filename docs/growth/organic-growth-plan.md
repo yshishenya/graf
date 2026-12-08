@@ -2458,6 +2458,23 @@ diff check PASS; в нём код не менялся. Последующие п
   появился, основа и исходник прежние, PR открыт и заблокирован.
   [Инцидент](https://stspg.io/cnznxb68y8n8) ·
   [Отказ запуска](https://github.com/yshishenya/graf/actions/runs/48003927822).
+- [x] Проверить масштаб отказа `pr-metadata` 7–8 декабря. Все 46 запусков
+  в выборке (26 исходных SHA) завершились `startup_failure`. У запуска
+  #8174 нет заданий и результатов проверок в наборе GitHub. Actions в
+  репозитории включены, все действия разрешены, процесс `pr-metadata`
+  активен. Последний успешный запуск в ответе API датирован 24 ноября.
+  У публичных запусков Oppia и KubeStellar API подтвердил событие
+  `pull_request_target`, исход `startup_failure` и ноль заданий. QwenPaw
+  и mcp-execution сообщили о том же симптоме. Причина и срок восстановления
+  неизвестны. Для слияния нужен успешный `pr-metadata` на точном исходнике
+  и проверенной основе. Настройки и обязательные проверки сохраняются.
+  [Последний успех](https://github.com/yshishenya/graf/actions/runs/45309539522) ·
+  [Первый запуск выборки](https://github.com/yshishenya/graf/actions/runs/47861339393) ·
+  [Последний запуск выборки](https://github.com/yshishenya/graf/actions/runs/48003966232) ·
+  [Oppia](https://github.com/oppia/oppia-android/actions/runs/48045332708) ·
+  [KubeStellar](https://github.com/kubestellar/console-kb/actions/runs/47804358949) ·
+  [QwenPaw](https://github.com/agentscope-ai/QwenPaw/issues/9095) ·
+  [mcp-execution](https://github.com/bug-ops/mcp-execution/issues/767).
 - [ ] В T099 принять числитель R11 из фактических событий с согласием и
   проверить совпадение периода, единицы счёта и набора страниц. События
   регистрации и выдачи установщика не должны менять знаменатель просмотров,
