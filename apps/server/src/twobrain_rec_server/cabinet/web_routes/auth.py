@@ -95,6 +95,11 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["cabinet-web"])
 
+_AUTH_ENTRY_HEADERS = {
+    "Cache-Control": "private, no-store",
+    "Referrer-Policy": "no-referrer",
+}
+
 LoginNextQuery = Query(default="/meetings", alias="next", max_length=512)
 LoginErrorQuery = Query(default=None, max_length=120)
 SignupModeQuery = Query(default=None, max_length=32, alias="mode")
@@ -225,7 +230,8 @@ async def browser_login_page(
                 request, "login_signup"
             ),
             public_analytics=public_analytics_page_context(request, "/login"),
-        )
+        ),
+        headers=_AUTH_ENTRY_HEADERS,
     )
     async with public_web_db_session(request) as measurement_db:
         return await record_public_page_response(request, response, db=measurement_db)
@@ -258,7 +264,8 @@ async def browser_signup_page(
                 request, "login_signup"
             ),
             public_analytics=public_analytics_page_context(request, "/sign-up"),
-        )
+        ),
+        headers=_AUTH_ENTRY_HEADERS,
     )
     async with public_web_db_session(request) as measurement_db:
         return await record_public_page_response(request, response, db=measurement_db)

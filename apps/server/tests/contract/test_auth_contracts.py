@@ -2609,6 +2609,25 @@ def test_provider_domain_claim_never_auto_joins_or_discloses_corporate_space(
     assert offers == []
 
 
+@pytest.mark.parametrize(("page", "params", "expected_next"), [
+    ("/login", {"next": "/meetings", "utm_source": "source_fixture"}, "/meetings"),
+    ("/sign-up", {"mode": "email", "next": "/desktop/meetings", "utm_source": "source_fixture"},
+     "/desktop/meetings"),
+    ("/login", {"error": "auth_dependency_unavailable", "next": "https://external.example"}, "/meetings"),
+    ("/sign-up", {"mode": "email"}, "/meetings"),
+])
+def test_browser_auth_entry_protects_the_page_address(
+    client: TestClient, page: str, params: dict[str, str], expected_next: str,
+) -> None:
+    response = client.get(page, params=params)
+
+    assert response.status_code == 200
+    assert f'action="{page}/email/start"' in response.text
+    assert f'name="next" value="{expected_next}"' in response.text
+    assert response.headers.get("referrer-policy") == "no-referrer"
+    assert response.headers.get("cache-control") == "private, no-store"
+
+
 def test_email_signup_reuses_new_and_existing_identities_without_internal_enrollment(
     client: TestClient,
 ) -> None:
