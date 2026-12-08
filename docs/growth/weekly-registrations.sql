@@ -41,6 +41,11 @@ WITH report_window AS (
                  OR nullif(btrim(r.source), '') IS NULL
                  OR nullif(btrim(r.medium), '') IS NULL
                  OR nullif(btrim(r.campaign), '') IS NULL THEN 'source_unknown'
+               WHEN r.opening_moscow_day IS NULL
+                 OR r.opening_moscow_day < w.first_day
+                 OR r.opening_moscow_day >= w.end_day
+                 OR r.opening_moscow_day > (r.first_created_at AT TIME ZONE 'Europe/Moscow')::date
+                   THEN 'source_unknown'
                WHEN EXISTS (
                    SELECT 1 FROM accepted_m01_signatures s
                    WHERE (s.source, s.medium, s.campaign, s.content)
