@@ -1,7 +1,7 @@
 -- Read-only calculation on verified customer and charge projections.
 WITH report_window AS (
     SELECT nullif(:'accepted_t0', '')::timestamptz AS t0,
-           :'window_start'::timestamptz AS starts_at,
+           nullif(:'window_start', '')::timestamptz AS starts_at,
            :'window_end'::timestamptz AS ends_at,
            :'refunds_as_of'::timestamptz AS refunds_as_of,
            :'coverage'::text AS coverage

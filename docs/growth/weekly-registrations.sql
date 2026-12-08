@@ -6,7 +6,7 @@ WITH report_window AS (
            :'report_day'::date AS report_day,
            :'window_start'::date::timestamp AT TIME ZONE 'Europe/Moscow' AS starts_at,
            :'window_end'::date::timestamp AT TIME ZONE 'Europe/Moscow' AS ends_at,
-           :'accepted_t0'::timestamptz AS t0,
+           nullif(:'accepted_t0', '')::timestamptz AS t0,
            :'registration_coverage'::text AS registration_coverage
 ), valid_window AS (
     SELECT w.*, (SELECT bool_and(signature_scope_complete) FROM accepted_m01_signatures)
