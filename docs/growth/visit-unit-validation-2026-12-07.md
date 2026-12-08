@@ -1130,6 +1130,11 @@ M01. Например, 25 проверенных внешних визитов �
 M01. Для AC06 используем календарные недели с понедельника по воскресенье
 по Москве. Сравниваем разные завершённые недели, поэтому повторная выгрузка
 одной недели не даёт второй случай.
+Для `accepted_t0` задаём точное значение из принятой квитанции со смещением.
+Подходят только недели, начавшиеся с этого момента или позже. Если T0
+попадает внутрь недели, по недельному списку источников невозможно
+установить, какая часть визитов была после T0. При пустом T0 подтверждённых
+недель для AC06 нет.
 
 Для сверки используются обезличенные итоговые таблицы:
 
@@ -1153,9 +1158,12 @@ M01. Для AC06 используем календарные недели с п�
 WITH repeated AS (
     SELECT origin.source, count(DISTINCT w.first_day) AS confirmed_weeks
     FROM accepted_weekly_visits w
+    CROSS JOIN (SELECT nullif(:'accepted_t0', '')::timestamptz AS t0) campaign
     CROSS JOIN LATERAL jsonb_array_elements_text(w.eligible_sources) AS origin(source)
     WHERE w.end_day - w.first_day = 7
       AND extract(isodow FROM w.first_day) = 1
+      AND isfinite(campaign.t0)
+      AND (w.first_day::timestamp AT TIME ZONE 'Europe/Moscow') >= campaign.t0
       AND w.end_day <= :'report_day'::date
       AND nullif(btrim(origin.source), '') IS NOT NULL
     GROUP BY origin.source
@@ -1192,10 +1200,24 @@ ORDER BY r.source;
 | Проверенный материал | SHA-256 |
 | --- | --- |
 | `weekly-visits.sql` | `b25e4f0341c054d60d21e57bd3f825916dafedad23f8c8b1f99f785b57e7b794` |
-| SQL сверки AC06 выше | `0f78bf57b6d7772c8352e4a4a619ea5019c1ba1e7c99abfac1c81329a6278f8e` |
+| Прежний SQL сверки AC06 до проверки T0 | `0f78bf57b6d7772c8352e4a4a619ea5019c1ba1e7c99abfac1c81329a6278f8e` |
 | `.dev/growth/ac06-weekly-sources-20261209/check.py` | `51c8c7340d3d26d3bb6f2e3cfb298b16162595cfcc4bb3b7dcb806a11087d484` |
 | `.dev/growth/ac06-weekly-sources-20261209/results.txt` | `042304a54f6e71154496e3264fddb4c720c027b214d443721cfd0efbe900a298` |
 | `.dev/growth/ac06-weekly-sources-20261209/prior-regression.txt` | `8216520f56bea6154c01627b6a4206daed1421135aa1f396b38b8cc67a119c42` |
+
+9 декабря прежний запрос подтвердил AC06 по двум неделям, обе из которых
+закончились к T0. Исправленный запрос исключает этот случай. На учебной
+PostgreSQL прошли 15 проверок AC06, включая пустой и бесконечный T0,
+неделю с T0 внутри и точную московскую границу при другом часовом поясе
+сеанса. Также прошли 24 проверки M01/M02 и четыре сквозных сценария G069.
+Рабочие выгрузки в проверке не участвовали.
+
+| Материал после исправления | SHA-256 |
+| --- | --- |
+| SQL сверки AC06 выше | `bee1b431ef38c467a7ac06888372702bb90b4c1d363d620e219e9b908444923e` |
+| `.dev/growth/ac06-period-20261209/check.py` | `d3595c1d2ae4969205b77be0cc81b26d675dbd48d237ea4ca9a4c984a3f66092` |
+| `.dev/growth/ac06-period-20261209/results.txt` | `7d2b123b53970f542b0f05aa81b1e68b8e1c3a990a4834203eb5a41a5cc78e15` |
+| `.dev/growth/ac06-period-20261209/checkpoint-results.txt` | `23edf3e4e36ec38524404667964b292b769357b1285ce1bb65d55cdb812fbfe9` |
 
 ### Первое использование и обратная связь для AC04
 
