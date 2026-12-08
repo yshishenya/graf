@@ -29,6 +29,7 @@ from twobrain_rec_server.cabinet.result_projection_budget import (
     _FIELD_BYTES,
     _TOTAL_BYTES,
     _TOTAL_ROWS,
+    ProjectionBudgetExceeded,
 )
 from twobrain_rec_server.db.models import (
     IngestAuditEvent,
@@ -275,25 +276,28 @@ def _has_audit(event_types: tuple[str, ...], *, session: bool, started_at: datet
     return statement.correlate(Meeting, MediaRevision, UploadSession).exists()
 
 
-async def load_result_view_source(
+async def _load_result_view_sources(
     db: AsyncSession,
     *,
     owner_id: UUID,
     workspace_id: UUID,
     meeting_id: UUID,
     media_revision_id: UUID,
-    processing_result_id: UUID,
+    processing_result_ids: Sequence[UUID],
     started_at: datetime | None,
     now: datetime,
-) -> ResultViewSource | None:
-    """Validate the exact result selected by the authorized render projection.
+) -> dict[UUID, ResultViewSource]:
+    """Validate up to two results selected by the authorized render projection.
 
     The caller owns T113 readiness, access/session/identity/source locks and the
     request budget. A passed date or this source fact alone authorizes no write.
     """
-    if not _known_time(started_at) or not _known_time(now) or started_at > now:
-        return None
-    row = (await db.execute(
+    result_ids = tuple(dict.fromkeys(processing_result_ids))
+    if len(result_ids) > 2:
+        raise ProjectionBudgetExceeded
+    if not result_ids or not _known_time(started_at) or not _known_time(now) or started_at > now:
+        return {}
+    rows = (await db.execute(
         select(
             Meeting.id.label("meeting_id"),
             Meeting.create_request_fingerprint_sha256,
@@ -324,7 +328,7 @@ async def load_result_view_source(
             MediaRevision.accepted_at >= started_at,
             MediaRevision.accepted_at >= Meeting.created_at,
             MediaRevision.accepted_at <= now,
-            ProcessingResult.id == processing_result_id,
+            ProcessingResult.id.in_(result_ids),
             ProcessingResult.meeting_id == meeting_id,
             ProcessingResult.workspace_id == workspace_id,
             complete_processing_result_clause(),
@@ -351,26 +355,50 @@ async def load_result_view_source(
             ),
             _has_audit(("finalized",), session=True, started_at=started_at, now=now),
         )
-        .limit(1)
+        # Multiple audited uploads for one revision can otherwise fill the limit.
+        .distinct(ProcessingResult.id)
+        .order_by(ProcessingResult.id)
+        .limit(len(result_ids))
         .execution_options(populate_existing=True)
-    )).first()
-    if row is None:
-        return None
-    revision = row.MediaRevision
-    if not re.fullmatch(r"[0-9a-f]{64}", row.create_request_fingerprint_sha256 or ""):
-        return None
+    )).all()
+    if not rows:
+        return {}
+    first_row = rows[0]
+    revision = first_row.MediaRevision
+    if not re.fullmatch(r"[0-9a-f]{64}", first_row.create_request_fingerprint_sha256 or ""):
+        return {}
     try:
         fingerprint = source_fingerprint_for_revision(revision)
     except ValueError:
-        return None
-    if fingerprint != row.source_fingerprint:
-        return None
-    return ResultViewSource(
-        owner_id=owner_id, workspace_id=workspace_id, meeting_id=row.meeting_id,
-        media_revision_id=revision.id, source_fingerprint=fingerprint,
-        result_id=row.result_id, result_version=row.result_version, deletion_epoch=row.deletion_epoch,
-        first_recording_completed=False if revision.source_kind == "manual_upload" else None,
+        return {}
+    return {
+        row.result_id: ResultViewSource(
+            owner_id=owner_id, workspace_id=workspace_id, meeting_id=row.meeting_id,
+            media_revision_id=revision.id, source_fingerprint=fingerprint,
+            result_id=row.result_id, result_version=row.result_version, deletion_epoch=row.deletion_epoch,
+            first_recording_completed=False if revision.source_kind == "manual_upload" else None,
+        )
+        for row in rows if fingerprint == row.source_fingerprint
+    }
+
+
+async def load_result_view_source(
+    db: AsyncSession,
+    *,
+    owner_id: UUID,
+    workspace_id: UUID,
+    meeting_id: UUID,
+    media_revision_id: UUID,
+    processing_result_id: UUID,
+    started_at: datetime | None,
+    now: datetime,
+) -> ResultViewSource | None:
+    sources = await _load_result_view_sources(
+        db, owner_id=owner_id, workspace_id=workspace_id, meeting_id=meeting_id,
+        media_revision_id=media_revision_id, processing_result_ids=(processing_result_id,),
+        started_at=started_at, now=now,
     )
+    return sources.get(processing_result_id)
 
 
 async def load_result_view_bindings(
@@ -422,13 +450,15 @@ async def load_result_view_bindings(
                 "outcome", outcome.processing_result_id, review.template.outcome_set_id,
                 outcome.deletion_epoch_at_start,
             ))
+    sources = await _load_result_view_sources(
+        db, owner_id=owner_id, workspace_id=workspace_id, meeting_id=review.meeting.meeting_id,
+        media_revision_id=review.provenance.media_revision_id,
+        processing_result_ids=[result_id for _, result_id, _, _ in selections],
+        started_at=started_at, now=now,
+    )
     bindings = {}
     for kind, result_id, outcome_id, epoch in selections:
-        source = await load_result_view_source(
-            db, owner_id=owner_id, workspace_id=workspace_id,
-            meeting_id=review.meeting.meeting_id, media_revision_id=review.provenance.media_revision_id,
-            processing_result_id=result_id, started_at=started_at, now=now,
-        )
+        source = sources.get(result_id)
         if source is None or (outcome_id is not None and epoch != source.deletion_epoch):
             continue
         for key, block_type, text in blocks:

@@ -7,15 +7,20 @@ from sqlalchemy import select
 
 from tests.contract.test_result_visibility import NOW, START, _run, _seed_source
 from tests.fakes.auth_contexts import USER_ID, WORKSPACE_ID
+from twobrain_rec_server.cabinet.result_projection_budget import ProjectionBudgetExceeded
+from twobrain_rec_server.cabinet.result_visibility import _load_result_view_sources
 from twobrain_rec_server.cabinet.view_models import build_review_response
 from twobrain_rec_server.db.models import (
     DiarizationSegment,
+    IngestAuditEvent,
     MeetingOutcomeItem,
     MeetingOutcomeSet,
     MeetingSummarySlot,
     ProcessingResult,
+    ProcessingWorkflow,
     ProductActivationMilestone,
     TranscriptSegment,
+    UploadSession,
 )
 
 
@@ -88,6 +93,61 @@ def test_pinned_summary_and_newer_transcript_bind_their_own_result_without_audio
             assert transcript.block_digest != summary.block_digest
             assert not db.new and not db.dirty
             assert (await db.scalars(select(ProductActivationMilestone))).all() == []
+    _run(postgres_seeded_database_url, scenario)
+
+
+def test_batched_source_deduplicates_uploads_and_checks_each_workflow(postgres_seeded_database_url):
+    async def scenario(sessions):
+        async with sessions() as db:
+            review, _, current, old = await _seed_projection(db)
+            meeting_id = review.meeting.meeting_id
+            revision_id = review.provenance.media_revision_id
+            original = await db.scalar(select(UploadSession).where(UploadSession.meeting_id == meeting_id))
+            duplicate = UploadSession(
+                workspace_id=WORKSPACE_ID, meeting_id=meeting_id, media_revision_id=revision_id,
+                created_by_user_id=USER_ID, device_id=original.device_id, status="finalized",
+                created_at=original.created_at, finalized_at=original.finalized_at,
+                expires_at=original.expires_at, max_package_bytes_snapshot=4096, max_track_bytes_snapshot=4096,
+            )
+            db.add(duplicate)
+            await db.flush()
+            db.add_all([
+                IngestAuditEvent(
+                    workspace_id=WORKSPACE_ID, meeting_id=meeting_id, actor_user_id=USER_ID,
+                    device_id=duplicate.device_id, upload_session_id=duplicate.id,
+                    event_type=event, created_at=duplicate.created_at,
+                )
+                for event in ("session_created", "finalized")
+            ])
+            await db.commit()
+
+            async def read(*result_ids):
+                return await _load_result_view_sources(
+                    db, owner_id=USER_ID, workspace_id=WORKSPACE_ID, meeting_id=meeting_id,
+                    media_revision_id=revision_id, processing_result_ids=result_ids, started_at=START, now=NOW,
+                )
+
+            sources = await read(current.id, old.id)
+            assert {key: source.result_version for key, source in sources.items()} == {
+                current.id: current.result_version, old.id: old.result_version,
+            }
+            assert await read(old.id, old.id) == {old.id: sources[old.id]}
+            assert await read(current.id, uuid4()) == {current.id: sources[current.id]}
+            with pytest.raises(ProjectionBudgetExceeded):
+                await read(old.id, current.id, uuid4())
+
+            mismatched = ProcessingWorkflow(
+                workspace_id=WORKSPACE_ID, meeting_id=meeting_id, media_revision_id=revision_id,
+                workflow_id=f"synthetic-{uuid4()}", status="processed",
+                source_fingerprint="d" * 64, deletion_epoch_at_start=0,
+            )
+            db.add(mismatched)
+            await db.flush()
+            current.processing_workflow_id = mismatched.id
+            await db.commit()
+            assert await read(current.id, old.id) == {old.id: sources[old.id]}
+            assert await read(old.id, current.id) == {old.id: sources[old.id]}
+
     _run(postgres_seeded_database_url, scenario)
 
 
