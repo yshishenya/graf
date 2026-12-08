@@ -26,6 +26,13 @@ images = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(images)
 
 
+def use_candidate_image(row, candidate):
+    name = row['Config']['Labels']['com.docker.compose.service']
+    row['Image'] = candidate[name]['image']
+    if candidate[name].get('activation_binding_required', False):
+        row['Config']['Env'] = [f"GRAF_PRODUCT_ACTIVATION_IMAGE_ID={row['Image']}"]
+
+
 @pytest.fixture
 def docker(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -54,7 +61,9 @@ def docker(tmp_path, monkeypatch):
                                 Config=dict(Labels={'com.docker.compose.project': 'twobrain-rec',
                                                     'com.docker.compose.service': service})))
     new = copy.deepcopy(old)
-    future = copy.deepcopy(old)
+    for service in ('rec-api', 'rec-maintenance'):
+        new[service].setdefault('environment', {})['GRAF_PRODUCT_ACTIVATION_IMAGE_ID'] = ''
+    future = copy.deepcopy(new)
     calls = []
     state = dict(platform='linux/x86_64', fail=None, schema='0108_old', recovery_mode='reconciled',
                  postgres_id='7532000000000000001', minio_id='41c77879-1c96-45aa-9842-b6d97a88d996')
@@ -218,7 +227,7 @@ def test_finish_requires_actual_runtime_and_preserves_failed_result(docker, monk
     assert not (attempt / 'result.json').exists()
     candidate = images.read(attempt / 'candidate.json')['images']
     for row in docker.running:
-        row['Image'] = candidate[row['Config']['Labels']['com.docker.compose.service']]['image']
+        use_candidate_image(row, candidate)
     with pytest.raises(ValueError, match='runtime changed'):
         images.finish(docker.directory, 'unchanged', docker.args.attempt_id)
     real_fsync = images.os.fsync
@@ -253,7 +262,7 @@ def test_deployed_requires_consumers_that_were_already_stopped(docker, service):
     attempt = images.active(docker.directory)
     candidate = images.read(attempt / 'candidate.json')['images']
     for row in docker.running:
-        row['Image'] = candidate[row['Config']['Labels']['com.docker.compose.service']]['image']
+        use_candidate_image(row, candidate)
     with pytest.raises(ValueError, match='recovered runtime is incomplete'):
         images.finish(docker.directory, 'deployed', docker.args.attempt_id)
     assert not (attempt / 'result.json').exists()
@@ -284,7 +293,7 @@ def test_activated_boundary_survives_restart_and_blocks_old_side(docker):
     assert not (attempt / 'result.json').exists()
     candidate = images.read(attempt / 'candidate.json')['images']
     for row in docker.running:
-        row['Image'] = candidate[row['Config']['Labels']['com.docker.compose.service']]['image']
+        use_candidate_image(row, candidate)
     images.finish(docker.directory, 'deployed', docker.args.attempt_id)
     assert images.read(attempt / 'result.json')['result'] == 'deployed'
 
@@ -314,7 +323,7 @@ def test_standalone_uses_completed_current_images_and_blocks_incomplete(docker):
         images.current_override()
     candidate = images.read(images.active(docker.directory) / 'candidate.json')['images']
     for row in docker.running:
-        row['Image'] = candidate[row['Config']['Labels']['com.docker.compose.service']]['image']
+        use_candidate_image(row, candidate)
     images.finish(docker.directory, 'deployed', docker.args.attempt_id)
     path = images.current_override()
     assert path.name == 'override.json'
@@ -329,7 +338,7 @@ def test_protected_predecessor_requires_live_candidate_not_just_result(docker):
     images.forbid_rollback(attempt, docker.args)
     candidate = images.read(attempt / 'candidate.json')['images']
     for row in docker.running:
-        row['Image'] = candidate[row['Config']['Labels']['com.docker.compose.service']]['image']
+        use_candidate_image(row, candidate)
     images.finish(docker.directory, 'deployed', docker.args.attempt_id)
     assert images.recorded_images(docker.directory, docker.args.source_sha) == candidate
     with pytest.raises(ValueError, match='source differs'):
@@ -1242,7 +1251,13 @@ def test_forward_launch_arms_once_and_requires_reconciliation_after_ambiguous_wr
             assert armed == attempt
             api = json.loads(overlay)['services']['rec-api']
             assert api['image'] == args.runtime_image
-            assert api['environment'] == {images.NORMALIZATION_ENABLED: 'false', images.NORMALIZATION_DISPATCH: 'false'}
+            assert api['environment'] == {
+                images.NORMALIZATION_ENABLED: 'false',
+                images.NORMALIZATION_DISPATCH: 'false',
+                'GRAF_PRODUCT_ACTIVATION_IMAGE_ID': args.runtime_image,
+            }
+            maintenance = json.loads(overlay)['services']['rec-maintenance']
+            assert maintenance['environment'] == {'GRAF_PRODUCT_ACTIVATION_IMAGE_ID': args.runtime_image}
         else:
             with pytest.raises(OSError, match='injected write failure'):
                 images.arm_forward_start(docker.directory, args)
@@ -1299,7 +1314,8 @@ def test_forward_launch_refuses_unapproved_compose_change(docker, claim_fixture)
 @pytest.mark.parametrize('failure', [None, 'partial-workers', 'worker-readiness', 'api-readiness',
                                      'changed-infrastructure', 'stop-error', 'launch-timeout', 'vanished-container',
                                      'wrong-compose-context', 'worker-restarted-during-api', 'public-readiness', 'smoke',
-                                     'smoke-timeout', 'post-smoke-readiness', 'result-sync', 'ack-sync', 'abandoned-result', 'result-before-rename', 'double-signal'])
+                                     'smoke-timeout', 'post-smoke-readiness', 'result-sync', 'ack-sync', 'abandoned-result',
+                                     'result-before-rename', 'double-signal', 'api-binding-missing', 'api-binding-wrong'])
 def test_forward_launch_orders_phases_and_contains_failure(docker, claim_fixture, monkeypatch, capsys, failure):
     args, failed, attempt, stage_successor = claim_fixture
     args.public_channel_digest = 'sha256:' + '9' * 64
@@ -1356,7 +1372,14 @@ def test_forward_launch_orders_phases_and_contains_failure(docker, claim_fixture
             pinned = json.loads(input)['services']
             for name in names[:1] if failure in ('partial-workers', 'launch-timeout', 'double-signal') else names:
                 services[name]['Image'] = pinned[name]['image']
+                services[name]['Config']['Env'] = [
+                    f'{key}={value}' for key, value in pinned[name].get('environment', {}).items()
+                ]
                 services[name]['State'].update(Running=True, StartedAt='2026-11-10T05:03:00Z')
+            if names == ('rec-api',) and failure in ('api-binding-missing', 'api-binding-wrong'):
+                services['rec-api']['Config']['Env'] = ([] if failure == 'api-binding-missing' else [
+                    'GRAF_PRODUCT_ACTIVATION_IMAGE_ID=sha256:' + 'f' * 64,
+                ])
             if failure == 'double-signal':
                 handlers[signal.SIGHUP](signal.SIGHUP, None)
             if failure == 'partial-workers':
@@ -1532,8 +1555,12 @@ def test_forward_launch_orders_phases_and_contains_failure(docker, claim_fixture
     else:
         error = (subprocess.TimeoutExpired if failure in ('launch-timeout', 'smoke-timeout') else
                  OSError if failure == 'result-before-rename' else ValueError)
-        with pytest.raises(error):
+        binding_failed = failure in ('api-binding-missing', 'api-binding-wrong')
+        with pytest.raises(error, match='activation image binding mismatch' if binding_failed else None):
             images.start_forward(docker.directory, args)
+        if binding_failed:
+            assert 'api-checked' not in phases
+            assert not (attempt / 'result.json').exists()
         assert (attempt / 'start-observed.json').exists()
         diagnostics = capsys.readouterr().err
         assert 'forward_docker_quiescence=operator_reconciliation_required' in diagnostics
@@ -1543,7 +1570,8 @@ def test_forward_launch_orders_phases_and_contains_failure(docker, claim_fixture
             assert 'forward_consumers=stopped_observed' in diagnostics
         started = set(phases[0][:1] if failure in ('partial-workers', 'launch-timeout') else phases[0])
         if failure in ('api-readiness', 'stop-error', 'worker-restarted-during-api', 'public-readiness', 'smoke',
-                       'smoke-timeout', 'post-smoke-readiness', 'result-before-rename'):
+                       'smoke-timeout', 'post-smoke-readiness', 'result-before-rename',
+                       'api-binding-missing', 'api-binding-wrong'):
             started.add('rec-api')
             if failure == 'worker-restarted-during-api':
                 assert 'api-checked' not in phases
@@ -2422,3 +2450,117 @@ def test_runtime_rejects_incompatible_f200_schema_before_release_mutations(
     assert len(trace.read_text().splitlines()) == 1
     assert not (tmp_path / '.git/graf-release-images').exists()
     assert not (tmp_path / 'secrets').exists()
+
+
+@pytest.mark.parametrize('case', ['missing', 'wrong', 'duplicate', 'valid'])
+def test_activation_image_binding_matches_actual_running_candidate(docker, case):
+    images.prepare(docker.args)
+    attempt = images.active(docker.directory)
+    candidate = images.read(attempt / 'candidate.json')['images']
+    for row in docker.running:
+        name = row['Config']['Labels']['com.docker.compose.service']
+        row['Image'] = candidate[name]['image']
+        if name in {'rec-api', 'rec-maintenance'}:
+            value = f"GRAF_PRODUCT_ACTIVATION_IMAGE_ID={row['Image']}"
+            row['Config']['Env'] = [value]
+    api = docker.running[0]
+    if case == 'missing':
+        api['Config']['Env'] = []
+    if case == 'wrong':
+        api['Config']['Env'] = ['GRAF_PRODUCT_ACTIVATION_IMAGE_ID=sha256:' + 'f'*64]
+    if case == 'duplicate':
+        api['Config']['Env'] *= 2
+    if case == 'valid':
+        images.verify(attempt, 'candidate')
+    else:
+        with pytest.raises(ValueError, match='activation image binding'):
+            images.verify(attempt, 'candidate')
+
+
+def test_activation_image_binding_legacy_previous_keeps_product_recovery(docker):
+    images.prepare(docker.args)
+    attempt = images.active(docker.directory)
+    # Existing previous fixture has no new env capability. Its image proof is
+    # still valid; no analytics readiness is issued by image verification.
+    images.verify(attempt, 'previous')
+
+
+@pytest.mark.parametrize('function,side', [
+    ('restore_previous_services', 'previous'),
+    ('restore_previous_safe_processing_runtime', 'previous'),
+    ('restore_compatibility_runtime', 'candidate'),
+    ('compatibility_after_previous_failure', 'candidate'),
+])
+def test_activation_image_binding_is_selected_before_each_runtime_up(tmp_path, function, side):
+    import os
+    import subprocess
+    runtime = (ROOT / 'infra/scripts/cd-remote-runtime.sh').read_text()
+    def definition(name):
+        start = runtime.index(name + '() {')
+        return runtime[start:runtime.index('\n}\n', start) + 3]
+    if function == 'compatibility_after_previous_failure':
+        selected = definition('restore_previous_services') + definition('restore_compatibility_runtime')
+        invoke = ('EXPECT_SIDE=previous; FAIL_PREVIOUS=1; restore_previous_services && exit 8; '
+                  'EXPECT_SIDE=candidate; restore_compatibility_runtime')
+    else:
+        selected = definition(function)
+        invoke = function + ' same'
+    bind = definition('bind_activation_images') if 'bind_activation_images() {' in runtime else ''
+    script = '''
+set -euo pipefail
+previous_sha=previous
+expected_sha=candidate
+previous_schema_head=same
+expected_schema_head=same
+image_attempt=/synthetic
+image_helper=/synthetic/helper
+prompt_worker_was_running=''
+backup_reference=synthetic
+GRAF_PRODUCT_ACTIVATION_API_IMAGE_ID=stale
+GRAF_PRODUCT_ACTIVATION_MAINTENANCE_IMAGE_ID=stale
+python3() { if [[ "$2" == image ]]; then printf '%s-%s\n' "$3" "$4"; fi; }
+git() { :; }
+wait_for_previous_temporal_health() { :; }
+wait_for_previous_processing_pollers() { :; }
+verify_processing_runtime_health() { :; }
+verify_api_dispatch_gate() { :; }
+curl() { :; }
+docker() {
+  if [[ " $* " == *' up '* ]]; then
+    [[ "$GRAF_PRODUCT_ACTIVATION_API_IMAGE_ID" == "$EXPECT_SIDE-rec-api" ]] || return 1
+    [[ "$GRAF_PRODUCT_ACTIVATION_MAINTENANCE_IMAGE_ID" == "$EXPECT_SIDE-rec-maintenance" ]] || return 1
+    if [[ "${FAIL_PREVIOUS:-0}" == 1 && "$EXPECT_SIDE" == previous ]]; then
+      printf 'previous-up-failed\n' >>"$TRACE_PATH"
+      return 1
+    fi
+    printf 'bound-up\n' >>"$TRACE_PATH"
+  elif [[ " $* " == *' config --services '* ]]; then
+    printf 'rec-api\nrec-maintenance\nrec-temporal\nrec-processing-worker\n'
+  elif [[ " $* " == *' ps '* ]]; then
+    printf 'synthetic-container\n'
+  elif [[ "$1" == inspect ]]; then
+    printf 'synthetic-host\n'
+  fi
+}
+''' + bind + '\n' + selected + '\n' + invoke + '\n'
+    trace = tmp_path / 'trace'
+    result = subprocess.run(['bash', '-c', script], text=True, capture_output=True,
+                            env={**os.environ, 'EXPECT_SIDE': side, 'TRACE_PATH': str(trace)})
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert 'bound-up' in trace.read_text()
+    if function == 'compatibility_after_previous_failure':
+        assert trace.read_text().index('previous-up-failed') < trace.read_text().index('bound-up')
+
+
+def test_activation_image_binding_historical_candidate_without_capability_is_readable(docker):
+    images.prepare(docker.args)
+    attempt = images.active(docker.directory)
+    candidate_path = attempt / 'candidate.json'
+    candidate = images.read(candidate_path)
+    for name, row in candidate['images'].items():
+        row.pop('activation_binding_required', None)
+    images.write(candidate_path, candidate)
+    for row in docker.running:
+        row['Image'] = candidate['images'][row['Config']['Labels']['com.docker.compose.service']]['image']
+    images.finish(docker.directory, 'deployed', docker.args.attempt_id)
+    assert images.current_override().name == 'override.json'
