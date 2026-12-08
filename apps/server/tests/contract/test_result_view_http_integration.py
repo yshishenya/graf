@@ -316,8 +316,62 @@ def test_real_handler_keeps_cookie_csrf_and_native_auth(
 
 
 def test_complete_ordinary_hour_passes_get_renewal_and_admission_without_raising_caps(
-    postgres_seeded_database_url, http_period,
+    postgres_seeded_database_url, http_period, monkeypatch,
 ):
+    import sys
+
+    from twobrain_rec_server.cabinet import result_projection_session as projection_session
+
+    refuse = projection_session.ResultProjectionSession._refuse
+    session_context = projection_session._result_session_context
+    first_refusals = {}
+    context_errors = []
+    timeout_updates = {}
+
+    def observed_refuse(owner):
+        first_refusals.setdefault(id(owner), {
+            "at": sys._getframe(1).f_code.co_name,
+            "sql": owner.sql_count,
+            "work_ms": round(1000 * (owner.deadline - asyncio.get_running_loop().time()), 1),
+        })
+        return refuse(owner)
+
+    @asynccontextmanager
+    async def observed_session_context(*args, **kwargs):
+        try:
+            async with session_context(*args, **kwargs) as owner:
+                key = id(owner)
+                timeout_updates[key] = 0
+
+                def count_updates(connection, cursor, statement, parameters, context, many):
+                    if statement.startswith("SET LOCAL statement_timeout"):
+                        timeout_updates[key] += 1
+
+                event.listen(owner._connection, "before_cursor_execute", count_updates)
+                try:
+                    yield owner
+                finally:
+                    event.remove(owner._connection, "before_cursor_execute", count_updates)
+        except BaseException as error:
+            context_errors.append((type(error).__name__, type(error.__context__).__name__))
+            raise
+
+    monkeypatch.setattr(projection_session.ResultProjectionSession, "_refuse", observed_refuse)
+    monkeypatch.setattr(projection_session, "_result_session_context", observed_session_context)
+
+    def diagnostics():
+        return "T112_ORDINARY_DIAGNOSTICS " + json.dumps({
+            "phases": [{
+                "owner": type(owner).__name__,
+                "sql": owner.sql_count,
+                "rows": owner.budget.rows,
+                "bytes": owner.budget.raw_bytes,
+                "statement_timeout_updates": timeout_updates.get(id(owner)),
+                "first_refusal": first_refusals.get(id(owner)),
+            } for owner in (item["owner"] for item in http_period)],
+            "context_errors": context_errors,
+        })
+
     async def scenario(engine):
         app, sessions, session_id, review, current, old = await _real_app(engine, ordinary=True)
         path = f"/meetings/{review.meeting.meeting_id}"
@@ -325,13 +379,13 @@ def test_complete_ordinary_hour_passes_get_renewal_and_admission_without_raising
             page = await client.get(path, headers=_headers(session_id))
             assert page.status_code == 200
             proofs = _proofs(page.text)
-            assert len(proofs) >= 601
+            assert len(proofs) >= 601, diagnostics()
             renewed = await client.post(path + "/result-viewed", json={"proof": _age_proof(proofs[0], 601)},
                                         headers=_headers(session_id))
-            assert renewed.json()["status"] == "renewed"
+            assert renewed.json()["status"] == "renewed", diagnostics()
             accepted = await client.post(path + "/result-viewed", json={"proof": renewed.json()["proof"]},
                                          headers=_headers(session_id))
-            assert accepted.json() == {"status": "accepted"}
+            assert accepted.json() == {"status": "accepted"}, diagnostics()
         assert len(http_period) == 3
         for observed in http_period:
             owner = observed["owner"]
