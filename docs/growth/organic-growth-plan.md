@@ -56,6 +56,25 @@
   проверки повторного использования результата завершилась успешно.
   Обязательная GitHub-проверка `pr-metadata` остаётся открытой после двух
   `startup_failure`. Рабочие переходы проверяются после штатного выпуска.
+- [x] Сверить допустимый путь возобновления проверки #8171. На 8 декабря
+  исходник `135db59fb88feb5b72dc584d9868afb8afc77b5b` и основа
+  `edd9a8e6a12cc5014969d67d21b19effbb5beddd` совпадают с ранее
+  проверенными. PR остаётся черновиком, GitHub показывает `blocked`.
+  У репозитория 0 собственных правил Actions, а защита `master`
+  в строгом режиме требует `pr-metadata` от GitHub Actions.
+  Последний проверенный отказ процесса 8 декабря в 15:19 UTC снова
+  завершился до заданий. Рабочий выпуск остаётся `v2026.11.22.1`.
+  [PR #8171](https://github.com/yshishenya/graf/pull/8171) ·
+  [Последний запуск процесса](https://github.com/yshishenya/graf/actions/runs/48092128376).
+- [x] Проверить, можно ли сохранить текущий допуск при замене события
+  запуска. Штатный валидатор основы в учебной проверке отклонил
+  `workflow_run`, `pull_request` и `workflow_dispatch` даже с точным
+  исходником PR. Штатный `pull_request_target` с чужим SHA и результат
+  `startup_failure` также отклонены. Перенос на другое событие потребует
+  изменения самих правил проверки. Для текущего пути остаётся уже
+  запрошенное узкое разрешение на `.github/workflows/pr-metadata.yml`.
+  [Политика GitHub](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target) ·
+  [Валидатор на проверенной основе](https://github.com/yshishenya/graf/blob/edd9a8e6a12cc5014969d67d21b19effbb5beddd/scripts/validate-pr-checks.py#L64-L72).
   Отдельная приёмка доверия к прокси и общего входа остаётся в T098.
   [Governance](https://github.com/yshishenya/graf/actions/runs/47880426425) ·
   [Запуск macOS](https://github.com/yshishenya/graf/actions/runs/47880187797/attempts/2) ·
