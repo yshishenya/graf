@@ -224,7 +224,7 @@ jobs:
           New-Item -ItemType Directory -Path $env:REPORT_DIR -Force | Out-Null
           $tests = @(if ($env:SELECTED_TESTS) { $env:SELECTED_TESTS -split ',' })
           $scopeValid = $env:SCOPE_OUTCOME -eq 'success' -and $env:PATHS_DIGEST -cmatch '^[0-9a-f]{64}$' -and
-            (($env:REQUIRED -eq 'true' -and $tests.Count -eq 5) -or ($env:REQUIRED -eq 'false' -and $tests.Count -eq 0))
+            (($env:REQUIRED -eq 'true' -and $tests.Count -eq 6) -or ($env:REQUIRED -eq 'false' -and $tests.Count -eq 0))
           $result = if (!$scopeValid) { 'scope_failed' }
           elseif ($env:REQUIRED -eq 'false') { 'outside_desktop_scope' }
           elseif ($env:BUILD_OUTCOME -ne 'success') { 'build_failed' }
