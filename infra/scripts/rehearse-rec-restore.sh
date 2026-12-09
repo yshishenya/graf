@@ -249,10 +249,12 @@ PY
     if [ -n "$forward_attempt" ]; then object_mode=verified-forward-manifest; fi
     exec python3 - "$cleanup_deadline" "$reference" "$object_mode" <<'PY_RECEIPT'
 import os
+import signal
 import sys
 import time
 
-deadline, reference, object_mode = sys.argv[1:]
+deadline_text, reference, object_mode = sys.argv[1:]
+deadline = float(deadline_text)
 receipt = (
     "restore_rehearsal_result=pass\n"
     f"backup_reference={reference}\n"
@@ -261,10 +263,34 @@ receipt = (
     "cleanup_result=pass\n"
 ).encode("ascii")
 output = sys.stdout.fileno()
-if not time.monotonic() < float(deadline):
-    os.write(output, b"restore_rehearsal_result=failed\nreason=cleanup_timeout_resources_unverified\n")
+remaining = deadline - time.monotonic()
+if remaining <= 0:
+    from contextlib import suppress
+
+    with suppress(OSError):
+        blocking = os.get_blocking(output)
+        os.set_blocking(output, False)
+        try:
+            os.write(output, b"restore_rehearsal_result=failed\nreason=cleanup_timeout_resources_unverified\n")
+        finally:
+            os.set_blocking(output, blocking)
     raise SystemExit(1)
-raise SystemExit(0 if os.write(output, receipt) == len(receipt) else 1)
+
+
+def expired(_number, _frame):
+    # A full pipe must not let the writer finish successfully after the deadline.
+    raise SystemExit(1)
+
+
+signal.signal(signal.SIGALRM, expired)
+signal.setitimer(signal.ITIMER_REAL, remaining)
+if not time.monotonic() < deadline:
+    raise SystemExit(1)
+try:
+    written = os.write(output, receipt)
+except OSError:
+    raise SystemExit(1)
+raise SystemExit(0 if written == len(receipt) and time.monotonic() < deadline else 1)
 PY_RECEIPT
   else
     printf 'restore_rehearsal_result=failed\nreason=restore_or_cleanup_failed\npostgres_restore_target=%s\nminio_restore_target=%s\n' "$restore_db" "$restore_bucket"

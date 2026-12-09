@@ -670,6 +670,30 @@ def test_restore_receipt_is_ascii_despite_python_stdout_encoding(restore_env):
     )
 
 
+@pytest.mark.parametrize("deadline_offset", [1, -1])
+def test_cleanup_receipt_full_pipe_cannot_delay_bounded_refusal(deadline_offset):
+    script = (REPO / "infra/scripts/rehearse-rec-restore.sh").read_text()
+    _, start, section = script.partition("<<'PY_RECEIPT'\n")
+    producer, end, _ = section.partition("\nPY_RECEIPT\n")
+    assert start and end
+    reader, writer = os.pipe()
+    with os.fdopen(reader, "rb") as output, os.fdopen(writer, "wb") as full_pipe:
+        os.set_blocking(full_pipe.fileno(), False)
+        with suppress(BlockingIOError):
+            while True:
+                os.write(full_pipe.fileno(), b"f" * 512)
+        os.set_blocking(full_pipe.fileno(), True)
+        completed = subprocess.run(
+            [sys.executable, "-c", producer, str(time.monotonic() + deadline_offset),
+             "/synthetic/reference", "verified-legacy-file-readback"],
+            stdout=full_pipe, stderr=subprocess.PIPE, timeout=4,
+        )
+        assert os.get_blocking(full_pipe.fileno())
+        full_pipe.close()
+        assert completed.returncode == 1 and not completed.stderr
+        assert b"restore_rehearsal_result=pass" not in output.read()
+
+
 @pytest.mark.parametrize(
     "failure",
     [
