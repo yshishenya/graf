@@ -247,7 +247,25 @@ PY
   if [ "$result" = 0 ]; then
     object_mode=verified-legacy-file-readback
     if [ -n "$forward_attempt" ]; then object_mode=verified-forward-manifest; fi
-    printf 'restore_rehearsal_result=pass\nbackup_reference=%s\npostgres_restore_result=pass\nobject_restore_mode=%s\ncleanup_result=pass\n' "$reference" "$object_mode"
+    exec python3 - "$cleanup_deadline" "$reference" "$object_mode" <<'PY_RECEIPT'
+import os
+import sys
+import time
+
+deadline, reference, object_mode = sys.argv[1:]
+receipt = (
+    "restore_rehearsal_result=pass\n"
+    f"backup_reference={reference}\n"
+    "postgres_restore_result=pass\n"
+    f"object_restore_mode={object_mode}\n"
+    "cleanup_result=pass\n"
+).encode("ascii")
+output = sys.stdout.fileno()
+if not time.monotonic() < float(deadline):
+    os.write(output, b"restore_rehearsal_result=failed\nreason=cleanup_timeout_resources_unverified\n")
+    raise SystemExit(1)
+raise SystemExit(0 if os.write(output, receipt) == len(receipt) else 1)
+PY_RECEIPT
   else
     printf 'restore_rehearsal_result=failed\nreason=restore_or_cleanup_failed\npostgres_restore_target=%s\nminio_restore_target=%s\n' "$restore_db" "$restore_bucket"
   fi

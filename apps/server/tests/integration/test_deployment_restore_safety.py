@@ -612,6 +612,64 @@ def test_restore_cleanup_timeout_survives_killed_supervisor(restore_env, phase, 
     assert (root / "unrelated").read_text() == "synthetic"
 
 
+def test_restore_never_publishes_pass_after_cleanup_watchdog_stops(restore_env):
+    root = Path(restore_env["RESTORE_TEST_ROOT"])
+    script = root / "scripts/rehearse-rec-restore.sh"
+    publication_boundary = '  wait "$cleanup_watchdog" 2>/dev/null || :\n'
+    original = script.read_text()
+    assert original.count(publication_boundary) == 1
+    delay_to_deadline = """\
+    : > "${RESTORE_TEST_ROOT}/publication-delayed"
+    python3 - "$cleanup_deadline" <<'PY_TEST_DELAY'
+import sys, time
+time.sleep(max(0, float(sys.argv[1]) - time.monotonic()) + 0.02)
+PY_TEST_DELAY
+"""
+    helper = root / "scripts/rec-object-verify.py"
+    helper_text = helper.read_text()
+    assert helper_text.count("deadline = time.monotonic() + 60\n") == 1
+    helper.write_text(helper_text.replace("deadline = time.monotonic() + 60\n", "deadline = time.monotonic() + 5\n"))
+    script.write_text(original.replace(publication_boundary, publication_boundary + delay_to_deadline))
+
+    supervisor = subprocess.Popen(
+        [str(script), "--execute"], cwd=root, env=restore_env,
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    try:
+        marker = root / "publication-delayed"
+        deadline = time.monotonic() + 10
+        while not marker.exists() and supervisor.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert marker.exists()
+        supervisor.kill()
+        output, errors = supervisor.communicate(timeout=8)
+    finally:
+        if supervisor.poll() is None:
+            supervisor.kill()
+            supervisor.wait(timeout=3)
+    assert supervisor.returncode == -signal.SIGKILL, errors
+    assert "restore_rehearsal_result=pass" not in output
+    assert "reason=cleanup_timeout_resources_unverified" in output
+    assert not (root / "owned-db").exists() and not (root / "owned-bucket").exists()
+    assert not list(root.glob("graf-rec-restore.*"))
+
+
+def test_restore_receipt_is_ascii_despite_python_stdout_encoding(restore_env):
+    root = Path(restore_env["RESTORE_TEST_ROOT"])
+    script = root / "scripts/rehearse-rec-restore.sh"
+    original = script.read_text()
+    producer = '    exec python3 - "$cleanup_deadline" "$reference" "$object_mode"'
+    assert original.count(producer) == 1
+    script.write_text(original.replace(producer, "    PYTHONIOENCODING=utf-16 " + producer.lstrip()))
+    result = rehearsal(restore_env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        f"restore_rehearsal_result=pass\nbackup_reference={root / 'backup'}\n"
+        "postgres_restore_result=pass\nobject_restore_mode=verified-legacy-file-readback\n"
+        "cleanup_result=pass\n"
+    )
+
+
 @pytest.mark.parametrize(
     "failure",
     [
