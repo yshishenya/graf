@@ -1,5 +1,6 @@
 """Execute rehearsal shells with synthetic Docker/MinIO; never contact a server."""
 
+import fcntl
 import os
 import shutil
 import signal
@@ -558,64 +559,158 @@ def test_restore_reader_stop_finishes_cleanup_under_lock(restore_env, stop, targ
     assert not list(root.glob("graf-rec-restore.*"))
 
 
-@pytest.mark.parametrize("phase", ["shell-bucket-cleanup", "shell-database-cleanup"])
-@pytest.mark.parametrize("kill_phase", ["before", "during", "after-notify"])
-def test_restore_cleanup_timeout_survives_killed_supervisor(restore_env, phase, kill_phase):
+@pytest.mark.parametrize("phase", ["before-cleanup", "during-cleanup"])
+@pytest.mark.parametrize("mode", ["legacy", "forward"])
+@pytest.mark.parametrize("victim", ["coordinator", "limiter", "shell"])
+def test_restore_stops_its_group_on_supervision_loss(restore_env, phase, mode, victim):
     root = Path(restore_env["RESTORE_TEST_ROOT"])
-    checker = root / "scripts/rec-object-verify.py"
-    checker.write_text(checker.read_text().replace("time.monotonic() + 60", "time.monotonic() + 2"))
-    first = subprocess.Popen([str(root / "scripts/rehearse-rec-restore.sh"), "--execute"],
-                             cwd=root, env={**restore_env, "RESTORE_TEST_WAIT": "1",
-                                            "RESTORE_TEST_CREATE_WAIT": phase, "RESTORE_TEST_CLEANUP_WAIT": "1"},
-                             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    support = root / "support"
+    support.mkdir()
+    (support / "sitecustomize.py").write_text("""
+import os, subprocess
+from pathlib import Path
+
+spawn = subprocess.Popen
+def identify_limiter(args, *rest, **options):
+    if args[:1] == ["sh"] and args[1].endswith("rehearse-rec-restore.sh"):
+        root = Path(os.environ["RESTORE_TEST_ROOT"])
+        (root / "synthetic-limiter").write_text(str(os.getpid()))
+        process = spawn(args, *rest, **options)
+        (root / "synthetic-shell").write_text(str(process.pid))
+        return process
+    return spawn(args, *rest, **options)
+subprocess.Popen = identify_limiter
+""")
+    args = [str(root / "scripts/rehearse-rec-restore.sh"), "--execute"]
+    env = {**restore_env, "PYTHONPATH": str(support),
+           "RESTORE_TEST_CREATE_WAIT": "schema" if phase == "before-cleanup" else "shell-bucket-cleanup"}
+    if mode == "forward":
+        args.extend(["--forward-attempt", "a" * 32])
+        env["RESTORE_TEST_FORWARD"] = "1"
+        for name in ("inventory.jsonl", "checksums.sha256", "minio-inventory.jsonl"):
+            (root / "backup" / name).touch()
+        (root / "scripts/verify-rec-object-backup.py").touch()
+    first = subprocess.Popen(
+        args, cwd=root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
     try:
+        marker = root / "create-started"
         deadline = time.monotonic() + 8
-        while not (root / "mirror-started").exists() and first.poll() is None and time.monotonic() < deadline:
+        while not marker.exists() and first.poll() is None and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert (root / "mirror-started").exists()
-        if kill_phase == "before":
-            first.kill()
-            first.wait(timeout=5)
-        second = rehearsal(restore_env)
-        assert second.returncode != 0 and "deployment_or_rehearsal_running" in second.stdout
-        (root / "mirror-release").touch()
-        deadline = time.monotonic() + 5
-        while not (root / "cleanup-started").exists() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert (root / "cleanup-started").exists()
-        if kill_phase == "during":
-            first.kill()
-            first.wait(timeout=5)
-        started = time.monotonic()
-        time.sleep(1.1)
-        (root / "cleanup-release").touch()
-        if kill_phase == "after-notify":
-            while not (root / "create-started").exists() and time.monotonic() - started < 1.8:
-                time.sleep(0.01)
-            assert (root / "create-started").exists()
-            first.kill()
-            first.wait(timeout=5)
-        output, error = first.communicate(timeout=3)
-        assert time.monotonic() - started < 4.2
+        assert marker.exists()
+        limiter = int((root / "synthetic-limiter").read_text())
+        shell = int((root / "synthetic-shell").read_text())
+        assert limiter != first.pid and limiter == os.getpgid(limiter)
+        assert shell != limiter and os.getpgid(shell) == limiter
+
+        with (root / ".git/twobrain-rec-deploy.lock").open() as lock, pytest.raises(BlockingIOError):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.kill({"coordinator": first.pid, "limiter": limiter, "shell": shell}[victim], signal.SIGKILL)
+        output, errors = first.communicate(timeout=4)
+        assert first.returncode == (-signal.SIGKILL if victim == "coordinator" else 1), errors
+        assert "restore_rehearsal_result=pass" not in output
+        if victim != "coordinator":
+            assert "reason=cleanup_timeout_resources_unverified" in output
+        with (root / ".git/twobrain-rec-deploy.lock").open() as lock:
+            deadline = time.monotonic() + 1
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
     finally:
-        (root / "mirror-release").touch()
-        (root / "create-release").touch()
-        (root / "cleanup-release").touch()
         if first.poll() is None:
             first.kill()
-            first.communicate(timeout=10)
-    assert "cleanup_timeout_resources_unverified" in output, error
-    assert "restore_rehearsal_result=pass" not in output
-    assert (root / "create-started").exists() and (root / "owned-db").exists()
-    assert list(root.glob("graf-rec-restore.*"))
-    assert not (root / "reader-container.json").exists()
+            first.communicate(timeout=5)
+    assert (root / "owned-db").exists()
+    assert (root / "owned-bucket").exists() == (phase == "during-cleanup")
     assert (root / "unrelated").read_text() == "synthetic"
 
 
-def test_restore_never_publishes_pass_after_cleanup_watchdog_stops(restore_env):
+def test_restore_never_launches_commands_when_coordinator_dies_before_limiter_is_ready(restore_env):
+    root = Path(restore_env["RESTORE_TEST_ROOT"])
+    support = root / "support"
+    support.mkdir()
+    (support / "sitecustomize.py").write_text("""
+import os, time
+from pathlib import Path
+original = os.setsid
+def delayed_setsid():
+    root = Path(os.environ["RESTORE_TEST_ROOT"])
+    (root / "limiter-waiting").touch()
+    deadline = time.monotonic() + 5
+    while not (root / "limiter-release").exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return original()
+os.setsid = delayed_setsid
+""")
+    coordinator = subprocess.Popen(
+        [str(root / "scripts/rehearse-rec-restore.sh"), "--execute"],
+        cwd=root, env={**restore_env, "PYTHONPATH": str(support)},
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    try:
+        marker = root / "limiter-waiting"
+        deadline = time.monotonic() + 5
+        while not marker.exists() and coordinator.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert marker.exists()
+        coordinator.kill()
+        coordinator.wait(timeout=2)
+    finally:
+        (root / "limiter-release").touch()
+        if coordinator.poll() is None:
+            coordinator.kill()
+        output, errors = coordinator.communicate(timeout=5)
+    assert coordinator.returncode == -signal.SIGKILL, errors
+    assert not output and not errors
+    assert not (root / "calls").exists()
+    assert not list(root.glob("graf-rec-restore.*"))
+
+
+def test_restore_bounds_stalled_shell_launch_after_coordinator_dies(restore_env):
+    root = Path(restore_env["RESTORE_TEST_ROOT"])
+    support = root / "support"
+    support.mkdir()
+    (support / "sitecustomize.py").write_text("""
+import os, subprocess, time
+from pathlib import Path
+spawn = subprocess.Popen
+def delay_shell(args, *rest, **options):
+    if args[:1] == ["sh"] and args[1].endswith("rehearse-rec-restore.sh"):
+        (Path(os.environ["RESTORE_TEST_ROOT"]) / "shell-launch-blocked").touch()
+        time.sleep(30)
+    return spawn(args, *rest, **options)
+subprocess.Popen = delay_shell
+""")
+    coordinator = subprocess.Popen(
+        [str(root / "scripts/rehearse-rec-restore.sh"), "--execute"],
+        cwd=root, env={**restore_env, "PYTHONPATH": str(support)},
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    try:
+        marker = root / "shell-launch-blocked"
+        deadline = time.monotonic() + 5
+        while not marker.exists() and coordinator.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert marker.exists()
+        coordinator.kill()
+    finally:
+        if coordinator.poll() is None:
+            coordinator.kill()
+        output, errors = coordinator.communicate(timeout=7)
+    assert coordinator.returncode == -signal.SIGKILL, errors
+    assert not output and not errors and not (root / "calls").exists()
+
+
+def test_restore_never_publishes_pass_when_coordinator_dies_before_publication(restore_env):
     root = Path(restore_env["RESTORE_TEST_ROOT"])
     script = root / "scripts/rehearse-rec-restore.sh"
-    publication_boundary = '  wait "$cleanup_watchdog" 2>/dev/null || :\n'
+    publication_boundary = '  if [ "$result" = 0 ]; then\n'
     original = script.read_text()
     assert original.count(publication_boundary) == 1
     delay_to_deadline = """\
@@ -649,7 +744,6 @@ PY_TEST_DELAY
             supervisor.wait(timeout=3)
     assert supervisor.returncode == -signal.SIGKILL, errors
     assert "restore_rehearsal_result=pass" not in output
-    assert "reason=cleanup_timeout_resources_unverified" in output
     assert not (root / "owned-db").exists() and not (root / "owned-bucket").exists()
     assert not list(root.glob("graf-rec-restore.*"))
 
@@ -1009,8 +1103,7 @@ def test_restore_rejects_parallel_attempt_under_existing_deploy_lock(restore_env
     assert not (root / "owned-db").exists() and not (root / "owned-bucket").exists()
 
 
-@pytest.mark.parametrize("stop", ["terminate", "kill"])
-def test_restore_wrapper_stop_keeps_lock_until_child_cleanup(restore_env, stop):
+def test_restore_wrapper_terminate_keeps_lock_until_child_cleanup(restore_env):
     import time
 
     root = Path(restore_env["RESTORE_TEST_ROOT"])
@@ -1031,9 +1124,7 @@ def test_restore_wrapper_stop_keeps_lock_until_child_cleanup(restore_env, stop):
         ):
             time.sleep(0.01)
         assert (root / "mirror-started").exists()
-        getattr(first, stop)()
-        if stop == "kill":
-            first.wait(timeout=5)
+        first.terminate()
         second = rehearsal(restore_env)
         assert second.returncode != 0
         assert "deployment_or_rehearsal_running" in second.stdout
@@ -1043,9 +1134,8 @@ def test_restore_wrapper_stop_keeps_lock_until_child_cleanup(restore_env, stop):
         output, error = first.communicate(timeout=15)
     assert not (root / "owned-db").exists() and not (root / "owned-bucket").exists()
     assert not list(root.glob("graf-rec-restore.*"))
-    if stop == "terminate":
-        assert first.returncode != 0
-        assert "restore_rehearsal_result=pass" not in output
+    assert first.returncode != 0, error
+    assert "restore_rehearsal_result=pass" not in output
 
 
 @pytest.mark.parametrize("stop", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM])

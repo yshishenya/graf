@@ -47,7 +47,123 @@ fi
 # Reuse the deployment lock: a rehearsal may not overlap production replacement.
 if [ "${GRAF_RESTORE_LOCK_HELD:-0}" != "1" ]; then
   exec python3 - "$0" "$@" <<'PY'
-import fcntl, os, select, signal, subprocess, sys, time
+import fcntl, math, os, select, signal, socket, subprocess, sys, time
+from contextlib import suppress
+
+
+STOP_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+START_TIMEOUT = 5
+
+
+def forward_signals():
+    # Defer until the direct child exists. Shell must get the signal itself
+    # so its creation traps can settle ownership before cleanup.
+    pending = set()
+    child_pid = None
+
+    def forward(number, frame):
+        if child_pid is None:
+            pending.add(number)
+        else:
+            with suppress(ProcessLookupError):
+                os.kill(child_pid, number)
+
+    def attach(pid):
+        nonlocal child_pid
+        child_pid = pid
+        for number in pending:
+            forward(number, None)
+
+    for number in STOP_SIGNALS:
+        signal.signal(number, forward)
+    return attach
+
+
+def abort_group(number=None, frame=None):
+    if os.getpgrp() == os.getpid():
+        os.killpg(os.getpid(), signal.SIGKILL)
+    os._exit(1)
+
+
+def limit(life, lock_fd, command):
+    attach = forward_signals()
+    os.setsid()
+    signal.signal(signal.SIGALRM, abort_group)
+    life.settimeout(START_TIMEOUT)
+    life.sendall(b'R')
+    if life.recv(1) != b'S':
+        return 1
+    life.setblocking(False)
+
+    read_fd, write_fd = os.pipe()
+    signal.alarm(START_TIMEOUT)
+    try:
+        if 9 in (lock_fd, write_fd):
+            return 1
+        child = subprocess.Popen(['sh', *command], stdin=subprocess.DEVNULL,
+                                 env=dict(os.environ, GRAF_RESTORE_LOCK_HELD='1',
+                                          GRAF_RESTORE_CLEANUP_FD=str(write_fd),
+                                          GRAF_RESTORE_LOCK_FD=str(lock_fd)),
+                                 pass_fds=(lock_fd, write_fd))
+    finally:
+        os.close(write_fd)
+    attach(child.pid)
+    signal.alarm(0)
+    watched = [life, read_fd]
+    pending = bytearray()
+    deadline = None
+    while True:
+        shell_state = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+        if shell_state is not None and shell_state.si_code != os.CLD_EXITED:
+            abort_group()
+        ready, _, _ = select.select(watched, [], [], 0 if shell_state else 0.05)
+        if life in ready:
+            # The coordinator sends nothing after start. EOF or protocol
+            # damage means the remaining local work has an unknown outcome.
+            abort_group()
+        if read_fd in ready:
+            data = os.read(read_fd, 128)
+            if not data:
+                if pending:
+                    abort_group()
+                watched.remove(read_fd)
+                continue
+            pending.extend(data)
+            while b'\n' in pending:
+                line, _, rest = pending.partition(b'\n')
+                pending = rest
+                try:
+                    notified = float(line)
+                except ValueError:
+                    abort_group()
+                now = time.monotonic()
+                if not math.isfinite(notified) or notified <= now or notified > now + 60:
+                    abort_group()
+                if deadline is None:
+                    deadline = notified
+                    signal.setitimer(signal.ITIMER_REAL, deadline - now)
+                elif notified != deadline:
+                    abort_group()
+            if len(pending) > 64:
+                abort_group()
+        if deadline is not None and time.monotonic() >= deadline:
+            abort_group()
+        if shell_state is not None and read_fd not in ready:
+            if pending:
+                abort_group()
+            break
+    if select.select([life], [], [], 0)[0]:
+        abort_group()
+    if deadline is not None and time.monotonic() >= deadline:
+        abort_group()
+    for number in STOP_SIGNALS:
+        signal.signal(number, signal.SIG_IGN)
+    status = child.wait()
+    if status == 0 and deadline is None:
+        abort_group()
+    return status if status >= 0 else 128 - status
+
+
 path = subprocess.check_output(['git', 'rev-parse', '--git-path', 'twobrain-rec-deploy.lock'], text=True).strip()
 with open(path, 'a') as lock:
     try:
@@ -55,59 +171,45 @@ with open(path, 'a') as lock:
     except BlockingIOError:
         print('restore_rehearsal_result=blocked\nreason=deployment_or_rehearsal_running')
         raise SystemExit(1)
-    child = None
-    pending = set()
-    read_fd, write_fd = os.pipe()
-    if 9 in (lock.fileno(), write_fd):
-        raise SystemExit("restore_rehearsal_result=failed\nreason=reserved_log_fd_unavailable")
-    cleanup_started = timed_out = False
-    def cleanup_timeout(number, frame):
-        global timed_out
-        timed_out = True
-        if child is not None:
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-    def begin_cleanup(deadline):
-        global cleanup_started
-        if not cleanup_started:
-            cleanup_started = True
-            signal.setitimer(signal.ITIMER_REAL, max(0.001, deadline - time.monotonic()))
-    def forward(number, frame):
-        if child is None:
-            pending.add(number)
-            return
+    attach = forward_signals()
+    coordinator, guard = socket.socketpair()
+    pid = os.fork()
+    if pid == 0:
+        coordinator.close()
         try:
-            child.send_signal(number)
-        except ProcessLookupError:
-            pass
-    for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
-        signal.signal(number, forward)
-    signal.signal(signal.SIGALRM, cleanup_timeout)
-    child = subprocess.Popen(['sh', *sys.argv[1:]],
-                             env=dict(os.environ, GRAF_RESTORE_LOCK_HELD='1',
-                                      GRAF_RESTORE_CLEANUP_FD=str(write_fd),
-                                      GRAF_RESTORE_LOCK_FD=str(lock.fileno())),
-                             start_new_session=True,
-                             pass_fds=(lock.fileno(), write_fd))
-    os.close(write_fd)
-    for number in pending:
-        forward(number, None)
-    notification = b''
-    while child.poll() is None:
-        if select.select([read_fd], [], [], 0.05)[0]:
-            notification += os.read(read_fd, 128)
-            if b'\n' in notification:
-                begin_cleanup(float(notification.split(b'\n', 1)[0]))
-    status = child.wait()
-    os.close(read_fd)
-    signal.alarm(0)
-    if timed_out:
-        # Killing local CLI processes does not prove remote daemon cleanup.
+            status = limit(guard, lock.fileno(), sys.argv[1:])
+        except BaseException:
+            abort_group()
+        os._exit(status)
+
+    guard.close()
+    exited_normally = False
+    try:
+        coordinator.settimeout(START_TIMEOUT)
+        if coordinator.recv(1) != b'R':
+            raise OSError('limiter not ready')
+        attach(pid)
+        coordinator.sendall(b'S')
+        child_state = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        exited_normally = child_state.si_code == os.CLD_EXITED
+    except OSError:
+        # The guard may have failed before creating its process group.
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+    finally:
+        coordinator.close()
+        if not exited_normally:
+            # The direct leader remains unreaped until this last group signal.
+            # Darwin can report EPERM for a group containing only dead processes.
+            with suppress(ProcessLookupError, PermissionError):
+                os.killpg(pid, signal.SIGKILL)
+        for number in STOP_SIGNALS:
+            signal.signal(number, signal.SIG_IGN)
+        _, status = os.waitpid(pid, 0)
+    if os.WIFSIGNALED(status):
         print('restore_rehearsal_result=failed\nreason=cleanup_timeout_resources_unverified')
         raise SystemExit(1)
-    raise SystemExit(status if status >= 0 else 128 - status)
+    raise SystemExit(os.WEXITSTATUS(status))
 PY
 fi
 restore_cleanup_fd="${GRAF_RESTORE_CLEANUP_FD:?restore supervisor required}"
@@ -200,21 +302,6 @@ PY
 )"; then
     failed=1
   fi
-  # The supervisor can die even after acknowledging the deadline.
-  python3 - "$$" "$cleanup_deadline" <<'PY' &
-import os, signal, sys, time
-group = int(sys.argv[1])
-if os.getpgrp() != group:
-    raise SystemExit(1)
-try:
-    remaining = max(0, float(sys.argv[2]) - time.monotonic())
-except ValueError:
-    remaining = 0
-time.sleep(remaining)
-print('restore_rehearsal_result=failed\nreason=cleanup_timeout_resources_unverified', flush=True)
-os.killpg(group, signal.SIGKILL)
-PY
-  cleanup_watchdog=$!
   if [ "$reader_attempted" = 1 ]; then
     if [ ! -f "$manifest.cleanup" ] || [ -L "$manifest.cleanup" ] || [ "$(cat "$manifest.cleanup")" != 'container_cleanup=pass' ]; then
       reader_safe=0
@@ -241,8 +328,6 @@ PY
   if [ "$reader_safe" = 1 ]; then
     if ! staging_owned 2>/dev/null || ! rm -rf -- "$staging" 2>&9 || [ -e "$staging" ]; then failed=1; fi
   fi
-  kill -TERM "$cleanup_watchdog" 2>/dev/null || failed=1
-  wait "$cleanup_watchdog" 2>/dev/null || :
   [ "$failed" = 0 ] && [ "$stop_requested" = 0 ] || result=1
   if [ "$result" = 0 ]; then
     object_mode=verified-legacy-file-readback
