@@ -1,6 +1,7 @@
 """Real, disposable MinIO/SDK checks with synthetic bytes and read-only mounts."""
 
 import argparse
+import fcntl
 import os
 import re
 import shutil
@@ -80,10 +81,16 @@ def native(minio_image, sdk_image):
                                 " a[a.index('--network')+1]=" + repr(network) + "\n"
                                 "os.execv(" + repr(shutil.which("docker")) + ",['docker',*a])\n")
             launcher.chmod(0o700)
-            result = subprocess.run([sys.executable, str(CHECKER), "container", str(source), str(manifest),
-                                     bucket, sdk_image, str(root / "user"), str(root / "password")],
-                                    text=True, capture_output=True, timeout=40,
-                                    env={**os.environ, "PATH": str(bindir) + os.pathsep + os.environ["PATH"]})
+            with (root / "restore.lock").open("a+") as lock:
+                os.fchmod(lock.fileno(), 0o600)
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                result = subprocess.run(
+                    [sys.executable, str(CHECKER), "container", str(source), str(manifest),
+                     bucket, sdk_image, str(root / "user"), str(root / "password")],
+                    text=True, capture_output=True, timeout=40, pass_fds=(lock.fileno(),),
+                    env={**os.environ, "PATH": str(bindir) + os.pathsep + os.environ["PATH"],
+                         "GRAF_RESTORE_LOCK_FD": str(lock.fileno())},
+                )
             assert Path(str(manifest) + ".cleanup").read_text() == "container_cleanup=pass\n"
             assert not docker("ps", "-aq", "--filter", "label=org.2brain.graf.restore-readback=" + bucket).stdout.strip()
             return result

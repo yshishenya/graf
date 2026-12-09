@@ -349,7 +349,8 @@ else
   # Forward stop and await the reader's own bounded cleanup before the EXIT trap.
   trap 'stop_requested=1; if [ -n "$reader_pid" ]; then kill -TERM "$reader_pid" 2>/dev/null || :; fi' HUP INT TERM
   reader_attempted=1
-  GRAF_RESTORE_CLEANUP_FD="$restore_cleanup_fd" python3 "$script_dir/rec-object-verify.py" container "$reference/minio-objects" "$manifest" \
+  GRAF_RESTORE_CLEANUP_FD="$restore_cleanup_fd" GRAF_RESTORE_LOCK_FD="$restore_lock_fd" \
+    python3 "$script_dir/rec-object-verify.py" container "$reference/minio-objects" "$manifest" \
     "$restore_bucket" "$readback_image" "$root_user_file" "$root_password_file" >&9 2>&1 &
   reader_pid=$!
   if [ "$stop_requested" != 0 ]; then kill -TERM "$reader_pid" 2>/dev/null || :; fi

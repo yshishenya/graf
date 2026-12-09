@@ -249,7 +249,7 @@ def cleanup_budget(manifest, notify_fd=None, *, expected_parent):
     return deadline, notified
 
 
-def container_readback(root, manifest, bucket, image, user, password, *, deadline):
+def container_readback(root, manifest, bucket, image, user, password, *, deadline, lock_fd):
     """Own one read-only SDK container; publish cleanup proof only after removal."""
     require(re.fullmatch(r"twobrain-rec-restore-rehearsal-[0-9a-f]{32}", bucket)
             and re.fullmatch(r"sha256:[0-9a-f]{64}", image))
@@ -268,7 +268,11 @@ def container_readback(root, manifest, bucket, image, user, password, *, deadlin
     def command(args, until):
         nonlocal cli_unknown
         remaining(until)
-        child = subprocess.Popen(["docker", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        # Keep the deployment lock while this CLI can still change the restore targets.
+        child = subprocess.Popen(
+            ["docker", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            pass_fds=(lock_fd,),
+        )
         try:
             output, _ = child.communicate(timeout=max(0.001, until - time.monotonic()))
         except BaseException:
@@ -397,8 +401,11 @@ def main(argv):
             require(len(argv) == 3)
             require(file_manifest(root, deadline=deadline) == read_manifest(manifest))
         elif action == "container":
+            # The rehearsal launcher has already verified the deployment lock inode.
             require(len(argv) == 7)
-            container_readback(root, manifest, *argv[3:], deadline=deadline)
+            lock_fd = int(os.environ["GRAF_RESTORE_LOCK_FD"])
+            require(lock_fd >= 3 and stat.S_ISREG(os.fstat(lock_fd).st_mode))
+            container_readback(root, manifest, *argv[3:], deadline=deadline, lock_fd=lock_fd)
         else:
             require(action == "verify" and len(argv) == 4
                     and re.fullmatch(r"twobrain-rec-restore-rehearsal-[0-9a-f]{32}", argv[3]))

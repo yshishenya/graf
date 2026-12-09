@@ -127,9 +127,11 @@ def test_repeated_interrupt_cannot_confirm_unsettled_docker_cli(checker, source,
     secret = tmp_path.resolve() / "synthetic-secret"
     secret.write_text("synthetic")
     calls = []
+    lock_fd = 14
 
     class InterruptedCLI:
         def __init__(self, args, **kwargs):
+            assert kwargs["pass_fds"] == (lock_fd,)
             calls.append(args[1])
 
         def communicate(self, **kwargs):
@@ -145,7 +147,8 @@ def test_repeated_interrupt_cannot_confirm_unsettled_docker_cli(checker, source,
     monkeypatch.delenv("GRAF_RESTORE_CLEANUP_FD", raising=False)
     with pytest.raises(ValueError, match="object_restore_contract_mismatch"):
         checker.container_readback(source, manifest, "twobrain-rec-restore-rehearsal-" + "a" * 32,
-                                   "sha256:" + "b" * 64, secret, secret, deadline=time.monotonic() + 10)
+                                   "sha256:" + "b" * 64, secret, secret, deadline=time.monotonic() + 10,
+                                   lock_fd=lock_fd)
     assert calls == ["create", "kill"]
     assert not Path(str(manifest) + ".cleanup").exists()
 
