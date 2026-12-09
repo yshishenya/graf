@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain — осталось 2: бюджет времени проверки PR и карантин
+- [x] No [NEEDS CLARIFICATION] markers remain — закрыты в сессии уточнения 2026-12-09
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
