@@ -703,12 +703,16 @@ elsewhere; real-shop canary is a separate approved release step.
    the provider amount exactly.
 7. Zero-amount method replacement remains disabled unless the real/test shop
    proves the required capability; failed replacement preserves the old method.
-8. Cancel writes recurring-authority refusal before future provider mutation;
-   current term remains. Renewal creates one automatic operation. Confirmed
-   failure or unconfirmed cutoff projects Free immediately with no retry/grace;
-   unknown blocks pay-again. A late confirmation grants one full paid term to
-   the same authorized payer; a previous refusal remains in force for future sends.
-   Independent inability to provide service follows financial reconciliation.
+8. Проверить отзыв согласия до новой отправки и сохранность оплаченного срока.
+   Продление использует три окна FR-042. На каждое окно приходится не более
+   одной новой попытки, пропущенные окна не догоняются. Подтверждённый отказ
+   не сокращает срок. При неизвестном исходе нет новой попытки или ручной
+   оплаты. Ровно на границе срока без подтверждённого продления применяется
+   Free без льготного периода. Проверить окончательный неуспех с выключенным
+   автопродлением и неизвестность с продолжающейся сверкой. Позднее
+   подтверждение даёт один полный срок тому же уполномоченному плательщику без
+   восстановления отозванного согласия. Независимая невозможность предоставить
+   услугу проходит отдельную финансовую сверку.
 
 ### 3. Free usage, unlimited paid use and storage
 
@@ -722,10 +726,11 @@ elsewhere; real-shop canary is a separate approved release step.
 10. Trial/`Личный` return `limit_mode=unlimited` for meetings/minutes/
     transcription/AI and never deny from a commercial remaining counter while
     still recording actual-use observability.
-11. Catalog/admission assert decimal capacities: Free `250_000_000`, Trial
-    `500_000_000`, Personal `2_000_000_000`, add-on totals
-    `5_000_000_000`, `20_000_000_000`, `100_000_000_000` and
-    `500_000_000_000`. Only active validated canonical
+11. Каталог и допуск используют точное число десятичных байтов: Free
+    `250_000_000`, Trial `500_000_000`, «Личный» `5_000_000_000` плюс
+    0–99 пакетов по `5_000_000_000`. Проверить границы 0/1/99 и отказ
+    для отрицательного, дробного или превышающего предел числа по F278 FR-019.
+    Only active validated canonical
     `meeting-review.m4a` `TrackArtifact.byte_length` counts; current/legacy WAV,
     DB content, replicas, backups, transient/local/deleted artifacts contribute
     zero. Object-stat mismatch, invalid normalization and active-artifact
@@ -785,11 +790,14 @@ elsewhere; real-shop canary is a separate approved release step.
     provider/invoice/payment/refund id, method/contact, webhook/CSV payload,
     secret or meeting content. Yandex/session replay are absent on financial
     routes.
-24. Missing catalog/add-on price or any required approval fails closed before
-    invoice. Stop-all-charges blocks GRAF checkout/binding/renewal while
-    preserving cancel/payment-data refusal, history/static support instruction,
-    Record/Stop, deletion and export. Backup/restore, migration rollback,
-    disk-full and registry-gap drills leave owned metadata-only evidence.
+24. Без действующего тарифа или цены дополнения счёт не создаётся. Без
+    обязательных внешних согласований рабочая оплата остаётся выключенной.
+    Проверить [штатное выключение оплаты и восстановление](contracts/operations-reconciliation.md#payment-shutdown-and-recovery).
+    Новые checkout, привязка и списания заблокированы, наблюдение за
+    начатыми операциями продолжается. Сохраняются отмена, отказ от платёжных
+    данных, история, поддержка, Record/Stop, удаление и экспорт. Для
+    восстановления из копии, отката схемы, заполнения диска и пропуска
+    реестра сохраняются только технические доказательства с ответственным.
 
 ### T068/T070: уведомления о пробном сроке
 
@@ -883,23 +891,30 @@ evidence-файла и владелец gap. Истёкшая запись, см
 
 1. Создать disposable test database/bucket/Temporal namespace и synthetic owner;
    подтвердить, что production hostname и production secret files недоступны.
-2. На точном SHA выполнить focused suite и credential-free E2E:
+2. На точном SHA выполнить автоматические проверки с подставным провайдером
+   и профильный прогон на одноразовой PostgreSQL из корня репозитория:
 
    ```sh
-   cd apps/server
-   uv run pytest tests/contract/test_billing_launch_gates.py -q
-   uv run pytest tests/e2e/test_billing_test_shop.py -q
-   cd ../..
+   bash apps/server/scripts/run_local_postgres_tests.sh --focused \
+     tests/contract/test_billing_safety_contract.py \
+     tests/unit/test_renewal_charge.py \
+     tests/integration/test_billing_renewal_planner_postgres.py \
+     tests/e2e/test_billing_test_shop.py -q
    ```
+
+   Этот прогон проверяет программные границы выключателя и сохранённое
+   поведение продления. Действующие службы и возможности магазина
+   подтверждаются отдельными шагами ниже.
 
 3. В течение разрешённого окна проверить monthly и annual initial payment,
    duplicate/out-of-order webhook, browser timeout, saved-method consent,
    authoritative GET и receipt lines. Объект return URL или webhook сам по себе
    не создаёт entitlement.
-4. Проверить один renewal success и один provider-confirmed failure: после
-   failure доступ сразу проецируется в Free, без grace/retry; unknown блокирует
-   pay-again и не создаёт вторую charge key. Проверить late success/refusal
-   precedence и exactly-once grant.
+4. Проверить успешное продление и подтверждённый отказ по FR-042.
+   Отказ сохраняет оплаченный срок. На границе срока без подтверждённого
+   продления применяется Free без льготного периода. Повтор той же операции
+   сохраняет ключ, неизвестный исход запрещает новую оплату. Проверить
+   однократное предоставление поздно подтверждённого срока и сохранение отзыва.
 5. В merchant cabinet (не через GRAF) выполнить test-only full и partial refund,
    если shop это поддерживает. GRAF только наблюдает webhook/GET/list/registry;
    ожидается ноль refund mutation calls и отсутствие refund status в UI.
@@ -922,9 +937,16 @@ closeout записи. Обязательная последовательнос
    webhook TLS/source filtering, выключенный флаг оплаты и read-only reconciliation.
 2. Выполнить base plan + один разрешённый add-on payment. Подтвердить
    authoritative GET, webhook, exact receipt, entitlement и storage projection.
-3. Провести согласованный renewal failure → immediate Free (тестовый метод
-   провайдера или иной заранее одобренный безопасный сценарий), затем проверить
-   no-grace/no-retry и late-outcome precedence. Не создавать вторую операцию.
+3. В разрешённом рабочем окне подтвердить досрочную разовую оплату
+   сохранённым способом с отдельной скидкой по F278 FR-039 и
+   [§8 runbook](../../docs/runbooks/billing-launch.md#8-ограниченная-приёмка-f278).
+   Проверить один полный следующий период, сохранение текущего остатка и
+   отсутствие второй оплаты или восстановления отозванного согласия.
+   Календарные окна, окончательный отказ и переход в Free на границе, а
+   также неопределённый и поздний исход проверяются в отдельно допущенной
+   тестовой среде. Сохраняется отдельное окно тестового магазина на той же
+   установке по §8. Управляемое время применяют только на изолированном
+   стенде. Даты рабочих подписок сохраняются.
 4. В merchant cabinet вручную выполнить full и partial refund. В GRAF проверить
    только read-only webhook/GET/list/registry convergence, bounded gap ownership
    и отсутствие customer-facing refund result/notification.
@@ -972,10 +994,12 @@ unresolved incident все записи становятся `stale`; checkout �
   приложения использовать [общий rollback runbook](../../docs/deployments/2brain-rec/rollback-runbook.md);
   downgrade схемы без утверждённого backup запрещён.
 
-Evidence rehearsal считается `pass`, если после stop провайдерные mutation
-возвращают fail-closed, текущий оплаченный срок не меняется, а локальная запись
-инцидента не содержит provider/payment/refund ID или payload. Любой другой
-результат блокирует real-shop canary.
+Результат `pass` требует проверки обеих настроек и действующих API,
+processing и maintenance по §6 runbook. Новые операции заблокированы,
+webhook, GET/list и сверка начатых операций продолжаются. Выключение само
+по себе не меняет оплаченный срок, а техническая запись об инциденте
+не содержит идентификаторов провайдера, платежа, возврата или исходных
+данных. Нарушение любого условия блокирует проверку рабочего магазина.
 
 ## Production gate — separate approved release step
 
@@ -989,10 +1013,13 @@ infra/scripts/cd-remote.sh --dry-run
 
 Only explicit release authorization permits `--execute` and checkout enablement.
 The controlled canary proves base + one enabled add-on payment, authoritative
-GET/webhook, entitlement/storage, payment receipt, one renewal failure→Free,
-manual merchant-cabinet full + partial refunds outside GRAF, observed refund
-receipt/list/registry convergence and zero product refund mutation. Commit,
-push, release and deployment are outside this planning command.
+GET/webhook, entitlement/storage, payment receipt, досрочную разовую оплату
+сохранённым способом по F278 FR-039, manual merchant-cabinet full + partial
+refunds outside GRAF, observed refund
+receipt/list/registry convergence and zero product refund mutation.
+Календарное продление, окончательный отказ и поздний исход проверяются
+отдельной тестовой матрицей. Фактическое получение #7524 также имеет
+собственную приёмку. Выпуск и развёртывание требуют отдельного разрешения.
 
 
 ## Сверка пяти открытых задач — 2026-10-27
