@@ -6,8 +6,6 @@ from pathlib import Path
 import subprocess
 import sys
 
-import pytest
-
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "full_failure_report.py"
 AGGREGATE = "aggregate authoritative Full CI"
