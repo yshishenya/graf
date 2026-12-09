@@ -12,7 +12,7 @@
 ## Доказательства
 
 - [X] T003 [US1] Выполнить две серии по 50+ прогонов, ещё 5 целевых и 1 полный прогон класса под нагрузкой, а также штатный запуск полного набора по `specs/300-cabinet-history-test/quickstart.md`; записать результаты и ограничения в `specs/300-cabinet-history-test/validation.md` (SC-001, SC-002).
-- [ ] T004 [US1] Подготовить `changes/unreleased/F300.yaml` и PR с обязательными проверками на точном SHA. Не считать PR или выпуск принятыми до подтверждения ворот из `specs/300-cabinet-history-test/quickstart.md` (SC-003).
+- [X] T004 [US1] Подготовить `changes/unreleased/F300.yaml` и PR с обязательными проверками на точном SHA. Не считать PR или выпуск принятыми до подтверждения ворот из `specs/300-cabinet-history-test/quickstart.md` (SC-003).
 
 ## GitHub issue links
 
