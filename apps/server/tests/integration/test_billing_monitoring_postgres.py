@@ -32,6 +32,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from tests.fixtures.postgres_test_database import isolated_cluster_container_name
 from tests.integration.test_billing_registry import registry_database, settings  # noqa: F401
 from twobrain_rec_server.billing import monitoring
 from twobrain_rec_server.billing.database import BillingMaintenanceDatabaseError
@@ -758,9 +759,9 @@ def test_reconciliation_journal_migration_roundtrip_backup_restore_and_nonempty_
     dump = tmp_path / "synthetic-observations.dump"
     parsed = make_url(database)
     restored_name = f"test_observation_restore_{uuid4().hex}"
-    candidates = subprocess.check_output(["docker", "ps", "--filter", "name=graf-postgres-test-bootstrap-", "--format", "{{.Names}}"], text=True).split()
-    container = next(name for name in candidates if subprocess.check_output(
-        ["docker", "port", name, "5432/tcp"], text=True).strip() == f"127.0.0.1:{parsed.port}")
+    # Address the owned container by its database suffix: scanning every bootstrap
+    # container races with sibling workers that start and remove their own.
+    container = isolated_cluster_container_name(database)
 
     def docker(*args, **kwargs):
         result = subprocess.run(["docker", "exec", container, *args], capture_output=True, timeout=30, **kwargs)

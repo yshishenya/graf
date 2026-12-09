@@ -88,11 +88,11 @@ def test_start_timeout_retries_only_after_verified_cleanup(monkeypatch, case, ca
         nonlocal run_count, remove_count, owned_name
         calls.append(args)
         operation = args[1]
-        expected_timeout = (
-            resources.ISOLATED_CLUSTER_CLEANUP_TIMEOUT_SECONDS
-            if operation in {"run", "rm", "container"}
-            else resources.ISOLATED_CLUSTER_CALL_TIMEOUT_SECONDS
-        )
+        expected_timeout = {
+            "run": resources.ISOLATED_CLUSTER_START_TIMEOUT_SECONDS,
+            "rm": resources.ISOLATED_CLUSTER_CLEANUP_TIMEOUT_SECONDS,
+            "container": resources.ISOLATED_CLUSTER_CLEANUP_TIMEOUT_SECONDS,
+        }.get(operation, resources.ISOLATED_CLUSTER_CALL_TIMEOUT_SECONDS)
         assert kwargs["timeout"] == expected_timeout
         code, stdout = 0, ""
         if operation == "run":
@@ -149,6 +149,69 @@ def test_start_timeout_retries_only_after_verified_cleanup(monkeypatch, case, ca
     output = capsys.readouterr()
     assert "private-" not in output.out + output.err
     assert not any("POSTGRES_PASSWORD=" in str(call) for call in calls)
+
+
+def test_readiness_calls_never_extend_past_the_deadline(monkeypatch):
+    """Each docker call is bounded by what is left of the budget, not by the iteration start."""
+    clock = {"now": 0.0}
+    calls = []
+
+    def run(args, **kwargs):
+        command = args[1]
+        calls.append((command, clock["now"], kwargs["timeout"]))
+        if command in {"logs", "exec"}:
+            # A slow but answering daemon: a call takes 6 s, never longer than its timeout.
+            clock["now"] += min(6, kwargs["timeout"])
+        stdout = "PostgreSQL init process complete; ready for start up." if command == "logs" else ""
+        # pg_isready keeps failing, so one iteration issues two calls and the
+        # old once-per-iteration timeout would run a late iteration past the deadline.
+        return subprocess.CompletedProcess(args, 1 if command == "exec" else 0, stdout, "")
+
+    monkeypatch.setattr(resources.subprocess, "run", run)
+    monkeypatch.setattr(resources, "prepare_schema", lambda url: None)
+    monkeypatch.setattr(resources.time, "monotonic", lambda: clock["now"])
+    monkeypatch.setattr(resources.time, "sleep", lambda seconds: clock.__setitem__("now", clock["now"] + seconds))
+    fixture = resources.postgres_isolated_cluster_database_url.__wrapped__()
+    with pytest.raises(pytest.fail.Exception, match="did not become ready"):
+        next(fixture)
+    readiness = [call for call in calls if call[0] in {"logs", "exec"}]
+    assert len(readiness) > 6
+    deadline = resources.ISOLATED_CLUSTER_READY_DEADLINE_SECONDS
+    for command, started, timeout in readiness:
+        assert 1 <= timeout <= resources.ISOLATED_CLUSTER_CALL_TIMEOUT_SECONDS
+        # ceil() may round a fractional remainder up by less than one second.
+        assert started + timeout < deadline + 1, (command, started, timeout)
+    assert [call[0] for call in calls][-1] == "rm"
+
+
+def test_container_name_helper_names_the_container_the_fixture_started(monkeypatch):
+    started = []
+
+    def run(args, **kwargs):
+        command = args[1]
+        if command == "run":
+            started.append(args[args.index("--name") + 1])
+        stdout = {
+            "logs": "PostgreSQL init process complete; ready for start up.",
+            "port": "127.0.0.1:49152\n",
+        }.get(command, "")
+        return subprocess.CompletedProcess(args, 0, stdout, "")
+
+    monkeypatch.setattr(resources.subprocess, "run", run)
+    monkeypatch.setattr(resources, "prepare_schema", lambda url: None)
+    fixture = resources.postgres_isolated_cluster_database_url.__wrapped__()
+    url = next(fixture)
+    try:
+        assert started == [resources.isolated_cluster_container_name(url)]
+    finally:
+        fixture.close()
+    for foreign in (
+        "postgresql+asyncpg://u:p@127.0.0.1:5432/postgres",
+        "postgresql+asyncpg://u:p@127.0.0.1:5432/twobrain_rec_test_not-a-uuid",
+        "postgresql+asyncpg://u:p@127.0.0.1:5432",
+    ):
+        with pytest.raises(pytest.fail.Exception):
+            resources.isolated_cluster_container_name(foreign)
 
 
 def test_collecting_bootstrap_proof_does_not_start_docker(tmp_path):

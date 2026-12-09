@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -80,7 +83,48 @@ def test_ci_runs_governance_suite_for_process_contract_changes() -> None:
     assert 'run_step "governance tests" "${governance_pytest[@]}" tests/governance' in script
     assert 'governance_pytest=(pytest -q)' in script
     assert 'governance_pytest+=(-n 4)' in script
+    assert "if pytest_supports_xdist; then" in script
+    assert "pytest --help 2>/dev/null | grep" not in script
     assert '[[ "$path" == tests/governance/* ]] && has_governance_tests=1' in script
+
+
+def _xdist_detector() -> str:
+    script = (ROOT / "infra/scripts/ci-local.sh").read_text(encoding="utf-8")
+    match = re.search(r"^pytest_supports_xdist\(\) \{\n.*?^\}\n", script, re.MULTILINE | re.DOTALL)
+    assert match, "pytest_supports_xdist() is missing from ci-local.sh"
+    return match.group(0)
+
+
+@pytest.mark.parametrize("has_xdist", [True, False])
+def test_xdist_detection_survives_pipefail_and_a_long_help_text(tmp_path: Path, has_xdist: bool) -> None:
+    """Run the real detector under `pipefail` against a help text longer than a pipe buffer.
+
+    `main` in ci-local.sh runs with `pipefail`.  A `pytest --help | grep -q` probe then
+    sees SIGPIPE as soon as grep exits on its first match and reports an installed
+    pytest-xdist as missing, which silently kept the hosted governance suite serial.
+    """
+    fake = tmp_path / "pytest"
+    option = '  echo "  -n numprocesses, --numprocesses=numprocesses"\n' if has_xdist else ""
+    fake.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "$1" == "--help" ]]; then\n'
+        "  echo usage\n"
+        f"{option}"
+        # Far more output than a pipe holds: the writer is still running after a
+        # `grep -q` would already have exited.
+        '  for i in $(seq 1 40000); do echo "filler option line $i"; done\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-c", f"set -uo pipefail\n{_xdist_detector()}\npytest_supports_xdist\nprintf 'rc=%s' $?"],
+        env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.stdout.strip() == ("rc=0" if has_xdist else "rc=1"), result.stdout + result.stderr
 
 
 def test_ci_checks_shell_syntax_for_macos_changes_and_full_runs() -> None:

@@ -376,13 +376,28 @@ ISOLATED_CLUSTER_START_TIMEOUT_SECONDS = 30
 ISOLATED_CLUSTER_CALL_TIMEOUT_SECONDS = 15
 ISOLATED_CLUSTER_READY_DEADLINE_SECONDS = 60
 ISOLATED_CLUSTER_CLEANUP_TIMEOUT_SECONDS = 30
+ISOLATED_CLUSTER_CONTAINER_PREFIX = "graf-postgres-test-bootstrap-"
+
+
+def isolated_cluster_container_name(database_url: str) -> str:
+    """Name the container that owns an isolated-cluster URL.
+
+    The container and the database share one uuid suffix, so a test can address
+    its own cluster directly.  Scanning every ``graf-postgres-test-bootstrap-*``
+    container is unsafe once such tests run beside other workers: a sibling's
+    container can disappear between ``docker ps`` and ``docker port``.
+    """
+    suffix = (make_url(database_url).database or "").removeprefix(TEST_DATABASE_PREFIX)
+    if not re.fullmatch(r"[0-9a-f]{32}", suffix):
+        pytest.fail("URL does not name an isolated bootstrap PostgreSQL database", pytrace=False)
+    return f"{ISOLATED_CLUSTER_CONTAINER_PREFIX}{suffix}"
 
 
 @pytest.fixture
 def postgres_isolated_cluster_database_url() -> Iterator[str]:
     """Own a cluster for proofs that create the fixed production role names."""
     suffix = uuid4().hex
-    container = f"graf-postgres-test-bootstrap-{suffix}"
+    container = f"{ISOLATED_CLUSTER_CONTAINER_PREFIX}{suffix}"
     database = f"{TEST_DATABASE_PREFIX}{suffix}"
     password = uuid4().hex
     cleanup_needed = False
@@ -448,17 +463,25 @@ def postgres_isolated_cluster_database_url() -> Iterator[str]:
                 pytest.fail("cannot start isolated bootstrap PostgreSQL", pytrace=False)
             break
         deadline = time.monotonic() + ISOLATED_CLUSTER_READY_DEADLINE_SECONDS
-        while True:
+
+        def call_budget() -> int:
+            """Timeout for the next readiness call, recomputed before every call.
+
+            One iteration issues up to three docker calls, so a value computed once
+            per iteration could run a late iteration well past the deadline.
+            """
             remaining_seconds = deadline - time.monotonic()
             if remaining_seconds <= 0:
                 pytest.fail("isolated bootstrap PostgreSQL did not become ready", pytrace=False)
-            call_timeout = max(1, min(ISOLATED_CLUSTER_CALL_TIMEOUT_SECONDS, math.ceil(remaining_seconds)))
+            return max(1, min(ISOLATED_CLUSTER_CALL_TIMEOUT_SECONDS, math.ceil(remaining_seconds)))
+
+        while True:
             stage = "ready"
-            logs = docker("logs", container, timeout=call_timeout)
+            logs = docker("logs", container, timeout=call_budget())
             if "PostgreSQL init process complete; ready for start up." in logs.stdout + logs.stderr:
                 ready = docker(
                     "exec", container, "pg_isready", "--username=twobrain_rec", "--dbname=postgres",
-                    timeout=call_timeout,
+                    timeout=call_budget(),
                 )
                 if not ready.returncode:
                     stage = "create"
@@ -466,7 +489,7 @@ def postgres_isolated_cluster_database_url() -> Iterator[str]:
                         "exec", container, "psql", "--set=ON_ERROR_STOP=1",
                         "--username=twobrain_rec", "--dbname=postgres",
                         "--command", f'create database "{database}"',
-                        timeout=call_timeout,
+                        timeout=call_budget(),
                     )
                     if not created.returncode:
                         break

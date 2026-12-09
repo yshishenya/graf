@@ -66,7 +66,10 @@ The phase inventory still proves that the union of the phases equals the full
 collected set, and the shard union proof is unchanged. The governance suite and
 the runner contract suite run with four xdist workers (`pytest-xdist==3.8.0` in
 the CI toolchain); a local environment without xdist runs the same suite
-serially and prints `governance_tests_parallel=serial`.
+serially and prints `governance_tests_parallel=serial`, and on a hosted runner
+the same fallback also emits a `::warning` annotation so a drifted toolchain pin
+cannot pass unnoticed. The xdist probe must not be a `| grep -q` pipeline:
+`ci-local.sh` runs under `pipefail`, where it fails with SIGPIPE.
 
 Server API, schema, main application and committed-contract changes also select
 the OpenAPI drift proof; template and copy changes select the copy-convention

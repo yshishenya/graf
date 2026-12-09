@@ -865,7 +865,9 @@ def test_infra_contract_command_fails_if_required_file_disappears(tmp_path: Path
     result = run("bash", "-c", command, cwd=tmp_path)
     assert result.returncode != 0
     # xdist collects inside workers, so a removed required file ends as "no
-    # tests ran" with a non-zero exit instead of the serial-mode error text.
+    # tests ran" with a non-zero exit instead of the serial-mode error text.  The
+    # file that is still present must not be reported as passed in its place.
+    assert "passed" not in result.stdout
     assert "no tests ran" in result.stdout or "file or directory not found" in result.stdout
 
 
@@ -961,6 +963,29 @@ def release_full_step_run(jobs: dict, job: str, name: str) -> str:
     step = next(item for item in jobs[job]["steps"] if item.get("name") == name)
     # Fold shell line continuations so one command stays comparable as one string.
     return " ".join(str(step["run"]).replace("\\\n", " ").split())
+
+
+def test_release_full_keeps_history_for_the_jobs_whose_tests_need_it() -> None:
+    """Only the reservation job may skip history.
+
+    62 governance tests (`test_stopped_*`) run `git merge-base --is-ancestor` against
+    frozen commits hundreds of revisions back, so `server-static` must keep the full
+    history; `governance-fast` already does.  A shallow clone there would fail the
+    release run itself, not the pull request.  The reservation job only compares
+    SHAs and fetches `origin/master` explicitly, so it needs no history.
+    """
+    jobs = release_full_jobs()
+
+    def checkout_depth(job: str) -> str:
+        step = next(
+            item for item in jobs[job]["steps"]
+            if str(item.get("uses", "")).startswith("actions/checkout@")
+        )
+        return step["with"]["fetch-depth"]
+
+    assert checkout_depth("reserve") == "1"
+    for job in ("server-static", "server-phases", "server-parallel", "macos-full"):
+        assert checkout_depth(job) == "0", job
 
 
 def test_release_full_splits_postgres_work_across_parallel_jobs() -> None:

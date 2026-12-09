@@ -28,9 +28,11 @@
 
 ## Phase 3: Полный прогон и параллельные наборы
 
-- [X] T005 [US1] Сократить глубину checkout в `.github/workflows/release-full.yml`
-  до 1 там, где история не нужна, и до 2 в static ради fallback `HEAD^`;
-  валидатор workflow проходит. (Issue #8161)
+- [X] T005 [US1] Сократить загрузку репозитория только в `reserve`
+  (`.github/workflows/release-full.yml`, `fetch-depth: 1`); остальные job
+  сохраняют полную историю, потому что 62 теста governance (`test_stopped_*`)
+  используют `git merge-base --is-ancestor` по замороженным коммитам; закрепить
+  распределение контрактным тестом, валидатор workflow проходит. (Issue #8161)
 - [X] T006 [US3] Перевести `tests/governance` и контракты раннера на `-n 4`,
   закрепить `pytest-xdist==3.8.0` в toolchain и сохранить последовательный
   fallback локально без xdist в `infra/scripts/ci-local.sh` и workflow. (Issue #8161)
