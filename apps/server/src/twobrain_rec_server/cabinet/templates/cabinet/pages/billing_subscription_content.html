@@ -22,7 +22,7 @@
           <h2 id="billing-subscription-state-title">{{ displayed_plan_label }}</h2>
           {% if active %}<span class="billing-plan-badge">Активна</span>{% endif %}
         </div>
-        {% if renewal_unresolved %}
+        {% if renewal_unresolved and not renewal_provider_pending %}
         <p class="notice notice--warning" role="status">{{ renewal_notice }}</p>
         <a class="button primary" data-billing-primary href="{{ renewal_action_url }}">{{ renewal_action_label }}</a>
         {% elif payment_unresolved %}

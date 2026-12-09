@@ -106,6 +106,7 @@ from twobrain_rec_server.billing.refund_email import (
     normalize_support_email,
 )
 from twobrain_rec_server.billing.renewal_charge import (
+    RENEWAL_PROVIDER_STATES,
     cancel_unsent_renewals,
     next_renewal_attempt,
     renewal_attempt_due_at,
@@ -2934,6 +2935,9 @@ async def billing_subscription_page(
     active = effective_plan == "personal"
     period_operations = await _period_renewals(db, subscription)
     renewal_unresolved = any(renewal_result_unresolved(item) for item in period_operations)
+    renewal_provider_pending = any(
+        item.state in RENEWAL_PROVIDER_STATES for item in period_operations
+    )
     next_charge_label, next_charge_is_nominal_first = (
         await _next_renewal_projection(db, subscription, now=now, operations=period_operations)
         if (active or renewal_unresolved) and db is not None else (None, False)
@@ -3068,6 +3072,7 @@ async def billing_subscription_page(
         pending_payment_url=_checkout_status_location(pending_invoice.safe_number)
         if pending_invoice else None,
         renewal_unresolved=renewal_unresolved,
+        renewal_provider_pending=renewal_provider_pending,
         renewal_notice=renewal_notice,
         renewal_action_url=renewal_action_url,
         renewal_action_label=renewal_action_label,
