@@ -58,3 +58,11 @@ def test_missing_or_unreadable_log_is_not_an_error(tmp_path):
         timeout=10,
     )
     assert proc.returncode == 0 and proc.stdout == b"" and proc.stderr == b""
+
+
+def test_contradictory_source_markers_are_not_guessed(tmp_path):
+    module = load()
+    facts = module.measurements(
+        ["image_prepare_source=build", "image_prepare_source=cache"]
+    )
+    assert facts == []

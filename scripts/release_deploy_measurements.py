@@ -40,11 +40,13 @@ def measurements(lines):
             conflicts.add(name)
             continue
         steps[name] = seconds
-    source = None
-    for line in lines:
-        match = SOURCE_LINE.fullmatch(line.strip())
-        if match is not None:
-            source = match.group(1)
+    sources = {
+        match.group(1)
+        for line in lines
+        if (match := SOURCE_LINE.fullmatch(line.strip())) is not None
+    }
+    # Two contradictory markers mean the log was altered; record neither.
+    source = sources.pop() if len(sources) == 1 else None
     facts = []
     if source is not None:
         facts.append(f"deploy_source={source}")
