@@ -203,7 +203,7 @@ jobs:
                   or any(root.get(key, "0") != "0" for key in ("disabled", "skipped", "errors", "failures"))
                   or cases[0].get("status") != "run" or any(child.tag in {"disabled", "skipped", "error", "failure"} for child in cases[0])):
               raise SystemExit("Expected exactly one successful T124 JUnit result.")
-          marker = "PUBLIC_APPINSTALLER_TESTS cases=111 public_release_ready=false"
+          marker = "PUBLIC_APPINSTALLER_TESTS cases=112 public_release_ready=false"
           if sum(line.rstrip().endswith(marker) for line in (report / "t124-ctest.log").read_text(encoding="utf-16").splitlines()) != 1:
               raise SystemExit("Missing or duplicate T124 suite completion marker.")
           '@
