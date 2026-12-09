@@ -478,7 +478,7 @@ def test_restore_shell_cleanup_has_one_deadline_and_survives_stop(restore_env, p
             "if sys.argv[0] == '-':\n"
             " original=signal.setitimer\n"
             " def timer(which,seconds):\n"
-            "  if seconds>0:\n"
+            "  if seconds>0 and sys._getframe(1).f_locals.get('deadline') is not None:\n"
             "   with pathlib.Path(os.environ['RESTORE_TEST_ROOT'],'cleanup-timers').open('a') as log:log.write('start\\n')\n"
             "  return original(which,min(seconds,2))\n"
             " signal.setitimer=timer\n"
@@ -742,7 +742,8 @@ subprocess.Popen = delay_shell
 
 @pytest.mark.parametrize("boundary", [
     "reader-staging", "shell-staging", "shell-helper", "shell-notification",
-    "acknowledgement", "missing-arm", "stale-ack",
+    "acknowledgement", "missing-arm", "stale-ack", "reader-launch", "reader-helper",
+    "reader-stop-before-arm", "reader-stop-after-ack",
 ])
 def test_restore_cleanup_starts_its_deadline_before_staging(restore_env, boundary):
     root = Path(restore_env["RESTORE_TEST_ROOT"])
@@ -755,7 +756,7 @@ def test_restore_cleanup_starts_its_deadline_before_staging(restore_env, boundar
         "time.sleep(30)"
     )
     if boundary == "acknowledgement":
-        anchor = "                requests.send(message[:1] + str(deadline).encode('ascii'))"
+        anchor = "                readbacks.send(message[:1] + str(deadline).encode('ascii'))"
         replacement = f"                {delay}\n{anchor}"
     elif boundary == "shell-staging":
         anchor = '  if ! staging_owned 2>/dev/null; then reader_safe=0; failed=1; fi'
@@ -766,12 +767,22 @@ def test_restore_cleanup_starts_its_deadline_before_staging(restore_env, boundar
         replacement = '  : > "$RESTORE_TEST_ROOT/cleanup-boundary"\n  sleep 30\n' + anchor
         env["RESTORE_TEST_FAILURE"] = "mirror"
     elif boundary == "shell-notification":
-        anchor = "            message = requests.recv(65)"
+        anchor = "            message, ancillary, flags, _ = requests.recvmsg("
         replacement = f"            {delay.replace('sleep(30)', 'sleep(1.25)')}\n{anchor}"
         env["RESTORE_TEST_FAILURE"] = "mirror"
-    elif boundary == "reader-staging":
+    elif boundary in {"reader-staging", "reader-stop-after-ack"}:
         anchor = "        try:\n            require(identity(manifest.parent.lstat())[:5] == parent_identity)"
+        if boundary == "reader-stop-after-ack":
+            delay = delay.replace("time.sleep(30)", "os.kill(os.getpid(), signal.SIGSTOP)")
         replacement = anchor.replace("        try:\n", f"        try:\n            {delay}\n")
+    elif boundary in {"reader-launch", "reader-helper"}:
+        anchor = ("def exec_container(configuration_fd):\n" if boundary == "reader-launch"
+                  else "def request_container(arguments):\n")
+        replacement = anchor + f"    {delay}\n"
+    elif boundary == "reader-stop-before-arm":
+        anchor = "        until = cleanup_deadline(join=False)"
+        stopped = delay.replace("time.sleep(30)", "os.kill(os.getpid(), signal.SIGSTOP)")
+        replacement = f"        {stopped}\n{anchor}"
     elif boundary == "missing-arm":
         anchor = "        until = cleanup_deadline(join=False)"
         replacement = "        os._exit(1)"
@@ -786,7 +797,9 @@ def test_restore_cleanup_starts_its_deadline_before_staging(restore_env, boundar
     assert helper_text.count(budget) == 1
     helper.write_text(helper_text.replace(budget, "cutoff = time.monotonic() + 1\n"))
     if boundary.startswith("shell-"):
-        script.write_text(script.read_text().replace("idle_at + 60 if message", "idle_at + 1 if message"))
+        shell_text = script.read_text()
+        assert shell_text.count("deadline = idle_at + 60") == 1
+        script.write_text(shell_text.replace("deadline = idle_at + 60", "deadline = idle_at + 1"))
 
     result = rehearsal(env)
     assert result.returncode == 1, result.stderr
@@ -797,6 +810,55 @@ def test_restore_cleanup_starts_its_deadline_before_staging(restore_env, boundar
     assert "mc rb " not in calls and "'dropdb'" not in calls and "'rm', '--force'" not in calls
     assert (root / "owned-db").exists() and (root / "owned-bucket").exists()
     assert (root / "unrelated").read_text() == "synthetic"
+
+
+def test_restore_accepts_reader_confirmation_queued_before_exit(restore_env):
+    root = Path(restore_env["RESTORE_TEST_ROOT"])
+    script = root / "scripts/rehearse-rec-restore.sh"
+    anchor = "                readbacks.send(message[:1] + str(deadline).encode('ascii'))"
+    original = script.read_text()
+    assert original.count(anchor) == 1
+    script.write_text(original.replace(anchor, anchor + "\n"
+        "                os.waitid(os.P_PID, reader.pid, os.WEXITED | os.WNOWAIT)"))
+
+    result = rehearsal(restore_env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "restore_rehearsal_result=pass" in result.stdout
+    assert not (root / "reader-container.json").exists()
+    assert not (root / "owned-db").exists() and not (root / "owned-bucket").exists()
+
+
+def test_restore_rejects_a_reader_stopped_before_start_permission(restore_env):
+    root = Path(restore_env["RESTORE_TEST_ROOT"])
+    helper = root / "scripts/rec-object-verify.py"
+    original = helper.read_text()
+    anchor = "def exec_container(configuration_fd):\n"
+    assert original.count(anchor) == 1
+    marker = root / "reader-exec-reached"
+    helper.write_text(original.replace(anchor, anchor
+        + "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        + "    Path(os.environ['RESTORE_TEST_ROOT'], 'reader-exec-reached').touch()\n"
+        + "    time.sleep(1)\n"))
+    first = subprocess.Popen(
+        [str(root / "scripts/rehearse-rec-restore.sh"), "--execute"], cwd=root, env=restore_env,
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    try:
+        started = time.monotonic() + 8
+        while not marker.exists() and first.poll() is None and time.monotonic() < started:
+            time.sleep(0.01)
+        assert marker.exists()
+        first.terminate()
+        output, errors = first.communicate(timeout=3)
+    finally:
+        if first.poll() is None:
+            first.kill()
+            first.communicate(timeout=5)
+    assert first.returncode == 1, errors
+    assert "restore_rehearsal_result=pass" not in output
+    assert "reason=cleanup_timeout_resources_unverified" in output
+    assert not (root / "reader-container.json").exists()
+    assert (root / "owned-db").exists() and (root / "owned-bucket").exists()
 
 
 def test_restore_never_publishes_pass_when_coordinator_dies_before_publication(restore_env):

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Private backup snapshot and full readback of a disposable MinIO bucket."""
 
+import array
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
+import select
 import signal
 import socket
 import stat
@@ -223,11 +225,58 @@ def cleanup_deadline(*, join):
         remaining(cutoff)
         control.settimeout(cutoff - time.monotonic())
         response = control.recv(65)
-    require(1 < len(response) <= 64 and response[:1] == request[:1])
-    acknowledged = float(response[1:])
-    require(math.isfinite(acknowledged) and acknowledged <= cutoff and (join or acknowledged == cutoff))
-    remaining(acknowledged)
+        require(1 < len(response) <= 64 and response[:1] == request[:1])
+        acknowledged = float(response[1:])
+        require(math.isfinite(acknowledged) and acknowledged <= cutoff and (join or acknowledged == cutoff))
+        remaining(acknowledged)
+        if not join and os.environ.get("GRAF_RESTORE_READER_READY") == "1":
+            control.setblocking(False)
+            require(control.send(b"C") == 1)
     return acknowledged
+
+
+def request_container(arguments):
+    require(len(arguments) == 6)
+    control_fd = int(os.environ["GRAF_RESTORE_CLEANUP_FD"])
+    with socket.socket(fileno=os.dup(control_fd)) as control:
+        config, peer = socket.socketpair()
+        with config, peer:
+            launched = False
+            stop_requested = False
+
+            def request_stop(number, frame):
+                nonlocal stop_requested
+                stop_requested = True
+                if launched:
+                    control.send(b"T")
+
+            for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+                signal.signal(number, request_stop)
+            descriptors = array.array("i", [peer.fileno(), 9])
+            if stop_requested:
+                return 1
+            require(control.sendmsg([b"L"], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, descriptors)]) == 1)
+            launched = True
+            if stop_requested:
+                control.send(b"T")
+            config.settimeout(5)
+            config.sendall(json.dumps([arguments, dict(os.environ)]).encode("utf-8") + b"\n")
+        select.select([control], [], [])
+        reply = control.recv(3)
+        require(reply in (b"D\x00", b"D\x01"))
+        return int(stop_requested or reply != b"D\x00")
+
+
+def exec_container(configuration_fd):
+    with socket.socket(fileno=configuration_fd) as config, config.makefile("rb") as stream:
+        arguments, env = json.loads(stream.readline(1024 * 1024))
+    require(isinstance(arguments, list) and len(arguments) == 6
+            and all(isinstance(value, str) for value in arguments) and isinstance(env, dict))
+    for name in ("GRAF_RESTORE_LOCK_FD", "GRAF_RESTORE_CLEANUP_FD"):
+        env[name] = os.environ[name]
+        os.set_inheritable(int(env[name]), True)
+    env["GRAF_RESTORE_READER_READY"] = "1"
+    os.execve(sys.executable, [sys.executable, __file__, "container", *arguments], env)
 
 
 def container_readback(root, manifest, bucket, image, user, password, *, deadline, lock_fd):
@@ -357,6 +406,14 @@ def container_readback(root, manifest, bucket, image, user, password, *, deadlin
 
 
 def main(argv):
+    if argv[:1] in (["request-container"], ["exec-container"]):
+        try:
+            if argv[0] == "request-container":
+                return request_container(argv[1:])
+            require(len(argv) == 2)
+            exec_container(int(argv[1]))
+        except (OSError, ValueError, TypeError, KeyError):
+            return 1
     if argv[:1] == ["cleanup-deadline"]:
         try:
             require(len(argv) == 1)
@@ -391,6 +448,11 @@ def main(argv):
             require(len(argv) == 7)
             lock_fd = int(os.environ["GRAF_RESTORE_LOCK_FD"])
             require(lock_fd >= 3 and stat.S_ISREG(os.fstat(lock_fd).st_mode))
+            if os.environ.get("GRAF_RESTORE_READER_READY") == "1":
+                with socket.socket(fileno=os.dup(int(os.environ["GRAF_RESTORE_CLEANUP_FD"]))) as control:
+                    control.settimeout(5)
+                    require(control.send(b"R") == 1)
+                    require(control.recv(2) == b"P")
             container_readback(root, manifest, *argv[3:], deadline=deadline, lock_fd=lock_fd)
         else:
             require(action == "verify" and len(argv) == 4

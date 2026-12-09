@@ -47,12 +47,13 @@ fi
 # Reuse the deployment lock: a rehearsal may not overlap production replacement.
 if [ "${GRAF_RESTORE_LOCK_HELD:-0}" != "1" ]; then
   exec python3 - "$0" "$@" <<'PY'
-import fcntl, math, os, select, signal, socket, subprocess, sys, time
+import array, fcntl, math, os, select, signal, socket, stat, subprocess, sys, time
 from contextlib import suppress
 
 
 STOP_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
 START_TIMEOUT = 5
+CHILD_EVENTS = os.WEXITED | os.WSTOPPED | os.WNOWAIT | os.WNOHANG
 
 
 def forward_signals():
@@ -99,6 +100,10 @@ def limit(life, lock_fd, command):
     requests.setblocking(False)
     client.setblocking(False)
     client_fd = client.fileno()
+    readbacks, reader_control = socket.socketpair(type=socket.SOCK_DGRAM)
+    readbacks.setblocking(False)
+    reader_control.setblocking(False)
+    reader_fd = reader_control.fileno()
     signal.alarm(START_TIMEOUT)
     if 9 in (lock_fd, client_fd):
         return 1
@@ -112,29 +117,75 @@ def limit(life, lock_fd, command):
     attach(child.pid)
     signal.alarm(0)
     deadline = None
+    reader = None
+    reader_start_until = None
+    reader_requested = False
+    reader_acknowledged = False
     while True:
-        shell_state = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WSTOPPED | os.WNOWAIT | os.WNOHANG)
+        shell_state = os.waitid(os.P_PID, child.pid, CHILD_EVENTS)
         if shell_state is not None and shell_state.si_code != os.CLD_EXITED:
             abort_group()
         before_wait = time.monotonic()
-        ready, _, _ = select.select([life, requests], [], [], 0 if shell_state else 0.05)
+        if reader_start_until is not None and before_wait >= reader_start_until:
+            abort_group()
+        ready, _, _ = select.select([life, requests, readbacks], [], [], 0 if shell_state else 0.05)
         if life in ready:
             # The coordinator sends nothing after start. EOF or protocol
             # damage means the remaining local work has an unknown outcome.
             abort_group()
         if requests in ready:
-            message = requests.recv(65)
-            now = time.monotonic()
-            if deadline is None and (message == b'S' or (message.startswith(b'A') and len(message) <= 64)):
-                try:
-                    # The last empty observation cannot be later than the shell's notification.
-                    deadline = idle_at + 60 if message == b'S' else float(message[1:])
-                except ValueError:
+            descriptor_size = array.array('i').itemsize
+            message, ancillary, flags, _ = requests.recvmsg(65, socket.CMSG_SPACE(2 * descriptor_size))
+            descriptors = array.array('i')
+            for level, kind, data in ancillary:
+                if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+                    descriptors.frombytes(data[:len(data) - len(data) % descriptor_size])
+            try:
+                if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
                     abort_group()
-                if not math.isfinite(deadline) or deadline <= now or deadline > now + 60:
+                if message == b'L' and reader is None and reader_start_until is not None and len(descriptors) == 2:
+                    startup_remaining = reader_start_until - time.monotonic()
+                    if startup_remaining <= 0:
+                        abort_group()
+                    signal.setitimer(signal.ITIMER_REAL, startup_remaining)
+                    configuration, log = descriptors
+                    log_info = os.fstat(log)
+                    if (not stat.S_ISREG(log_info.st_mode) or log_info.st_uid != os.geteuid()
+                            or stat.S_IMODE(log_info.st_mode) != 0o600):
+                        abort_group()
+                    checker = os.path.join(os.path.dirname(os.path.abspath(command[0])), 'rec-object-verify.py')
+                    reader = subprocess.Popen(
+                        [sys.executable, checker, 'exec-container', str(configuration)],
+                        stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                        env=dict(os.environ, GRAF_RESTORE_LOCK_FD=str(lock_fd), GRAF_RESTORE_CLEANUP_FD=str(reader_fd)),
+                        pass_fds=(lock_fd, reader_fd, configuration),
+                    )
+                    signal.alarm(0)
+                    continue
+                if descriptors:
+                    abort_group()
+            finally:
+                for fd in descriptors:
+                    os.close(fd)
+            now = time.monotonic()
+            if message == b'I' and not reader_requested and deadline is None:
+                reader_requested = True
+                reader_start_until = idle_at + START_TIMEOUT
+                continue
+            if message == b'T' and reader_requested:
+                if reader_start_until is not None:
+                    abort_group()
+                if reader is not None:
+                    with suppress(ProcessLookupError):
+                        os.kill(reader.pid, signal.SIGTERM)
+                continue
+            if message == b'S' and deadline is None and not reader_requested:
+                # The last empty observation cannot be later than the shell's notification.
+                deadline = idle_at + 60
+                if now >= deadline:
                     abort_group()
                 signal.setitimer(signal.ITIMER_REAL, deadline - now)
-            elif deadline is None or message != b'J':
+            elif message != b'J' or deadline is None or reader is not None:
                 abort_group()
             if time.monotonic() >= deadline:
                 abort_group()
@@ -142,9 +193,46 @@ def limit(life, lock_fd, command):
                 requests.send(message[:1] + str(deadline).encode('ascii'))
         else:
             idle_at = before_wait
+        if readbacks in ready:
+            message = readbacks.recv(65)
+            now = time.monotonic()
+            if reader is None:
+                abort_group()
+            if message == b'R' and reader_start_until is not None:
+                if now >= reader_start_until:
+                    abort_group()
+                reader_start_until = None
+                readbacks.send(b'P')
+            elif reader_start_until is None and deadline is None and message.startswith(b'A') and len(message) <= 64:
+                deadline = float(message[1:])
+                if not math.isfinite(deadline) or deadline <= now or deadline > now + 60:
+                    abort_group()
+                signal.setitimer(signal.ITIMER_REAL, deadline - now)
+                if time.monotonic() >= deadline:
+                    abort_group()
+                readbacks.send(message[:1] + str(deadline).encode('ascii'))
+            elif message == b'C' and deadline is not None and not reader_acknowledged:
+                reader_acknowledged = True
+            else:
+                abort_group()
+        if reader is not None:
+            reader_state = os.waitid(os.P_PID, reader.pid, CHILD_EVENTS)
+            if reader_state is not None:
+                if reader_state.si_code != os.CLD_EXITED:
+                    abort_group()
+                # The reader can exit just after queuing its final confirmation.
+                if not reader_acknowledged and deadline is not None:
+                    with suppress(BlockingIOError):
+                        reader_acknowledged = readbacks.recv(65) == b'C'
+                if not reader_acknowledged:
+                    abort_group()
+                requests.send(b'D' + bytes([int(reader.wait() != 0)]))
+                reader = None
         if deadline is not None and time.monotonic() >= deadline:
             abort_group()
         if shell_state is not None and requests not in ready:
+            if reader is not None:
+                abort_group()
             break
     if select.select([life], [], [], 0)[0]:
         abort_group()
@@ -472,9 +560,11 @@ else
   readback_image="$(python3 "$script_dir/release-images.py" current-override --service rec-api 2>&9)"
   # Forward stop and await the reader's own bounded cleanup before the EXIT trap.
   trap 'stop_requested=1; if [ -n "$reader_pid" ]; then kill -TERM "$reader_pid" 2>/dev/null || :; fi' HUP INT TERM
+  [ "$stop_requested" = 0 ] || exit 1
   reader_attempted=1
+  printf 'I' >&"$restore_cleanup_fd" || exit 70
   GRAF_RESTORE_CLEANUP_FD="$restore_cleanup_fd" GRAF_RESTORE_LOCK_FD="$restore_lock_fd" \
-    python3 "$script_dir/rec-object-verify.py" container "$reference/minio-objects" "$manifest" \
+    python3 "$script_dir/rec-object-verify.py" request-container "$reference/minio-objects" "$manifest" \
     "$restore_bucket" "$readback_image" "$root_user_file" "$root_password_file" >&9 2>&1 &
   reader_pid=$!
   if [ "$stop_requested" != 0 ]; then kill -TERM "$reader_pid" 2>/dev/null || :; fi
