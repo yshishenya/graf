@@ -470,6 +470,8 @@ def prepare(args):
     write(attempt / "candidate.json", dict(schema_version=1, source_sha=args.source_sha,
                                            platform=target_platform, images=candidate))
     write(attempt / "override.json", override(candidate))
+    # The deployment log records only this confirmed marker, never build output.
+    print("images_source=" + ("build" if cache is not None else "cache"))
     print(attempt)
 
 

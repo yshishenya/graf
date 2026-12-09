@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "observed_at": "2026-12-10T12:00:00Z",
+  "releases": [
+    {
+      "tag": "v2026.12.01.1",
+      "published_at": "2026-12-01T00:00:00Z",
+      "runtime_verified_at": "2026-12-01T00:10:00Z"
+    },
+    {
+      "tag": "v2026.12.03.1",
+      "published_at": "2026-12-03T00:00:00Z",
+      "runtime_verified_at": null
+    }
+  ],
+  "commits": [
+    {"sha": "1111111111111111111111111111111111111111", "committed_at": "2026-11-30T12:00:00Z"},
+    {"sha": "2222222222222222222222222222222222222222", "committed_at": "2026-12-02T18:00:00Z"},
+    {"sha": "3333333333333333333333333333333333333333", "committed_at": "2026-12-09T12:00:00Z"},
+    {"sha": "4444444444444444444444444444444444444444", "committed_at": null}
+  ],
+  "full_runs": [
+    {
+      "run_id": 9001,
+      "workflow": "release-full",
+      "sha": "2222222222222222222222222222222222222222",
+      "attempts": [
+        {"number": 1, "created_at": "2026-12-02T10:00:00Z", "finished_at": "2026-12-02T10:20:00Z", "status": "failure"},
+        {"number": 2, "created_at": "2026-12-02T10:30:00Z", "finished_at": "2026-12-02T10:50:00Z", "status": "success"}
+      ],
+      "jobs": [
+        {"attempt": 1, "name": "Ubuntu postgres parallel shard (1)", "created_at": "2026-12-02T10:00:00Z", "started_at": "2026-12-02T10:05:00Z", "completed_at": "2026-12-02T10:20:00Z", "conclusion": "failure"},
+        {"attempt": 2, "name": "Ubuntu postgres parallel shard (1)", "created_at": "2026-12-02T10:30:00Z", "started_at": "2026-12-02T10:30:00Z", "completed_at": "2026-12-02T10:50:00Z", "conclusion": "success"},
+        {"attempt": 2, "name": "macOS Swift full", "created_at": "2026-12-02T10:30:00Z", "started_at": null, "completed_at": null, "conclusion": "cancelled"}
+      ]
+    },
+    {
+      "run_id": 9002,
+      "workflow": "release-full",
+      "sha": "3333333333333333333333333333333333333333",
+      "attempts": [
+        {"number": 1, "created_at": "2026-12-09T11:00:00Z", "finished_at": null, "status": "in_progress"}
+      ],
+      "jobs": []
+    }
+  ]
+}
