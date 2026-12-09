@@ -59,6 +59,14 @@ from twobrain_rec_server.db.models import (
     WorkspaceSubscription,
 )
 
+MRC_UNRESOLVED_NOTICE = (
+    "Проверяем результат предыдущего списания. "
+    "Новый платёж не будет создан до завершения проверки"
+)
+MRC_CHECK_RESULT_ACTION = (
+    'data-billing-primary href="/billing/history#billing-help">Проверить результат</a>'
+)
+
 
 @pytest.fixture
 def owner(client, tmp_path, monkeypatch):
@@ -480,8 +488,8 @@ def test_expired_pending_renewal_can_be_revoked_without_canceling_payment(client
     before = payment_counts(client)
     page = client.get("/billing/subscription", headers=headers)
     assert page.status_code == 200
-    assert "еще может завершиться" in page.text
-    assert 'href="/billing/checkout/status/INV-CLARITY"' in page.text
+    assert MRC_UNRESOLVED_NOTICE in page.text
+    assert MRC_CHECK_RESULT_ACTION in page.text
     assert "Выбрать тариф" not in page.text
     action, fields = form(page.text, "/billing/subscription/cancel")
     assert fields["expected_authority_version"] == "4"
@@ -495,8 +503,9 @@ def test_expired_pending_renewal_can_be_revoked_without_canceling_payment(client
     assert canceled.status_code == 200
     assert "Новые автоматические списания отключены" in canceled.text
     assert "Доступ сохранится до окончания оплаченного периода" not in canceled.text
-    assert "еще может завершиться" in canceled.text
-    assert 'href="/billing/checkout/status/INV-CLARITY"' in canceled.text
+    assert MRC_UNRESOLVED_NOTICE in canceled.text
+    assert MRC_CHECK_RESULT_ACTION in canceled.text
+    assert "Новые автоматические попытки запрещены; прежний платёж продолжает проверяться" in canceled.text
     assert "Выбрать тариф" not in canceled.text
 
     restored_at = datetime.now(UTC)
@@ -748,7 +757,8 @@ def test_prepared_renewal_allows_early_payment_but_sent_or_unknown_still_block(
     assert page.status_code == 200
     assert ('action="/billing/subscription/early-preview"' in page.text) == safe_prepared
     assert ("Подготовлено автоматическое списание" in page.text) == safe_prepared
-    assert ("Результат платежа" in page.text) != safe_prepared
+    assert (MRC_UNRESOLVED_NOTICE in page.text) == (not safe_prepared)
+    assert (MRC_CHECK_RESULT_ACTION in page.text) == (not safe_prepared)
     assert "Уже отправленный" not in page.text
     before = payment_counts(client)
     preview = client.post("/billing/subscription/early-preview", headers=headers,
