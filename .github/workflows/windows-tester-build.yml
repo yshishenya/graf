@@ -147,8 +147,15 @@ jobs:
               'vcruntime140.dll', 'msvcp140.dll', 'WebView2Loader.dll',
               'avcodec-61.dll', 'avformat-61.dll', 'avutil-59.dll'
             )
+            # A native package must not redistribute managed reference assemblies.
+            # Microsoft.Common.targets resolves an implicit System.Core for the
+            # packaging project; the deny-list keeps the layout honest.
+            $managed = @($names | Where-Object {
+              $_ -match '(?i)^(System\.Core|System|mscorlib|System\.Runtime|System\.Private\.CoreLib)\.dll$'
+            })
             $missing = @($required | Where-Object { $names -notcontains $_ })
             if ($missing.Count -gt 0) { throw "MSIX is missing required payload files: $($missing -join ', ')" }
+            if ($managed.Count -gt 0) { throw "MSIX contains managed assemblies: $($managed -join ', ')" }
             $manifestEntry = $archive.GetEntry('AppxManifest.xml')
             $reader = New-Object IO.StreamReader($manifestEntry.Open())
             try { $manifestText = $reader.ReadToEnd() } finally { $reader.Dispose() }
