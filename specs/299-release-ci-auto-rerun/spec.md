@@ -148,6 +148,12 @@
 - Для чтения нужны Actions/Checks read, а для `rerun` — Actions write; отказ в правах не изменяет правила остановки.
 - Python 3.9+ и `gh` с `run view --json attempt,jobs` (проверено на `gh` 2.60.1).
 
+## Legacy Impact
+
+Classification: `untouched`
+
+F299 не меняет устаревшие компоненты и не добавляет обходной путь выпуска. Повтор использует существующий запуск `release-full`; формат доказательства и решение о допуске к выпуску остаются прежними.
+
 ## Out of Scope
 
 - Автоповтор для обязательных проверок PR (`governance-fast`, `macos-pr`, `pr-metadata`) и любых других workflow.
