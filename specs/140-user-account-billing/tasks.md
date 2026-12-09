@@ -531,6 +531,14 @@ reviewer-owned checklists/renewal-reminder.md предшествуют коду;
 review/analyze/converge и точные PR gates. Полная T048 остаётся `[ ]`.
 
 
+Продолжение исходных T048/#4903 и T068/#4922 для `renewal_upcoming`.
+После независимого ревью и сверки задач реализовать проверку права при
+взятии очереди в `apps/server/src/twobrain_rec_server/workflows/worker.py`.
+Причинные сценарии из quickstart добавить в
+`apps/server/tests/integration/test_billing_notification_flow.py`.
+Планировщик, платёжная операция и идентификатор события сохраняются.
+Исходные строки обеих задач остаются открытыми.
+
 Следующая часть T048/#4903 — содержание подтверждения оплаты и включения
 продления по FR-047/070/071/105. Порядок: уточнение spec/contract/plan →
 независимый checklists/notification-content.md → scoped analyze → RED
