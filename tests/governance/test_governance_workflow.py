@@ -424,7 +424,7 @@ def test_governance_workflow_self_test() -> None:
 ])
 @pytest.mark.parametrize("tools_state", [
     "working", "missing-ffmpeg", "missing-ffprobe", "update-failed", "install-failed",
-    "broken-ffmpeg", "broken-ffprobe", "non-server", "helper-change", "other-infra", "mirror-failed", "npm-failed", "browser-failed",
+    "broken-ffmpeg", "broken-ffprobe", "non-server", "helper-change", "browser-helper-change", "other-infra", "mirror-failed", "npm-failed", "browser-failed",
     "write-failed", "replace-failed", "readback-failed", "changed-source",
     "unknown-mirror", "duplicate-mirror", "missing-mirror", "bad-source", "missing-source",
     "crlf-mirror", "mirror-symlink", "source-symlink", "second-source", "continued-source",
@@ -459,7 +459,14 @@ def test_actual_media_resource_preparation(tmp_path, workflow_name, job_name, to
     runner.write_text('source "$CI_SOURCE"\nchanged_files() { printf "%s\\n" "$CHANGED_PATH"; }\n')
     browser = tmp_path / "apps/server/tests/browser/node_modules/.bin/playwright"
     browser.parent.mkdir(parents=True)
-    browser.write_text('#!/bin/sh\nprintf "browser\\n" >> "$PREP_EVENTS"\n[ "$TOOLS_STATE" != browser-failed ]\n')
+    browser.write_text('''#!/bin/sh
+case "$*" in
+  'install-deps chromium webkit') echo deps >> "$PREP_EVENTS";;
+  'install chromium webkit') echo browser >> "$PREP_EVENTS"; [ "$TOOLS_STATE" != browser-failed ];;
+  *) exit 90;;
+esac
+''')
+    shutil.copy2(ROOT / "infra/scripts/prepare-ci-browser.py", runner.parent)
     browser.chmod(0o755)
     apt = tmp_path / "apt"
     parent = apt / "sources.list.d"
@@ -726,6 +733,7 @@ ffprobe() { printf 'ffprobe\n' >> "$PREP_EVENTS"; [[ "$TOOLS_STATE" != broken-ff
 '''
     env = {**os.environ, "CI_SOURCE": str(ROOT / "infra/scripts/ci-local.sh"),
            "CHANGED_PATH": {"non-server": "README.md", "helper-change": "infra/scripts/prepare-ci-apt.sh",
+                            "browser-helper-change": "infra/scripts/prepare-ci-browser.py",
                             "other-infra": "infra/scripts/ci-local.sh"}.get(tools_state, "apps/server/src/example.py"),
            "TOOLS_STATE": tools_state, "PREP_EVENTS": str(events), "ROOT_MODEL": str(model),
            "APT_SOURCE": str(source), "APT_PARENT": str(parent), "APT_KEY": str(key),
@@ -843,7 +851,8 @@ ffprobe() { printf 'ffprobe\n' >> "$PREP_EVENTS"; [[ "$TOOLS_STATE" != broken-ff
     elif tools_state == "npm-failed":
         assert "browser" not in rows
     if not failed:
-        assert rows.count("ffmpeg") == rows.count("ffprobe") == rows.count("npm") == rows.count("browser") == 1
+        assert rows.count("ffmpeg") == rows.count("ffprobe") == rows.count("npm") == rows.count("deps") == rows.count("browser") == 1
+        assert rows.index("npm") < rows.index("deps") < rows.index("browser")
 
 
 ACTION_PINS = {
