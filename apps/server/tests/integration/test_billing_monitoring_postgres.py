@@ -621,6 +621,7 @@ def test_reconciliation_journal_roles_constraints_and_immutable_history(database
     asyncio.run(probe())
 
 
+@pytest.mark.serial_performance
 def test_reconciliation_journal_faults_deadline_and_whole_cli_schema_failure(database, monkeypatch, caplog):
     from twobrain_rec_server.billing import reconciliation_observation as observation
 

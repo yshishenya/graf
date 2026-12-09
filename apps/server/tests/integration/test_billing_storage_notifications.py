@@ -175,6 +175,7 @@ async def test_owner_a_b_a_keeps_distinct_generations(storage_case):
     assert sorted(str(n.recipient_id) for n in notices) == sorted(map(str, [c.owner, c.owner, c.ids["user_b"]]))
 
 
+@pytest.mark.serial_performance
 @pytest.mark.parametrize("n", [0, 1, 100, 101, 201])
 async def test_finite_scan_covers_full_cohort_across_restarts(rls_engine, n):
     ids = await _seed_probe_rows(rls_engine)

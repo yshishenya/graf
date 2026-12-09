@@ -14,9 +14,9 @@
   готовности 60 с и вызов не дольше остатка бюджета в
   `apps/server/tests/fixtures/postgres_test_database.py`; сохранить две попытки
   старта, отдельный лимит очистки и имя стадии при отказе. (Issue #8161)
-- [X] T003 [US1] Пометить `serial_performance` четыре теста мониторинга с
-  настенными границами в
-  `apps/server/tests/integration/test_billing_monitoring_postgres.py`, чтобы они
+- [X] T003 [US1] Пометить `serial_performance` проверки мониторинга и обхода хранилища с
+  ограничениями реального времени в
+  `apps/server/tests/integration/test_billing_monitoring_postgres.py` и `test_billing_storage_notifications.py`, чтобы они
   остались в последовательной фазе. (Issue #8161)
 
 ## Phase 2: Ранние контрактные доказательства
