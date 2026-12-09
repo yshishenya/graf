@@ -731,7 +731,8 @@ ffprobe() { printf 'ffprobe\n' >> "$PREP_EVENTS"; [[ "$TOOLS_STATE" != broken-ff
            "APT_SOURCE": str(source), "APT_PARENT": str(parent), "APT_KEY": str(key),
            "GITHUB_ACTIONS": "true", "RUNNER_OS": "Linux",
            "RUNNER_ENVIRONMENT": "self-hosted" if tools_state == "self-hosted" else "github-hosted",
-           "PATH": str(dpkg.parent) + os.pathsep + os.environ["PATH"]}
+           "PATH": str(dpkg.parent) + os.pathsep + os.environ["PATH"],
+           "GRAF_CI_BROWSER_RETRY_DELAY": "0"}
     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", harness + step["run"]],
                             cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10)
     rows = events.read_text().splitlines() if events.exists() else []
