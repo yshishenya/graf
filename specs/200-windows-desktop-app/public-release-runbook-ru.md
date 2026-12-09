@@ -151,6 +151,22 @@ https://rec.2brain.pro/static/public/downloads/windows/Microsoft.WindowsAppRunti
 Изменение манифеста после заморозки требует нового кандидата и нового
 `release-full`.
 
+## Проверка страницы после деплоя
+
+Прямые ссылки и заголовки проверяются без входа, обычным HTTPS:
+
+```sh
+curl -sS -D - -o /dev/null https://rec.2brain.pro/static/public/downloads/windows/GRAF-Windows.appinstaller
+curl -sS -D - -o /dev/null https://rec.2brain.pro/static/public/downloads/windows/GRAF-Windows.msix
+curl -sS https://rec.2brain.pro/download | grep -c 'Скачать установщик ГРАФ для Windows'
+```
+
+Ожидаемо: `200` без перенаправлений, `content-type: application/appinstaller`
+и `application/msix`, у `.appinstaller` — `content-disposition: attachment`.
+До публикации `release.json` последняя команда возвращает `0`, после — `1`.
+Если `1` не появилось, проверить на сервере сам `release.json`: карточка
+включается только строгим манифестом, причина отказа видна по его полям.
+
 ## Чего делать нельзя
 
 - Публиковать пакет с самоподписанным сертификатом как боевой.
