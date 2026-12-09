@@ -6,6 +6,7 @@ import io
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -144,7 +145,7 @@ def test_repeated_interrupt_cannot_confirm_unsettled_docker_cli(checker, source,
     monkeypatch.setattr(checker.signal, "signal", lambda *args: None)
     monkeypatch.setattr(checker.signal, "alarm", lambda seconds: None)
     monkeypatch.setattr(checker.signal, "setitimer", lambda *args: None)
-    monkeypatch.delenv("GRAF_RESTORE_CLEANUP_FD", raising=False)
+    monkeypatch.setattr(checker, "cleanup_deadline", lambda *, join: time.monotonic() + 60)
     with pytest.raises(ValueError, match="object_restore_contract_mismatch"):
         checker.container_readback(source, manifest, "twobrain-rec-restore-rehearsal-" + "a" * 32,
                                    "sha256:" + "b" * 64, secret, secret, deadline=time.monotonic() + 10,
@@ -153,49 +154,30 @@ def test_repeated_interrupt_cannot_confirm_unsettled_docker_cli(checker, source,
     assert not Path(str(manifest) + ".cleanup").exists()
 
 
-def test_cleanup_reuses_absolute_deadline_after_supervisor_loss(checker, tmp_path, monkeypatch):
-    parent = tmp_path.resolve()
-    parent.chmod(0o700)
-    info = parent.stat()
-    owner = (info.st_dev, info.st_ino, info.st_uid)
-    manifest = parent / "manifest.json"
+def test_cleanup_uses_one_acknowledged_deadline(checker, monkeypatch):
     monkeypatch.setattr(checker.time, "monotonic", lambda: 10)
-    assert checker.cleanup_budget(manifest, expected_parent=owner) == (70, True)
-    monkeypatch.setattr(checker.time, "monotonic", lambda: 25)
-    reader, writer = os.pipe()
-    os.close(reader)
-    try:
-        assert checker.cleanup_budget(manifest, writer, expected_parent=owner) == (70, False)
-    finally:
-        os.close(writer)
-    monkeypatch.setattr(checker.time, "monotonic", lambda: 90)
-    assert checker.cleanup_budget(manifest, expected_parent=owner) == (70, True)
+    coordinator, client = socket.socketpair(type=socket.SOCK_DGRAM)
+    with coordinator, client:
+        monkeypatch.setenv("GRAF_RESTORE_CLEANUP_FD", str(client.fileno()))
+        coordinator.settimeout(1)
+        coordinator.send(b"A70")
+        assert checker.cleanup_deadline(join=False) == 70
+        assert coordinator.recv(65) == b"A70"
+        monkeypatch.setattr(checker.time, "monotonic", lambda: 25)
+        coordinator.send(b"J70")
+        assert checker.cleanup_deadline(join=True) == 70
+        assert coordinator.recv(65) == b"J"
 
 
-@pytest.mark.parametrize("invalid", ["nan", "inf", "garbage", "71", "symlink", "hardlink", "mode", "parent", "long"])
-def test_unknown_cleanup_deadline_is_rejected(checker, tmp_path, monkeypatch, invalid):
-    parent = tmp_path.resolve()
-    parent.chmod(0o700)
-    info = parent.stat()
-    owner = (info.st_dev, info.st_ino, info.st_uid)
-    manifest = parent / "manifest.json"
-    budget = parent / "manifest.json.deadline"
-    target = parent / "unrelated"
-    target.write_text("50")
-    target.chmod(0o600)
-    if invalid == "symlink":
-        budget.symlink_to(target)
-    elif invalid == "hardlink":
-        os.link(target, budget)
-    else:
-        budget.write_text("50" + " " * 128 if invalid == "long" else invalid if invalid not in {"mode", "parent"} else "50")
-        budget.chmod(0o644 if invalid == "mode" else 0o600)
-    if invalid == "parent":
-        owner = (info.st_dev, info.st_ino + 1, info.st_uid)
+@pytest.mark.parametrize("response", [b"", b"Jnan", b"Jinf", b"Jn/a", b"J10", b"J71", b"A70", b"J70" + b" " * 62])
+def test_cleanup_rejects_unknown_acknowledgement(checker, monkeypatch, response):
     monkeypatch.setattr(checker.time, "monotonic", lambda: 10)
-    with pytest.raises((ValueError, OSError)):
-        checker.cleanup_budget(manifest, expected_parent=owner)
-    assert target.read_text() == "50"
+    coordinator, client = socket.socketpair(type=socket.SOCK_DGRAM)
+    with coordinator, client:
+        monkeypatch.setenv("GRAF_RESTORE_CLEANUP_FD", str(client.fileno()))
+        coordinator.send(response)
+        with pytest.raises((ValueError, TimeoutError)):
+            checker.cleanup_deadline(join=True)
 
 
 def test_gzip_metadata_never_substitutes_decoded_bytes(checker, tmp_path):

@@ -95,62 +95,56 @@ def limit(life, lock_fd, command):
         return 1
     life.setblocking(False)
 
-    read_fd, write_fd = os.pipe()
+    requests, client = socket.socketpair(type=socket.SOCK_DGRAM)
+    requests.setblocking(False)
+    client.setblocking(False)
+    client_fd = client.fileno()
     signal.alarm(START_TIMEOUT)
-    try:
-        if 9 in (lock_fd, write_fd):
-            return 1
-        child = subprocess.Popen(['sh', *command], stdin=subprocess.DEVNULL,
-                                 env=dict(os.environ, GRAF_RESTORE_LOCK_HELD='1',
-                                          GRAF_RESTORE_CLEANUP_FD=str(write_fd),
-                                          GRAF_RESTORE_LOCK_FD=str(lock_fd)),
-                                 pass_fds=(lock_fd, write_fd))
-    finally:
-        os.close(write_fd)
+    if 9 in (lock_fd, client_fd):
+        return 1
+    idle_at = time.monotonic()
+    # Keep the peer until the child is reaped. Darwin reports peer closure as readiness.
+    child = subprocess.Popen(['sh', *command], stdin=subprocess.DEVNULL,
+                             env=dict(os.environ, GRAF_RESTORE_LOCK_HELD='1',
+                                      GRAF_RESTORE_CLEANUP_FD=str(client_fd),
+                                      GRAF_RESTORE_LOCK_FD=str(lock_fd)),
+                             pass_fds=(lock_fd, client_fd))
     attach(child.pid)
     signal.alarm(0)
-    watched = [life, read_fd]
-    pending = bytearray()
     deadline = None
     while True:
         shell_state = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
         if shell_state is not None and shell_state.si_code != os.CLD_EXITED:
             abort_group()
-        ready, _, _ = select.select(watched, [], [], 0 if shell_state else 0.05)
+        before_wait = time.monotonic()
+        ready, _, _ = select.select([life, requests], [], [], 0 if shell_state else 0.05)
         if life in ready:
             # The coordinator sends nothing after start. EOF or protocol
             # damage means the remaining local work has an unknown outcome.
             abort_group()
-        if read_fd in ready:
-            data = os.read(read_fd, 128)
-            if not data:
-                if pending:
-                    abort_group()
-                watched.remove(read_fd)
-                continue
-            pending.extend(data)
-            while b'\n' in pending:
-                line, _, rest = pending.partition(b'\n')
-                pending = rest
+        if requests in ready:
+            message = requests.recv(65)
+            now = time.monotonic()
+            if deadline is None and (message == b'S' or (message.startswith(b'A') and len(message) <= 64)):
                 try:
-                    notified = float(line)
+                    # The last empty observation cannot be later than the shell's notification.
+                    deadline = idle_at + 60 if message == b'S' else float(message[1:])
                 except ValueError:
                     abort_group()
-                now = time.monotonic()
-                if not math.isfinite(notified) or notified <= now or notified > now + 60:
+                if not math.isfinite(deadline) or deadline <= now or deadline > now + 60:
                     abort_group()
-                if deadline is None:
-                    deadline = notified
-                    signal.setitimer(signal.ITIMER_REAL, deadline - now)
-                elif notified != deadline:
-                    abort_group()
-            if len(pending) > 64:
+                signal.setitimer(signal.ITIMER_REAL, deadline - now)
+            elif deadline is None or message != b'J':
                 abort_group()
+            if time.monotonic() >= deadline:
+                abort_group()
+            if message != b'S':
+                requests.send(message[:1] + str(deadline).encode('ascii'))
+        else:
+            idle_at = before_wait
         if deadline is not None and time.monotonic() >= deadline:
             abort_group()
-        if shell_state is not None and read_fd not in ready:
-            if pending:
-                abort_group()
+        if shell_state is not None and requests not in ready:
             break
     if select.select([life], [], [], 0)[0]:
         abort_group()
@@ -159,6 +153,7 @@ def limit(life, lock_fd, command):
     for number in STOP_SIGNALS:
         signal.signal(number, signal.SIG_IGN)
     status = child.wait()
+    client.close()
     if status == 0 and deadline is None:
         abort_group()
     return status if status >= 0 else 128 - status
@@ -206,10 +201,18 @@ with open(path, 'a') as lock:
         for number in STOP_SIGNALS:
             signal.signal(number, signal.SIG_IGN)
         _, status = os.waitpid(pid, 0)
-    if os.WIFSIGNALED(status):
-        print('restore_rehearsal_result=failed\nreason=cleanup_timeout_resources_unverified')
+    status_code = os.waitstatus_to_exitcode(status)
+    if status_code < 0 or status_code == 70:
+        with suppress(OSError):
+            output = sys.stdout.fileno()
+            blocking = os.get_blocking(output)
+            os.set_blocking(output, False)
+            try:
+                os.write(output, b'restore_rehearsal_result=failed\nreason=cleanup_timeout_resources_unverified\n')
+            finally:
+                os.set_blocking(output, blocking)
         raise SystemExit(1)
-    raise SystemExit(os.WEXITSTATUS(status))
+    raise SystemExit(status_code)
 PY
 fi
 restore_cleanup_fd="${GRAF_RESTORE_CLEANUP_FD:?restore supervisor required}"
@@ -284,24 +287,15 @@ cleanup() {
   trap 'stop_requested=1' HUP INT TERM
   failed=0
   reader_safe=1
-  if ! staging_owned 2>/dev/null; then reader_safe=0; failed=1; fi
-  cleanup_deadline=""
-  if [ "$reader_safe" != 1 ] || ! cleanup_deadline="$(GRAF_RESTORE_CLEANUP_FD="$restore_cleanup_fd" python3 - "$script_dir/rec-object-verify.py" "$manifest" "$staging_identity" <<'PY'
-import ast, importlib.util, os, sys
-spec = importlib.util.spec_from_file_location('checker', sys.argv[1])
-checker = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(checker)
-try:
-    deadline, notified = checker.cleanup_budget(sys.argv[2], os.environ['GRAF_RESTORE_CLEANUP_FD'],
-                                               expected_parent=ast.literal_eval(sys.argv[3]))
-except Exception:
-    raise SystemExit(1)
-print(deadline)
-raise SystemExit(0 if notified else 1)
-PY
-)"; then
-    failed=1
+  # Notify the already-running limiter before spawning a helper or touching staging.
+  if [ "$reader_attempted" != 1 ]; then
+    printf 'S' >&"$restore_cleanup_fd" || exit 70
   fi
+  if ! cleanup_deadline="$(GRAF_RESTORE_CLEANUP_FD="$restore_cleanup_fd" \
+    python3 "$script_dir/rec-object-verify.py" cleanup-deadline)"; then
+    exit 70
+  fi
+  if ! staging_owned 2>/dev/null; then reader_safe=0; failed=1; fi
   if [ "$reader_attempted" = 1 ]; then
     if [ ! -f "$manifest.cleanup" ] || [ -L "$manifest.cleanup" ] || [ "$(cat "$manifest.cleanup")" != 'container_cleanup=pass' ]; then
       reader_safe=0

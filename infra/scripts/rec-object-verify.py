@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -210,43 +211,23 @@ def interrupted(number, frame):
     raise RuntimeError("object_restore_interrupted")
 
 
-def cleanup_budget(manifest, notify_fd=None, *, expected_parent):
-    """Persist one host-monotonic deadline so supervisor loss cannot renew it."""
-    manifest = Path(manifest)
-    require(manifest.parent.resolve(strict=True) == manifest.parent and not manifest.is_symlink())
-    parent = os.open(manifest.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        private(os.fstat(parent), True)
-        info = os.fstat(parent)
-        require((info.st_dev, info.st_ino, info.st_uid) == expected_parent)
-        name = manifest.name + ".deadline"
-        try:
-            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
-        except FileExistsError:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
-            with os.fdopen(fd) as stream:
-                before = os.fstat(stream.fileno())
-                private(before, False)
-                require(0 < before.st_size <= 128)
-                deadline = float(stream.read(128))
-                require(identity(os.fstat(stream.fileno())) == identity(before))
-        else:
-            deadline = time.monotonic() + 60
-            with os.fdopen(fd, "w") as stream:
-                stream.write(str(deadline))
-                stream.flush()
-                os.fsync(stream.fileno())
-        require(math.isfinite(deadline) and 0 < deadline <= time.monotonic() + 60)
-    finally:
-        os.close(parent)
-    notified = True
-    if notify_fd is not None:
-        require(stat.S_ISFIFO(os.fstat(int(notify_fd)).st_mode))
-        try:
-            os.write(int(notify_fd), (str(deadline) + "\n").encode("ascii"))
-        except BrokenPipeError:
-            notified = False
-    return deadline, notified
+def cleanup_deadline(*, join):
+    cutoff = time.monotonic() + 60
+    request = b"J" if join else b"A" + str(cutoff).encode("ascii")
+    fd = int(os.environ["GRAF_RESTORE_CLEANUP_FD"])
+    require(fd >= 3)
+    with socket.socket(fileno=os.dup(fd)) as control:
+        require(control.family == socket.AF_UNIX and control.type == socket.SOCK_DGRAM)
+        control.setblocking(False)
+        require(control.send(request) == len(request))
+        remaining(cutoff)
+        control.settimeout(cutoff - time.monotonic())
+        response = control.recv(65)
+    require(1 < len(response) <= 64 and response[:1] == request[:1])
+    acknowledged = float(response[1:])
+    require(math.isfinite(acknowledged) and acknowledged <= cutoff and (join or acknowledged == cutoff))
+    remaining(acknowledged)
+    return acknowledged
 
 
 def container_readback(root, manifest, bucket, image, user, password, *, deadline, lock_fd):
@@ -338,19 +319,16 @@ def container_readback(root, manifest, bucket, image, user, password, *, deadlin
             stopped = True
         for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
             signal.signal(number, remember_stop)
-        require(identity(manifest.parent.lstat())[:5] == parent_identity)
-        cleanup_deadline, notified = cleanup_budget(
-            manifest, os.environ.get("GRAF_RESTORE_CLEANUP_FD"),
-            expected_parent=(parent_identity[0], parent_identity[1], parent_identity[3]))
-        stopped = stopped or not notified
-        signal.setitimer(signal.ITIMER_REAL, max(0.001, cleanup_deadline - time.monotonic()))
+        until = cleanup_deadline(join=False)
+        signal.setitimer(signal.ITIMER_REAL, max(0.001, until - time.monotonic()))
         try:
+            require(identity(manifest.parent.lstat())[:5] == parent_identity)
             require(not cli_unknown)
             if attempted:
-                target = owned(cleanup_deadline)
-                command(["rm", "--force", target["Id"]], cleanup_deadline)
+                target = owned(until)
+                command(["rm", "--force", target["Id"]], until)
                 require(command(["container", "ls", "--all", "--quiet", "--no-trunc",
-                                 "--filter", f"name=^/{name}$"], cleanup_deadline) == "")
+                                 "--filter", f"name=^/{name}$"], until) == "")
             require(identity(manifest.lstat()) == manifest_identity
                     and manifest.resolve(strict=True) == manifest)
             parent_fd = os.open(manifest.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -365,7 +343,7 @@ def container_readback(root, manifest, bucket, image, user, password, *, deadlin
                 require(identity(manifest.parent.lstat())[:5] == parent_identity)
             finally:
                 os.close(parent_fd)
-            remaining(cleanup_deadline)
+            remaining(until)
         finally:
             signal.alarm(0)
             for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
@@ -379,6 +357,14 @@ def container_readback(root, manifest, bucket, image, user, password, *, deadlin
 
 
 def main(argv):
+    if argv[:1] == ["cleanup-deadline"]:
+        try:
+            require(len(argv) == 1)
+            until = cleanup_deadline(join=True)
+            sys.stdout.buffer.write((str(until) + "\n").encode("ascii"))
+        except (OSError, ValueError, KeyError):
+            return 1
+        return 0
     deadline = time.monotonic() + 600
     pool = None
     for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):

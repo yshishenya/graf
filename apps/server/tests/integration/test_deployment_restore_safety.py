@@ -707,6 +707,65 @@ subprocess.Popen = delay_shell
     assert not output and not errors and not (root / "calls").exists()
 
 
+@pytest.mark.parametrize("boundary", [
+    "reader-staging", "shell-staging", "shell-helper", "shell-notification",
+    "acknowledgement", "missing-arm", "stale-ack",
+])
+def test_restore_cleanup_starts_its_deadline_before_staging(restore_env, boundary):
+    root = Path(restore_env["RESTORE_TEST_ROOT"])
+    script = root / "scripts/rehearse-rec-restore.sh"
+    helper = root / "scripts/rec-object-verify.py"
+    source = script if boundary.startswith("shell-") or boundary == "acknowledgement" else helper
+    env = dict(restore_env)
+    delay = (
+        "open(os.path.join(os.environ['RESTORE_TEST_ROOT'], 'cleanup-boundary'), 'w').close(); "
+        "time.sleep(30)"
+    )
+    if boundary == "acknowledgement":
+        anchor = "                requests.send(message[:1] + str(deadline).encode('ascii'))"
+        replacement = f"                {delay}\n{anchor}"
+    elif boundary == "shell-staging":
+        anchor = '  if ! staging_owned 2>/dev/null; then reader_safe=0; failed=1; fi'
+        replacement = f"  python3 -c \"import os,time; {delay}\"\n{anchor}"
+        env["RESTORE_TEST_FAILURE"] = "mirror"
+    elif boundary == "shell-helper":
+        anchor = '  if ! cleanup_deadline="$(GRAF_RESTORE_CLEANUP_FD='
+        replacement = '  : > "$RESTORE_TEST_ROOT/cleanup-boundary"\n  sleep 30\n' + anchor
+        env["RESTORE_TEST_FAILURE"] = "mirror"
+    elif boundary == "shell-notification":
+        anchor = "            message = requests.recv(65)"
+        replacement = f"            {delay.replace('sleep(30)', 'sleep(1.25)')}\n{anchor}"
+        env["RESTORE_TEST_FAILURE"] = "mirror"
+    elif boundary == "reader-staging":
+        anchor = "        try:\n            require(identity(manifest.parent.lstat())[:5] == parent_identity)"
+        replacement = anchor.replace("        try:\n", f"        try:\n            {delay}\n")
+    elif boundary == "missing-arm":
+        anchor = "        until = cleanup_deadline(join=False)"
+        replacement = "        os._exit(1)"
+    else:
+        anchor = "        response = control.recv(65)"
+        replacement = f"        if not join:\n            os._exit(1)\n{anchor}"
+    original = source.read_text()
+    assert original.count(anchor) == 1
+    source.write_text(original.replace(anchor, replacement))
+    helper_text = helper.read_text()
+    budget = "cutoff = time.monotonic() + 60\n"
+    assert helper_text.count(budget) == 1
+    helper.write_text(helper_text.replace(budget, "cutoff = time.monotonic() + 1\n"))
+    if boundary.startswith("shell-"):
+        script.write_text(script.read_text().replace("idle_at + 60 if message", "idle_at + 1 if message"))
+
+    result = rehearsal(env)
+    assert result.returncode == 1, result.stderr
+    assert "reason=cleanup_timeout_resources_unverified" in result.stdout
+    assert "restore_rehearsal_result=pass" not in result.stdout
+    assert (root / "cleanup-boundary").exists() == (boundary not in {"missing-arm", "stale-ack"})
+    calls = (root / "calls").read_text()
+    assert "mc rb " not in calls and "'dropdb'" not in calls and "'rm', '--force'" not in calls
+    assert (root / "owned-db").exists() and (root / "owned-bucket").exists()
+    assert (root / "unrelated").read_text() == "synthetic"
+
+
 def test_restore_never_publishes_pass_when_coordinator_dies_before_publication(restore_env):
     root = Path(restore_env["RESTORE_TEST_ROOT"])
     script = root / "scripts/rehearse-rec-restore.sh"
@@ -722,8 +781,8 @@ PY_TEST_DELAY
 """
     helper = root / "scripts/rec-object-verify.py"
     helper_text = helper.read_text()
-    assert helper_text.count("deadline = time.monotonic() + 60\n") == 1
-    helper.write_text(helper_text.replace("deadline = time.monotonic() + 60\n", "deadline = time.monotonic() + 5\n"))
+    assert helper_text.count("cutoff = time.monotonic() + 60\n") == 1
+    helper.write_text(helper_text.replace("cutoff = time.monotonic() + 60\n", "cutoff = time.monotonic() + 5\n"))
     script.write_text(original.replace(publication_boundary, publication_boundary + delay_to_deadline))
 
     supervisor = subprocess.Popen(

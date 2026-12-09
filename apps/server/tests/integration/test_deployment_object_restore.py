@@ -5,6 +5,7 @@ import fcntl
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -84,13 +85,30 @@ def native(minio_image, sdk_image):
             with (root / "restore.lock").open("a+") as lock:
                 os.fchmod(lock.fileno(), 0o600)
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                result = subprocess.run(
-                    [sys.executable, str(CHECKER), "container", str(source), str(manifest),
-                     bucket, sdk_image, str(root / "user"), str(root / "password")],
-                    text=True, capture_output=True, timeout=40, pass_fds=(lock.fileno(),),
-                    env={**os.environ, "PATH": str(bindir) + os.pathsep + os.environ["PATH"],
-                         "GRAF_RESTORE_LOCK_FD": str(lock.fileno())},
-                )
+                guard, cli = socket.socketpair(type=socket.SOCK_DGRAM)
+                with guard, cli:
+                    command = [sys.executable, str(CHECKER), "container", str(source), str(manifest),
+                               bucket, sdk_image, str(root / "user"), str(root / "password")]
+                    with subprocess.Popen(
+                        command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        pass_fds=(lock.fileno(), cli.fileno()),
+                        env={**os.environ, "PATH": str(bindir) + os.pathsep + os.environ["PATH"],
+                             "GRAF_RESTORE_LOCK_FD": str(lock.fileno()),
+                             "GRAF_RESTORE_CLEANUP_FD": str(cli.fileno())},
+                    ) as process:
+                        try:
+                            guard.settimeout(40)
+                            arm = guard.recv(65)
+                            assert arm.startswith(b"A") and 1 < len(arm) <= 64
+                            remaining = float(arm[1:]) - time.monotonic()
+                            assert 0 < remaining <= 60
+                            guard.send(arm)
+                            out, err = process.communicate(timeout=min(remaining, 40))
+                        finally:
+                            if process.poll() is None:
+                                process.kill()
+                                process.communicate(timeout=5)
+                    result = subprocess.CompletedProcess(command, process.returncode, out, err)
             assert Path(str(manifest) + ".cleanup").read_text() == "container_cleanup=pass\n"
             assert not docker("ps", "-aq", "--filter", "label=org.2brain.graf.restore-readback=" + bucket).stdout.strip()
             return result
