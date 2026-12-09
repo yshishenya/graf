@@ -2855,7 +2855,7 @@ async def test_storage_selection_sender_suppresses_lost_source_or_rights(storage
 
 @pytest.mark.strict_rls
 @pytest.mark.asyncio
-@pytest.mark.parametrize("damage", ["empty", "list", "event", "source", "recipient", "workspace", "phase",
+@pytest.mark.parametrize("damage", ["empty", "list", "event", "source", "recipient", "workspace", "phase", "legacy_channel",
     "retry_null", "retry_bool", "retry_string", "retry_float", "retry_negative", "retry_overflow", "retry_dict", "retry_list"])
 async def test_storage_selection_sender_suppresses_tampered_queue(storage_selection_case, damage):
     from uuid import uuid4
@@ -2872,6 +2872,8 @@ async def test_storage_selection_sender_suppresses_tampered_queue(storage_select
             row.safe_payload = {} if damage == "empty" else []
         elif damage == "event":
             row.event_id = "storage:unrelated:selection:1"
+        elif damage == "legacy_channel":
+            row.channel = "email"
         elif damage == "recipient":
             row.recipient_id = x.foreign_user
         elif damage == "workspace":
@@ -3494,6 +3496,198 @@ async def test_storage_selection_runtime_scope_and_monitoring_keep_boundaries(st
         assert await db.scalar(select(func.count()).select_from(BillingInvoice)) == 0
     await x.dispatch()
     assert len(x.calls) == 2 and all(r.state == "delivered" for r in (await x.saved())[1]["notices"])
+
+@pytest.mark.strict_rls
+@pytest.mark.asyncio
+async def test_storage_selection_queue_is_invisible_to_previous_email_worker(storage_selection_case):
+    from datetime import UTC, datetime
+
+    from twobrain_rec_server.auth.email_delivery import EmailLoginDeliveryError
+    from twobrain_rec_server.db.tenant_context import apply_tenant_context
+
+    x = storage_selection_case
+    _schedule_storage_selection(x)
+    response = x.client.post(
+        "/billing/storage/cancel-selection", headers=x.headers,
+        data={"selection_version": "1"}, follow_redirects=False,
+    )
+    assert response.status_code == 303 and "schedule_canceled" in response.headers["location"]
+
+    async def previous_email_candidates():
+        # The pre-SSN reconciler only polls this channel, even for verified recipients.
+        async with x.sessions() as db:
+            await apply_tenant_context(db, x.context)
+            return list(await db.scalars(select(BillingNotificationDelivery.id).where(
+                BillingNotificationDelivery.workspace_id == x.workspace,
+                BillingNotificationDelivery.channel == "email",
+                BillingNotificationDelivery.state.in_(("pending", "retry")),
+            )))
+
+    notices = (await x.saved())[1]["notices"]
+    assert len(notices) == 2 and all(row.state == "pending" for row in notices)
+    assert await previous_email_candidates() == []
+    x.failure = EmailLoginDeliveryError(
+        "synthetic", status_code=429, retryable=True, outcome_unknown=False,
+    )
+    await x.dispatch()
+    notices = (await x.saved())[1]["notices"]
+    assert all((row.state, row.attempts) == ("retry", 1) for row in notices)
+    assert await previous_email_candidates() == []
+
+    x.failure = None
+    x.now = datetime.fromtimestamp(max(row.safe_payload["_retry_not_before"] for row in notices), UTC)
+    await x.dispatch()
+    assert all((row.state, row.attempts) == ("delivered", 2) for row in (await x.saved())[1]["notices"])
+    assert len(x.calls) == 4
+
+
+@pytest.mark.strict_rls
+@pytest.mark.asyncio
+@pytest.mark.parametrize("previous", ["payment_succeeded", "referral_credit", "fair_use_review"])
+async def test_storage_selection_generic_poll_cannot_claim_changed_queue_row(
+    storage_selection_case, monkeypatch, previous,
+):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from twobrain_rec_server.billing.notifications import (
+        STORAGE_SELECTION_EMAIL_CHANNEL,
+        BillingNotification,
+    )
+
+    x = storage_selection_case
+    _schedule_storage_selection(x)
+    notice_id = (await x.saved())[1]["notices"][0].id
+    async with x.owner() as db:
+        notice = await db.get(BillingNotificationDelivery, notice_id)
+        notice.template_key = previous
+        notice.channel = "email"
+        await db.commit()
+
+    original = worker.apply_tenant_context
+    calls = 0
+
+    async def restore_before_claim(db, context):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            async with x.owner() as other:
+                notice = await other.get(BillingNotificationDelivery, notice_id)
+                notice.template_key = BillingNotification.STORAGE_SELECTION_CHANGED
+                notice.channel = STORAGE_SELECTION_EMAIL_CHANNEL
+                await other.commit()
+        await original(db, context)
+
+    async def read_error(db, row):
+        raise SQLAlchemyError("synthetic queue source failure")
+
+    monkeypatch.setattr(worker, "apply_tenant_context", restore_before_claim)
+    if previous == "fair_use_review":
+        monkeypatch.setattr(worker, "fair_use_notice_recipient", read_error)
+    await x.dispatch()
+    notice = (await x.saved())[1]["notices"][0]
+    assert calls == (3 if previous == "fair_use_review" else 2)
+    assert (notice.state, notice.attempts) == ("pending", 0)
+    assert x.calls == []
+
+    await x.dispatch()
+    notice = (await x.saved())[1]["notices"][0]
+    assert (notice.state, notice.attempts) == ("delivered", 1)
+    assert len(x.calls) == 1
+
+
+@pytest.mark.strict_rls
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transport_result", ["accepted", "rejected"])
+async def test_storage_selection_transport_result_does_not_change_replaced_row(
+    storage_selection_case, monkeypatch, transport_result,
+):
+    from twobrain_rec_server.auth.email_delivery import EmailLoginDeliveryError
+    from twobrain_rec_server.billing.notifications import BillingNotification
+
+    x = storage_selection_case
+    _schedule_storage_selection(x)
+    notice_id = (await x.saved())[1]["notices"][0].id
+
+    async def replace_during_transport(**message):
+        x.calls.append(message)
+        async with x.owner() as other:
+            row = await other.get(BillingNotificationDelivery, notice_id)
+            assert (row.state, row.attempts) == ("failed", 1)
+            assert row.last_error_code == "postal_outcome_unknown"
+            row.template_key = BillingNotification.PAYMENT_SUCCEEDED
+            row.channel = "email"
+            await other.commit()
+        if transport_result == "rejected":
+            raise EmailLoginDeliveryError(
+                "synthetic", status_code=429, retryable=True, outcome_unknown=False,
+            )
+
+    monkeypatch.setattr(worker, "send_billing_notification", replace_during_transport)
+    await x.dispatch()
+    notice = (await x.saved())[1]["notices"][0]
+    assert notice.template_key == BillingNotification.PAYMENT_SUCCEEDED
+    assert (notice.state, notice.attempts) == ("failed", 1)
+    assert notice.last_error_code == "postal_outcome_unknown"
+    assert notice.delivered_at is None and len(x.calls) == 1
+
+
+@pytest.mark.strict_rls
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["scheduled", "canceled"])
+@pytest.mark.parametrize("return_to", ["", "overview"])
+async def test_storage_selection_browser_returns_retry_after_address_lock(
+    storage_selection_case, phase, return_to,
+):
+    from sqlalchemy import text
+
+    from tests.integration.test_billing_purchase_journey import quote_id
+
+    x = storage_selection_case
+    if phase == "scheduled":
+        preview = x.client.post(
+            "/billing/storage/preview", headers=x.headers, data={"package_count": "0"},
+        )
+        path = "/billing/purchases/confirm"
+        data = {"quote_id": quote_id(preview), "purchase_consent": "true"}
+        success = "scheduled"
+    else:
+        _schedule_storage_selection(x)
+        path = "/billing/storage/cancel-selection"
+        data = {"selection_version": "1"}
+        success = "schedule_canceled"
+    data["return_to"] = return_to
+
+    def selection(sub):
+        return (sub.next_capacity_bytes, sub.next_capacity_version,
+                sub.application_version, sub.storage_price_consents)
+
+    before, rows = await x.saved()
+    async with x.owner() as db:
+        assert (await db.execute(text(
+            "SELECT id FROM external_identities "
+            "WHERE user_id=:user AND is_active AND is_verified FOR UPDATE"
+        ), {"user": x.user})).first()
+        response = await asyncio.wait_for(asyncio.to_thread(
+            x.client.post, path, headers=x.headers, data=data, follow_redirects=False,
+        ), timeout=5)
+        assert response.status_code == 409
+        assert "Повторите действие" in response.text
+        after, current = await x.saved()
+        assert selection(after) == selection(before)
+        for key in ("operations", "notices", "invoices"):
+            assert {row.id for row in current[key]} == {row.id for row in rows[key]}
+        assert {quote.id: quote.consumed_operation_id for quote in current["quotes"]} == {
+            quote.id: quote.consumed_operation_id for quote in rows["quotes"]
+        }
+
+    response = x.client.post(path, headers=x.headers, data=data, follow_redirects=False)
+    assert response.status_code == 303 and success in response.headers["location"]
+    sub, current = await x.saved()
+    assert sub.next_capacity_version == before.next_capacity_version + 1
+    assert len(current["operations"]) == len(rows["operations"]) + 1
+    assert len(current["notices"]) == len(rows["notices"]) + 1
+    assert current["invoices"] == [] and x.calls == []
+
 
 @pytest.mark.strict_rls
 @pytest.mark.parametrize("phase", ["scheduled", "canceled"])

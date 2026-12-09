@@ -5,10 +5,16 @@ from datetime import UTC
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twobrain_rec_server.billing.events import enqueue_billing_notification
-from twobrain_rec_server.billing.notifications import BillingNotification, build_notification
+from twobrain_rec_server.billing.notifications import (
+    STORAGE_SELECTION_EMAIL_CHANNEL,
+    BillingNotification,
+    build_notification,
+)
+from twobrain_rec_server.billing.purchases import PurchaseError
 from twobrain_rec_server.db.models import (
     AccountClosureRequest,
     BillingInvoice,
@@ -160,19 +166,28 @@ async def _recipient(db: AsyncSession, workspace_id: UUID, owner: UUID) -> str |
 
 
 async def enqueue_storage_selection_notice(db: AsyncSession, operation: BillingOperation) -> None:
-    source = await _source(db, operation.id)
-    if source is None:
-        raise ValueError("storage_selection_source_invalid")
-    workspace, owner, event_id, payload = source
-    if await _recipient(db, workspace, owner) is None:
-        return
+    try:
+        source = await _source(db, operation.id)
+        if source is None:
+            raise ValueError("storage_selection_source_invalid")
+        workspace, owner, event_id, payload = source
+        if await _recipient(db, workspace, owner) is None:
+            return
+    except DBAPIError as exc:
+        if exc.connection_invalidated or getattr(exc.orig, "sqlstate", None) != "55P03":
+            raise
+        raise PurchaseError("Выбор объёма не изменён. Повторите действие.") from exc
     await enqueue_billing_notification(db, workspace_id=workspace, recipient_id=owner,
                                        event_id=event_id, kind=BillingNotification.STORAGE_SELECTION_CHANGED,
+                                       channel=STORAGE_SELECTION_EMAIL_CHANNEL,
                                        payload=payload, marketing_allowed=False)
 
 
 async def storage_selection_notice_recipient(db: AsyncSession, delivery: BillingNotificationDelivery) -> str | None:
-    if delivery.template_key != BillingNotification.STORAGE_SELECTION_CHANGED or delivery.channel != "email":
+    if (
+        delivery.template_key != BillingNotification.STORAGE_SELECTION_CHANGED
+        or delivery.channel != STORAGE_SELECTION_EMAIL_CHANNEL
+    ):
         return None
     safe = build_notification(event_id=delivery.event_id, kind=BillingNotification.STORAGE_SELECTION_CHANGED,
                               payload=delivery.safe_payload).safe_payload

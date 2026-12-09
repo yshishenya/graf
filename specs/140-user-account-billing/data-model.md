@@ -958,7 +958,10 @@ request_snapshot имеет ровно четыре поля:
 No-op при пустом выборе не создаёт operation и не увеличивает версии.
 
 Delivery event_id = storage:<workspace.id>:selection:<post-version>, исходный
-recipient неизменен. operation UUID связывает строгий safe_payload с источником;
+recipient неизменен. Используется пара template_key=storage_selection_changed
+и channel=storage_email. channel служит внутренним маркером очереди.
+Оба отправщика используют Postal для электронной почты. operation UUID
+связывает строгий safe_payload с источником;
 поля/текст/границы — contracts/notifications-support.md §SSN. Более новый
 selection/version/capacity/price не переписывает старое delivery. Прежний
 retry metadata key внутренний, не часть финансового snapshot/текста.

@@ -1608,7 +1608,9 @@ consumed `BillingPurchaseQuote` с исходным Owner и точным при
    flush, вызвать тот же сервис. Каталог и price consent здесь не читаются.
 
 Сервис не коммитит. Источник и outbox сохраняются атомарно существующим
-caller commit; ошибка чтения/записи/enqueue откатывает действие. Подтверждённое
+caller commit; ошибка чтения/записи/enqueue откатывает действие. При конфликте
+блокировки PostgreSQL 55P03 на проверке для очереди оба запроса возвращают
+409 после отката и предлагают повторить действие. Подтверждённое
 отсутствие разрешённого получателя не блокирует действие: источник без delivery,
 без backfill. Не менять paid_through/capacity/grants/recurring_allowed/price
 consents ради письма; schedule сохраняет только прежнее принятие предложения.
@@ -1641,11 +1643,15 @@ closure requests исходного requester; затем delivery FOR UPDATE. N
 каждой source строке не допускает обратного ожидания workspace-first financial
 writers/identity-first merge. Источник читается заново в отдельной claim session.
 Сравнить полный poll tuple с delivery (workspace, recipient, event, payload,
-template, channel); при смене не отправлять старый текст, следующий poll читает
-заново. Испорченный snapshot/retry-not-before → suppressed; SQL/lock error →
+template, channel) до записи подавления, ошибки проверки, взятия и результата
+транспорта. При смене строки следующий poll читает её заново.
+Испорченный snapshot/retry-not-before → suppressed; SQL/lock error →
 сохраняемый retry ≥60с/≤5. Claim/attempt/failed-unknown фиксируются до HTTP,
-блокировки освобождены; ошибка commit запрещает транспорт. Known retryable
-Postal failure допускает такой же повтор, unknown/crash после claim — нет.
+блокировки освобождены; ошибка commit запрещает транспорт. Подтверждённый
+HTTP 429 допускает такой же повтор. Другой отказ Postal и неопределённый
+исход после взятия задания завершаются без повтора. Маркер очереди
+storage_email допускается только для storage_selection_changed. Старый
+отправщик выбирает email и пропускает новые строки с этим маркером.
 
 ### Файлы, проверка и post-design Constitution Check
 

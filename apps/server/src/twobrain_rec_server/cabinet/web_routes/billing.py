@@ -5478,7 +5478,19 @@ async def cancel_storage_selection(
     )
     db.add(operation)
     await db.flush()
-    await enqueue_storage_selection_notice(db, operation)
+    try:
+        await enqueue_storage_selection_notice(db, operation)
+    except PurchaseError as exc:
+        await db.rollback()
+        if return_to == "overview":
+            request.state.storage_preview_error = str(exc)
+            response = await billing_overview_page(request, tenant_scope, principal, db)
+            response.status_code = 409
+            return response
+        return await _purchase_error_page(
+            request, tenant_scope, principal, db, str(exc),
+            action_url="/billing/storage", action_label="Вернуться к выбору объёма",
+        )
     await db.commit()
     return _control_result_redirect(return_to, section="storage", result="schedule_canceled")
 

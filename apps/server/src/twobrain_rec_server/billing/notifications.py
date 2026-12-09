@@ -77,6 +77,9 @@ class NotificationEvent:
     safe_payload: dict[str, str]
 
 
+STORAGE_SELECTION_EMAIL_CHANNEL = "storage_email"
+
+
 @dataclass(frozen=True, slots=True)
 class NotificationDelivery:
     event_id: str
@@ -170,7 +173,10 @@ class DurableNotificationOutbox:
         channel: str = "email",
         marketing_allowed: bool = True,
     ) -> BillingNotificationDelivery | None:
-        if channel not in {"email", "in_app"}:
+        if channel not in {"email", "in_app"} and not (
+            channel == STORAGE_SELECTION_EMAIL_CHANNEL
+            and event.kind == BillingNotification.STORAGE_SELECTION_CHANGED
+        ):
             raise ValueError("notification channel is invalid")
         if (
             channel == "email"

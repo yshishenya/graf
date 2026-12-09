@@ -1680,6 +1680,9 @@ disposable PostgreSQL17, настоящие app/maintenance LOGIN/NOBYPASSRLS,
    no-op без version/письма; старая версия при новом выборе не отменяет его.
    Только no-money операции, без invoice/provider вызова; права/согласия/grants
    не меняются ради письма. Проверить rollback source+outbox на ошибке enqueue.
+   Отдельное соединение держит блокировку подтверждённого адреса. Оба
+   запроса возвращают 409, выбор и очередь сохраняют прежнее состояние.
+   После освобождения блокировки тот же запрос сохраняет действие один раз.
 3. Month/year, базовые5ГБ/добавленные пакеты, уменьшение, bonus/prepaid и
    deferred below-floor: точные принятые цена/даты/байты, сохранённые paid rights.
    Позднее изменение каталога/применение/новый выбор не подменяет текст.
@@ -1694,8 +1697,13 @@ disposable PostgreSQL17, настоящие app/maintenance LOGIN/NOBYPASSRLS,
 5. Два sender, source NOWAIT lock и poll→claim mutation; отдельная session видит
    failed/postal_outcome_unknown+attempt до callback; source locks свободны
    при transport. SQL/commit error → транспорт0, bounded retry≥60с/≤5,
-   future due не отправляется. Known temporary failure допускает повтор;
-   unknown/crash/restart после claim не создают автоматический дубликат.
+   future due не отправляется. HTTP 429 допускает повтор. Прочие отказы
+   Postal и unknown/crash/restart после claim завершаются без повтора.
+   Проверка прежнего условия channel=email пропускает новые записи в
+   pending и retry. Текущий worker доставляет после контрольного срока.
+   Запись со старым каналом подавляется даже с полным снимком. При
+   смене шаблона или канала после выборки проверяются взятие, подавление,
+   ошибка чтения и сохранение результата транспорта.
 6. Unit parser/render/privacy и профильные purchase/monitoring/notification/
    account-close/threshold регрессии. Новый kind узнаётся monitoring без
    unrecognized; одинаковые исходные hashes до/после, полные результаты/логи.

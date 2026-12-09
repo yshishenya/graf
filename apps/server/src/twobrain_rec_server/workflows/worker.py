@@ -32,6 +32,7 @@ from twobrain_rec_server.billing.maintenance import reconcile_billing_maintenanc
 from twobrain_rec_server.billing.notifications import (
     MANDATORY_NOTIFICATION_KINDS,
     REFERRAL_NOTICE_KINDS,
+    STORAGE_SELECTION_EMAIL_CHANNEL,
     BillingNotification,
     NotificationEvent,
     build_notification,
@@ -664,6 +665,28 @@ def _schedule_billing_notice_retry(row: BillingNotificationDelivery) -> None:
     }
 
 
+def _billing_notice_matches_poll(
+    polled: BillingNotificationDelivery,
+    current: BillingNotificationDelivery,
+    *,
+    check_snapshot: bool = False,
+) -> bool:
+    # Preserve the storage-selection boundary even when the polled kind was different.
+    if not check_snapshot and all(
+        row.template_key != BillingNotification.STORAGE_SELECTION_CHANGED
+        and row.channel != STORAGE_SELECTION_EMAIL_CHANNEL
+        for row in (polled, current)
+    ):
+        return True
+    return (
+        current.workspace_id, current.recipient_id, current.event_id,
+        current.safe_payload, current.template_key, current.channel,
+    ) == (
+        polled.workspace_id, polled.recipient_id, polled.event_id,
+        polled.safe_payload, polled.template_key, polled.channel,
+    )
+
+
 async def run_billing_notification_reconciler(settings: Any) -> None:
     """Deliver notices with bounded retries only for known, unaccepted failures."""
     engine = create_engine(settings)
@@ -726,7 +749,13 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                                 == BillingNotificationDelivery.recipient_id,
                             )
                             .where(
-                                BillingNotificationDelivery.channel == "email",
+                                or_(
+                                    BillingNotificationDelivery.channel == "email",
+                                    and_(
+                                        BillingNotificationDelivery.channel == STORAGE_SELECTION_EMAIL_CHANNEL,
+                                        BillingNotificationDelivery.template_key == BillingNotification.STORAGE_SELECTION_CHANGED,
+                                    ),
+                                ),
                                 BillingNotificationDelivery.state.in_(("pending", "retry")),
                                 or_(
                                     is_bounded_notice,
@@ -770,10 +799,11 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                                     .where(BillingNotificationDelivery.id == row.id)
                                     .with_for_update()
                                 )
-                                if suppressed is not None and suppressed.state in {
-                                    "pending",
-                                    "retry",
-                                }:
+                                if (
+                                    suppressed is not None
+                                    and suppressed.state in {"pending", "retry"}
+                                    and _billing_notice_matches_poll(row, suppressed)
+                                ):
                                     suppressed.state = "suppressed"
                                 await db.commit()
                             continue
@@ -827,13 +857,11 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                             )
                             if sending is None or sending.state not in {"pending", "retry"}:
                                 continue
+                            if not _billing_notice_matches_poll(
+                                row, sending, check_snapshot=fair_use or account_close,
+                            ):
+                                continue
                             if fair_use or account_close or storage_selection:
-                                if (sending.workspace_id, sending.recipient_id, sending.event_id, sending.safe_payload,
-                                    sending.template_key, sending.channel) != (
-                                    row.workspace_id, row.recipient_id, row.event_id, row.safe_payload,
-                                    row.template_key, row.channel,
-                                ):
-                                    continue
                                 if not isinstance(sending.safe_payload, dict) or ((account_close or storage_selection) and not event.safe_payload):
                                     sending.state = "suppressed"
                                     sending.last_error_code = "storage_selection_snapshot_invalid" if storage_selection else "account_close_snapshot_invalid" if account_close else "fair_use_snapshot_invalid"
@@ -955,12 +983,8 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                                     BillingNotificationDelivery.id == row.id,
                                 ).with_for_update())
                                 if failed is not None and failed.state in {"pending", "retry"}:
-                                    if (account_close or storage_selection) and (
-                                        failed.workspace_id, failed.recipient_id, failed.event_id, failed.safe_payload,
-                                        failed.template_key, failed.channel,
-                                    ) != (
-                                        row.workspace_id, row.recipient_id, row.event_id, row.safe_payload,
-                                        row.template_key, row.channel,
+                                    if not _billing_notice_matches_poll(
+                                        row, failed, check_snapshot=account_close,
                                     ):
                                         continue
                                     due = ((failed.safe_payload or {}).get(_BILLING_NOTICE_RETRY_KEY, 0)
@@ -992,6 +1016,8 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                                 .where(BillingNotificationDelivery.id == row.id)
                                 .with_for_update()
                             )
+                            if failed is not None and not _billing_notice_matches_poll(row, failed):
+                                continue
                             if failed is not None and (
                                 failed.state in {"pending", "retry"}
                                 or (claimed and failed.state == "failed"
@@ -1022,8 +1048,11 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                                 .where(BillingNotificationDelivery.id == row.id)
                                 .with_for_update()
                             )
-                            if delivered is not None and delivered.state == "failed" and (
-                                delivered.last_error_code == "postal_outcome_unknown"
+                            if (
+                                delivered is not None
+                                and delivered.state == "failed"
+                                and delivered.last_error_code == "postal_outcome_unknown"
+                                and _billing_notice_matches_poll(row, delivered)
                             ):
                                 delivered.state = "delivered"
                                 delivered.last_error_code = None
