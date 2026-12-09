@@ -134,6 +134,16 @@ def collect(
     )
     if not repository:
         raise RuntimeError(f"не удалось определить репозиторий: {error}")
+    base_date, error = retry_command(
+        ["git", "show", "-s", "--format=%cs", base_sha],
+        command=command,
+    )
+    if not base_date:
+        raise RuntimeError(f"не удалось определить дату базового коммита: {error}")
+    # A fixed window of the newest pull requests misses older pull requests that
+    # were merged after the published base: their creation date is outside the
+    # window even though their merge is inside the release range.  Search by
+    # merge date instead and keep the ancestry filter as the authority.
     rows, error = json_command(
         [
             "gh",
@@ -143,8 +153,10 @@ def collect(
             "merged",
             "--base",
             "master",
+            "--search",
+            f"merged:>={base_date}",
             "--limit",
-            "50",
+            "200",
             "--json",
             "number,mergeCommit,headRefOid",
         ],
