@@ -375,7 +375,6 @@ PY
   feature_ids="$(numeric_feature_ids "$features")"
   [[ -n "$feature_ids" ]] \
     || { printf 'release: release features marker has no numeric IDs\n' >&2; exit 1; }
-  feature_id="${feature_ids%%,*}"
   printf 'release_features=%s feature_ids=%s\n' "$features" "$feature_ids"
 
   git add -A
@@ -401,7 +400,11 @@ PY
 
   # A release can name several features (for example "F99 F297"). Resolve the
   # umbrella from the numeric ID list, never by concatenating the raw marker.
-  feature_id="${feature_ids%%,*}"
+  feature_prefixes=""
+  for feature_number in $(printf '%s' "$feature_ids" | tr ',' ' '); do
+    feature_prefixes="${feature_prefixes}[F${feature_number}]"
+  done
+  feature_declaration="$(printf 'F%s' "$(printf '%s' "$feature_ids" | sed 's/,/, F/g')")"
   umbrella=""
   for candidate_feature in $(printf '%s' "$feature_ids" | tr ',' ' '); do
     umbrella="$(grep -oE "Фича ${candidate_feature}, issue #[0-9]+" CHANGELOG.md | head -1 | grep -oE '[0-9]+$' || true)"
@@ -419,7 +422,7 @@ PY
 
 ## Feature identity
 
-- Feature ID: F${feature_id}
+- Feature ID: ${feature_declaration}
 - Spec task IDs: \`T001\`
 - Exact source SHA: \`${source_sha}\`
 
@@ -452,7 +455,7 @@ Refs #${umbrella}
 - [ ] Обязательные проверки GitHub на точном SHA
 EOF
   pr_url="$(gh pr create --base master --head "$branch" \
-    --title "[F${feature_id}] Подготовка релиза ${version}" --body-file "$body_file")"
+    --title "${feature_prefixes} Подготовка релиза ${version}" --body-file "$body_file")"
   rm -f "$body_file"
   pr_number="${pr_url##*/}"
   printf 'release_pr=%s\n' "$pr_number"
@@ -495,7 +498,7 @@ EOF
   [[ "$head_sha" == "$source_sha" ]] \
     || { printf 'release: pull request head %s moved away from %s\n' "${head_sha:0:12}" "${source_sha:0:12}" >&2; exit 1; }
   gh pr merge "$pr_number" --squash \
-    --subject "[F${feature_id}] Подготовка релиза ${version}" \
+    --subject "${feature_prefixes} Подготовка релиза ${version}" \
     --body "Обязательные проверки governance-fast, macos-pr и pr-metadata пройдены на точном SHA ${source_sha}."
   step_done "prep:merge"
 
@@ -523,7 +526,6 @@ PY
   feature_ids="$(numeric_feature_ids "$features")"
   [[ -n "$feature_ids" ]] \
     || { printf 'release: release features marker has no numeric IDs\n' >&2; exit 1; }
-  feature_id="${feature_ids%%,*}"
   printf 'release_features=%s feature_ids=%s\n' "$features" "$feature_ids"
 fi
 
