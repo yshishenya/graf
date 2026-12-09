@@ -32,6 +32,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from tests.fixtures.postgres_test_database import isolated_cluster_container_name
 from tests.integration.test_billing_registry import registry_database, settings  # noqa: F401
 from twobrain_rec_server.billing import monitoring
 from twobrain_rec_server.billing.database import BillingMaintenanceDatabaseError
@@ -245,6 +246,9 @@ def test_observation_source_rr_detects_old_late_commit_and_read_only_before_hook
     asyncio.run(probe())
 
 
+# Wall-clock cancellation bounds below require the serial lane even though the
+# test owns its cluster.
+@pytest.mark.serial_performance
 def test_observation_source_early_sql_timeout_cancel_and_no_backend_tail(database, monkeypatch):
     import time
 
@@ -355,6 +359,7 @@ def test_observation_source_negative_boundary_is_whole_safe_unavailable(database
             asyncio.run(alter(revert))
 
 
+@pytest.mark.serial_performance
 @pytest.mark.parametrize("stage", ["before", "during"])
 def test_observation_source_database_outage_does_not_leave_a_backend(database, monkeypatch, stage):
     import socket
@@ -404,6 +409,7 @@ def test_observation_source_database_outage_does_not_leave_a_backend(database, m
     asyncio.run(scenario())
 
 
+@pytest.mark.serial_performance
 @pytest.mark.parametrize("stage", ["connect", "close"])
 def test_observation_source_total_budget_includes_connect_and_close(database, monkeypatch, stage):
     import time
@@ -615,6 +621,7 @@ def test_reconciliation_journal_roles_constraints_and_immutable_history(database
     asyncio.run(probe())
 
 
+@pytest.mark.serial_performance
 def test_reconciliation_journal_faults_deadline_and_whole_cli_schema_failure(database, monkeypatch, caplog):
     from twobrain_rec_server.billing import reconciliation_observation as observation
 
@@ -665,6 +672,7 @@ def test_reconciliation_journal_faults_deadline_and_whole_cli_schema_failure(dat
         asyncio.run(rename("synthetic_missing_observations", "billing_reconciliation_observations"))
 
 
+@pytest.mark.serial_performance
 @pytest.mark.parametrize("stage", ["dialect", "tenant"])
 @pytest.mark.parametrize("cancellation", ["deadline", "external", "repeated"])
 def test_early_sql_cancellation_has_no_graceful_close_tail(database, monkeypatch, stage, cancellation):
@@ -752,9 +760,9 @@ def test_reconciliation_journal_migration_roundtrip_backup_restore_and_nonempty_
     dump = tmp_path / "synthetic-observations.dump"
     parsed = make_url(database)
     restored_name = f"test_observation_restore_{uuid4().hex}"
-    candidates = subprocess.check_output(["docker", "ps", "--filter", "name=graf-postgres-test-bootstrap-", "--format", "{{.Names}}"], text=True).split()
-    container = next(name for name in candidates if subprocess.check_output(
-        ["docker", "port", name, "5432/tcp"], text=True).strip() == f"127.0.0.1:{parsed.port}")
+    # Address the owned container by its database suffix: scanning every bootstrap
+    # container races with sibling workers that start and remove their own.
+    container = isolated_cluster_container_name(database)
 
     def docker(*args, **kwargs):
         result = subprocess.run(["docker", "exec", container, *args], capture_output=True, timeout=30, **kwargs)
