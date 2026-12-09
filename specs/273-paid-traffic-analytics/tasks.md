@@ -671,6 +671,18 @@ Refs #7696/#7698; это не каноническое соответствие 
 Новых задач/закрытий нет. Учебный PASS и новый технический выпуск
 не включают writer и не закрывают T113 либо коммерческие критерии.
 
+Для существующей T113 (#7804, частичный PR #8172) уточнение C1–C4:
+общий срок и ограничитель в `infra/scripts/rehearse-rec-restore.sh`,
+`infra/scripts/rec-object-verify.py` → публикация до срока. Строгую
+квитанцию в `infra/scripts/rehearse-restore-scheduled.sh` можно проверять
+отдельно с подставным SSH. Общая приёмка требует связанного результата.
+Проверки в
+`apps/server/tests/integration/test_deployment_restore_safety.py`,
+`apps/server/tests/integration/test_deployment_object_restore.py` и
+`apps/server/tests/unit/test_rec_object_verify.py`.
+До внедрения требуются независимый чеклист и scoped analyze. Выполнение
+подтверждается матрицей C1–C4, ревью исходника и проверками текущих SHA.
+
 ### Учебный карантин и повтор удалений T113 — 29.10.2026
 
 В существующем объёме T113 добавлены одноразовый

@@ -173,31 +173,97 @@ if [ -n "$forward_attempt" ]; then
   object_mode=verified-forward-manifest
 fi
 checked_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+remote_command="cd '$path' && RESTORE_BACKUP_REFERENCE='$backup_reference' ./infra/scripts/rehearse-rec-restore.sh --execute$forward_argument"
+if [ "$require_verified" = 1 ]; then
+  exec python3 -c '
+import os
+import select
+import signal
+import subprocess
+import sys
+
+host, command, reference, object_mode, checked_at = sys.argv[1:]
+expected = (
+    "restore_rehearsal_result=pass\n"
+    f"backup_reference={reference}\n"
+    "postgres_restore_result=pass\n"
+    f"object_restore_mode={object_mode}\n"
+    "cleanup_result=pass\n"
+).encode("ascii")
+cancelled = None
+
+
+def cancel(signum, frame):
+    global cancelled
+    cancelled = signum
+
+
+def blocked(reason, status=1):
+    print("restore_rehearsal_schedule_result=blocked")
+    print(f"reason={reason}")
+    print(f"backup_reference={reference}")
+    print(f"checked_at={checked_at}")
+    raise SystemExit(status)
+
+
+for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+    signal.signal(signum, cancel)
+if cancelled is not None:
+    blocked("restore_rehearsal_failed", 128 + cancelled)
+try:
+    child = subprocess.Popen(["ssh", host, command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+except OSError:
+    blocked("restore_rehearsal_failed")
+
+# Keep just enough bytes to distinguish a valid receipt from a longer one.
+prefix = bytearray()
+limit = len(expected) + 1
+read_failed = False
+try:
+    with child.stdout as output:
+        while cancelled is None:
+            if not select.select([output], [], [], 0.1)[0]:
+                continue
+            data = os.read(output.fileno(), 65536)
+            if not data:
+                break
+            prefix.extend(data[:limit - len(prefix)])
+
+        while cancelled is None and child.poll() is None:
+            try:
+                child.wait(timeout=0.1)
+            except subprocess.TimeoutExpired:
+                pass
+except (OSError, ValueError):
+    read_failed = True
+finally:
+    if child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+
+if read_failed or child.returncode != 0 or cancelled is not None:
+    blocked("restore_rehearsal_failed", 1 if cancelled is None else 128 + cancelled)
+if prefix != expected:
+    blocked("restore_rehearsal_receipt_invalid")
+if cancelled is not None:
+    blocked("restore_rehearsal_failed", 128 + cancelled)
+sys.stdout.buffer.write(expected)
+' "$host" "$remote_command" "$backup_reference" "$object_mode" "$checked_at"
+fi
+
 if ! rehearsal_output="$(
-  ssh "$host" "cd '$path' && RESTORE_BACKUP_REFERENCE='$backup_reference' ./infra/scripts/rehearse-rec-restore.sh --execute$forward_argument" 2>&1
+  ssh "$host" "$remote_command" 2>&1
 )"; then
-  if [ "$require_verified" = 0 ]; then printf '%s\n' "$rehearsal_output"; fi
+  printf '%s\n' "$rehearsal_output"
   echo "restore_rehearsal_schedule_result=blocked"
   echo "reason=restore_rehearsal_failed"
   echo "backup_reference=$backup_reference"
   echo "checked_at=$checked_at"
   exit 1
-fi
-if [ "$require_verified" = 1 ]; then
-  expected="restore_rehearsal_result=pass
-backup_reference=$backup_reference
-postgres_restore_result=pass
-object_restore_mode=$object_mode
-cleanup_result=pass"
-  if [ "$rehearsal_output" != "$expected" ]; then
-    echo "restore_rehearsal_schedule_result=blocked"
-    echo "reason=restore_rehearsal_receipt_invalid"
-    echo "backup_reference=$backup_reference"
-    echo "checked_at=$checked_at"
-    exit 1
-  fi
-  printf '%s\n' "$expected"
-  exit 0
 fi
 
 printf '%s\n' "$rehearsal_output"

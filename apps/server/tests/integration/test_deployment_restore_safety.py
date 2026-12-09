@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -714,7 +715,8 @@ print('restore_rehearsal_result=pass')
 
 @pytest.mark.parametrize(
     "case", ["legacy", "forward", "missing-reference", "empty-reference", "missing-field", "duplicate-field",
-             "different-copy", "unverified-mode", "wrong-mode", "failed", "blocked", "dry-run", "ssh-failure"],
+             "different-copy", "unverified-mode", "wrong-mode", "failed", "blocked", "dry-run", "ssh-failure",
+             "extra-lf", "missing-lf", "nul", "unexpected-stderr"],
 )
 def test_strict_schedule_requires_exact_restore_receipt(restore_env, case):
     root = Path(restore_env["RESTORE_TEST_ROOT"])
@@ -723,7 +725,9 @@ def test_strict_schedule_requires_exact_restore_receipt(restore_env, case):
     ssh.write_text("""#!/usr/bin/env python3
 import os, pathlib, sys
 pathlib.Path(os.environ['RESTORE_TEST_ROOT'], 'selected-command').write_text(sys.argv[-1])
-print(os.environ['RESTORE_TEST_RECEIPT'])
+sys.stdout.buffer.write(bytes.fromhex(os.environ['RESTORE_TEST_RECEIPT']))
+if os.environ['RESTORE_TEST_RECEIPT_STDERR']:
+ print('unexpected diagnostic', file=sys.stderr)
 sys.exit(int(os.environ['RESTORE_TEST_SSH_STATUS']))
 """)
     ssh.chmod(0o700)
@@ -750,10 +754,18 @@ sys.exit(int(os.environ['RESTORE_TEST_SSH_STATUS']))
         args += ["--backup-reference", "" if case == "empty-reference" else str(reference)]
     if case == "forward":
         args += ["--forward-attempt", "a" * 32]
+    receipt_bytes = ("\n".join(receipt) + "\n").encode()
+    if case == "extra-lf":
+        receipt_bytes += b"\n"
+    if case == "missing-lf":
+        receipt_bytes = receipt_bytes[:-1]
+    if case == "nul":
+        receipt_bytes = receipt_bytes[:-1] + b"\0\n"
     result = subprocess.run(
         [str(REPO / "infra/scripts/rehearse-restore-scheduled.sh"), *args],
         env={**restore_env, "TWOBRAIN_DEPLOY_HOST": "synthetic", "TWOBRAIN_DEPLOY_PATH": str(root),
-             "TWOBRAIN_RESTORE_BACKUP_REFERENCE": str(reference), "RESTORE_TEST_RECEIPT": "\n".join(receipt),
+             "TWOBRAIN_RESTORE_BACKUP_REFERENCE": str(reference), "RESTORE_TEST_RECEIPT": receipt_bytes.hex(),
+             "RESTORE_TEST_RECEIPT_STDERR": "1" if case == "unexpected-stderr" else "",
              "RESTORE_TEST_SSH_STATUS": "1" if case == "ssh-failure" else "0"},
         text=True, capture_output=True, timeout=15,
     )
@@ -765,11 +777,122 @@ sys.exit(int(os.environ['RESTORE_TEST_SSH_STATUS']))
         assert command.endswith("--forward-attempt " + "a" * 32 if case == "forward" else "--execute")
         if case in {"legacy", "forward"}:
             assert result.returncode == 0
-            assert result.stdout.splitlines() == receipt
+            assert result.stdout.encode() == receipt_bytes
         else:
             assert result.returncode == 1
             assert "restore_rehearsal_schedule_result=blocked" in result.stdout
             assert "restore_rehearsal_result=pass" not in result.stdout
+            reason = "restore_rehearsal_failed" if case == "ssh-failure" else "restore_rehearsal_receipt_invalid"
+            assert f"reason={reason}\n" in result.stdout
+            assert "unexpected diagnostic" not in result.stdout
+            assert result.stderr == ""
+
+
+@pytest.mark.parametrize("stop", [None, signal.SIGHUP, signal.SIGINT, signal.SIGTERM])
+def test_strict_schedule_waits_for_ssh_after_complete_receipt(restore_env, stop):
+    root = Path(restore_env["RESTORE_TEST_ROOT"])
+    reference = root / "backup"
+    ssh = root / "bin/ssh"
+    ssh.write_text("""#!/usr/bin/env python3
+import os, pathlib, signal, sys, time
+root = pathlib.Path(os.environ['RESTORE_TEST_ROOT'])
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+print(os.environ['RESTORE_TEST_RECEIPT'], flush=True)
+(root / 'ssh-ready.tmp').write_text(str(os.getpid()))
+(root / 'ssh-ready.tmp').rename(root / 'ssh-ready')
+while not (root / 'ssh-done').exists():
+ time.sleep(0.01)
+print()
+""")
+    ssh.chmod(0o700)
+    receipt = "\n".join((
+        "restore_rehearsal_result=pass", f"backup_reference={reference}",
+        "postgres_restore_result=pass", "object_restore_mode=verified-legacy-file-readback",
+        "cleanup_result=pass",
+    ))
+    child = subprocess.Popen(
+        [str(REPO / "infra/scripts/rehearse-restore-scheduled.sh"),
+         "--execute", "--require-verified", "--backup-reference", str(reference)],
+        env={**restore_env, "TWOBRAIN_DEPLOY_HOST": "synthetic", "TWOBRAIN_DEPLOY_PATH": str(root),
+             "RESTORE_TEST_RECEIPT": receipt},
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, text=True,
+    )
+    try:
+        marker = root / "ssh-ready"
+        deadline = time.monotonic() + 3
+        while not marker.exists() and child.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert marker.exists()
+        ssh_pid = int(marker.read_text())
+        assert child.poll() is None
+        if stop == signal.SIGINT:
+            os.killpg(child.pid, stop)
+        elif stop is not None:
+            child.send_signal(stop)
+        else:
+            (root / "ssh-done").touch()
+        output, errors = child.communicate(timeout=5)
+        assert child.returncode == (1 if stop is None else 128 + stop)
+        assert "restore_rehearsal_result=pass" not in output
+        assert not errors
+        with pytest.raises(ProcessLookupError):
+            os.kill(ssh_pid, 0)
+    finally:
+        (root / "ssh-done").touch()
+        if child.returncode is None:
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+        child.wait()
+
+
+@pytest.mark.parametrize("fault", ["cancel-before-spawn", "read-error"])
+def test_strict_schedule_fails_safely_at_ssh_boundary(restore_env, fault):
+    root = Path(restore_env["RESTORE_TEST_ROOT"])
+    ssh = root / "bin/ssh"
+    ssh.write_text("#!/usr/bin/env python3\nimport time\ntime.sleep(5)\n")
+    ssh.chmod(0o700)
+    (root / "sitecustomize.py").write_text("""
+import os, select, signal, subprocess
+from pathlib import Path
+
+if os.environ["RESTORE_TEST_FAULT"] == "cancel-before-spawn":
+    install = signal.signal
+    def cancel_during_setup(signum, handler):
+        result = install(signum, handler)
+        if signum == signal.SIGTERM:
+            os.kill(os.getpid(), signum)
+        return result
+    signal.signal = cancel_during_setup
+else:
+    def fail_read(*args):
+        raise OSError("synthetic I/O failure")
+    select.select = fail_read
+
+spawn = subprocess.Popen
+def record_ssh(args, **kwargs):
+    assert args[:2] == ["ssh", "synthetic"]
+    child = spawn(args, **kwargs)
+    Path(os.environ["RESTORE_TEST_ROOT"], "spawned-ssh").write_text(str(child.pid))
+    return child
+subprocess.Popen = record_ssh
+""")
+    result = subprocess.run(
+        [str(REPO / "infra/scripts/rehearse-restore-scheduled.sh"),
+         "--execute", "--require-verified", "--backup-reference", str(root / "backup")],
+        env={**restore_env, "TWOBRAIN_DEPLOY_HOST": "synthetic", "TWOBRAIN_DEPLOY_PATH": str(root),
+             "PYTHONPATH": str(root), "RESTORE_TEST_FAULT": fault},
+        capture_output=True, text=True, timeout=8,
+    )
+    assert result.returncode == (128 + signal.SIGTERM if fault == "cancel-before-spawn" else 1)
+    assert "reason=restore_rehearsal_failed\n" in result.stdout
+    assert "restore_rehearsal_result=pass" not in result.stdout
+    assert not result.stderr
+    marker = root / "spawned-ssh"
+    if fault == "cancel-before-spawn":
+        assert not marker.exists()
+    else:
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(marker.read_text()), 0)
 
 
 def test_restore_rejects_parallel_attempt_under_existing_deploy_lock(restore_env):
