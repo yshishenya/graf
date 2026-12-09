@@ -53,11 +53,19 @@ TWOBRAIN_RETENTION_SCHEDULER_DRY_RUN_ONLY=true
 
 `rec-maintenance` reads both flags from the operator `.env` on the production
 host. Source it before recreating the container, otherwise Compose falls back
-to the safe defaults and silently disables the scheduler:
+to the safe defaults and silently disables the scheduler. Keep the pinned image
+override that the deployment attached: without it Compose would build the
+service from `build:` instead of running the deployed release image.
 
 ```sh
 set -a; . ./.env; set +a
-docker compose --profile operations -f infra/docker-compose.yml up -d --no-deps rec-maintenance
+config_files="$(docker inspect twobrain-rec-rec-maintenance-1 \
+  --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}')"
+compose_args=()
+IFS=',' read -r -a files <<<"$config_files"
+for file in "${files[@]}"; do compose_args+=(-f "$file"); done
+docker compose --profile operations "${compose_args[@]}" \
+  up -d --no-deps --no-build rec-maintenance
 ```
 
 A release applies the same values because the deploy script sources `.env`.
