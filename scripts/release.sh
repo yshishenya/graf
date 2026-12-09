@@ -25,6 +25,10 @@ usage: scripts/release.sh <YYYY.MM.DD.N> [options]
 The macOS app update is built in the background while the release train runs
 and is attached to the release before it becomes public; --no-app skips it.
 
+Only confirmed hosted-runner failures retry failed jobs of the same CI run (at most twice).
+Driver events: .dev/release/driver-<version>.log; step and CI timings:
+.dev/release/release-timing-<version>.json. External command output stays in the terminal.
+
 Steps: prep, train, ci, decide, deploy, publish.
 Without --merge the script stops after the release-preparation pull request is
 verified and prints the command to continue.  Without --deploy it stops after the
@@ -68,8 +72,27 @@ release_publication_started=false
 release_stop_requested=false
 candidate_file=""
 
+# Only driver-owned events enter the journal. Do not tee arbitrary tool output:
+# build and deploy failures may include private paths, settings or signed URLs.
+timing_invocation="$(date -u +%s)-$$"
+timing_enabled=true
+release_completed=false
+record_timing() {
+  [[ "$timing_enabled" == true ]] || return 0
+  if ! python3 scripts/release_timing.py "$version" "$timing_invocation" "$@" 2>/dev/null; then
+    timing_enabled=false
+    printf 'release: не удалось записать журнал или время шагов; выпуск продолжается без записи\n' >&2
+  fi
+}
+
 cleanup_unpublished_release() {
-  local status=$?
+  local status=$? outcome=failed
+  if [[ "${timing_enabled:-false}" == true ]]; then
+    if [[ "$status" == 0 ]]; then
+      if [[ "$release_completed" == true ]]; then outcome=pass; else outcome=stopped; fi
+    fi
+    record_timing finish "$status" "$outcome"
+  fi
   if [[ -n "${app_sign_pid:-}" ]]; then
     kill "$app_sign_pid" >/dev/null 2>&1 || true
     wait "$app_sign_pid" >/dev/null 2>&1 || true
@@ -153,6 +176,10 @@ print(
 PY
 }
 trap cleanup_unpublished_release EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+record_timing start
 
 step_index=0
 step_started=0
@@ -161,6 +188,7 @@ step() {
   printf '\n=== [%s] %s\n' "$step_index" "$1"
   step_started="$(date -u +%s)"
   printf 'release_step=%s started_at=%s\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  record_timing step-start "${1%%:*}"
 }
 step_done() {
   local finished elapsed
@@ -168,6 +196,7 @@ step_done() {
   elapsed=$((finished - step_started))
   printf 'release_step=%s duration_seconds=%s status=done\n' "$1" "$elapsed"
   total_elapsed=$((total_elapsed + elapsed))
+  record_timing step-done "$1"
 }
 # The three checks that branch protection requires, as "name=STATE" pairs.  An
 # empty result means the check runs do not exist yet.
@@ -741,6 +770,47 @@ download_evidence() {
 
 # ------------------------------------------------------------------ step: ci
 
+watch_release_full() {
+  local id="$1" max_reruns=2 used=0 status report helper_status line action reason
+  local job_pattern='^release_ci_job=([0-9]+) role=(infrastructure|derived|unexplained) reason=([a-z_]+)$'
+  local decision_pattern='^release_ci_rerun=(started|declined) reason=([a-z_]+)$'
+  local -a helper_args
+  while (( used <= max_reruns )); do
+    record_timing ci-start "$id" "$((used + 1))"
+    status=0
+    gh run watch "$id" --exit-status --interval 60 || status=$?
+    record_timing ci-end "$status"
+    [[ "$status" != 0 ]] || return 0
+
+    helper_args=("$id" "$candidate_id" "$source_sha" "$used")
+    if (( used >= max_reruns )); then helper_args=(--explain-only "${helper_args[@]}"); fi
+    # Success means the new attempt was observed, not just that a request was sent.
+    helper_status=0
+    report="$(python3 scripts/release_ci_retry.py "${helper_args[@]}")" || helper_status=$?
+    action=declined reason=unavailable
+    while IFS= read -r line; do
+      if [[ "$line" =~ $job_pattern ]]; then
+        record_timing ci-job "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+        printf '%s\n' "$line"
+      elif [[ "$line" =~ $decision_pattern ]]; then
+        action="${BASH_REMATCH[1]}" reason="${BASH_REMATCH[2]}"
+      fi
+    done <<< "$report"
+    if (( used >= max_reruns )); then
+      action=declined reason=rerun_limit
+    elif [[ "$helper_status" != 0 && "$action" == started ]]; then
+      action=declined reason=unavailable
+    fi
+    record_timing ci-decision "$action" "$reason"
+    if [[ "$action" != started ]]; then
+      printf 'release_ci_rerun=declined reason=%s\n' "$reason"
+      return "$status"
+    fi
+    used=$((used + 1))
+    printf 'release_ci_rerun=started reason=%s attempt=%s reruns=%s/%s\n' "$reason" "$((used + 1))" "$used" "$max_reruns"
+  done
+}
+
 if should_run ci; then
   step "ci: полная проверка релиза"
   if [[ -z "${candidate_id:-}" ]]; then
@@ -755,7 +825,7 @@ if should_run ci; then
     --jq "[.[]|select(.headSha==\"${source_sha}\")][0].databaseId")"
   [[ -n "$run_id" && "$run_id" != "null" ]] || { printf 'release: release-full run not found\n' >&2; exit 1; }
   printf 'release_full_run=%s\n' "$run_id"
-  gh run watch "$run_id" --exit-status --interval 60
+  watch_release_full "$run_id"
   mkdir -p .dev/ci-evidence
   work="$(mktemp -d)"
   download_evidence "$run_id" "graf-full-ci-${candidate_id}" "$work"
@@ -897,5 +967,6 @@ if [[ -n "$stop_after" ]]; then
   printf '\nrelease_result=stopped after=%s version=%s total_duration_seconds=%s\n' \
     "$stop_after" "$version" "$((finished_all - started_all))"
 else
+  release_completed=true
   printf '\nrelease_result=pass version=%s total_duration_seconds=%s\n' "$version" "$((finished_all - started_all))"
 fi
