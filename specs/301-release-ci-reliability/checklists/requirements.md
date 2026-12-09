@@ -13,7 +13,7 @@
 
 ## Requirement Completeness
 
-- [ ] No [NEEDS CLARIFICATION] markers remain — осталось 3: карантин, допустимый прирост времени PR, число повторов
+- [ ] No [NEEDS CLARIFICATION] markers remain — осталось 2: бюджет времени проверки PR и карантин
 - [x] Requirements are testable and unambiguous
 - [x] Success criteria are measurable
 - [x] Success criteria are technology-agnostic (no implementation details)
