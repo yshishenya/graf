@@ -155,7 +155,7 @@ try {
     Negative 'duplicate_data_key' 'input_data' { param($f) [IO.File]::WriteAllText($f.InputPath,"@{ SchemaVersion=1; SchemaVersion=1 }") } $false
     Negative 'missing_local' 'local_file_missing' { param($f) $f.Paths[0]=Join-Path $f.Dir 'absent.appx' }
     Negative 'bad_source' 'input_source' { param($f) $f.Inputs.SourceSha='no-source' }
-    Negative 'leading_zero_version' 'input_version' { param($f) $f.Inputs.ReleaseVersion='2026.12.09.1' }
+    Negative 'leading_zero_appinstaller_version' 'input_version' { param($f) $f.Inputs.AppInstallerVersion='1.0.0.01' }
     Negative 'bad_family' 'input_family' { param($f) $f.Inputs.ExpectedPackageFamilyName='other_family' }
     Negative 'main_digest' 'package_hash' { param($f) $f.Inputs.Package.Sha256='0'*64 }
     Negative 'dependency_digest' 'dependency_hash' { param($f) $f.Inputs.Dependencies[0].Sha256='0'*64 }
