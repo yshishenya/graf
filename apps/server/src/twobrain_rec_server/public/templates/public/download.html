@@ -1,3 +1,6 @@
+{# The Windows card is rendered only from a published release manifest; a
+   template rendered without that context keeps the planned state. #}
+{% set windows_release = windows_release|default(none) %}
 <!doctype html>
 <html lang="ru">
   <head>
@@ -5,10 +8,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ page_title }}</title>
     {% include "public/_meta.html" %}
+    {% if windows_release %}
+    <meta
+      name="description"
+      content="Скачайте ГРАФ для macOS и Windows. Версия для Linux появится позже."
+    >
+    {% else %}
     <meta
       name="description"
       content="Скачайте ГРАФ для macOS. Версии для Windows и Linux появятся позже."
     >
+    {% endif %}
     <meta name="theme-color" content="#0a0810">
     <link rel="icon" href="{{ cabinet_static_asset_url('favicon.ico') }}">
     <link rel="preload" href="{{ public_static_asset_url('fonts/onest-cyrillic.woff2') }}" as="font" type="font/woff2" crossorigin>
@@ -43,7 +53,11 @@
           <p class="eyebrow">Загрузка</p>
           <h1 id="download-title">Скачать ГРАФ</h1>
           <p class="hero-lede">
+            {% if windows_release %}
+            Сейчас доступны версии для macOS и Windows. Linux — скоро.
+            {% else %}
             Сейчас доступна версия для macOS. Windows и Linux — скоро.
+            {% endif %}
           </p>
         </section>
 
@@ -85,6 +99,29 @@
             </div>
           </article>
 
+          {% if windows_release %}
+          <article class="platform-download platform-download-current" data-platform="windows" data-platform-status="available">
+            <div class="platform-name">
+              <span class="platform-index" aria-hidden="true">02</span>
+              <div>
+                <p class="eyebrow">Доступно</p>
+                <h3>Windows</h3>
+              </div>
+            </div>
+            <p class="platform-description">
+              Для Windows 10 версии 22H2 или новее и Windows 11, 64-бит.
+              Установка через App Installer. Версия {{ windows_release.version }}.
+            </p>
+            <div class="platform-download-actions">
+              <a
+                class="primary-cta platform-download-action"
+                href="{{ windows_release.appinstaller_url }}"
+                data-analytics-cta="download_page_installer"
+                data-analytics-target="installer_package"
+              >Скачать установщик ГРАФ для Windows</a>
+            </div>
+          </article>
+          {% else %}
           <article class="platform-download" data-platform="windows" data-platform-status="planned">
             <div class="platform-name">
               <span class="platform-index" aria-hidden="true">02</span>
@@ -96,6 +133,7 @@
             <p class="platform-description">Готовим версию для Windows.</p>
             <span class="planned-status" aria-label="Windows: скоро">Скоро</span>
           </article>
+          {% endif %}
 
           <article class="platform-download" data-platform="linux" data-platform-status="planned">
             <div class="platform-name">
