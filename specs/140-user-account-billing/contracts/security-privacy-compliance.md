@@ -26,4 +26,8 @@ Named owners approve merchant entity, recurring/binding and electronic payment-d
 
 ## Incident response
 
-Stop-all-charges disables new checkout, binding and scheduled charges while preserving read-only history, static support/refund instruction, electronic payment-data refusal and cancellation. External merchant-backoffice refunds are outside this product switch. Rotate secret and isolate environment on credential exposure; reconcile all potentially affected objects. Evidence contains timestamps/counts/status classes only. Meeting content and real account/payment identifiers are prohibited.
+При инциденте используется [штатное выключение оплаты с сохранением наблюдения](operations-reconciliation.md#payment-shutdown-and-recovery).
+При раскрытии реквизитов доступа изолировать окружение, сменить секрет и
+сверить все потенциально затронутые объекты. В доказательствах разрешены
+только даты, количества и классы результата. Содержимое встреч и реальные
+идентификаторы аккаунтов и платежей запрещены.
