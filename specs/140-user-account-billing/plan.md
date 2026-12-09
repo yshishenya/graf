@@ -570,22 +570,25 @@ decision использует локальную server projection и не за�
 YooKassa
 
 **Constraints**: RUB; `bank_card`; hosted redirect; no PAN/CVC; no entitlement
-from return URL/webhook body; одна automatic renewal operation и no grace/no
-automatic retry; checkout default-off; local Record/Stop и существующие
-read/export/delete не зависят от billing state
+from return URL/webhook body. Продление следует [FR-042/048/104](spec.md#requirements-mandatory)
+и [трём окнам](contracts/operations-reconciliation.md#scheduled-operations).
+Неизвестный исход блокирует новую операцию. На границе срока действует Free
+без льготного периода, если продление не подтверждено. Checkout выключен
+по умолчанию. Локальные Record/Stop, чтение, экспорт и удаление доступны
+независимо от оплаты.
 
 **Scale/Scope**: `Free` — 18 000 exact accepted seconds per Moscow calendar
 month + 250 MB playback; explicit 7-day cardless Trial — unlimited core + 500
-MB; `Личный` — 790 ₽/month or 7 900 ₽/year, unlimited core + 2 GB; ровно один
-co-termed total-capacity add-on 5/20/100/500 GB. Add-on prices и checkout
-остаются выключены до утверждения COGS/value и обязательных launch gates
+MB. «Личный» сохраняет безлимитную обработку, 5 ГБ архива и 0–99 пакетов
+по 5 ГБ с общим сроком. Цены и предел 500 ГБ определяет F278 FR-019.
+Включение оплаты требует действующих согласований запуска и условий COGS/value.
 
 **Unresolved Clarifications**: архитектурных нет. Product-market gates
 остаются открытыми: primary Russia-first segment/JTBD, проверяемая
 value hierarchy, WTP/comprehension для base/storage packaging, full usage-cohort
 COGS/gross-margin floor, campaign guardrails и business launch thresholds.
-Неутверждённые цены add-on, retention deadline, fiscal/legal wording и
-real-shop capabilities также являются fail-closed launch gates.
+Неподтверждённые условия каталога, срока хранения, фискальных и правовых
+формулировок или возможностей рабочего магазина блокируют включение оплаты.
 
 ## Constitution Check
 
@@ -636,13 +639,19 @@ real-shop capabilities также являются fail-closed launch gates.
    static email refund instruction. Desktop получает только summary/handoff.
 6. **Growth P2**: promo reservation/redemption, opaque first-touch referral и
    append-only 7/30-day time-credit ledger with maturity/cap/reversal.
-7. **Durable operations**: Temporal-backed one-attempt renewal resolution,
-   trial/time-credit/notice/account-close timers, transient purge and
-   reconciliation. Existing deletion services own primary purge; external
-   backoffice owns refund decisions/execution.
-8. **Launch gates**: emergency stop for GRAF-originated checkout/binding/charge,
-   official payment/refund CSV reconciliation, backup/restore, accessibility,
-   clean-room review, test-shop and controlled real-shop canary.
+7. **Durable operations**: штатный планировщик обслуживания выбирает
+   попытку в одном из трёх окон. Прежний контур Temporal сверяет исход той же
+   операции и обслуживает таймеры trial/time-credit/notice/account-close и
+   очистку временных данных. Основным удалением управляют прежние службы,
+   возвратами — внешний процесс продавца.
+8. **Launch gates**: [штатное выключение оплаты с сохранением наблюдения](contracts/operations-reconciliation.md#payment-shutdown-and-recovery),
+   сверка официальных CSV-реестров оплаты и возвратов, резервное копирование
+   и восстановление, доступность, ревью независимости реализации интерфейса,
+   тестовый магазин и разрешённая проверка рабочего магазина.
+
+Действующие ссылки FR-042/088/109 применяются при чтении исходных T044, T073
+и T077. Формулировки задач и исторической приёмки сохраняют происхождение.
+Внешние согласования запуска по F199 проверяются при допуске к выпуску.
 
 The database is authoritative for GRAF commercial state. A return URL changes
 only presentation. A webhook stores a bounded reference; worker performs
@@ -661,10 +670,13 @@ same persisted request/key and blocks pay-again until resolved.
 - **Money contracts**: server amount/receipt equality, double click/two tabs,
   permanent internal uniqueness, provider 24-hour key expiry, duplicate/
   out-of-order webhook, authoritative GET, saved=true/false, cancellation
-  authority race, one renewal attempt, exact cutoff→Free and late outcome.
+  authority race, три неперекрывающихся окна продления, отсутствие новой
+  отправки при неизвестном исходе, точная граница Free и однократное
+  предоставление поздно подтверждённого срока.
 - **Storage/usage contracts**: one Moscow Free window bound at reservation,
   unique accepted source ranges, distinct 80%/100% Free thresholds,
-  overrun rejection, 250 MB/500 MB/2 GB/5–500 GB exact decimal capacity,
+  overrun rejection, точные десятичные квоты 250 МБ/500 МБ и 5–500 ГБ
+  по FR-093 и F278 FR-019,
   object-stat mismatch/supersede handling, only active `meeting-review.m4a`
   bytes charged, delete precedence, source-retention gate reopening,
   add-on serialization and no-archive 15-minute/24-hour purge.
@@ -677,9 +689,11 @@ same persisted request/key and blocks pay-again until resolved.
   7-or-30-day/cap/reversal, notification dedupe, keyboard/screen-reader/200%
   zoom/reduced-motion/JS-off states, Russian copy, reference fidelity,
   independent implementation and third-party asset rights under FR-081.
-- **Operations**: stop-all-charges, test/prod isolation, secret rotation,
-  webhook/poller/CSV gaps, billing backup/restore, migration rollback,
-  disk-full fail-closed and metadata-only evidence scan.
+- **Operations**: штатное выключение checkout, привязки и списаний с
+  подтверждением наблюдения в действующих службах по FR-088/109. Также
+  проверяются разделение магазинов, ротация секретов, пропуски webhook,
+  опроса и реестра, восстановление из копии, откат, безопасный отказ при
+  заполнении диска и отсутствие частных данных в доказательствах.
 - **Closeout**: [quickstart.md](quickstart.md) then
   `infra/scripts/ci-local.sh --fast`; full lane and `cd-remote.sh --dry-run`
   belong to the separately approved release boundary.
