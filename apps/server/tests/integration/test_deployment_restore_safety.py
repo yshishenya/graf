@@ -561,8 +561,11 @@ def test_restore_reader_stop_finishes_cleanup_under_lock(restore_env, stop, targ
 
 @pytest.mark.parametrize("phase", ["before-cleanup", "during-cleanup"])
 @pytest.mark.parametrize("mode", ["legacy", "forward"])
-@pytest.mark.parametrize("victim", ["coordinator", "limiter", "shell"])
-def test_restore_stops_its_group_on_supervision_loss(restore_env, phase, mode, victim):
+@pytest.mark.parametrize(("victim", "loss"), [
+    ("coordinator", signal.SIGKILL), ("limiter", signal.SIGKILL), ("shell", signal.SIGKILL),
+    ("limiter", signal.SIGSTOP), ("shell", signal.SIGSTOP),
+], ids=["coordinator-killed", "limiter-killed", "shell-killed", "limiter-stopped", "shell-stopped"])
+def test_restore_stops_its_group_on_supervision_loss(restore_env, phase, mode, victim, loss):
     root = Path(restore_env["RESTORE_TEST_ROOT"])
     support = root / "support"
     support.mkdir()
@@ -593,6 +596,7 @@ subprocess.Popen = identify_limiter
     first = subprocess.Popen(
         args, cwd=root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
+    stopped_limiter = None
     try:
         marker = root / "create-started"
         deadline = time.monotonic() + 8
@@ -606,7 +610,9 @@ subprocess.Popen = identify_limiter
 
         with (root / ".git/twobrain-rec-deploy.lock").open() as lock, pytest.raises(BlockingIOError):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        os.kill({"coordinator": first.pid, "limiter": limiter, "shell": shell}[victim], signal.SIGKILL)
+        os.kill({"coordinator": first.pid, "limiter": limiter, "shell": shell}[victim], loss)
+        if victim == "limiter" and loss == signal.SIGSTOP:
+            stopped_limiter = limiter
         output, errors = first.communicate(timeout=4)
         assert first.returncode == (-signal.SIGKILL if victim == "coordinator" else 1), errors
         assert "restore_rehearsal_result=pass" not in output
@@ -624,11 +630,38 @@ subprocess.Popen = identify_limiter
                     time.sleep(0.01)
     finally:
         if first.poll() is None:
+            if stopped_limiter is not None:
+                with suppress(ProcessLookupError, PermissionError):
+                    os.killpg(stopped_limiter, signal.SIGKILL)
             first.kill()
             first.communicate(timeout=5)
     assert (root / "owned-db").exists()
     assert (root / "owned-bucket").exists() == (phase == "during-cleanup")
     assert (root / "unrelated").read_text() == "synthetic"
+
+
+def test_restore_cannot_succeed_after_coordinator_observes_limiter_stop(restore_env):
+    root = Path(restore_env["RESTORE_TEST_ROOT"])
+    support = root / "support"
+    support.mkdir()
+    (support / "sitecustomize.py").write_text("""
+import os
+from types import SimpleNamespace
+
+waitid = os.waitid
+def observe_stop_before_success(idtype, pid, options):
+    status = waitid(idtype, pid, options)
+    # Model STOP already observed followed by CONT and exit before the group signal.
+    if options & os.WSTOPPED and not options & os.WNOHANG and status.si_code == os.CLD_EXITED:
+        assert status.si_status == 0
+        return SimpleNamespace(si_code=os.CLD_STOPPED)
+    return status
+os.waitid = observe_stop_before_success
+""")
+    result = rehearsal({**restore_env, "PYTHONPATH": str(support)})
+    assert result.returncode == 1, result.stderr
+    assert result.stdout.endswith("reason=cleanup_timeout_resources_unverified\n")
+    assert not (root / "owned-db").exists() and not (root / "owned-bucket").exists()
 
 
 def test_restore_never_launches_commands_when_coordinator_dies_before_limiter_is_ready(restore_env):

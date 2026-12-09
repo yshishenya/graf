@@ -113,7 +113,7 @@ def limit(life, lock_fd, command):
     signal.alarm(0)
     deadline = None
     while True:
-        shell_state = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+        shell_state = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WSTOPPED | os.WNOWAIT | os.WNOHANG)
         if shell_state is not None and shell_state.si_code != os.CLD_EXITED:
             abort_group()
         before_wait = time.monotonic()
@@ -185,7 +185,8 @@ with open(path, 'a') as lock:
             raise OSError('limiter not ready')
         attach(pid)
         coordinator.sendall(b'S')
-        child_state = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        # A stopped limiter cannot run its timer or react to a lost peer.
+        child_state = os.waitid(os.P_PID, pid, os.WEXITED | os.WSTOPPED | os.WNOWAIT)
         exited_normally = child_state.si_code == os.CLD_EXITED
     except OSError:
         # The guard may have failed before creating its process group.
@@ -202,7 +203,7 @@ with open(path, 'a') as lock:
             signal.signal(number, signal.SIG_IGN)
         _, status = os.waitpid(pid, 0)
     status_code = os.waitstatus_to_exitcode(status)
-    if status_code < 0 or status_code == 70:
+    if not exited_normally or status_code < 0 or status_code == 70:
         with suppress(OSError):
             output = sys.stdout.fileno()
             blocking = os.get_blocking(output)
