@@ -15,6 +15,7 @@ EXPECTED = (
     "WebViewBridgeEnvelopeTests",
     "NativeHashFailureTests",
     "NativeCustodyProtectionFailureTests",
+    "SharedMeetingIntentTests",
 )
 
 
@@ -70,7 +71,7 @@ def test_t124_actual_report_validator_reads_ps5_tee_bytes(tmp_path, defect):
 def test_windows_pr_requires_all_five_actual_passes(tmp_path, defect):
     report = tmp_path / "ctest.xml"
     if defect != "absent":
-        suite = ET.Element("testsuite", tests="5", failures="0")
+        suite = ET.Element("testsuite", tests="6", failures="0")
         cases = [ET.SubElement(suite, "testcase", name=name, status="run") for name in EXPECTED]
         if defect == "missing":
             suite.remove(cases[-1])
@@ -87,9 +88,9 @@ def test_windows_pr_requires_all_five_actual_passes(tmp_path, defect):
         [sys.executable, str(SCRIPT), "--report", str(report)], capture_output=True, text=True, check=False,
     )
     if defect is None:
-        assert result.returncode == 0 and "5/5" in result.stdout
+        assert result.returncode == 0 and "6/6" in result.stdout
     else:
-        assert result.returncode == 1 and "5/5" not in result.stdout
+        assert result.returncode == 1 and "6/6" not in result.stdout
 
 
 def test_windows_pr_uses_the_reviewed_target_list():

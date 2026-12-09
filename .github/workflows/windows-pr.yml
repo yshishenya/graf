@@ -123,7 +123,7 @@ jobs:
           @("msvc=$($env:VCToolsVersion)", "image=$env:ImageVersion", (cmake --version), "ninja=$(ninja --version)") |
             Set-Content "$env:REPORT_DIR/toolchain.txt"
           $tests = @($env:SELECTED_TESTS -split ',')
-          if ($tests.Count -ne 5) { throw 'Missing test target list.' }
+          if ($tests.Count -ne 6) { throw 'Missing test target list.' }
           & powershell.exe -NoProfile -NonInteractive -File apps/windows/Tests/GrafWindowsPackageTests/FFmpegToolsExtractionTests.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Native dependency extraction self-check failed.' }
           $ffmpeg = "$env:RUNNER_TEMP/graf-ffmpeg-7.1.5-x64"
@@ -134,7 +134,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed.' }
           cmake --build $env:BUILD_DIR --target @tests --parallel 2
           if ($LASTEXITCODE -ne 0) { throw 'Windows test build failed.' }
-      - name: Run and verify the five tests
+      - name: Run and verify the six tests
         id: test
         if: needs.scope.outputs.required == 'true'
         shell: pwsh

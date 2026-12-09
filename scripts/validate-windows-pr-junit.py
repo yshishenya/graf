@@ -12,6 +12,7 @@ TESTS = (
     "WebViewBridgeEnvelopeTests",
     "NativeHashFailureTests",
     "NativeCustodyProtectionFailureTests",
+    "SharedMeetingIntentTests",
 )
 
 
