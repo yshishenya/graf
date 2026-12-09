@@ -24,15 +24,42 @@ from twobrain_rec_server.public.web import public_web_db_session
 
 logger = logging.getLogger(__name__)
 
+# Windows App Installer decides by extension, but Windows also expects the
+# declared media types: an .appinstaller served as octet-stream or a rendered
+# XML document is not the intended delivery.
+INSTALLER_MEDIA_TYPES = {
+    ".appinstaller": "application/appinstaller",
+    ".msix": "application/msix",
+    ".appx": "application/appx",
+}
+
 # The installer artifacts live in one directory of the public static tree and are
 # recognised by their extension, so an unrelated asset never counts as a
 # download and a renamed artifact still does not.
 INSTALLER_ARTIFACT_DIRECTORY = "downloads"
-INSTALLER_ARTIFACT_EXTENSIONS = (".pkg", ".dmg")
+# Windows delivery uses the App Installer file and the package it points to;
+# either response is a real delivery, a click without it is not.
+INSTALLER_ARTIFACT_EXTENSIONS = (".pkg", ".dmg", ".msix", ".appx", ".appinstaller")
 # A delivery is a complete file in one response: a conditional request answered
 # with 304 delivered nothing, and a partial answer (206) is a resumed transfer
 # whose full delivery was already counted.
 DELIVERED_STATUS_CODE = 200
+
+
+def installer_download_headers(path: str | None) -> dict[str, str]:
+    """Return headers that make a Windows installer a file download.
+
+    The App Installer manifest is XML: without an explicit attachment the browser
+    may render it instead of saving the file the user has to open.
+    """
+    normalized = str(path or "").strip().lower()
+    for suffix, media_type in INSTALLER_MEDIA_TYPES.items():
+        if normalized.endswith(suffix):
+            headers = {"Content-Type": media_type}
+            if suffix == ".appinstaller":
+                headers["Content-Disposition"] = "attachment"
+            return headers
+    return {}
 
 
 def is_installer_artifact(path: str | None) -> bool:
@@ -73,5 +100,8 @@ class PublicStaticFilesWithInstallerDeliveries(VersionedPublicStaticFiles):
 
     async def get_response(self, path: str, scope: dict[str, Any]) -> Response:
         response = await super().get_response(path, scope)
+        if response.status_code == DELIVERED_STATUS_CODE:
+            for name, value in installer_download_headers(path).items():
+                response.headers[name] = value
         await count_installer_delivery(path, scope, response)
         return response
