@@ -41,7 +41,7 @@ def test_isolated_cluster_cleans_up_every_attempt(monkeypatch, failure):
     monkeypatch.setattr(resources.subprocess, "run", run)
     monkeypatch.setattr(resources, "prepare_schema", migrate)
     if failure == "deadline":
-        clock = iter([0, resources.ISOLATED_CLUSTER_READY_DEADLINE_SECONDS])
+        clock = iter([0, 0, resources.ISOLATED_CLUSTER_READY_DEADLINE_SECONDS])
         monkeypatch.setattr(resources.time, "monotonic", lambda: next(clock))
         monkeypatch.setattr(resources.time, "sleep", lambda _: None)
     fixture = resources.postgres_isolated_cluster_database_url.__wrapped__()
@@ -89,7 +89,6 @@ def test_start_timeout_retries_only_after_verified_cleanup(monkeypatch, case, ca
         calls.append(args)
         operation = args[1]
         expected_timeout = {
-            "run": resources.ISOLATED_CLUSTER_START_TIMEOUT_SECONDS,
             "rm": resources.ISOLATED_CLUSTER_CLEANUP_TIMEOUT_SECONDS,
             "container": resources.ISOLATED_CLUSTER_CLEANUP_TIMEOUT_SECONDS,
         }.get(operation, resources.ISOLATED_CLUSTER_CALL_TIMEOUT_SECONDS)
@@ -178,10 +177,28 @@ def test_readiness_calls_never_extend_past_the_deadline(monkeypatch):
     assert len(readiness) > 6
     deadline = resources.ISOLATED_CLUSTER_READY_DEADLINE_SECONDS
     for command, started, timeout in readiness:
-        assert 1 <= timeout <= resources.ISOLATED_CLUSTER_CALL_TIMEOUT_SECONDS
-        # ceil() may round a fractional remainder up by less than one second.
-        assert started + timeout < deadline + 1, (command, started, timeout)
+        assert 0 < timeout <= resources.ISOLATED_CLUSTER_CALL_TIMEOUT_SECONDS
+        assert started + timeout <= deadline, (command, started, timeout)
     assert [call[0] for call in calls][-1] == "rm"
+
+
+def test_expired_start_budget_never_retries_after_cleanup(monkeypatch):
+    clock = [0.0]
+    operations = []
+
+    def run(args, **kwargs):
+        operations.append(args[1])
+        if args[1] == "run":
+            clock[0] = resources.ISOLATED_CLUSTER_READY_DEADLINE_SECONDS
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        assert args[1] == "rm"
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(resources.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(resources.subprocess, "run", run)
+    with pytest.raises(pytest.fail.Exception, match="did not become ready .*stage=start"):
+        next(resources.postgres_isolated_cluster_database_url.__wrapped__())
+    assert operations == ["run", "rm"]
 
 
 def test_container_name_helper_names_the_container_the_fixture_started(monkeypatch):
@@ -207,6 +224,7 @@ def test_container_name_helper_names_the_container_the_fixture_started(monkeypat
         fixture.close()
     for foreign in (
         "postgresql+asyncpg://u:p@127.0.0.1:5432/postgres",
+        "postgresql+asyncpg://u:p@127.0.0.1:5432/" + "a" * 32,
         "postgresql+asyncpg://u:p@127.0.0.1:5432/twobrain_rec_test_not-a-uuid",
         "postgresql+asyncpg://u:p@127.0.0.1:5432",
     ):

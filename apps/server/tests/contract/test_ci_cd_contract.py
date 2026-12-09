@@ -280,6 +280,16 @@ def test_api_changes_select_the_openapi_contract_proof(path: str) -> None:
     assert plan["coverage"] == "partial"
 
 
+@pytest.mark.parametrize("fail_stage", ["", "related behavior tests"])
+def test_contract_only_fast_runs_drift_once_and_propagates_failure(fail_stage: str) -> None:
+    result = run_stubbed_ci("specs/012-server-ingest-foundation/contracts/openapi.yaml", "--fast", fail_stage=fail_stage)
+    assert result.returncode == (17 if fail_stage else 0), result.stdout
+    plans = [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{"')]
+    assert [plan["tests"] for plan in plans] == [["tests/contract/test_openapi_contract_drift.py"]]
+    assert result.stdout.count("ci_stage=related behavior tests ") == 1
+    assert "ci_stage=server tests " not in result.stdout
+
+
 def test_calendar_api_change_keeps_both_proof_owners() -> None:
     result = run_stubbed_ci("apps/server/src/twobrain_rec_server/api/calendar.py", "--plan")
     assert result.returncode == 0, result.stdout

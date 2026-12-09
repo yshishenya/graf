@@ -50,9 +50,9 @@
 
 ### 2. Бюджет готовности изолированного кластера
 
-- Общий бюджет готовности 60 с на обе попытки старта.
+- Общий бюджет 60 с от начала первой попытки до получения порта включает обе попытки. При нулевом остатке — отказ до следующего запуска; ошибка или неопределённый результат очистки блокирует повтор.
 - Каждый вызов docker не дольше `min(15, остаток бюджета)`.
-- Очистка — отдельный лимит 30 с.
+- Очистка собственного контейнера обязательна и выполняется вне бюджета готовности: до 30 с на команду очистки.
 - При отказе сообщение содержит стадию; секреты не печатаются.
 
 ### 3. Ранние поведенческие доказательства
@@ -61,9 +61,9 @@
   - `openapi-contract` → `test_openapi_contract_drift.py` для `api/*`,
     `main.py`, файла контракта; требует postgres-раннер;
   - `copy-conventions` → `test_copy_convention_contract.py` для шаблонов и
-    модулей презентации;
-  - `account-routes` → `test_account_routes.py` для auth/cabinet-модулей и
-    шаблонов.
+    точных `COPY_MODULES`;
+  - `account-routes` → `test_account_routes.py` для точных `ACCOUNT_MODULES` и
+    шаблонов `cabinet/templates/`, `public/templates/`. Для контракта действует FR-004 и в `--fast`, и в `--plan`; отсутствие обязательного ресурса — отказ.
 - Обязательные имена тестов проверяются по AST и JUnit, как у существующих групп.
 
 ### 4. Checkout и параллельные наборы
@@ -97,6 +97,7 @@
 - `.github/workflows/release-full.yml`
 - `docs/agent-guidance/release-and-validation.md`
 - `tests/governance/test_test_resources.py`
+- `tests/governance/test_dev_promotion_transaction.py` — окружение проверки идентичности процесса.
 - `tests/governance/test_ci_guard.py`
 - `changes/unreleased/F298.yaml`
 

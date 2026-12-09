@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import os
 import re
 import subprocess
@@ -372,7 +371,6 @@ def postgres_clean_database_url(postgres_test_worker_id: str) -> Iterator[str]:
         asyncio.run(_drop_database(database_name))
 
 
-ISOLATED_CLUSTER_START_TIMEOUT_SECONDS = 30
 ISOLATED_CLUSTER_CALL_TIMEOUT_SECONDS = 15
 ISOLATED_CLUSTER_READY_DEADLINE_SECONDS = 60
 ISOLATED_CLUSTER_CLEANUP_TIMEOUT_SECONDS = 30
@@ -387,8 +385,9 @@ def isolated_cluster_container_name(database_url: str) -> str:
     container is unsafe once such tests run beside other workers: a sibling's
     container can disappear between ``docker ps`` and ``docker port``.
     """
-    suffix = (make_url(database_url).database or "").removeprefix(TEST_DATABASE_PREFIX)
-    if not re.fullmatch(r"[0-9a-f]{32}", suffix):
+    database = make_url(database_url).database or ""
+    suffix = database.removeprefix(TEST_DATABASE_PREFIX)
+    if not database.startswith(TEST_DATABASE_PREFIX) or not re.fullmatch(r"[0-9a-f]{32}", suffix):
         pytest.fail("URL does not name an isolated bootstrap PostgreSQL database", pytrace=False)
     return f"{ISOLATED_CLUSTER_CONTAINER_PREFIX}{suffix}"
 
@@ -403,7 +402,15 @@ def postgres_isolated_cluster_database_url() -> Iterator[str]:
     cleanup_needed = False
     stage = "start"
 
-    def docker(*args: str, timeout: int) -> subprocess.CompletedProcess[str]:
+    deadline = time.monotonic() + ISOLATED_CLUSTER_READY_DEADLINE_SECONDS
+
+    def call_budget() -> float:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            pytest.fail(f"isolated bootstrap PostgreSQL did not become ready (stage={stage})", pytrace=False)
+        return min(ISOLATED_CLUSTER_CALL_TIMEOUT_SECONDS, remaining)
+
+    def docker(*args: str, timeout: float) -> subprocess.CompletedProcess[str]:
         try:
             return subprocess.run(
                 ["docker", *args], capture_output=True, text=True, check=False,
@@ -435,6 +442,8 @@ def postgres_isolated_cluster_database_url() -> Iterator[str]:
 
     try:
         for attempt in (1, 2):
+            stage = "start"
+            start_timeout = call_budget()
             cleanup_needed = True
             start_error = False
             try:
@@ -444,7 +453,7 @@ def postgres_isolated_cluster_database_url() -> Iterator[str]:
                      "--env", "POSTGRES_PASSWORD", "--tmpfs", "/var/lib/postgresql/data:rw",
                      "--publish", "127.0.0.1::5432", "postgres:17-alpine"],
                     capture_output=True, text=True, check=False,
-                    timeout=ISOLATED_CLUSTER_START_TIMEOUT_SECONDS,
+                    timeout=start_timeout,
                     env={**os.environ, "POSTGRES_PASSWORD": password},
                 )
             except subprocess.TimeoutExpired:
@@ -462,19 +471,6 @@ def postgres_isolated_cluster_database_url() -> Iterator[str]:
             if result.returncode:
                 pytest.fail("cannot start isolated bootstrap PostgreSQL", pytrace=False)
             break
-        deadline = time.monotonic() + ISOLATED_CLUSTER_READY_DEADLINE_SECONDS
-
-        def call_budget() -> int:
-            """Timeout for the next readiness call, recomputed before every call.
-
-            One iteration issues up to three docker calls, so a value computed once
-            per iteration could run a late iteration well past the deadline.
-            """
-            remaining_seconds = deadline - time.monotonic()
-            if remaining_seconds <= 0:
-                pytest.fail("isolated bootstrap PostgreSQL did not become ready", pytrace=False)
-            return max(1, min(ISOLATED_CLUSTER_CALL_TIMEOUT_SECONDS, math.ceil(remaining_seconds)))
-
         while True:
             stage = "ready"
             logs = docker("logs", container, timeout=call_budget())
@@ -493,9 +489,9 @@ def postgres_isolated_cluster_database_url() -> Iterator[str]:
                     )
                     if not created.returncode:
                         break
-            time.sleep(0.25)
+            time.sleep(min(0.25, call_budget()))
         stage = "port"
-        port_result = docker("port", container, "5432/tcp", timeout=ISOLATED_CLUSTER_CALL_TIMEOUT_SECONDS)
+        port_result = docker("port", container, "5432/tcp", timeout=call_budget())
         match = re.fullmatch(r"127\.0\.0\.1:([0-9]+)\s*", port_result.stdout)
         if port_result.returncode or not match or not 0 < int(match[1]) < 65536:
             pytest.fail("isolated bootstrap PostgreSQL must expose a loopback port", pytrace=False)

@@ -16,6 +16,9 @@ classify_path() {
     return
   fi
   case "$1" in
+    specs/012-server-ingest-foundation/contracts/openapi.yaml)
+      echo server-contract
+      ;;
     apps/server/*)
       echo server
       ;;
@@ -599,6 +602,12 @@ PY
       fi
       classification="$(classify_path "$path")"
       case "$classification" in
+        server-contract)
+          # Run the existing mapped proof, not the unit/browser suites for an unrelated code change.
+          has_server=1
+          coverage="partial"
+          selection_reason="api_contract_requires_drift_proof"
+          ;;
         server)
           has_server=1
           if ! bounded_server_path "$path"; then

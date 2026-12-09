@@ -853,7 +853,10 @@ def test_smoke_rejects_operation_appearing_during_probes(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("boundary", ["before-record", "after-record", "after-permit", "record-failure"])
-def test_ordinary_startup_gate_registers_before_execution(tmp_path, boundary):
+def test_ordinary_startup_gate_registers_before_execution(tmp_path, boundary, monkeypatch):
+    # Keep GNU ps from truncating the synthetic script path beneath xdist's long tmpdir.
+    # The controller and the parent must verify the real recorded process identity.
+    monkeypatch.setenv("COLUMNS", "4096")
     root = tmp_path.resolve()
     harness, previous, target, protected, lock, inode = _pending_operation(root)
     script = root / "startup.sh"
