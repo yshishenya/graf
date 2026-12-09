@@ -40,18 +40,24 @@ def test_governance_workflow_contract() -> None:
     assert workflow["jobs"]["governance-fast"]["timeout-minutes"] == "90"
 
 
+@pytest.fixture
+def restore_workflow():
+    import yaml
+
+    return yaml.load(
+        (ROOT / ".github/workflows/backup-restore-rehearsal.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+
+
 @pytest.mark.parametrize("missing", [
     "all", "PROD_SSH_HOST", "PROD_SSH_USER", "PROD_SSH_KEY",
     "PROD_SSH_KNOWN_HOSTS", None,
 ])
-def test_restore_workflow_stops_without_required_access(tmp_path: Path, missing: str | None) -> None:
-    import yaml
-
-    workflow = yaml.load(
-        (ROOT / ".github/workflows/backup-restore-rehearsal.yml").read_text(),
-        Loader=yaml.BaseLoader,
-    )
-    steps = workflow["jobs"]["rehearsal"]["steps"]
+def test_restore_workflow_stops_without_required_access(
+    tmp_path: Path, missing: str | None, restore_workflow: dict,
+) -> None:
+    steps = restore_workflow["jobs"]["rehearsal"]["steps"]
     index = next(i for i, step in enumerate(steps) if step.get("name") == "Require production host access")
     for step in steps[index + 1:]:
         assert step.get("if", "success()") == "success()"
@@ -77,6 +83,144 @@ def test_restore_workflow_stops_without_required_access(tmp_path: Path, missing:
         assert f"missing_secrets={','.join(expected_missing)}" in result.stdout
         assert "infra/scripts/rehearse-restore-scheduled.sh --execute" in summary.read_text()
         assert "production_host_access_result=configured" not in result.stdout
+
+
+@pytest.fixture
+def rehearsal_shell(tmp_path: Path, restore_workflow: dict):
+    trace = tmp_path / "ssh-calls"
+    ssh = tmp_path / "ssh"
+    ssh.write_text(textwrap.dedent(r"""
+        #!/bin/sh
+        set -eu
+        [ "$#" -eq 2 ]
+        case "$2" in
+          *"python3 -"*)
+            cat >/dev/null
+            echo discovery >> "$SYNTHETIC_TRACE"
+            if [ "$SYNTHETIC_MODE" = discovery-error ]; then
+              echo synthetic-discovery-stderr >&2
+              exit 7
+            fi
+            echo backups/20300101T000000Z
+            ;;
+          *"RESTORE_BACKUP_REFERENCE='/synthetic-explicit-reference' "*|\
+          *"RESTORE_BACKUP_REFERENCE='/synthetic-restore-root/backups/20300101T000000Z' "*)
+            case "$2" in
+              *"RESTORE_BACKUP_REFERENCE='/synthetic-explicit-reference' "*) echo manual ;;
+              *) echo recent ;;
+            esac >> "$SYNTHETIC_TRACE"
+            echo synthetic-restore-stdout
+            echo synthetic-restore-stderr >&2
+            [ "$SYNTHETIC_MODE" != restore-error ] || exit 9
+            echo restore_rehearsal_result=pass
+            ;;
+          *) exit 99 ;;
+        esac
+    """).lstrip())
+    ssh.chmod(0o700)
+    event = tmp_path / "event.json"
+    summary = tmp_path / "summary"
+    environment = {
+        "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
+        "GITHUB_EVENT_PATH": str(event),
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "TWOBRAIN_DEPLOY_HOST": "example.invalid",
+        "TWOBRAIN_DEPLOY_PATH": "/synthetic-restore-root",
+        "SYNTHETIC_TRACE": str(trace),
+        "LC_ALL": "C",
+    }
+
+    def run(step_name, event_text=None, mode="success", cwd=ROOT):
+        trace.write_text("")
+        if event_text is not None:
+            event.write_text(event_text)
+        steps = restore_workflow["jobs"]["rehearsal"]["steps"]
+        command = next(step["run"] for step in steps if step["name"] == step_name)
+        result = subprocess.run(
+            ["bash", "-c", command], cwd=cwd,
+            env={**environment, "SYNTHETIC_MODE": mode},
+            capture_output=True, text=True, timeout=10,
+        )
+        assert not summary.exists()
+        return result, trace.read_text().splitlines()
+
+    return run, environment
+
+
+def test_restore_workflow_keeps_reference_out_of_runner_header(restore_workflow: dict) -> None:
+    assert "backup_reference" in restore_workflow["on"]["workflow_dispatch"]["inputs"]
+    job = json.dumps(restore_workflow["jobs"]["rehearsal"])
+    assert "inputs.backup_reference" not in job
+    assert "BACKUP_REFERENCE" not in job
+
+
+def test_restore_workflow_preflight_only_reports_safe_result(tmp_path: Path, rehearsal_shell) -> None:
+    run, _ = rehearsal_shell
+    result, calls = run("Validate rehearsal tooling")
+    assert (result.returncode, result.stdout, result.stderr, calls) == (
+        0, "restore_rehearsal_preflight_result=pass\nrestore_rehearsal_exit_status=0\n", "", [],
+    )
+    result, calls = run("Validate rehearsal tooling", cwd=tmp_path)
+    assert result.returncode > 0
+    assert result.stderr == ""
+    assert calls == []
+    assert result.stdout == (
+        f"restore_rehearsal_preflight_result=blocked\nrestore_rehearsal_exit_status={result.returncode}\n"
+    )
+
+
+@pytest.mark.parametrize(("event_text", "mode", "status", "calls"), [
+    ("{}", "success", 0, ["discovery", "recent"]),
+    ('{"inputs":{"backup_reference":""}}', "success", 0, ["discovery", "recent"]),
+    ('{"inputs":{"backup_reference":"/synthetic-explicit-reference"}}', "success", 0, ["manual"]),
+    ("{}", "discovery-error", 1, ["discovery"]),
+    ('{"inputs":{"backup_reference":"/synthetic-explicit-reference"}}', "restore-error", 1, ["manual"]),
+    (None, "success", 1, []),
+    ("{", "success", 1, []),
+    ("[]", "success", 1, []),
+    ('{"inputs":false}', "success", 1, []),
+    ('{"inputs":{"backup_reference":false}}', "success", 1, []),
+    ('{"inputs":{"backup_reference":4}}', "success", 1, []),
+    (r'{"inputs":{"backup_reference":"/synthetic-explicit-reference\n"}}', "success", 1, []),
+    (r'{"inputs":{"backup_reference":"/synthetic-explicit-reference\u0000"}}', "success", 1, []),
+    (r'{"inputs":{"backup_reference":"/synthetic-explicit-reference\ud800"}}', "success", 1, []),
+])
+def test_restore_workflow_publishes_only_safe_result(
+    event_text, mode, status, calls, rehearsal_shell,
+) -> None:
+    run, _ = rehearsal_shell
+    result, observed_calls = run("Run restore rehearsal on the production host", event_text, mode)
+    assert (result.returncode, result.stderr, observed_calls) == (status, "", calls)
+    assert result.stdout == (
+        f"restore_rehearsal_schedule_result={'pass' if status == 0 else 'blocked'}\n"
+        f"restore_rehearsal_exit_status={status}\n"
+    )
+
+
+def test_restore_workflow_preserves_cli_exit_status(tmp_path: Path, rehearsal_shell) -> None:
+    run, _ = rehearsal_shell
+    cli = tmp_path / "infra/scripts/rehearse-restore-scheduled.sh"
+    cli.parent.mkdir(parents=True)
+    cli.write_text("#!/bin/sh\necho synthetic-cli-stdout\necho synthetic-cli-stderr >&2\nexit 17\n")
+    cli.chmod(0o700)
+    result, calls = run("Run restore rehearsal on the production host", "{}", cwd=tmp_path)
+    assert (result.returncode, result.stdout, result.stderr, calls) == (
+        17, "restore_rehearsal_schedule_result=blocked\nrestore_rehearsal_exit_status=17\n", "", [],
+    )
+
+
+def test_restore_workflow_leaves_operator_receipt_available(rehearsal_shell) -> None:
+    _, environment = rehearsal_shell
+    result = subprocess.run(
+        ["infra/scripts/rehearse-restore-scheduled.sh", "--execute",
+         "--backup-reference", "/synthetic-explicit-reference"],
+        cwd=ROOT, env={**environment, "SYNTHETIC_MODE": "success"},
+        capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 0
+    assert "backup_reference=/synthetic-explicit-reference\n" in result.stdout
+    assert "synthetic-restore-stdout\n" in result.stdout
+    assert "synthetic-restore-stderr\n" in result.stdout
 
 
 @pytest.mark.parametrize(
