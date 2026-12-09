@@ -18,7 +18,7 @@ Retry of an unresolved operation before `provider_key_expires_at` must reuse the
 
 ## Hosted checkout
 
-Create payment with positive server amount, `capture=true`, hosted confirmation, approved receipt lines and `save_payment_method=true` only after recurring consent. Base and co-termed storage add-on are separate positive receipt lines; mid-cycle upgrade line names capacity and service interval. Fiscal description names plan/cycle/purchased duration, not a final calendar interval that may shift after an unknown result. Every initial/one-attempt renewal charge passes the same builder. Return page cannot activate access.
+Create payment with positive server amount, `capture=true`, hosted confirmation, approved receipt lines and `save_payment_method=true` only after recurring consent. Base and co-termed storage add-on are separate positive receipt lines; mid-cycle upgrade line names capacity and service interval. Fiscal description names plan/cycle/purchased duration, not a final calendar interval that may shift after an unknown result. Initial charges and each [eligible renewal attempt](operations-reconciliation.md#scheduled-operations) use the same builder. Return page cannot activate access.
 
 ## Webhook
 
