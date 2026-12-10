@@ -85,6 +85,23 @@ record_timing() {
   fi
 }
 
+# Only the parser's typed facts reach the journal; the deployment log itself is
+# command output and never stored. Measurement failure must not change the
+# deployment result, so every write here is optional.
+record_deploy_measurements() {
+  local log="$1" line
+  [[ -f "$log" ]] || return 0
+  while IFS= read -r line; do
+    case "$line" in
+      deploy_source=build|deploy_source=cache)
+        record_timing deploy-source "${line#deploy_source=}" || true ;;
+      deploy_step=*)
+        # The parser guarantees "<allowed_name> <integer_seconds>".
+        record_timing deploy-step ${line#deploy_step=} || true ;;
+    esac
+  done < <(python3 scripts/release_deploy_measurements.py "$log" 2>/dev/null || true)
+}
+
 cleanup_unpublished_release() {
   local status=$? outcome=failed
   if [[ "${timing_enabled:-false}" == true ]]; then
@@ -899,8 +916,13 @@ EOF
   fi
 
   step "deploy: выкатка в прод"
-  infra/scripts/cd-remote.sh --execute --branch master \
-    --candidate "$decision_file" --evidence "$evidence" | tee /tmp/release-deploy.log | tail -8
+  if ! infra/scripts/cd-remote.sh --execute --branch master \
+      --candidate "$decision_file" --evidence "$evidence" | tee /tmp/release-deploy.log | tail -8; then
+    record_deploy_measurements /tmp/release-deploy.log || true
+    printf 'release: production deploy failed\n' >&2
+    exit 1
+  fi
+  record_deploy_measurements /tmp/release-deploy.log || true
   grep -q '^deploy_result=pass$' /tmp/release-deploy.log \
     || { printf 'release: production deploy did not report deploy_result=pass\n' >&2; exit 1; }
   step_done "deploy:execute"

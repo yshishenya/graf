@@ -1,0 +1,796 @@
+{
+  "jobs": [
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (1)",
+      "job_id": 148521991770,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 48364949554,
+      "sha": "6e6267785102d18e542d2072a6a98d8ae978094d",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres strict and performance",
+      "job_id": 148477081056,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 48352417438,
+      "sha": "47d79544b23adc6c6f5a789ed009abf94618d330",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (2)",
+      "job_id": 148477081309,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 48352417438,
+      "sha": "47d79544b23adc6c6f5a789ed009abf94618d330",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "macOS Swift full",
+      "job_id": 148403816383,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 48332070500,
+      "sha": "6b4c19bb3347ba531945ffbe8d9f57b461024cf5",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (6)",
+      "job_id": 148403817059,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 48332070500,
+      "sha": "6b4c19bb3347ba531945ffbe8d9f57b461024cf5",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (2)",
+      "job_id": 148403817125,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 48332070500,
+      "sha": "6b4c19bb3347ba531945ffbe8d9f57b461024cf5",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (1)",
+      "job_id": 148403817165,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 48332070500,
+      "sha": "6b4c19bb3347ba531945ffbe8d9f57b461024cf5",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (3)",
+      "job_id": 148403817174,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 48332070500,
+      "sha": "6b4c19bb3347ba531945ffbe8d9f57b461024cf5",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (0)",
+      "job_id": 148403817196,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 48332070500,
+      "sha": "6b4c19bb3347ba531945ffbe8d9f57b461024cf5",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "macOS Swift full",
+      "job_id": 146797095737,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 47867139717,
+      "sha": "edd9a8e6a12cc5014969d67d21b19effbb5beddd",
+      "tests": 0
+    },
+    {
+      "attempt": 2,
+      "causes": [
+        "unknown"
+      ],
+      "job": "macOS Swift full",
+      "job_id": 146837602429,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 47867139717,
+      "sha": "edd9a8e6a12cc5014969d67d21b19effbb5beddd",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "macOS Swift full",
+      "job_id": 137658687839,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 45164571369,
+      "sha": "b5a3fcdd5a6d7c8376b1f19c9d22d1c05228e998",
+      "tests": 1
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (3)",
+      "job_id": 137342785229,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 45066123531,
+      "sha": "82ce5829fa79d1becaef3757767131a63f336a90",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres strict and performance",
+      "job_id": 133984309624,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 44067188639,
+      "sha": "d1f827a98dc7aa2cf5215ab6007ffd4f7616f68f",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres strict and performance",
+      "job_id": 133340104027,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 43879019850,
+      "sha": "910e805cbef4125d53691208b387143a5a4b2e02",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (6)",
+      "job_id": 133326235038,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 43875043661,
+      "sha": "8711d5c5ca67a03db865e04a31bb8ed6ed9b4d09",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (7)",
+      "job_id": 133326235066,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 43875043661,
+      "sha": "8711d5c5ca67a03db865e04a31bb8ed6ed9b4d09",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (0)",
+      "job_id": 133326235242,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 43875043661,
+      "sha": "8711d5c5ca67a03db865e04a31bb8ed6ed9b4d09",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (5)",
+      "job_id": 132460705671,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 43599327958,
+      "sha": "1a5dee638e442ffbbe00a88bee6b4d620f865b42",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres strict and performance",
+      "job_id": 131269029463,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 43243102998,
+      "sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres strict and performance",
+      "job_id": 131266024797,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 43242236185,
+      "sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres strict and performance",
+      "job_id": 131116339424,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 43198595244,
+      "sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (2)",
+      "job_id": 131116339464,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 43198595244,
+      "sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (3)",
+      "job_id": 131116339564,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 43198595244,
+      "sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (4)",
+      "job_id": 131116339579,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 43198595244,
+      "sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (0)",
+      "job_id": 131116339661,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 43198595244,
+      "sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (5)",
+      "job_id": 131116339725,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 43198595244,
+      "sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (0)",
+      "job_id": 129468015815,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 42707379660,
+      "sha": "9d77aa1e6c2e40a0f0b18e756dcd639c47ce025c",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (7)",
+      "job_id": 129468015866,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 42707379660,
+      "sha": "9d77aa1e6c2e40a0f0b18e756dcd639c47ce025c",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (3)",
+      "job_id": 128378880190,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 42364185971,
+      "sha": "2c82da9062faa572c3b247e82bdd2d98fc65d733",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (2)",
+      "job_id": 126507402275,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41810155228,
+      "sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (3)",
+      "job_id": 126507402353,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41810155228,
+      "sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (0)",
+      "job_id": 126507402456,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41810155228,
+      "sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (1)",
+      "job_id": 126507402530,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41810155228,
+      "sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (7)",
+      "job_id": 126507403136,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41810155228,
+      "sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (6)",
+      "job_id": 126507406434,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41810155228,
+      "sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (4)",
+      "job_id": 124864083046,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41311924603,
+      "sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (2)",
+      "job_id": 124864083060,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41311924603,
+      "sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (6)",
+      "job_id": 124864083071,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41311924603,
+      "sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (5)",
+      "job_id": 124864083079,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41311924603,
+      "sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (3)",
+      "job_id": 124864083097,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41311924603,
+      "sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres strict and performance",
+      "job_id": 124750361898,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41273275580,
+      "sha": "125b51042ff39a1a7b1d4d051ce2503ea8d1250c",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (2)",
+      "job_id": 124650068957,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41239402369,
+      "sha": "4a6220af6f74d29eb2186ded8e1e247e621d9a15",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (0)",
+      "job_id": 124641603099,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41236519294,
+      "sha": "914dc291bf4e3b832c1575b657280f9e1ebbd1b8",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (7)",
+      "job_id": 124641603121,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41236519294,
+      "sha": "914dc291bf4e3b832c1575b657280f9e1ebbd1b8",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (5)",
+      "job_id": 124641603137,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 41236519294,
+      "sha": "914dc291bf4e3b832c1575b657280f9e1ebbd1b8",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (2)",
+      "job_id": 122641972412,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 40635614901,
+      "sha": "908670770cffe1c3e26fd1212c2837bd1bfeb229",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (6)",
+      "job_id": 122572129568,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 40613955028,
+      "sha": "cea421dd0e26e33426574fe88b64937b2900888c",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (4)",
+      "job_id": 122557969607,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 40609630585,
+      "sha": "200570770593244264a128c0962553ce406eea52",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (1)",
+      "job_id": 122545903692,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 40606039505,
+      "sha": "5fe5bc711a5bc934c066e6fdf2ab3a56188c5120",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (3)",
+      "job_id": 122432444157,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 40573065595,
+      "sha": "4eeb83786bcc7d055c1e7ad9cadcad0c3abd7d9c",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (2)",
+      "job_id": 121738339005,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 40370027007,
+      "sha": "8037c448935441051998995c7a5444a4f9a549ad",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (3)",
+      "job_id": 121738339017,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 40370027007,
+      "sha": "8037c448935441051998995c7a5444a4f9a549ad",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (5)",
+      "job_id": 119499278796,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 39679802785,
+      "sha": "cf700cc094fbf8f7a4203a489ceba0e7be8e8842",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (6)",
+      "job_id": 119499278931,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 39679802785,
+      "sha": "cf700cc094fbf8f7a4203a489ceba0e7be8e8842",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (5)",
+      "job_id": 116778820947,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 38840326933,
+      "sha": "278911f31c6ac0edcb478bcc03ad7808b6a15d2c",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (2)",
+      "job_id": 116778820976,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 38840326933,
+      "sha": "278911f31c6ac0edcb478bcc03ad7808b6a15d2c",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (1)",
+      "job_id": 116778820992,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 38840326933,
+      "sha": "278911f31c6ac0edcb478bcc03ad7808b6a15d2c",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (4)",
+      "job_id": 116778821011,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 38840326933,
+      "sha": "278911f31c6ac0edcb478bcc03ad7808b6a15d2c",
+      "tests": 0
+    },
+    {
+      "attempt": 1,
+      "causes": [
+        "unknown"
+      ],
+      "job": "Ubuntu postgres parallel shard (5)",
+      "job_id": 116693460284,
+      "notes": [],
+      "primary": "unknown",
+      "run_id": 38813784597,
+      "sha": "9cce59fdeabfe9b3369421b41df03645f43a5b6b",
+      "tests": 0
+    }
+  ],
+  "summary": {
+    "attempts": 30,
+    "by_class": {
+      "unknown": 60
+    },
+    "derived_excluded": 30,
+    "failed_jobs": 90,
+    "logs_available": 87,
+    "units": 60,
+    "unknown_share": 1.0,
+    "unknown_units": 60
+  }
+}
