@@ -24,6 +24,8 @@ usage: scripts/release.sh <YYYY.MM.DD.N> [options]
                       (equivalent to --stop-after decide)
   --stop-after <step> stop once this step is done and preserve resumable state
   --skip-ready-snapshot deploy without the ready-candidate snapshot (emergency only)
+  --skip-image-prepare prepare without building the server images ahead of the deploy
+                      (emergency only; the deploy then builds them itself)
 
 The macOS app update is built in the background while the release train runs
 and is attached to the release before it becomes public; --no-app skips it.
@@ -47,6 +49,7 @@ with_app=true
 resume_step=""
 stop_after=""
 skip_ready_state=false
+skip_image_prepare=false
 
 prepare_mode=false
 if [[ "${1:-}" == "prepare" ]]; then
@@ -67,6 +70,8 @@ while [[ $# -gt 0 ]]; do
     --no-app) with_app=false; shift ;;
     --from) resume_step="${2:-}"; shift 2 ;;
     --stop-after) stop_after="${2:-}"; shift ;;
+    --skip-ready-snapshot) skip_ready_state=true; shift ;;
+    --skip-image-prepare) skip_image_prepare=true; shift ;;
     -*) printf 'release: unknown option %s\n' "$1" >&2; usage >&2; exit 2 ;;
     *) version="$1"; shift ;;
   esac
@@ -602,6 +607,9 @@ app_build_pid=""
 app_build_log=""
 app_sign_pid=""
 app_sign_log=""
+# Digests of the server images prepared for this exact SHA, when preparation
+# built them ahead of the deploy.
+image_args=()
 upload_release_input() {
   # The signer reads the candidate archive and the release notes from the release
   # itself, so both must be attached before it runs.  The asset name is set by
@@ -764,6 +772,7 @@ record_ready_state() {
     --version "$version" --source-sha "$source_sha" \
     --candidate "$candidate_file" --decision "$decision" \
     --evidence ".dev/ci-evidence/authoritative-${cid}.json" \
+    ${image_args[@]+"${image_args[@]}"} \
     --app-zip "$app/GRAF-${version}-candidate.zip" \
     --app-pkg "$app/GRAF-${version}.pkg"
   step_done "ready:record"
@@ -781,6 +790,42 @@ require_ready_state() {
     --version "$version" --source-sha "$source_sha" --require-environment \
     --app-zip "$app/GRAF-${version}-candidate.zip" \
     --app-pkg "$app/GRAF-${version}.pkg"
+}
+
+prepare_server_images() {
+  # F302/T003: the two server images are built (or confirmed) for the exact SHA
+  # during preparation, so the deploy reuses the cache and never rebuilds.  The
+  # build runs on the deployment host in a detached worktree and touches no
+  # service.  A failure stops the preparation: an unconfirmed image input must
+  # not reach production silently.
+  image_args=()
+  if [[ "$skip_image_prepare" == true ]]; then
+    printf 'release_images_prepare=skipped_by_operator\n'
+    return 0
+  fi
+  local log line name digest
+  log="$(mktemp)"
+  if ! infra/scripts/cd-remote.sh --prepare-images --branch master | tee "$log" | tail -4; then
+    rm -f "$log"
+    printf 'release: не удалось подготовить серверные образы по точному SHA\n' >&2
+    exit 1
+  fi
+  while IFS= read -r line; do
+    case "$line" in
+      release_image=*)
+        name="${line#release_image=}"
+        digest="${name#* }"
+        name="${name%% *}"
+        if [[ -n "$name" && -n "$digest" ]]; then
+          image_args+=(--image "${name}=${digest}")
+        fi
+        ;;
+    esac
+  done < "$log"
+  rm -f "$log"
+  [[ ${#image_args[@]} -eq 2 ]] \
+    || { printf 'release: подготовка серверных образов вернула неполный набор\n' >&2; exit 1; }
+  printf 'release_images_prepared=%s\n' "${#image_args[@]}"
 }
 
 if [[ "$resume_step" != "publish" && "$resume_step" != "deploy" ]]; then
@@ -942,6 +987,12 @@ if should_run decide; then
     cat "$app_build_log"
     app_build_pid=""
   fi
+  if [[ "$prepare_mode" == true ]]; then
+    step "images: подготовить серверные образы по точному SHA"
+    prepare_server_images
+    step_done "images:prepare"
+  fi
+  step "ready: записать снимок готового кандидата"
   record_ready_state
   start_app_sign
 fi
@@ -957,8 +1008,12 @@ if should_run deploy; then
   decision_file="${decision_file:-$(ls -t .dev/release/decisions/*.decision.json | head -1)}"
   candidate_id="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['candidate_id'])" "$decision_file")"
   evidence=".dev/ci-evidence/authoritative-${candidate_id}.json"
+  ready_args=()
+  [[ "$skip_ready_state" == true ]] \
+    || ready_args=(--ready-snapshot ".dev/release/ready-${version}.json" --version "$version")
   infra/scripts/cd-remote.sh --dry-run --branch master \
-    --candidate "$decision_file" --evidence "$evidence" | tee /tmp/release-dry-run.log | tail -6
+    --candidate "$decision_file" --evidence "$evidence" \
+    ${ready_args[@]+"${ready_args[@]}"} | tee /tmp/release-dry-run.log | tail -6
   grep -q '^deploy_result=dry_run$' /tmp/release-dry-run.log \
     || { printf 'release: dry run did not report deploy_result=dry_run\n' >&2; exit 1; }
   step_done "deploy:dry-run"
@@ -978,7 +1033,8 @@ EOF
 
   step "deploy: выкатка в прод"
   if ! infra/scripts/cd-remote.sh --execute --branch master \
-      --candidate "$decision_file" --evidence "$evidence" | tee /tmp/release-deploy.log | tail -8; then
+      --candidate "$decision_file" --evidence "$evidence" \
+      ${ready_args[@]+"${ready_args[@]}"} | tee /tmp/release-deploy.log | tail -8; then
     record_deploy_measurements /tmp/release-deploy.log || true
     printf 'release: production deploy failed\n' >&2
     exit 1

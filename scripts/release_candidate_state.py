@@ -76,6 +76,25 @@ def artifact_digest(path: pathlib.Path | None, label: str) -> str | None:
     return sha256(path)
 
 
+def image_record(values: list[str] | None) -> dict[str, str]:
+    """The prepared server image identities, when they were built ahead.
+
+    Preparation may build the two application images for the exact SHA; the
+    snapshot then records their digests.  The deployment host still compares
+    them with its own cache before any service moves, so a snapshot without
+    images keeps the previous behaviour and never claims they were prepared.
+    """
+    images: dict[str, str] = {}
+    for value in values or []:
+        name, separator, digest = value.partition("=")
+        if not separator or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or not DIGEST_RE.fullmatch(digest):
+            fail(f"image record must look like name=sha256:<digest>, got {value}")
+        if name in images:
+            fail(f"image record repeats {name}")
+        images[name] = digest
+    return images
+
+
 def write(args: argparse.Namespace) -> int:
     candidate = pathlib.Path(args.candidate)
     evidence = pathlib.Path(args.evidence)
@@ -94,6 +113,7 @@ def write(args: argparse.Namespace) -> int:
         "created_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "version": args.version,
         "source_sha": source_sha,
+        "images": image_record(args.image),
         "candidate_path": str(candidate.resolve()),
         "candidate_digest": sha256(candidate),
         "decision_path": str(decision.resolve()),
@@ -154,7 +174,10 @@ def verify(args: argparse.Namespace) -> int:
             fail(f"prepared {label} changed after preparation: {path}")
     if args.require_environment and record.get("environment") != environment_identity():
         fail("preparation environment differs from the deployment environment")
-    print(f"release_state=ready source={source_sha} version={args.version} age_seconds={int(age.total_seconds())}")
+    print(
+        f"release_state=ready source={source_sha} version={args.version} "
+        f"age_seconds={int(age.total_seconds())} images={len(record.get('images') or {})}"
+    )
     return 0
 
 
@@ -168,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     write_parser.add_argument("--candidate", required=True)
     write_parser.add_argument("--decision", required=True)
     write_parser.add_argument("--evidence", required=True)
+    write_parser.add_argument("--image", action="append")
     write_parser.add_argument("--app-zip")
     write_parser.add_argument("--app-pkg")
     verify_parser = commands.add_parser("verify")

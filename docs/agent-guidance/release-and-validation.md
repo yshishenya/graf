@@ -200,6 +200,16 @@ production-действий, если вход изменился, исчез и
 печатается в журнале. Прежний путь `<версия> --deploy` по-прежнему выполняет
 подготовку и выкладку подряд.
 
+Режим `prepare` дополнительно готовит серверные образы: `cd-remote.sh
+--prepare-images` собирает оба образа для точного SHA на хосте выкладки в
+отдельном временном worktree, не трогая сервисы, и возвращает их digest. Снимок
+записывает эти digest в поле `images`. Выкладка не пересобирает образы: до любых
+production-действий `cd-remote.sh` сверяет digest из снимка с кешем на хосте
+(`release-images.py cache-status --expect`) и отказывает при расхождении. Если
+снимок образов не содержит (старый путь или `--skip-image-prepare`), выкладка
+ведёт себя как раньше и собирает образы в своей попытке, а журнал показывает
+`images_source=build`.
+
 ## Validation Lanes
 
 Every change must record one risk/validation lane in the final response or PR.

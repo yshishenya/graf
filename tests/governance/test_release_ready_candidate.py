@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -119,3 +120,49 @@ def test_ready_state_functions_are_defined_before_first_use() -> None:
     script = (ROOT / 'scripts/release.sh').read_text(encoding='utf-8')
     assert script.index('record_ready_state() {') < script.index('  record_ready_state\n')
     assert script.index('require_ready_state() {') < script.index('  require_ready_state\n')
+
+
+def test_prepared_image_digests_are_recorded(tmp_path: Path) -> None:
+    paths = records(tmp_path)
+    digest = 'sha256:' + 'a' * 64
+    output = write(tmp_path, paths, image=f'runtime={digest}')
+    data = json.loads(output.read_text())
+    assert data['images'] == {'runtime': digest}
+    assert verify(output) == 0
+
+
+def test_image_record_must_name_a_target_and_a_digest(tmp_path: Path) -> None:
+    paths = records(tmp_path)
+    for bad in ('runtime=latest', '=sha256:' + 'a' * 64, 'Runtime=sha256:' + 'a' * 64):
+        with pytest.raises(SystemExit):
+            write(tmp_path, paths, image=bad)
+
+
+def test_snapshot_without_images_still_verifies(tmp_path: Path) -> None:
+    paths = records(tmp_path)
+    output = write(tmp_path, paths)
+    assert json.loads(output.read_text())['images'] == {}
+    assert verify(output) == 0
+
+
+def test_driver_prepares_images_and_hands_the_snapshot_to_the_deploy() -> None:
+    driver = (ROOT / 'scripts/release.sh').read_text(encoding='utf-8')
+    remote = (ROOT / 'infra/scripts/cd-remote.sh').read_text(encoding='utf-8')
+    assert 'prepare_server_images() {' in driver
+    assert driver.index('prepare_server_images() {') < driver.index('    prepare_server_images\n')
+    assert 'cd-remote.sh --prepare-images --branch master' in driver
+    assert '--skip-image-prepare' in driver
+    assert '--ready-snapshot ".dev/release/ready-${version}.json" --version "$version"' in driver
+    assert '--prepare-images' in remote and 'cache-images --source-sha' in remote
+    assert 'cache-status --source-sha "$expected_sha" --expect "$expected_images"' in remote
+
+
+def test_cd_remote_refuses_a_missing_ready_snapshot(tmp_path: Path) -> None:
+    proc = subprocess.run(
+        ['bash', str(ROOT / 'infra/scripts/cd-remote.sh'), '--dry-run', '--branch', 'master',
+         '--ready-snapshot', str(tmp_path / 'absent.json'), '--version', '2026.12.10.5'],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert proc.returncode == 1
+    assert 'reason=ready_snapshot_invalid' in proc.stdout
+    assert 'deploy_result=blocked' in proc.stdout
