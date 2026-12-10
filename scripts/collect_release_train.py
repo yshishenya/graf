@@ -135,33 +135,41 @@ def collect(
     if not repository:
         raise RuntimeError(f"не удалось определить репозиторий: {error}")
     base_date, error = retry_command(
-        ["git", "show", "-s", "--format=%cs", base_sha],
+        ["gh", "api", f"repos/{repository}/commits/{base_sha}", "--jq", ".commit.committer.date"],
         command=command,
     )
     if not base_date:
         raise RuntimeError(f"не удалось определить дату базового коммита: {error}")
     # A fixed window of the newest pull requests misses older pull requests that
     # were merged after the published base: their creation date is outside the
-    # window even though their merge is inside the release range.  Search by
-    # merge date instead and keep the ancestry filter as the authority.
-    rows, error = json_command(
+    # window even though their merge is inside the release range.  Read every
+    # closed pull request page by page and filter by merge date here; a truncated
+    # read is a hard failure, never a silently shorter train.  The ancestry
+    # filter in candidate_rows stays the authority.
+    pages, error = json_command(
         [
             "gh",
-            "pr",
-            "list",
-            "--state",
-            "merged",
-            "--base",
-            "master",
-            "--search",
-            f"merged:>={base_date}",
-            "--limit",
-            "200",
-            "--json",
-            "number,mergeCommit,headRefOid",
+            "api",
+            "--paginate",
+            "--slurp",
+            f"repos/{repository}/pulls?state=closed&base=master&sort=updated&direction=desc&per_page=100",
         ],
         command=command,
     )
+    if not isinstance(pages, list):
+        raise RuntimeError(f"не удалось получить список merged PR: {error}")
+    rows = [
+        {
+            "number": row.get("number"),
+            "mergeCommit": {"oid": row.get("merge_commit_sha")},
+            "headRefOid": (row.get("head") or {}).get("sha"),
+        }
+        for page in pages
+        for row in page
+        if row.get("merged_at")
+        and (row.get("merged_at") or "")[:10] >= base_date[:10]
+        and (row.get("base") or {}).get("ref") == "master"
+    ]
     if not isinstance(rows, list):
         raise RuntimeError(f"не удалось получить список merged PR: {error}")
     candidates, skips = candidate_rows(rows, base_sha=base_sha, source_sha=source_sha, command=command)
