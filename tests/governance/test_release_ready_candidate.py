@@ -108,3 +108,14 @@ def test_ready_record_is_written_and_steps_named() -> None:
     assert 'release_candidate_state.py' in script
     assert '--skip-ready-snapshot' in script
     assert 'deploy:ready' in script
+
+
+def test_ready_state_functions_are_defined_before_first_use() -> None:
+    """Shell functions must exist when the decide step calls them.
+
+    The first merged version defined them below the decide block, so a resumed
+    run died with `record_ready_state: command not found` after creating the tag.
+    """
+    script = (ROOT / 'scripts/release.sh').read_text(encoding='utf-8')
+    assert script.index('record_ready_state() {') < script.index('  record_ready_state\n')
+    assert script.index('require_ready_state() {') < script.index('  require_ready_state\n')
