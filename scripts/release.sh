@@ -729,6 +729,42 @@ NOTES
 }
 
 open_draft_release
+
+# ----------------------------------------------------- ready-candidate record
+
+record_ready_state() {
+  # F302: every input the deploy later trusts is frozen into one record right
+  # after preparation, so a stale or substituted candidate is refused before any
+  # production action instead of being noticed mid-flight.
+  local state=".dev/release/ready-${version}.json" candidate_file decision app
+  app="$(app_notary_dir)/final"
+  candidate_file="$(ls -t .dev/release/candidates/rc-*.json | head -1)"
+  decision="$(ls -t .dev/release/decisions/*.decision.json | head -1)"
+  local cid
+  cid="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['candidate_id'])" "$candidate_file")"
+  python3 scripts/release_candidate_state.py --output "$state" write \
+    --version "$version" --source-sha "$source_sha" \
+    --candidate "$candidate_file" --decision "$decision" \
+    --evidence ".dev/ci-evidence/authoritative-${cid}.json" \
+    --app-zip "$app/GRAF-${version}-candidate.zip" \
+    --app-pkg "$app/GRAF-${version}.pkg"
+  step_done "ready:record"
+}
+
+require_ready_state() {
+  [[ "$skip_ready_state" == true ]] && { printf 'release_ready_snapshot=skipped_by_operator\n'; return 0; }
+  local state=".dev/release/ready-${version}.json" app decision
+  app="$(app_notary_dir)/final"
+  decision="$(ls -t .dev/release/decisions/*.decision.json | head -1)"
+  if [[ -z "${source_sha:-}" ]]; then
+    source_sha="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source_sha'])" "$decision")"
+  fi
+  python3 scripts/release_candidate_state.py --output "$state" verify \
+    --version "$version" --source-sha "$source_sha" --require-environment \
+    --app-zip "$app/GRAF-${version}-candidate.zip" \
+    --app-pkg "$app/GRAF-${version}.pkg"
+}
+
 if [[ "$resume_step" != "publish" && "$resume_step" != "deploy" ]]; then
   start_app_build
 fi
@@ -892,40 +928,6 @@ if should_run decide; then
   start_app_sign
 fi
 
-# ----------------------------------------------------- ready-candidate record
-
-record_ready_state() {
-  # F302: every input the deploy later trusts is frozen into one record right
-  # after preparation, so a stale or substituted candidate is refused before any
-  # production action instead of being noticed mid-flight.
-  local state=".dev/release/ready-${version}.json" candidate_file decision app
-  app="$(app_notary_dir)/final"
-  candidate_file="$(ls -t .dev/release/candidates/rc-*.json | head -1)"
-  decision="$(ls -t .dev/release/decisions/*.decision.json | head -1)"
-  local cid
-  cid="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['candidate_id'])" "$candidate_file")"
-  python3 scripts/release_candidate_state.py --output "$state" write \
-    --version "$version" --source-sha "$source_sha" \
-    --candidate "$candidate_file" --decision "$decision" \
-    --evidence ".dev/ci-evidence/authoritative-${cid}.json" \
-    --app-zip "$app/GRAF-${version}-candidate.zip" \
-    --app-pkg "$app/GRAF-${version}.pkg"
-  step_done "ready:record"
-}
-
-require_ready_state() {
-  [[ "$skip_ready_state" == true ]] && { printf 'release_ready_snapshot=skipped_by_operator\n'; return 0; }
-  local state=".dev/release/ready-${version}.json" app decision
-  app="$(app_notary_dir)/final"
-  decision="$(ls -t .dev/release/decisions/*.decision.json | head -1)"
-  if [[ -z "${source_sha:-}" ]]; then
-    source_sha="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source_sha'])" "$decision")"
-  fi
-  python3 scripts/release_candidate_state.py --output "$state" verify \
-    --version "$version" --source-sha "$source_sha" --require-environment \
-    --app-zip "$app/GRAF-${version}-candidate.zip" \
-    --app-pkg "$app/GRAF-${version}.pkg"
-}
 
 # -------------------------------------------------------------- step: deploy
 
