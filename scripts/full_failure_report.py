@@ -130,7 +130,7 @@ def summarize(summary):
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 LOG_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z ?")
-TEST_LINE = re.compile(r"^(?:FAILED|ERROR) ([^\s:]+::[^\s]+)")
+TEST_LINE = re.compile(r"^(?:FAILED|ERROR) (\S+::.+?)(?: - |$)")
 XCTEST_LINE = re.compile(r"Test Case '-\[([\w.]+) ([\w]+)\]' failed")
 ERROR_CLASS = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception|Failure))\b")
 

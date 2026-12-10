@@ -113,17 +113,21 @@ def verify_resource(row, folder, revoked):
     return path
 
 
-def safe_members(archive):
-    """Return member names after refusing anything that could escape the folder."""
+def safe_members(archive, declared=None):
+    """Return member names after refusing anything that could escape the folder.
+
+    The manifest's declared archive format wins over the file suffix: a zip
+    resource may be stored under a name without `.zip`.
+    """
     names = []
     try:
-        return _safe_members(archive, names)
+        return _safe_members(archive, names, declared)
     except (tarfile.TarError, zipfile.BadZipFile, OSError, EOFError) as exc:
         raise Refused("archive_unreadable") from exc
 
 
-def _safe_members(archive, names):
-    if archive.suffix == ".zip":
+def _safe_members(archive, names, declared):
+    if declared == "zip" or (declared is None and archive.suffix == ".zip"):
         with zipfile.ZipFile(archive) as bundle:
             for info in bundle.infolist():
                 name = info.filename
@@ -153,7 +157,7 @@ def verify(manifest_path, revoked_path, os_name, arch, folder):
     for row in chosen:
         path = verify_resource(row, folder, revoked)
         if row.get("archive") in {"tar.gz", "zip"}:
-            safe_members(path)
+            safe_members(path, row["archive"])
         verified.append((row["name"], row["version"], row["sha256"]))
     return verified
 

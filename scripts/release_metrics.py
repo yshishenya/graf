@@ -75,7 +75,9 @@ def release_path(snapshot):
         if isinstance(included, list):
             membership = "explicit"
             members = [row for row in commits if row.get("sha") in set(included)]
-            end = published
+            # An explicit list is authoritative: commits it excludes stay
+            # pending even when they are older than the publication time.
+            end = previous_end
         elif source is not None and parse_time(source.get("committed_at")) is not None:
             # Membership comes from the released revision, not from when GitHub
             # published the release: a later merge cannot join a frozen source.
@@ -85,6 +87,7 @@ def release_path(snapshot):
                 row for row in commits
                 if (previous_end is None or parse_time(row["committed_at"]) > previous_end)
                 and parse_time(row["committed_at"]) <= end
+                and row.get("sha") not in released
             ]
         else:
             membership = "time_fallback"
@@ -93,6 +96,7 @@ def release_path(snapshot):
                 row for row in commits
                 if (previous_end is None or parse_time(row["committed_at"]) > previous_end)
                 and parse_time(row["committed_at"]) <= end
+                and row.get("sha") not in released
             ]
         changes = []
         for commit in members:

@@ -145,6 +145,7 @@ def test_extract_keeps_only_closed_facts():
         [
             "FAILED tests/contract/test_x.py::test_one - AssertionError: boom",
             "ERROR tests/unit/test_y.py::test_two - sqlalchemy.exc.DBAPIError: down",
+            "FAILED tests/integration/test_b.py::test_four[repeatable read] - assert 1 == 2",
             "2026-12-09T17:42:39.1234567Z FAILED tests/contract/test_z.py::test_three - AssertionError: boom",
             "The job was not acquired by Runner of type hosted even after multiple attempts",
             "/srv/private/meeting.wav TOKEN=abc",
@@ -156,6 +157,7 @@ def test_extract_keeps_only_closed_facts():
         "DesktopCabinetWorkspaceTests/testZ",
         "tests/contract/test_x.py::test_one",
         "tests/contract/test_z.py::test_three",
+        "tests/integration/test_b.py::test_four[repeatable read]",
         "tests/unit/test_y.py::test_two",
     ]
     assert "AssertionError" in row["error_classes"] and "sqlalchemy.exc.DBAPIError" in row["error_classes"]

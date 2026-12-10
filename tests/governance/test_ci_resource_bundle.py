@@ -214,3 +214,15 @@ def test_plan_lists_only_the_target_profile_and_refuses_empty(tmp_path):
         assert str(exc) == "resource_revoked"
     else:
         raise AssertionError("revoked resource planned for download")
+
+
+def test_declared_zip_format_wins_over_the_file_suffix(tmp_path):
+    body = io.BytesIO()
+    with zipfile.ZipFile(body, "w") as bundle:
+        bundle.writestr("bin/tool", "x")
+    archive = tmp_path / "tool.bin"
+    archive.write_bytes(body.getvalue())
+    sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+    module = load()
+    m, r = write(tmp_path, manifest(archive, sha, archive.stat().st_size, archive="zip"))
+    assert module.verify(m, r, "linux", "amd64", tmp_path) == [("tool.bin", "1.2.3", sha)]

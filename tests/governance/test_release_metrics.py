@@ -109,3 +109,24 @@ def test_cli_reports_missing_snapshot_without_a_traceback(tmp_path):
     )
     assert proc.returncode == 1 and b"cannot read snapshot" in proc.stderr
     assert b"Traceback" not in proc.stderr
+
+
+def test_explicit_membership_keeps_excluded_commits_pending():
+    snapshot = {
+        "observed_at": "2026-12-05T00:00:00Z",
+        "releases": [
+            {
+                "tag": "v1",
+                "published_at": "2026-12-03T00:00:00Z",
+                "included_commits": ["a" * 40],
+            }
+        ],
+        "commits": [
+            {"sha": "a" * 40, "committed_at": "2026-12-01T00:00:00Z"},
+            {"sha": "b" * 40, "committed_at": "2026-12-02T00:00:00Z"},
+        ],
+        "full_runs": [],
+    }
+    path = load().release_path(snapshot)
+    assert [(item["sha"][0], item["status"]) for item in path["releases"][0]["changes"]] == [("a", "released")]
+    assert [(item["sha"][0], item["status"]) for item in path["pending"]] == [("b", "pending")]
