@@ -2855,7 +2855,7 @@ async def test_storage_selection_sender_suppresses_lost_source_or_rights(storage
 
 @pytest.mark.strict_rls
 @pytest.mark.asyncio
-@pytest.mark.parametrize("damage", ["empty", "list", "event", "source", "recipient", "workspace", "phase", "legacy_channel",
+@pytest.mark.parametrize("damage", ["empty", "list", "event", "source", "recipient", "workspace", "phase", "legacy_channel", "unknown_template",
     "retry_null", "retry_bool", "retry_string", "retry_float", "retry_negative", "retry_overflow", "retry_dict", "retry_list"])
 async def test_storage_selection_sender_suppresses_tampered_queue(storage_selection_case, damage):
     from uuid import uuid4
@@ -2874,6 +2874,8 @@ async def test_storage_selection_sender_suppresses_tampered_queue(storage_select
             row.event_id = "storage:unrelated:selection:1"
         elif damage == "legacy_channel":
             row.channel = "email"
+        elif damage == "unknown_template":
+            row.template_key = "synthetic_unknown_template"
         elif damage == "recipient":
             row.recipient_id = x.foreign_user
         elif damage == "workspace":
@@ -3016,9 +3018,10 @@ async def test_storage_selection_claim_rechecks_changes_between_poll_and_claim(s
         assert row.state == "suppressed" and row.attempts == 0 and x.calls == []
     else:
         assert row.state == "pending" and row.attempts == 0 and x.calls == []
-        if change == "payload":
+        if change in {"payload", "template"}:
             await x.dispatch()
-            assert (await x.saved())[1]["notices"][0].state == "suppressed" and x.calls == []
+            row = (await x.saved())[1]["notices"][0]
+            assert (row.state, row.attempts) == ("suppressed", 0) and x.calls == []
 
 
 @pytest.mark.strict_rls
@@ -3633,10 +3636,15 @@ async def test_storage_selection_transport_result_does_not_change_replaced_row(
 
 @pytest.mark.strict_rls
 @pytest.mark.asyncio
-@pytest.mark.parametrize("phase", ["scheduled", "canceled"])
-@pytest.mark.parametrize("return_to", ["", "overview"])
+@pytest.mark.parametrize(("phase", "return_to", "expired"), [
+    ("scheduled", "", False),
+    ("scheduled", "overview", False),
+    ("canceled", "", False),
+    ("canceled", "overview", False),
+    pytest.param("canceled", "overview", True, id="expired_overview"),
+])
 async def test_storage_selection_browser_returns_retry_after_address_lock(
-    storage_selection_case, phase, return_to,
+    storage_selection_case, phase, return_to, expired,
 ):
     from sqlalchemy import text
 
@@ -3655,6 +3663,15 @@ async def test_storage_selection_browser_returns_retry_after_address_lock(
         path = "/billing/storage/cancel-selection"
         data = {"selection_version": "1"}
         success = "schedule_canceled"
+    if expired:
+        async with x.owner() as db:
+            subscription = await db.get(WorkspaceSubscription, x.workspace)
+            subscription.paid_through = x.now - timedelta(days=1)
+            await db.commit()
+        overview = x.client.get("/billing", headers=x.headers)
+        assert overview.status_code == 200
+        assert 'action="/billing/storage/cancel-selection"' in overview.text
+        assert 'id="billing-storage-editor"' not in overview.text
     data["return_to"] = return_to
 
     def selection(sub):

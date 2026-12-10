@@ -1817,6 +1817,7 @@ async def billing_overview_page(
         selection_version=subscription.next_capacity_version if billing_owner and subscription else 0,
         **storage_choices,
         storage_preview_error=getattr(request.state, "storage_preview_error", None),
+        storage_cancel_error=getattr(request.state, "storage_cancel_error", None),
         storage_promo_invalid=getattr(request.state, "storage_promo_invalid", False),
         storage_promo_code=getattr(request.state, "storage_promo_code", ""),
         storage_return_to="overview",
@@ -5216,7 +5217,20 @@ async def confirm_billing_purchase(
             db.add(operation)
             await db.flush()
             bound.consumed_operation_id = operation.id
-            await enqueue_storage_selection_notice(db, operation)
+            try:
+                await enqueue_storage_selection_notice(db, operation)
+            except PurchaseError as exc:
+                await db.rollback()
+                if return_to == "overview":
+                    request.state.storage_preview_error = str(exc)
+                    request.state.storage_package_count = storage_package_count(value["target_capacity_bytes"])
+                    response = await billing_overview_page(request, tenant_scope, principal, db)
+                    response.status_code = 409
+                    return response
+                return await _purchase_error_page(
+                    request, tenant_scope, principal, db, str(exc),
+                    action_url="/billing/storage", action_label="Вернуться к выбору объёма",
+                )
             await db.commit()
             return _control_result_redirect(return_to, section="storage", result="scheduled")
         receipt_contact = await _verified_receipt_contact(db, principal.user_id)
@@ -5483,7 +5497,7 @@ async def cancel_storage_selection(
     except PurchaseError as exc:
         await db.rollback()
         if return_to == "overview":
-            request.state.storage_preview_error = str(exc)
+            request.state.storage_cancel_error = str(exc)
             response = await billing_overview_page(request, tenant_scope, principal, db)
             response.status_code = 409
             return response

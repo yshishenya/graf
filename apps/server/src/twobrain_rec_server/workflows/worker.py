@@ -753,18 +753,23 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                                     BillingNotificationDelivery.channel == "email",
                                     and_(
                                         BillingNotificationDelivery.channel == STORAGE_SELECTION_EMAIL_CHANNEL,
-                                        BillingNotificationDelivery.template_key == BillingNotification.STORAGE_SELECTION_CHANGED,
                                     ),
                                 ),
                                 BillingNotificationDelivery.state.in_(("pending", "retry")),
                                 or_(
+                                    BillingNotificationDelivery.channel == STORAGE_SELECTION_EMAIL_CHANNEL,
                                     is_bounded_notice,
                                     verified_email.c.email.is_not(None),
                                     BillingNotificationDelivery.template_key.in_(
                                         tuple(sorted(TRIAL_NOTIFICATION_KINDS))
                                     ),
                                 ),
-                                or_(~is_bounded_notice, retry_not_before.is_(None),
+                                or_(
+                                    and_(
+                                        BillingNotificationDelivery.channel == STORAGE_SELECTION_EMAIL_CHANNEL,
+                                        BillingNotificationDelivery.template_key != BillingNotification.STORAGE_SELECTION_CHANGED,
+                                    ),
+                                    ~is_bounded_notice, retry_not_before.is_(None),
                                     retry_not_before > 9223372036854775807,
                                     retry_not_before <= int(datetime.now(UTC).timestamp())),
                             )
@@ -777,6 +782,24 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                     ).all()
                 for row, recipient_email, optional_email_enabled in rows:
                     claimed = False
+                    storage_marker = row.channel == STORAGE_SELECTION_EMAIL_CHANNEL
+                    if storage_marker and row.template_key != BillingNotification.STORAGE_SELECTION_CHANGED:
+                        async with sessionmaker() as db:
+                            await apply_tenant_context(db, context)
+                            suppressed = await db.scalar(
+                                select(BillingNotificationDelivery)
+                                .where(BillingNotificationDelivery.id == row.id)
+                                .with_for_update()
+                            )
+                            if (
+                                suppressed is not None
+                                and suppressed.state in {"pending", "retry"}
+                                and _billing_notice_matches_poll(row, suppressed)
+                            ):
+                                suppressed.state = "suppressed"
+                                suppressed.last_error_code = "storage_selection_snapshot_invalid"
+                            await db.commit()
+                        continue
                     referral = row.template_key in REFERRAL_NOTICE_KINDS
                     storage = row.template_key == BillingNotification.STORAGE_THRESHOLD
                     fair_use = row.template_key == BillingNotification.FAIR_USE_REVIEW
