@@ -212,3 +212,109 @@ def test_dev_installer_parses_and_validates_both_loopback_origins() -> None:
     assert "urlsplit" in script
     assert "GRAF_CABINET_BASE_URL" in script and "GRAF_UPLOAD_BASE_URL" in script
     assert "parsed.username" in script and "parsed.hostname" in script
+
+
+def _f301():
+    import importlib.util
+    from pathlib import Path as _Path
+
+    path = _Path(__file__).resolve().parents[2] / "scripts" / "ci_pr_selection.py"
+    spec = importlib.util.spec_from_file_location("ci_pr_selection", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_f301_known_areas_select_their_control_files():
+    selection = _f301().select(
+        [
+            "apps/server/src/twobrain_rec_server/db/migrations/versions/0113_x.py",
+            "apps/server/src/twobrain_rec_server/billing/renewal_charge.py",
+            "apps/server/src/twobrain_rec_server/public/consent.py",
+            "apps/server/src/twobrain_rec_server/cabinet/static/summary-sharing.js",
+            "apps/macos/RecApp/Sources/Buffering/LocalRecordingFootprint.swift",
+        ]
+    )
+    assert {group["name"] for group in selection["groups"]} == {"db", "billing", "analytics", "sharing", "macos"}
+    assert "tests/integration/test_postgres_migrations.py" in selection["tests"]
+    assert "tests/integration/test_billing_rls.py" in selection["tests"]
+    assert "tests/integration/test_meeting_comments_browser.py" in selection["tests"]
+    assert "tests/contract/test_account_routes.py" in selection["tests"]
+    assert selection["expanded_all"] is False
+
+
+def test_f301_unknown_shared_path_expands_to_all_control_files():
+    module = _f301()
+    selection = module.select(["apps/server/src/twobrain_rec_server/shared/new_helper.py"])
+    assert selection["expanded_all"] is True
+    assert set(module.CONTROL_FILES) <= set(selection["tests"])
+    assert selection["joint_scenarios"] == list(module.JOINT_SCENARIOS)
+
+
+def test_f301_rename_and_deletion_use_both_paths():
+    module = _f301()
+    renamed = module.select(
+        [
+            "apps/server/src/twobrain_rec_server/billing/old.py",
+            "apps/server/src/twobrain_rec_server/billing/new.py",
+        ]
+    )
+    assert "tests/integration/test_billing_rls.py" in renamed["tests"]
+    deleted = module.select(["apps/server/src/twobrain_rec_server/db/models/meeting.py"])
+    assert "tests/integration/test_postgres_migrations.py" in deleted["tests"]
+
+
+def test_f301_empty_and_docs_only_stay_empty_and_base_error_is_not_empty():
+    module = _f301()
+    for paths in ([], ["docs/agent-guidance/release-and-validation.md"], ["changes/unreleased/F301.yaml"]):
+        selection = module.select(paths)
+        assert selection["tests"] == [] and selection["expanded_all"] is False
+    try:
+        module.select(["apps/server/src/twobrain_rec_server/billing/x.py"], base_available=False)
+    except ValueError as exc:
+        assert str(exc) == "base_unavailable"
+    else:
+        raise AssertionError("unavailable base accepted as an empty selection")
+    try:
+        module.select(["../escape"])
+    except ValueError as exc:
+        assert str(exc) == "unsupported_changed_path"
+    else:
+        raise AssertionError("unsafe path accepted")
+
+
+def test_f301_selection_never_drops_existing_groups_or_joint_scenarios():
+    module = _f301()
+    selection = module.select(
+        ["apps/server/src/twobrain_rec_server/api/product_analytics.py"]
+    )
+    # The existing openapi group still owns the API contract; F301 only adds.
+    assert "tests/contract/test_product_analytics_measurement_contract.py" in selection["tests"]
+    expanded = module.select(["apps/server/src/twobrain_rec_server/shared/x.py"])
+    for target in module.JOINT_SCENARIOS:
+        assert target in expanded["tests"]
+    assert len(set(expanded["tests"])) == len(expanded["tests"])
+
+
+def test_f301_trial_is_off_by_default_and_only_adds_when_enabled(monkeypatch):
+    import importlib.util
+    from pathlib import Path as _Path
+
+    path = _Path(__file__).resolve().parents[2] / "scripts" / "ci-behavior-tests.py"
+    spec = importlib.util.spec_from_file_location("ci_behavior_tests", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    paths = ["apps/server/src/twobrain_rec_server/billing/renewal_charge.py"]
+    monkeypatch.delenv("GRAF_CI_F301_SELECTION", raising=False)
+    default = module.select_tests(paths, [])
+    assert default["joint_scenarios"] == []
+    assert all(not group["name"].startswith("f301-") for group in default["groups"])
+    monkeypatch.setenv("GRAF_CI_F301_SELECTION", "1")
+    trial = module.select_tests(paths, [])
+    assert any(group["name"] == "f301-billing" for group in trial["groups"])
+    assert "tests/integration/test_billing_rls.py" in trial["tests"]
+    assert trial["next_gate"] == "f301_trial_shadow"
+    assert trial["coverage"] == "partial"
+    # Trial never removes a default proof or its database requirement.
+    assert set(default["tests"]) <= set(trial["tests"])
+    assert "PostgreSQL" in trial["environment"]
