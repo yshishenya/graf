@@ -130,3 +130,27 @@ def test_explicit_membership_keeps_excluded_commits_pending():
     path = load().release_path(snapshot)
     assert [(item["sha"][0], item["status"]) for item in path["releases"][0]["changes"]] == [("a", "released")]
     assert [(item["sha"][0], item["status"]) for item in path["pending"]] == [("b", "pending")]
+
+
+def test_overlapping_explicit_membership_counts_each_commit_once():
+    snapshot = {
+        "observed_at": "2026-12-05T00:00:00Z",
+        "releases": [
+            {"tag": "v1", "published_at": "2026-12-02T00:00:00Z", "included_commits": ["a" * 40]},
+            {
+                "tag": "v2",
+                "published_at": "2026-12-04T00:00:00Z",
+                "included_commits": ["a" * 40, "b" * 40],
+            },
+        ],
+        "commits": [
+            {"sha": "a" * 40, "committed_at": "2026-12-01T00:00:00Z"},
+            {"sha": "b" * 40, "committed_at": "2026-12-03T00:00:00Z"},
+        ],
+        "full_runs": [],
+    }
+    path = load().release_path(snapshot)
+    first, second = path["releases"]
+    assert [item["sha"][0] for item in first["changes"]] == ["a"]
+    assert [item["sha"][0] for item in second["changes"]] == ["b"]
+    assert path["lead_hours"]["n"] == 2

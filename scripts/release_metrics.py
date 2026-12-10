@@ -74,7 +74,10 @@ def release_path(snapshot):
         )
         if isinstance(included, list):
             membership = "explicit"
-            members = [row for row in commits if row.get("sha") in set(included)]
+            members = [
+                row for row in commits
+                if row.get("sha") in set(included) and row.get("sha") not in released
+            ]
             # An explicit list is authoritative: commits it excludes stay
             # pending even when they are older than the publication time.
             end = previous_end
