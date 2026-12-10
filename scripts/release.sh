@@ -21,6 +21,7 @@ usage: scripts/release.sh <YYYY.MM.DD.N> [options]
   --no-app            skip building and attaching the macOS app update
   --from <step>       resume at a step: prep, train, ci, decide, deploy, publish
   --stop-after <step> stop once this step is done and preserve resumable state
+  --skip-ready-snapshot deploy without the ready-candidate snapshot (emergency only)
 
 The macOS app update is built in the background while the release train runs
 and is attached to the release before it becomes public; --no-app skips it.
@@ -43,6 +44,7 @@ deploy=false
 with_app=true
 resume_step=""
 stop_after=""
+skip_ready_state=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -886,12 +888,51 @@ if should_run decide; then
     cat "$app_build_log"
     app_build_pid=""
   fi
+  record_ready_state
   start_app_sign
 fi
+
+# ----------------------------------------------------- ready-candidate record
+
+record_ready_state() {
+  # F302: every input the deploy later trusts is frozen into one record right
+  # after preparation, so a stale or substituted candidate is refused before any
+  # production action instead of being noticed mid-flight.
+  local state=".dev/release/ready-${version}.json" candidate_file decision app
+  app="$(app_notary_dir)/final"
+  candidate_file="$(ls -t .dev/release/candidates/rc-*.json | head -1)"
+  decision="$(ls -t .dev/release/decisions/*.decision.json | head -1)"
+  local cid
+  cid="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['candidate_id'])" "$candidate_file")"
+  python3 scripts/release_candidate_state.py --output "$state" write \
+    --version "$version" --source-sha "$source_sha" \
+    --candidate "$candidate_file" --decision "$decision" \
+    --evidence ".dev/ci-evidence/authoritative-${cid}.json" \
+    --app-zip "$app/GRAF-${version}-candidate.zip" \
+    --app-pkg "$app/GRAF-${version}.pkg"
+  step_done "ready:record"
+}
+
+require_ready_state() {
+  [[ "$skip_ready_state" == true ]] && { printf 'release_ready_snapshot=skipped_by_operator\n'; return 0; }
+  local state=".dev/release/ready-${version}.json" app decision
+  app="$(app_notary_dir)/final"
+  decision="$(ls -t .dev/release/decisions/*.decision.json | head -1)"
+  if [[ -z "${source_sha:-}" ]]; then
+    source_sha="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source_sha'])" "$decision")"
+  fi
+  python3 scripts/release_candidate_state.py --output "$state" verify \
+    --version "$version" --source-sha "$source_sha" --require-environment \
+    --app-zip "$app/GRAF-${version}-candidate.zip" \
+    --app-pkg "$app/GRAF-${version}.pkg"
+}
 
 # -------------------------------------------------------------- step: deploy
 
 if should_run deploy; then
+  step "deploy: проверить готового кандидата"
+  require_ready_state
+  step_done "deploy:ready"
   step "deploy: предварительный прогон"
   decision_file="${decision_file:-$(ls -t .dev/release/decisions/*.decision.json | head -1)}"
   candidate_id="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['candidate_id'])" "$decision_file")"
