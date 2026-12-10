@@ -29,7 +29,7 @@ form; this file only fixes the answers and the evidence behind them.
 - Build commands:
 
   ```powershell
-  apps/windows/scripts/build-graf-aec3.ps1 -Configuration Release -Architecture x64
+  apps/windows/scripts/build-graf-aec3.ps1 -Configuration Release -Architecture x64 -SourceDirectory <aec3-src>
   apps/windows/scripts/build-graf-ffmpeg.ps1 -InstallDirectory <dir>
   msbuild apps/windows/Installer/GrafWindows.Package.wapproj /restore /m `
     /p:Configuration=Release /p:Platform=x64 `
@@ -38,14 +38,21 @@ form; this file only fixes the answers and the evidence behind them.
 
 - Artifact: `GrafWindows.Package_<version>_x64.msix` from
   `apps/windows/Installer/out/`.
-- CI that builds and tests this artifact: `.github/workflows/windows-pr.yml`
-  (required pull-request lane) and `.github/workflows/windows-tester-build.yml`
-  (manual diagnostic build).
+- CI: `.github/workflows/windows-pr.yml` is a test-only pull-request lane: it
+  builds CMake test targets and runs `PublicAppInstallerTests`, but does not
+  produce an MSIX. The MSIX itself is built by
+  `.github/workflows/windows-tester-build.yml` (`msbuild` of the package
+  project), which is a manual diagnostic build and not a pull-request gate.
 
 ## Open-source status
 
 - Every source file and build script needed for the Windows package is in the
-  public AGPL-3.0 repository. There is no proprietary or closed component.
+  public AGPL-3.0 repository. GRAF's own source contains no proprietary
+  component, but the Windows package links and ships closed Microsoft
+  runtime dependencies obtained through the public NuGet feed: WebView2,
+  Windows App SDK (including its redistributable framework package
+  dependency) and Microsoft VCLibs UWPDesktop. Their licenses are listed in
+  `apps/windows/Installer/ThirdPartyNotices/`.
 - Included third-party components keep their own licenses and are listed in
   `apps/windows/Installer/ThirdPartyNotices/` inside the package: FFmpeg
   (LGPL-2.1), webrtc-audio-processing/AEC3 (BSD), Abseil (Apache-2.0),
