@@ -73,6 +73,12 @@ def classify_job(job, components_failed):
         else:
             # No selection evidence is a missing fact, not a defect guess.
             causes.append(cause("unknown", "unconfirmed", "pr_selection_unconfirmed", test))
+    failed_step_count = len([row for row in (steps or []) if row.get("conclusion") == "failure"])
+    explained = 1 if (tests or signatures) else 0
+    if causes and failed_step_count > explained:
+        # A second, independently failed step (for example an always() upload)
+        # is not explained by the test or environment evidence.
+        causes.append(cause("unknown", "unconfirmed", "additional_failed_step"))
     if not causes:
         reason = "log_unavailable" if not job.get("log_available", True) else "no_evidence"
         causes.append(cause("unknown", "unconfirmed", reason))

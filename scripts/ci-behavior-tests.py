@@ -77,6 +77,7 @@ F301_DATABASE = frozenset({
     "tests/integration/test_postgres_migrations.py",
     "tests/integration/test_provider_refund_observation.py",
     "tests/integration/test_smoke_cleanup_deadlock.py",
+    "tests/integration/test_product_analytics_autocapture_pages.py",
 })
 
 

@@ -226,3 +226,19 @@ def test_declared_zip_format_wins_over_the_file_suffix(tmp_path):
     module = load()
     m, r = write(tmp_path, manifest(archive, sha, archive.stat().st_size, archive="zip"))
     assert module.verify(m, r, "linux", "amd64", tmp_path) == [("tool.bin", "1.2.3", sha)]
+
+
+def test_root_directory_entries_in_archives_are_allowed(tmp_path):
+    module = load()
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as bundle:
+        root = tarfile.TarInfo(".")
+        root.type = tarfile.DIRTYPE
+        bundle.addfile(root)
+        data = b"x"
+        info = tarfile.TarInfo("./binary")
+        info.size = len(data)
+        bundle.addfile(info, io.BytesIO(data))
+    archive = tmp_path / "root.tar.gz"
+    archive.write_bytes(buffer.getvalue())
+    assert module.safe_members(archive, "tar.gz") == ["./binary"]

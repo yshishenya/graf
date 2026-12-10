@@ -134,12 +134,16 @@ def _safe_members(archive, names, declared):
                 mode = (info.external_attr >> 16) & 0o170000
                 if mode == 0o120000:
                     raise Refused("archive_link")
+                if info.is_dir() and name in {".", "./"}:
+                    continue  # ordinary root-directory entry
                 names.append(name)
     else:
         with tarfile.open(archive) as bundle:
             for member in bundle.getmembers():
                 if not (member.isfile() or member.isdir()):
                     raise Refused("archive_link")
+                if member.isdir() and member.name in {".", "./"}:
+                    continue  # ordinary root-directory entry
                 names.append(member.name)
     for name in names:
         parts = Path(name).parts

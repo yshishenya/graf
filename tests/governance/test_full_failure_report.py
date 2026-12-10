@@ -206,3 +206,17 @@ def test_jobs_pages_use_the_api_envelope():
         assert str(exc) == "jobs_page_invalid"
     else:
         raise AssertionError("a page without a jobs array was accepted")
+
+
+def test_additional_failed_step_stays_unknown():
+    row = job(90, "shard (1)", tests=["t/a.py::test_one"], selection={"t/a.py::test_one": "not_selected"})
+    row["steps"] = [
+        {"name": "Run tests", "conclusion": "failure"},
+        {"name": "Upload result", "conclusion": "failure"},
+    ]
+    summary_value = summary(row)
+    summary_value["evidence"] = {"pr_selection": True, "same_sha_success": True}
+    report = load().summarize(summary_value)
+    assert [item["class"] for item in report["jobs"][0]["causes"]] == ["pr_gap", "unknown"]
+    assert report["unknown_units"] == 1
+    assert report["sc007_confirmed"] is False
