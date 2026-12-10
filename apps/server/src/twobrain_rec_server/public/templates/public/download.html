@@ -159,6 +159,43 @@
             <li><span>03</span><strong>Начните запись</strong><small>Ручной старт всегда доступен.</small></li>
           </ol>
         </section>
+
+        <section class="setup-path" id="code-signing-policy" aria-labelledby="code-signing-title">
+          <div>
+            <p class="eyebrow">Code signing policy</p>
+            <h2 id="code-signing-title">Политика подписи кода</h2>
+          </div>
+          <div>
+            <p>
+              Free code signing provided by
+              <a href="https://about.signpath.io" rel="noopener">SignPath.io</a>,
+              certificate by
+              <a href="https://signpath.org" rel="noopener">SignPath Foundation</a>.
+            </p>
+            <p>
+              Подпись будущей Windows-сборки ГРАФ выпускает SignPath Foundation.
+              Подписывается только пакет MSIX, собранный автоматически из этого
+              публичного репозитория и прошедший проверки CI. Тестовые сборки
+              подписываются отдельным самоподписанным сертификатом и публично не
+              распространяются.
+            </p>
+            <p>
+              macOS-сборка подписывается сертификатом Apple Developer ID и
+              нотаризуется Apple; это отдельная цепочка доверия.
+            </p>
+            <p>
+              Роли команды: автор и ревьюер изменений — владелец репозитория
+              <a href="https://github.com/yshishenya" rel="noopener">yshishenya</a>;
+              каждое изменение проходит через pull request с обязательными
+              проверками. Утверждающий подпись — владелец репозитория; каждая
+              подпись подтверждается вручную.
+            </p>
+            <p>
+              Политика конфиденциальности:
+              <a href="/privacy">какие данные обрабатывает ГРАФ</a>.
+            </p>
+          </div>
+        </section>
       </main>
     </div>
     {% include "public/_analytics.html" %}
