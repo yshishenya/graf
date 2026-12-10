@@ -189,6 +189,17 @@ quickstart or canonical GitHub gate with a narrow command when the change touche
 shared behavior, privacy, auth, storage, infrastructure, user-facing flows,
 UX/QA expectations, operations, release readiness, or shared code paths.
 
+## Ready candidate (F302)
+
+Подготовка и выкладка — два режима одного драйвера. После подготовки драйвер
+пишет `.dev/release/ready-<версия>.json`: точный SHA, digest кандидата, решения
+`go`, доказательства Full, ZIP и PKG macOS и идентичность среды подготовки.
+Выкладка начинается с проверки этого снимка (`deploy:ready`) и отказывает без
+production-действий, если вход изменился, исчез или снимку больше 24 часов.
+`--skip-ready-snapshot` существует только для аварийного возобновления и
+печатается в журнале. Прежний путь `<версия> --deploy` по-прежнему выполняет
+подготовку и выкладку подряд.
+
 ## Validation Lanes
 
 Every change must record one risk/validation lane in the final response or PR.
