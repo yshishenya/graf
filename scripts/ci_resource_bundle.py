@@ -158,9 +158,13 @@ def verify(manifest_path, revoked_path, os_name, arch, folder):
     return verified
 
 
-def plan(manifest_path, os_name, arch):
+def plan(manifest_path, revoked_path, os_name, arch):
     resources = validate_manifest(load(manifest_path, "manifest"))
+    revoked = validate_revoked(load(revoked_path, "revoked"))
     chosen = select(resources, os_name, arch)
+    for row in chosen:
+        if row["sha256"] in revoked:
+            raise Refused("resource_revoked")
     return [
         {
             "name": row["name"],
@@ -186,7 +190,7 @@ def main(argv):
     args = parser.parse_args(argv)
     try:
         if args.plan:
-            rows = plan(args.manifest, args.os, args.arch)
+            rows = plan(args.manifest, args.revoked, args.os, args.arch)
             if args.require_resources and not rows:
                 raise Refused("manifest_empty")
             print(json.dumps(rows, ensure_ascii=False, sort_keys=True))

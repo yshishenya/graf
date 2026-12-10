@@ -107,14 +107,22 @@ def summarize(summary):
     units = len(rows)
     unknown_units = sum(1 for row in rows if any(c["class"] == "unknown" for c in row["causes"]))
     by_class = {name: sum(1 for row in rows if row["primary_class"] == name) for name in CLASSES}
+    evidence = summary.get("evidence") if isinstance(summary.get("evidence"), dict) else {}
+    complete = bool(summary.get("complete", True))
+    unknown_share = round(unknown_units / units, 3) if units else None
     return {
         "schema_version": 1,
         "source": summary.get("source"),
-        "complete": bool(summary.get("complete", True)),
+        "complete": complete,
+        "evidence_complete": bool(evidence.get("pr_selection")) and bool(evidence.get("same_sha_success")),
+        "sc007_confirmed": bool(
+            complete and evidence.get("pr_selection") and units and unknown_share is not None
+            and unknown_share <= 0.1
+        ),
         "units": units,
         "derived_excluded": derived,
         "unknown_units": unknown_units,
-        "unknown_share": round(unknown_units / units, 3) if units else None,
+        "unknown_share": unknown_share,
         "by_class": by_class,
         "jobs": rows,
     }
@@ -169,7 +177,7 @@ def gh_json(*args):
     return json.loads(subprocess.check_output(["gh", *args], text=True))
 
 
-def collect(run_id, attempt, output):
+def collect(run_id, attempt, output, selection=None, attempt_history=None):
     repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
     run = gh_json("api", f"repos/{repo}/actions/runs/{run_id}")
     jobs = []
@@ -190,7 +198,14 @@ def collect(run_id, attempt, output):
             log = raw.decode("utf-8", errors="replace")
         except (subprocess.CalledProcessError, OSError):
             log = None
-        rows.append(extract(job["id"], job.get("name"), job.get("conclusion"), steps, log))
+        row = extract(job["id"], job.get("name"), job.get("conclusion"), steps, log)
+        if selection is not None:
+            row["pr_selection"] = {test: selection[test] for test in row["failed_tests"] if test in selection}
+        if attempt_history is not None:
+            row["same_sha_success_tests"] = [
+                test for test in row["failed_tests"] if attempt_history.get(test) is True
+            ]
+        rows.append(row)
     summary = {
         "schema_version": 1,
         "source": {
@@ -202,6 +217,10 @@ def collect(run_id, attempt, output):
             "created_at": run.get("created_at"),
         },
         "complete": len(jobs) > 0,
+        "evidence": {
+            "pr_selection": selection is not None,
+            "same_sha_success": attempt_history is not None,
+        },
         "jobs": rows,
     }
     Path(output).write_text(json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
@@ -215,13 +234,17 @@ def main(argv):
     run.add_argument("--run-id", type=int, required=True)
     run.add_argument("--attempt", type=int, required=True)
     run.add_argument("--output", type=Path, required=True)
+    run.add_argument("--selection", type=Path, help="test -> selected|not_selected receipt")
+    run.add_argument("--attempt-history", type=Path, help="test -> true when it passed on the same SHA")
     report = sub.add_parser("report")
     report.add_argument("--summary", type=Path, required=True)
     report.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "collect":
-            collect(args.run_id, args.attempt, args.output)
+            selection = json.loads(args.selection.read_text(encoding="utf-8")) if args.selection else None
+            history = json.loads(args.attempt_history.read_text(encoding="utf-8")) if args.attempt_history else None
+            collect(args.run_id, args.attempt, args.output, selection, history)
             return 0
         summary = json.loads(args.summary.read_text(encoding="utf-8"))
         result = summarize(summary)
@@ -233,7 +256,9 @@ def main(argv):
     else:
         print(f"units={result['units']} derived={result['derived_excluded']}"
               f" unknown={result['unknown_units']} unknown_share={result['unknown_share']}"
-              f" complete={str(result['complete']).lower()}")
+              f" complete={str(result['complete']).lower()}"
+              f" evidence_complete={str(result['evidence_complete']).lower()}"
+              f" sc007_confirmed={str(result['sc007_confirmed']).lower()}")
         for row in result["jobs"]:
             causes = ",".join(item["class"] for item in row["causes"])
             print(f"job={row['job_id']} primary={row['primary_class']} causes={causes}")

@@ -173,3 +173,17 @@ def test_cli_reports_units_without_raw_logs(tmp_path):
     )
     assert proc.returncode == 0 and proc.stderr == ""
     assert json.loads(proc.stdout)["units"] == 1
+
+
+def test_missing_evidence_is_declared_not_guessed():
+    report = load().summarize(summary(job(80, "shard (1)", tests=["t/a.py::test_one"])))
+    assert report["evidence_complete"] is False
+    assert report["sc007_confirmed"] is False
+    assert report["jobs"][0]["primary_class"] == "unknown"
+    supplied = summary(job(81, "shard (1)", tests=["t/a.py::test_one"],
+                           selection={"t/a.py::test_one": "not_selected"}))
+    supplied["evidence"] = {"pr_selection": True, "same_sha_success": True}
+    confident = load().summarize(supplied)
+    assert confident["evidence_complete"] is True
+    assert confident["sc007_confirmed"] is True
+    assert confident["jobs"][0]["primary_class"] == "pr_gap"

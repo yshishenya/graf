@@ -189,7 +189,7 @@ def test_plan_lists_only_the_target_profile_and_refuses_empty(tmp_path):
     archive, sha, size = payload(tmp_path)
     module = load()
     m, r = write(tmp_path, manifest(archive, sha, size))
-    assert module.plan(m, "linux", "amd64") == [
+    assert module.plan(m, r, "linux", "amd64") == [
         {
             "name": archive.name,
             "version": "1.2.3",
@@ -199,10 +199,18 @@ def test_plan_lists_only_the_target_profile_and_refuses_empty(tmp_path):
             "archive": "tar.gz",
         }
     ]
-    empty, _ = write(tmp_path, {"schema_version": 1, "resources": []})
+    empty, empty_revoked = write(tmp_path, {"schema_version": 1, "resources": []})
     try:
-        module.plan(empty, "linux", "amd64")
+        module.plan(empty, empty_revoked, "linux", "amd64")
     except module.Refused as exc:
         assert str(exc) == "no_resources_for_profile"
     else:
         raise AssertionError("empty plan accepted")
+    # Revocation is decided before any download can start.
+    revoked_manifest, revoked_register = write(tmp_path, manifest(archive, sha, size), revoked=[sha])
+    try:
+        module.plan(revoked_manifest, revoked_register, "linux", "amd64")
+    except module.Refused as exc:
+        assert str(exc) == "resource_revoked"
+    else:
+        raise AssertionError("revoked resource planned for download")
