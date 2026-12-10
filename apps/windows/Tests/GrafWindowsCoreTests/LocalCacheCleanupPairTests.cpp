@@ -25,7 +25,6 @@ CleanupSlot full(std::uint64_t generation, std::uint8_t seed) {
     slot.generation = generation;
     slot.payloadSha256 = digest(seed);
     slot.refsSha256 = digest(static_cast<std::uint8_t>(seed + 1));
-    slot.bindingSha256 = digest(static_cast<std::uint8_t>(seed + 2));
     return slot;
 }
 
@@ -38,7 +37,7 @@ CleanupSlot pending(std::uint64_t generation, std::uint64_t baseGeneration, std:
     slot.operationId = operation(seed);
     slot.baseSha256 = digest(static_cast<std::uint8_t>(seed + 3));
     slot.refsSha256 = digest(static_cast<std::uint8_t>(seed + 1));
-    slot.bindingSha256 = digest(static_cast<std::uint8_t>(seed + 2));
+    slot.intentSha256 = digest(static_cast<std::uint8_t>(seed + 2));
     slot.payloadSha256 = digest(static_cast<std::uint8_t>(seed + 4));
     return slot;
 }
@@ -47,7 +46,6 @@ CleanupSlot pendingOverFull(const CleanupSlot& base) {
     CleanupSlot slot = pending(base.generation + 1, base.generation, 10);
     slot.baseSha256 = base.payloadSha256;
     slot.refsSha256 = base.refsSha256;
-    slot.bindingSha256 = base.bindingSha256;
     return slot;
 }
 
@@ -133,6 +131,13 @@ int main() {
     expect(classifyCleanupPair(second, first, contentWithoutId),
         CleanupPairState::refuse, CleanupPairAction::none);
 
+    // A different immutable receipt (other action, timestamps or physical IDs)
+    // must not pass as the same intent.
+    auto foreignIntent = second;
+    foreignIntent.intentSha256 = digest(200);
+    expect(classifyCleanupPair(foreignIntent, first, intactMedia()),
+        CleanupPairState::refuse, CleanupPairAction::none);
+
     // A different operation or a generation gap is not the same cleanup.
     auto foreignOperation = second;
     foreignOperation.operationId = operation(77);
@@ -156,6 +161,12 @@ int main() {
     expect(classifyCleanupPair(laterCompleted, completed, directoryGone),
         CleanupPairState::completedIdempotent, CleanupPairAction::noop);
     expect(classifyCleanupPair(laterCompleted, completed, filesGone),
+        CleanupPairState::refuse, CleanupPairAction::none);
+
+    // A gap between two completed slots is not an idempotent repeat.
+    auto completedGap = laterCompleted;
+    completedGap.generation = completed.generation + 2;
+    expect(classifyCleanupPair(completedGap, completed, directoryGone),
         CleanupPairState::refuse, CleanupPairAction::none);
 
     // Same generation on both slots is never a valid pair.

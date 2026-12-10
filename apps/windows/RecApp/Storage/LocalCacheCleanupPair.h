@@ -20,7 +20,10 @@ struct CleanupSlot {
     // Receipt fields; zero for a slot without a receipt.
     std::array<std::uint8_t, 32> baseSha256{};
     std::array<std::uint8_t, 32> refsSha256{};
-    std::array<std::uint8_t, 32> bindingSha256{};
+    // Canonical hash of every immutable receipt field except state and
+    // generation: action, base, binding, proof and physical inventory. A pair
+    // with different timestamps or object IDs must not look like one intent.
+    std::array<std::uint8_t, 32> intentSha256{};
 };
 
 // Fixed media inventory of the recording directory. `extraEntriesPresent` covers

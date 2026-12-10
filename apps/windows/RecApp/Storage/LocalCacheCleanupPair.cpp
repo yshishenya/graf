@@ -9,7 +9,7 @@ constexpr std::array<std::uint8_t, 32> kNoDigest{};
 
 bool hasIntent(const CleanupSlot& slot) noexcept {
     return slot.operationId != kNoOperation && slot.baseSha256 != kNoDigest &&
-        slot.refsSha256 != kNoDigest && slot.bindingSha256 != kNoDigest;
+        slot.refsSha256 != kNoDigest && slot.intentSha256 != kNoDigest;
 }
 
 bool successor(const CleanupSlot& newer, const CleanupSlot& older) noexcept {
@@ -27,18 +27,21 @@ bool cleanupCompleted(const CleanupSlot& slot) noexcept {
         slot.generation != 0 && slot.baseGeneration != 0 && slot.baseGeneration < slot.generation;
 }
 
-// Both pendings must describe one intent: same operation, base, refs and binding.
+// Both pendings must describe one immutable intent. The intent digest covers
+// action, base, binding, proof and physical fields; operation and generation are
+// checked separately because they are the only values a repeat may extend.
 bool sameIntent(const CleanupSlot& selected, const CleanupSlot& peer) noexcept {
     return hasIntent(selected) && hasIntent(peer) && selected.operationId == peer.operationId &&
         selected.baseGeneration == peer.baseGeneration && selected.baseSha256 == peer.baseSha256 &&
-        selected.refsSha256 == peer.refsSha256 && selected.bindingSha256 == peer.bindingSha256;
+        selected.refsSha256 == peer.refsSha256 && selected.intentSha256 == peer.intentSha256;
 }
 
-// The first ACK is checked against the full payload it was built from.
+// The first ACK is checked against the full payload it was built from. The full
+// slot carries no receipt, so only the base hash and refs can be compared.
 bool sameFullBase(const CleanupSlot& pending, const CleanupSlot& full) noexcept {
-    return hasIntent(pending) && full.schema == 2 && !full.hasReceipt &&
-        pending.baseGeneration == full.generation && pending.baseSha256 == full.payloadSha256 &&
-        pending.refsSha256 == full.refsSha256 && pending.bindingSha256 == full.bindingSha256;
+    return pending.operationId != kNoOperation && pending.intentSha256 != kNoDigest &&
+        full.schema == 2 && !full.hasReceipt && pending.baseGeneration == full.generation &&
+        pending.baseSha256 == full.payloadSha256 && pending.refsSha256 == full.refsSha256;
 }
 
 CleanupPairDecision refuse() noexcept { return {}; }
@@ -105,7 +108,7 @@ CleanupPairDecision classifyCleanupPair(
     }
 
     // Completed over completed: idempotent noop for successive generations.
-    if (cleanupCompleted(selected) && cleanupCompleted(peer) && selected.generation > peer.generation &&
+    if (cleanupCompleted(selected) && cleanupCompleted(peer) && successor(selected, peer) &&
         sameIntent(selected, peer)) {
         if (media.contentPresent || media.idBinPresent || media.mediaDirectoryPresent ||
             media.extraEntriesPresent) return refuse();
