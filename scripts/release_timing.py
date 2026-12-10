@@ -30,8 +30,23 @@ ARITY = {
     "ci-end": 1,
     "ci-job": 3,
     "ci-decision": 2,
+    "deploy-source": 1,
+    "deploy-step": 2,
     "finish": 2,
 }
+# Closed list of typed deployment substeps. The journal never stores raw
+# deployment output, only these names and integer seconds.
+DEPLOY_STEPS = {
+    "release_images_prepare",
+    "backup",
+    "migration",
+    "runtime_up",
+    "production_smoke",
+    "public_health",
+    "final_temporal_readiness",
+    "deploy_total",
+}
+DEPLOY_MAX_SECONDS = 86400
 
 
 def require(condition):
@@ -135,6 +150,24 @@ def apply(data, key, event, args, now):
             ]
         return [f"release_ci_rerun=declined reason={reason}"]
 
+    if event in ("deploy-source", "deploy-step"):
+        # Optional per-invocation collection; older journals simply lack it.
+        deploy = inv.get("deploy")
+        if deploy is None:
+            deploy = {"source": None, "steps": []}
+            inv["deploy"] = deploy
+        if event == "deploy-source":
+            (source,) = args
+            require(source in {"build", "cache"} and deploy["source"] is None)
+            deploy["source"] = source
+            return [f"release_image_source={source}"]
+        name, seconds = args
+        require(name in DEPLOY_STEPS)
+        require(not any(row["name"] == name for row in deploy["steps"]))
+        seconds = uint(seconds, maximum=DEPLOY_MAX_SECONDS)
+        deploy["steps"].append({"name": name, "seconds": seconds})
+        return [f"release_deploy_step={name} duration_seconds={seconds}"]
+
     # finish: the driver's original exit code is authoritative. An interrupted
     # watch has no watch_exit; don't invent one or overwrite an earlier ci-end.
     code, outcome = uint(args[0], maximum=255), args[1]
@@ -210,8 +243,9 @@ def validate_history(data, version):
     require(set(data) == {"version", "invocations"} and data["version"] == version)
     require(isinstance(data["invocations"], list))
     seen = set()
+    base = {"id", "started_at", "finished_at", "outcome", "exit_code", "steps", "ci"}
     for inv in data["invocations"]:
-        require(set(inv) == {"id", "started_at", "finished_at", "outcome", "exit_code", "steps", "ci"})
+        require(set(inv) in (base, base | {"deploy"}))
         require(re.fullmatch(r"[0-9]+-[0-9]+", inv["id"]) and inv["id"] not in seen)
         seen.add(inv["id"])
         require(natural(inv["started_at"]) and isinstance(inv["steps"], list))
@@ -223,6 +257,20 @@ def validate_history(data, version):
                 inv["outcome"] in {"pass", "stopped", "failed"}
                 and (not inv["exit_code"] or inv["outcome"] == "failed")
             )
+        if "deploy" in inv:
+            deploy = inv["deploy"]
+            require(set(deploy) == {"source", "steps"} and isinstance(deploy["steps"], list))
+            require(deploy["source"] in {None, "build", "cache"})
+            names = set()
+            for row in deploy["steps"]:
+                require(set(row) == {"name", "seconds"})
+                require(
+                    row["name"] in DEPLOY_STEPS
+                    and row["name"] not in names
+                    and natural(row["seconds"])
+                    and row["seconds"] <= DEPLOY_MAX_SECONDS
+                )
+                names.add(row["name"])
         fields = {"started_at", "finished_at", "duration_seconds", "status"}
         for step in inv["steps"]:
             require(set(step) == fields | {"name"} and step["name"] in COMPLETIONS)
