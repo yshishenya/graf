@@ -832,3 +832,9 @@ The pinned resource set (`infra/ci/resources/`) remains deferred: the manifest
 is empty until a trusted acquisition records real versions, sizes and SHA-256
 values, and consumers must not switch to it earlier. Until then the existing
 download-based preparation remains in force and its failures are not hidden.
+
+Paired shadow results are computed with `scripts/f301_shadow_pairs.py`: it
+excludes incomparable pairs (different head, runner or unknown cache) and does
+not declare the thresholds met below 20 pairs. `scripts/release_metrics.py`
+reports the first-attempt success share, where a retry never repairs the first
+outcome and only a confirmed manual cancellation is excluded.

@@ -226,11 +226,45 @@ def driver_measurements(directory):
     return {"invocations": rows, "unknown_steps": unknown}
 
 
+def ci_reliability(snapshot):
+    """First-attempt reliability; a later retry never repairs the first outcome."""
+    firsts, unknown_cancels, manual = [], 0, 0
+    for run in snapshot.get("full_runs", []):
+        attempts = sorted(run.get("attempts", []), key=lambda row: row.get("number", 0))
+        if not attempts:
+            continue
+        first = attempts[0]
+        status = first.get("status")
+        if status == "success":
+            firsts.append(True)
+        elif status in {"failure", "timed_out"}:
+            firsts.append(False)
+        elif status == "cancelled":
+            if first.get("manual_cancel") is True:
+                manual += 1
+            else:
+                unknown_cancels += 1
+                firsts.append(False)
+        else:
+            unknown_cancels += 1
+            firsts.append(False)
+    share = round(sum(firsts) / len(firsts), 3) if firsts else None
+    return {
+        "first_attempts": len(firsts),
+        "first_successes": sum(firsts),
+        "first_attempt_share": share,
+        "manual_cancels_excluded": manual,
+        "unknown_cancels_counted_as_miss": unknown_cancels,
+        "confirmed": share is not None and len(firsts) >= 20,
+    }
+
+
 def build_report(snapshot, timings):
     return {
         "schema_version": 1,
         "release_path": release_path(snapshot),
         "full_ci": full_runs(snapshot),
+        "ci_reliability": ci_reliability(snapshot),
         "driver": driver_measurements(timings),
     }
 
@@ -261,6 +295,12 @@ def text(report):
             lines.append(f"driver_step={step['name']} seconds={step['seconds']} status={step['status']}")
         for step in inv["deploy_steps"]:
             lines.append(f"deploy_step={step['name']} seconds={step['seconds']}")
+    reliability = report["ci_reliability"]
+    lines.append(
+        f"first_attempts={reliability['first_attempts']}"
+        f" share={reliability['first_attempt_share']}"
+        f" confirmed={str(reliability['confirmed']).lower()}"
+    )
     lines.append(f"unknowns={json.dumps(report['full_ci']['unknown'], sort_keys=True)}")
     return "\n".join(lines)
 

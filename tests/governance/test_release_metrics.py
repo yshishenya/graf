@@ -154,3 +154,40 @@ def test_overlapping_explicit_membership_counts_each_commit_once():
     assert [item["sha"][0] for item in first["changes"]] == ["a"]
     assert [item["sha"][0] for item in second["changes"]] == ["b"]
     assert path["lead_hours"]["n"] == 2
+
+
+def test_first_attempt_share_counts_retries_as_misses():
+    snapshot = {
+        "observed_at": "2026-12-10T00:00:00Z",
+        "releases": [],
+        "commits": [],
+        "full_runs": [
+            {"run_id": 1, "attempts": [
+                {"number": 1, "status": "failure", "created_at": "2026-12-01T00:00:00Z",
+                 "finished_at": "2026-12-01T00:10:00Z"},
+                {"number": 2, "status": "success", "created_at": "2026-12-01T00:20:00Z",
+                 "finished_at": "2026-12-01T00:30:00Z"},
+            ]},
+            {"run_id": 2, "attempts": [
+                {"number": 1, "status": "success", "created_at": "2026-12-02T00:00:00Z",
+                 "finished_at": "2026-12-02T00:10:00Z"},
+            ]},
+            {"run_id": 3, "attempts": [
+                {"number": 1, "status": "cancelled", "manual_cancel": True,
+                 "created_at": "2026-12-03T00:00:00Z", "finished_at": "2026-12-03T00:01:00Z"},
+            ]},
+            {"run_id": 4, "attempts": [
+                {"number": 1, "status": "cancelled",
+                 "created_at": "2026-12-04T00:00:00Z", "finished_at": "2026-12-04T00:01:00Z"},
+            ]},
+        ],
+    }
+    result = load().ci_reliability(snapshot)
+    # run 1 fails (retry does not repair it), run 2 succeeds, run 3 is excluded,
+    # run 4 is an unknown cancel and counts as a miss.
+    assert (result["first_attempts"], result["first_successes"]) == (3, 1)
+    assert result["first_attempt_share"] == 0.333
+    assert result["manual_cancels_excluded"] == 1
+    assert result["unknown_cancels_counted_as_miss"] == 1
+    assert result["confirmed"] is False
+    assert load().ci_reliability({"full_runs": []})["first_attempt_share"] is None
