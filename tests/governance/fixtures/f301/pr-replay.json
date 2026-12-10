@@ -1,0 +1,1077 @@
+{
+  "events": [
+    {
+      "attempt": 1,
+      "base_sha": "6a69474adc396f62c58e25a4dc27ca9491409aa6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_copy_convention_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "9cce59fdeabfe9b3369421b41df03645f43a5b6b",
+      "run_id": 38813784597,
+      "test": "tests/contract/test_copy_convention_contract.py::test_templates_have_no_forbidden_copy[public/templates/public/search_guide.html]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "79804a512a50e94e618ff3380b472d7f027963d6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_billing_usability.py",
+      "grade": "hypothesis",
+      "head_sha": "278911f31c6ac0edcb478bcc03ad7808b6a15d2c",
+      "run_id": 38840326933,
+      "test": "tests/integration/test_billing_usability.py::test_usage_surface_does_not_fall_back_to_raw_storage_threshold"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "79804a512a50e94e618ff3380b472d7f027963d6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_copy_convention_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "278911f31c6ac0edcb478bcc03ad7808b6a15d2c",
+      "run_id": 38840326933,
+      "test": "tests/contract/test_copy_convention_contract.py::test_templates_have_no_forbidden_copy[cabinet/templates/cabinet/pages/billing_storage_content.html]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "79804a512a50e94e618ff3380b472d7f027963d6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_billing_usability.py",
+      "grade": "hypothesis",
+      "head_sha": "278911f31c6ac0edcb478bcc03ad7808b6a15d2c",
+      "run_id": 38840326933,
+      "test": "tests/integration/test_billing_usability.py::test_billing_surfaces_keep_contextual_non_coercive_upgrade_copy"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "79804a512a50e94e618ff3380b472d7f027963d6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_copy_convention_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "278911f31c6ac0edcb478bcc03ad7808b6a15d2c",
+      "run_id": 38840326933,
+      "test": "tests/contract/test_copy_convention_contract.py::test_templates_have_no_forbidden_copy[cabinet/templates/cabinet/pages/billing_usage_content.html]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "bfa7d71839171afd3043768ea736ce76ffa29808",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_copy_convention_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "cf700cc094fbf8f7a4203a489ceba0e7be8e8842",
+      "run_id": 39679802785,
+      "test": "tests/contract/test_copy_convention_contract.py::test_templates_have_no_forbidden_copy[public/templates/public/zoom_recording_guide.html]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "bfa7d71839171afd3043768ea736ce76ffa29808",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_public_organic_measurement.py",
+      "grade": "hypothesis",
+      "head_sha": "cf700cc094fbf8f7a4203a489ceba0e7be8e8842",
+      "run_id": 39679802785,
+      "test": "tests/contract/test_public_organic_measurement.py::test_search_entry_counts_current_page_without_cookie_or_profile[/guides/rasshifrovka-zapisi-zoom-public_zoom_recording_guide]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "bfa7d71839171afd3043768ea736ce76ffa29808",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_public_guide_navigation.py",
+      "grade": "hypothesis",
+      "head_sha": "cf700cc094fbf8f7a4203a489ceba0e7be8e8842",
+      "run_id": 39679802785,
+      "test": "tests/contract/test_public_guide_navigation.py::test_content_header_is_consistent_crawlable_and_marks_section"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "8e37e0e3570372d7375151bf6624d5f0dcc3e627",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_copy_convention_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "8037c448935441051998995c7a5444a4f9a549ad",
+      "run_id": 40370027007,
+      "test": "tests/contract/test_copy_convention_contract.py::test_templates_have_no_forbidden_copy[public/templates/public/zoom_recording_guide.html]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "8e37e0e3570372d7375151bf6624d5f0dcc3e627",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_product_analytics_provider_rollback.py",
+      "grade": "hypothesis",
+      "head_sha": "8037c448935441051998995c7a5444a4f9a549ad",
+      "run_id": 40370027007,
+      "test": "tests/contract/test_product_analytics_provider_rollback.py::test_posthog_runtime_guard_has_metadata_only_alert_and_scoped_rollback"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "8e37e0e3570372d7375151bf6624d5f0dcc3e627",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_product_analytics_provider_rollback.py",
+      "grade": "hypothesis",
+      "head_sha": "8037c448935441051998995c7a5444a4f9a549ad",
+      "run_id": 40370027007,
+      "test": "tests/contract/test_product_analytics_provider_rollback.py::test_posthog_runtime_guard_rollback_is_atomic_and_has_no_secret_backup"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "7e32f0da25db5d78d742f9cde1ed59a49ffcaf1a",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_copy_convention_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "4eeb83786bcc7d055c1e7ad9cadcad0c3abd7d9c",
+      "run_id": 40573065595,
+      "test": "tests/contract/test_copy_convention_contract.py::test_templates_have_no_forbidden_copy[public/templates/public/meeting_protocol_guide.html]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "c4a742eb9fb3f9c9d62d8c4f6e5b9bd12c0a62c4",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_openapi_contract_drift.py",
+      "grade": "hypothesis",
+      "head_sha": "5fe5bc711a5bc934c066e6fdf2ab3a56188c5120",
+      "run_id": 40606039505,
+      "test": "tests/contract/test_openapi_contract_drift.py::test_runtime_openapi_matches_committed_contract"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "c4a742eb9fb3f9c9d62d8c4f6e5b9bd12c0a62c4",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_public_traffic_measurement_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "200570770593244264a128c0962553ce406eea52",
+      "run_id": 40609630585,
+      "test": "tests/contract/test_public_traffic_measurement_contract.py::test_real_route_classifies_asgi_peer_for_internal_traffic_without_forwarded_spoofing"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "976f310f9fff09b96a1e6fcec99cb43f4bb706ae",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_billing_usability.py",
+      "grade": "hypothesis",
+      "head_sha": "914dc291bf4e3b832c1575b657280f9e1ebbd1b8",
+      "run_id": 41236519294,
+      "test": "tests/integration/test_billing_usability.py::test_public_landing_is_tracked_as_a_separate_manual_gate"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "976f310f9fff09b96a1e6fcec99cb43f4bb706ae",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_rls_table_inventory_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "914dc291bf4e3b832c1575b657280f9e1ebbd1b8",
+      "run_id": 41236519294,
+      "test": "tests/contract/test_rls_table_inventory_contract.py::test_rls_validation_inventory_matches_test_fixture"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "976f310f9fff09b96a1e6fcec99cb43f4bb706ae",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_activation_milestone_ledger.py",
+      "grade": "hypothesis",
+      "head_sha": "914dc291bf4e3b832c1575b657280f9e1ebbd1b8",
+      "run_id": 41236519294,
+      "test": "tests/contract/test_activation_milestone_ledger.py::test_real_runtime_logins_and_rls_owner_cannot_erase_hidden_history"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "976f310f9fff09b96a1e6fcec99cb43f4bb706ae",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_rls_table_inventory_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "914dc291bf4e3b832c1575b657280f9e1ebbd1b8",
+      "run_id": 41236519294,
+      "test": "tests/contract/test_rls_table_inventory_contract.py::test_rls_validation_inventory_matches_031_migration_policy_maps"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "976f310f9fff09b96a1e6fcec99cb43f4bb706ae",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_activation_milestone_ledger.py",
+      "grade": "hypothesis",
+      "head_sha": "914dc291bf4e3b832c1575b657280f9e1ebbd1b8",
+      "run_id": 41236519294,
+      "test": "tests/contract/test_activation_milestone_ledger.py::test_empty_migration_round_trip_and_populated_downgrade_guard"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "976f310f9fff09b96a1e6fcec99cb43f4bb706ae",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_playback_normalization_postgres.py",
+      "grade": "hypothesis",
+      "head_sha": "125b51042ff39a1a7b1d4d051ce2503ea8d1250c",
+      "run_id": 41273275580,
+      "test": "tests/integration/test_playback_normalization_postgres.py::test_postgres_inventory_function_returns_only_bounded_scope_ids"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "d7d87beec52a8f71b36cf53eca30dd31158eb643",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_public_traffic_measurement_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "run_id": 41311924603,
+      "test": "tests/contract/test_public_traffic_measurement_contract.py::test_an_unavailable_provider_leaves_the_page_and_the_count_intact"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "d7d87beec52a8f71b36cf53eca30dd31158eb643",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_product_analytics_measurement_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "run_id": 41311924603,
+      "test": "tests/contract/test_product_analytics_measurement_contract.py::test_public_pages_still_render_without_the_consent_widget_by_default"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "d7d87beec52a8f71b36cf53eca30dd31158eb643",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_public_yandex_webmaster_verification.py",
+      "grade": "hypothesis",
+      "head_sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "run_id": 41311924603,
+      "test": "tests/contract/test_public_yandex_webmaster_verification.py::test_webmaster_meta_is_one_head_tag_on_the_approved_host[https://rec.2brain.pro.example.test-expected2]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "d7d87beec52a8f71b36cf53eca30dd31158eb643",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_product_analytics_provider_smoke_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "run_id": 41311924603,
+      "test": "tests/contract/test_product_analytics_provider_smoke_contract.py::test_provider_smoke_uses_origin_default_branch_when_head_is_detached"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "d7d87beec52a8f71b36cf53eca30dd31158eb643",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_public_yandex_webmaster_verification.py",
+      "grade": "hypothesis",
+      "head_sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "run_id": 41311924603,
+      "test": "tests/contract/test_public_yandex_webmaster_verification.py::test_webmaster_meta_is_one_head_tag_on_the_approved_host[https://example.test-expected1]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "d7d87beec52a8f71b36cf53eca30dd31158eb643",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_product_analytics_autocapture_pages.py",
+      "grade": "hypothesis",
+      "head_sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "run_id": 41311924603,
+      "test": "tests/integration/test_product_analytics_autocapture_pages.py::test_rendered_public_pages_exclude_product_provider_and_product_pages_include_it"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "d7d87beec52a8f71b36cf53eca30dd31158eb643",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_product_analytics_provider_smoke_output.py",
+      "grade": "hypothesis",
+      "head_sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "run_id": 41311924603,
+      "test": "tests/contract/test_product_analytics_provider_smoke_output.py::test_provider_smoke_python_checks_restore_gate_without_network"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "d7d87beec52a8f71b36cf53eca30dd31158eb643",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_product_analytics_provider_smoke_output.py",
+      "grade": "hypothesis",
+      "head_sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "run_id": 41311924603,
+      "test": "tests/contract/test_product_analytics_provider_smoke_output.py::test_provider_smoke_output_covers_dashboard_blockers_and_no_secret_status"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "d7d87beec52a8f71b36cf53eca30dd31158eb643",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_product_analytics_provider_smoke_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "run_id": 41311924603,
+      "test": "tests/contract/test_product_analytics_provider_smoke_contract.py::test_provider_smoke_script_outputs_metadata_only_posthog_statuses"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "d7d87beec52a8f71b36cf53eca30dd31158eb643",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_public_yandex_webmaster_verification.py",
+      "grade": "hypothesis",
+      "head_sha": "9605d29340d296a7dc1ea9cb0f02646b04ad9592",
+      "run_id": 41311924603,
+      "test": "tests/contract/test_public_yandex_webmaster_verification.py::test_webmaster_meta_is_one_head_tag_on_the_approved_host[https://rec.2brain.pro-expected0]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "e447407328f63ab7102e18718b0be9f3a487f526",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_copy_convention_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "run_id": 41810155228,
+      "test": "tests/contract/test_copy_convention_contract.py::test_templates_have_no_forbidden_copy[cabinet/templates/cabinet/fragments/meeting_share.html]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "e447407328f63ab7102e18718b0be9f3a487f526",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_playback_normalization_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "run_id": 41810155228,
+      "test": "tests/contract/test_playback_normalization_contract.py::test_playback_read_contract_is_durable_and_has_no_repair_mutation"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "e447407328f63ab7102e18718b0be9f3a487f526",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_openapi_contract_drift.py",
+      "grade": "hypothesis",
+      "head_sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "run_id": 41810155228,
+      "test": "tests/contract/test_openapi_contract_drift.py::test_runtime_openapi_matches_committed_contract"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "e447407328f63ab7102e18718b0be9f3a487f526",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_meeting_comments_browser.py",
+      "grade": "hypothesis",
+      "head_sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "run_id": 41810155228,
+      "test": "tests/integration/test_meeting_comments_browser.py::test_browser_comments_use_real_http_and_database"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "e447407328f63ab7102e18718b0be9f3a487f526",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_copy_convention_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "run_id": 41810155228,
+      "test": "tests/contract/test_copy_convention_contract.py::test_templates_have_no_forbidden_copy[cabinet/templates/cabinet/pages/shared_meeting_reader.html]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "e447407328f63ab7102e18718b0be9f3a487f526",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/unit/test_billing_reconciliation_activity.py",
+      "grade": "hypothesis",
+      "head_sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "run_id": 41810155228,
+      "test": "tests/unit/test_billing_reconciliation_activity.py::test_observation_failure_has_only_fixed_log_code_and_external_cancel_survives"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "e447407328f63ab7102e18718b0be9f3a487f526",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_recording_workflow_accessibility.py",
+      "grade": "hypothesis",
+      "head_sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "run_id": 41810155228,
+      "test": "tests/contract/test_recording_workflow_accessibility.py::test_modal_dialogs_are_named_trap_focus_and_return_it_to_the_opener"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "e447407328f63ab7102e18718b0be9f3a487f526",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_rls_table_inventory_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "run_id": 41810155228,
+      "test": "tests/contract/test_rls_table_inventory_contract.py::test_rls_validation_inventory_matches_test_fixture"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "e447407328f63ab7102e18718b0be9f3a487f526",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_rls_table_inventory_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "5485b92ec3489b8c39b8e6f23c8667d8fa286b5f",
+      "run_id": 41810155228,
+      "test": "tests/contract/test_rls_table_inventory_contract.py::test_rls_validation_inventory_matches_031_migration_policy_maps"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "2ca0465aa1721be293cd9b479d8f9d75b8854bfa",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_public_analytics_consent_enforcement.py",
+      "grade": "hypothesis",
+      "head_sha": "2c82da9062faa572c3b247e82bdd2d98fc65d733",
+      "run_id": 42364185971,
+      "test": "tests/contract/test_public_analytics_consent_enforcement.py::test_real_cookieconsent_uses_server_epochs_and_explicit_retry"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "1c581d4555c5c0976e6b24746240181fc7befc4b",
+      "evidence": "exact_pair_available",
+      "file": "tests/contract/test_meeting_sharing_contract.py",
+      "grade": "reproducible",
+      "head_sha": "9d77aa1e6c2e40a0f0b18e756dcd639c47ce025c",
+      "run_id": 42707379660,
+      "test": "tests/contract/test_meeting_sharing_contract.py::test_browser_recipient_selection_never_requests_contacts_or_sends"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "1c581d4555c5c0976e6b24746240181fc7befc4b",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_meeting_comments_browser.py",
+      "grade": "hypothesis",
+      "head_sha": "9d77aa1e6c2e40a0f0b18e756dcd639c47ce025c",
+      "run_id": 42707379660,
+      "test": "tests/integration/test_meeting_comments_browser.py::test_browser_comments_use_real_http_and_database"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_rls_table_inventory_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "run_id": 43198595244,
+      "test": "tests/contract/test_rls_table_inventory_contract.py::test_rls_validation_inventory_matches_031_migration_policy_maps"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_billing_notification_flow.py",
+      "grade": "hypothesis",
+      "head_sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "run_id": 43198595244,
+      "test": "tests/integration/test_billing_notification_flow.py::test_every_allowlisted_lifecycle_event_has_bounded_russian_copy[fair_use.review]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_rls_table_inventory_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "run_id": 43198595244,
+      "test": "tests/contract/test_rls_table_inventory_contract.py::test_rls_validation_inventory_matches_test_fixture"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_deployment_backup_snapshot.py",
+      "grade": "hypothesis",
+      "head_sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "run_id": 43198595244,
+      "test": "tests/integration/test_deployment_backup_snapshot.py::test_full_migrated_database_restore_comparison[twobrain_rec]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_meeting_comments_browser.py",
+      "grade": "hypothesis",
+      "head_sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "run_id": 43198595244,
+      "test": "tests/integration/test_meeting_comments_browser.py::test_browser_comments_use_real_http_and_database"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_smoke_cleanup_deadlock.py",
+      "grade": "hypothesis",
+      "head_sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "run_id": 43198595244,
+      "test": "tests/integration/test_smoke_cleanup_deadlock.py::test_real_deadlock_retries_exact_cleanup_and_preserves_neighbor"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_activation_milestone_delivery.py",
+      "grade": "hypothesis",
+      "head_sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "run_id": 43198595244,
+      "test": "tests/contract/test_activation_milestone_delivery.py::test_account_close_commit_cancels_queued_attempt_before_fanout"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_public_guides_hub.py",
+      "grade": "hypothesis",
+      "head_sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "run_id": 43198595244,
+      "test": "tests/contract/test_public_guides_hub.py::test_hub_and_recording_guide_preserve_existing_measurement[/guides/proverka-kachestva-rasshifrovki-vstrechi-public_transcription_quality_guide]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_smoke_cleanup_deadlock.py",
+      "grade": "hypothesis",
+      "head_sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "run_id": 43198595244,
+      "test": "tests/integration/test_smoke_cleanup_deadlock.py::test_storage_reservation_cleanup_preserves_neighbor"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_postgres_migrations.py",
+      "grade": "hypothesis",
+      "head_sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "run_id": 43198595244,
+      "test": "tests/integration/test_postgres_migrations.py::test_production_share_head_upgrades_to_regeneration_merge"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_postgres_migrations.py",
+      "grade": "hypothesis",
+      "head_sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "run_id": 43198595244,
+      "test": "tests/integration/test_postgres_migrations.py::test_alembic_revision_ids_fit_default_version_table_length"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_smoke_cleanup_deadlock.py",
+      "grade": "hypothesis",
+      "head_sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "run_id": 43198595244,
+      "test": "tests/integration/test_smoke_cleanup_deadlock.py::test_postcommit_deadlock_is_not_retried_or_reported_as_success"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_public_guides_hub.py",
+      "grade": "hypothesis",
+      "head_sha": "8c87bff001191f50667ac1e7712448e5a2e0e051",
+      "run_id": 43198595244,
+      "test": "tests/contract/test_public_guides_hub.py::test_hub_and_recording_guide_preserve_existing_measurement[/guides/zapis-vstrechi-na-mac-bez-bota-public_mac_meeting_guide]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_billing_rls.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43242236185,
+      "test": "tests/integration/test_billing_rls.py::test_fair_use_review_is_user_visible_but_cross_tenant_isolated"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_billing_rls.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43242236185,
+      "test": "tests/integration/test_billing_rls.py::test_fair_use_capability_prefix_is_enforced_by_postgres"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43242236185,
+      "test": "tests/integration/test_provider_refund_observation.py::test_metadata_less_refund_receipt_http_rls_and_financial_invariants[1.00]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43242236185,
+      "test": "tests/integration/test_provider_refund_observation.py::test_metadata_less_refund_receipt_http_rls_and_financial_invariants[10.00]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43242236185,
+      "test": "tests/integration/test_provider_refund_observation.py::test_refund_queue_failed_batch_cannot_starve_new_parent[receipt-1]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43242236185,
+      "test": "tests/integration/test_provider_refund_observation.py::test_refund_queue_failed_batch_cannot_starve_new_parent[receipt-100]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43242236185,
+      "test": "tests/integration/test_provider_refund_observation.py::test_refund_queue_failed_batch_cannot_starve_new_parent[bad-refund-1]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43242236185,
+      "test": "tests/integration/test_provider_refund_observation.py::test_refund_queue_failed_batch_cannot_starve_new_parent[bad-refund-100]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43242236185,
+      "test": "tests/integration/test_provider_refund_observation.py::test_refund_queue_failed_batch_cannot_starve_new_parent[malformed-receipt-1]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43242236185,
+      "test": "tests/integration/test_provider_refund_observation.py::test_refund_queue_failed_batch_cannot_starve_new_parent[malformed-receipt-100]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43242236185,
+      "test": "tests/integration/test_provider_refund_observation.py::test_receipt_get_must_match_requested_receipt"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43242236185,
+      "test": "tests/integration/test_provider_refund_observation.py::test_canceled_refund_receipt_basis_requires_bound_shop[shop-1]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43242236185,
+      "test": "tests/integration/test_provider_refund_observation.py::test_accepted_refund_with_temporarily_missing_parent_retries"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_billing_rls.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43243102998,
+      "test": "tests/integration/test_billing_rls.py::test_fair_use_review_is_user_visible_but_cross_tenant_isolated"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_billing_rls.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43243102998,
+      "test": "tests/integration/test_billing_rls.py::test_fair_use_capability_prefix_is_enforced_by_postgres"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43243102998,
+      "test": "tests/integration/test_provider_refund_observation.py::test_metadata_less_refund_receipt_http_rls_and_financial_invariants[1.00]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43243102998,
+      "test": "tests/integration/test_provider_refund_observation.py::test_metadata_less_refund_receipt_http_rls_and_financial_invariants[10.00]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43243102998,
+      "test": "tests/integration/test_provider_refund_observation.py::test_refund_queue_failed_batch_cannot_starve_new_parent[receipt-1]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43243102998,
+      "test": "tests/integration/test_provider_refund_observation.py::test_refund_queue_failed_batch_cannot_starve_new_parent[receipt-100]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43243102998,
+      "test": "tests/integration/test_provider_refund_observation.py::test_refund_queue_failed_batch_cannot_starve_new_parent[bad-refund-1]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43243102998,
+      "test": "tests/integration/test_provider_refund_observation.py::test_refund_queue_failed_batch_cannot_starve_new_parent[bad-refund-100]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43243102998,
+      "test": "tests/integration/test_provider_refund_observation.py::test_refund_queue_failed_batch_cannot_starve_new_parent[malformed-receipt-1]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43243102998,
+      "test": "tests/integration/test_provider_refund_observation.py::test_refund_queue_failed_batch_cannot_starve_new_parent[malformed-receipt-100]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43243102998,
+      "test": "tests/integration/test_provider_refund_observation.py::test_receipt_get_must_match_requested_receipt"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43243102998,
+      "test": "tests/integration/test_provider_refund_observation.py::test_canceled_refund_receipt_basis_requires_bound_shop[shop-1]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "a50cf9748cab05bff7eb5ce5a0696da18c64ade6",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "grade": "hypothesis",
+      "head_sha": "c8de0b01ca5de106694186aac48efd34b8f61b4b",
+      "run_id": 43243102998,
+      "test": "tests/integration/test_provider_refund_observation.py::test_accepted_refund_with_temporarily_missing_parent_retries"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "f90c253555a8128c4164270d97c1d996cbee8e70",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_account_routes.py",
+      "grade": "hypothesis",
+      "head_sha": "1a5dee638e442ffbbe00a88bee6b4d620f865b42",
+      "run_id": 43599327958,
+      "test": "tests/contract/test_account_routes.py::test_email_code_inventory_has_one_shared_template_and_no_native_macos_variant"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "e44aae0a3c174249b72db77894ff761e67e2d962",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_copy_convention_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "8711d5c5ca67a03db865e04a31bb8ed6ed9b4d09",
+      "run_id": 43875043661,
+      "test": "tests/contract/test_copy_convention_contract.py::test_templates_have_no_forbidden_copy[public/templates/public/analytics_consent.html]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "e44aae0a3c174249b72db77894ff761e67e2d962",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_copy_convention_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "8711d5c5ca67a03db865e04a31bb8ed6ed9b4d09",
+      "run_id": 43875043661,
+      "test": "tests/contract/test_copy_convention_contract.py::test_templates_have_no_forbidden_copy[public/templates/public/cookies.html]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "e44aae0a3c174249b72db77894ff761e67e2d962",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_copy_convention_contract.py",
+      "grade": "hypothesis",
+      "head_sha": "8711d5c5ca67a03db865e04a31bb8ed6ed9b4d09",
+      "run_id": 43875043661,
+      "test": "tests/contract/test_copy_convention_contract.py::test_templates_have_no_forbidden_copy[public/templates/public/privacy.html]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "e44aae0a3c174249b72db77894ff761e67e2d962",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_billing_fair_use_operator.py",
+      "grade": "hypothesis",
+      "head_sha": "910e805cbef4125d53691208b387143a5a4b2e02",
+      "run_id": 43879019850,
+      "test": "tests/integration/test_billing_fair_use_operator.py::test_fair_use_final_save_failure_never_repeats_transport[ack_lost]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "387c3290ae2d36f35fb67d7bf432e4a5873466e0",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_billing_fair_use_operator.py",
+      "grade": "hypothesis",
+      "head_sha": "d1f827a98dc7aa2cf5215ab6007ffd4f7616f68f",
+      "run_id": 44067188639,
+      "test": "tests/integration/test_billing_fair_use_operator.py::test_bootstrap_rejects_changed_policy_or_missing_index[ALTER"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "387c3290ae2d36f35fb67d7bf432e4a5873466e0",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_billing_notification_flow.py",
+      "grade": "hypothesis",
+      "head_sha": "d1f827a98dc7aa2cf5215ab6007ffd4f7616f68f",
+      "run_id": 44067188639,
+      "test": "tests/integration/test_billing_notification_flow.py::test_account_close_sender_bounds_retry_and_never_repeats_unknown[known_retry]"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "aae5fce2d1897d3cb1722afd7dc49c3183d0dda8",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/contract/test_openapi_contract_drift.py",
+      "grade": "hypothesis",
+      "head_sha": "82ce5829fa79d1becaef3757767131a63f336a90",
+      "run_id": 45066123531,
+      "test": "tests/contract/test_openapi_contract_drift.py::test_runtime_openapi_matches_committed_contract"
+    },
+    {
+      "attempt": 1,
+      "base_sha": "edd9a8e6a12cc5014969d67d21b19effbb5beddd",
+      "evidence": "fix_changed_test_or_subject_no_executed_comparison",
+      "file": "tests/integration/test_billing_return.py",
+      "grade": "hypothesis",
+      "head_sha": "6b4c19bb3347ba531945ffbe8d9f57b461024cf5",
+      "run_id": 48332070500,
+      "test": "tests/integration/test_billing_return.py::test_expired_pending_renewal_can_be_revoked_without_canceling_payment[sent]"
+    }
+  ],
+  "files": [
+    {
+      "events": 1,
+      "file": "tests/contract/test_account_routes.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 1,
+      "file": "tests/contract/test_activation_milestone_delivery.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 2,
+      "file": "tests/contract/test_activation_milestone_ledger.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 11,
+      "file": "tests/contract/test_copy_convention_contract.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 1,
+      "file": "tests/contract/test_meeting_sharing_contract.py",
+      "status": "reproducible"
+    },
+    {
+      "events": 3,
+      "file": "tests/contract/test_openapi_contract_drift.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 1,
+      "file": "tests/contract/test_playback_normalization_contract.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 1,
+      "file": "tests/contract/test_product_analytics_measurement_contract.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 2,
+      "file": "tests/contract/test_product_analytics_provider_rollback.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 2,
+      "file": "tests/contract/test_product_analytics_provider_smoke_contract.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 2,
+      "file": "tests/contract/test_product_analytics_provider_smoke_output.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 1,
+      "file": "tests/contract/test_public_analytics_consent_enforcement.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 1,
+      "file": "tests/contract/test_public_guide_navigation.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 2,
+      "file": "tests/contract/test_public_guides_hub.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 1,
+      "file": "tests/contract/test_public_organic_measurement.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 2,
+      "file": "tests/contract/test_public_traffic_measurement_contract.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 3,
+      "file": "tests/contract/test_public_yandex_webmaster_verification.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 1,
+      "file": "tests/contract/test_recording_workflow_accessibility.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 6,
+      "file": "tests/contract/test_rls_table_inventory_contract.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 2,
+      "file": "tests/integration/test_billing_fair_use_operator.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 2,
+      "file": "tests/integration/test_billing_notification_flow.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 1,
+      "file": "tests/integration/test_billing_return.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 4,
+      "file": "tests/integration/test_billing_rls.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 3,
+      "file": "tests/integration/test_billing_usability.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 1,
+      "file": "tests/integration/test_deployment_backup_snapshot.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 3,
+      "file": "tests/integration/test_meeting_comments_browser.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 1,
+      "file": "tests/integration/test_playback_normalization_postgres.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 2,
+      "file": "tests/integration/test_postgres_migrations.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 1,
+      "file": "tests/integration/test_product_analytics_autocapture_pages.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 22,
+      "file": "tests/integration/test_provider_refund_observation.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 3,
+      "file": "tests/integration/test_smoke_cleanup_deadlock.py",
+      "status": "hypothesis"
+    },
+    {
+      "events": 1,
+      "file": "tests/unit/test_billing_reconciliation_activity.py",
+      "status": "hypothesis"
+    }
+  ],
+  "note": "confirmed requires an executed base/head comparison with isolated removal; saved commit history alone is a hypothesis. The 32-file denominator is unchanged.",
+  "schema_version": 1,
+  "source": "saved safe metadata from 2026-12-09 (no new GitHub calls)",
+  "summary": {
+    "confirmed_files": 0,
+    "events": 90,
+    "files": 32,
+    "hypothesis_files": 31,
+    "reproducible_files": 1,
+    "unavailable_files": 0
+  }
+}
