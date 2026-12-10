@@ -62,38 +62,64 @@ def release_path(snapshot):
     for row in snapshot.get("commits", []):
         if parse_time(row.get("committed_at")) is None:
             unknown += 1
-    previous = None
+    previous_end = None
     released = set()
     leads = []
     for release in releases:
         published = parse_time(release["published_at"])
-        lower = parse_time(previous["published_at"]) if previous else None
+        included = release.get("included_commits")
+        source = next(
+            (row for row in commits if row.get("sha") == release.get("source_sha")),
+            None,
+        )
+        if isinstance(included, list):
+            membership = "explicit"
+            members = [row for row in commits if row.get("sha") in set(included)]
+            end = published
+        elif source is not None and parse_time(source.get("committed_at")) is not None:
+            # Membership comes from the released revision, not from when GitHub
+            # published the release: a later merge cannot join a frozen source.
+            membership = "source_sha"
+            end = parse_time(source["committed_at"])
+            members = [
+                row for row in commits
+                if (previous_end is None or parse_time(row["committed_at"]) > previous_end)
+                and parse_time(row["committed_at"]) <= end
+            ]
+        else:
+            membership = "time_fallback"
+            end = published
+            members = [
+                row for row in commits
+                if (previous_end is None or parse_time(row["committed_at"]) > previous_end)
+                and parse_time(row["committed_at"]) <= end
+            ]
         changes = []
-        for commit in commits:
+        for commit in members:
             when = parse_time(commit["committed_at"])
-            if when != published and (lower is None or when > lower) and when <= published:
-                item = entry(commit)
-                item.update(hours=hours(when, published), status="released")
-                changes.append(item)
-                leads.append(item["hours"])
-                released.add(commit.get("sha"))
+            item = entry(commit)
+            item.update(hours=hours(when, published), status="released")
+            changes.append(item)
+            leads.append(item["hours"])
+            released.add(commit.get("sha"))
         result.append(
             {
                 "tag": release.get("tag"),
                 "published_at": release.get("published_at"),
                 "runtime_verified_at": release.get("runtime_verified_at"),
+                "membership": membership,
                 "changes": changes,
                 "lead_hours": percentile([item["hours"] for item in changes], 0.95),
                 "runtime_verified": parse_time(release.get("runtime_verified_at")) is not None,
             }
         )
-        previous = release
+        previous_end = end
     if observed is not None:
         for commit in commits:
             if commit.get("sha") in released:
                 continue
             when = parse_time(commit["committed_at"])
-            if previous is not None and when <= parse_time(previous["published_at"]):
+            if previous_end is not None and when <= previous_end:
                 continue
             item = entry(commit)
             item.update(hours=hours(when, observed), status="pending")

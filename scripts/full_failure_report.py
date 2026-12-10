@@ -129,6 +129,7 @@ def summarize(summary):
 
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+LOG_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z ?")
 TEST_LINE = re.compile(r"^(?:FAILED|ERROR) ([^\s:]+::[^\s]+)")
 XCTEST_LINE = re.compile(r"Test Case '-\[([\w.]+) ([\w]+)\]' failed")
 ERROR_CLASS = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception|Failure))\b")
@@ -149,6 +150,7 @@ def extract(job_id, name, conclusion, steps, log):
             "infra_signatures": [],
         }
     for line in ANSI.sub("", log).splitlines():
+        line = LOG_TIMESTAMP.sub("", line)
         match = TEST_LINE.match(line.strip())
         if match is not None:
             tests.append(match.group(1))
@@ -173,6 +175,16 @@ def extract(job_id, name, conclusion, steps, log):
     }
 
 
+def jobs_from_pages(pages, attempt):
+    """Accept the real API envelope (`{total_count, jobs}`), never bare rows."""
+    jobs = []
+    for page in pages:
+        if not isinstance(page, dict) or not isinstance(page.get("jobs"), list):
+            raise ValueError("jobs_page_invalid")
+        jobs.extend(row for row in page["jobs"] if isinstance(row, dict) and row.get("run_attempt") == attempt)
+    return jobs
+
+
 def gh_json(*args):
     return json.loads(subprocess.check_output(["gh", *args], text=True))
 
@@ -180,9 +192,10 @@ def gh_json(*args):
 def collect(run_id, attempt, output, selection=None, attempt_history=None):
     repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
     run = gh_json("api", f"repos/{repo}/actions/runs/{run_id}")
-    jobs = []
-    for page in gh_json("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"):
-        jobs.extend(row for row in page if row.get("run_attempt") == attempt)
+    jobs = jobs_from_pages(
+        gh_json("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"),
+        attempt,
+    )
     failed = [job for job in jobs if job.get("conclusion") not in {"success", "skipped"}]
     rows = []
     for job in failed:

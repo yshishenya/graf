@@ -318,3 +318,16 @@ def test_f301_trial_is_off_by_default_and_only_adds_when_enabled(monkeypatch):
     # Trial never removes a default proof or its database requirement.
     assert set(default["tests"]) <= set(trial["tests"])
     assert "PostgreSQL" in trial["environment"]
+
+
+def test_f301_trial_database_requirement_is_shared_with_execution():
+    import importlib.util
+    from pathlib import Path as _Path
+
+    path = _Path(__file__).resolve().parents[2] / "scripts" / "ci-behavior-tests.py"
+    spec = importlib.util.spec_from_file_location("ci_behavior_tests_exec", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    billing = ["tests/integration/test_billing_rls.py"]
+    assert module.requires_database(billing) is True
+    assert module.requires_database(["tests/contract/test_copy_convention_contract.py"]) is False

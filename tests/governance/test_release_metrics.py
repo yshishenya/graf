@@ -32,8 +32,12 @@ def test_lead_time_and_pending_changes_are_separate(report):
     assert [(item["sha"][0], item["hours"]) for item in second["changes"]] == [("2", 6.0)]
     assert first["runtime_verified"] is True and second["runtime_verified"] is False
     assert [(item["sha"][0], item["hours"], item["status"]) for item in path["pending"]] == [
-        ("3", 24.0, "pending")
+        ("5", 184.0, "pending"),
+        ("3", 24.0, "pending"),
     ]
+    # Membership follows the frozen source revision: commit 5 merged after the
+    # source but before publication is not part of the release.
+    assert second["membership"] == "source_sha"
     # A commit without a timestamp is counted as unknown, never as zero.
     assert path["unknown_commits"] == 1
     assert path["lead_hours"] == {"value": 12.0, "n": 2, "provisional": True}

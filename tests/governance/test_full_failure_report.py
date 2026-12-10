@@ -145,6 +145,7 @@ def test_extract_keeps_only_closed_facts():
         [
             "FAILED tests/contract/test_x.py::test_one - AssertionError: boom",
             "ERROR tests/unit/test_y.py::test_two - sqlalchemy.exc.DBAPIError: down",
+            "2026-12-09T17:42:39.1234567Z FAILED tests/contract/test_z.py::test_three - AssertionError: boom",
             "The job was not acquired by Runner of type hosted even after multiple attempts",
             "/srv/private/meeting.wav TOKEN=abc",
             "Test Case '-[DesktopCabinetWorkspaceTests testZ]' failed (0.1 seconds).",
@@ -154,6 +155,7 @@ def test_extract_keeps_only_closed_facts():
     assert row["failed_tests"] == [
         "DesktopCabinetWorkspaceTests/testZ",
         "tests/contract/test_x.py::test_one",
+        "tests/contract/test_z.py::test_three",
         "tests/unit/test_y.py::test_two",
     ]
     assert "AssertionError" in row["error_classes"] and "sqlalchemy.exc.DBAPIError" in row["error_classes"]
@@ -187,3 +189,18 @@ def test_missing_evidence_is_declared_not_guessed():
     assert confident["evidence_complete"] is True
     assert confident["sc007_confirmed"] is True
     assert confident["jobs"][0]["primary_class"] == "pr_gap"
+
+
+def test_jobs_pages_use_the_api_envelope():
+    pages = [
+        {"total_count": 2, "jobs": [{"id": 1, "run_attempt": 2}, {"id": 2, "run_attempt": 1}]},
+        {"total_count": 2, "jobs": [{"id": 3, "run_attempt": 2}]},
+    ]
+    rows = load().jobs_from_pages(pages, 2)
+    assert [row["id"] for row in rows] == [1, 3]
+    try:
+        load().jobs_from_pages([{"total_count": 0}], 2)
+    except ValueError as exc:
+        assert str(exc) == "jobs_page_invalid"
+    else:
+        raise AssertionError("a page without a jobs array was accepted")

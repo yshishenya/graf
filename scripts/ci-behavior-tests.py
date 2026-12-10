@@ -92,6 +92,11 @@ def f301_selection(paths: list[str]) -> dict | None:
     return module.select(paths)
 
 
+def requires_database(targets: list[str]) -> bool:
+    """One shared predicate for planning and execution."""
+    return bool(F301_DATABASE & set(targets))
+
+
 def select_tests(paths: list[str], covered: list[str], root: Path = ROOT) -> dict:
     matches: dict[str, list[str]] = {}
     trial = f301_selection(paths)
@@ -140,7 +145,7 @@ def select_tests(paths: list[str], covered: list[str], root: Path = ROOT) -> dic
     )]
     database_required = ("calendar-auto-context" in matches or any(
         target in DATABASE_TARGETS for target in selected
-    ) or bool(F301_DATABASE & set(selected)))
+    ) or requires_database(selected))
     return {
         "changed_paths": sorted(set(filter(None, paths))),
         "groups": ([{"name": group, "matched_paths": matches[group], "tests": list(GROUPS[group])}
@@ -184,7 +189,8 @@ def execute(targets: list[str]) -> int:
     with tempfile.TemporaryDirectory(prefix="graf-behavior-tests-") as directory:
         report = Path(directory) / "junit.xml"
         calendar = any(target in GROUPS["calendar-auto-context"] for target in targets)
-        database = calendar or any(target in DATABASE_TARGETS for target in targets)
+        database = (calendar or any(target in DATABASE_TARGETS for target in targets)
+                    or requires_database(targets))
         command = (["bash", str(ROOT / "apps/server/scripts/run_local_postgres_tests.sh"), "--focused"]
                    if database else [str(interpreter), "-m", "pytest"])
         result = subprocess.run(
