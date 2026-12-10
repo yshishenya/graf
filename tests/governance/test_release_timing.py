@@ -356,3 +356,19 @@ def test_deploy_measurements_reject_duplicates_names_and_bounds(tmp_path):
     emit(tmp_path, "finish", "0", "pass")
     (inv,) = rows(tmp_path)
     assert inv["deploy"] == {"source": "cache", "steps": [{"name": "backup", "seconds": 5}]}
+
+
+def test_ready_and_image_steps_are_typed(tmp_path):
+    # The driver names these steps; an undeclared name would silently switch the
+    # whole journal off right after the decision and lose the deploy timings.
+    for event in ["start", "step-start images", "step-done images:prepare",
+                  "step-start ready", "step-done ready:record",
+                  "step-start deploy", "step-done deploy:ready", "finish 0 pass"]:
+        emit(tmp_path, *event.split())
+    (inv,) = rows(tmp_path)
+    assert [step["name"] for step in inv["steps"]] == [
+        "images:prepare", "ready:record", "deploy:ready"
+    ]
+    journal = (tmp_path / LOG).read_text()
+    assert "release_step=images:prepare" in journal
+    assert "release_step=ready:record" in journal

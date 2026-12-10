@@ -40,6 +40,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -375,13 +376,15 @@ def candidate_image(service, row, previous, targets, target_platform, source_sha
     return image(row["ref"], target_platform)
 
 
-def build_targets(state, attempt, source_sha, target_platform):
+def build_targets(state, attempt, source_sha, target_platform, build_dir="."):
     """Both application images for this exact source SHA, reused or built.
 
     Returns the target IDs and the cache file to publish once the checkout is
     confirmed unchanged, or ``None`` when cached images were reused. Every cached
     image is inspected again: a stale ID, platform, source label or environment
-    is a hard failure, never a silent rebuild.
+    is a hard failure, never a silent rebuild. ``build_dir`` is the checkout the
+    Docker build context comes from; it is ``.`` for a deploy attempt and a
+    detached worktree when the images are prepared ahead of one.
     """
     cache = state / "images" / f"{source_sha}-{target_platform.replace('/', '-')}.json"
     cached = read(cache) if cache.exists() else None
@@ -395,10 +398,95 @@ def build_targets(state, attempt, source_sha, target_platform):
         iidfile = attempt / f"{target}.iid"
         command("docker", "build", "--platform", target_platform, "--target", target,
                 "--build-arg", f"GRAF_DEV_SOURCE_SHA={source_sha}", "--iidfile", str(iidfile),
-                "-f", "infra/server/Dockerfile", ".")
+                "-f", str(Path(build_dir) / "infra" / "server" / "Dockerfile"), str(build_dir))
         targets[target] = image(iidfile.read_text().strip(), target_platform, source_sha)
     retain({target: dict(image=identity) for target, identity in targets.items()})
     return targets, cache
+
+
+def require_exact_dir(build_dir, expected):
+    """The build checkout must be exactly this commit and nothing else."""
+    directory = str(build_dir)
+    require(command("git", "-C", directory, "rev-parse", "HEAD") == expected
+            and not command("git", "-C", directory, "status", "--porcelain", "--untracked-files=all"),
+            "image build checkout is not the exact clean source")
+
+
+def unfinished_attempt(state):
+    """The active attempt while it has no terminal result, else ``None``."""
+    pointer = state / "active.json"
+    if not pointer.exists():
+        return None
+    attempt = active(state)
+    return None if (attempt / "result.json").exists() else attempt
+
+
+def read_cache(state, source_sha, target_platform):
+    """The cached identities for one exact SHA, re-inspected, never rebuilt."""
+    cache = state / "images" / f"{source_sha}-{target_platform.replace('/', '-')}.json"
+    require(cache.exists(), "no cached images for this exact source SHA")
+    cached = read(cache)
+    require(cached.get("source_sha") == source_sha and cached.get("platform") == target_platform,
+            "cached image identity mismatch")
+    require(set(cached.get("targets", {})) == set(TARGETS), "incomplete cached targets")
+    return {name: image(ref, target_platform, source_sha) for name, ref in cached["targets"].items()}
+
+
+def report_images(identities, source):
+    """Print the two exact images in the record format the driver stores."""
+    for name in TARGETS:
+        print(f"release_image={name} {identities[name]}")
+    print("images_source=" + source)
+
+
+def cache_images(args):
+    """Build or confirm both application images for one exact SHA, no attempt.
+
+    Preparation moves the slow Docker build off the deployment path: the deploy
+    then reuses this cache and never rebuilds.  Nothing is claimed, no service
+    is touched, and an unfinished deployment attempt blocks the build.
+    """
+    require_match(args.source_sha, SOURCE_SHA, "invalid source SHA")
+    build_dir = args.build_dir or "."
+    state = state_dir()
+    require(unfinished_attempt(state) is None, "an unfinished deployment attempt owns the runtime")
+    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    target_platform = platform()
+    cache = state / "images" / f"{args.source_sha}-{target_platform.replace('/', '-')}.json"
+    if cache.exists():
+        report_images(read_cache(state, args.source_sha, target_platform), "cache")
+        return 0
+    require_exact_dir(build_dir, args.source_sha)
+    scratch = state / "images" / f".build-{args.source_sha}-{os.getpid()}"
+    scratch.mkdir(parents=True, exist_ok=False)
+    try:
+        targets, pending = build_targets(state, scratch, args.source_sha, target_platform, build_dir)
+        # Neither a moved checkout nor a changed tree may publish a reusable cache.
+        require_exact_dir(build_dir, args.source_sha)
+        require(pending is not None, "cached images appeared during the build")
+        write(pending, dict(source_sha=args.source_sha, platform=target_platform, targets=targets))
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    report_images(read_cache(state, args.source_sha, target_platform), "build")
+    return 0
+
+
+def cache_status(args):
+    """Confirm the cached images for one exact SHA, optionally against expected IDs."""
+    require_match(args.source_sha, SOURCE_SHA, "invalid source SHA")
+    state = state_dir()
+    target_platform = platform()
+    identities = read_cache(state, args.source_sha, target_platform)
+    if args.expect:
+        expected = {}
+        for item in args.expect.split(","):
+            name, separator, digest = item.partition("=")
+            require(separator and name in TARGETS and SHA256.fullmatch(digest), "invalid expected image identity")
+            require(name not in expected, "expected image identity repeats a target")
+            expected[name] = digest
+        require(expected == identities, "cached images differ from the prepared snapshot")
+    report_images(identities, "cache")
+    return 0
 
 
 def claim_attempt(state, args, target_platform, previous, observed):
@@ -2027,6 +2115,12 @@ def main():
         backup_args.add_argument("--backup-directory", type=Path, required=True)
         if operation == "check-forward-backup":
             backup_args.add_argument("--rehearsal-copy", type=Path, required=True)
+    cache_args = commands.add_parser("cache-images")
+    cache_args.add_argument("--source-sha", required=True)
+    cache_args.add_argument("--build-dir")
+    cache_status_args = commands.add_parser("cache-status")
+    cache_status_args.add_argument("--source-sha", required=True)
+    cache_status_args.add_argument("--expect")
     verify_args = commands.add_parser("verify")
     verify_args.add_argument("side", choices=tuple(SIDES))
     verify_args.add_argument("services", nargs="*")
@@ -2051,6 +2145,10 @@ def main():
     current_args.add_argument("--service")
     args = parser.parse_args()
     try:
+        if args.operation == "cache-images":
+            return cache_images(args)
+        if args.operation == "cache-status":
+            return cache_status(args)
         if args.operation == "verify-public-channel":
             raw = sys.stdin.buffer.read(4097)
             require(len(raw) <= 4096, "public channel record is too large")

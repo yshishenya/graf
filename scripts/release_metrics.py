@@ -226,7 +226,7 @@ def driver_measurements(directory):
     return {"invocations": rows, "unknown_steps": unknown}
 
 
-PREPARE_STEPS = ("prep", "train", "ci", "decide")
+PREPARE_STEPS = ("prep", "train", "ci", "decide", "images", "ready")
 DEPLOY_STEPS = ("deploy", "publish")
 
 
