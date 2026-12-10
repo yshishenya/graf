@@ -1167,10 +1167,13 @@ ensure_generated_secret \
 echo "media_storage_secret_provision_result=pass"
 
 prepare_release_images() {
-  python3 infra/scripts/release-images.py prepare \
+  local output
+  output="$(python3 infra/scripts/release-images.py prepare \
     --source-sha "$expected_sha" --previous-sha "$previous_sha" \
     --candidate-id "$image_candidate_id" --decision-digest "$image_decision_digest" \
-    --full-digest "$image_full_digest" --attempt-id "$image_attempt_id" >/dev/null
+    --full-digest "$image_full_digest" --attempt-id "$image_attempt_id")" || return 1
+  # Only the confirmed source marker leaves this function; the path stays local.
+  printf '%s\n' "$output" | sed -n 's/^images_source=\(build\|cache\)$/image_prepare_source=\1/p' | tail -n 1
 }
 run_step release_images_prepare prepare_release_images
 image_attempt="$(cd "$image_attempt" && pwd -P)"
@@ -1323,6 +1326,35 @@ if [[ -n "$prompt_worker_was_running" ]]; then
   "${compose[@]}" up -d --no-deps --no-build --pull never --wait --wait-timeout 240 rec-prompt-optimization-worker
 fi
 python3 "$image_helper" verify candidate rec-api rec-processing-worker rec-maintenance
+
+# The migrator runs inside `compose up`; measure that container's real run
+# instead of reporting the later revision check as migration time.
+migration_container="$("${compose[@]}" ps -aq rec-migrate 2>/dev/null | head -n 1 || true)"
+migration_seconds=""
+if [[ -n "$migration_container" ]]; then
+  migration_seconds="$(docker inspect -f '{{.State.StartedAt}} {{.State.FinishedAt}}' \
+    "$migration_container" 2>/dev/null | python3 -c '
+import datetime
+import sys
+
+def parse(value):
+    value = value.strip()
+    if not value or value.startswith("0001-"):
+        raise ValueError
+    return datetime.datetime.strptime(value.rstrip("Z").split(".")[0], "%Y-%m-%dT%H:%M:%S")
+
+start, finish = map(parse, sys.stdin.read().split())
+seconds = int((finish - start).total_seconds())
+if seconds >= 0:
+    print(seconds)
+' 2>/dev/null || true)"
+fi
+if [[ "$migration_seconds" =~ ^[0-9]+$ ]]; then
+  echo "step_duration_seconds=migration=$migration_seconds"
+  echo "migration_observation=pass"
+else
+  echo "migration_observation=unavailable"
+fi
 
 if ! run_step temporal_readiness verify_processing_runtime_health; then
   echo "deploy_result=blocked"

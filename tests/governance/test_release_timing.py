@@ -273,3 +273,86 @@ def test_invalid_events_leave_both_files_unchanged(tmp_path):
     emit(tmp_path, "start", key="../../private", ok=False)
     emit(tmp_path, "start", version="../private", ok=False)
     assert [(tmp_path / path).read_bytes() for path in (TIMING, LOG)] == before
+
+
+def test_deploy_substeps_are_typed_and_optional_for_old_journals(tmp_path):
+    # A journal written before deploy metering must stay readable and gain the
+    # optional collection only when a new event arrives.
+    (tmp_path / BASE).mkdir(parents=True)
+    legacy = {
+        "version": VERSION,
+        "invocations": [
+            {
+                "id": KEY,
+                "started_at": 100,
+                "finished_at": 200,
+                "outcome": "pass",
+                "exit_code": 0,
+                "steps": [
+                    {
+                        "name": "deploy:execute",
+                        "started_at": 110,
+                        "finished_at": 190,
+                        "duration_seconds": 80,
+                        "status": "done",
+                    }
+                ],
+                "ci": {"run_id": None, "attempts": 0, "reruns": 0, "attempt_timings": []},
+            }
+        ],
+    }
+    (tmp_path / TIMING).write_text(json.dumps(legacy))
+    emit(tmp_path, "finish", "0", "pass", ok=False)
+    assert rows(tmp_path) == legacy["invocations"]
+
+    key = "4102445000-500"
+    emit(tmp_path, "start", key=key)
+    emit(tmp_path, "step-start", "deploy", key=key)
+    emit(tmp_path, "deploy-source", "build", key=key)
+    for name, seconds in [
+        ("release_images_prepare", 61),
+        ("backup", 12),
+        ("migration", 7),
+        ("deploy_total", 231),
+    ]:
+        emit(tmp_path, "deploy-step", name, str(seconds), key=key)
+    emit(tmp_path, "step-done", "deploy:execute", key=key)
+    emit(tmp_path, "finish", "0", "pass", key=key)
+    first, second = rows(tmp_path)
+    assert first == legacy["invocations"][0]
+    assert second["deploy"] == {
+        "source": "build",
+        "steps": [
+            {"name": "release_images_prepare", "seconds": 61},
+            {"name": "backup", "seconds": 12},
+            {"name": "migration", "seconds": 7},
+            {"name": "deploy_total", "seconds": 231},
+        ],
+    }
+    journal = (tmp_path / LOG).read_text()
+    assert "release_image_source=build" in journal
+    assert "release_deploy_step=migration duration_seconds=7" in journal
+
+
+def test_deploy_measurements_reject_duplicates_names_and_bounds(tmp_path):
+    emit(tmp_path, "start")
+    emit(tmp_path, "step-start", "deploy")
+    emit(tmp_path, "deploy-step", "backup", "5")
+    before = [(tmp_path / path).read_bytes() for path in (TIMING, LOG)]
+    for event in [
+        ("deploy-step", "backup", "6"),  # duplicate name
+        ("deploy-step", "raw_log", "5"),  # not a closed name
+        ("deploy-step", "backup", "86401"),  # beyond the bound
+        ("deploy-step", "backup", "5.5"),
+        ("deploy-source", "tag"),
+        ("deploy-source", "build\n"),
+    ]:
+        emit(tmp_path, *event, ok=False)
+    assert [(tmp_path / path).read_bytes() for path in (TIMING, LOG)] == before
+    emit(tmp_path, "deploy-source", "cache")
+    after_source = [(tmp_path / path).read_bytes() for path in (TIMING, LOG)]
+    emit(tmp_path, "deploy-source", "build", ok=False)  # source is recorded once
+    assert [(tmp_path / path).read_bytes() for path in (TIMING, LOG)] == after_source
+    emit(tmp_path, "finish", "0", "pass")
+    (inv,) = rows(tmp_path)
+    assert inv["deploy"] == {"source": "cache", "steps": [{"name": "backup", "seconds": 5}]}
