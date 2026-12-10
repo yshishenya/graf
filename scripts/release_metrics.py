@@ -226,6 +226,29 @@ def driver_measurements(directory):
     return {"invocations": rows, "unknown_steps": unknown}
 
 
+PREPARE_STEPS = ("prep", "train", "ci", "decide")
+DEPLOY_STEPS = ("deploy", "publish")
+
+
+def phase_seconds(invocation):
+    """Split the driver journal into preparation and deployment time.
+
+    The ready-candidate promise is only honest if the two halves are reported
+    separately: a fast deploy behind a slow preparation must not look fast.
+    """
+    totals = {"prepare_seconds": 0, "deploy_seconds": 0, "unknown_phase_seconds": 0}
+    for step in invocation["steps"]:
+        base = step["name"].split(":", 1)[0]
+        target = "prepare_seconds" if base in PREPARE_STEPS else "deploy_seconds" if base in DEPLOY_STEPS else None
+        if step["seconds"] is None:
+            totals["unknown_phase_seconds"] += 1
+        elif target:
+            totals[target] += step["seconds"]
+        else:
+            totals["unknown_phase_seconds"] += 1
+    return totals
+
+
 def build_report(snapshot, timings):
     return {
         "schema_version": 1,
@@ -257,6 +280,11 @@ def text(report):
             queue = "нет данных" if job["queue_minutes"] is None else job["queue_minutes"]
             lines.append(f"job={job['name']} attempt={job['attempt']} queue_minutes={queue}")
     for inv in report["driver"]["invocations"]:
+        phases = phase_seconds(inv)
+        lines.append(
+            f"driver_phase invocation={inv['invocation']} prepare_seconds={phases['prepare_seconds']}"
+            f" deploy_seconds={phases['deploy_seconds']} unknown={phases['unknown_phase_seconds']}"
+        )
         for step in inv["steps"]:
             lines.append(f"driver_step={step['name']} seconds={step['seconds']} status={step['status']}")
         for step in inv["deploy_steps"]:
