@@ -807,3 +807,28 @@ Evidence must be metadata-only unless a spec explicitly allows more. Do not
 commit raw audio, transcript text, credentials, tokens, signed URLs, passwords,
 live local paths, private screenshots, private meeting content, or real account
 identifiers.
+
+## F301 trial selection, shadow run and flaky register
+
+The F301 selection map is trial-only. It is enabled by `GRAF_CI_F301_SELECTION=1`
+and never changes the default `governance-fast` set: it only adds proofs and
+keeps the existing groups, strict database isolation and PostgreSQL
+requirement. Do not enable it in a required check before the paired measurement
+(20 comparable PRs per side; absolute p95 ≤ 32.6 min and ≤ +5 min) and a
+successful shadow period.
+
+`.github/workflows/governance-fast-shadow.yml` is manual-dispatch only. It runs
+the trial path, uploads a measurement log, has no required check name, produces
+no release receipt and cannot change the real decision. Its failure is data,
+not a gate failure.
+
+`scripts/flaky_test_register.py` records confirmed flaky tests without
+quarantining them. A failure resets the consecutive-success counter; a record
+reaches `verifying` only after 50 consecutive passes and can be marked
+`observed` only with a recorded cause. The register never exempts a test from a
+release gate.
+
+The pinned resource set (`infra/ci/resources/`) remains deferred: the manifest
+is empty until a trusted acquisition records real versions, sizes and SHA-256
+values, and consumers must not switch to it earlier. Until then the existing
+download-based preparation remains in force and its failures are not hidden.
