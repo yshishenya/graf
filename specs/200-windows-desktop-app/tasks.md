@@ -865,6 +865,13 @@ T128 допускается после общих gates; отдельный T129
 - [ ] T132 [US3] Подключить bounded auto eviction к тому же command в `apps/windows/RecApp/Recording/NativeCapture.h`, `AppMain.cpp`, существующему queue/recovery worker (F296-R06/R07). Regression в `apps/windows/Tests/GrafWindowsContractTests/DesktopUploadRecoveryTests.cpp` и `apps/windows/Tests/GrafWindowsContractTests/NativeCaptureStorageIntegrationTests.cpp`: default/user/operator effective, disable while awaiting, single-flight/debounce,20/50/200/5s/120s bounds, oldest-first,80%/reserve stop, unknown→keep, priority Stop/finalizer, same receipt/no double delete. Зависит от T130/T131, отдельное shared-file ownership согласование; без нового scheduler framework или cleanup по T127 warning alone. Baseline FR-028: 5 ГБ на устройство, warning 80%, critical 95%, резерв свободного диска min(10 ГБ, 10%), срок 7 дней; значения конфигурируемы. (Issue #8111)
 - [ ] T133 [US2] Выполнить целевую Windows native и installed MSIX/GRAF Dev parity приёмку T128–T132 по `quickstart.md` F296, сохранить отдельный `validation-*-f296-local-cache.md` с source/artifact/build/hash/actual exit/JUnit/UIA evidence (F296-R08). Cold full/partial restart/playback/pause/seek/close, manual+auto, account/delete/purge/update/rollback и existing T088/T110/T116–T118 регрессии; отсутствие доказательства остаётся OPEN/UNKNOWN. Не дописывать принадлежащий Main `validation-2026-11-16-stock-ffmpeg-native.md`; не закрывать native/installed/release по source или историческому Mac PASS. (Issue #8112)
 
+Дополнено 2026-12-10 (независимое ревью T129): exact wire v3 и канонический
+кодек проверены исполнением на `master` — PASS. Гейт T129 в целом **не
+закрыт**: до первого v3 writer и любого delete нужны BOTH-slot state machine
+(§4), typed partial consumers (§5), native physical identity (§3.3/§3.4) и
+фикстуры old-reader/rollback (§7). Ревью: `review-2026-12-10-t129-wire.md`.
+T130 остаётся закрытой до этих пунктов.
+
 Порядок: T128 → T129 → T130 → T131 → T132 → T133. До source Phase29
 независимый reviewer проверяет только новый checklist; автор не отмечает его.
 Issue sync Main16.11.2026: T128=#8107, T129=#8108, T130=#8109, T131=#8110,
