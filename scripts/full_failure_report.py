@@ -122,8 +122,8 @@ def summarize(summary):
         "complete": complete,
         "evidence_complete": bool(evidence.get("pr_selection")) and bool(evidence.get("same_sha_success")),
         "sc007_confirmed": bool(
-            complete and evidence.get("pr_selection") and units and unknown_share is not None
-            and unknown_share <= 0.1
+            complete and evidence.get("pr_selection") and evidence.get("same_sha_success")
+            and units and unknown_share is not None and unknown_share <= 0.1
         ),
         "units": units,
         "derived_excluded": derived,

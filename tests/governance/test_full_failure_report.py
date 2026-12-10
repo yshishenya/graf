@@ -220,3 +220,13 @@ def test_additional_failed_step_stays_unknown():
     assert [item["class"] for item in report["jobs"][0]["causes"]] == ["pr_gap", "unknown"]
     assert report["unknown_units"] == 1
     assert report["sc007_confirmed"] is False
+
+
+def test_partial_evidence_cannot_confirm_acceptance():
+    value = summary(job(91, "shard (1)", tests=["t/a.py::test_one"],
+                        selection={"t/a.py::test_one": "not_selected"}))
+    value["evidence"] = {"pr_selection": True, "same_sha_success": False}
+    report = load().summarize(value)
+    assert report["evidence_complete"] is False
+    assert report["sc007_confirmed"] is False
+    assert report["jobs"][0]["primary_class"] == "pr_gap"
