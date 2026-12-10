@@ -184,6 +184,17 @@
       <GrafRequiredNotice>true</GrafRequiredNotice>
     </Content>
   </ItemGroup>
+  <!-- A packaging project has no managed references of its own, yet
+       Microsoft.Common.targets resolves the implicit .NET Framework reference
+       System.Core and _CopyFilesMarkedCopyLocal drops it into the shared output
+       directory, from where the package picks it up. A native MSIX must not
+       redistribute a reference assembly. -->
+  <Target Name="DropManagedReferencesFromPackage" BeforeTargets="_CopyFilesMarkedCopyLocal"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <ItemGroup>
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" />
+    </ItemGroup>
+  </Target>
   <Target Name="ValidateGrafThirdPartyNotices" BeforeTargets="PrepareForBuild">
     <Error Condition="'%(Content.GrafRequiredNotice)' == 'true' and !Exists('%(Content.FullPath)')"
            Text="Required third-party notice is missing: %(Content.Identity)" />

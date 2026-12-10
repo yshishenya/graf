@@ -37,7 +37,11 @@ jobs:
       - name: Validate inputs
         shell: pwsh
         run: |
-          if ($env:PACKAGE_VERSION -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw 'version must have four numeric parts' }
+          # The MSIX identity schema is (0|[1-9][0-9]{0,3}|...): a leading zero
+          # is rejected by MakeAppx, not by the numeric range check.
+          if ($env:PACKAGE_VERSION -notmatch '^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$') {
+            throw 'version must have four numeric parts without leading zeros'
+          }
           foreach ($part in $env:PACKAGE_VERSION.Split('.')) { if ([int]$part -gt 65535) { throw 'version part above 65535' } }
           if ($env:FEED_BASE_URL -and $env:FEED_BASE_URL -notmatch '^https://[^/]+/.+$') { throw 'feed_base_url must be an https folder without a trailing slash' }
           "PACKAGE_VERSION=$env:PACKAGE_VERSION" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -147,8 +151,15 @@ jobs:
               'vcruntime140.dll', 'msvcp140.dll', 'WebView2Loader.dll',
               'avcodec-61.dll', 'avformat-61.dll', 'avutil-59.dll'
             )
+            # A native package must not redistribute managed reference assemblies.
+            # Microsoft.Common.targets resolves an implicit System.Core for the
+            # packaging project; the deny-list keeps the layout honest.
+            $managed = @($names | Where-Object {
+              $_ -match '(?i)^(System\.Core|System|mscorlib|System\.Runtime|System\.Private\.CoreLib)\.dll$'
+            })
             $missing = @($required | Where-Object { $names -notcontains $_ })
             if ($missing.Count -gt 0) { throw "MSIX is missing required payload files: $($missing -join ', ')" }
+            if ($managed.Count -gt 0) { throw "MSIX contains managed assemblies: $($managed -join ', ')" }
             $manifestEntry = $archive.GetEntry('AppxManifest.xml')
             $reader = New-Object IO.StreamReader($manifestEntry.Open())
             try { $manifestText = $reader.ReadToEnd() } finally { $reader.Dispose() }
