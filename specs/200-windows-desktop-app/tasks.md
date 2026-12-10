@@ -870,7 +870,10 @@ T128 допускается после общих gates; отдельный T129
 закрыт**: до первого v3 writer и любого delete нужны BOTH-slot state machine
 (§4), typed partial consumers (§5), native physical identity (§3.3/§3.4) и
 фикстуры old-reader/rollback (§7). Ревью: `review-2026-12-10-t129-wire.md`.
-T130 остаётся закрытой до этих пунктов.
+T130 остаётся закрытой до этих пунктов. Сделана первая часть: чистая
+классификация пар слотов по таблице §4 в `Storage/LocalCacheCleanupPair.*`
+с тестами `LocalCacheCleanupPairTests.cpp` (портируемый набор, 54/54).
+Чтение/публикация пары, partial consumers и physical identity открыты.
 
 Порядок: T128 → T129 → T130 → T131 → T132 → T133. До source Phase29
 независимый reviewer проверяет только новый checklist; автор не отмечает его.
