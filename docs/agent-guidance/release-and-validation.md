@@ -843,3 +843,9 @@ The pinned resource set (`infra/ci/resources/`) remains deferred: the manifest
 is empty until a trusted acquisition records real versions, sizes and SHA-256
 values, and consumers must not switch to it earlier. Until then the existing
 download-based preparation remains in force and its failures are not hidden.
+
+`scripts/release.sh prepare <версия>` выполняет только подготовку: заморозку,
+единственный `release-full`, решение `go` и снимок готового кандидата, без
+production. Отчёт `scripts/release_metrics.py` печатает `driver_phase` с
+раздельными `prepare_seconds` и `deploy_seconds`, чтобы быстрая выкладка за
+медленной подготовкой не выглядела быстрой.

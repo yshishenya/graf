@@ -154,3 +154,24 @@ def test_overlapping_explicit_membership_counts_each_commit_once():
     assert [item["sha"][0] for item in first["changes"]] == ["a"]
     assert [item["sha"][0] for item in second["changes"]] == ["b"]
     assert path["lead_hours"]["n"] == 2
+
+
+def test_driver_phase_split_names_prepare_and_deploy(tmp_path, report) -> None:
+    """A fast deploy behind a slow preparation must not look fast."""
+    folder = tmp_path / "timings" / ".dev" / "release"
+    folder.mkdir(parents=True)
+    (folder / "release-timing-2026.12.10.4.json").write_text(
+        json.dumps({"invocations": [{"id": "x", "outcome": "pass", "steps": [
+            {"name": "train", "duration_seconds": 120, "status": "done"},
+            {"name": "ci", "duration_seconds": 900, "status": "done"},
+            {"name": "deploy:dry-run", "duration_seconds": 1, "status": "done"},
+            {"name": "deploy:execute", "duration_seconds": 270, "status": "done"},
+            {"name": "publish", "duration_seconds": 60, "status": "done"},
+            {"name": "ready:record", "duration_seconds": None, "status": "done"},
+        ]}]}),
+        encoding="utf-8",
+    )
+    module = load()
+    built = module.build_report(report, str(tmp_path / "timings"))
+    phases = module.phase_seconds(built["driver"]["invocations"][0])
+    assert phases == {"prepare_seconds": 1020, "deploy_seconds": 331, "unknown_phase_seconds": 1}

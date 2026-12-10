@@ -20,6 +20,8 @@ usage: scripts/release.sh <YYYY.MM.DD.N> [options]
   --deploy            deploy to production after a clean dry run
   --no-app            skip building and attaching the macOS app update
   --from <step>       resume at a step: prep, train, ci, decide, deploy, publish
+  prepare             prepare the ready candidate and stop before any deploy
+                      (equivalent to --stop-after decide)
   --stop-after <step> stop once this step is done and preserve resumable state
   --skip-ready-snapshot deploy without the ready-candidate snapshot (emergency only)
 
@@ -46,6 +48,16 @@ resume_step=""
 stop_after=""
 skip_ready_state=false
 
+prepare_mode=false
+if [[ "${1:-}" == "prepare" ]]; then
+  # One explicit word for the first half of the release: everything up to the
+  # go decision and the ready-candidate record, and nothing on production.
+  prepare_mode=true
+  shift
+  [[ "${1:-}" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+$ ]] \
+    || { printf 'release: prepare needs a version like YYYY.MM.DD.N\n' >&2; exit 2; }
+fi
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --help|-h) usage; exit 0 ;;
@@ -59,6 +71,12 @@ while [[ $# -gt 0 ]]; do
     *) version="$1"; shift ;;
   esac
 done
+
+if [[ "$prepare_mode" == true ]]; then
+  [[ -z "$stop_after" ]] || { printf 'release: prepare does not combine with --stop-after\n' >&2; exit 2; }
+  [[ "$deploy" != true ]] || { printf 'release: prepare cannot deploy\n' >&2; exit 2; }
+  stop_after=decide
+fi
 
 [[ "$version" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+$ ]] \
   || { printf 'release: version must look like YYYY.MM.DD.N, got %s\n' "${version:-<empty>}" >&2; exit 2; }
