@@ -377,12 +377,14 @@ def test_a_fresh_commit_waits_for_master_full_instead_of_starting_a_second_check
 
 
 def test_a_version_that_could_not_be_published_is_refused_before_production(monkeypatch):
-    view = lambda code, text: monkeypatch.setattr(
-        SHIP.subprocess, 'run', lambda *_a, **_k: subprocess.CompletedProcess([], code, text, ''))
+    view = lambda code, text, error='': monkeypatch.setattr(
+        SHIP.subprocess, 'run', lambda *_a, **_k: subprocess.CompletedProcess([], code, text, error))
+    missing = lambda: view(1, '', 'release not found\n')
+    stable = '{"isDraft":false,"isPrerelease":false}'
     version = 'v2026.12.11.1'
     monkeypatch.setattr(SHIP, 'local_tag_commit', lambda _version: None)
     monkeypatch.setattr(SHIP, 'remote_tag_commit', lambda _version: OTHER)
-    view(1, '')
+    missing()
     with pytest.raises(SHIP.ShipError, match='другой коммит'):
         SHIP.require_version_free('owner/repo', version, SHA)
     # a tag left in this checkout would stop publishing after the deploy
@@ -393,22 +395,34 @@ def test_a_version_that_could_not_be_published_is_refused_before_production(monk
     monkeypatch.setattr(SHIP, 'local_tag_commit', lambda _version: SHA)
     SHIP.require_version_free('owner/repo', version, SHA)
     # a release without a tag on this commit
-    view(0, '{"isDraft":false}')
+    view(0, stable)
     with pytest.raises(SHIP.ShipError, match='уже существует'):
         SHIP.require_version_free('owner/repo', version, SHA)
     # a draft is never taken for a published release, even with the tag on this commit
     monkeypatch.setattr(SHIP, 'remote_tag_commit', lambda _version: SHA)
-    view(0, '{"isDraft":true}')
+    view(0, '{"isDraft":true,"isPrerelease":false}')
     with pytest.raises(SHIP.ShipError, match='черновик'):
         SHIP.require_version_free('owner/repo', version, SHA)
-    view(0, 'not json')
-    with pytest.raises(SHIP.ShipError, match='не удалось прочитать'):
+    # a prerelease is not the stable release either
+    view(0, '{"isDraft":false,"isPrerelease":true}')
+    with pytest.raises(SHIP.ShipError, match='предварительный'):
         SHIP.require_version_free('owner/repo', version, SHA)
+    for unreadable in ('not json', '{"isDraft":false}'):
+        view(0, unreadable)
+        with pytest.raises(SHIP.ShipError, match='не удалось прочитать'):
+            SHIP.require_version_free('owner/repo', version, SHA)
+    # only GitHub's own "not found" frees a number: a failed lookup says nothing
+    monkeypatch.setattr(SHIP, 'remote_tag_commit', lambda _version: None)
+    for error in ('', 'HTTP 502: Bad Gateway\n', 'error connecting to api.github.com\n', 'HTTP 401: Bad credentials\n'):
+        view(1, '', error)
+        with pytest.raises(SHIP.ShipError, match='не удалось проверить выпуск'):
+            SHIP.require_version_free('owner/repo', version, SHA)
+    monkeypatch.setattr(SHIP, 'remote_tag_commit', lambda _version: SHA)
     # a repeat for the same commit and an untouched number both pass
-    view(0, '{"isDraft":false}')
+    view(0, stable)
     SHIP.require_version_free('owner/repo', version, SHA)
     monkeypatch.setattr(SHIP, 'remote_tag_commit', lambda _version: None)
-    view(1, '')
+    missing()
     SHIP.require_version_free('owner/repo', version, SHA)
 
 
@@ -467,13 +481,15 @@ def test_publish_can_be_repeated_after_any_partial_failure(monkeypatch, tmp_path
     notes = tmp_path / 'notes.md'
     notes.write_text('notes')
     releases = []
-    draft = dict(json='{"isDraft":false}')
+    draft = dict(json='{"isDraft":false,"isPrerelease":false}')
     real_run = subprocess.run
 
     def fake_run(command, **kwargs):
         if command[0] == 'gh':
             if command[1:3] == ['release', 'view']:
-                return subprocess.CompletedProcess(command, 0 if releases else 1, draft['json'] if releases else '', '')
+                if not releases:
+                    return subprocess.CompletedProcess(command, 1, '', 'release not found\n')
+                return subprocess.CompletedProcess(command, 0, draft['json'], '')
             releases.append(command)
             return subprocess.CompletedProcess(command, 0, '', '')
         return real_run(command, **kwargs)
@@ -489,14 +505,20 @@ def test_publish_can_be_repeated_after_any_partial_failure(monkeypatch, tmp_path
     assert len(releases) == 1
     with pytest.raises(SHIP.ShipError, match='другой коммит'):
         SHIP.publish('owner/repo', 'v2026.12.11.1', run('rev-parse', 'HEAD~1'), notes)
-    draft['json'] = '{"isDraft":true}'                                # a draft is not a published release
+    draft['json'] = '{"isDraft":true,"isPrerelease":false}'          # a draft is not a published release
     with pytest.raises(SHIP.ShipError, match='черновиком'):
+        SHIP.publish('owner/repo', 'v2026.12.11.1', sha, notes)
+    draft['json'] = '{"isDraft":false,"isPrerelease":true}'          # neither is a prerelease
+    with pytest.raises(SHIP.ShipError, match='предварительный'):
         SHIP.publish('owner/repo', 'v2026.12.11.1', sha, notes)
     assert len(releases) == 1
 
 
-def run_main(monkeypatch, tmp_path, argv, *, deploy_fails=False, publish_fails=False):
-    """Drive the real main() with every outside effect replaced and recorded."""
+def run_main(monkeypatch, tmp_path, argv, *, deploy_fails=False, publish_fails=False, github=(None, 'absent')):
+    """Drive the real main() with every outside effect replaced and recorded.
+
+    `github` is what GitHub holds for the version: the commit of its tag and the state of its release.
+    """
     calls = []
     monkeypatch.setattr(SHIP, 'ROOT', tmp_path)
     monkeypatch.setattr(SHIP, 'STEPS', [])
@@ -512,6 +534,9 @@ def run_main(monkeypatch, tmp_path, argv, *, deploy_fails=False, publish_fails=F
     monkeypatch.setattr(SHIP, 'next_version', lambda _repo: 'v2026.12.11.1')
     monkeypatch.setattr(SHIP, 'require_version_free', lambda *_a: None)
     monkeypatch.setattr(SHIP, 'release_material', lambda *_a: (tmp_path / 'notes.md', 1, 'v2026.12.10.8'))
+    if github is not None:
+        monkeypatch.setattr(SHIP, 'remote_tag_commit', lambda _version: github[0])
+        monkeypatch.setattr(SHIP, 'release_state', lambda _repo, _version: github[1])
 
     def deploy(mode, *_a):
         calls.append(f'deploy:{mode}')
@@ -549,8 +574,40 @@ def test_a_failed_publish_is_finished_by_the_next_run_without_a_second_deploy(mo
     # Without --deploy the operator is told what is pending and nothing runs.
     code, calls = run_main(monkeypatch, tmp_path, [])
     assert code == 1 and calls == []
+    # A tag that reached GitHub without its release is still not a published release.
+    code, calls = run_main(monkeypatch, tmp_path, [], github=(SHA, 'absent'))
+    assert code == 1 and calls == []
     # With --deploy only the publication is finished, even though the same commit is still the tip.
-    monkeypatch.setattr(SHIP, 'remote_tag_commit', lambda _version: None)
     code, calls = run_main(monkeypatch, tmp_path, ['--deploy'])
     assert code == 0 and calls == ['publish']
     assert SHIP.unpublished() == []
+
+
+@pytest.mark.parametrize('record', [
+    dict(version='v2026.12.11.1', source_sha=SHA, deploy_result='pass'),                   # written by the first ship.py
+    dict(version='v2026.12.11.1', source_sha=SHA, deploy_result='pass', published=False),  # stopped right after publishing
+])
+def test_a_record_of_a_release_github_already_has_never_blocks_the_next_release(monkeypatch, tmp_path, capsys, record):
+    path = tmp_path / '.dev' / 'release' / f'ship-{SHA}.json'
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(record))
+    # The release is published on this commit: the record is completed and a normal run follows.
+    code, calls = run_main(monkeypatch, tmp_path, [], github=(SHA, 'published'))
+    assert code == 0 and calls == ['deploy:dry-run']
+    assert json.loads(path.read_text())['published'] is True
+    assert 'release_record=completed version=v2026.12.11.1' in capsys.readouterr().out
+    # The same record with the tag on another commit, or anything but a published release, stays pending.
+    for github in ((OTHER, 'published'), (SHA, 'draft'), (SHA, 'prerelease'), (None, 'absent')):
+        path.write_text(json.dumps(record))
+        code, calls = run_main(monkeypatch, tmp_path, [], github=github)
+        assert code == 1 and calls == []
+        assert [value['version'] for value in SHIP.unpublished()] == ['v2026.12.11.1']
+
+
+def test_a_release_lookup_that_failed_stops_the_run_before_production(monkeypatch, tmp_path, capsys):
+    path = tmp_path / '.dev' / 'release' / f'ship-{SHA}.json'
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(dict(version='v2026.12.11.1', source_sha=SHA, deploy_result='pass')))
+    code, calls = run_main(monkeypatch, tmp_path, ['--deploy'], github=None)
+    assert code == 1 and calls == []
+    assert 'не удалось' in capsys.readouterr().err
