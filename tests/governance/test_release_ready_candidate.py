@@ -157,6 +157,60 @@ def test_driver_prepares_images_and_hands_the_snapshot_to_the_deploy() -> None:
     assert 'cache-status --source-sha "$expected_sha" --expect "$expected_images"' in remote
 
 
+def run_image_preparation(tmp_path: Path, remote_output: str, remote_status: int = 0) -> subprocess.CompletedProcess:
+    """Run the driver's real prepare_server_images against a fake cd-remote."""
+    driver = (ROOT / 'scripts/release.sh').read_text(encoding='utf-8')
+    start = driver.index('prepare_server_images() {')
+    function = driver[start:driver.index('\n}\n', start) + 3]
+    remote = tmp_path / 'infra/scripts/cd-remote.sh'
+    remote.parent.mkdir(parents=True)
+    remote.write_text(f"#!/usr/bin/env bash\ncat <<'EOF'\n{remote_output}EOF\nexit {remote_status}\n", encoding='utf-8')
+    remote.chmod(0o755)
+    script = (
+        'set -euo pipefail\nskip_image_prepare=false\nimage_args=()\n'
+        + function
+        + 'prepare_server_images\nprintf "args=%s\\n" "${image_args[*]}"\n'
+    )
+    return subprocess.run(['bash', '-c', script], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+
+
+RUNTIME = 'sha256:' + '1' * 64
+MEDIA = 'sha256:' + '2' * 64
+
+
+def test_image_preparation_accepts_both_release_images(tmp_path: Path) -> None:
+    proc = run_image_preparation(
+        tmp_path,
+        f'prepare_images_result=pass\nrelease_image=runtime {RUNTIME}\n'
+        f'release_image=media-runtime {MEDIA}\nimages_source=built\n',
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert 'release_images_prepared=2' in proc.stdout
+    assert f'args=--image runtime={RUNTIME} --image media-runtime={MEDIA}' in proc.stdout
+
+
+@pytest.mark.parametrize('lines', [
+    f'release_image=runtime {RUNTIME}\n',
+    f'release_image=runtime {RUNTIME}\nrelease_image=runtime {MEDIA}\n',
+    '',
+])
+def test_image_preparation_refuses_an_incomplete_set(tmp_path: Path, lines: str) -> None:
+    proc = run_image_preparation(tmp_path, 'prepare_images_result=pass\n' + lines)
+    assert proc.returncode == 1
+    assert 'неполный набор' in proc.stderr
+    assert 'release_images_prepared=' not in proc.stdout
+
+
+def test_image_preparation_stops_when_the_host_fails(tmp_path: Path) -> None:
+    proc = run_image_preparation(
+        tmp_path,
+        f'release_image=runtime {RUNTIME}\nrelease_image=media-runtime {MEDIA}\n',
+        remote_status=1,
+    )
+    assert proc.returncode == 1
+    assert 'не удалось подготовить серверные образы' in proc.stderr
+
+
 def test_cd_remote_refuses_a_missing_ready_snapshot(tmp_path: Path) -> None:
     proc = subprocess.run(
         ['bash', str(ROOT / 'infra/scripts/cd-remote.sh'), '--dry-run', '--branch', 'master',

@@ -803,7 +803,7 @@ prepare_server_images() {
     printf 'release_images_prepare=skipped_by_operator\n'
     return 0
   fi
-  local log line name digest
+  local log line name digest seen_runtime=false seen_media=false count=0
   log="$(mktemp)"
   if ! infra/scripts/cd-remote.sh --prepare-images --branch master | tee "$log" | tail -4; then
     rm -f "$log"
@@ -818,14 +818,23 @@ prepare_server_images() {
         name="${name%% *}"
         if [[ -n "$name" && -n "$digest" ]]; then
           image_args+=(--image "${name}=${digest}")
+          count=$((count + 1))
+          case "$name" in
+            runtime) seen_runtime=true ;;
+            media-runtime) seen_media=true ;;
+          esac
         fi
         ;;
     esac
   done < "$log"
   rm -f "$log"
-  [[ ${#image_args[@]} -eq 2 ]] \
-    || { printf 'release: подготовка серверных образов вернула неполный набор\n' >&2; exit 1; }
-  printf 'release_images_prepared=%s\n' "${#image_args[@]}"
+  # Exactly the two release targets, each once.  Count images, not array
+  # elements: every image adds two entries (--image and name=digest).
+  if [[ "$count" -ne 2 || "$seen_runtime" != true || "$seen_media" != true ]]; then
+    printf 'release: подготовка серверных образов вернула неполный набор\n' >&2
+    exit 1
+  fi
+  printf 'release_images_prepared=%s\n' "$count"
 }
 
 if [[ "$resume_step" != "publish" && "$resume_step" != "deploy" ]]; then
