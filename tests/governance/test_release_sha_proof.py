@@ -376,16 +376,54 @@ def test_a_fresh_commit_waits_for_master_full_instead_of_starting_a_second_check
     assert SHIP.dispatch_allowed('owner/repo', SHA, now)              # it skipped this commit
 
 
-def test_a_taken_version_is_refused_before_production(monkeypatch):
+def test_a_version_that_could_not_be_published_is_refused_before_production(monkeypatch):
+    view = lambda code, text: monkeypatch.setattr(
+        SHIP.subprocess, 'run', lambda *_a, **_k: subprocess.CompletedProcess([], code, text, ''))
+    version = 'v2026.12.11.1'
+    monkeypatch.setattr(SHIP, 'local_tag_commit', lambda _version: None)
     monkeypatch.setattr(SHIP, 'remote_tag_commit', lambda _version: OTHER)
+    view(1, '')
     with pytest.raises(SHIP.ShipError, match='другой коммит'):
-        SHIP.require_version_free('owner/repo', 'v2026.12.11.1', SHA)
+        SHIP.require_version_free('owner/repo', version, SHA)
+    # a tag left in this checkout would stop publishing after the deploy
     monkeypatch.setattr(SHIP, 'remote_tag_commit', lambda _version: None)
-    monkeypatch.setattr(SHIP.subprocess, 'run', lambda *_a, **_k: subprocess.CompletedProcess([], 0, '{"isDraft":true}', ''))
+    monkeypatch.setattr(SHIP, 'local_tag_commit', lambda _version: OTHER)
+    with pytest.raises(SHIP.ShipError, match='локальный тег'):
+        SHIP.require_version_free('owner/repo', version, SHA)
+    monkeypatch.setattr(SHIP, 'local_tag_commit', lambda _version: SHA)
+    SHIP.require_version_free('owner/repo', version, SHA)
+    # a release without a tag on this commit
+    view(0, '{"isDraft":false}')
     with pytest.raises(SHIP.ShipError, match='уже существует'):
-        SHIP.require_version_free('owner/repo', 'v2026.12.11.1', SHA)
-    monkeypatch.setattr(SHIP.subprocess, 'run', lambda *_a, **_k: subprocess.CompletedProcess([], 1, '', 'not found'))
-    SHIP.require_version_free('owner/repo', 'v2026.12.11.1', SHA)
+        SHIP.require_version_free('owner/repo', version, SHA)
+    # a draft is never taken for a published release, even with the tag on this commit
+    monkeypatch.setattr(SHIP, 'remote_tag_commit', lambda _version: SHA)
+    view(0, '{"isDraft":true}')
+    with pytest.raises(SHIP.ShipError, match='черновик'):
+        SHIP.require_version_free('owner/repo', version, SHA)
+    view(0, 'not json')
+    with pytest.raises(SHIP.ShipError, match='не удалось прочитать'):
+        SHIP.require_version_free('owner/repo', version, SHA)
+    # a repeat for the same commit and an untouched number both pass
+    view(0, '{"isDraft":false}')
+    SHIP.require_version_free('owner/repo', version, SHA)
+    monkeypatch.setattr(SHIP, 'remote_tag_commit', lambda _version: None)
+    view(1, '')
+    SHIP.require_version_free('owner/repo', version, SHA)
+
+
+def test_the_default_version_date_is_utc_on_any_host(monkeypatch):
+    monkeypatch.setattr(SHIP, 'published_tags', lambda _repo: [])
+    monkeypatch.setattr(SHIP, 'out', lambda *_args, **_kwargs: '')
+
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert tz is dt.timezone.utc          # the host's own time zone must not matter
+            return dt.datetime(2026, 12, 11, 23, 59, tzinfo=dt.timezone.utc)
+
+    monkeypatch.setattr(SHIP.dt, 'datetime', Clock)
+    assert SHIP.next_version('owner/repo') == 'v2026.12.11.1'
 
 
 def git_repo(tmp_path):
@@ -429,12 +467,13 @@ def test_publish_can_be_repeated_after_any_partial_failure(monkeypatch, tmp_path
     notes = tmp_path / 'notes.md'
     notes.write_text('notes')
     releases = []
+    draft = dict(json='{"isDraft":false}')
     real_run = subprocess.run
 
     def fake_run(command, **kwargs):
         if command[0] == 'gh':
             if command[1:3] == ['release', 'view']:
-                return subprocess.CompletedProcess(command, 0 if releases else 1, '', '')
+                return subprocess.CompletedProcess(command, 0 if releases else 1, draft['json'] if releases else '', '')
             releases.append(command)
             return subprocess.CompletedProcess(command, 0, '', '')
         return real_run(command, **kwargs)
@@ -450,6 +489,10 @@ def test_publish_can_be_repeated_after_any_partial_failure(monkeypatch, tmp_path
     assert len(releases) == 1
     with pytest.raises(SHIP.ShipError, match='другой коммит'):
         SHIP.publish('owner/repo', 'v2026.12.11.1', run('rev-parse', 'HEAD~1'), notes)
+    draft['json'] = '{"isDraft":true}'                                # a draft is not a published release
+    with pytest.raises(SHIP.ShipError, match='черновиком'):
+        SHIP.publish('owner/repo', 'v2026.12.11.1', sha, notes)
+    assert len(releases) == 1
 
 
 def run_main(monkeypatch, tmp_path, argv, *, deploy_fails=False, publish_fails=False):
