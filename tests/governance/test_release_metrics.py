@@ -175,3 +175,20 @@ def test_driver_phase_split_names_prepare_and_deploy(tmp_path, report) -> None:
     built = module.build_report(report, str(tmp_path / "timings"))
     phases = module.phase_seconds(built["driver"]["invocations"][0])
     assert phases == {"prepare_seconds": 1020, "deploy_seconds": 331, "unknown_phase_seconds": 1}
+
+
+def test_draft_attach_counts_as_preparation(tmp_path, report) -> None:
+    folder = tmp_path / "timings" / ".dev" / "release"
+    folder.mkdir(parents=True)
+    (folder / "release-timing-2026.12.11.1.json").write_text(
+        json.dumps({"invocations": [{"id": "x", "outcome": "pass", "steps": [
+            {"name": "app-attach:draft", "duration_seconds": 200, "status": "done"},
+            {"name": "deploy:execute", "duration_seconds": 270, "status": "done"},
+            {"name": "publish:draft-check", "duration_seconds": 2, "status": "done"},
+        ]}]}),
+        encoding="utf-8",
+    )
+    module = load()
+    built = module.build_report(report, str(tmp_path / "timings"))
+    phases = module.phase_seconds(built["driver"]["invocations"][0])
+    assert phases == {"prepare_seconds": 200, "deploy_seconds": 272, "unknown_phase_seconds": 0}

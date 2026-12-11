@@ -169,6 +169,25 @@ def test_interleaved_writers_keep_their_own_history(tmp_path):
         assert len(own) == 9 and any("release_result=failed" in line for line in own)
 
 
+@pytest.mark.parametrize(("failures", "code"), [(3, 0), (99, 1)])
+def test_creating_open_retries_spurious_enoent(tmp_path, monkeypatch, timing, failures, code):
+    # macOS can answer openat(O_CREAT) with ENOENT while another writer creates
+    # the same new name. Retry that, but still fail quietly if it never clears.
+    real_open = timing.os.open
+    seen = []
+
+    def flaky(path, flags, *args, **kwargs):
+        if path.startswith("driver-") and len(seen) < failures:
+            seen.append(path)
+            raise FileNotFoundError(2, "No such file or directory", path)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(timing.os, "open", flaky)
+    assert timing.main([VERSION, KEY, "start"]) == code
+    assert len(seen) == min(failures, 16)
+    assert (tmp_path / TIMING).exists() == (code == 0)
+
+
 def test_busy_log_times_out_quietly_and_preserves_history(tmp_path):
     emit(tmp_path, "start")
     paths = [tmp_path / p for p in (TIMING, LOG)]
@@ -372,3 +391,13 @@ def test_ready_and_image_steps_are_typed(tmp_path):
     journal = (tmp_path / LOG).read_text()
     assert "release_step=images:prepare" in journal
     assert "release_step=ready:record" in journal
+
+
+def test_draft_attach_steps_are_typed(tmp_path):
+    # F302/T007: signing into the draft is a preparation step, the second draft
+    # check a publication step; both must keep the journal on.
+    for event in ["start", "step-start app-attach", "step-done app-attach:draft",
+                  "step-start publish", "step-done publish:draft-check", "finish 0 pass"]:
+        emit(tmp_path, *event.split())
+    (inv,) = rows(tmp_path)
+    assert [step["name"] for step in inv["steps"]] == ["app-attach:draft", "publish:draft-check"]

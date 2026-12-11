@@ -145,6 +145,104 @@ def test_snapshot_without_images_still_verifies(tmp_path: Path) -> None:
     assert verify(output) == 0
 
 
+DRAFT_ZIP = 'sha256:' + '3' * 64
+DRAFT_FEED = 'sha256:' + '4' * 64
+
+
+def draft_snapshot(tmp_path: Path) -> Path:
+    paths = records(tmp_path)
+    output = tmp_path / 'ready.json'
+    assert STATE.main(['--output', str(output), 'write', '--version', '2026.12.10.2', '--source-sha', SOURCE,
+                       '--candidate', str(paths['candidate']), '--decision', str(paths['decision']),
+                       '--evidence', str(paths['evidence']),
+                       '--draft-asset', f'GRAF-2026.12.10.2.zip={DRAFT_ZIP}',
+                       '--draft-asset', f'graf-appcast.xml={DRAFT_FEED}']) == 0
+    return output
+
+
+def verify_draft(output: Path, *assets: str) -> int:
+    argv = ['--output', str(output), 'verify', '--version', '2026.12.10.2', '--source-sha', SOURCE]
+    for asset in assets:
+        argv += ['--draft-asset', asset]
+    return STATE.main(argv)
+
+
+def test_draft_assets_are_recorded_and_verified(tmp_path: Path) -> None:
+    output = draft_snapshot(tmp_path)
+    assert json.loads(output.read_text())['draft_assets'] == {
+        'GRAF-2026.12.10.2.zip': DRAFT_ZIP, 'graf-appcast.xml': DRAFT_FEED}
+    assert verify_draft(output, f'GRAF-2026.12.10.2.zip={DRAFT_ZIP}', f'graf-appcast.xml={DRAFT_FEED}') == 0
+
+
+@pytest.mark.parametrize('live', [
+    (),
+    (f'GRAF-2026.12.10.2.zip={DRAFT_ZIP}',),
+    (f'GRAF-2026.12.10.2.zip={DRAFT_ZIP}', f'graf-appcast.xml={DRAFT_ZIP}'),
+    (f'GRAF-2026.12.10.2.zip={DRAFT_ZIP}', f'graf-appcast.xml={DRAFT_FEED}', f'extra.txt={DRAFT_FEED}'),
+])
+def test_a_missing_changed_or_extra_draft_file_blocks(tmp_path: Path, live: tuple[str, ...]) -> None:
+    output = draft_snapshot(tmp_path)
+    with pytest.raises(SystemExit):
+        verify_draft(output, *live)
+
+
+@pytest.mark.parametrize('value', ['no-digest', 'graf.zip=md5:1', '../x=' + DRAFT_ZIP])
+def test_draft_asset_record_must_name_a_file_and_a_digest(value: str) -> None:
+    with pytest.raises(SystemExit):
+        STATE.draft_asset_record([value])
+
+
+def test_a_local_signed_file_must_match_the_draft(tmp_path: Path) -> None:
+    signed = tmp_path / 'graf-appcast.xml'
+    signed.write_text('<rss/>\n')
+    output = tmp_path / 'ready.json'
+    paths = records(tmp_path)
+    base = ['--output', str(output), 'write', '--version', '2026.12.10.2', '--source-sha', SOURCE,
+            '--candidate', str(paths['candidate']), '--decision', str(paths['decision']),
+            '--evidence', str(paths['evidence'])]
+    with pytest.raises(SystemExit):
+        STATE.main(base + ['--draft-asset', f'graf-appcast.xml={DRAFT_FEED}',
+                           '--local-asset', f'graf-appcast.xml={signed}'])
+    real = STATE.sha256(signed)
+    assert STATE.main(base + ['--draft-asset', f'graf-appcast.xml={real}',
+                              '--local-asset', f'graf-appcast.xml={signed}']) == 0
+    signed.write_text('<rss>changed</rss>\n')
+    with pytest.raises(SystemExit):
+        STATE.main(['--output', str(output), 'verify', '--version', '2026.12.10.2', '--source-sha', SOURCE,
+                    '--draft-asset', f'graf-appcast.xml={real}', '--local-asset', f'graf-appcast.xml={signed}'])
+
+
+def test_server_only_check_defers_the_draft_to_the_driver(tmp_path: Path, capsys) -> None:
+    output = draft_snapshot(tmp_path)
+    assert STATE.main(['--output', str(output), 'verify', '--version', '2026.12.10.2', '--source-sha', SOURCE,
+                       '--server-inputs-only']) == 0
+    assert 'draft_assets=deferred_to_driver' in capsys.readouterr().out
+
+
+def test_cd_remote_dry_run_accepts_a_snapshot_with_a_signed_draft(tmp_path: Path) -> None:
+    # The deployment script re-checks the snapshot itself; a prepared draft must
+    # not make every real deploy fail with ready_snapshot_invalid.
+    head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    paths = records(tmp_path)
+    for name in ('candidate', 'decision'):
+        data = json.loads(paths[name].read_text())
+        data['source_sha'] = head
+        paths[name].write_text(json.dumps(data))
+    output = tmp_path / 'ready.json'
+    assert STATE.main(['--output', str(output), 'write', '--version', '2026.12.10.2', '--source-sha', head,
+                       '--candidate', str(paths['candidate']), '--decision', str(paths['decision']),
+                       '--evidence', str(paths['evidence']),
+                       '--draft-asset', f'graf-appcast.xml={DRAFT_FEED}']) == 0
+    proc = subprocess.run(
+        ['bash', str(ROOT / 'infra/scripts/cd-remote.sh'), '--dry-run', '--branch', 'master',
+         '--ready-snapshot', str(output), '--version', '2026.12.10.2'],
+        cwd=ROOT, capture_output=True, text=True, timeout=60,
+    )
+    assert 'reason=ready_snapshot_invalid' not in proc.stdout, (proc.stdout, proc.stderr)
+    assert 'draft_assets=deferred_to_driver' in proc.stdout
+    assert 'deploy_result=dry_run' in proc.stdout
+
+
 def test_driver_prepares_images_and_hands_the_snapshot_to_the_deploy() -> None:
     driver = (ROOT / 'scripts/release.sh').read_text(encoding='utf-8')
     remote = (ROOT / 'infra/scripts/cd-remote.sh').read_text(encoding='utf-8')

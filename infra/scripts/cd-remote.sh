@@ -285,8 +285,10 @@ if [[ -n "$READY_SNAPSHOT_PATH" ]]; then
     exit 1
   fi
   READY_SHA="${EXPECTED_SHA:-$(git rev-parse HEAD)}"
+  # The signed app draft is not a server input: the release driver checks its
+  # files against the snapshot itself before and after the deploy.
   if ! python3 scripts/release_candidate_state.py --output "$READY_SNAPSHOT_PATH" verify \
-      --version "$READY_VERSION" --source-sha "$READY_SHA"; then
+      --version "$READY_VERSION" --source-sha "$READY_SHA" --server-inputs-only; then
     echo "deploy_result=blocked"
     echo "reason=ready_snapshot_invalid"
     exit 1

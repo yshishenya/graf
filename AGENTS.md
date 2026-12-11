@@ -124,6 +124,14 @@ available as local diagnostic/fallback lanes; `infra/scripts/cd-remote.sh
 --dry-run` is required before production execution, and
 `./scripts/prepare-release.sh YYYY.MM.DD.N` prepares product releases.
 
+Auto-fix в приложении Claude Code включён по умолчанию. После `gh pr create`
+агент проверяет `get_status`, при необходимости привязывает PR через `bind_pr`
+и включает `set_monitor` с `auto_fix: true` и URL PR, не спрашивая отдельно.
+Если приложение отказывает (PR открыт не аккаунтом владельца), агент называет
+причину в отчёте. Это разрешение только на Auto-fix: автослияние
+(`auto_merge`) без прямой просьбы не включать, PR не сливать и CI вручную не
+опрашивать.
+
 Public GRAF macOS distribution is Developer ID-only. Notarization, stapling,
 Gatekeeper, Sparkle signature, and live appcast checks are mandatory; the full
 procedure is in `macos-notarization.md`. Never publish a non-notarized build.
