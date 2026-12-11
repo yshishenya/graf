@@ -1,7 +1,7 @@
 name: master-full
 
 # Every commit that lands on master gets the authoritative full check on its
-# own, keyed by the commit ("sha-<commit>"). release-full already refuses to run
+# own, keyed by the commit ("rc-sha-<commit>"). release-full already refuses to run
 # the same key twice, so this means exactly one full check per commit, and a
 # release can use a proof that already exists instead of starting a new one.
 # This workflow only starts that run: it checks out nothing and runs no code
@@ -39,5 +39,5 @@ jobs:
             exit 0
           fi
           gh workflow run release-full.yml --repo "$GITHUB_REPOSITORY" --ref master \
-            -f "candidate_id=sha-${PUSHED_SHA}" -f "requested_sha=${PUSHED_SHA}"
-          echo "master_full=dispatched candidate_id=sha-${PUSHED_SHA}"
+            -f "candidate_id=rc-sha-${PUSHED_SHA}" -f "requested_sha=${PUSHED_SHA}"
+          echo "master_full=dispatched candidate_id=rc-sha-${PUSHED_SHA}"

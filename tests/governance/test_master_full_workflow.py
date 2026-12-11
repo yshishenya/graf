@@ -50,11 +50,11 @@ def test_only_master_pushes_start_it_and_it_runs_no_repository_code():
 def test_the_full_check_is_keyed_by_the_commit(tmp_path):
     result, calls = run_step(tmp_path, SHA)
     assert result.returncode == 0, result.stderr
-    assert f'master_full=dispatched candidate_id=sha-{SHA}' in result.stdout
+    assert f'master_full=dispatched candidate_id=rc-sha-{SHA}' in result.stdout
     dispatch = [line for line in calls if line.startswith('workflow run')]
     assert dispatch == [
         f'workflow run release-full.yml --repo owner/repo --ref master '
-        f'-f candidate_id=sha-{SHA} -f requested_sha={SHA}'
+        f'-f candidate_id=rc-sha-{SHA} -f requested_sha={SHA}'
     ]
 
 
@@ -68,4 +68,8 @@ def test_a_superseded_push_starts_nothing(tmp_path):
 def test_the_key_is_accepted_by_release_full():
     reserve = (ROOT / '.github/workflows/release-full.yml').read_text()
     pattern = re.search(r'\[\[ "\$CANDIDATE_ID" =~ \^(.+?)\$ \]\]', reserve).group(1)
-    assert re.fullmatch(pattern, f'sha-{SHA}')
+    assert re.fullmatch(pattern, f'rc-sha-{SHA}')
+    # The same key must be usable as the image-attempt identity on the server.
+    images = (ROOT / 'infra/scripts/release-images.py').read_text()
+    image_pattern = re.search(r'CANDIDATE_ID = re\.compile\(r"(.+?)"\)', images).group(1)
+    assert re.fullmatch(image_pattern, f'rc-sha-{SHA}')
