@@ -420,3 +420,9 @@ Full/выпуск/F273/T0 остаются отдельными открытым
 ## T116 — немедленный отказ отката БД
 
 - [X] T116 [US2] После независимого `checklists/database-rollback-error.md`, scoped analyze и sync существующей #6989 воспроизвести потерю ошибки настоящего `rollback_feature_database()` в `apps/server/tests/integration/test_deployment_readiness_gates.py`; явно вернуть ошибки downgrade/query/drop в `infra/scripts/cd-remote-runtime.sh` до следующих операций; проверить RED/GREEN, успешный путь трёх ролей, compatibility success/failure, весь readiness и связанные image/smoke/backup/RLS контракты без новых skips, Bash/Ruff/process/fragment, независимые review/converge и required exact PR gates. Full/CD/T0 не входят в локальную приёмку. (FR-008/FR-048/SC-021) (Issue #6989)
+
+## T119 — ограниченный повтор подготовки браузеров
+
+- [X] T119 [US2] Подключить один ограниченный повтор подтверждённого пакетного 404 Ubuntu в подготовке PR и обоих заданий release-full. Проверить поведение реальных команд workflow, отказ при неопределённости, новый кандидат и сохранение доказательства покрытия. (Issue #8206)
+
+Приёмка T119 (2026-12-10): защищённые проверки PR #8207 прошли на `718ac4e4d`/`ccd1cf911`, слияние дерева подтверждено; новый кандидат `e2243d9e` прошёл `release-full` без повторов, а браузеры подготовлены во всех трёх местах. Повтор срабатывает только при подтверждённом 404 `.deb`; локально 19 сценариев, 550 проверок governance зелёные.

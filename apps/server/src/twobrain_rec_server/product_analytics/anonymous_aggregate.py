@@ -466,11 +466,11 @@ def reportable_aggregate_criteria() -> tuple[Any, ...]:
     )
 
 
-def build_minimum_bucket_size_disclosure(*, suppressed_buckets: int = 0) -> dict[str, Any]:
-    """Report caveat text for the minimum bucket size rule (FR-057)."""
+def build_minimum_bucket_size_disclosure(*, suppressed_buckets: int | None = None) -> dict[str, Any]:
+    """Describe FR-057; an unmeasured count remains unknown."""
     return {
         "minimum_bucket_size": MINIMUM_AGGREGATE_BUCKET_SIZE,
-        "suppressed_buckets": int(suppressed_buckets),
+        "suppressed_buckets": None if suppressed_buckets is None else int(suppressed_buckets),
         "caveat": (
             "Buckets with fewer visits than the minimum bucket size are not disclosed, "
             "so the reported totals are a lower bound."
