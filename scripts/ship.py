@@ -46,6 +46,8 @@ import release_sha_proof as proof  # noqa: E402
 
 CALVER = re.compile(r"v(\d{4})\.(\d{2})\.(\d{2})\.([1-9]\d*)")
 FRAGMENT = re.compile(r"changes/unreleased/F\d+\.yaml")
+# Lines of the deploy script worth showing while it runs: its phase and result markers.
+PROGRESS = re.compile(r"(?:deploy|remote|release)_[a-z_]+=\S")
 POLL_SECONDS = 30
 APPEAR_SECONDS = 240
 # master-full needs about a minute after a merge before its run is visible.
@@ -281,6 +283,9 @@ def deploy(mode: str, decision: Path, evidence: Path, expected: str) -> str:
         tail: list[str] = []
         for line in process.stdout:
             handle.write(line)
+            handle.flush()  # the log must be readable while a five-minute deploy is still running
+            if PROGRESS.match(line):
+                print(line.rstrip("\n"), flush=True)
             tail = (tail + [line.rstrip("\n")])[-8:]
         code = process.wait()
     text = log.read_text(encoding="utf-8")
