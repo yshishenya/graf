@@ -39,6 +39,16 @@ ACCOUNT_MODULES = (
     CABINET + "web_routes/account_merge.py",
     CABINET + "web_routes/provider_links.py",
 )
+# Every public page, redirect and measurement contract. A change under public/ used
+# to reach only the full release run, where the redirect contract failed late.
+PUBLIC_WEB = tuple(f"tests/contract/{name}" for name in (
+    "test_public_analytics_consent_enforcement.py",
+    "test_public_guide_navigation.py",
+    "test_public_guides_hub.py",
+    "test_public_organic_measurement.py",
+    "test_public_traffic_measurement_contract.py",
+    "test_public_yandex_webmaster_verification.py",
+))
 GROUPS = {
     "cabinet-shell": (ASSETS,),
     "settings": (
@@ -52,10 +62,11 @@ GROUPS = {
     "openapi-contract": (OPENAPI_DRIFT,),
     "copy-conventions": (COPY_CONVENTION,),
     "account-routes": (ACCOUNT_ROUTES,),
+    "public-web": PUBLIC_WEB,
 }
 # Proofs that build the real application and therefore need the disposable
 # PostgreSQL runner; the remaining groups run without a database.
-DATABASE_TARGETS = frozenset({OPENAPI_DRIFT})
+DATABASE_TARGETS = frozenset({OPENAPI_DRIFT, *PUBLIC_WEB})
 REQUIRED_TESTS = {
     ASSETS: RAIL_TEST,
     GROUPS["calendar-auto-context"][1]:
@@ -120,6 +131,7 @@ def select_tests(paths: list[str], covered: list[str], root: Path = ROOT) -> dic
         openapi = path.startswith("apps/server/src/twobrain_rec_server/api/") or path in {
             "apps/server/src/twobrain_rec_server/main.py", OPENAPI_CONTRACT,
         }
+        public_web = path.startswith(PUBLIC)
         copy = path.startswith((CABINET + "templates/", PUBLIC + "templates/")) or path in COPY_MODULES
         account = path in ACCOUNT_MODULES or path.startswith((CABINET + "templates/", PUBLIC + "templates/"))
         for group, targets in GROUPS.items():
@@ -129,6 +141,7 @@ def select_tests(paths: list[str], covered: list[str], root: Path = ROOT) -> dic
                     or (openapi and group == "openapi-contract")
                     or (copy and group == "copy-conventions")
                     or (account and group == "account-routes")
+                    or (public_web and group == "public-web")
                     or path in {"apps/server/" + t for t in targets}):
                 matches.setdefault(group, []).append(path)
     selected = sorted({target for group in matches for target in GROUPS[group]}
