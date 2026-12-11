@@ -90,7 +90,9 @@ and a missing merge base fail before tests; moving `origin/master` cannot change
 the selected diff. Manual dispatch retains a null event base and diagnostic
 default selection, not PR/merge-group provenance. Server lint and compile run
 once before selected server tests with the same commands and scope; a static
-failure stops before those tests. Proven title/body-only edits run a cheap scope
+failure stops before those tests. Since F304 the code workflows no longer start on
+title/body edits; the text-reuse path below remains only so that older runs in
+release history still verify. Proven title/body-only edits run a cheap scope
 step, trusted metadata and source-proof verification in the existing fixed-name
 `governance-fast` and `macos-pr` checks. They do not enter code-job concurrency,
 install test resources, repeat product tests or create new source receipts.
@@ -291,11 +293,15 @@ python3 scripts/validate-pr-metadata.py /path/to/pr-body.md \
   --title "<точный заголовок PR>"
 ```
 
-Строка `Exact source SHA` должна быть отдельной строкой вида
-`- Exact source SHA: \`<40 hex>\`` без точки, запятой или другого текста после
-закрывающего обратного апострофа. После каждого нового коммита SHA в описании
-нужно обновить и дождаться всех обязательных GitHub checks; старая проверка не
-доказывает корректность нового SHA.
+Строка `Exact source SHA` в описании больше не обязательна и не сверяется (F304):
+точный коммит уже записан в доказательстве проверки `pr-metadata`. Старую строку можно
+оставить, после нового коммита править её не нужно.
+
+Правка заголовка или описания запускает только `pr-metadata`. `governance-fast` и
+`macos-pr` на правку текста не запускаются: их результат остаётся привязан к коммиту.
+Смена целевой ветки PR тоже не запускает их сама — после неё нужен новый коммит или
+ручной перезапуск проверок; до этого проверка перед слиянием отказывает из-за
+несовпадения основы.
 
 The PR must record the selected risk/validation lane, commands, result, and
 commit SHA. The required `governance-fast`, `macos-pr` and `pr-metadata` GitHub checks must agree
@@ -500,9 +506,37 @@ Workflow `master-full` на каждый `push` в master сам запуска�
   сразу, обычным PR, не дожидаясь выпуска.
 - Если master ушёл вперёд раньше, чем запуск стартовал, запуск пропускается
   (`master_full=superseded`): новый коммит получает собственный.
-- Прежний путь выпуска пока запускает свой `release-full` для замороженного кандидата,
-  как раньше. Использование доказательства `rc-sha-<коммит>` в выпуске — следующая задача
-  F304 (`specs/304-trunk-ready-release/plan.md`).
+- Прежний путь выпуска запускает свой `release-full` для замороженного кандидата, как
+  раньше. Новый путь `scripts/ship.py` использует готовое доказательство `rc-sha-<коммит>`.
+
+### Выпуск одной командой (F304)
+
+Серверный выпуск текущего коммита master:
+
+```sh
+scripts/ship.py            # проверки и пробный прогон, ничего не меняет
+scripts/ship.py --deploy   # то же, затем выкладка в production и публикация
+```
+
+Команда выполняется из чистого checkout ветки master, совпадающего с `origin/master`.
+
+1. Берёт полный CI этого коммита с ключом `rc-sha-<коммит>`. Идущий запуск ждёт,
+   отсутствующий запускает, упавший не принимает никогда. Собственного полного CI выпуск
+   не запускает, повторного на тот же коммит не бывает.
+2. Номер версии — следующий свободный за сегодня (UTC). Заметки собираются из фрагментов
+   `changes/unreleased/`, появившихся или изменённых после предыдущего выпуска. Отдельного
+   PR подготовки нет: выкладывается ровно тот коммит, который прошёл проверку.
+3. `cd-remote.sh --dry-run`, затем `--execute` с входом `--sha-proof`. Сценарий выкладки сам
+   сверяет запись решения, доказательство и байты артефакта на GitHub; расхождение
+   блокирует выкладку до любых действий на сервере.
+4. Только после `deploy_result=pass` ставится тег и публикуется выпуск GitHub.
+
+Если команда прервалась после успешной выкладки, повторный запуск на том же коммите не
+выкладывает заново, а только доводит публикацию.
+
+Обновление приложения macOS в такой выпуск не входит. Оно выпускается реже и пока идёт
+прежним путём `scripts/release.sh`. Прежний путь целиком остаётся рабочим до приёмки
+нового (три выпуска подряд).
 
 ### Full CI decision rule
 

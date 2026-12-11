@@ -10,6 +10,7 @@ REMOTE_HOST="${TWOBRAIN_DEPLOY_HOST:-2brain.dev}"
 REMOTE_PATH="${TWOBRAIN_DEPLOY_PATH:-/opt/projects/2brain-rec}"
 CANDIDATE_PATH="${GRAF_RELEASE_CANDIDATE:-}"
 EVIDENCE_PATH="${GRAF_RELEASE_EVIDENCE:-}"
+SHA_PROOF_PATH="${GRAF_RELEASE_SHA_PROOF:-}"
 READY_SNAPSHOT_PATH="${GRAF_RELEASE_READY_SNAPSHOT:-}"
 READY_VERSION=""
 EXPECTED_IMAGES=""
@@ -64,6 +65,10 @@ while [[ "$#" -gt 0 ]]; do
       EVIDENCE_PATH="${2:-}"
       shift 2
       ;;
+    --sha-proof)
+      SHA_PROOF_PATH="${2:-}"
+      shift 2
+      ;;
     --ready-snapshot)
       READY_SNAPSHOT_PATH="${2:-}"
       shift 2
@@ -80,8 +85,14 @@ while [[ "$#" -gt 0 ]]; do
 done
 MODE="${MODE:-dry-run}"
 
+if [[ -n "$CANDIDATE_PATH" && -n "$SHA_PROOF_PATH" ]]; then
+  echo "deploy_result=blocked"
+  echo "reason=conflicting_release_approvals"
+  exit 1
+fi
+
 if [[ "$MODE" == forward-* ]]; then
-  if [[ "$BRANCH" != "master" || -z "$CANDIDATE_PATH" || "$SKIP_LOCAL_CI" == "1" ]]; then
+  if [[ "$BRANCH" != "master" || ( -z "$CANDIDATE_PATH" && -z "$SHA_PROOF_PATH" ) || "$SKIP_LOCAL_CI" == "1" ]]; then
     echo "${MODE//-/_}_result=blocked"
     echo "reason=${MODE//-/_}_requires_master_candidate_and_full_ci"
     exit 1
@@ -101,7 +112,7 @@ if [[ ( "$MODE" == "execute" || "$MODE" == "prepare-images" ) && "$BRANCH" != "m
   exit 1
 fi
 
-if [[ "$MODE" == "execute" && -z "$CANDIDATE_PATH" ]]; then
+if [[ "$MODE" == "execute" && -z "$CANDIDATE_PATH" && -z "$SHA_PROOF_PATH" ]]; then
   echo "deploy_result=blocked"
   echo "reason=release_candidate_required"
   exit 1
@@ -276,6 +287,58 @@ PY
   echo "release_candidate=go"
 fi
 
+if [[ -n "$SHA_PROOF_PATH" ]]; then
+  # Proof by commit (F304): the full check ran for this exact master commit
+  # under the key rc-sha-<commit>. The decision record and the evidence are
+  # checked against each other, and the evidence bytes against GitHub itself,
+  # before the dry run or any production command.
+  PROOF_SHA="${EXPECTED_SHA:-$(git rev-parse HEAD)}"
+  [[ -f "$SHA_PROOF_PATH" ]] || { echo "deploy_result=blocked"; echo "reason=sha_proof_missing"; exit 1; }
+  [[ -n "$EVIDENCE_PATH" ]] || EVIDENCE_PATH=".dev/ci-evidence/authoritative-rc-sha-${PROOF_SHA}.json"
+  [[ -f "$EVIDENCE_PATH" ]] || {
+    echo "deploy_result=blocked"
+    echo "reason=authoritative_full_evidence_missing"
+    exit 1
+  }
+  if ! IMAGE_RELEASE_IDENTITY="$(python3 - "$SHA_PROOF_PATH" "$EVIDENCE_PATH" "$PROOF_SHA" <<'PY'
+import hashlib
+import json
+import pathlib
+import sys
+
+decision_path, evidence_path = map(pathlib.Path, sys.argv[1:3])
+sha = sys.argv[3].lower()
+decision_bytes = decision_path.read_bytes()
+evidence_bytes = evidence_path.read_bytes()
+decision = json.loads(decision_bytes)
+evidence = json.loads(evidence_bytes)
+full_digest = "sha256:" + hashlib.sha256(evidence_bytes).hexdigest()
+if not isinstance(decision, dict) or decision.get("status") != "go":
+    raise SystemExit("the release decision does not grant go")
+if decision.get("candidate_id") != f"rc-sha-{sha}" or decision.get("source_sha") != sha:
+    raise SystemExit("the release decision belongs to another commit")
+if decision.get("full_evidence_digest") != full_digest:
+    raise SystemExit("the full-check evidence digest differs from the decision record")
+if evidence.get("candidate_id") != decision["candidate_id"] or evidence.get("requested_sha") != sha:
+    raise SystemExit("the full-check evidence belongs to another commit")
+print(decision["candidate_id"], "sha256:" + hashlib.sha256(decision_bytes).hexdigest(), full_digest)
+PY
+)"; then
+    echo "deploy_result=blocked"
+    echo "reason=sha_proof_invalid"
+    exit 1
+  fi
+  if ! python3 scripts/release_sha_proof.py verify --sha "$PROOF_SHA" --evidence "$EVIDENCE_PATH" >/dev/null; then
+    echo "deploy_result=blocked"
+    echo "reason=sha_proof_not_confirmed_by_github"
+    exit 1
+  fi
+  read -r IMAGE_CANDIDATE_ID IMAGE_DECISION_DIGEST IMAGE_FULL_DIGEST <<<"$IMAGE_RELEASE_IDENTITY"
+  echo "authoritative_full_evidence=$EVIDENCE_PATH"
+  REUSE_AUTHORITATIVE_FULL=1
+  echo "release_sha_proof=go"
+fi
+
 if [[ -n "$READY_SNAPSHOT_PATH" ]]; then
   # Re-check the prepared candidate here, before the dry run or any production
   # command, so a deploy invoked directly also refuses a moved or aged input.
@@ -312,13 +375,13 @@ deploy_result=dry_run
 remote_host=$REMOTE_HOST
 remote_path=$REMOTE_PATH
 branch=$BRANCH
-candidate=${CANDIDATE_PATH:-required_for_execute}
+candidate=${CANDIDATE_PATH:-${SHA_PROOF_PATH:-required_for_execute}}
 local_ci=$([[ "$SKIP_LOCAL_CI" == "1" ]] && echo skipped_incident_only || { [[ "$REUSE_AUTHORITATIVE_FULL" == "1" ]] && echo authoritative_full_reused || echo authoritative_full_required; })
 posthog_stack_handoff=dry_run_metadata_only
 posthog_stack_contract=infra/posthog/docker-compose.posthog.yml
 posthog_stack_runtime_source=official_posthog_hobby_generated_compose_required
 posthog_stack_execute=requires_explicit_release_approval
-candidate_gates=$([[ -n "$CANDIDATE_PATH" ]] && echo passed || echo not_supplied)
+candidate_gates=$([[ -n "$CANDIDATE_PATH" || -n "$SHA_PROOF_PATH" ]] && echo passed || echo not_supplied)
 steps=clean_worktree,branch_sync,pinned_sha,local_ci,remote_fetch,backup,runtime_secret_group,runtime_service_secret_permissions,runtime_db_secret_provision,media_storage_secret_provision,compose_config_secret_scan,migration_head,runtime_db_role_bootstrap,runtime_db_identity,initial_dispatch_closed,temporal_readiness,processing_worker_readiness,image_capability,profile_contract,media_worker_readiness_control,production_smoke,automatic_dispatch_open,guarded_rollback,runtime_secret_env_scan,public_health,automatic_retry_post_deploy,backfill_inventory_post_deploy,range_playback_post_deploy,normalization_cleanup_post_deploy,candidate_validation,authoritative_full_evidence_validation
 EOF
   exit 0
