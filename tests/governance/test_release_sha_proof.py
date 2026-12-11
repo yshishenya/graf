@@ -514,7 +514,7 @@ def test_publish_can_be_repeated_after_any_partial_failure(monkeypatch, tmp_path
     assert len(releases) == 1
 
 
-def run_main(monkeypatch, tmp_path, argv, *, deploy_fails=False, publish_fails=False, github=(None, 'absent'), order=None):
+def run_main(monkeypatch, tmp_path, argv, *, deploy_fails=False, publish_fails=False, github=(None, 'absent')):
     """Drive the real main() with every outside effect replaced and recorded.
 
     `github` is what GitHub holds for the version: the commit of its tag and the state of its release.
@@ -530,11 +530,7 @@ def run_main(monkeypatch, tmp_path, argv, *, deploy_fails=False, publish_fails=F
     monkeypatch.setattr(SHIP, 'out', lambda *_a, **_k: SHA)
     evidence_file = tmp_path / 'evidence.json'
     evidence_file.write_text('{}')
-    def ensure_proof(*_a, **_k):
-        order is None or order.append('full-check')
-        return evidence_file, dict(url='u', run_id=RUN)
-
-    monkeypatch.setattr(SHIP, 'ensure_proof', ensure_proof)
+    monkeypatch.setattr(SHIP, 'ensure_proof', lambda *_a, **_k: (evidence_file, dict(url='u', run_id=RUN)))
     monkeypatch.setattr(SHIP, 'next_version', lambda _repo: 'v2026.12.11.1')
     monkeypatch.setattr(SHIP, 'require_version_free', lambda *_a: None)
     monkeypatch.setattr(SHIP, 'release_material', lambda *_a: (tmp_path / 'notes.md', 1, 'v2026.12.10.8'))
@@ -544,7 +540,6 @@ def run_main(monkeypatch, tmp_path, argv, *, deploy_fails=False, publish_fails=F
 
     def deploy(mode, *_a):
         calls.append(f'deploy:{mode}')
-        order is None or order.append(f'deploy:{mode}')
         if mode == 'execute' and deploy_fails:
             raise SHIP.ShipError('выкладка не дала deploy_result=pass')
         return ''
@@ -554,18 +549,6 @@ def run_main(monkeypatch, tmp_path, argv, *, deploy_fails=False, publish_fails=F
         if publish_fails:
             raise SHIP.ShipError('сеть')
 
-    class FakePreparation:
-        """Stands for the image build on the server; `order` (when given) records how it is used."""
-        def start(self):
-            order is None or order.append('prepare:start')
-
-        def finish(self):
-            order is None or order.append('prepare:finish')
-
-        def stop(self):
-            order is None or order.append('prepare:stop')
-
-    monkeypatch.setattr(SHIP, 'Preparation', FakePreparation)
     monkeypatch.setattr(SHIP, 'deploy', deploy)
     monkeypatch.setattr(SHIP, 'publish', publish)
     return SHIP.main(), calls
@@ -628,61 +611,3 @@ def test_a_release_lookup_that_failed_stops_the_run_before_production(monkeypatc
     code, calls = run_main(monkeypatch, tmp_path, ['--deploy'], github=None)
     assert code == 1 and calls == []
     assert 'не удалось' in capsys.readouterr().err
-
-
-def test_the_images_are_built_beside_the_full_check_and_only_for_a_deploy(monkeypatch, tmp_path):
-    order = []
-    code, _calls = run_main(monkeypatch, tmp_path, ['--deploy'], order=order)
-    assert code == 0
-    assert order == ['prepare:start', 'full-check', 'deploy:dry-run', 'prepare:finish', 'deploy:execute', 'prepare:stop']
-    order.clear()
-    code, _calls = run_main(monkeypatch, tmp_path, [], order=order)          # a check-only run never touches the server
-    assert code == 0 and 'prepare:start' not in order and 'prepare:finish' not in order
-
-
-def test_a_stopped_release_never_leaves_the_image_build_running(monkeypatch, tmp_path):
-    order = []
-    code, _calls = run_main(monkeypatch, tmp_path, ['--deploy'], deploy_fails=True, order=order)
-    assert code == 1 and order[-1] == 'prepare:stop'
-
-
-def preparation(monkeypatch, tmp_path, *, code, log_text):
-    monkeypatch.setattr(SHIP, 'ROOT', tmp_path)
-    started = []
-
-    class Process:
-        returncode = code
-
-        def wait(self, timeout=None):
-            return code
-
-        def poll(self):
-            return code
-
-        def terminate(self):
-            started.append('terminate')
-
-    def popen(command, **kwargs):
-        started.append(command)
-        kwargs['stdout'].write(log_text)
-        return Process()
-
-    monkeypatch.setattr(SHIP.subprocess, 'Popen', popen)
-    return SHIP.Preparation(), started
-
-
-def test_the_image_build_uses_the_guarded_script_for_the_exact_branch_and_reports_its_result(monkeypatch, tmp_path, capsys):
-    prep, started = preparation(monkeypatch, tmp_path, code=0, log_text='images_source=cache\nprepare_images_result=pass\n')
-    prep.start()
-    assert started == [['infra/scripts/cd-remote.sh', '--prepare-images', '--branch', 'master']]
-    prep.finish()
-    assert 'images_prepare=ready' in capsys.readouterr().out
-    prep.finish()                                       # finishing twice is harmless
-
-
-@pytest.mark.parametrize('code, log_text', [(1, 'prepare_images_result=pass\n'), (0, 'images_source=build\n'), (0, '')])
-def test_a_failed_image_build_is_only_a_lost_head_start(monkeypatch, tmp_path, capsys, code, log_text):
-    prep, _started = preparation(monkeypatch, tmp_path, code=code, log_text=log_text)
-    prep.start()
-    prep.finish()                                       # no exception: the deploy builds the images itself
-    assert 'images_prepare=failed' in capsys.readouterr().out

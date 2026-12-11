@@ -12,8 +12,7 @@ What it does, in order:
 2. works out the version and the release notes from the change fragments that
    appeared since the previous release - there is no release-preparation commit,
    so the deployed commit is exactly the one that was checked;
-3. runs the existing guarded deploy (`cd-remote.sh`: dry run, then execute); with --deploy the
-   server images are built beside the wait for the full check, so the deploy finds them ready;
+3. runs the existing guarded deploy (`cd-remote.sh`: dry run, then execute);
 4. only after `deploy_result=pass` pushes the tag and publishes the release.
 
 A full check that failed only because GitHub lost a job (no runner, runner shut
@@ -92,53 +91,6 @@ def preflight() -> str:
     if sha != tip:
         raise ShipError(f"локальный master ({sha[:12]}) отличается от origin/master ({tip[:12]}): выполните git pull --ff-only")
     return sha
-
-
-class Preparation:
-    """Build the server images while the full check is still running.
-
-    The deploy builds the images itself when they are not ready, which costs
-    two to three minutes inside the window where production is being changed.
-    `cd-remote.sh --prepare-images` builds the very same images for the exact
-    commit in a separate worktree on the server and touches no service, so it
-    can run beside the wait for the full check.  It is only a head start: when
-    it fails or is skipped, the deploy builds the images as before.
-    """
-
-    def __init__(self) -> None:
-        self.process: subprocess.Popen | None = None
-        self.log = ROOT / ".dev" / "release" / "ship-prepare.log"
-        self.started = 0.0
-
-    def start(self) -> None:
-        self.log.parent.mkdir(parents=True, exist_ok=True)
-        self.started = time.time()
-        with self.log.open("w", encoding="utf-8") as handle:
-            self.process = subprocess.Popen(["infra/scripts/cd-remote.sh", "--prepare-images", "--branch", "master"],
-                                            cwd=ROOT, stdout=handle, stderr=subprocess.STDOUT)
-        print("images_prepare=started (образы собираются, пока идёт проверка)", flush=True)
-
-    def finish(self) -> None:
-        """Wait for the preparation; report, but never stop the release because of it."""
-        if self.process is None:
-            return
-        code = self.process.wait()
-        self.process = None
-        text = self.log.read_text(encoding="utf-8", errors="replace").splitlines()
-        seconds = int(time.time() - self.started)
-        if code == 0 and "prepare_images_result=pass" in text:
-            print(f"images_prepare=ready duration_seconds={seconds}", flush=True)
-        else:
-            print(f"images_prepare=failed (выкладка соберёт образы сама); журнал: {self.log.relative_to(ROOT)}", flush=True)
-
-    def stop(self) -> None:
-        if self.process is not None and self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-        self.process = None
 
 
 def dispatch_allowed(repository: str, sha: str, now: float | None = None) -> bool:
@@ -494,7 +446,6 @@ def main() -> int:
     started = time.time()
     version = "unknown"
     deployed = False
-    preparation = Preparation()
     try:
         subprocess.run(["git", "fetch", "--quiet", "--tags", "origin", "master"], check=True, cwd=ROOT)
         repository = proof.repository_from_origin()
@@ -514,8 +465,6 @@ def main() -> int:
         with step("preflight"):
             sha = preflight()
             print(f"source_sha={sha}")
-        if args.deploy:
-            preparation.start()
         with step("full-check"):
             evidence, current = ensure_proof(repository, sha, wait=not args.no_wait)
         with step("version-and-notes"):
@@ -532,8 +481,6 @@ def main() -> int:
             print(f"\nship_result=ready version={version} source_sha={sha}\n"
                   "Проверки и пробный прогон чисты. Выкладка в production: scripts/ship.py --deploy")
             return 0
-        with step("images:wait"):
-            preparation.finish()
         with step("deploy:execute"):
             # Last look before production: the number must still be free.
             require_version_free(repository, version, sha)
@@ -552,7 +499,6 @@ def main() -> int:
                   "Повторите scripts/ship.py --deploy: он доведёт только публикацию.", file=sys.stderr)
         return 1
     finally:
-        preparation.stop()
         timing = ROOT / ".dev" / "release" / f"ship-timing-{version}.json"
         timing.parent.mkdir(parents=True, exist_ok=True)
         timing.write_text(json.dumps(dict(version=version, total_seconds=int(time.time() - started), steps=STEPS),
