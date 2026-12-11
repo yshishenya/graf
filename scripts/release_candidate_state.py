@@ -95,6 +95,48 @@ def image_record(values: list[str] | None) -> dict[str, str]:
     return images
 
 
+ASSET_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def draft_asset_record(values: list[str] | None) -> dict[str, str]:
+    """Files on the draft release, by asset name, each with its digest.
+
+    F302/T007: preparation signs the app update and uploads it to the draft
+    release, so the deploy only has to publish.  The snapshot binds every draft
+    file; the deploy refuses when a file was added, removed or replaced.
+    """
+    assets: dict[str, str] = {}
+    for value in values or []:
+        name, separator, digest = value.partition("=")
+        if not separator or not ASSET_NAME_RE.fullmatch(name) or not DIGEST_RE.fullmatch(digest):
+            fail(f"draft asset must look like name=sha256:<digest>, got {value}")
+        if name in assets:
+            fail(f"draft asset record repeats {name}")
+        assets[name] = digest
+    return assets
+
+
+def local_asset_paths(values: list[str] | None) -> dict[str, pathlib.Path]:
+    paths: dict[str, pathlib.Path] = {}
+    for value in values or []:
+        name, separator, path = value.partition("=")
+        if not separator or not ASSET_NAME_RE.fullmatch(name) or not path:
+            fail(f"local asset must look like name=path, got {value}")
+        if name in paths:
+            fail(f"local asset repeats {name}")
+        paths[name] = pathlib.Path(path)
+    return paths
+
+
+def check_local_assets(expected: dict[str, str], values: list[str] | None, moment: str) -> None:
+    """The signed files the publish step later serves must be the draft bytes."""
+    for name, path in local_asset_paths(values).items():
+        if name not in expected:
+            fail(f"local asset {name} is not on the prepared draft release")
+        if not path.is_file() or sha256(path) != expected[name]:
+            fail(f"local signed file {name} differs from the draft release {moment}: {path}")
+
+
 def write(args: argparse.Namespace) -> int:
     candidate = pathlib.Path(args.candidate)
     evidence = pathlib.Path(args.evidence)
@@ -108,12 +150,17 @@ def write(args: argparse.Namespace) -> int:
         fail("decision record does not grant go for this candidate")
     if not evidence.is_file():
         fail(f"authoritative full evidence is missing: {evidence}")
+    draft_assets = draft_asset_record(args.draft_asset)
+    if args.local_asset and not draft_assets:
+        fail("local signed files were named but no draft release files were recorded")
+    check_local_assets(draft_assets, args.local_asset, "at preparation")
     record = {
         "schema_version": SCHEMA_VERSION,
         "created_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "version": args.version,
         "source_sha": source_sha,
         "images": image_record(args.image),
+        "draft_assets": draft_assets,
         "candidate_path": str(candidate.resolve()),
         "candidate_digest": sha256(candidate),
         "decision_path": str(decision.resolve()),
@@ -174,9 +221,28 @@ def verify(args: argparse.Namespace) -> int:
             fail(f"prepared {label} changed after preparation: {path}")
     if args.require_environment and record.get("environment") != environment_identity():
         fail("preparation environment differs from the deployment environment")
+    prepared_draft = record.get("draft_assets") or {}
+    draft_state = str(len(prepared_draft))
+    if prepared_draft and args.server_inputs_only:
+        # The deployment script re-checks the snapshot for the server inputs
+        # only: it never publishes the app.  The release driver checks the draft
+        # files itself in deploy:ready and again right before un-drafting.
+        draft_state = "deferred_to_driver"
+    elif prepared_draft:
+        # The draft was signed during preparation, so the deploy publishes it as
+        # it is.  The live draft must hold exactly the recorded files: an extra,
+        # missing or replaced file means someone touched it after preparation.
+        if not args.draft_asset:
+            fail("the prepared draft release was not checked: pass its live files with --draft-asset")
+        live = draft_asset_record(args.draft_asset)
+        if live != prepared_draft:
+            changed = sorted(set(live) ^ set(prepared_draft) | {n for n in live if live.get(n) != prepared_draft.get(n)})
+            fail("draft release files changed after preparation: " + ", ".join(changed))
+        check_local_assets(prepared_draft, args.local_asset, "after preparation")
     print(
         f"release_state=ready source={source_sha} version={args.version} "
-        f"age_seconds={int(age.total_seconds())} images={len(record.get('images') or {})}"
+        f"age_seconds={int(age.total_seconds())} images={len(record.get('images') or {})} "
+        f"draft_assets={draft_state}"
     )
     return 0
 
@@ -194,12 +260,17 @@ def main(argv: list[str] | None = None) -> int:
     write_parser.add_argument("--image", action="append")
     write_parser.add_argument("--app-zip")
     write_parser.add_argument("--app-pkg")
+    write_parser.add_argument("--draft-asset", action="append")
+    write_parser.add_argument("--local-asset", action="append")
     verify_parser = commands.add_parser("verify")
     verify_parser.add_argument("--version", required=True)
     verify_parser.add_argument("--source-sha", required=True)
     verify_parser.add_argument("--require-environment", action="store_true")
     verify_parser.add_argument("--app-zip")
     verify_parser.add_argument("--app-pkg")
+    verify_parser.add_argument("--draft-asset", action="append")
+    verify_parser.add_argument("--local-asset", action="append")
+    verify_parser.add_argument("--server-inputs-only", action="store_true")
     args = parser.parse_args(argv)
     return write(args) if args.command == "write" else verify(args)
 

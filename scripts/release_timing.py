@@ -13,15 +13,17 @@ import sys
 import time
 
 
-STEPS = {"prep", "train", "ci", "decide", "images", "ready", "deploy", "publish"}
+STEPS = {"prep", "train", "ci", "decide", "images", "app-attach", "ready", "deploy", "publish"}
 COMPLETIONS = STEPS | {
     "prep:sync",
     "prep:merge",
     "images:prepare",
+    "app-attach:draft",
     "ready:record",
     "deploy:ready",
     "deploy:dry-run",
     "deploy:execute",
+    "publish:draft-check",
     "publish:app-attach",
     "publish:appcast",
 }

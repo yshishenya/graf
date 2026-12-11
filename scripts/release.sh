@@ -95,6 +95,10 @@ release_was_public_before_run=false
 release_tag_owned_by_run=false
 release_publication_started=false
 release_stop_requested=false
+# A deploy that started production actions and did not report pass leaves no
+# signed draft behind: the next attempt prepares a fresh one.
+deploy_execute_started=false
+deploy_execute_passed=false
 candidate_file=""
 
 # Only driver-owned events enter the journal. Do not tee arbitrary tool output:
@@ -148,6 +152,7 @@ cleanup_unpublished_release() {
   [[ -n "${app_build_log:-}" ]] && rm -f "$app_build_log" || true
   [[ -n "${app_sign_log:-}" ]] && rm -f "$app_sign_log" || true
   [[ -n "${release_notes_file:-}" ]] && rm -f "$release_notes_file" || true
+  delete_draft_after_failed_deploy "$status"
   [[ "$release_published" == "true" || "$release_was_public_before_run" == "true" || "$release_publication_started" == "true" || "$release_stop_requested" == "true" ]] && return "$status"
   abandon_unpublished_candidate
   [[ "$release_tag_owned_by_run" == "true" ]] || return "$status"
@@ -161,6 +166,22 @@ cleanup_unpublished_release() {
     git tag -d "$tag" >/dev/null 2>&1 || true
   fi
   return "$status"
+}
+
+# F302/T007: preparation signs the app update into the draft release.  When the
+# production deploy then fails, that signed draft must not survive: it would be
+# published by a later run against a deploy that never passed.  Only a draft is
+# deleted, never a public release, and the tag stays (gh keeps it by default);
+# a refusal before production actions keeps the draft.
+delete_draft_after_failed_deploy() {
+  local status="$1"
+  [[ "$status" != 0 && "$deploy_execute_started" == true && "$deploy_execute_passed" != true ]] || return 0
+  [[ "$release_published" != true && "$release_publication_started" != true \
+     && "$release_was_public_before_run" != true ]] || return 0
+  [[ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)" == "true" ]] || return 0
+  printf 'release_cleanup=deleting_draft tag=%s reason=deploy_failed\n' "$tag" >&2
+  gh release delete "$tag" --yes >/dev/null 2>&1 \
+    || printf 'release_cleanup=draft_delete_failed tag=%s\n' "$tag" >&2
 }
 
 # A frozen candidate is an immutable record and is never rewritten.  Preparing
@@ -610,6 +631,10 @@ app_sign_log=""
 # Digests of the server images prepared for this exact SHA, when preparation
 # built them ahead of the deploy.
 image_args=()
+# F302/T007: the files of the draft release that preparation signed and
+# uploaded, as snapshot arguments, and whether this run accepted them.
+draft_args=()
+app_attached_ready=false
 upload_release_input() {
   # The signer reads the candidate archive and the release notes from the release
   # itself, so both must be attached before it runs.  The asset name is set by
@@ -773,23 +798,182 @@ record_ready_state() {
     --candidate "$candidate_file" --decision "$decision" \
     --evidence ".dev/ci-evidence/authoritative-${cid}.json" \
     ${image_args[@]+"${image_args[@]}"} \
+    ${draft_args[@]+"${draft_args[@]}"} \
     --app-zip "$app/GRAF-${version}-candidate.zip" \
     --app-pkg "$app/GRAF-${version}.pkg"
   step_done "ready:record"
 }
 
+# ------------------------------------------------- F302/T007: signed draft
+
+# The signed files the publish step serves later; the signer leaves them here
+# and uploads the same bytes to the draft release.
+signed_asset_names() {
+  printf '%s\n' "GRAF-${version}.zip" graf-appcast.xml \
+    "GRAF-${version}.sha256" "GRAF-${version}-signing-attestation.json"
+}
+
+# Every file on the draft release as name=sha256:<digest>.  GitHub reports the
+# digest of an uploaded asset; an asset without one is downloaded and hashed,
+# never trusted by name.  A missing draft or a failed request is an error.
+# Which release the snapshot is compared with: the draft (true) until it is
+# published, then the published release itself (false), so a retried
+# publication after a failed appcast step checks the very same files.
+release_assets_draft=true
+draft_asset_records() {
+  local repo rows name digest url
+  repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" || return 1
+  rows="$(gh api --paginate "repos/${repo}/releases?per_page=100" \
+    --jq '.[]|select(.tag_name=="'"$tag"'" and .draft=='"$release_assets_draft"')|.assets[]|[.name, (.digest // "none"), .url]|join(" ")')" \
+    || return 1
+  [[ -n "$rows" ]] || return 1
+  # Space-separated with an explicit "none": names, digests and URLs hold no
+  # spaces, and read must not merge an empty middle field the way it merges
+  # repeated tabs.
+  while read -r name digest url; do
+    [[ -n "$name" && -n "$digest" && -n "$url" ]] || return 1
+    if [[ "$digest" == none ]]; then
+      digest="sha256:$(gh api --header 'Accept: application/octet-stream' "$url" | shasum -a 256 | awk '{print $1}')" \
+        || return 1
+    fi
+    printf '%s=%s\n' "$name" "$digest"
+  done <<<"$rows"
+}
+
+# Snapshot arguments for the draft: every live draft file plus the local signed
+# files that must hold the same bytes.
+collect_draft_args() {
+  local records line name dir="$root/apps/macos/.build/updates"
+  draft_args=()
+  records="$(draft_asset_records)" || return 1
+  while IFS= read -r line; do
+    if [[ -n "$line" ]]; then
+      draft_args+=(--draft-asset "$line")
+    fi
+  done <<<"$records"
+  while IFS= read -r name; do
+    draft_args+=(--local-asset "${name}=${dir}/${name}")
+  done < <(signed_asset_names)
+}
+
+# True when the draft already carries the complete signed set for this exact
+# source: every signed file equals the local bytes, the signing attestation
+# names the source SHA and the candidate archive on the draft is the one built
+# for it.  Only then may a repeated preparation skip signing; a draft left by an
+# older attempt never passes for the current one.
+draft_signed_set_matches() {
+  local records name local_digest dir="$root/apps/macos/.build/updates" candidate
+  records="$(draft_asset_records 2>/dev/null)" || return 1
+  while IFS= read -r name; do
+    [[ -f "$dir/$name" && ! -L "$dir/$name" ]] || return 1
+    local_digest="sha256:$(shasum -a 256 "$dir/$name" | awk '{print $1}')"
+    grep -Fxq "${name}=${local_digest}" <<<"$records" || return 1
+  done < <(signed_asset_names)
+  python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("commit") == sys.argv[2] else 1)' \
+    "$dir/GRAF-${version}-signing-attestation.json" "${source_sha:-}" 2>/dev/null || return 1
+  candidate="$(app_notary_dir)/final/GRAF-${version}-candidate.zip"
+  [[ -f "$candidate" ]] || return 1
+  local_digest="sha256:$(shasum -a 256 "$candidate" | awk '{print $1}')"
+  grep -Fxq "GRAF-${version}-candidate.zip=${local_digest}" <<<"$records" || return 1
+  return 0
+}
+
+attach_app_to_draft() {
+  # Signing and upload touch only the draft release: nothing becomes public
+  # here.  The release itself and the appcast follow the passed deploy.
+  if [[ "$with_app" != true ]]; then
+    printf 'release_app_attach=skipped reason=no_app\n'
+    return 0
+  fi
+  if draft_signed_set_matches; then
+    printf 'release_app_attach=reused tag=%s\n' "$tag"
+  else
+    # A child process keeps errexit active inside app_sign (a condition would
+    # switch it off), and the exit trap still stops it on interruption.
+    app_sign &
+    app_sign_pid="$!"
+    if ! wait "$app_sign_pid"; then
+      app_sign_pid=""
+      printf 'release: не удалось подписать обновление и загрузить его в черновик %s\n' "$tag" >&2
+      exit 1
+    fi
+    app_sign_pid=""
+  fi
+  draft_signed_set_matches \
+    || { printf 'release: черновик %s не содержит полный подписанный набор\n' "$tag" >&2; exit 1; }
+  app_attached_ready=true
+  collect_draft_args \
+    || { printf 'release: не удалось прочитать файлы черновика %s\n' "$tag" >&2; exit 1; }
+  local count=0 item
+  for item in "${draft_args[@]}"; do
+    if [[ "$item" == --draft-asset ]]; then count=$((count + 1)); fi
+  done
+  printf 'release_app_attach=draft tag=%s files=%s\n' "$tag" "$count"
+}
+
+# A signed draft is published only after a deploy of the same source passed.
+# The record survives between runs, so a resumed "--from publish" cannot make
+# a prepared draft public without a passed deploy.
+deploy_pass_record=".dev/release/deploy-pass-${version}.json"
+record_deploy_pass() {
+  python3 - "$deploy_pass_record" "$version" "$source_sha" <<'PY'
+import datetime as dt
+import json
+import pathlib
+import sys
+
+path, version, source = sys.argv[1:]
+pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
+pathlib.Path(path).write_text(json.dumps({
+    "version": version,
+    "source_sha": source,
+    "deploy_result": "pass",
+    "recorded_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+}, indent=2) + "\n", encoding="utf-8")
+PY
+}
+require_deploy_pass() {
+  python3 - "$deploy_pass_record" "$version" "$source_sha" <<'PY' \
+    || { printf 'release: черновик %s подписан при подготовке, но выкладка этого SHA не прошла; публикация остановлена\n' "$tag" >&2; exit 1; }
+import json
+import sys
+
+path, version, source = sys.argv[1:]
+try:
+    record = json.load(open(path, encoding="utf-8"))
+except (OSError, ValueError):
+    raise SystemExit(1)
+ok = record.get("version") == version and record.get("source_sha") == source and record.get("deploy_result") == "pass"
+raise SystemExit(0 if ok else 1)
+PY
+}
+
+ready_snapshot_has_draft() {
+  python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("draft_assets") else 1)' \
+    ".dev/release/ready-${version}.json" 2>/dev/null
+}
+
 require_ready_state() {
   [[ "$skip_ready_state" == true ]] && { printf 'release_ready_snapshot=skipped_by_operator\n'; return 0; }
-  local state=".dev/release/ready-${version}.json" app decision
+  local state=".dev/release/ready-${version}.json" app decision prepared_draft=false
   app="$(app_notary_dir)/final"
   decision="$(ls -t .dev/release/decisions/*.decision.json | head -1)"
   if [[ -z "${source_sha:-}" ]]; then
     source_sha="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source_sha'])" "$decision")"
   fi
+  draft_args=()
+  if ready_snapshot_has_draft; then
+    prepared_draft=true
+    collect_draft_args \
+      || { printf 'release: не удалось прочитать файлы черновика %s\n' "$tag" >&2; exit 1; }
+  fi
   python3 scripts/release_candidate_state.py --output "$state" verify \
     --version "$version" --source-sha "$source_sha" --require-environment \
+    ${draft_args[@]+"${draft_args[@]}"} \
     --app-zip "$app/GRAF-${version}-candidate.zip" \
     --app-pkg "$app/GRAF-${version}.pkg"
+  [[ "$prepared_draft" == true ]] && app_attached_ready=true
+  return 0
 }
 
 prepare_server_images() {
@@ -1000,10 +1184,16 @@ if should_run decide; then
     step "images: подготовить серверные образы по точному SHA"
     prepare_server_images
     step_done "images:prepare"
+    step "app-attach: подписать обновление и загрузить в черновик"
+    attach_app_to_draft
+    step_done "app-attach:draft"
   fi
   step "ready: записать снимок готового кандидата"
   record_ready_state
-  start_app_sign
+  # The legacy one-run path still signs next to the deploy.  Preparation has
+  # already signed into the draft and stops here, so nothing runs in the
+  # background that the exit would cut off.
+  [[ "$app_attached_ready" == true ]] || start_app_sign
 fi
 
 
@@ -1041,6 +1231,8 @@ EOF
   fi
 
   step "deploy: выкатка в прод"
+  deploy_execute_started=true
+  rm -f "$deploy_pass_record"
   if ! infra/scripts/cd-remote.sh --execute --branch master \
       --candidate "$decision_file" --evidence "$evidence" \
       ${ready_args[@]+"${ready_args[@]}"} | tee /tmp/release-deploy.log | tail -8; then
@@ -1051,6 +1243,8 @@ EOF
   record_deploy_measurements /tmp/release-deploy.log || true
   grep -q '^deploy_result=pass$' /tmp/release-deploy.log \
     || { printf 'release: production deploy did not report deploy_result=pass\n' >&2; exit 1; }
+  deploy_execute_passed=true
+  record_deploy_pass
   step_done "deploy:execute"
 
 fi
@@ -1069,7 +1263,22 @@ if should_run publish; then
       || { printf 'release: could not open the release draft %s\n' "$tag" >&2; exit 1; }
   fi
   ensure_release_tag
-  if [[ "$with_app" == "true" && -z "${app_sign_pid:-}" \
+  if [[ "$with_app" == "true" && "$skip_ready_state" != true ]] && ready_snapshot_has_draft; then
+    # The draft was signed during preparation.  Check it against the snapshot
+    # once more right before it becomes public: a file changed since the deploy
+    # check must stop the publication, not ship.  A retry after the release
+    # already went public (the appcast step failed) checks the published files
+    # instead: they must still be exactly the prepared ones.
+    if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)" == "false" ]]; then
+      release_assets_draft=false
+      printf 'release_publish_retry=already_public tag=%s check=published_assets\n' "$tag"
+    fi
+    step "publish: сверить черновик с готовым кандидатом"
+    require_deploy_pass
+    require_ready_state
+    step_done "publish:draft-check"
+  fi
+  if [[ "$with_app" == "true" && "$app_attached_ready" != true && -z "${app_sign_pid:-}" \
      && "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)" == "true" ]]; then
     start_app_sign
   fi
