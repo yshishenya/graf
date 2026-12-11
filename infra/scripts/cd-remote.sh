@@ -4,6 +4,7 @@ set -euo pipefail
 MODE=""
 FORWARD_ARGS=()
 SKIP_LOCAL_CI=0
+MANUAL_DEPLOY=0
 SKIP_LOCAL_CI_EVIDENCE="${GRAF_SKIP_LOCAL_CI_EVIDENCE:-}"
 BRANCH="${TWOBRAIN_DEPLOY_BRANCH:-$(git branch --show-current)}"
 REMOTE_HOST="${TWOBRAIN_DEPLOY_HOST:-2brain.dev}"
@@ -45,6 +46,13 @@ while [[ "$#" -gt 0 ]]; do
         fi
       fi
       ;;
+    --manual)
+      # Owner deploy of the exact master commit with no CI proof: the owner has
+      # decided the commit is good. Everything on the server side still runs
+      # (backup, image build, smoke checks, health checks).
+      MANUAL_DEPLOY=1
+      shift
+      ;;
     --skip-local-ci)
       SKIP_LOCAL_CI=1
       shift
@@ -85,6 +93,12 @@ while [[ "$#" -gt 0 ]]; do
 done
 MODE="${MODE:-dry-run}"
 
+if [[ "$MANUAL_DEPLOY" == "1" && ( -n "$CANDIDATE_PATH" || -n "$SHA_PROOF_PATH" || "$SKIP_LOCAL_CI" == "1" || "$MODE" == forward-* ) ]]; then
+  echo "deploy_result=blocked"
+  echo "reason=manual_deploy_conflicts_with_other_approvals"
+  exit 1
+fi
+
 if [[ -n "$CANDIDATE_PATH" && -n "$SHA_PROOF_PATH" ]]; then
   echo "deploy_result=blocked"
   echo "reason=conflicting_release_approvals"
@@ -112,7 +126,7 @@ if [[ ( "$MODE" == "execute" || "$MODE" == "prepare-images" ) && "$BRANCH" != "m
   exit 1
 fi
 
-if [[ "$MODE" == "execute" && -z "$CANDIDATE_PATH" && -z "$SHA_PROOF_PATH" ]]; then
+if [[ "$MODE" == "execute" && -z "$CANDIDATE_PATH" && -z "$SHA_PROOF_PATH" && "$MANUAL_DEPLOY" != "1" ]]; then
   echo "deploy_result=blocked"
   echo "reason=release_candidate_required"
   exit 1
@@ -375,8 +389,8 @@ deploy_result=dry_run
 remote_host=$REMOTE_HOST
 remote_path=$REMOTE_PATH
 branch=$BRANCH
-candidate=${CANDIDATE_PATH:-${SHA_PROOF_PATH:-required_for_execute}}
-local_ci=$([[ "$SKIP_LOCAL_CI" == "1" ]] && echo skipped_incident_only || { [[ "$REUSE_AUTHORITATIVE_FULL" == "1" ]] && echo authoritative_full_reused || echo authoritative_full_required; })
+candidate=${CANDIDATE_PATH:-${SHA_PROOF_PATH:-$([[ "$MANUAL_DEPLOY" == "1" ]] && echo manual_owner_deploy || echo required_for_execute)}}
+local_ci=$([[ "$MANUAL_DEPLOY" == "1" ]] && echo manual_owner_deploy || [[ "$SKIP_LOCAL_CI" == "1" ]] && echo skipped_incident_only || { [[ "$REUSE_AUTHORITATIVE_FULL" == "1" ]] && echo authoritative_full_reused || echo authoritative_full_required; })
 posthog_stack_handoff=dry_run_metadata_only
 posthog_stack_contract=infra/posthog/docker-compose.posthog.yml
 posthog_stack_runtime_source=official_posthog_hobby_generated_compose_required
@@ -391,6 +405,13 @@ if [[ "$MODE" == "prepare-images" ]]; then
   echo "local_ci=not_required_for_image_preparation"
 elif [[ "$REUSE_AUTHORITATIVE_FULL" == "1" ]]; then
   echo "local_ci=authoritative_full_reused"
+elif [[ "$MANUAL_DEPLOY" == "1" ]]; then
+  # The identity the server records is derived from the commit alone, so a manual
+  # release is visibly manual in every attempt record.
+  IMAGE_CANDIDATE_ID="rc-manual-$EXPECTED_SHA"
+  IMAGE_DECISION_DIGEST="sha256:$(printf 'manual-owner-deploy:decision:%s' "$EXPECTED_SHA" | shasum -a 256 | cut -d' ' -f1)"
+  IMAGE_FULL_DIGEST="sha256:$(printf 'manual-owner-deploy:full:%s' "$EXPECTED_SHA" | shasum -a 256 | cut -d' ' -f1)"
+  echo "local_ci=manual_owner_deploy"
 elif [[ "$SKIP_LOCAL_CI" != "1" ]]; then
   infra/scripts/ci-local.sh --full
   if ! POST_CI_WORKTREE_STATUS="$(git status --porcelain --untracked-files=all)"; then

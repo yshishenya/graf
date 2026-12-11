@@ -495,6 +495,27 @@ Before closing a feature umbrella, run the live feature inventory mode of
 GitHub run URLs, close the umbrella last, then rerun without
 `--allow-open-umbrella`.
 
+### Ручная выкладка владельца (F304)
+
+Когда владелец сам решил, что коммит master годится, выкладка не ждёт CI и не требует
+доказательства полного CI:
+
+```sh
+scripts/deploy.sh --dry-run   # только проверить
+scripts/deploy.sh             # выложить текущий master
+```
+
+Скрипт требует чистую ветку `master`, равную `origin/master`, и вызывает
+`infra/scripts/cd-remote.sh --execute --manual`. Режим `--manual` нельзя смешивать с
+`--candidate`, `--sha-proof`, `--skip-local-ci` и с восстановлением вперёд. Всё, что идёт на
+сервере, остаётся: резервная копия, сборка образов, запуск, проверка работоспособности и
+откат. Номер кандидата в записи выкладки выглядит как `rc-manual-<коммит>`, поэтому ручная
+выкладка всегда видна. Публикацию выпуска (тег, GitHub Release) эта команда не делает.
+
+Обязательные проверки PR сняты с защиты ветки `master` 2026-12-12 по решению владельца: они
+по-прежнему запускаются и показывают результат, но слияние не блокируют. Защита до снятия
+сохранена в `.dev/master-protection-before-20261212.json` (локальная копия владельца).
+
 ### Полный CI на каждый коммит master (F304)
 
 Workflow `master-full` на каждый `push` в master сам запускает `release-full` с
