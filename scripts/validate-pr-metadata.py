@@ -21,10 +21,6 @@ REQUIRED = (
     "## Перед merge",
 )
 SECTION_RE = re.compile(r"^(## [^\n]+)[ \t]*\n([\s\S]*?)(?=^## |\Z)", re.MULTILINE)
-SHA_RE = re.compile(
-    r"^[ \t]*(?:[-*][ \t]*)?Exact source SHA\b[^\n:]*:[ \t]*`?([0-9a-fA-F]{40})`?[ \t]*$",
-    re.IGNORECASE | re.MULTILINE,
-)
 CLASSIFICATION_RE = re.compile(
     r"^[ \t]*(?:[-*][ \t]*)?(?:\*\*)?Classification(?:\*\*)?"
     r"[ \t]*:[ \t]*[`']?(remove|retain-with-exception|untouched)[`']?"
@@ -124,18 +120,12 @@ def validate(
     umbrella_match = re.search(r"Umbrella issue:\s*`?#([1-9]\d*)\b", body)
     if not umbrella_match:
         errors.append("umbrella issue is required")
-    sha_matches = SHA_RE.findall(body)
-    if not sha_matches:
-        errors.append("exact source SHA evidence is required")
-    elif len(sha_matches) != 1:
-        errors.append("exact source SHA evidence must contain exactly one SHA")
-    elif expected_sha is not None:
-        if not re.fullmatch(r"[0-9a-fA-F]{40}", expected_sha):
-            errors.append("expected source SHA must be a full 40-character git SHA")
-        elif sha_matches[0].lower() != expected_sha.lower():
-            errors.append(
-                f"exact source SHA mismatch: expected {expected_sha}, got {sha_matches[0]}"
-            )
+    # The body no longer has to repeat the head commit (F304). The proof of
+    # this check already carries the exact head SHA, and a line that must be
+    # rewritten after every push only produced failed runs. An old line is
+    # allowed and ignored; `expected_sha` stays so callers need no change.
+    if expected_sha is not None and not re.fullmatch(r"[0-9a-fA-F]{40}", expected_sha):
+        errors.append("expected source SHA must be a full 40-character git SHA")
     if not re.search(r"Spec task IDs:\s*`?T\d{3,}", body):
         errors.append("at least one Spec task ID is required")
     issue_section = sections.get("## Issues", [])
@@ -496,7 +486,10 @@ def self_test() -> int:
     assert validate(body, "216", expected_sha=sha, title=title) == []
     assert validate(body.replace("F216", "F215"), "216", title=title)
     assert validate(body.replace("F216", "F1024").replace("T042", "T1000"), "1024", title="[F1024] Перестроить процесс") == []
-    assert validate(body, "216", expected_sha="b" * 40, title=title)
+    # A body that still carries an older SHA line, or none at all, is accepted.
+    assert validate(body, "216", expected_sha="b" * 40, title=title) == []
+    assert validate(body.replace("- Exact source SHA: {sha}\n".format(sha=sha), ""), "216", expected_sha=sha, title=title) == []
+    assert validate(body, "216", expected_sha="not-a-sha", title=title)
     assert validate(body.replace("Classification: `untouched`", "Classification: `remove` / `retain-with-exception` / `untouched`"), "216", title=title)
     assert validate(body.replace("## Issues\n- Refs #6090", "## Issues\n"), "216", title=title)
     assert validate(body.replace("Refs #6090", "Refs #___"), "216", title=title)

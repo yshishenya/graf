@@ -90,7 +90,9 @@ and a missing merge base fail before tests; moving `origin/master` cannot change
 the selected diff. Manual dispatch retains a null event base and diagnostic
 default selection, not PR/merge-group provenance. Server lint and compile run
 once before selected server tests with the same commands and scope; a static
-failure stops before those tests. Proven title/body-only edits run a cheap scope
+failure stops before those tests. Since F304 the code workflows no longer start on
+title/body edits; the text-reuse path below remains only so that older runs in
+release history still verify. Proven title/body-only edits run a cheap scope
 step, trusted metadata and source-proof verification in the existing fixed-name
 `governance-fast` and `macos-pr` checks. They do not enter code-job concurrency,
 install test resources, repeat product tests or create new source receipts.
@@ -291,11 +293,15 @@ python3 scripts/validate-pr-metadata.py /path/to/pr-body.md \
   --title "<точный заголовок PR>"
 ```
 
-Строка `Exact source SHA` должна быть отдельной строкой вида
-`- Exact source SHA: \`<40 hex>\`` без точки, запятой или другого текста после
-закрывающего обратного апострофа. После каждого нового коммита SHA в описании
-нужно обновить и дождаться всех обязательных GitHub checks; старая проверка не
-доказывает корректность нового SHA.
+Строка `Exact source SHA` в описании больше не обязательна и не сверяется (F304):
+точный коммит уже записан в доказательстве проверки `pr-metadata`. Старую строку можно
+оставить, после нового коммита править её не нужно.
+
+Правка заголовка или описания запускает только `pr-metadata`. `governance-fast` и
+`macos-pr` на правку текста не запускаются: их результат остаётся привязан к коммиту.
+Смена целевой ветки PR тоже не запускает их сама — после неё нужен новый коммит или
+ручной перезапуск проверок; до этого проверка перед слиянием отказывает из-за
+несовпадения основы.
 
 The PR must record the selected risk/validation lane, commands, result, and
 commit SHA. The required `governance-fast`, `macos-pr` and `pr-metadata` GitHub checks must agree
