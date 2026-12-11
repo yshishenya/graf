@@ -16,6 +16,9 @@ classify_path() {
     return
   fi
   case "$1" in
+    specs/012-server-ingest-foundation/contracts/openapi.yaml)
+      echo server-contract
+      ;;
     apps/server/*)
       echo server
       ;;
@@ -147,6 +150,16 @@ run_step() {
     printf 'ci_stage=%s status=fail duration_seconds=%s\n' "$name" "$duration_seconds" >&2
   fi
   return "$status"
+}
+
+# `main` runs under `pipefail`.  `pytest --help | grep -q ...` then fails with
+# SIGPIPE as soon as grep exits on its first match, which reported an installed
+# pytest-xdist as missing and silently kept the governance suite serial on the
+# hosted runner.  Capture the help text first so no pipeline is involved.
+pytest_supports_xdist() {
+  local help_text
+  help_text="$(pytest --help 2>/dev/null || true)"
+  [[ "$help_text" == *"--numprocesses"* ]]
 }
 
 check_active_docs() {
@@ -589,6 +602,12 @@ PY
       fi
       classification="$(classify_path "$path")"
       case "$classification" in
+        server-contract)
+          # Run the existing mapped proof, not the unit/browser suites for an unrelated code change.
+          has_server=1
+          coverage="partial"
+          selection_reason="api_contract_requires_drift_proof"
+          ;;
         server)
           has_server=1
           if ! bounded_server_path "$path"; then
@@ -743,7 +762,21 @@ PY
   fi
 
   if [[ "$effective_mode" == "full" || "$has_governance_tests" -eq 1 || "$has_infra" -eq 1 ]]; then
-    run_step "governance tests" pytest -q tests/governance || return $?
+    # The suite spawns subprocesses per case; xdist keeps the required gate
+    # bounded.  A local environment without xdist still runs the same suite
+    # serially instead of failing the lane.
+    governance_pytest=(pytest -q)
+    if pytest_supports_xdist; then
+      governance_pytest+=(-n 4)
+    else
+      printf 'governance_tests_parallel=serial reason=pytest-xdist_unavailable\n'
+      # The hosted toolchain pins xdist, so serial execution there means the pin
+      # drifted; make that visible in the run summary instead of passing silently.
+      if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+        printf '::warning title=governance tests run serially::pytest-xdist is not available on this hosted runner\n'
+      fi
+    fi
+    run_step "governance tests" "${governance_pytest[@]}" tests/governance || return $?
     run_step "portable harness self-test" env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=harness/src \
       python3 -c 'from dev_harness.validators import self_test; raise SystemExit(self_test())' || return $?
   fi
@@ -800,7 +833,7 @@ PY
       run_step "shell syntax" check_shell_syntax "$changed_list" || return $?
     fi
     if [[ "$has_infra" -eq 1 ]]; then
-      run_step "CI contracts" bash -c "cd apps/server && PYTHONPATH=src uv run --extra dev pytest -v --durations=15 \
+      run_step "CI contracts" bash -c "cd apps/server && PYTHONPATH=src uv run --extra dev pytest -v --durations=15 -n 4 \
         tests/contract/test_ci_cd_contract.py \
         tests/contract/test_local_postgres_test_runner.py" || return $?
       run_step "production compose config" bash -c \

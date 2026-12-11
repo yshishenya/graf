@@ -4,9 +4,9 @@
 тестах.
 
 FR-012. Доля посетителей с необязательным согласием считается продуктом, а не
-вписывается оператором: знаменатель — обезличенный счёт уровня 1 из PostgreSQL,
-который считает всех посетителей, включая отказавшихся; числитель — число
-согласившихся визитов, которое есть только на поверхности уровня 3. Обе стороны
+вписывается оператором: знаменатель — обезличенный счёт просмотров публичных
+страниц уровня 1 из PostgreSQL, включая запросы посетителей без согласия.
+Числитель — число согласившихся визитов на поверхности уровня 3. Обе стороны
 соединяет :func:`twobrain_rec_server.public.analytics.build_public_consent_share_report`,
 и результат публикуется на поверхности отчёта.
 
@@ -47,7 +47,6 @@ from twobrain_rec_server.product_analytics.anonymous_aggregate import (
     INSTALLER_DELIVERY_SURFACE,
     build_minimum_bucket_size_disclosure,
     sanitize_anonymous_aggregate_label,
-    sum_reportable_aggregate_visits,
     sum_reportable_aggregate_visits_by_campaign,
 )
 from twobrain_rec_server.product_analytics.forbidden_fields import (
@@ -55,7 +54,6 @@ from twobrain_rec_server.product_analytics.forbidden_fields import (
     find_security_credential_fields,
 )
 from twobrain_rec_server.public.analytics import (
-    PUBLIC_CONSENT_SHARE_CAVEAT,
     build_public_consent_share_report,
 )
 
@@ -81,11 +79,10 @@ REPORT_OWNERS: dict[str, str] = {
 }
 
 REPORT_SURFACE_CAVEATS: tuple[str, ...] = (
-    PUBLIC_CONSENT_SHARE_CAVEAT,
     (
-        "Знаменатель доли согласия — обезличенный счёт уровня 1: корзины меньше "
-        "минимального размера не раскрываются, поэтому знаменатель является нижней "
-        "границей."
+        "Для доли согласия нужны подтверждённые числитель и знаменатель "
+        "с одинаковой единицей счёта, периодом и охватом. Раскрытые корзины "
+        "просмотров могут отражать лишь часть запросов."
     ),
     "В цифры может попадать внутренний, служебный и тестовый трафик до подтверждения фильтра.",
     "Состоявшиеся скачивания читаются из обезличенного агрегата уровня 1, а активации и "
@@ -207,13 +204,12 @@ def parse_report_counts(text: str, *, state_path: str = "") -> ReportCounts:
         errors.append("report_counts_period_incomplete")
     elif period_start is not None and period_end is not None and period_end < period_start:
         errors.append("report_counts_period_reversed")
-    # Отсутствие периода целиком файл не портит: доля согласия считается и без
-    # него, а стоимость результата без периода не считается вовсе и говорит об
-    # этом отдельной причиной.
+    # Файл без дат читается, но оба отчёта указывают, что период неизвестен.
 
-    consent_visits = _parse_count(payload.get("consent_visits"))
-    if consent_visits is None:
-        errors.append("report_counts_consent_visits_missing")
+    raw_consent_visits = payload.get("consent_visits")
+    consent_visits = _parse_count(raw_consent_visits)
+    if raw_consent_visits is not None and consent_visits is None:
+        errors.append("report_counts_consent_visits_invalid")
 
     conversions: dict[str, dict[str, int]] = {}
     raw_conversions = payload.get("conversions")
@@ -273,13 +269,11 @@ async def build_product_report_surface(
 ) -> dict[str, Any]:
     """Собрать отчётную поверхность продукта: доля согласия и стоимость результата.
 
-    Знаменатель доли и состоявшиеся скачивания читаются из обезличенного
-    агрегата уровня 1, расход и счётчики согласия — из файлов оператора. Ни одно
-    из чтений не поднимает исключение наружу: отчёт обязан показать «нет данных»
-    и причину, а не упасть.
+    Выдачи установщика читаются из обезличенного агрегата. Файлы оператора
+    дают расходы и конверсии, но не подтверждают источник доли согласия.
     """
     counts = read_report_counts(environ)
-    aggregate_state, aggregate_visits, installer_downloads = await _read_level_1_aggregate(
+    aggregate_state, installer_downloads = await _read_installer_downloads(
         session,
         period_start=counts.period_start if counts.usable else None,
         period_end=counts.period_end if counts.usable else None,
@@ -288,7 +282,6 @@ async def build_product_report_surface(
     consent_share = _build_consent_share(
         counts=counts,
         aggregate_state=aggregate_state,
-        aggregate_visits=aggregate_visits,
     )
     cost_per_result = _build_cost_per_result(
         counts=counts,
@@ -323,30 +316,27 @@ def _build_consent_share(
     *,
     counts: ReportCounts,
     aggregate_state: str,
-    aggregate_visits: int | None,
 ) -> dict[str, Any]:
-    """Долю считает продукт: числитель и знаменатель соединяет одна функция."""
-    report = build_public_consent_share_report(
-        aggregate_visits=aggregate_visits,
-        consent_visits=counts.consent_visits if counts.usable else None,
-    )
+    # T099: файл не подтверждает источник числителя или общий охват двух счётчиков.
+    report = build_public_consent_share_report(aggregate_visits=None, consent_visits=None)
+    report["caveat"] = REPORT_SURFACE_CAVEATS[0]
     report["report_id"] = "R11"
     report["owner"] = REPORT_OWNERS["R11"]
-    report["denominator_source"] = "graf_aggregate_pg:anonymous_page_aggregate_buckets"
-    report["numerator_source"] = "level_3_consent_events"
+    report["denominator_source"] = None
+    report["numerator_source"] = None
     report["aggregate_state"] = aggregate_state
     report["counts_state_path"] = counts.state_path
     report["counts_file_errors"] = list(counts.file_errors)
-    if not report["published"]:
-        # Причину отказа называет продукт, но источник пробела виднее здесь:
-        # «invalid_counts» не отличил бы отсутствие знаменателя от отсутствия
-        # числителя, а оператору нужно знать, какой источник чинить.
-        if aggregate_state != "measured":
-            report["blocked_reason"] = "aggregate_unavailable"
-        elif not counts.usable:
-            report["blocked_reason"] = "counts_unavailable"
+    if counts.usable and not counts.has_period:
+        report["blocked_reason"] = "report_period_unknown"
+    elif aggregate_state != "measured":
+        report["blocked_reason"] = "aggregate_unavailable"
+    elif not counts.usable:
+        report["blocked_reason"] = "counts_unavailable"
+    elif counts.consent_visits is None:
+        report["blocked_reason"] = "consent_counts_unavailable"
     else:
-        report["blocked_reason"] = None
+        report["blocked_reason"] = "consent_source_unverified"
     return report
 
 
@@ -440,21 +430,16 @@ def _cost_report(
     return report.as_dict()
 
 
-async def _read_level_1_aggregate(
+async def _read_installer_downloads(
     session: AsyncSession | None,
     *,
     period_start: date | None,
     period_end: date | None,
-) -> tuple[str, int | None, dict[str, int]]:
-    """Прочитать знаменатель и состоявшиеся скачивания из уровня 1."""
+) -> tuple[str, dict[str, int]]:
+    """Прочитать раскрытые состоявшиеся скачивания для R07."""
     if session is None:
-        return "unavailable", None, {}
+        return "unavailable", {}
     try:
-        visits = await sum_reportable_aggregate_visits(
-            session,
-            bucket_date_from=period_start,
-            bucket_date_to=period_end,
-        )
         installer_downloads = await sum_reportable_aggregate_visits_by_campaign(
             session,
             surface=INSTALLER_DELIVERY_SURFACE,
@@ -465,8 +450,8 @@ async def _read_level_1_aggregate(
         # Ошибка чтения — это пробел измерения, и он должен быть виден в отчёте
         # как «нет данных», а не превратиться в пятисотую ошибку поверхности.
         logger.warning("report surface could not read the level 1 aggregate: %s", exc.__class__.__name__)
-        return "unavailable", None, {}
-    return "measured", visits, installer_downloads
+        return "unavailable", {}
+    return "measured", installer_downloads
 
 
 def _parse_day(value: Any) -> date | None:

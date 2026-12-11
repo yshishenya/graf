@@ -143,6 +143,14 @@ def test_guide_schema_matches_visible_article_and_navigation():
     paths = {PATH: ("2026-11-01", "1 ноября 2026"),
              "/guides/rasshifrovka-zapisi-zoom": ("2026-10-27", "27 октября 2026")}
     with TestClient(create_app(Settings(public_base_url="https://rec.2brain.pro"))) as client:
+        sitemap = client.get("/sitemap.xml", headers={"host": "wrong.example"})
+        entries = ElementTree.fromstring(sitemap.text).findall("{*}url")
+        dates = {
+            entry.findtext("{*}loc"): entry.findtext("{*}lastmod")
+            for entry in entries
+            if entry.find("{*}lastmod") is not None
+        }
+        assert dates == {"https://rec.2brain.pro" + path: modified for path, (modified, _) in paths.items()}
         for path, (modified, visible_date) in paths.items():
             response = client.get(
                 path + "?utm_source=example&token=synthetic-secret",

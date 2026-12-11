@@ -22,13 +22,10 @@ def test_candidate_checks_run_concurrently_and_keep_exact_gate() -> None:
         calls.append(argv)
         if argv[:3] == ["gh", "repo", "view"]:
             return 0, "yshishenya/graf\n", ""
-        if argv[:3] == ["gh", "pr", "list"]:
-            return 0, json.dumps(
-                [
-                    {"number": 1, "mergeCommit": {"oid": "a" * 40}, "headRefOid": "b" * 40},
-                    {"number": 2, "mergeCommit": {"oid": "c" * 40}, "headRefOid": "d" * 40},
-                ]
-            ), ""
+        if argv[:2] == ["gh", "api"] and "/commits/" in argv[2] and "check-runs" not in argv[2]:
+            return 0, "2026-11-01T00:00:00Z\n", ""
+        if argv[:2] == ["gh", "api"] and "pulls?state=closed" in argv[-1]:
+            return 0, json.dumps([[{"number": 1, "merge_commit_sha": "a"*40, "merged_at": "2026-12-01T10:00:00Z", "base": {"ref": "master"}, "head": {"sha": "b"*40}}, {"number": 2, "merge_commit_sha": "c"*40, "merged_at": "2026-12-02T10:00:00Z", "base": {"ref": "master"}, "head": {"sha": "d"*40}}]]), ""
         if argv[:3] == ["git", "merge-base", "--is-ancestor"]:
             return (0, "", "") if argv[-1] == "f" * 40 else (1, "", "not ancestor")
         if argv[:2] == ["gh", "api"]:
@@ -46,13 +43,10 @@ def test_missing_proof_is_reported_without_dropping_the_other_pr() -> None:
     def command(argv: list[str]) -> tuple[int, str, str]:
         if argv[:3] == ["gh", "repo", "view"]:
             return 0, "yshishenya/graf\n", ""
-        if argv[:3] == ["gh", "pr", "list"]:
-            return 0, json.dumps(
-                [
-                    {"number": 1, "mergeCommit": {"oid": "a" * 40}, "headRefOid": "b" * 40},
-                    {"number": 2, "mergeCommit": {"oid": "c" * 40}, "headRefOid": "d" * 40},
-                ]
-            ), ""
+        if argv[:2] == ["gh", "api"] and "/commits/" in argv[2] and "check-runs" not in argv[2]:
+            return 0, "2026-11-01T00:00:00Z\n", ""
+        if argv[:2] == ["gh", "api"] and "pulls?state=closed" in argv[-1]:
+            return 0, json.dumps([[{"number": 1, "merge_commit_sha": "a"*40, "merged_at": "2026-12-01T10:00:00Z", "base": {"ref": "master"}, "head": {"sha": "b"*40}}, {"number": 2, "merge_commit_sha": "c"*40, "merged_at": "2026-12-02T10:00:00Z", "base": {"ref": "master"}, "head": {"sha": "d"*40}}]]), ""
         if argv[:3] == ["git", "merge-base", "--is-ancestor"]:
             return (0, "", "") if argv[-1] == "f" * 40 else (1, "", "not ancestor")
         if argv[:2] == ["gh", "api"]:

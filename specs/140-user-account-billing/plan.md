@@ -90,6 +90,51 @@ dunning engine или второй платный тариф только рад
 
 ## Technical Context
 
+### MRC: приоритет незавершённого результата — 12.11.2026
+
+Lane: **high-risk-product**, F140 T068/T070, US4/US5/US9, FR-110/MRC1–MRC6.
+Это предварительное исправление состояния, не новый источник письма.
+Pre-research constitution check PASS: деньги/права/consent не меняются;
+server-only provider secrets, RLS и прежний workspace lock сохранены;
+запись, удаление, выпуск и рабочая среда не затрагиваются. Clarify находится
+в Session 2026-11-12; Phase0 решения — раздел MRC research.md.
+
+1. В `billing/renewal_charge.py` общий query builder выбирает renewal операции
+   точного workspace и `request_snapshot.paid_through_at` текущего срока.
+   Общий предикат из data-model.md отличает незавершённый исход от finished
+   и ещё не отправленного scheduled. Никакого нового state enum/хранилища.
+2. Planner после существующих owner/initial-checkout проверок и под тем же
+   workspace lock читает эти операции FOR UPDATE **до** catalog/method/receipt.
+   Незавершённая история сохраняет resolution=pending и запрещает планировать
+   новую попытку. Прежний цикл трёх окон, immutable successors, дедупликация,
+   запреты отправки и поведение при действительно отсутствующем методе остаются.
+3. Общий ValueError/TypeError handler сохраняет operation/invoice=manual_resolution,
+   subscription=pending, прежний audit reason. Не меняет сумму, key, срок,
+   method или authority; повтор не делает второй provider POST.
+4. `cabinet/web_routes/billing.py` читает операции периода один раз на страницу
+   и передаёт их в projection/notice/resume. Projection сохраняет tuple(label,
+   nominal_first), wrapper — строку; перед blockers и recurring-off применяется
+   общая незавершённость. Отдельные callers storage preview и resume snapshot
+   используют тот же запрос/предикат; повторный SQL для уже прочитанного списка
+   не нужен. POST resume по-прежнему заново проверяет под workspace lock.
+5. На `/billing` и `/billing/subscription` баннер, основная подсказка и действия
+   согласованы с фактической историей, включая старый method_required и
+   отозванное продление. Шаблоны получают явный признак unresolved renewal;
+   result=method_required и receipt/price подсказки не перекрывают его.
+   История/помощь и cancel доступны; возобновление/новая оплата не предлагаются
+   как разрешение прежнего платежа. Правила текста — notifications-support.md.
+6. Unit/contract и причинные PostgreSQL регрессии — MRC quickstart. До кода
+   обязательны независимый checklist PASS, tasks, analyze и sync существующих
+   #4922/#4926. Исходные задачи целиком не отмечаются выполненными.
+
+Post-design constitution check PASS по проекту: §§II/IV/VI/VII и privacy/
+metadata-only evidence сохранены; новые сущности, lifecycle, сеть, зависимости
+и сторонние ресурсы отсутствуют. Existing GRAF shell/tokens/semantic status
+переиспользуются; отклонение от ложной подсказки требуется правдивостью состояния.
+Это не независимое ревью или фактическая доступность. Точные PR SHA/base,
+required checks и отдельные release/deploy gates обязательны после реализации;
+Dev/VoiceOver/themes/200%/360px и #7524 принимаются отдельно.
+
 ### T077/O16 J5/J6: независимое наблюдение и реакция (03.11.2026)
 
 Полоса active Spec Kit slice/high-risk-product; Legacy Impact untouched.
@@ -525,22 +570,25 @@ decision использует локальную server projection и не за�
 YooKassa
 
 **Constraints**: RUB; `bank_card`; hosted redirect; no PAN/CVC; no entitlement
-from return URL/webhook body; одна automatic renewal operation и no grace/no
-automatic retry; checkout default-off; local Record/Stop и существующие
-read/export/delete не зависят от billing state
+from return URL/webhook body. Продление следует [FR-042/048/104](spec.md#requirements-mandatory)
+и [трём окнам](contracts/operations-reconciliation.md#scheduled-operations).
+Неизвестный исход блокирует новую операцию. На границе срока действует Free
+без льготного периода, если продление не подтверждено. Checkout выключен
+по умолчанию. Локальные Record/Stop, чтение, экспорт и удаление доступны
+независимо от оплаты.
 
 **Scale/Scope**: `Free` — 18 000 exact accepted seconds per Moscow calendar
 month + 250 MB playback; explicit 7-day cardless Trial — unlimited core + 500
-MB; `Личный` — 790 ₽/month or 7 900 ₽/year, unlimited core + 2 GB; ровно один
-co-termed total-capacity add-on 5/20/100/500 GB. Add-on prices и checkout
-остаются выключены до утверждения COGS/value и обязательных launch gates
+MB. «Личный» сохраняет безлимитную обработку, 5 ГБ архива и 0–99 пакетов
+по 5 ГБ с общим сроком. Цены и предел 500 ГБ определяет F278 FR-019.
+Включение оплаты требует действующих согласований запуска и условий COGS/value.
 
 **Unresolved Clarifications**: архитектурных нет. Product-market gates
 остаются открытыми: primary Russia-first segment/JTBD, проверяемая
 value hierarchy, WTP/comprehension для base/storage packaging, full usage-cohort
 COGS/gross-margin floor, campaign guardrails и business launch thresholds.
-Неутверждённые цены add-on, retention deadline, fiscal/legal wording и
-real-shop capabilities также являются fail-closed launch gates.
+Неподтверждённые условия каталога, срока хранения, фискальных и правовых
+формулировок или возможностей рабочего магазина блокируют включение оплаты.
 
 ## Constitution Check
 
@@ -591,13 +639,19 @@ real-shop capabilities также являются fail-closed launch gates.
    static email refund instruction. Desktop получает только summary/handoff.
 6. **Growth P2**: promo reservation/redemption, opaque first-touch referral и
    append-only 7/30-day time-credit ledger with maturity/cap/reversal.
-7. **Durable operations**: Temporal-backed one-attempt renewal resolution,
-   trial/time-credit/notice/account-close timers, transient purge and
-   reconciliation. Existing deletion services own primary purge; external
-   backoffice owns refund decisions/execution.
-8. **Launch gates**: emergency stop for GRAF-originated checkout/binding/charge,
-   official payment/refund CSV reconciliation, backup/restore, accessibility,
-   clean-room review, test-shop and controlled real-shop canary.
+7. **Durable operations**: штатный планировщик обслуживания выбирает
+   попытку в одном из трёх окон. Прежний контур Temporal сверяет исход той же
+   операции и обслуживает таймеры trial/time-credit/notice/account-close и
+   очистку временных данных. Основным удалением управляют прежние службы,
+   возвратами — внешний процесс продавца.
+8. **Launch gates**: [штатное выключение оплаты с сохранением наблюдения](contracts/operations-reconciliation.md#payment-shutdown-and-recovery),
+   сверка официальных CSV-реестров оплаты и возвратов, резервное копирование
+   и восстановление, доступность, ревью независимости реализации интерфейса,
+   тестовый магазин и разрешённая проверка рабочего магазина.
+
+Действующие ссылки FR-042/088/109 применяются при чтении исходных T044, T073
+и T077. Формулировки задач и исторической приёмки сохраняют происхождение.
+Внешние согласования запуска по F199 проверяются при допуске к выпуску.
 
 The database is authoritative for GRAF commercial state. A return URL changes
 only presentation. A webhook stores a bounded reference; worker performs
@@ -616,10 +670,13 @@ same persisted request/key and blocks pay-again until resolved.
 - **Money contracts**: server amount/receipt equality, double click/two tabs,
   permanent internal uniqueness, provider 24-hour key expiry, duplicate/
   out-of-order webhook, authoritative GET, saved=true/false, cancellation
-  authority race, one renewal attempt, exact cutoff→Free and late outcome.
+  authority race, три неперекрывающихся окна продления, отсутствие новой
+  отправки при неизвестном исходе, точная граница Free и однократное
+  предоставление поздно подтверждённого срока.
 - **Storage/usage contracts**: one Moscow Free window bound at reservation,
   unique accepted source ranges, distinct 80%/100% Free thresholds,
-  overrun rejection, 250 MB/500 MB/2 GB/5–500 GB exact decimal capacity,
+  overrun rejection, точные десятичные квоты 250 МБ/500 МБ и 5–500 ГБ
+  по FR-093 и F278 FR-019,
   object-stat mismatch/supersede handling, only active `meeting-review.m4a`
   bytes charged, delete precedence, source-retention gate reopening,
   add-on serialization and no-archive 15-minute/24-hour purge.
@@ -632,9 +689,11 @@ same persisted request/key and blocks pay-again until resolved.
   7-or-30-day/cap/reversal, notification dedupe, keyboard/screen-reader/200%
   zoom/reduced-motion/JS-off states, Russian copy, reference fidelity,
   independent implementation and third-party asset rights under FR-081.
-- **Operations**: stop-all-charges, test/prod isolation, secret rotation,
-  webhook/poller/CSV gaps, billing backup/restore, migration rollback,
-  disk-full fail-closed and metadata-only evidence scan.
+- **Operations**: штатное выключение checkout, привязки и списаний с
+  подтверждением наблюдения в действующих службах по FR-088/109. Также
+  проверяются разделение магазинов, ротация секретов, пропуски webhook,
+  опроса и реестра, восстановление из копии, откат, безопасный отказ при
+  заполнении диска и отсутствие частных данных в доказательствах.
 - **Closeout**: [quickstart.md](quickstart.md) then
   `infra/scripts/ci-local.sh --fast`; full lane and `cd-remote.sh --dry-run`
   belong to the separately approved release boundary.
@@ -899,6 +958,52 @@ unknown/newer payment; точная историческая копия и allow
 планирование/отправка не меняются. Предыдущий итоговый отказ хранится в
 отдельном коммите; исходная T048/#4903 остаётся владельцем остатка без дублей.
 
+
+## T048/T068: проверка права отправителем напоминания — 08.12.2026
+
+Полоса high-risk product, права доступа к финансовым данным. В штатном
+`workflows/worker.py` при взятии только `renewal_upcoming` проверить свежую
+строку очереди, личное пространство, существующую подписку, активное
+членство владельца, состояние его учётной записи и подтверждённый адрес.
+Обеспечить единый порядок с конкурентными изменениями этих источников
+до сохранения взятия, используя действующие границы транзакций PostgreSQL
+и RLS. Постановка из `billing/renewal_charge.py` и ключ события сохраняются.
+Вызов Postal выполняется после подтверждённой фиксации взятия. При
+потере ответа на commit перечитать состояние в новом сеансе. Сохранённый
+`failed/postal_outcome_unknown` не допускает нового обращения к Postal.
+Строку `pending/retry` обрабатывает штатное новое взятие с повторной
+проверкой права. Новая таблица и служба не требуются.
+
+Первичная выборка допускает проверку строк, чей адрес стал недоступен,
+и не позволяет заблокированной строке или временному сбою исчерпать всю
+пачку. Сбой чтения и подтверждённый временный отказ Postal без приёма
+учитываются в общем пределе пяти попыток. Отказ самого Postal уже относится
+к сохранённой попытке. Записать срок повтора через 60 секунд по отметке
+PostgreSQL после отказа вместе с результатом той же попытки. Счётчик и ключ
+переживают перезапуск. До срока новый процесс не вызывает Postal, при
+новом взятии повторно проверяет право и адрес. Пятый подтверждённый отказ
+оставляет `failed`, шестая попытка исключена. Временная блокировка при конкурентном взятии
+освобождает текущую попытку захвата без увеличения счётчика, с отложенным
+повторным выбором. Состояние и срок берутся из очереди перед взятием.
+Сохраняется безопасная диагностика без содержимого письма. После неясного результата
+Postal повтор не разрешён. Контракт отказа не зависит от отказа от
+автопродления или настройки необязательной почты.
+
+Отдельно при выпуске проверить разрешённый путь отката. Исходный
+отправщик применяет сохранённый срок повтора только к части видов писем.
+Для `renewal_upcoming` одного `retry` с `_retry_not_before` недостаточно.
+Проверить, что при смене версии и откате прежний потребитель не отправляет
+письмо раньше срока или при подтверждённой утрате права до взятия.
+Отложенная строка, её ключ, получатель и счётчик сохраняются до следующего
+безопасного взятия. Если прежний образ не соблюдает эти условия, нужен совместимый
+образ отката либо подтверждённая остановка отправщика на время отката
+с проверкой сохранности и возобновления очереди.
+
+План сохраняет изоляцию, приватность, платёжную операцию и независимость
+от внешнего транспорта в соответствии с конституцией проекта. До кода — независимое ревью
+`checklists/renewal-reminder.md`, analyze и штатная сверка issues. После
+правки — сквозная проверка из quickstart, регрессии других писем и
+независимое ревью. Выпуск и фактическая приёмка #7524 отдельно.
 
 ## T048: содержание подтверждений — 01.11.2026
 

@@ -42,15 +42,20 @@ async def _seed_buckets(client, buckets: list[dict]) -> None:
         await session.commit()
 
 
-def _write_report_inputs(monkeypatch, tmp_path: Path, *, consent_visits: int) -> None:
+def _write_report_inputs(
+    monkeypatch, tmp_path: Path, *, consent_visits: int | None, with_period: bool = True
+) -> None:
     counts_path = tmp_path / "report-counts.json"
     counts_path.write_text(
         json.dumps(
             {
                 "version": REPORT_COUNTS_VERSION,
-                "period_start": BUCKET_DATE.isoformat(),
-                "period_end": BUCKET_DATE.isoformat(),
-                "consent_visits": consent_visits,
+                **(
+                    {"period_start": BUCKET_DATE.isoformat(), "period_end": BUCKET_DATE.isoformat()}
+                    if with_period
+                    else {}
+                ),
+                **({"consent_visits": consent_visits} if consent_visits is not None else {}),
                 "conversions": {"brand-search": {"first_value": 4}},
             },
             ensure_ascii=False,
@@ -63,7 +68,7 @@ def _write_report_inputs(monkeypatch, tmp_path: Path, *, consent_visits: int) ->
     monkeypatch.setenv("TWOBRAIN_PRODUCT_ANALYTICS_AD_CABINET_EXPORT_FILE", str(spend_path))
 
 
-def test_reports_endpoint_computes_the_consent_share_and_the_cost(
+def test_reports_endpoint_hides_unverified_consent_but_computes_the_cost(
     client,
     monkeypatch,
     tmp_path: Path,
@@ -73,7 +78,15 @@ def test_reports_endpoint_computes_the_consent_share_and_the_cost(
             client,
             [
                 {"visits": 60},
-                {"visits": 40, "landing_path": "/download"},
+                {"visits": 40, "surface": "public_download", "landing_path": "/download"},
+                {"visits": 30, "surface": "public_signup_completed", "landing_path": "/sign-up"},
+                {"visits": 70, "surface": "public_installer_delivery", "campaign": "brand-search"},
+                {
+                    "visits": 2,
+                    "surface": "public_installer_delivery",
+                    "landing_path": "/download",
+                    "campaign": "brand-search",
+                },
             ],
         )
     )
@@ -83,22 +96,33 @@ def test_reports_endpoint_computes_the_consent_share_and_the_cost(
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["consent_share"]["consent_share_label"] == "41 %"
-    assert payload["consent_share"]["aggregate_visits"] == 100
-    assert payload["consent_share"]["published"] is True
+    share = payload["consent_share"]
+    assert share["blocked_reason"] == "consent_source_unverified"
+    assert share["consent_share_label"] is None
+    assert share["aggregate_visits"] is None
+    assert share["consent_visits"] is None
+    assert share["numerator_source"] is None
+    assert share["denominator_source"] is None
+    assert share["published"] is False
     assert payload["aggregate_state"] == "measured"
+    assert payload["minimum_bucket_size"]["minimum_bucket_size"] == 3
+    assert payload["minimum_bucket_size"]["suppressed_buckets"] is None
+    assert payload["cost_per_result"]["results_by_campaign"]["brand-search"]["installer_downloads"] == 70
     rows = {row["label"]: row for row in payload["cost_per_result"]["report"]["rows"]}
     assert rows["brand-search"]["cost_per_result"] == 5000.0
+    assert rows["generic-search"]["results"] is None
+    assert rows["generic-search"]["state"] == "results_not_measured"
     assert rows["generic-search"]["cost_per_result"] is None
     assert rows["generic-search"]["rendered_cost"] == "нет данных"
     assert payload["cost_per_result"]["report"]["spend_period_complete"] is True
 
 
-def test_reports_endpoint_hides_the_share_when_the_denominator_is_empty(
+def test_reports_endpoint_hides_a_ratio_with_only_installer_downloads(
     client,
     monkeypatch,
     tmp_path: Path,
 ) -> None:
+    asyncio.run(_seed_buckets(client, [{"visits": 70, "surface": "public_installer_delivery"}]))
     _write_report_inputs(monkeypatch, tmp_path, consent_visits=0)
 
     response = client.get("/api/v1/product-analytics/reports", headers=auth_headers())
@@ -108,7 +132,52 @@ def test_reports_endpoint_hides_the_share_when_the_denominator_is_empty(
     assert share["published"] is False
     assert share["consent_share"] is None
     assert share["consent_share_label"] is None
-    assert share["blocked_reason"] == "below_minimum_bucket_size"
+    assert share["blocked_reason"] == "consent_source_unverified"
+
+
+def test_reports_endpoint_hides_unbounded_consent_share(client, monkeypatch, tmp_path: Path) -> None:
+    asyncio.run(_seed_buckets(client, [{"visits": 100}]))
+    _write_report_inputs(monkeypatch, tmp_path, consent_visits=41, with_period=False)
+
+    response = client.get("/api/v1/product-analytics/reports", headers=auth_headers())
+
+    assert response.status_code == 200
+    share = response.json()["consent_share"]
+    assert share["blocked_reason"] == "report_period_unknown"
+    assert share["published"] is False
+    assert share["aggregate_visits"] is None
+    assert share["consent_visits"] is None
+    assert share["consent_share_label"] is None
+
+
+def test_reports_endpoint_keeps_cost_data_when_consent_count_is_missing(client, monkeypatch, tmp_path: Path) -> None:
+    asyncio.run(_seed_buckets(client, [{"visits": 100}]))
+    _write_report_inputs(monkeypatch, tmp_path, consent_visits=None)
+
+    response = client.get("/api/v1/product-analytics/reports", headers=auth_headers())
+
+    assert response.status_code == 200
+    payload = response.json()
+    share = payload["consent_share"]
+    assert share["blocked_reason"] == "consent_counts_unavailable"
+    assert share["published"] is False
+    assert share["aggregate_visits"] is None
+    assert share["consent_visits"] is None
+    assert share["consent_share_percent"] is None
+    cost = payload["cost_per_result"]
+    assert cost["blocked_reason"] is None
+    rows = {row["label"]: row for row in cost["report"]["rows"]}
+    assert rows["brand-search"]["cost_per_result"] == 5000.0
+
+    _write_report_inputs(monkeypatch, tmp_path, consent_visits=0)
+    response = client.get("/api/v1/product-analytics/reports", headers=auth_headers())
+    assert response.status_code == 200
+    share = response.json()["consent_share"]
+    assert share["published"] is False
+    assert share["blocked_reason"] == "consent_source_unverified"
+    assert share["consent_visits"] is None
+    assert share["consent_share_percent"] is None
+    assert response.json()["cost_per_result"]["report"]["rows"][0]["cost_per_result"] == 5000.0
 
 
 def test_reports_endpoint_requires_an_authenticated_operator(client) -> None:
