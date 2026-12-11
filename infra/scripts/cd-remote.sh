@@ -78,7 +78,7 @@ while [[ "$#" -gt 0 ]]; do
       shift 2
       ;;
     *)
-      echo "usage: $0 [--dry-run|--execute|--forward-preflight <failed-id> <staged-id> <remote-archive>|--forward-execute/--forward-confirm <failed-id> <staged-id> <remote-archive> <remote-public-approval> <sha256:digest> <remote-decision> <remote-full-evidence>] [--skip-local-ci --skip-local-ci-evidence <json>] [--branch <name>] [--candidate <decision.json>] [--evidence <full-evidence.json>] [--ready-snapshot <ready.json> --version <YYYY.MM.DD.N>]" >&2
+      echo "usage: $0 [--dry-run|--execute|--forward-preflight <failed-id> <staged-id> <remote-archive>|--forward-execute/--forward-confirm <failed-id> <staged-id> <remote-archive> <remote-public-approval> <sha256:digest> <remote-decision> <remote-full-evidence>] [--skip-local-ci --skip-local-ci-evidence <json>] [--branch <name>] [--sha-proof <decision.json>|--candidate <decision.json>] [--evidence <full-evidence.json>] [--ready-snapshot <ready.json> --version <YYYY.MM.DD.N>]" >&2
       exit 2
       ;;
   esac
@@ -381,7 +381,7 @@ posthog_stack_handoff=dry_run_metadata_only
 posthog_stack_contract=infra/posthog/docker-compose.posthog.yml
 posthog_stack_runtime_source=official_posthog_hobby_generated_compose_required
 posthog_stack_execute=requires_explicit_release_approval
-candidate_gates=$([[ -n "$CANDIDATE_PATH" || -n "$SHA_PROOF_PATH" ]] && echo passed || echo not_supplied)
+candidate_gates=$([[ -n "$CANDIDATE_PATH" ]] && echo passed || { [[ -n "$SHA_PROOF_PATH" ]] && echo sha_proof_full_check_only || echo not_supplied; })
 steps=clean_worktree,branch_sync,pinned_sha,local_ci,remote_fetch,backup,runtime_secret_group,runtime_service_secret_permissions,runtime_db_secret_provision,media_storage_secret_provision,compose_config_secret_scan,migration_head,runtime_db_role_bootstrap,runtime_db_identity,initial_dispatch_closed,temporal_readiness,processing_worker_readiness,image_capability,profile_contract,media_worker_readiness_control,production_smoke,automatic_dispatch_open,guarded_rollback,runtime_secret_env_scan,public_health,automatic_retry_post_deploy,backfill_inventory_post_deploy,range_playback_post_deploy,normalization_cleanup_post_deploy,candidate_validation,authoritative_full_evidence_validation
 EOF
   exit 0
