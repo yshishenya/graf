@@ -488,6 +488,22 @@ Before closing a feature umbrella, run the live feature inventory mode of
 GitHub run URLs, close the umbrella last, then rerun without
 `--allow-open-umbrella`.
 
+### Полный CI на каждый коммит master (F304)
+
+Workflow `master-full` на каждый `push` в master сам запускает `release-full` с
+идентификатором `sha-<коммит>`. Код при этом не меняется: `release-full` по-прежнему
+принимает только текущий коммит master и не выполняется дважды для одного
+идентификатора. Поэтому для каждого коммита полный CI идёт один раз, а его результат
+виден в Actions через 15 минут после слияния.
+
+- Красный `master-full`/`release-full` на коммите master — это дефект master. Его чинят
+  сразу, обычным PR, не дожидаясь выпуска.
+- Если master ушёл вперёд раньше, чем запуск стартовал, запуск пропускается
+  (`master_full=superseded`): новый коммит получает собственный.
+- Прежний путь выпуска пока запускает свой `release-full` для замороженного кандидата,
+  как раньше. Использование доказательства `sha-<коммит>` в выпуске — следующая задача
+  F304 (`specs/304-trunk-ready-release/plan.md`).
+
 ### Full CI decision rule
 
 Use this rule when deciding whether to spend the longer run:

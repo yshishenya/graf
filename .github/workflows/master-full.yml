@@ -1,0 +1,43 @@
+name: master-full
+
+# Every commit that lands on master gets the authoritative full check on its
+# own, keyed by the commit ("sha-<commit>"). release-full already refuses to run
+# the same key twice, so this means exactly one full check per commit, and a
+# release can use a proof that already exists instead of starting a new one.
+# This workflow only starts that run: it checks out nothing and runs no code
+# from the repository.
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: master-full-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    name: Start the full check for this commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch release-full once for the pushed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSHED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$PUSHED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          tip="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/master" --jq .object.sha)"
+          if [[ "$tip" != "$PUSHED_SHA" ]]; then
+            # release-full only accepts the current master commit. A newer push
+            # starts its own run, so this one has nothing left to prove.
+            echo "master_full=superseded pushed=${PUSHED_SHA} tip=${tip}"
+            exit 0
+          fi
+          gh workflow run release-full.yml --repo "$GITHUB_REPOSITORY" --ref master \
+            -f "candidate_id=sha-${PUSHED_SHA}" -f "requested_sha=${PUSHED_SHA}"
+          echo "master_full=dispatched candidate_id=sha-${PUSHED_SHA}"
