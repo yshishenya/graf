@@ -169,11 +169,12 @@ def remote_tag_commit(version: str) -> str | None:
 
 
 def next_version(repository: str, today: dt.date | None = None) -> str:
-    """Next free CalVer: today's date (local, as the older path used), never below an existing one.
+    """Next free CalVer: today's date in UTC, never below an existing one.
 
-    Tags and releases, drafts included, all count as taken.
+    UTC keeps the number the same on any release host.  Tags and releases,
+    drafts included, all count as taken.
     """
-    today = today or dt.date.today()
+    today = today or dt.datetime.now(dt.timezone.utc).date()
     taken = {row["tagName"] for row in published_tags(repository)}
     taken |= {line.split("refs/tags/")[1].removesuffix("^{}")
               for line in out(["git", "ls-remote", "--tags", "origin"]).splitlines() if "refs/tags/" in line}
@@ -183,14 +184,46 @@ def next_version(repository: str, today: dt.date | None = None) -> str:
     return f"v{day[0]:04d}.{day[1]:02d}.{day[2]:02d}.{number}"
 
 
+def local_tag_commit(version: str) -> str | None:
+    """The commit a tag in this checkout points to, or None when there is no such tag."""
+    found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{version}^{{commit}}"],
+                           cwd=ROOT, text=True, capture_output=True)
+    return found.stdout.strip() or None
+
+
+def release_state(repository: str, version: str) -> str:
+    """Whether GitHub has a release for `version`: "absent", "draft" or "published"."""
+    view = subprocess.run(["gh", "release", "view", version, "--repo", repository, "--json", "isDraft"],
+                          cwd=ROOT, text=True, capture_output=True)
+    if view.returncode != 0:
+        return "absent"
+    try:
+        draft = json.loads(view.stdout).get("isDraft")
+    except (ValueError, AttributeError):
+        draft = None
+    if not isinstance(draft, bool):
+        raise ShipError(f"не удалось прочитать состояние выпуска {version} на GitHub")
+    return "draft" if draft else "published"
+
+
 def require_version_free(repository: str, version: str, sha: str) -> None:
-    """Refuse, before production is touched, a version that already names another commit."""
+    """Refuse, before production is touched, a version that publishing could not finish.
+
+    Everything `publish` would stumble over is checked here first, so a deploy
+    never ends with a release that cannot be published.
+    """
+    local = local_tag_commit(version)
+    if local not in (None, sha):
+        raise ShipError(f"локальный тег {version} указывает на другой коммит ({local[:12]}); "
+                        f"удалите его (git tag -d {version}) или выберите другой номер")
     commit = remote_tag_commit(version)
     if commit not in (None, sha):
         raise ShipError(f"тег {version} уже указывает на другой коммит ({commit[:12]}); выберите другой номер")
-    view = subprocess.run(["gh", "release", "view", version, "--repo", repository, "--json", "isDraft"],
-                          cwd=ROOT, text=True, capture_output=True)
-    if view.returncode == 0 and commit is None:
+    state = release_state(repository, version)
+    if state == "draft":
+        raise ShipError(f"выпуск {version} уже существует на GitHub как черновик; "
+                        "опубликуйте или удалите его либо выберите другой номер")
+    if state == "published" and commit is None:
         raise ShipError(f"выпуск {version} уже существует на GitHub без тега на этом коммите; выберите другой номер")
 
 
@@ -276,8 +309,7 @@ def deploy(mode: str, decision: Path, evidence: Path, expected: str) -> str:
 
 def publish(repository: str, version: str, sha: str, notes: Path) -> None:
     """Tag the deployed commit and publish the release; every part is safe to repeat."""
-    local = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{version}^{{commit}}"],
-                           cwd=ROOT, text=True, capture_output=True).stdout.strip()
+    local = local_tag_commit(version)
     if local and local != sha:
         raise ShipError(f"локальный тег {version} указывает на другой коммит")
     if not local:
@@ -287,9 +319,12 @@ def publish(repository: str, version: str, sha: str, notes: Path) -> None:
         subprocess.run(["git", "push", "origin", f"refs/tags/{version}"], check=True, cwd=ROOT)
     elif remote != sha:
         raise ShipError(f"тег {version} на GitHub указывает на другой коммит")
-    exists = subprocess.run(["gh", "release", "view", version, "--repo", repository],
-                            cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-    if not exists:
+    state = release_state(repository, version)
+    if state == "draft":
+        # A draft is not a published release; never report it as one.
+        raise ShipError(f"выпуск {version} на GitHub остался черновиком: опубликуйте его "
+                        f"(gh release edit {version} --draft=false) и повторите команду")
+    if state == "absent":
         subprocess.run(["gh", "release", "create", version, "--repo", repository, "--verify-tag",
                         "--title", version, "--notes-file", str(notes)], check=True, cwd=ROOT)
 
