@@ -18,8 +18,7 @@ def workflow():
 
 
 def step():
-    (job,) = workflow()['jobs'].values()
-    (only,) = job['steps']
+    (only,) = workflow()['jobs']['dispatch']['steps']
     return only
 
 
@@ -33,9 +32,12 @@ def run_step(tmp_path, tip):
         if [[ "$1" == "api" ]]; then printf '%s\\n' "{tip}"; fi
     '''))
     fake.chmod(0o755)
+    output = tmp_path / 'github-output'
+    output.write_text('')
     env = dict(os.environ, PATH=f'{tmp_path}:{os.environ["PATH"]}', PUSHED_SHA=SHA,
-               GITHUB_REPOSITORY='owner/repo', GH_TOKEN='x')
+               GITHUB_REPOSITORY='owner/repo', GH_TOKEN='x', GITHUB_OUTPUT=str(output))
     result = subprocess.run(['bash', '-c', step()['run']], env=env, text=True, capture_output=True)
+    result.outputs = output.read_text().splitlines()
     return result, calls.read_text().splitlines() if calls.exists() else []
 
 
@@ -44,7 +46,28 @@ def test_only_master_pushes_start_it_and_it_runs_no_repository_code():
     assert data['on'] == {'push': {'branches': ['master']}}
     assert data['permissions'] == {'contents': 'read', 'actions': 'write'}
     assert 'uses' not in step()
-    assert 'checkout' not in WORKFLOW.read_text().split('jobs:', 1)[1]
+    dispatch = WORKFLOW.read_text().split('  dispatch:', 1)[1].split('\n  watch:', 1)[0]
+    assert 'checkout' not in dispatch
+
+
+def test_the_workflow_follows_the_full_check_only_when_it_started_one(tmp_path):
+    jobs = workflow()['jobs']
+    assert set(jobs) == {'dispatch', 'watch'}
+    assert jobs['dispatch']['outputs'] == {'dispatched': '${{ steps.dispatch.outputs.dispatched }}'}
+    watch = jobs['watch']
+    assert watch['needs'] == 'dispatch' and watch['if'] == "needs.dispatch.outputs.dispatched == 'true'"
+    assert 'scripts/release_sha_proof.py watch --sha "$PUSHED_SHA"' in watch['steps'][-1]['run']
+    # The watch must outlast every allowed attempt of the full check, or it would end red while a retry still runs.
+    full = yaml.load((ROOT / '.github/workflows/release-full.yml').read_text(), Loader=yaml.BaseLoader)['jobs']
+    longest = max(int(job['timeout-minutes']) for job in full.values())
+    assert all('timeout-minutes' in job for job in full.values())
+    attempts = int(re.search(r'^MAX_RUN_ATTEMPTS = (\d+)$', (ROOT / 'scripts/release_sha_proof.py').read_text(), re.M).group(1))
+    assert attempts * longest + 60 <= int(watch['timeout-minutes']) <= 360
+    started, _calls = run_step(tmp_path, SHA)
+    assert started.outputs == ['dispatched=true']
+    (tmp_path / 'calls.log').unlink()
+    skipped, _calls = run_step(tmp_path, 'b' * 40)
+    assert skipped.outputs == []
 
 
 def test_the_full_check_is_keyed_by_the_commit(tmp_path):

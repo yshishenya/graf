@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -25,6 +26,7 @@ WORKFLOW_PATH = ".github/workflows/release-full.yml"
 SHA = re.compile(r"[0-9a-f]{40}")
 GH_ATTEMPTS = 3
 GH_RETRY_SECONDS = 2
+MAX_RUN_ATTEMPTS = 3
 
 
 class ProofError(Exception):
@@ -88,6 +90,56 @@ def state(repository: str, sha: str) -> dict:
     return dict(result, state="failed", conclusion=run.get("conclusion"))
 
 
+def retry_infrastructure(repository: str, sha: str) -> dict:
+    """Start again the jobs of the failed full check of `sha` that GitHub itself lost.
+
+    The decision belongs to `release_ci_retry.py`, the same helper the older
+    release path uses: it allows a retry only when every failed job has a known
+    GitHub runner fault (no runner was given, the runner was shut down or lost
+    its connection), at most twice per run, and only for failed jobs.  A test
+    failure, a cancelled run or an unclear cause is never retried.  Returns the
+    state after the decision, with `retried` and the helper's report.
+    """
+    current = state(repository, sha)
+    attempt = current.get("attempt")
+    if current["state"] != "failed" or not isinstance(attempt, int) or not 1 <= attempt < MAX_RUN_ATTEMPTS:
+        return dict(current, retried=False, report="")
+    helper = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "release_ci_retry.py"), str(current["run_id"]), key(sha), sha,
+         str(attempt - 1)],
+        cwd=ROOT, env=dict(os.environ, GH_REPO=repository), text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL)
+    report = "\n".join(line for line in helper.stdout.splitlines() if line.startswith("release_ci_"))
+    if helper.returncode != 0:
+        # Someone else may have started the same retry a moment earlier.
+        current = state(repository, sha)
+        return dict(current, retried=current["state"] == "running", report=report)
+    return dict(current, state="running", retried=True, report=report)
+
+
+def watch(repository: str, sha: str, *, appear_seconds: int = 600, poll_seconds: int = 60,
+          sleep=time.sleep, clock=time.monotonic) -> dict:
+    """Follow the full check of `sha` to its end and return the final state.
+
+    Jobs that GitHub lost are started again on the way; everything else that
+    fails ends the watch as failed.
+    """
+    started = clock()
+    while True:
+        current = state(repository, sha)
+        if current["state"] == "passed":
+            return current
+        if current["state"] == "failed":
+            retry = retry_infrastructure(repository, sha)
+            if retry.get("report"):
+                print(retry["report"], flush=True)
+            if not retry["retried"]:
+                return current
+        elif current["state"] == "absent" and clock() - started > appear_seconds:
+            return current
+        sleep(poll_seconds)
+
+
 def validate_evidence(evidence: object, sha: str) -> None:
     require(isinstance(evidence, dict), "the full-check evidence is not a JSON object")
     spec = importlib.util.spec_from_file_location("ci_evidence", ROOT / "scripts" / "validate-ci-evidence.py")
@@ -140,7 +192,7 @@ def repository_from_origin() -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("status", "fetch", "verify"))
+    parser.add_argument("action", choices=("status", "fetch", "verify", "retry", "watch"))
     parser.add_argument("--sha", required=True)
     parser.add_argument("--repository")
     parser.add_argument("--output", type=Path, help="fetch: where to write the evidence")
@@ -151,6 +203,15 @@ def main() -> int:
         sha = args.sha.lower()
         if args.action == "status":
             print(json.dumps(state(repository, sha), sort_keys=True))
+        elif args.action == "retry":
+            print(json.dumps(retry_infrastructure(repository, sha), sort_keys=True))
+        elif args.action == "watch":
+            final = watch(repository, sha)
+            print(json.dumps(final, sort_keys=True))
+            if final["state"] != "passed":
+                print(f"sha-proof: the full check of {sha[:12]} is {final['state']}: {final.get('url', 'no run')}",
+                      file=sys.stderr)
+                return 1
         elif args.action == "fetch":
             require(args.output is not None, "--output is required")
             raw, current = fetch(repository, sha)

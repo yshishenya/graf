@@ -421,6 +421,48 @@ fi
 
 remote_script=$(cat <<'SH'
 set -eu
+if [ "${6:-}" = "execute" ] && [ "${GRAF_DEPLOY_DETACHED:-}" != "1" ]; then
+  # A production deploy must not depend on the operator's connection. The real
+  # run starts in its own session with its output in a file under the git
+  # directory; this shell only waits for it and prints that file. When the
+  # connection is lost the run still finishes and records its result, and
+  # remote-deploy-session.sh reads the file after it reconnects.
+  run_id="${GRAF_DEPLOY_RUN_ID:-}"
+  # No `case` here: its unbalanced parenthesis would end this script early when
+  # the operator's bash is the old one shipped with macOS.
+  if ! printf '%s' "$run_id" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+    echo "deploy_result=blocked"
+    echo "reason=invalid_deploy_run_id"
+    exit 1
+  fi
+  log_dir="$(git rev-parse --git-path graf-deploy-logs)"
+  mkdir -p "$log_dir"
+  chmod 700 "$log_dir"
+  # Old runs are removed by age, never by count: a run that is still going
+  # must keep its file however many attempts arrive meanwhile.
+  find "$log_dir" -type f -mtime +30 -exec rm -f -- {} +
+  log="$log_dir/$run_id.log"
+  if [ -e "$log" ]; then
+    echo "deploy_result=blocked"
+    echo "reason=deploy_run_id_reused"
+    exit 1
+  fi
+  (umask 077 && : >"$log")
+  # The end marker starts on its own line even when the run stopped mid-line.
+  GRAF_DEPLOY_DETACHED=1 setsid --wait nohup bash -c \
+    'bash "$@"; code=$?; printf "\ndeploy_remote_run=finished status=%s\n" "$code"; exit "$code"' \
+    deploy "$0" "$@" >>"$log" 2>&1 </dev/null &
+  # With this number a reconnected operator can tell a run that is still going
+  # from one that ended without leaving its result (reboot, out of memory).
+  printf '%s\n' "$!" >"$log_dir/$run_id.pid"
+  set +e
+  wait "$!"
+  detached_status=$?
+  set -e
+  cat "$log"
+  exit "$detached_status"
+fi
+# --- end of the detached-run prologue ---
 branch="$1"
 expected_sha="$2"
 candidate_id="$3"
@@ -608,10 +650,21 @@ SH
 
 remote_payload="$(printf '%s' "$remote_script" | base64 | tr -d '\n')"
 remote_arguments="$(printf ' %q' "$BRANCH" "$EXPECTED_SHA" "$IMAGE_CANDIDATE_ID" "$IMAGE_DECISION_DIGEST" "$IMAGE_FULL_DIGEST" "$MODE" "$EXPECTED_IMAGES" ${FORWARD_ARGS[@]+"${FORWARD_ARGS[@]}"})"
-remote_command="cd $(printf '%q' "$REMOTE_PATH") && tmp=\$(mktemp /tmp/twobrain-rec-deploy.XXXXXX) && trap 'rm -f \"\$tmp\"' EXIT && printf '%s' $(printf '%q' "$remote_payload") | base64 -d > \"\$tmp\" && bash \"\$tmp\"$remote_arguments"
+deploy_run_id="$(date -u +%Y%m%dT%H%M%SZ)-${EXPECTED_SHA:0:12}-$$"
+remote_command="cd $(printf '%q' "$REMOTE_PATH") && tmp=\$(mktemp /tmp/twobrain-rec-deploy.XXXXXX) && trap 'rm -f \"\$tmp\"' EXIT && printf '%s' $(printf '%q' "$remote_payload") | base64 -d > \"\$tmp\" && GRAF_DEPLOY_RUN_ID=$deploy_run_id bash \"\$tmp\"$remote_arguments"
 
 set +e
-remote_output="$(ssh "$REMOTE_HOST" "$remote_command" 2>&1)"
+if [[ "$MODE" == "execute" ]]; then
+  # The deploy runs detached on the server; a lost connection is reattached.
+  # (The working directory is the repository root since the `cd` above.)
+  remote_output="$(bash infra/scripts/remote-deploy-session.sh \
+    "$REMOTE_HOST" "$REMOTE_PATH" "$deploy_run_id" "$remote_command" 2>&1)"
+else
+  # These modes are not detached, so a short network gap must not end them:
+  # the connection is given up only after five silent minutes, where it used
+  # to hang without end.
+  remote_output="$(ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=10 "$REMOTE_HOST" "$remote_command" 2>&1)"
+fi
 remote_status=$?
 set -e
 printf '%s\n' "$remote_output"

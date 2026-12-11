@@ -15,6 +15,13 @@ What it does, in order:
 3. runs the existing guarded deploy (`cd-remote.sh`: dry run, then execute);
 4. only after `deploy_result=pass` pushes the tag and publishes the release.
 
+A full check that failed only because GitHub lost a job (no runner, runner shut
+down or disconnected) is retried automatically, failed jobs only, at most twice.
+A test failure is never retried.
+
+CHANGELOG.md and the fragment archive are caught up afterwards by
+`scripts/ship_changelog.py`; that never delays a release.
+
 This is the server release.  A macOS app update is a separate, rarer step and
 still goes through `scripts/release.sh` until it is moved here.
 """
@@ -39,6 +46,8 @@ import release_sha_proof as proof  # noqa: E402
 
 CALVER = re.compile(r"v(\d{4})\.(\d{2})\.(\d{2})\.([1-9]\d*)")
 FRAGMENT = re.compile(r"changes/unreleased/F\d+\.yaml")
+# Lines of the deploy script worth showing while it runs: its phase and result markers.
+PROGRESS = re.compile(r"(?:deploy|remote|release)_[a-z_]+=\S")
 POLL_SECONDS = 30
 APPEAR_SECONDS = 240
 # master-full needs about a minute after a merge before its run is visible.
@@ -119,6 +128,15 @@ def ensure_proof(repository: str, sha: str, wait: bool) -> tuple[Path, dict]:
             print(f"full_check=passed run={current['run_id']} url={current['url']}")
             return path, current
         if current["state"] == "failed":
+            retry = proof.retry_infrastructure(repository, sha)
+            if retry.get("report"):
+                print(retry["report"], flush=True)
+            if retry["retried"]:
+                # Only jobs that GitHub itself lost are started again; no test result is replaced.
+                print("full_check=retry (сбой исполнителя GitHub, перезапущены только упавшие задания)", flush=True)
+                last = ""
+                time.sleep(POLL_SECONDS)
+                continue
             raise ShipError(
                 f"полный CI этого коммита упал: {current['url']}\n"
                 "Это дефект master. Исправьте его обычным PR - новый коммит получит свой полный CI.\n"
@@ -309,6 +327,9 @@ def deploy(mode: str, decision: Path, evidence: Path, expected: str) -> str:
         tail: list[str] = []
         for line in process.stdout:
             handle.write(line)
+            handle.flush()  # the log must be readable while a five-minute deploy is still running
+            if PROGRESS.match(line):
+                print(line.rstrip("\n"), flush=True)
             tail = (tail + [line.rstrip("\n")])[-8:]
         code = process.wait()
     text = log.read_text(encoding="utf-8")
@@ -483,6 +504,9 @@ def main() -> int:
         timing.write_text(json.dumps(dict(version=version, total_seconds=int(time.time() - started), steps=STEPS),
                                      indent=2) + "\n", encoding="utf-8")
     print(f"\nship_result=pass version={version} source_sha={sha} total_duration_seconds={int(time.time() - started)}")
+    if count:
+        print("Журнал изменений в репозитории дополняется отдельно и выпуск не задерживает:\n"
+              "  scripts/ship_changelog.py --apply  (затем обычный PR; можно разом за несколько выпусков)")
     return 0
 
 
