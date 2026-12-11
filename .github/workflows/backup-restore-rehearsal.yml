@@ -63,7 +63,6 @@ jobs:
       PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
       PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
       PROD_SSH_KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
-      BACKUP_REFERENCE: ${{ inputs.backup_reference }}
     steps:
       - name: Checkout rehearsal tooling
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -75,12 +74,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash -n infra/scripts/cd-remote.sh
-          bash -n infra/scripts/cd-remote-runtime.sh
-          sh -n infra/scripts/backup-rec-stack.sh
-          sh -n infra/scripts/rehearse-rec-restore.sh
-          sh -n infra/scripts/rehearse-restore-scheduled.sh
-          sh infra/scripts/rehearse-restore-scheduled.sh --dry-run
+          status=0
+          {
+            bash -n infra/scripts/cd-remote.sh &&
+            bash -n infra/scripts/cd-remote-runtime.sh &&
+            sh -n infra/scripts/backup-rec-stack.sh &&
+            sh -n infra/scripts/rehearse-rec-restore.sh &&
+            sh -n infra/scripts/rehearse-restore-scheduled.sh &&
+            sh infra/scripts/rehearse-restore-scheduled.sh --dry-run
+          } >/dev/null 2>&1 || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "restore_rehearsal_preflight_result=pass"
+          else
+            echo "restore_rehearsal_preflight_result=blocked"
+          fi
+          echo "restore_rehearsal_exit_status=$status"
+          exit "$status"
 
       - name: Require production host access
         shell: bash
@@ -141,8 +150,35 @@ jobs:
           TWOBRAIN_DEPLOY_PATH: ${{ vars.PROD_DEPLOY_PATH || '/opt/projects/2brain-rec' }}
         run: |
           set -euo pipefail
-          if [ -n "${BACKUP_REFERENCE:-}" ]; then
-            infra/scripts/rehearse-restore-scheduled.sh --execute --backup-reference "$BACKUP_REFERENCE"
-          else
-            infra/scripts/rehearse-restore-scheduled.sh --execute
-          fi
+          # Read the input from the event file to keep it out of the runner's step header.
+          exec python3 - <<'PYTHON'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          try:
+              with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as source:
+                  event = json.load(source)
+              if not isinstance(event, dict) or not isinstance(event.get("inputs", {}), dict):
+                  raise ValueError("invalid event")
+              reference = event.get("inputs", {}).get("backup_reference", "")
+              if not isinstance(reference, str) or "\x00" in reference:
+                  raise ValueError("invalid backup reference")
+              reference.encode("utf-8")
+
+              command = ["infra/scripts/rehearse-restore-scheduled.sh", "--execute"]
+              if reference:
+                  command.extend(["--backup-reference", reference])
+              status = subprocess.run(
+                  command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+              ).returncode
+          except (KeyError, OSError, ValueError, RecursionError):
+              status = 1
+
+          if status < 0:
+              status = 128 - status
+          print("restore_rehearsal_schedule_result=" + ("pass" if status == 0 else "blocked"))
+          print(f"restore_rehearsal_exit_status={status}")
+          sys.exit(status)
+          PYTHON

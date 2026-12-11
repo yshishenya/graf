@@ -49,7 +49,7 @@ def test_t124_actual_report_validator_reads_ps5_tee_bytes(tmp_path, defect):
     suite = ET.Element("testsuite", tests="1", failures="0")
     ET.SubElement(suite, "testcase", name="PublicAppInstallerTests", status="run")
     ET.ElementTree(suite).write(tmp_path / "t124-ctest.xml")
-    marker = "128: PUBLIC_APPINSTALLER_TESTS cases=111 public_release_ready=false\r\n"
+    marker = "128: PUBLIC_APPINSTALLER_TESTS cases=112 public_release_ready=false\r\n"
     log = "Synthetic PS5 Tee-Object output\r\n" + marker * (0 if defect == "missing-marker" else 2 if defect == "duplicate-marker" else 1)
     raw = b"\xff\xfe" + log.encode("utf-16-le")
     path = tmp_path / "t124-ctest.log"

@@ -1,0 +1,62 @@
+name: full-failure-report
+
+# Optional observer: it runs only after a full-check run finishes, reads the
+# GitHub API, and stores a metadata-only summary. It never executes code from
+# the analysed run, never reruns it, and never changes the driver's rerun rules.
+on:
+  workflow_run:
+    workflows: ["release-full"]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: release-full run id
+        required: true
+        type: number
+      attempt:
+        description: run attempt
+        required: true
+        type: number
+        default: 1
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: full-failure-report-${{ github.event.workflow_run.id || inputs.run_id }}-${{ github.event.workflow_run.run_attempt || inputs.attempt }}
+  cancel-in-progress: false
+
+env:
+  RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+  ATTEMPT: ${{ github.event.workflow_run.run_attempt || inputs.attempt }}
+
+jobs:
+  summarize:
+    name: Summarize failed full-check jobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.12"
+      - name: Collect safe failure summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/full_failure_report.py collect \
+            --run-id "$RUN_ID" --attempt "$ATTEMPT" \
+            --output full-failure-summary.json
+      - name: Classify without rerunning
+        run: python3 scripts/full_failure_report.py report --summary full-failure-summary.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: true
+          name: graf-full-failure-summary-${{ env.RUN_ID }}-${{ env.ATTEMPT }}
+          path: full-failure-summary.json
+          retention-days: 90
+          if-no-files-found: error

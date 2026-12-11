@@ -56,6 +56,7 @@ from twobrain_rec_server.public.templates import (
     public_template_response,
     record_public_page_response,
 )
+from twobrain_rec_server.public.windows_feed import load_windows_release
 
 router = APIRouter(tags=["public-web"])
 logger = logging.getLogger(__name__)
@@ -85,6 +86,10 @@ MEETING_TARGET_REGISTRY = (
     / "0030_meeting_target_registry.json"
 )
 PUBLIC_WEB_CONTEXT_ID = UUID(int=0)
+PUBLIC_GUIDE_LASTMOD = {
+    PROTOCOL_GUIDE_PATH: "2026-11-01",
+    ZOOM_GUIDE_PATH: "2026-10-27",
+}
 PUBLIC_SEARCH_PAGES = {
     "/transcription": (
         "Расшифровка аудио и видео в текст — ГРАФ",
@@ -202,13 +207,17 @@ async def public_download_page(
     request: Request,
     db: AsyncSession | None = PublicWebDbDependency,
 ) -> HTMLResponse:
+    # The card appears only for a manifest published next to the signed package;
+    # see public/windows_feed.py for the fail-closed rules.
+    windows_release = load_windows_release()
     return await public_page_response(
         request,
         "public/download.html",
         db=db,
-        page_title="Скачать ГРАФ для macOS",
+        page_title="Скачать ГРАФ" if windows_release else "Скачать ГРАФ для macOS",
         analytics_path="/download",
         start_url="/login?next=/meetings",
+        windows_release=windows_release,
     )
 
 
@@ -531,7 +540,12 @@ async def public_robots(request: Request) -> PlainTextResponse:
 async def public_sitemap(request: Request) -> Response:
     base_url = _public_base_url(request)
     locations = ("/", *PUBLIC_SITEMAP_PATHS)
-    urls = "".join(f"<url><loc>{base_url}{path}</loc></url>" for path in locations)
+    entries = []
+    for path in locations:
+        modified = PUBLIC_GUIDE_LASTMOD.get(path)
+        lastmod = f"<lastmod>{modified}</lastmod>" if modified is not None else ""
+        entries.append(f"<url><loc>{base_url}{path}</loc>{lastmod}</url>")
+    urls = "".join(entries)
     return Response(
         f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
         media_type="application/xml",

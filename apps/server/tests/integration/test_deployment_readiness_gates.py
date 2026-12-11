@@ -126,7 +126,9 @@ def test_production_runtime_cannot_be_called_without_master_release_gate() -> No
     wrapper = (Path(__file__).parents[4] / "infra/scripts/cd-remote.sh").read_text()
     runtime = (Path(__file__).parents[4] / "infra/scripts/cd-remote-runtime.sh").read_text()
 
-    assert 'if [[ "$MODE" == "execute" && "$BRANCH" != "master" ]]' in wrapper
+    assert 'if [[ ( "$MODE" == "execute" || "$MODE" == "prepare-images" ) && "$BRANCH" != "master" ]]' in wrapper
+    # The branch gate must still cover the production execute mode alone.
+    assert '"$MODE" == "execute"' in wrapper
     assert 'remote_branch="$(git branch --show-current)"' in wrapper
     assert "TWOBRAIN_PRODUCTION_RELEASE_GATE=1" in wrapper
     assert 'if [[ "$branch" != "master" ]]' in runtime

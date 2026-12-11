@@ -56,6 +56,27 @@ and changed specifications. Archive validation remains in `prepare-release.sh`.
 Fast is for iteration and PR feedback, never a release gate. Focused tests
 remain the first check during implementation.
 
+Strict PostgreSQL proofs that build their own disposable cluster run in the
+parallel phase beside the shard workers. Only proofs that share the strict
+database (`migrated_postgres_urls` or `postgres_advisory_lock`) stay in the
+serialized strict phase; unknown or conflicting fixture closures remain strict,
+and wall-clock-sensitive proofs keep the serial lane through
+`serial_performance`.
+The phase inventory still proves that the union of the phases equals the full
+collected set, and the shard union proof is unchanged. The governance suite and
+the runner contract suite run with four xdist workers (`pytest-xdist==3.8.0` in
+the CI toolchain); a local environment without xdist runs the same suite
+serially and prints `governance_tests_parallel=serial`, and on a hosted runner
+the same fallback also emits a `::warning` annotation so a drifted toolchain pin
+cannot pass unnoticed. The xdist probe must not be a `| grep -q` pipeline:
+`ci-local.sh` runs under `pipefail`, where it fails with SIGPIPE.
+
+Server API, schema, main application and committed-contract changes also select
+the OpenAPI drift proof; template and copy changes select the copy-convention
+and account-route proofs. These release blockers therefore fail on the pull
+request with the same exact-SHA check instead of surfacing only in the release
+run. The release gate still runs the complete suites.
+
 GitHub requires `governance-fast`, `macos-pr` and `pr-metadata` for every PR.
 Code and native results bind the exact head and checked base; metadata binds the
 current description to the same identity. Local focused tests remain the normal
@@ -167,6 +188,27 @@ Use targeted tests during development, but do not replace the feature
 quickstart or canonical GitHub gate with a narrow command when the change touches
 shared behavior, privacy, auth, storage, infrastructure, user-facing flows,
 UX/QA expectations, operations, release readiness, or shared code paths.
+
+## Ready candidate (F302)
+
+Подготовка и выкладка — два режима одного драйвера. После подготовки драйвер
+пишет `.dev/release/ready-<версия>.json`: точный SHA, digest кандидата, решения
+`go`, доказательства Full, ZIP и PKG macOS и идентичность среды подготовки.
+Выкладка начинается с проверки этого снимка (`deploy:ready`) и отказывает без
+production-действий, если вход изменился, исчез или снимку больше 24 часов.
+`--skip-ready-snapshot` существует только для аварийного возобновления и
+печатается в журнале. Прежний путь `<версия> --deploy` по-прежнему выполняет
+подготовку и выкладку подряд.
+
+Режим `prepare` дополнительно готовит серверные образы: `cd-remote.sh
+--prepare-images` собирает оба образа для точного SHA на хосте выкладки в
+отдельном временном worktree, не трогая сервисы, и возвращает их digest. Снимок
+записывает эти digest в поле `images`. Выкладка не пересобирает образы: до любых
+production-действий `cd-remote.sh` сверяет digest из снимка с кешем на хосте
+(`release-images.py cache-status --expect`) и отказывает при расхождении. Если
+снимок образов не содержит (старый путь или `--skip-image-prepare`), выкладка
+ведёт себя как раньше и собирает образы в своей попытке, а журнал показывает
+`images_source=build`.
 
 ## Validation Lanes
 
@@ -434,6 +476,10 @@ Use this rule when deciding whether to spend the longer run:
   authoritative Full CI evidence record after synchronization and before remote
   actions;
 - direct `--full` before execute: diagnostic only and not a release attestation.
+
+При неудаче `release-full` драйвер может сам выполнить `gh run rerun <id> --failed` не более двух раз. Он ждёт завершения всего запуска и сверяет запись резервации с кандидатом, SHA и номером запуска. Допустимы только три причины GitHub: раннер не выделен, получил сигнал остановки или потерял связь с сервером. Если сводная задача упала вслед за компонентом, допустим лишь её отказ на шаге проверки результатов компонентов. Ошибка проверки самого доказательства повтор не разрешает. Тестовая ошибка, отмена запуска, смешанная причина или неполные сведения останавливают выпуск. Сбой запроса повтора не приводит ко второй отправке вслепую. Новый кандидат не создаётся; правила проверки доказательства не меняются.
+
+В `.dev/release/driver-<версия>.log` сохраняются события драйвера и коды причин. Содержимое сторонних команд остаётся только в терминале. В `.dev/release/release-timing-<версия>.json` хранятся длительности шагов, число и длительность наблюдавшихся попыток CI. Это время ожидания на машине оператора, а не раздельные замеры очереди и работы раннера. При продолжении выпуска записи дополняются. Недоступность диагностики не меняет исход выпуска.
 
 An interrupted run is not a passing full-CI result.
 Focused tests and the fast lane must not be counted as full CI in release
@@ -782,3 +828,34 @@ Evidence must be metadata-only unless a spec explicitly allows more. Do not
 commit raw audio, transcript text, credentials, tokens, signed URLs, passwords,
 live local paths, private screenshots, private meeting content, or real account
 identifiers.
+
+## F301 trial selection, shadow run and flaky register
+
+The F301 selection map is trial-only. It is enabled by `GRAF_CI_F301_SELECTION=1`
+and never changes the default `governance-fast` set: it only adds proofs and
+keeps the existing groups, strict database isolation and PostgreSQL
+requirement. Do not enable it in a required check before the paired measurement
+(20 comparable PRs per side; absolute p95 ≤ 32.6 min and ≤ +5 min) and a
+successful shadow period.
+
+`.github/workflows/governance-fast-shadow.yml` is manual-dispatch only. It runs
+the trial path, uploads a measurement log, has no required check name, produces
+no release receipt and cannot change the real decision. Its failure is data,
+not a gate failure.
+
+`scripts/flaky_test_register.py` records confirmed flaky tests without
+quarantining them. A failure resets the consecutive-success counter; a record
+reaches `verifying` only after 50 consecutive passes and can be marked
+`observed` only with a recorded cause. The register never exempts a test from a
+release gate.
+
+The pinned resource set (`infra/ci/resources/`) remains deferred: the manifest
+is empty until a trusted acquisition records real versions, sizes and SHA-256
+values, and consumers must not switch to it earlier. Until then the existing
+download-based preparation remains in force and its failures are not hidden.
+
+`scripts/release.sh prepare <версия>` выполняет только подготовку: заморозку,
+единственный `release-full`, решение `go` и снимок готового кандидата, без
+production. Отчёт `scripts/release_metrics.py` печатает `driver_phase` с
+раздельными `prepare_seconds` и `deploy_seconds`, чтобы быстрая выкладка за
+медленной подготовкой не выглядела быстрой.

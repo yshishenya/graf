@@ -126,7 +126,25 @@ description: "Список задач фичи 273 — готовность ан
 - [X] T034 [US2] Подключить или удалить мёртвый шаблон `apps/server/src/twobrain_rec_server/public/templates/public/_product_analytics_provider.html` (FR-005)
 - [X] T035 [US2] Не допускать влияния недоступности внешнего счётчика на работу сайта и на обезличенный счёт (FR-058)
 
-- [X] T078 [US2] Измерять шаги веб-регистрации отдельными шагами с сохранением кампании (FR-020)
+- [X] T078 [US2] Измерять шаги веб-регистрации отдельными шагами с сохранением кампании (FR-020; продолжение16.11 — полный охват) (Issue #8054; PR #8057).
+
+  Исторический `[X]` в основе `e44aae0a3` относился к явной email-регистрации.
+  Пункт открыт повторно из-за двух пропущенных путей. Продолжение16.11
+  исправляет неполный охват в тех же FR-020/T078, без дублирующего task ID:
+  требования/checklist/analyze → RED в
+  `apps/server/tests/contract/test_product_analytics_registration_handoff_contract.py`
+  и unit `test_registration_measurement.py` → общий helper в
+  `apps/server/src/twobrain_rec_server/api/auth.py`, after-commit вызовы в нём
+  и `cabinet/web_routes/auth.py` → GREEN/independent review/converge → PR gates.
+  Матрица и ограничения — plan16.11 и дополнение сценария3 quickstart.
+  Внешний владелец продолжения — [#8054](https://github.com/yshishenya/graf/issues/8054),
+  общий остаток [#7698](https://github.com/yshishenya/graf/issues/7698) сохраняется.
+  Реализация16.11 и локальная приёмка готовы: RED3 → GREEN139, Ruff,
+  независимое ревью P1/P2=0 и scoped converge без новых задач. Отчёт —
+  `validation/t078-signup-completed-validation-20261116.md`. Приёмка T078
+  подтверждена на SHA PR #8057 и базе, указанной в quickstart. Слияние
+  проверено на `ca23ff02c16253df853da26f680c02ee876da59e`.
+  Общие T098/T099/T112/T113, рабочее измерение и T0 остаются открытыми.
 
 ### Тесты истории 2
 
@@ -652,6 +670,16 @@ activation-milestones/operations/quickstart. До кода — reviewer gate117/
 Refs #7696/#7698; это не каноническое соответствие T113 отдельному issue.
 Новых задач/закрытий нет. Учебный PASS и новый технический выпуск
 не включают writer и не закрывают T113 либо коммерческие критерии.
+
+### Журнал репетиции T113 — 09.12.2026
+
+Существующая T113, [#7804](https://github.com/yshishenya/graf/issues/7804):
+независимый чеклист и сверка покрытия → отрицательный контроль
+`tests/governance/test_governance_workflow.py` → исправление двух шагов
+`.github/workflows/backup-restore-rehearsal.yml` → матрица и `actionlint`
+→ независимое ревью реализации → проверки PR текущих исходников и базы.
+Точная матрица в [quickstart](quickstart.md#журнал-репетиции-t113-в-github-actions).
+Для закрытия нужны все исходные критерии #7804, включая рабочее восстановление.
 
 ### Учебный карантин и повтор удалений T113 — 29.10.2026
 
