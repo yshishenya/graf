@@ -22,19 +22,29 @@ GATE = dict(id=3, name='macos-pr', conclusion='failure', steps=[{}], runner_name
             started_at='2026-12-11T20:28:35Z', completed_at='2026-12-11T20:28:40Z')
 
 
-def github(monkeypatch, jobs, *, notes=None, run=None):
-    """Answer the read calls with the given run and record every rerun request."""
+def github(monkeypatch, jobs, *, notes=None, run=None, rerun_fails=False, after_rerun=None):
+    """Answer the read calls with the given run and record every rerun request.
+
+    `rerun_fails` makes the rerun command fail; `after_rerun` is what the run looks like afterwards.
+    """
     run = dict(dict(name='macos-pr', status='completed', conclusion='failure', run_attempt=1), **(run or {}))
     notes = {2: [NOTE]} if notes is None else notes
-    reruns = []
+    reruns, reads = [], []
+
+    def rerun_request(command, **_kwargs):
+        assert command[0] == 'gh'
+        reruns.append(command[1:])
+        if rerun_fails:
+            raise MODULE.subprocess.CalledProcessError(1, command)
+        return b''
 
     def gh(args):
-        if args[0] == 'run':
-            reruns.append(args)
-            return b''
+        assert args[0] == 'api'                     # the rerun request never goes through the repeating reader
         endpoint = args[1]
         if endpoint.endswith('/actions/runs/77'):
-            return json.dumps(run).encode()
+            reads.append(endpoint)
+            after = len(reads) > 1 and after_rerun is not None      # the first read is the decision itself
+            return json.dumps(dict(run, **(after_rerun if after else {}))).encode()
         if '/attempts/' in endpoint:
             assert endpoint.endswith(f"/attempts/{run['run_attempt']}/jobs?per_page=100")
             return json.dumps(dict(jobs=jobs)).encode()
@@ -42,6 +52,8 @@ def github(monkeypatch, jobs, *, notes=None, run=None):
         return json.dumps([dict(message=message) for message in notes.get(job_id, [])]).encode()
 
     monkeypatch.setattr(MODULE, 'gh', gh)
+    monkeypatch.setattr(MODULE.subprocess, 'check_output', rerun_request)
+    monkeypatch.setattr(MODULE.time, 'sleep', lambda _seconds: None)
     monkeypatch.setattr('sys.argv', ['retry_lost_jobs.py', '--run-id', '77', '--repository', 'owner/repo'])
     return reruns
 
@@ -106,6 +118,18 @@ def test_the_workflow_reacts_to_pull_request_checks_and_runs_only_master_code():
     assert 'head_branch' not in text and 'head_sha' not in text and 'pull_requests' not in text
     for name in data['on']['workflow_run']['workflows']:
         assert (ROOT / f'.github/workflows/{name}.yml').read_text().startswith(f'name: {name}\n')
+
+
+def test_a_rerun_request_whose_answer_was_lost_is_never_sent_twice(monkeypatch, capsys):
+    # GitHub accepted the request although the command failed: the new attempt is found by reading the run.
+    reruns = github(monkeypatch, [SCOPE, LOST, GATE], rerun_fails=True,
+                    after_rerun=dict(run_attempt=2, status='queued', conclusion=None))
+    assert MODULE.main() == 0
+    assert len(reruns) == 1 and 'ci_retry=started' in capsys.readouterr().out
+    # GitHub did not accept it: still one request, and the outcome is reported as not confirmed.
+    reruns = github(monkeypatch, [SCOPE, LOST, GATE], rerun_fails=True)
+    assert MODULE.main() == 0
+    assert len(reruns) == 1 and 'ci_retry=declined reason=rerun_not_confirmed run=77' in capsys.readouterr().out
 
 
 def test_a_lost_job_alone_needs_no_summary_job(monkeypatch, capsys):

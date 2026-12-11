@@ -16,6 +16,9 @@ It refuses unless that is the whole story:
   it failed because of it;
 - a job that ran and failed, a run cancelled by a person and a run replaced by
   a newer push are never retried.
+
+The rerun request itself is sent once.  When its answer is lost, the run is
+read until a new attempt shows; the request is never sent a second time.
 """
 from __future__ import annotations
 
@@ -36,6 +39,7 @@ class Declined(Exception):
 
 
 def gh(args: list[str]) -> bytes:
+    """A read from GitHub.  Reads are safe to repeat; the rerun request is not and never comes here."""
     for attempt in range(1, GH_ATTEMPTS + 1):
         try:
             return subprocess.check_output(["gh", *args], stderr=subprocess.DEVNULL, timeout=60)
@@ -44,6 +48,28 @@ def gh(args: list[str]) -> bytes:
                 raise Declined("github_unavailable") from None
             time.sleep(2 * attempt)
     raise AssertionError("unreachable")
+
+
+def rerun(repository: str, run_id: int, attempt: int, *, checks: int = 6, pause: float = 5.0) -> None:
+    """Ask once for the failed jobs to run again and make sure a new attempt began.
+
+    The request is sent a single time.  GitHub may accept it and the answer may
+    still be lost, so a failed command proves nothing: sending it again could
+    start one more attempt than allowed.  The run itself is read instead; a
+    new attempt means the request was accepted.
+    """
+    try:
+        subprocess.check_output(["gh", "run", "rerun", str(run_id), "--repo", repository, "--failed"],
+                                stderr=subprocess.DEVNULL, timeout=60)
+        return
+    except (subprocess.SubprocessError, OSError):
+        pass
+    for _ in range(checks):
+        time.sleep(pause)
+        run = json.loads(gh(["api", f"repos/{repository}/actions/runs/{run_id}"]))
+        if isinstance(run.get("run_attempt"), int) and run["run_attempt"] > attempt:
+            return
+    raise Declined("rerun_not_confirmed")
 
 
 def lost_jobs(jobs: list[dict], notes, summary: str) -> list[dict]:
@@ -101,7 +127,7 @@ def main() -> int:
         for job in lost:
             print(f"ci_retry_job={job.get('id')} reason=runner_not_acquired")
         if not args.explain_only:
-            gh(["run", "rerun", str(args.run_id), "--repo", args.repository, "--failed"])
+            rerun(args.repository, args.run_id, run["run_attempt"])
     except Declined as reason:
         print(f"ci_retry=declined reason={reason} run={args.run_id}")
         return 0
