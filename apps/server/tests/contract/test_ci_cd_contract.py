@@ -280,6 +280,21 @@ def test_api_changes_select_the_openapi_contract_proof(path: str) -> None:
     assert plan["coverage"] == "partial"
 
 
+@pytest.mark.parametrize("path", [
+    "apps/server/src/twobrain_rec_server/public/web.py",
+    "apps/server/src/twobrain_rec_server/public/consent.py",
+])
+def test_public_web_changes_select_the_public_contract_proofs(path: str) -> None:
+    """A redirect change reached only the release run, where its contract failed late."""
+    result = run_stubbed_ci(path, "--plan")
+    assert result.returncode == 0, result.stdout
+    plan = json.loads(result.stdout)
+    assert "public-web" in {group["name"] for group in plan["groups"]}
+    assert "tests/contract/test_public_traffic_measurement_contract.py" in plan["tests"]
+    assert "PostgreSQL" in plan["environment"]
+    assert plan["coverage"] == "partial"
+
+
 @pytest.mark.parametrize("fail_stage", ["", "related behavior tests"])
 def test_contract_only_fast_runs_drift_once_and_propagates_failure(fail_stage: str) -> None:
     result = run_stubbed_ci("specs/012-server-ingest-foundation/contracts/openapi.yaml", "--fast", fail_stage=fail_stage)
