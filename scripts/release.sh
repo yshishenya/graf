@@ -69,7 +69,7 @@ while [[ $# -gt 0 ]]; do
     --deploy) deploy=true; shift ;;
     --no-app) with_app=false; shift ;;
     --from) resume_step="${2:-}"; shift 2 ;;
-    --stop-after) stop_after="${2:-}"; shift ;;
+    --stop-after) stop_after="${2:-}"; shift 2 ;;
     --skip-ready-snapshot) skip_ready_state=true; shift ;;
     --skip-image-prepare) skip_image_prepare=true; shift ;;
     -*) printf 'release: unknown option %s\n' "$1" >&2; usage >&2; exit 2 ;;
