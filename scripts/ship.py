@@ -192,18 +192,26 @@ def local_tag_commit(version: str) -> str | None:
 
 
 def release_state(repository: str, version: str) -> str:
-    """Whether GitHub has a release for `version`: "absent", "draft" or "published"."""
-    view = subprocess.run(["gh", "release", "view", version, "--repo", repository, "--json", "isDraft"],
+    """What GitHub has for `version`: "absent", "draft", "prerelease" or "published".
+
+    Only GitHub's own "not found" answer means "absent".  A lookup that failed
+    for any other reason says nothing, so it stops the release.
+    """
+    view = subprocess.run(["gh", "release", "view", version, "--repo", repository, "--json", "isDraft,isPrerelease"],
                           cwd=ROOT, text=True, capture_output=True)
     if view.returncode != 0:
-        return "absent"
+        if "release not found" in (view.stderr or "").lower():
+            return "absent"
+        reason = ((view.stderr or "").strip().splitlines() or ["причина неизвестна"])[-1][:200]
+        raise ShipError(f"не удалось проверить выпуск {version} на GitHub: {reason}")
     try:
-        draft = json.loads(view.stdout).get("isDraft")
+        value = json.loads(view.stdout)
+        draft, prerelease = value.get("isDraft"), value.get("isPrerelease")
     except (ValueError, AttributeError):
-        draft = None
-    if not isinstance(draft, bool):
+        draft = prerelease = None
+    if not isinstance(draft, bool) or not isinstance(prerelease, bool):
         raise ShipError(f"не удалось прочитать состояние выпуска {version} на GitHub")
-    return "draft" if draft else "published"
+    return "draft" if draft else "prerelease" if prerelease else "published"
 
 
 def require_version_free(repository: str, version: str, sha: str) -> None:
@@ -223,6 +231,9 @@ def require_version_free(repository: str, version: str, sha: str) -> None:
     if state == "draft":
         raise ShipError(f"выпуск {version} уже существует на GitHub как черновик; "
                         "опубликуйте или удалите его либо выберите другой номер")
+    if state == "prerelease":
+        raise ShipError(f"выпуск {version} уже существует на GitHub как предварительный; "
+                        "сделайте его обычным или удалите либо выберите другой номер")
     if state == "published" and commit is None:
         raise ShipError(f"выпуск {version} уже существует на GitHub без тега на этом коммите; выберите другой номер")
 
@@ -324,6 +335,10 @@ def publish(repository: str, version: str, sha: str, notes: Path) -> None:
         # A draft is not a published release; never report it as one.
         raise ShipError(f"выпуск {version} на GitHub остался черновиком: опубликуйте его "
                         f"(gh release edit {version} --draft=false) и повторите команду")
+    if state == "prerelease":
+        # Neither is a prerelease: the release must be the stable one.
+        raise ShipError(f"выпуск {version} на GitHub помечен как предварительный: снимите пометку "
+                        f"(gh release edit {version} --prerelease=false) и повторите команду")
     if state == "absent":
         subprocess.run(["gh", "release", "create", version, "--repo", repository, "--verify-tag",
                         "--title", version, "--notes-file", str(notes)], check=True, cwd=ROOT)
@@ -341,7 +356,7 @@ def write_record(sha: str, version: str, published: bool) -> None:
 
 
 def unpublished() -> list[dict]:
-    """Commits that are already in production but whose release is not published yet."""
+    """Deploy records that do not say their release is published."""
     records = []
     for path in sorted((ROOT / ".dev" / "release").glob("ship-*.json")):
         if not re.fullmatch(r"ship-[0-9a-f]{40}\.json", path.name):
@@ -350,6 +365,24 @@ def unpublished() -> list[dict]:
         if value.get("deploy_result") == "pass" and not value.get("published"):
             records.append(value)
     return records
+
+
+def pending_releases(repository: str) -> list[dict]:
+    """Commits that are in production but whose release GitHub does not have yet.
+
+    A record alone does not prove a release is missing: records of the first
+    `ship.py` had no `published` field, and a run can stop right after
+    publishing.  GitHub decides; a record of a published release is completed.
+    """
+    pending = []
+    for value in unpublished():
+        sha, version = value["source_sha"], value["version"]
+        if remote_tag_commit(version) == sha and release_state(repository, version) == "published":
+            write_record(sha, version, published=True)
+            print(f"release_record=completed version={version} source_sha={sha} (выпуск уже опубликован)")
+        else:
+            pending.append(value)
+    return pending
 
 
 def release_material(repository: str, sha: str, version: str, run_url: str) -> tuple[Path, int, str]:
@@ -366,9 +399,9 @@ def release_material(repository: str, sha: str, version: str, run_url: str) -> t
     return notes, len(items), previous
 
 
-def finish_unpublished(repository: str) -> None:
+def finish_unpublished(repository: str, pending: list[dict]) -> None:
     """Publish releases whose deploy already passed; works even when master has moved on."""
-    for value in unpublished():
+    for value in pending:
         sha, version = value["source_sha"], value["version"]
         print(f"release_resume version={version} source_sha={sha} (выкладка уже прошла, довожу публикацию)")
         commit = remote_tag_commit(version)
@@ -395,14 +428,14 @@ def main() -> int:
     try:
         subprocess.run(["git", "fetch", "--quiet", "--tags", "origin", "master"], check=True, cwd=ROOT)
         repository = proof.repository_from_origin()
-        pending = unpublished()
+        pending = pending_releases(repository)
         if pending and not args.deploy:
             raise ShipError("в production уже выложен коммит " + pending[0]["source_sha"][:12]
                             + f", но выпуск {pending[0]['version']} не опубликован.\n"
                             "Запустите scripts/ship.py --deploy: он только доведёт публикацию.")
         if pending:
             with step("publish:resume"):
-                finish_unpublished(repository)
+                finish_unpublished(repository, pending)
             if out(["git", "rev-parse", "origin/master"]) in {value["source_sha"] for value in pending}:
                 print(f"\nship_result=pass total_duration_seconds={int(time.time() - started)}")
                 return 0
