@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Release the current master commit with one command (F304).
 
-    scripts/ship.py            # check everything and do a dry run, change nothing
+    scripts/ship.py            # check everything and do a dry run; production is not touched
     scripts/ship.py --deploy   # the same, then deploy to production and publish
 
 What it does, in order:
@@ -41,6 +41,8 @@ CALVER = re.compile(r"v(\d{4})\.(\d{2})\.(\d{2})\.([1-9]\d*)")
 FRAGMENT = re.compile(r"changes/unreleased/F\d+\.yaml")
 POLL_SECONDS = 30
 APPEAR_SECONDS = 240
+# master-full needs about a minute after a merge before its run is visible.
+SETTLE_SECONDS = 180
 STEPS: list[dict] = []
 
 
@@ -82,6 +84,26 @@ def preflight() -> str:
     return sha
 
 
+def dispatch_allowed(repository: str, sha: str, now: float | None = None) -> bool:
+    """True only when master-full clearly did not start the full check of `sha`.
+
+    Right after a merge the check exists but is not visible yet; starting a
+    second one would only produce a refused run and a false failure report.
+    """
+    now = now or time.time()
+    value = json.loads(proof.gh(["api", f"repos/{repository}/actions/workflows/master-full.yml/runs?head_sha={sha}&per_page=5"]))
+    runs = value.get("workflow_runs", []) if isinstance(value, dict) else []
+
+    def age(stamp: str) -> float:
+        return now - dt.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+
+    if not runs:
+        committed = int(out(["git", "show", "-s", "--format=%ct", sha]))
+        return now - committed > SETTLE_SECONDS
+    newest = runs[0]
+    return newest.get("status") == "completed" and age(newest.get("updated_at", "")) > SETTLE_SECONDS
+
+
 def ensure_proof(repository: str, sha: str, wait: bool) -> tuple[Path, dict]:
     """Return the evidence file of the passing full check of `sha`, waiting if asked."""
     dispatched = False
@@ -103,7 +125,9 @@ def ensure_proof(repository: str, sha: str, wait: bool) -> tuple[Path, dict]:
                 f"Если сбой случайный, перезапустите только упавшие задания: gh run rerun {current['run_id']} --failed"
             )
         if current["state"] == "absent":
-            if not dispatched:
+            if not dispatched and not dispatch_allowed(repository, sha):
+                current = dict(current, state="starting")
+            elif not dispatched:
                 # master-full normally starts it on push; cover a commit it skipped.
                 subprocess.run(["gh", "workflow", "run", "release-full.yml", "--repo", repository, "--ref", "master",
                                 "-f", f"candidate_id={proof.key(sha)}", "-f", f"requested_sha={sha}"],
@@ -113,7 +137,7 @@ def ensure_proof(repository: str, sha: str, wait: bool) -> tuple[Path, dict]:
             elif time.time() > appeared_deadline:
                 raise ShipError("полный CI был запущен, но не появился на GitHub за 4 минуты; проверьте вкладку Actions")
         if not wait:
-            raise ShipError(f"полный CI ещё идёт: {current.get('url', 'запуск стартует')}\n"
+            raise ShipError(f"полный CI ещё не закончен: {current.get('url', 'запуск стартует')}\n"
                             "Повторите команду позже или уберите --no-wait, чтобы дождаться.")
         if current["state"] != last:
             print(f"full_check={current['state']} {current.get('url', '')}".rstrip(), flush=True)
@@ -129,21 +153,45 @@ def published_tags(repository: str) -> list[dict]:
 
 def previous_tag(repository: str) -> str:
     rows = [row for row in published_tags(repository)
-            if not row["isDraft"] and not row["isPrerelease"] and row.get("publishedAt")]
+            if not row["isDraft"] and not row["isPrerelease"] and row.get("publishedAt")
+            and CALVER.fullmatch(row["tagName"])]
     if not rows:
         raise ShipError("не найден предыдущий опубликованный выпуск")
     return max(rows, key=lambda row: row["publishedAt"])["tagName"]
 
 
+def remote_tag_commit(version: str) -> str | None:
+    """The commit a tag on origin points to, or None when origin has no such tag."""
+    lines = out(["git", "ls-remote", "--tags", "origin", f"refs/tags/{version}", f"refs/tags/{version}^{{}}"]).splitlines()
+    peeled = [line.split()[0] for line in lines if line.endswith("^{}")]
+    plain = [line.split()[0] for line in lines if not line.endswith("^{}")]
+    return (peeled or plain or [None])[0]
+
+
 def next_version(repository: str, today: dt.date | None = None) -> str:
-    """Next free CalVer for today (UTC): tags and releases, drafts included, are all taken."""
-    today = today or dt.datetime.now(dt.timezone.utc).date()
-    prefix = f"v{today:%Y.%m.%d}."
+    """Next free CalVer: today's date (local, as the older path used), never below an existing one.
+
+    Tags and releases, drafts included, all count as taken.
+    """
+    today = today or dt.date.today()
     taken = {row["tagName"] for row in published_tags(repository)}
     taken |= {line.split("refs/tags/")[1].removesuffix("^{}")
               for line in out(["git", "ls-remote", "--tags", "origin"]).splitlines() if "refs/tags/" in line}
-    numbers = [int(match.group(4)) for tag in taken if tag.startswith(prefix) and (match := CALVER.fullmatch(tag))]
-    return f"{prefix}{max(numbers, default=0) + 1}"
+    parsed = [tuple(map(int, match.groups())) for tag in taken if (match := CALVER.fullmatch(tag))]
+    day = max([(today.year, today.month, today.day)] + [item[:3] for item in parsed])
+    number = max([item[3] for item in parsed if item[:3] == day], default=0) + 1
+    return f"v{day[0]:04d}.{day[1]:02d}.{day[2]:02d}.{number}"
+
+
+def require_version_free(repository: str, version: str, sha: str) -> None:
+    """Refuse, before production is touched, a version that already names another commit."""
+    commit = remote_tag_commit(version)
+    if commit not in (None, sha):
+        raise ShipError(f"тег {version} уже указывает на другой коммит ({commit[:12]}); выберите другой номер")
+    view = subprocess.run(["gh", "release", "view", version, "--repo", repository, "--json", "isDraft"],
+                          cwd=ROOT, text=True, capture_output=True)
+    if view.returncode == 0 and commit is None:
+        raise ShipError(f"выпуск {version} уже существует на GitHub без тега на этом коммите; выберите другой номер")
 
 
 def fragments(previous: str, sha: str) -> list[dict]:
@@ -186,11 +234,22 @@ def render_notes(version: str, sha: str, previous: str, items: list[dict], run_u
 
 
 def write_decision(sha: str, version: str, evidence: Path) -> Path:
-    """The go record the deploy gate reads; it binds commit, key and evidence bytes."""
-    record = dict(schema_version=1, status="go", candidate_id=proof.key(sha), source_sha=sha, version=version,
-                  full_evidence_digest="sha256:" + hashlib.sha256(evidence.read_bytes()).hexdigest(),
-                  decided_at=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    """The go record the deploy gate reads; it binds commit, key and evidence bytes.
+
+    It is written once: the server keeps its digest for the deploy attempt, so a
+    later run for the same commit must present the same bytes.
+    """
+    digest = "sha256:" + hashlib.sha256(evidence.read_bytes()).hexdigest()
     path = ROOT / ".dev" / "release" / "decisions" / f"{proof.key(sha)}.json"
+    if path.is_file():
+        existing = json.loads(path.read_text(encoding="utf-8"))
+        if (existing.get("status"), existing.get("candidate_id"), existing.get("source_sha"),
+                existing.get("full_evidence_digest")) == ("go", proof.key(sha), sha, digest):
+            return path
+        raise ShipError(f"запись решения {path.relative_to(ROOT)} относится к другому доказательству; уберите её и повторите")
+    record = dict(schema_version=1, status="go", candidate_id=proof.key(sha), source_sha=sha, version=version,
+                  full_evidence_digest=digest,
+                  decided_at=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return path
@@ -216,18 +275,77 @@ def deploy(mode: str, decision: Path, evidence: Path, expected: str) -> str:
 
 
 def publish(repository: str, version: str, sha: str, notes: Path) -> None:
-    """Tag the deployed commit and publish the release; safe to repeat after a failure."""
-    remote = out(["git", "ls-remote", "--tags", "origin", f"refs/tags/{version}"])
-    if not remote:
+    """Tag the deployed commit and publish the release; every part is safe to repeat."""
+    local = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{version}^{{commit}}"],
+                           cwd=ROOT, text=True, capture_output=True).stdout.strip()
+    if local and local != sha:
+        raise ShipError(f"локальный тег {version} указывает на другой коммит")
+    if not local:
         subprocess.run(["git", "tag", "-a", version, sha, "-m", f"GRAF {version}"], check=True, cwd=ROOT)
+    remote = remote_tag_commit(version)
+    if remote is None:
         subprocess.run(["git", "push", "origin", f"refs/tags/{version}"], check=True, cwd=ROOT)
-    elif out(["git", "rev-parse", f"{version}^{{commit}}"]) != sha:
-        raise ShipError(f"тег {version} уже указывает на другой коммит")
+    elif remote != sha:
+        raise ShipError(f"тег {version} на GitHub указывает на другой коммит")
     exists = subprocess.run(["gh", "release", "view", version, "--repo", repository],
                             cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     if not exists:
         subprocess.run(["gh", "release", "create", version, "--repo", repository, "--verify-tag",
                         "--title", version, "--notes-file", str(notes)], check=True, cwd=ROOT)
+
+
+def record_path(sha: str) -> Path:
+    return ROOT / ".dev" / "release" / f"ship-{sha}.json"
+
+
+def write_record(sha: str, version: str, published: bool) -> None:
+    path = record_path(sha)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(dict(version=version, source_sha=sha, deploy_result="pass", published=published),
+                               sort_keys=True) + "\n", encoding="utf-8")
+
+
+def unpublished() -> list[dict]:
+    """Commits that are already in production but whose release is not published yet."""
+    records = []
+    for path in sorted((ROOT / ".dev" / "release").glob("ship-*.json")):
+        if not re.fullmatch(r"ship-[0-9a-f]{40}\.json", path.name):
+            continue
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if value.get("deploy_result") == "pass" and not value.get("published"):
+            records.append(value)
+    return records
+
+
+def release_material(repository: str, sha: str, version: str, run_url: str) -> tuple[Path, int, str]:
+    """Write the notes of `version` for `sha`; return their path, the fragment count and the base tag."""
+    previous = previous_tag(repository)
+    if out(["git", "rev-parse", f"{previous}^{{commit}}"]) == sha:
+        raise ShipError(f"коммит {sha[:12]} уже выпущен как {previous}: новых изменений нет")
+    if subprocess.run(["git", "merge-base", "--is-ancestor", previous, sha], cwd=ROOT).returncode != 0:
+        raise ShipError(f"предыдущий выпуск {previous} не является предком выпускаемого коммита")
+    items = fragments(previous, sha)
+    notes = ROOT / ".dev" / "release" / f"ship-notes-{version}.md"
+    notes.parent.mkdir(parents=True, exist_ok=True)
+    notes.write_text(render_notes(version, sha, previous, items, run_url, repository), encoding="utf-8")
+    return notes, len(items), previous
+
+
+def finish_unpublished(repository: str) -> None:
+    """Publish releases whose deploy already passed; works even when master has moved on."""
+    for value in unpublished():
+        sha, version = value["source_sha"], value["version"]
+        print(f"release_resume version={version} source_sha={sha} (выкладка уже прошла, довожу публикацию)")
+        commit = remote_tag_commit(version)
+        if commit not in (None, sha):
+            version = next_version(repository)
+            write_record(sha, version, published=False)
+            print(f"release_resume_version={version} (прежний номер занят другим коммитом)")
+        current = proof.state(repository, sha)
+        notes, _count, _previous = release_material(repository, sha, version, current.get("url", ""))
+        publish(repository, version, sha, notes)
+        write_record(sha, version, published=True)
+        print(f"ship_result=published version={version} source_sha={sha}")
 
 
 def main() -> int:
@@ -238,10 +356,25 @@ def main() -> int:
     args = parser.parse_args()
     started = time.time()
     version = "unknown"
+    deployed = False
     try:
+        subprocess.run(["git", "fetch", "--quiet", "--tags", "origin", "master"], check=True, cwd=ROOT)
+        repository = proof.repository_from_origin()
+        pending = unpublished()
+        if pending and not args.deploy:
+            raise ShipError("в production уже выложен коммит " + pending[0]["source_sha"][:12]
+                            + f", но выпуск {pending[0]['version']} не опубликован.\n"
+                            "Запустите scripts/ship.py --deploy: он только доведёт публикацию.")
+        if pending:
+            with step("publish:resume"):
+                finish_unpublished(repository)
+            if out(["git", "rev-parse", "origin/master"]) in {value["source_sha"] for value in pending}:
+                print(f"\nship_result=pass total_duration_seconds={int(time.time() - started)}")
+                return 0
+            print("\nПрежний выпуск опубликован. На master есть более новый коммит: запустите команду ещё раз.")
+            return 0
         with step("preflight"):
             sha = preflight()
-            repository = proof.repository_from_origin()
             print(f"source_sha={sha}")
         with step("full-check"):
             evidence, current = ensure_proof(repository, sha, wait=not args.no_wait)
@@ -249,38 +382,32 @@ def main() -> int:
             version = args.version or next_version(repository)
             if not CALVER.fullmatch(version):
                 raise ShipError("номер выпуска должен иметь вид vГГГГ.ММ.ДД.N")
-            previous = previous_tag(repository)
-            record = ROOT / ".dev" / "release" / f"ship-{sha}.json"
-            if record.is_file():
-                # This commit was already deployed by an earlier run: keep its version and only publish.
-                version = json.loads(record.read_text(encoding="utf-8"))["version"]
-            if out(["git", "rev-parse", f"{previous}^{{commit}}"]) == sha:
-                raise ShipError(f"коммит {sha[:12]} уже выпущен как {previous}: новых изменений нет")
-            items = fragments(previous, sha)
-            notes = ROOT / ".dev" / "release" / f"ship-notes-{version}.md"
-            notes.parent.mkdir(parents=True, exist_ok=True)
-            notes.write_text(render_notes(version, sha, previous, items, current["url"], repository), encoding="utf-8")
+            require_version_free(repository, version, sha)
+            notes, count, previous = release_material(repository, sha, version, current["url"])
             decision = write_decision(sha, version, evidence)
-            print(f"version={version} previous={previous} fragments={len(items)} notes={notes.relative_to(ROOT)}")
+            print(f"version={version} previous={previous} fragments={count} notes={notes.relative_to(ROOT)}")
         with step("deploy:dry-run"):
             deploy("dry-run", decision, evidence, "dry_run")
         if not args.deploy:
             print(f"\nship_result=ready version={version} source_sha={sha}\n"
                   "Проверки и пробный прогон чисты. Выкладка в production: scripts/ship.py --deploy")
             return 0
-        if not record.is_file():
-            with step("deploy:execute"):
-                deploy("execute", decision, evidence, "pass")
-                record.write_text(json.dumps(dict(version=version, source_sha=sha, deploy_result="pass"),
-                                             sort_keys=True) + "\n", encoding="utf-8")
+        with step("deploy:execute"):
+            # Last look before production: the number must still be free.
+            require_version_free(repository, version, sha)
+            deploy("execute", decision, evidence, "pass")
+            write_record(sha, version, published=False)
+            deployed = True
         with step("publish"):
             publish(repository, version, sha, notes)
-    except (ShipError, proof.ProofError) as error:
-        print(f"\nship_result=stopped version={version}\nship: {error}", file=sys.stderr)
-        return 1
-    except subprocess.CalledProcessError as error:
-        print(f"\nship_result=failed version={version}\nship: команда завершилась с ошибкой: {' '.join(map(str, error.cmd))[:200]}",
-              file=sys.stderr)
+            write_record(sha, version, published=True)
+    except (ShipError, proof.ProofError, subprocess.CalledProcessError) as error:
+        detail = (f"команда завершилась с ошибкой: {' '.join(map(str, error.cmd))[:200]}"
+                  if isinstance(error, subprocess.CalledProcessError) else str(error))
+        print(f"\nship_result=stopped version={version}\nship: {detail}", file=sys.stderr)
+        if deployed:
+            print("ship: production УЖЕ выложен, выпуск не опубликован. "
+                  "Повторите scripts/ship.py --deploy: он доведёт только публикацию.", file=sys.stderr)
         return 1
     finally:
         timing = ROOT / ".dev" / "release" / f"ship-timing-{version}.json"
