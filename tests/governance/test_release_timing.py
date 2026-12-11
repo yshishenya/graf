@@ -372,3 +372,13 @@ def test_ready_and_image_steps_are_typed(tmp_path):
     journal = (tmp_path / LOG).read_text()
     assert "release_step=images:prepare" in journal
     assert "release_step=ready:record" in journal
+
+
+def test_draft_attach_steps_are_typed(tmp_path):
+    # F302/T007: signing into the draft is a preparation step, the second draft
+    # check a publication step; both must keep the journal on.
+    for event in ["start", "step-start app-attach", "step-done app-attach:draft",
+                  "step-start publish", "step-done publish:draft-check", "finish 0 pass"]:
+        emit(tmp_path, *event.split())
+    (inv,) = rows(tmp_path)
+    assert [step["name"] for step in inv["steps"]] == ["app-attach:draft", "publish:draft-check"]
