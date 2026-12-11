@@ -57,6 +57,12 @@ def test_the_workflow_follows_the_full_check_only_when_it_started_one(tmp_path):
     watch = jobs['watch']
     assert watch['needs'] == 'dispatch' and watch['if'] == "needs.dispatch.outputs.dispatched == 'true'"
     assert 'scripts/release_sha_proof.py watch --sha "$PUSHED_SHA"' in watch['steps'][-1]['run']
+    # The watch must outlast every allowed attempt of the full check, or it would end red while a retry still runs.
+    full = yaml.load((ROOT / '.github/workflows/release-full.yml').read_text(), Loader=yaml.BaseLoader)['jobs']
+    longest = max(int(job['timeout-minutes']) for job in full.values())
+    assert all('timeout-minutes' in job for job in full.values())
+    attempts = int(re.search(r'^MAX_RUN_ATTEMPTS = (\d+)$', (ROOT / 'scripts/release_sha_proof.py').read_text(), re.M).group(1))
+    assert attempts * longest + 60 <= int(watch['timeout-minutes']) <= 360
     started, _calls = run_step(tmp_path, SHA)
     assert started.outputs == ['dispatched=true']
     (tmp_path / 'calls.log').unlink()

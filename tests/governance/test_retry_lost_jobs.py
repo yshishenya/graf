@@ -24,7 +24,7 @@ GATE = dict(id=3, name='macos-pr', conclusion='failure', steps=[{}], runner_name
 
 def github(monkeypatch, jobs, *, notes=None, run=None):
     """Answer the read calls with the given run and record every rerun request."""
-    run = dict(dict(status='completed', conclusion='failure', run_attempt=1), **(run or {}))
+    run = dict(dict(name='macos-pr', status='completed', conclusion='failure', run_attempt=1), **(run or {}))
     notes = {2: [NOTE]} if notes is None else notes
     reruns = []
 
@@ -56,6 +56,14 @@ def test_a_job_that_never_got_a_runner_is_started_again(monkeypatch, capsys):
 @pytest.mark.parametrize('jobs, kwargs, reason', [
     # a job ran and failed beside the lost one: that is a real result
     ([SCOPE, LOST, dict(GATE, name='tests', started_at='2026-12-11T20:13:25Z')], {}, 'real_failure'),
+    # a test job that started after the lost one ended is still a real result, not a summary
+    ([SCOPE, LOST, dict(GATE, name='tests')], {}, 'real_failure'),
+    ([SCOPE, LOST, GATE, dict(GATE, id=4, name='Windows x64 diagnostic tests')], {}, 'real_failure'),
+    # the summary job is known by the workflow's own name; without that name nothing is assumed
+    ([SCOPE, LOST, GATE], dict(run=dict(name='governance-fast')), 'real_failure'),
+    ([SCOPE, LOST, GATE], dict(run=dict(name=None)), 'real_failure'),
+    # the summary job itself failed before the loss: it did not fail because of it
+    ([SCOPE, LOST, dict(GATE, started_at='2026-12-11T20:13:25Z')], {}, 'real_failure'),
     # the job ran and failed
     ([SCOPE, dict(LOST, conclusion='failure', steps=[{}], runner_name='r'), GATE], {}, 'no_lost_job'),
     # cancelled while running
@@ -98,3 +106,19 @@ def test_the_workflow_reacts_to_pull_request_checks_and_runs_only_master_code():
     assert 'head_branch' not in text and 'head_sha' not in text and 'pull_requests' not in text
     for name in data['on']['workflow_run']['workflows']:
         assert (ROOT / f'.github/workflows/{name}.yml').read_text().startswith(f'name: {name}\n')
+
+
+def test_a_lost_job_alone_needs_no_summary_job(monkeypatch, capsys):
+    reruns = github(monkeypatch, [SCOPE, LOST], run=dict(name='windows-pr'))
+    assert MODULE.main() == 0
+    assert len(reruns) == 1 and 'ci_retry=started' in capsys.readouterr().out
+
+
+def test_every_watched_workflow_names_its_summary_job_like_itself_or_has_none():
+    """The retry trusts only a failed job named like the workflow, so that name must be a summary job."""
+    for name in ('governance-fast', 'macos-pr', 'windows-pr'):
+        jobs = yaml.load((ROOT / f'.github/workflows/{name}.yml').read_text(), Loader=yaml.BaseLoader)['jobs']
+        same = [job for key, job in jobs.items() if job.get('name', key) == name]
+        for job in same:
+            assert job.get('needs'), f'{name}: the job named like the workflow must only sum up other jobs'
+            assert 'always()' in job.get('if', ''), f'{name}: a summary job reports even when a job before it failed'

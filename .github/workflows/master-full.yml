@@ -56,7 +56,10 @@ jobs:
     needs: dispatch
     if: needs.dispatch.outputs.dispatched == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # Long enough for every allowed attempt of release-full, whose longest job may
+    # take 90 minutes: a watch that ends early would make this workflow red while
+    # the retried full check is still running. GitHub allows a job 360 minutes.
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

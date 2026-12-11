@@ -11,8 +11,9 @@ This command reruns the failed jobs of such a run, at most twice per run.
 It refuses unless that is the whole story:
 
 - every job that did not pass either is such a lost job (cancelled, no runner,
-  no steps, GitHub's own message), or started only after a lost job ended -
-  that is a summary job that failed because of it;
+  no steps, GitHub's own message), or is the summary job of the workflow - the
+  job named like the workflow - and started only after a lost job ended, so
+  it failed because of it;
 - a job that ran and failed, a run cancelled by a person and a run replaced by
   a newer push are never retried.
 """
@@ -45,8 +46,14 @@ def gh(args: list[str]) -> bytes:
     raise AssertionError("unreachable")
 
 
-def lost_jobs(jobs: list[dict], notes) -> list[dict]:
-    """The lost jobs of an attempt; raises Declined when anything else failed too."""
+def lost_jobs(jobs: list[dict], notes, summary: str) -> list[dict]:
+    """The lost jobs of an attempt; raises Declined when anything else failed too.
+
+    `summary` is the name of the workflow.  Its summary job carries the same
+    name and runs no tests: it only reports the jobs before it.  Any other job
+    that did not pass is a real result, whenever it started - rerunning the
+    failed jobs would run it again and could hide a test failure.
+    """
     bad = [job for job in jobs if job.get("conclusion") not in PASSED]
     if not bad:
         raise Declined("nothing_failed")
@@ -58,7 +65,8 @@ def lost_jobs(jobs: list[dict], notes) -> list[dict]:
         raise Declined("no_lost_job")
     first_loss = min(str(job.get("completed_at") or "") for job in lost)
     # ISO timestamps in one format compare as text.
-    if not first_loss or any(str(job.get("started_at") or "") < first_loss for job in other):
+    if not first_loss or not summary or any(
+            job.get("name") != summary or str(job.get("started_at") or "") < first_loss for job in other):
         raise Declined("real_failure")
     return lost
 
@@ -79,7 +87,7 @@ def decide(repository: str, run_id: int) -> tuple[dict, list[dict]]:
         rows = json.loads(gh(["api", f"repos/{repository}/check-runs/{job.get('id')}/annotations"]))
         return [str(row.get("message", "")) for row in rows if isinstance(row, dict)]
 
-    return run, lost_jobs(jobs, notes)
+    return run, lost_jobs(jobs, notes, str(run.get("name") or ""))
 
 
 def main() -> int:
