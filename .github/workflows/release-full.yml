@@ -298,10 +298,8 @@ jobs:
       - name: Prepare pinned browser test resources
         run: |
           source infra/scripts/prepare-ci-apt.sh
-          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ffmpeg
-          fi
+          source infra/scripts/install-ci-ffmpeg.sh
+          install_ci_ffmpeg
           ffmpeg -nostdin -version >/dev/null
           ffprobe -version >/dev/null
           npm ci --ignore-scripts --prefix apps/server/tests/browser
@@ -449,10 +447,8 @@ jobs:
       - name: Prepare pinned browser test resources
         run: |
           source infra/scripts/prepare-ci-apt.sh
-          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ffmpeg
-          fi
+          source infra/scripts/install-ci-ffmpeg.sh
+          install_ci_ffmpeg
           ffmpeg -nostdin -version >/dev/null
           ffprobe -version >/dev/null
           npm ci --ignore-scripts --prefix apps/server/tests/browser
