@@ -82,6 +82,7 @@ set(GRAF_WINDOWS_TESTS
     "Tests/GrafWindowsCoreTests/RecordingOutcomeTextTests.cpp"
     "Tests/GrafWindowsCoreTests/ShellPaletteTests.cpp"
     "Tests/GrafWindowsCoreTests/MainWindowPlacementTests.cpp"
+    "Tests/GrafWindowsCoreTests/LocalCacheCleanupPairTests.cpp"
     "Tests/GrafWindowsCoreTests/WindowsAppUpdateTests.cpp"
     "Tests/GrafWindowsCoreTests/AudioNormalizerTests.cpp"
     "Tests/GrafWindowsCoreTests/VerifiedTargetPolicyTests.cpp"

@@ -10,11 +10,17 @@ REMOTE_HOST="${TWOBRAIN_DEPLOY_HOST:-2brain.dev}"
 REMOTE_PATH="${TWOBRAIN_DEPLOY_PATH:-/opt/projects/2brain-rec}"
 CANDIDATE_PATH="${GRAF_RELEASE_CANDIDATE:-}"
 EVIDENCE_PATH="${GRAF_RELEASE_EVIDENCE:-}"
+READY_SNAPSHOT_PATH="${GRAF_RELEASE_READY_SNAPSHOT:-}"
+READY_VERSION=""
+EXPECTED_IMAGES=""
+IMAGE_CANDIDATE_ID=""
+IMAGE_DECISION_DIGEST=""
+IMAGE_FULL_DIGEST=""
 REUSE_AUTHORITATIVE_FULL=0
 
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
-    --dry-run|--execute|--forward-preflight|--forward-execute|--forward-confirm)
+    --dry-run|--execute|--prepare-images|--forward-preflight|--forward-execute|--forward-confirm)
       if [[ -n "$MODE" ]]; then
         echo "reason=conflicting_release_modes" >&2
         exit 2
@@ -58,8 +64,16 @@ while [[ "$#" -gt 0 ]]; do
       EVIDENCE_PATH="${2:-}"
       shift 2
       ;;
+    --ready-snapshot)
+      READY_SNAPSHOT_PATH="${2:-}"
+      shift 2
+      ;;
+    --version)
+      READY_VERSION="${2:-}"
+      shift 2
+      ;;
     *)
-      echo "usage: $0 [--dry-run|--execute|--forward-preflight <failed-id> <staged-id> <remote-archive>|--forward-execute/--forward-confirm <failed-id> <staged-id> <remote-archive> <remote-public-approval> <sha256:digest> <remote-decision> <remote-full-evidence>] [--skip-local-ci --skip-local-ci-evidence <json>] [--branch <name>] [--candidate <decision.json>] [--evidence <full-evidence.json>]" >&2
+      echo "usage: $0 [--dry-run|--execute|--forward-preflight <failed-id> <staged-id> <remote-archive>|--forward-execute/--forward-confirm <failed-id> <staged-id> <remote-archive> <remote-public-approval> <sha256:digest> <remote-decision> <remote-full-evidence>] [--skip-local-ci --skip-local-ci-evidence <json>] [--branch <name>] [--candidate <decision.json>] [--evidence <full-evidence.json>] [--ready-snapshot <ready.json> --version <YYYY.MM.DD.N>]" >&2
       exit 2
       ;;
   esac
@@ -80,7 +94,7 @@ if [[ -z "$BRANCH" ]]; then
   exit 2
 fi
 
-if [[ "$MODE" == "execute" && "$BRANCH" != "master" ]]; then
+if [[ ( "$MODE" == "execute" || "$MODE" == "prepare-images" ) && "$BRANCH" != "master" ]]; then
   echo "deploy_result=blocked"
   echo "reason=production_deploy_requires_master"
   echo "requested_branch=$BRANCH"
@@ -262,6 +276,34 @@ PY
   echo "release_candidate=go"
 fi
 
+if [[ -n "$READY_SNAPSHOT_PATH" ]]; then
+  # Re-check the prepared candidate here, before the dry run or any production
+  # command, so a deploy invoked directly also refuses a moved or aged input.
+  if [[ -z "$READY_VERSION" ]]; then
+    echo "deploy_result=blocked"
+    echo "reason=ready_snapshot_version_required"
+    exit 1
+  fi
+  READY_SHA="${EXPECTED_SHA:-$(git rev-parse HEAD)}"
+  if ! python3 scripts/release_candidate_state.py --output "$READY_SNAPSHOT_PATH" verify \
+      --version "$READY_VERSION" --source-sha "$READY_SHA"; then
+    echo "deploy_result=blocked"
+    echo "reason=ready_snapshot_invalid"
+    exit 1
+  fi
+  echo "release_ready_snapshot=$READY_SNAPSHOT_PATH"
+  EXPECTED_IMAGES="$(python3 - "$READY_SNAPSHOT_PATH" <<'IMAGES'
+import json
+import sys
+
+record = json.load(open(sys.argv[1], encoding="utf-8"))
+images = record.get("images") or {}
+print(",".join(f"{name}={digest}" for name, digest in sorted(images.items())))
+IMAGES
+)"
+  [[ -z "$EXPECTED_IMAGES" ]] || echo "release_ready_images=$EXPECTED_IMAGES"
+fi
+
 if [[ "$MODE" == "dry-run" ]]; then
   cat <<EOF
 deploy_result=dry_run
@@ -280,7 +322,9 @@ EOF
   exit 0
 fi
 
-if [[ "$REUSE_AUTHORITATIVE_FULL" == "1" ]]; then
+if [[ "$MODE" == "prepare-images" ]]; then
+  echo "local_ci=not_required_for_image_preparation"
+elif [[ "$REUSE_AUTHORITATIVE_FULL" == "1" ]]; then
   echo "local_ci=authoritative_full_reused"
 elif [[ "$SKIP_LOCAL_CI" != "1" ]]; then
   infra/scripts/ci-local.sh --full
@@ -318,7 +362,8 @@ candidate_id="$3"
 decision_digest="$4"
 full_digest="$5"
 mode="$6"
-shift 6
+expected_images="$7"
+shift 7
 deploy_lock="$(git rev-parse --git-path twobrain-rec-deploy.lock)"
 exec 9>"$deploy_lock"
 if ! /usr/bin/flock -n 9; then
@@ -377,6 +422,23 @@ if [ "$remote_branch" != "$branch" ]; then
 fi
 git cat-file -e "$expected_sha^{commit}"
 release_images_source="$(git show "$expected_sha:infra/scripts/release-images.py")"
+if [ "$mode" = "prepare-images" ]; then
+  # Build or confirm both application images for the exact SHA in a detached
+  # worktree: the deploy then reuses this cache and never rebuilds. No service,
+  # container, override or attempt is touched here.
+  build_dir="$(mktemp -d /tmp/graf-images.XXXXXX)"
+  cleanup_build_dir() {
+    git worktree remove --force "$build_dir" >/dev/null 2>&1 || {
+      rm -rf "$build_dir"
+      git worktree prune >/dev/null 2>&1 || true
+    }
+  }
+  trap cleanup_build_dir EXIT
+  git worktree add --detach "$build_dir" "$expected_sha" >/dev/null
+  python3 -c "$release_images_source" cache-images --source-sha "$expected_sha" --build-dir "$build_dir"
+  echo "prepare_images_result=pass"
+  exit 0
+fi
 if [[ "$mode" == forward-* ]]; then
   forward_result="${mode//-/_}_result"
   forward_args=(--deployment-lock-fd 9 --failed-attempt "$1" --attempt-id "$2" --backup-directory "$3"
@@ -441,6 +503,21 @@ if [[ "$mode" == forward-* ]]; then
   echo "reason=forward_evidence_unverified"
   exit 1
 fi
+if [ -n "${expected_images:-}" ]; then
+  # The prepared images must be exactly the ones this deploy will reuse; a
+  # changed cache is refused before the checkout moves or a service stops.
+  set +e
+  images_check="$(python3 -c "$release_images_source" cache-status --source-sha "$expected_sha" --expect "$expected_images" 2>&1)"
+  images_status=$?
+  set -e
+  if [ "$images_status" -ne 0 ]; then
+    printf '%s\n' "$images_check"
+    echo "deploy_result=blocked"
+    echo "reason=prepared_images_mismatch"
+    exit 1
+  fi
+  printf '%s\n' "$images_check"
+fi
 set +e
 predecessor_check="$(
   set -e
@@ -465,7 +542,7 @@ SH
 )
 
 remote_payload="$(printf '%s' "$remote_script" | base64 | tr -d '\n')"
-remote_arguments="$(printf ' %q' "$BRANCH" "$EXPECTED_SHA" "$IMAGE_CANDIDATE_ID" "$IMAGE_DECISION_DIGEST" "$IMAGE_FULL_DIGEST" "$MODE" ${FORWARD_ARGS[@]+"${FORWARD_ARGS[@]}"})"
+remote_arguments="$(printf ' %q' "$BRANCH" "$EXPECTED_SHA" "$IMAGE_CANDIDATE_ID" "$IMAGE_DECISION_DIGEST" "$IMAGE_FULL_DIGEST" "$MODE" "$EXPECTED_IMAGES" ${FORWARD_ARGS[@]+"${FORWARD_ARGS[@]}"})"
 remote_command="cd $(printf '%q' "$REMOTE_PATH") && tmp=\$(mktemp /tmp/twobrain-rec-deploy.XXXXXX) && trap 'rm -f \"\$tmp\"' EXIT && printf '%s' $(printf '%q' "$remote_payload") | base64 -d > \"\$tmp\" && bash \"\$tmp\"$remote_arguments"
 
 set +e
@@ -476,6 +553,15 @@ printf '%s\n' "$remote_output"
 
 if [[ "$remote_status" -ne 0 ]]; then
   exit "$remote_status"
+fi
+
+if [[ "$MODE" == "prepare-images" ]]; then
+  if ! grep -Fxq 'prepare_images_result=pass' <<<"$remote_output"; then
+    echo "deploy_result=blocked"
+    echo "reason=remote_prepare_images_missing"
+    exit 1
+  fi
+  exit 0
 fi
 
 if [[ "$MODE" == forward-* ]]; then

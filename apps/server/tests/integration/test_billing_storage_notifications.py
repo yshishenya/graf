@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from tests.fixtures.postgres_test_database import isolated_cluster_container_name
 from tests.integration.test_billing_notification_flow import (
     billing_maintenance_probe_url as billing_maintenance_probe_url,
 )
@@ -174,6 +175,7 @@ async def test_owner_a_b_a_keeps_distinct_generations(storage_case):
     assert sorted(str(n.recipient_id) for n in notices) == sorted(map(str, [c.owner, c.owner, c.ids["user_b"]]))
 
 
+@pytest.mark.serial_performance
 @pytest.mark.parametrize("n", [0, 1, 100, 101, 201])
 async def test_finite_scan_covers_full_cohort_across_restarts(rls_engine, n):
     ids = await _seed_probe_rows(rls_engine)
@@ -806,12 +808,9 @@ async def test_storage_migration_roundtrip_refuses_nonempty_and_restore_keeps_ge
     monkeypatch.setenv("TWOBRAIN_DATABASE_URL", postgres_isolated_cluster_database_url)
     get_settings.cache_clear()
     parsed = make_url(postgres_isolated_cluster_database_url)
-    container = None
-    for candidate in subprocess.check_output(["docker", "ps", "--filter", "name=graf-postgres-test-bootstrap-", "--format", "{{.Names}}"], text=True).split():
-        if subprocess.check_output(["docker", "port", candidate, "5432/tcp"], text=True).strip() == f"127.0.0.1:{parsed.port}":
-            container = candidate
-            break
-    assert container is not None
+    # Address the owned container by its database suffix: scanning every bootstrap
+    # container races with sibling workers that start and remove their own.
+    container = isolated_cluster_container_name(postgres_isolated_cluster_database_url)
     restored_name = f"test_storage_restore_{uuid4().hex}"
     dump = tmp_path / "synthetic-storage.dump"
     created = False
