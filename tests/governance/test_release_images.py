@@ -2179,7 +2179,9 @@ else:
     decision = tmp_path / 'decision.json'
     decision.write_text(json.dumps(dict(candidate_id='rc-fixture', source_sha=source, status='go',
                                         full_evidence_digest=full_digest)))
-    executable(tools / 'ssh', '#!/bin/sh\n[ "$1" = fixture-host ] || exit 93\nexec /bin/bash -c "$2"\n')
+    # The deploy script passes keepalive options before the host; skip them like ssh does.
+    executable(tools / 'ssh', '#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done\n'
+               '[ "$1" = fixture-host ] || exit 93\nexec /bin/bash -c "$2"\n')
     if not Path('/usr/bin/flock').exists():  # macOS: exercise the same inherited FD with fcntl.
         executable(tools / 'lock9', '#!/usr/bin/env python3\nimport fcntl\nfcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)\n')
         executable(tools / 'bash', '#!/bin/sh\n'

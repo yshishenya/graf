@@ -129,6 +129,7 @@ available as local diagnostic/fallback lanes; `infra/scripts/cd-remote.sh
 PR подготовки и ручной заморозки кандидата нет. Красный полный CI на master — дефект
 master: чини его сразу обычным PR. Задания, которым GitHub не выдал исполнитель,
 перезапускаются сами (`master-full`, `ci-retry`); вручную их перезапускать не нужно.
+Ветка PR не обязана быть на самом свежем master: строгая основа в защите ветки снята.
 Журнал изменений после выпуска дополняет `scripts/ship_changelog.py --apply` обычным PR.
 Обновление приложения macOS пока выпускается прежним путём
 (`./scripts/prepare-release.sh YYYY.MM.DD.N`, `scripts/release.sh`). Описание PR не
