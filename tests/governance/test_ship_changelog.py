@@ -90,6 +90,15 @@ def test_each_release_gets_its_own_section_with_the_text_it_was_released_with(re
     assert [path.name for path in done] == ['F304.yaml', 'F305.yaml']             # both were released in full
 
 
+def test_the_release_date_is_utc_whatever_the_time_zone_of_the_release_host(repo, monkeypatch):
+    work, commit = repo
+    # 01:27 on the 12th at UTC+3 is still the 11th in UTC, where the version number counts its day.
+    monkeypatch.setenv('GIT_COMMITTER_DATE', '2026-12-12T01:27:15+03:00')
+    commit('late', {'changes/unreleased/F304.yaml': fragment(304, 'Поздно.')}, tag='v2026.12.11.2')
+    text, _files, _versions, _done = apply(work)
+    assert '## [2026.12.11.2] - 2026-12-11\n' in text
+
+
 def test_a_fragment_changed_after_the_release_stays_unreleased(repo):
     work, commit = repo
     commit('one', {'changes/unreleased/F304.yaml': fragment(304, 'Выпущено.')}, tag='v2026.12.11.1')

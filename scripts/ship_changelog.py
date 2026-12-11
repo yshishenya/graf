@@ -20,6 +20,7 @@ that CHANGELOG.md does not list yet it
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 from pathlib import Path
 import re
 import subprocess
@@ -111,7 +112,10 @@ def section(tag: str, items: list[dict]) -> str:
     groups: dict[str, list[str]] = {title: [] for title in SECTIONS}
     for item in items:
         groups[TITLES[item["category"]]].append(entry(item))
-    date = git("for-each-ref", "--format=%(creatordate:short)", f"refs/tags/{tag}")
+    # The tag's own clock carries the offset of the host that made it, so its short date
+    # would depend on the release host; the version number counts days in UTC.
+    created = int(git("for-each-ref", "--format=%(creatordate:unix)", f"refs/tags/{tag}"))
+    date = dt.datetime.fromtimestamp(created, dt.timezone.utc).date().isoformat()
     features = " ".join(f"F{item['feature_id']}" for item in items)
     lines = [f"## [{tag[1:]}] - {date}", "", f"<!-- Release features: {features} -->", ""]
     for title in SECTIONS:
