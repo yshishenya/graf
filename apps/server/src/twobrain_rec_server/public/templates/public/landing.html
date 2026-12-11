@@ -7,7 +7,13 @@
     <meta name="yandex-verification" content="de5457f669a9f4ed">
     {% endif %}
     <title>{{ page_title }}</title>
+    {% with social_image_filename="graf-summary-landing.png",
+            social_image_alt="Пример итогов встречи и следующих действий в ГРАФ",
+            social_image_width=1600, social_image_height=1000, social_card="summary",
+            twitter_image_filename="graf-app-icon-dark-512.png",
+            twitter_image_alt="Знак приложения ГРАФ" %}
     {% include "public/_meta.html" %}
+    {% endwith %}
     <meta
       name="description"
       content="ГРАФ записывает звонки в любом приложении и готовит расшифровку по спикерам, итоги и следующие действия. 7 дней бесплатно на macOS."

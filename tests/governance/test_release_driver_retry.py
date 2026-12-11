@@ -179,6 +179,28 @@ def test_help_and_resume(sandbox):
     assert len(records(repo)[1]) == 2
 
 
+@pytest.mark.parametrize("version_first", [False, True], ids=["version-last", "version-first"])
+def test_stop_after_value_is_not_read_as_version(sandbox, version_first):
+    """The step name after --stop-after must be consumed with it, wherever the version sits."""
+    repo, env = sandbox
+    options = ["--no-app", "--from", "ci", "--stop-after", "ci"]
+    args = [VERSION, *options] if version_first else [*options, VERSION]
+    result = subprocess.run(
+        ["bash", "scripts/release.sh", *args],
+        cwd=repo,
+        env=dict(env, SCENARIO="success"),
+        text=True,
+        capture_output=True,
+        timeout=35,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert "version must look like" not in result.stderr
+    journal, rows = records(repo)
+    assert "release_step=ci" in journal
+    assert rows[-1]["outcome"] == "stopped"
+    assert rows[-1]["steps"][-1]["name"].partition(":")[0] == "ci"
+
+
 @pytest.mark.parametrize(("scenario", "expected"), [("success", 0), ("product", 17)])
 def test_broken_journal_cannot_change_release_result(sandbox, scenario, expected):
     repo, _ = sandbox

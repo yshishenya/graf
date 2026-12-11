@@ -211,9 +211,23 @@ def directory(name, parent=None):
         os.close(fd)
 
 
+def open_in(folder, name, flags):
+    # On macOS, concurrent openat(O_CREAT) of one new name can fail with a
+    # spurious ENOENT while another writer is creating it. The directory is
+    # already open, so retry a few times; a creating open that still fails is
+    # a real error. Symlink and ownership checks stay unchanged.
+    attempts = 16 if flags & os.O_CREAT else 1
+    for attempt in range(1, attempts + 1):
+        try:
+            return os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
+        except FileNotFoundError:
+            if attempt == attempts:
+                raise
+
+
 @contextmanager
 def regular(folder, name, flags):
-    fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
+    fd = open_in(folder, name, flags)
     try:
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid())
