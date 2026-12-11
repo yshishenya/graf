@@ -810,7 +810,7 @@ async def logout_current_browser_session(
                 request_id=getattr(request.state, "request_id", None),
             )
         await db.commit()
-    redirect = RedirectResponse(safe_next, status_code=303)
+    redirect = RedirectResponse(safe_next, status_code=303, headers=_AUTH_PAGE_HEADERS)
     redirect.delete_cookie(
         key=auth_session_cookie_name(request),
         path="/",
@@ -1100,7 +1100,7 @@ async def browser_login_provider_start(
         request_id=getattr(request.state, "request_id", None),
     )
     await db.commit()
-    response = RedirectResponse(authorization_url, status_code=303)
+    response = RedirectResponse(authorization_url, status_code=303, headers=_AUTH_PAGE_HEADERS)
     _set_browser_auth_state_cookie(response, nonce=browser_state_nonce, max_age=state_ttl_seconds)
     return response
 
@@ -1304,7 +1304,9 @@ async def _prepare_email_auth_response(
         user_id=result.user_id,
         auth_session_id=result.auth_session_id,
     )
-    response = RedirectResponse(redirect_path or "/meetings", status_code=303)
+    response = RedirectResponse(
+        redirect_path or "/meetings", status_code=303, headers=_AUTH_PAGE_HEADERS
+    )
     _set_browser_auth_cookie(
         request,
         response,

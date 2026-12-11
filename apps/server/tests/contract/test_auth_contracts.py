@@ -975,6 +975,9 @@ def test_missing_link_and_merge_states_recover_in_web_and_embedded_but_api_stays
         follow_redirects=False,
     )
     state = parse_qs(urlparse(started.headers["location"]).query)["state"][0]
+    assert started.status_code == 303
+    assert started.headers.get("referrer-policy") == "no-referrer"
+    assert started.headers.get("cache-control") == "private, no-store"
     browser_nonce = started.cookies.get(BROWSER_AUTH_STATE_COOKIE_NAME)
     assert browser_nonce is not None
     client.cookies.set(
@@ -2705,6 +2708,8 @@ def test_browser_auth_wrong_code_preserves_protected_retry(
     assert completed.status_code == 303
     assert completed.headers["location"] == "/meetings"
     assert completed.cookies.get(AUTH_SESSION_COOKIE_NAME)
+    assert completed.headers.get("referrer-policy") == "no-referrer"
+    assert completed.headers.get("cache-control") == "private, no-store"
 
 
 def test_email_signup_reuses_new_and_existing_identities_without_internal_enrollment(
