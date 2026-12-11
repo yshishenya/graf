@@ -1,0 +1,100 @@
+"""Jobs GitHub never ran are started again; a real failure never is (F304)."""
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location('retry_lost_jobs', ROOT / 'scripts' / 'retry_lost_jobs.py')
+MODULE = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(MODULE)
+
+NOTE = 'The job was not acquired by Runner of type hosted even after multiple attempts'
+SCOPE = dict(id=1, name='Determine native scope', conclusion='success', steps=[{}], runner_name='r',
+             started_at='2026-12-11T20:13:00Z', completed_at='2026-12-11T20:13:20Z')
+LOST = dict(id=2, name='Swift build and tests', conclusion='cancelled', steps=[], runner_name='',
+            started_at='2026-12-11T20:13:25Z', completed_at='2026-12-11T20:28:30Z')
+GATE = dict(id=3, name='macos-pr', conclusion='failure', steps=[{}], runner_name='r',
+            started_at='2026-12-11T20:28:35Z', completed_at='2026-12-11T20:28:40Z')
+
+
+def github(monkeypatch, jobs, *, notes=None, run=None):
+    """Answer the read calls with the given run and record every rerun request."""
+    run = dict(dict(status='completed', conclusion='failure', run_attempt=1), **(run or {}))
+    notes = {2: [NOTE]} if notes is None else notes
+    reruns = []
+
+    def gh(args):
+        if args[0] == 'run':
+            reruns.append(args)
+            return b''
+        endpoint = args[1]
+        if endpoint.endswith('/actions/runs/77'):
+            return json.dumps(run).encode()
+        if '/attempts/' in endpoint:
+            assert endpoint.endswith(f"/attempts/{run['run_attempt']}/jobs?per_page=100")
+            return json.dumps(dict(jobs=jobs)).encode()
+        job_id = int(endpoint.split('/check-runs/')[1].split('/')[0])
+        return json.dumps([dict(message=message) for message in notes.get(job_id, [])]).encode()
+
+    monkeypatch.setattr(MODULE, 'gh', gh)
+    monkeypatch.setattr('sys.argv', ['retry_lost_jobs.py', '--run-id', '77', '--repository', 'owner/repo'])
+    return reruns
+
+
+def test_a_job_that_never_got_a_runner_is_started_again(monkeypatch, capsys):
+    reruns = github(monkeypatch, [SCOPE, LOST, GATE])
+    assert MODULE.main() == 0
+    assert reruns == [['run', 'rerun', '77', '--repo', 'owner/repo', '--failed']]
+    assert 'ci_retry=started reason=runner_not_acquired run=77 attempt=2' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('jobs, kwargs, reason', [
+    # a job ran and failed beside the lost one: that is a real result
+    ([SCOPE, LOST, dict(GATE, name='tests', started_at='2026-12-11T20:13:25Z')], {}, 'real_failure'),
+    # the job ran and failed
+    ([SCOPE, dict(LOST, conclusion='failure', steps=[{}], runner_name='r'), GATE], {}, 'no_lost_job'),
+    # cancelled while running
+    ([SCOPE, dict(LOST, steps=[{}], runner_name='r'), GATE], {}, 'no_lost_job'),
+    # cancelled by a person or replaced by a newer push: GitHub's runner message is absent
+    ([SCOPE, LOST, GATE], dict(notes={2: ['The operation was canceled.']}), 'no_lost_job'),
+    ([SCOPE, LOST, GATE], dict(notes={2: ['Canceling since a higher priority waiting request exists']}), 'no_lost_job'),
+    ([SCOPE, LOST, GATE], dict(notes={}), 'no_lost_job'),
+    ([SCOPE, LOST, GATE], dict(run=dict(run_attempt=MODULE.MAX_RUN_ATTEMPTS)), 'retry_limit'),
+    ([SCOPE, LOST, GATE], dict(run=dict(status='in_progress', conclusion=None)), 'not_completed'),
+    ([SCOPE, LOST, GATE], dict(run=dict(conclusion='success')), 'not_failed'),
+    ([SCOPE], {}, 'nothing_failed'),
+])
+def test_anything_else_is_never_started_again(monkeypatch, capsys, jobs, kwargs, reason):
+    reruns = github(monkeypatch, jobs, **kwargs)
+    assert MODULE.main() == 0
+    assert reruns == []
+    assert f'ci_retry=declined reason={reason} run=77' in capsys.readouterr().out
+
+
+def test_explain_only_reports_without_starting_anything(monkeypatch, capsys):
+    reruns = github(monkeypatch, [SCOPE, LOST, GATE])
+    monkeypatch.setattr('sys.argv', ['retry_lost_jobs.py', '--run-id', '77', '--repository', 'owner/repo', '--explain-only'])
+    assert MODULE.main() == 0
+    assert reruns == [] and 'ci_retry=allowed' in capsys.readouterr().out
+
+
+def test_the_workflow_reacts_to_pull_request_checks_and_runs_only_master_code():
+    text = (ROOT / '.github/workflows/ci-retry.yml').read_text()
+    data = yaml.load(text, Loader=yaml.BaseLoader)
+    assert data['on'] == {'workflow_run': {'workflows': ['governance-fast', 'macos-pr', 'windows-pr'], 'types': ['completed']}}
+    assert data['permissions'] == {'contents': 'read', 'actions': 'write'}
+    (job,) = data['jobs'].values()
+    assert job['if'] == "github.event.workflow_run.conclusion == 'failure'"      # a replaced run starts nothing
+    checkout, retry = job['steps']
+    assert checkout['with'] == {'ref': '${{ github.event.repository.default_branch }}', 'persist-credentials': 'false'}
+    assert retry['env']['RUN_ID'] == '${{ github.event.workflow_run.id }}'
+    assert 'scripts/retry_lost_jobs.py --run-id "$RUN_ID"' in retry['run']
+    # nothing from the pull request reaches a shell: only the numeric run id is used
+    assert 'head_branch' not in text and 'head_sha' not in text and 'pull_requests' not in text
+    for name in data['on']['workflow_run']['workflows']:
+        assert (ROOT / f'.github/workflows/{name}.yml').read_text().startswith(f'name: {name}\n')

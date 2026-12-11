@@ -12,6 +12,7 @@ import sys
 import textwrap
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -259,6 +260,96 @@ def test_a_failed_full_check_stops_the_release_and_starts_nothing(monkeypatch):
     with pytest.raises(SHIP.ShipError, match='упал'):
         SHIP.ensure_proof('owner/repo', SHA, wait=True)
     assert started == []
+
+
+def fake_helper(monkeypatch, *, code, attempt=1, state_after=None, conclusion='failure'):
+    """A failed full check and a stand-in for release_ci_retry.py; records how it was called."""
+    calls = []
+    states = [dict(state='failed', conclusion=conclusion, attempt=attempt, run_id=RUN, sha=SHA, url='u')]
+    if state_after:
+        states.append(state_after)
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs))
+        text = 'release_ci_job=11 role=infrastructure reason=runner_not_acquired\nnoise\n'
+        text += 'release_ci_rerun=started reason=runner_not_acquired\n' if code == 0 else 'release_ci_rerun=declined reason=test_failure\n'
+        return subprocess.CompletedProcess(command, code, text, '')
+
+    monkeypatch.setattr(PROOF, 'state', lambda _repo, _sha: states.pop(0) if len(states) > 1 else states[0])
+    monkeypatch.setattr(PROOF.subprocess, 'run', run)
+    return calls
+
+
+def test_a_job_github_lost_is_started_again_by_the_shared_retry_helper(monkeypatch):
+    calls = fake_helper(monkeypatch, code=0, attempt=2)
+    result = PROOF.retry_infrastructure('owner/repo', SHA)
+    assert result['retried'] and result['state'] == 'running'
+    assert result['report'].splitlines() == ['release_ci_job=11 role=infrastructure reason=runner_not_acquired',
+                                             'release_ci_rerun=started reason=runner_not_acquired']
+    ((command, kwargs),) = calls
+    # run id, the commit key, the commit and the number of retries already used
+    assert command[1:] == [str(ROOT / 'scripts' / 'release_ci_retry.py'), str(RUN), KEY, SHA, '1']
+    assert kwargs['env']['GH_REPO'] == 'owner/repo'
+
+
+def test_a_retry_the_helper_declines_leaves_the_check_failed(monkeypatch):
+    fake_helper(monkeypatch, code=1)
+    result = PROOF.retry_infrastructure('owner/repo', SHA)
+    assert result['retried'] is False and result['state'] == 'failed'
+    assert 'release_ci_rerun=declined reason=test_failure' in result['report']
+
+
+def test_the_retry_limit_is_never_exceeded(monkeypatch):
+    calls = fake_helper(monkeypatch, code=0, attempt=PROOF.MAX_RUN_ATTEMPTS)
+    assert PROOF.retry_infrastructure('owner/repo', SHA)['retried'] is False
+    assert calls == []
+
+
+def test_a_retry_someone_else_started_counts_as_running(monkeypatch):
+    fake_helper(monkeypatch, code=1, state_after=dict(state='running', run_id=RUN, sha=SHA, url='u', attempt=2))
+    assert PROOF.retry_infrastructure('owner/repo', SHA)['retried'] is True
+
+
+def test_the_shared_retry_helper_accepts_the_commit_key_and_knows_the_jobs():
+    helper = load('release_ci_retry')
+    assert helper.MAX_RERUNS == PROOF.MAX_RUN_ATTEMPTS - 1
+    full = (ROOT / '.github/workflows/release-full.yml').read_text()
+    for name in helper.SINGLE_JOBS:
+        assert f'name: {name}' in full
+    assert helper.main([str(RUN), KEY, SHA, '9'], gh=lambda *_a, **_k: b'{}') == 1      # well-formed input, limit refused
+
+
+def test_the_release_waits_for_a_retried_full_check_instead_of_stopping(monkeypatch, tmp_path):
+    answers = iter([dict(state='failed', url='u', run_id=RUN), dict(state='failed', url='u', run_id=RUN)])
+    retries = iter([dict(retried=True, report='release_ci_rerun=started reason=runner_not_acquired'), dict(retried=False)])
+    monkeypatch.setattr(SHIP.proof, 'state', lambda _repo, _sha: next(answers))
+    monkeypatch.setattr(SHIP.proof, 'retry_infrastructure', lambda _repo, _sha: next(retries))
+    monkeypatch.setattr(SHIP.time, 'sleep', lambda _seconds: None)
+    with pytest.raises(SHIP.ShipError, match='упал'):
+        SHIP.ensure_proof('owner/repo', SHA, wait=True)
+    assert next(retries, None) is None      # the first failure was retried, the second one stopped the release
+
+
+def follow(monkeypatch, states, retries=()):
+    """Run PROOF.watch over a scripted sequence of states and retry decisions."""
+    states, retries, clock = iter(states), iter(retries), iter(range(0, 100000, 60))
+    monkeypatch.setattr(PROOF, 'state', lambda _repo, _sha: next(states))
+    monkeypatch.setattr(PROOF, 'retry_infrastructure', lambda _repo, _sha: next(retries))
+    final = PROOF.watch('owner/repo', SHA, sleep=lambda _seconds: None, clock=lambda: next(clock))
+    assert next(retries, None) is None
+    return final
+
+
+def test_the_watch_ends_green_only_with_a_passed_full_check(monkeypatch):
+    running, passed, failed = dict(state='running'), dict(state='passed'), dict(state='failed')
+    assert follow(monkeypatch, [dict(state='absent'), running, running, passed])['state'] == 'passed'
+    # a job GitHub lost is started again and the watch goes on to the real result
+    assert follow(monkeypatch, [running, failed, running, passed], [dict(retried=True, report='r')])['state'] == 'passed'
+    # a real failure, or a second failure after the retry, ends it red
+    assert follow(monkeypatch, [running, failed], [dict(retried=False)])['state'] == 'failed'
+    assert follow(monkeypatch, [failed, running, failed], [dict(retried=True), dict(retried=False)])['state'] == 'failed'
+    # a full check that never appears is not waited for forever
+    assert follow(monkeypatch, [dict(state='absent')] * 20)['state'] == 'absent'
 
 
 def test_a_running_full_check_is_reported_when_not_waiting(monkeypatch):

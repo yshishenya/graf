@@ -121,8 +121,18 @@ Default PR validation requires GitHub Actions `governance-fast`, `macos-pr` and
 `pr-metadata`, bound to the exact PR SHA and checked base. Use the common
 `scripts/validate-pr-checks.py` for current evidence; text-only edits do not rerun code. `infra/scripts/ci-local.sh --fast` / `--full` remain
 available as local diagnostic/fallback lanes; `infra/scripts/cd-remote.sh
---dry-run` is required before production execution, and
-`./scripts/prepare-release.sh YYYY.MM.DD.N` prepares product releases.
+--dry-run` is required before production execution.
+
+Выпуск сервера — одна команда: `scripts/ship.py` (проверки и пробный прогон) и
+`scripts/ship.py --deploy` (выкладка и публикация). Она берёт текущий коммит master
+и его полный CI, который `master-full` сам запускает после каждого слияния. Отдельного
+PR подготовки и ручной заморозки кандидата нет. Красный полный CI на master — дефект
+master: чини его сразу обычным PR. Задания, которым GitHub не выдал исполнитель,
+перезапускаются сами (`master-full`, `ci-retry`); вручную их перезапускать не нужно.
+Журнал изменений после выпуска дополняет `scripts/ship_changelog.py --apply` обычным PR.
+Обновление приложения macOS пока выпускается прежним путём
+(`./scripts/prepare-release.sh YYYY.MM.DD.N`, `scripts/release.sh`). Описание PR не
+обязано содержать SHA коммита; правка описания запускает только `pr-metadata`.
 
 Auto-fix в приложении Claude Code включён по умолчанию. После `gh pr create`
 агент проверяет `get_status`, при необходимости привязывает PR через `bind_pr`
