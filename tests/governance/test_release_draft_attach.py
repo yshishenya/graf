@@ -59,6 +59,7 @@ esac
 
 STUB_APPCAST = r"""#!/usr/bin/env bash
 python3 -c 'import json,os,sys; open(os.environ["FIXTURE"]+"/calls","a").write(json.dumps(["publish-appcast", *sys.argv[1:]])+"\n")' "$@"
+if [[ "${SCENARIO:-}" == appcast_fail ]]; then echo "appcast_result=failed"; exit 1; fi
 """
 
 # The fake signer writes the four signed files and uploads them to the draft,
@@ -374,3 +375,35 @@ def test_a_draft_file_without_a_reported_digest_is_downloaded_and_hashed(sandbox
     assert result.returncode == 0, (result.stdout, result.stderr)
     downloads = [c for c in calls(sandbox) if c[:2] == ["gh", "api"] and "application/octet-stream" in " ".join(c)]
     assert downloads and all(c[-1].endswith("/graf-appcast.xml") for c in downloads)
+
+
+def test_publication_retry_after_the_release_went_public_checks_the_published_files(sandbox):
+    # The appcast step fails after the release became public: no draft is left.
+    # A retried publication must still check the published files against the
+    # snapshot and then finish the appcast, without signing or un-drafting again.
+    assert prepare(sandbox).returncode == 0
+    failed = deploy(sandbox, scenario="appcast_fail")
+    assert failed.returncode != 0
+    assert gh_release(sandbox)["draft"] is False
+    reset_calls(sandbox)
+    retry = run(sandbox, VERSION, "--from", "publish")
+    assert retry.returncode == 0, (retry.stdout, retry.stderr)
+    assert f"release_publish_retry=already_public tag={TAG} check=published_assets" in retry.stdout
+    log = calls(sandbox)
+    assert not any(is_signing(c) or is_undraft(c) for c in log)
+    assert any(c[0] == "publish-appcast" for c in log)
+    assert any(c[:2] == ["gh", "api"] and ".draft==false" in " ".join(c) for c in log)
+
+
+def test_publication_retry_refuses_published_files_that_changed(sandbox):
+    assert prepare(sandbox).returncode == 0
+    assert deploy(sandbox, scenario="appcast_fail").returncode != 0
+    state = Path(sandbox[1]["FIXTURE"]) / "gh_state.json"
+    data = json.loads(state.read_text())
+    data["release"]["assets"]["graf-appcast.xml"] = "sha256:" + "e" * 64
+    state.write_text(json.dumps(data))
+    reset_calls(sandbox)
+    retry = run(sandbox, VERSION, "--from", "publish")
+    assert retry.returncode != 0
+    assert "draft release files changed after preparation: graf-appcast.xml" in retry.stderr
+    assert not any(c[0] == "publish-appcast" for c in calls(sandbox))

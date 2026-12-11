@@ -816,11 +816,15 @@ signed_asset_names() {
 # Every file on the draft release as name=sha256:<digest>.  GitHub reports the
 # digest of an uploaded asset; an asset without one is downloaded and hashed,
 # never trusted by name.  A missing draft or a failed request is an error.
+# Which release the snapshot is compared with: the draft (true) until it is
+# published, then the published release itself (false), so a retried
+# publication after a failed appcast step checks the very same files.
+release_assets_draft=true
 draft_asset_records() {
   local repo rows name digest url
   repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" || return 1
   rows="$(gh api --paginate "repos/${repo}/releases?per_page=100" \
-    --jq '.[]|select(.tag_name=="'"$tag"'" and .draft==true)|.assets[]|[.name, (.digest // "none"), .url]|join(" ")')" \
+    --jq '.[]|select(.tag_name=="'"$tag"'" and .draft=='"$release_assets_draft"')|.assets[]|[.name, (.digest // "none"), .url]|join(" ")')" \
     || return 1
   [[ -n "$rows" ]] || return 1
   # Space-separated with an explicit "none": names, digests and URLs hold no
@@ -1262,7 +1266,13 @@ if should_run publish; then
   if [[ "$with_app" == "true" && "$skip_ready_state" != true ]] && ready_snapshot_has_draft; then
     # The draft was signed during preparation.  Check it against the snapshot
     # once more right before it becomes public: a file changed since the deploy
-    # check must stop the publication, not ship.
+    # check must stop the publication, not ship.  A retry after the release
+    # already went public (the appcast step failed) checks the published files
+    # instead: they must still be exactly the prepared ones.
+    if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)" == "false" ]]; then
+      release_assets_draft=false
+      printf 'release_publish_retry=already_public tag=%s check=published_assets\n' "$tag"
+    fi
     step "publish: сверить черновик с готовым кандидатом"
     require_deploy_pass
     require_ready_state

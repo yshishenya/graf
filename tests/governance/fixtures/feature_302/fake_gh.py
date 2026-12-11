@@ -91,7 +91,8 @@ elif args[:2] == ["release", "delete"]:
     state["release"] = None
     save()
 elif args[:1] == ["api"] and any("/releases?" in a for a in args):
-    if release is not None and release["draft"]:
+    wants_draft = ".draft==false" not in value("--jq")
+    if release is not None and release["draft"] == wants_draft:
         hidden = set(os.environ.get("FIXTURE_NO_DIGEST", "").split(","))
         for name, value_digest in sorted(release["assets"].items()):
             shown = "none" if name in hidden else value_digest
