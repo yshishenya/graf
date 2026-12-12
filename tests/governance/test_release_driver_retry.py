@@ -219,6 +219,10 @@ def test_interrupted_watch_preserves_cleanup_and_records_failure(sandbox, sig):
         cwd=repo,
         env=dict(env, SCENARIO="interrupt"),
         start_new_session=True,
+        # A test runner started with nohup or in the background passes on
+        # "ignore HUP/INT", and bash cannot trap a signal that was ignored when
+        # it started. The driver has to be tested with the normal dispositions.
+        preexec_fn=lambda: [signal.signal(s, signal.SIG_DFL) for s in (signal.SIGHUP, signal.SIGINT)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
