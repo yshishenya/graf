@@ -4,6 +4,7 @@ import TwoBrainRecShared
 @testable import TwoBrainRecAppCore
 
 /// Тексты, исправленные по ревью интерфейса 2026-12-12: единые слова, склонения, отсутствие английских значений.
+@MainActor
 final class InterfaceCopyReviewTests: XCTestCase {
     func testRussianPluralFormsFollowTheNumber() {
         let expected: [(Int, String)] = [

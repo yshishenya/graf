@@ -83,9 +83,9 @@ final class AppMenuBuilderTests: XCTestCase {
     // MARK: - Состояние пунктов меню «Запись» (матрица F294)
 
     func testRecordingMenuStateFollowsCanonicalMatrix() {
-        func state(_ session: CaptureSessionState?, transitioning: Bool = false, stopping: Bool = false) -> RecordingMenuState {
+        @MainActor func state(_ session: CaptureSessionState?, transitioning: Bool = false, stopping: Bool = false) -> RecordingMenuState {
             var snapshot = DesktopControlSnapshot()
-            snapshot.session = session.map(Self.session)
+            snapshot.session = session.map { Self.session($0) }
             snapshot.transitioning = transitioning
             snapshot.stopping = stopping
             return RecordingMenuState.resolve(snapshot)
