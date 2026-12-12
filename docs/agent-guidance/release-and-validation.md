@@ -56,6 +56,27 @@ and changed specifications. Archive validation remains in `prepare-release.sh`.
 Fast is for iteration and PR feedback, never a release gate. Focused tests
 remain the first check during implementation.
 
+Strict PostgreSQL proofs that build their own disposable cluster run in the
+parallel phase beside the shard workers. Only proofs that share the strict
+database (`migrated_postgres_urls` or `postgres_advisory_lock`) stay in the
+serialized strict phase; unknown or conflicting fixture closures remain strict,
+and wall-clock-sensitive proofs keep the serial lane through
+`serial_performance`.
+The phase inventory still proves that the union of the phases equals the full
+collected set, and the shard union proof is unchanged. The governance suite and
+the runner contract suite run with four xdist workers (`pytest-xdist==3.8.0` in
+the CI toolchain); a local environment without xdist runs the same suite
+serially and prints `governance_tests_parallel=serial`, and on a hosted runner
+the same fallback also emits a `::warning` annotation so a drifted toolchain pin
+cannot pass unnoticed. The xdist probe must not be a `| grep -q` pipeline:
+`ci-local.sh` runs under `pipefail`, where it fails with SIGPIPE.
+
+Server API, schema, main application and committed-contract changes also select
+the OpenAPI drift proof; template and copy changes select the copy-convention
+and account-route proofs. These release blockers therefore fail on the pull
+request with the same exact-SHA check instead of surfacing only in the release
+run. The release gate still runs the complete suites.
+
 GitHub requires `governance-fast`, `macos-pr` and `pr-metadata` for every PR.
 Code and native results bind the exact head and checked base; metadata binds the
 current description to the same identity. Local focused tests remain the normal
@@ -69,7 +90,9 @@ and a missing merge base fail before tests; moving `origin/master` cannot change
 the selected diff. Manual dispatch retains a null event base and diagnostic
 default selection, not PR/merge-group provenance. Server lint and compile run
 once before selected server tests with the same commands and scope; a static
-failure stops before those tests. Proven title/body-only edits run a cheap scope
+failure stops before those tests. Since F304 the code workflows no longer start on
+title/body edits; the text-reuse path below remains only so that older runs in
+release history still verify. Proven title/body-only edits run a cheap scope
 step, trusted metadata and source-proof verification in the existing fixed-name
 `governance-fast` and `macos-pr` checks. They do not enter code-job concurrency,
 install test resources, repeat product tests or create new source receipts.
@@ -111,7 +134,8 @@ text checks neither become new source proofs nor wait on each other.
 
 The three required contexts were activated on 2026-09-13 at 13:18:40 UTC,
 after foundation PR #6987 merged as `a3f5f72e994e7872ee175ebafd9f7699a2d4ffca`.
-Strict base freshness, app IDs and linear history remain enabled. The canonical
+Strict base freshness, app IDs and linear history remained enabled then; strict base
+freshness was switched off on 2026-12-11 (F304, see «Выпуск одной командой»). The canonical
 activation record is `.github/pr-check-policy.json`. Code receipts, native scope
 and metadata artifacts are retained for 90 days. Before merging or accepting
 closeout evidence, use the common current-check validator:
@@ -167,6 +191,50 @@ Use targeted tests during development, but do not replace the feature
 quickstart or canonical GitHub gate with a narrow command when the change touches
 shared behavior, privacy, auth, storage, infrastructure, user-facing flows,
 UX/QA expectations, operations, release readiness, or shared code paths.
+
+## Ready candidate (F302)
+
+Подготовка и выкладка — два режима одного драйвера. После подготовки драйвер
+пишет `.dev/release/ready-<версия>.json`: точный SHA, digest кандидата, решения
+`go`, доказательства Full, ZIP и PKG macOS и идентичность среды подготовки.
+Выкладка начинается с проверки этого снимка (`deploy:ready`) и отказывает без
+production-действий, если вход изменился, исчез или снимку больше 24 часов.
+`--skip-ready-snapshot` существует только для аварийного возобновления и
+печатается в журнале. Прежний путь `<версия> --deploy` по-прежнему выполняет
+подготовку и выкладку подряд.
+
+Режим `prepare` дополнительно готовит серверные образы: `cd-remote.sh
+--prepare-images` собирает оба образа для точного SHA на хосте выкладки в
+отдельном временном worktree, не трогая сервисы, и возвращает их digest. Снимок
+записывает эти digest в поле `images`. Выкладка не пересобирает образы: до любых
+production-действий `cd-remote.sh` сверяет digest из снимка с кешем на хосте
+(`release-images.py cache-status --expect`) и отказывает при расхождении. Если
+снимок образов не содержит (старый путь или `--skip-image-prepare`), выкладка
+ведёт себя как раньше и собирает образы в своей попытке, а журнал показывает
+`images_source=build`.
+
+Режим `prepare` также подписывает обновление приложения (Sparkle) и загружает
+файлы в **черновой** выпуск: шаг `app-attach:draft`. Публичным при этом ничего
+не становится. Снимок записывает digest каждого файла черновика в поле
+`draft_assets`. Выкладка (`deploy:ready`) сверяет этот набор с черновиком на
+GitHub и с локальными подписанными файлами и отказывает до production-действий
+при лишнем, пропавшем или изменённом файле. Публикация идёт в прежнем порядке и
+только после `deploy_result=pass`: повторная сверка черновика
+(`publish:draft-check`), снятие черновика, затем appcast последним. Если
+После `deploy_result=pass` драйвер пишет `.dev/release/deploy-pass-<версия>.json`
+с точным SHA; без этой записи подготовленный черновик не публикуется, в том
+числе при `--from publish`. `cd-remote.sh` перепроверяет снимок с
+`--server-inputs-only`: файлы черновика сверяет сам драйвер. Если снимку больше
+24 часов к моменту публикации, публикация отказывает и нужна новая подготовка.
+Если выпуск уже стал публичным, а appcast или проверка ленты упали, повторный
+`--from publish` сверяет со снимком файлы опубликованного выпуска и доводит
+appcast без новой подписи.
+Если `deploy:execute` начался и не прошёл, драйвер удаляет черновик (тег остаётся);
+следующая попытка начинается с новой подготовки. Повторная подготовка не
+подписывает заново, если черновик уже содержит полный набор для того же SHA.
+С `--skip-ready-snapshot` черновик не принимается как готовый: публикация
+подписывает обновление как раньше и отказывает, если в черновике другие байты —
+тогда черновик удаляют вручную и запускают подготовку заново.
 
 ## Validation Lanes
 
@@ -226,11 +294,15 @@ python3 scripts/validate-pr-metadata.py /path/to/pr-body.md \
   --title "<точный заголовок PR>"
 ```
 
-Строка `Exact source SHA` должна быть отдельной строкой вида
-`- Exact source SHA: \`<40 hex>\`` без точки, запятой или другого текста после
-закрывающего обратного апострофа. После каждого нового коммита SHA в описании
-нужно обновить и дождаться всех обязательных GitHub checks; старая проверка не
-доказывает корректность нового SHA.
+Строка `Exact source SHA` в описании больше не обязательна и не сверяется (F304):
+точный коммит уже записан в доказательстве проверки `pr-metadata`. Старую строку можно
+оставить, после нового коммита править её не нужно.
+
+Правка заголовка или описания запускает только `pr-metadata`. `governance-fast` и
+`macos-pr` на правку текста не запускаются: их результат остаётся привязан к коммиту.
+Смена целевой ветки PR тоже не запускает их сама — после неё нужен новый коммит или
+ручной перезапуск проверок; до этого проверка перед слиянием отказывает из-за
+несовпадения основы.
 
 The PR must record the selected risk/validation lane, commands, result, and
 commit SHA. The required `governance-fast`, `macos-pr` and `pr-metadata` GitHub checks must agree
@@ -423,6 +495,146 @@ Before closing a feature umbrella, run the live feature inventory mode of
 GitHub run URLs, close the umbrella last, then rerun without
 `--allow-open-umbrella`.
 
+### Ручная выкладка владельца (F304)
+
+Когда владелец сам решил, что коммит master годится, выкладка не ждёт CI и не требует
+доказательства полного CI:
+
+```sh
+scripts/deploy.sh --dry-run   # только проверить
+scripts/deploy.sh             # выложить текущий master
+```
+
+Скрипт требует чистую ветку `master`, равную `origin/master`, и вызывает
+`infra/scripts/cd-remote.sh --execute --manual`. Режим `--manual` нельзя смешивать с
+`--candidate`, `--sha-proof`, `--skip-local-ci` и с восстановлением вперёд. Всё, что идёт на
+сервере, остаётся: резервная копия, сборка образов, запуск, проверка работоспособности и
+откат. Номер кандидата в записи выкладки выглядит как `rc-manual-<коммит>`, поэтому ручная
+выкладка всегда видна. Публикацию выпуска (тег, GitHub Release) эта команда не делает.
+
+Обязательные проверки PR сняты с защиты ветки `master` 2026-12-12 по решению владельца: они
+по-прежнему запускаются и показывают результат, но слияние не блокируют. Защита до снятия
+сохранена в `.dev/master-protection-before-20261212.json` (локальная копия владельца).
+
+### Полный CI на каждый коммит master (F304)
+
+Workflow `master-full` на каждый `push` в master сам запускает `release-full` с
+идентификатором `rc-sha-<коммит>`. Код при этом не меняется: `release-full` по-прежнему
+принимает только текущий коммит master и не выполняется дважды для одного
+идентификатора. Поэтому для каждого коммита полный CI идёт один раз, а его результат
+виден в Actions через 15 минут после слияния.
+
+- Красный `master-full`/`release-full` на коммите master — это дефект master. Его чинят
+  сразу, обычным PR, не дожидаясь выпуска.
+- Если master ушёл вперёд раньше, чем запуск стартовал, запуск пропускается
+  (`master_full=superseded`): новый коммит получает собственный.
+- Прежний путь выпуска запускает свой `release-full` для замороженного кандидата, как
+  раньше. Новый путь `scripts/ship.py` использует готовое доказательство `rc-sha-<коммит>`.
+
+### Выпуск одной командой (F304)
+
+Серверный выпуск текущего коммита master:
+
+```sh
+scripts/ship.py            # проверки и пробный прогон, production не затрагивается
+scripts/ship.py --deploy   # то же, затем выкладка в production и публикация
+```
+
+Команда выполняется из чистого checkout ветки master, совпадающего с `origin/master`.
+
+1. Берёт полный CI этого коммита с ключом `rc-sha-<коммит>`. Идущий запуск ждёт,
+   отсутствующий запускает, упавший не принимает никогда. Собственного полного CI выпуск
+   не запускает, повторного на тот же коммит не бывает.
+2. Номер версии — следующий свободный за сегодня (UTC), не раньше уже занятых номеров.
+   Заметки собираются из фрагментов
+   `changes/unreleased/`, появившихся или изменённых после предыдущего выпуска. Отдельного
+   PR подготовки нет: выкладывается ровно тот коммит, который прошёл проверку.
+3. `cd-remote.sh --dry-run`, затем `--execute` с входом `--sha-proof`. Сценарий выкладки сам
+   сверяет запись решения, доказательство и байты артефакта на GitHub; расхождение
+   блокирует выкладку до любых действий на сервере.
+4. Только после `deploy_result=pass` ставится тег и публикуется выпуск GitHub.
+
+Если команда прервалась после успешной выкладки, повторный `scripts/ship.py --deploy` не
+выкладывает заново, а только доводит публикацию — даже если master уже ушёл вперёд. Номер
+версии проверяется на занятость до выкладки: тег в этом checkout и на GitHub не должен
+указывать на другой коммит, а выпуск GitHub с этим номером не должен быть черновиком или
+предварительным. Номер считается свободным, только если GitHub сам ответил, что выпуска
+нет; ошибка запроса останавливает команду до выкладки. Опубликован ли выпуск, решает
+GitHub, а не местная запись о выкладке: запись уже опубликованного выпуска команда
+дописывает сама и следующий выпуск не задерживает.
+Сразу после слияния команда ждёт запуск, который стартует `master-full`, и не создаёт
+второй.
+
+Вход `--sha-proof` проверяет полный CI коммита. Доказательства проверок отдельных PR,
+которые сверял прежний путь, здесь повторно не сверяются: их обязательность обеспечивает
+защита ветки, а объединённый результат — полный CI самого коммита.
+
+Сбой исполнителя GitHub не должен отнимать время человека. Бывает, что GitHub отменяет
+задание, так и не выдав ему исполнитель («The job was not acquired by Runner»). Тесты при
+этом не запускались, но проверка красная. Такие задания перезапускаются сами:
+
+- полный CI коммита master — задание `watch` в `master-full` следит за запуском до конца и
+  перезапускает только потерянные задания; `ship.py` делает то же, если застал сбой
+  раньше. Решение принимает общий помощник `scripts/release_ci_retry.py` (исполнитель не
+  выдан, остановлен или потерял связь). Итог `master-full` зелёный или красный вместе с
+  полным CI коммита — это и есть состояние master;
+- проверки PR (`governance-fast`, `macos-pr`, `windows-pr`) — workflow `ci-retry` и
+  `scripts/retry_lost_jobs.py` (только «исполнитель не выдан»).
+
+Везде не больше двух повторов на запуск и только упавшие задания. Ошибка теста, отмена
+человеком, замена запуска новым коммитом и неясная причина не повторяются никогда.
+
+Проверка macOS в PR не запускается, если правка касается только `scripts/`, `infra/scripts/`,
+`tests/governance/`, документов и фрагментов журнала: сборка приложения их не читает. Файлы
+`scripts/check_notification_retirement.py` и `infra/scripts/dev-harness.sh` читает, поэтому их
+правка проверку запускает. Список охраняет тест `tests/governance/test_pr_scope.py`: он
+сканирует исходники приложения и падает, если те начали читать что-то ещё из этих каталогов.
+Полная проверка macOS по каждому коммиту master остаётся.
+
+Выкладка не зависит от связи с сервером. Сценарий на сервере запускается отдельным
+сеансом и пишет ход в журнал `.git/graf-deploy-logs/<номер запуска>.log`; обрыв SSH его не
+останавливает. Локальная сторона (`infra/scripts/remote-deploy-session.sh`) держит связь
+короткими проверками, при обрыве печатает `deploy_connection=lost`, подключается заново и
+дочитывает итог из журнала (`deploy_connection=restored`). Если связь не вернулась за
+отведённое время, команда завершается отказом `deploy_connection_lost_result_unknown` и
+называет файл журнала: выкладка на сервере при этом доходит до конца или откатывается сама,
+а повторный `scripts/ship.py --deploy` доводит публикацию. Остальные отказы:
+
+- `deploy_connection_lost_before_start` — сервер ничего не начинал;
+- `deploy_connection_refused` — сервер отказал во входе (ключ, смена ключа сервера); ждать
+  бесполезно, команда останавливается сразу и показывает ответ SSH;
+- `deploy_run_ended_without_result` — выкладка на сервере оборвалась, не записав итог
+  (перезагрузка, нехватка памяти). Команда печатает журнал; состояние сервера проверяют
+  вручную, а незавершённую попытку закрывают штатным восстановлением.
+
+Общее ожидание после обрыва ограничено 45 минутами (`GRAF_DEPLOY_WAIT_SECONDS`). Журналы
+старше 30 дней сервер удаляет сам. Режимы `--forward-*` отдельным сеансом не запускаются:
+для них связь считается потерянной после пяти минут тишины.
+
+Журнал изменений после выпуска дополняет отдельная команда; выпуск она не задерживает:
+
+```sh
+scripts/ship_changelog.py           # показать, что изменится
+scripts/ship_changelog.py --apply   # изменить рабочий каталог, затем обычный PR
+```
+
+Для каждой выпущенной версии, которой ещё нет в `CHANGELOG.md`, команда добавляет раздел из
+фрагментов, изменившихся между предыдущим тегом и тегом версии, кладёт эти фрагменты в
+`changes/releases/<версия>/` ровно в том виде, в каком они были выпущены, и убирает из
+`changes/unreleased/` фрагмент, текст которого уже лежит в архиве. Команду можно запускать
+разом за несколько выпусков. Заметки самого выпуска всегда есть в выпуске GitHub.
+
+Ветка PR не обязана быть на самом свежем master: требование строгой основы в защите ветки
+снято 2026-12-11. Раньше каждое слияние делало остальные PR устаревшими и заставляло их
+обновлять и проверять заново. Обязательные проверки на точном коммите PR, линейная история
+и закрытые обсуждения остались. Смысловой конфликт двух PR, каждый из которых зелёный по
+отдельности, ловит полный CI коммита master сразу после слияния; такой красный master
+чинят немедленно обычным PR.
+
+Обновление приложения macOS в такой выпуск не входит. Оно выпускается реже и пока идёт
+прежним путём `scripts/release.sh`. Прежний путь целиком остаётся рабочим до приёмки
+нового (три выпуска подряд).
+
 ### Full CI decision rule
 
 Use this rule when deciding whether to spend the longer run:
@@ -434,6 +646,10 @@ Use this rule when deciding whether to spend the longer run:
   authoritative Full CI evidence record after synchronization and before remote
   actions;
 - direct `--full` before execute: diagnostic only and not a release attestation.
+
+При неудаче `release-full` драйвер может сам выполнить `gh run rerun <id> --failed` не более двух раз. Он ждёт завершения всего запуска и сверяет запись резервации с кандидатом, SHA и номером запуска. Допустимы только три причины GitHub: раннер не выделен, получил сигнал остановки или потерял связь с сервером. Если сводная задача упала вслед за компонентом, допустим лишь её отказ на шаге проверки результатов компонентов. Ошибка проверки самого доказательства повтор не разрешает. Тестовая ошибка, отмена запуска, смешанная причина или неполные сведения останавливают выпуск. Сбой запроса повтора не приводит ко второй отправке вслепую. Новый кандидат не создаётся; правила проверки доказательства не меняются.
+
+В `.dev/release/driver-<версия>.log` сохраняются события драйвера и коды причин. Содержимое сторонних команд остаётся только в терминале. В `.dev/release/release-timing-<версия>.json` хранятся длительности шагов, число и длительность наблюдавшихся попыток CI. Это время ожидания на машине оператора, а не раздельные замеры очереди и работы раннера. При продолжении выпуска записи дополняются. Недоступность диагностики не меняет исход выпуска.
 
 An interrupted run is not a passing full-CI result.
 Focused tests and the fast lane must not be counted as full CI in release
@@ -782,3 +998,34 @@ Evidence must be metadata-only unless a spec explicitly allows more. Do not
 commit raw audio, transcript text, credentials, tokens, signed URLs, passwords,
 live local paths, private screenshots, private meeting content, or real account
 identifiers.
+
+## F301 trial selection, shadow run and flaky register
+
+The F301 selection map is trial-only. It is enabled by `GRAF_CI_F301_SELECTION=1`
+and never changes the default `governance-fast` set: it only adds proofs and
+keeps the existing groups, strict database isolation and PostgreSQL
+requirement. Do not enable it in a required check before the paired measurement
+(20 comparable PRs per side; absolute p95 ≤ 32.6 min and ≤ +5 min) and a
+successful shadow period.
+
+`.github/workflows/governance-fast-shadow.yml` is manual-dispatch only. It runs
+the trial path, uploads a measurement log, has no required check name, produces
+no release receipt and cannot change the real decision. Its failure is data,
+not a gate failure.
+
+`scripts/flaky_test_register.py` records confirmed flaky tests without
+quarantining them. A failure resets the consecutive-success counter; a record
+reaches `verifying` only after 50 consecutive passes and can be marked
+`observed` only with a recorded cause. The register never exempts a test from a
+release gate.
+
+The pinned resource set (`infra/ci/resources/`) remains deferred: the manifest
+is empty until a trusted acquisition records real versions, sizes and SHA-256
+values, and consumers must not switch to it earlier. Until then the existing
+download-based preparation remains in force and its failures are not hidden.
+
+`scripts/release.sh prepare <версия>` выполняет только подготовку: заморозку,
+единственный `release-full`, решение `go` и снимок готового кандидата, без
+production. Отчёт `scripts/release_metrics.py` печатает `driver_phase` с
+раздельными `prepare_seconds` и `deploy_seconds`, чтобы быстрая выкладка за
+медленной подготовкой не выглядела быстрой.

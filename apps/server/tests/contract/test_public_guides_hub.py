@@ -1,3 +1,4 @@
+from urllib.parse import urldefrag, urljoin, urlsplit
 from xml.etree import ElementTree
 
 import pytest
@@ -34,10 +35,16 @@ def test_hub_is_indexable_and_links_join_the_published_guides():
         assert response.text.index(first.path) < response.text.index(second.path)
         assert response.text.index(third.path) < response.text.index(zoom.path)
         for link in parser.links:
-            if link.startswith("#"):
-                assert link[1:] in parser.ids
+            target_path, fragment = urldefrag(link)
+            if not target_path:
+                assert fragment in parser.ids
             else:
-                assert client.get(link).status_code == 200
+                target = client.get(target_path)
+                assert target.status_code == 200
+                if fragment:
+                    destination = Parser()
+                    destination.feed(target.text)
+                    assert fragment in destination.ids, link
         for page in PUBLIC_CONTENT_PAGES:
             article = client.get(page.path)
             p = Parser()
@@ -64,6 +71,37 @@ def test_unpublished_sections_have_no_entries_or_measurement_surfaces():
     assert content_for_section(ContentSection.NEWS) == ()
     assert "/help" not in PUBLIC_CONTENT_SURFACES
     assert "/news" not in PUBLIC_CONTENT_SURFACES
+
+
+def test_sitemap_slash_aliases_keep_browser_scheme_and_query():
+    origin = "https://rec.2brain.pro"
+    query = "utm_source=example&utm_source=second&utm_campaign=minute%20one&blank=&encoded=a%2Fb%23c"
+    app = create_app(Settings(public_base_url=origin))
+    with TestClient(app, base_url="http://rec.2brain.pro", follow_redirects=False) as client:
+        sitemap = ElementTree.fromstring(client.get("/sitemap.xml").text)
+        urls = [node.text for node in sitemap.findall("{*}url/{*}loc")]
+        assert len(urls) > 1
+        for url in urls:
+            path = urlsplit(url).path
+            if path == "/":
+                continue
+            alias = f"{path}/?{query}"
+            response = client.get(alias)
+            assert response.status_code == 307
+            location = response.headers["location"]
+            assert urljoin(origin + alias, location) == f"{url}?{query}"
+            assert urlsplit(location).scheme == urlsplit(location).netloc == ""
+            followed = client.get(alias, follow_redirects=True)
+            assert len(followed.history) == 1 and followed.status_code == 200
+        for method in ("HEAD", "POST"):
+            response = client.request(method, "/guides/")
+            assert (response.status_code, response.headers["location"]) == (307, "/guides")
+            assert client.request(method, "/guides/", follow_redirects=True).status_code == 405
+        encoded_slash = client.get(f"{ZOOM_GUIDE_PATH}%2F")
+        assert (encoded_slash.status_code, encoded_slash.headers["location"]) == (307, ZOOM_GUIDE_PATH)
+        assert client.get("/login").status_code == 200
+        assert client.get("/meetings").status_code == 401
+        assert client.get("/guides/unknown/").status_code == 404
 
 
 @pytest.mark.parametrize(

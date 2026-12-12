@@ -250,6 +250,17 @@ def test_production_compose_passes_explicit_yookassa_environment_and_shop() -> N
         )
 
 
+def test_production_compose_wires_retention_scheduler_two_key_defaults() -> None:
+    environment = _compose()["services"]["rec-maintenance"]["environment"]
+
+    assert environment["TWOBRAIN_RETENTION_SCHEDULER_ENABLED"] == (
+        "${TWOBRAIN_RETENTION_SCHEDULER_ENABLED:-false}"
+    )
+    assert environment["TWOBRAIN_RETENTION_SCHEDULER_DRY_RUN_ONLY"] == (
+        "${TWOBRAIN_RETENTION_SCHEDULER_DRY_RUN_ONLY:-true}"
+    )
+
+
 def test_production_compose_declares_docker_secret_files_for_required_secret_classes() -> None:
     compose = _compose()
     secrets = compose["secrets"]

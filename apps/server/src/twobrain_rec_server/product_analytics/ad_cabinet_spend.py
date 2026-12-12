@@ -317,23 +317,28 @@ class AdCabinetSpendExport:
             current = date.fromordinal(current.toordinal() + 1)
         return True
 
-    def spend_by_campaign(self, *, include_ambiguous: bool = True) -> dict[str | None, float]:
+    def spend_by_campaign(
+        self, *, include_ambiguous: bool = True, rows: Sequence[AdCabinetSpendRow] | None = None
+    ) -> dict[str | None, float]:
         """Расход по кампании; ``None`` — расход без кампании.
 
         В режиме ``include_ambiguous=False`` исключаются строки, чья метка
         объявления встречается у нескольких кампаний. Такой режим предназначен
         именно для расчёта стоимости: неоднозначный расход нельзя приписывать
-        ни одной кампании.
+        ни одной кампании. Неоднозначность проверяется по всей выгрузке,
+        даже если расчёт включает только выбранные дни.
         """
         ambiguous = set(self.ambiguous_ad_labels()) if not include_ambiguous else set()
         totals: dict[str | None, float] = defaultdict(float)
-        for row in self.rows:
+        for row in self.rows if rows is None else rows:
             if row.ad in ambiguous:
                 continue
             totals[row.campaign] += row.spend_rub
         return dict(totals)
 
-    def ambiguous_spend_by_campaign(self) -> dict[str, float]:
+    def ambiguous_spend_by_campaign(
+        self, *, rows: Sequence[AdCabinetSpendRow] | None = None
+    ) -> dict[str, float]:
         """Неоднозначный расход по затронутым кампаниям.
 
         Сумма нужна для отдельной строки отчёта и сверки с исходной выгрузкой;
@@ -341,7 +346,7 @@ class AdCabinetSpendExport:
         """
         ambiguous = set(self.ambiguous_ad_labels())
         totals: dict[str, float] = defaultdict(float)
-        for row in self.rows:
+        for row in self.rows if rows is None else rows:
             if row.ad in ambiguous and row.campaign is not None:
                 totals[row.campaign] += row.spend_rub
         return dict(totals)
@@ -626,8 +631,9 @@ def build_cost_join_report(
     spend_period_complete = spend_loaded and export.covers(period_start, period_end)
     counts = results_by_campaign or {}
 
-    spend_by_campaign = export.spend_by_campaign(include_ambiguous=False)
-    ambiguous_spend_by_campaign = export.ambiguous_spend_by_campaign()
+    period_rows = tuple(row for row in export.rows if period_start <= row.day <= period_end)
+    spend_by_campaign = export.spend_by_campaign(include_ambiguous=False, rows=period_rows)
+    ambiguous_spend_by_campaign = export.ambiguous_spend_by_campaign(rows=period_rows)
     ambiguous_campaigns = set(ambiguous_spend_by_campaign)
     rows: list[CostJoinRow] = []
     unmatched: list[CostJoinRow] = []
@@ -749,12 +755,10 @@ def _row_state(
     return "measured"
 
 
-def _results_count(values: Mapping[str, Any] | None, field: str) -> int:
-    if not values:
-        return 0
-    value = values.get(field, 0)
+def _results_count(values: Mapping[str, Any] | None, field: str) -> int | None:
+    value = values.get(field) if values else None
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        return 0
+        return None
     return value
 
 
