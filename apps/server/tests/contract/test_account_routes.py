@@ -948,14 +948,46 @@ def test_account_security_renders_bulk_result_as_persistent_status() -> None:
 def test_account_ia_aliases_cover_profile_security_and_notifications() -> None:
     paths = {route.path for route in router.routes if isinstance(route, APIRoute)}
     assert {
+        "/account",
         "/account/settings",
         "/account/profile",
         "/account/security",
         "/account/notifications",
+        "/desktop/account",
         "/desktop/account/profile",
         "/desktop/account/security",
         "/desktop/account/notifications",
     } <= paths
+
+
+@pytest.mark.parametrize(
+    ("path", "target"),
+    [
+        ("/account", "/settings/account"),
+        ("/account/profile", "/settings/account"),
+        ("/account/security", "/settings/account"),
+        ("/account/notifications", "/settings/notifications"),
+        ("/desktop/account", "/desktop/settings/account"),
+        ("/desktop/account/profile", "/desktop/settings/account"),
+        ("/desktop/account/security", "/desktop/settings/account"),
+        ("/desktop/account/notifications", "/desktop/settings/notifications"),
+    ],
+)
+def test_old_account_addresses_redirect_to_the_single_account_page(path, target) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+        bare = client.get(path, follow_redirects=False)
+        assert bare.status_code == 307
+        assert bare.headers["location"] == target
+        # Result markers and the safe billing return survive the hop.
+        query = "profile=saved&next=%2Fbilling%2Fcheckout%3Fcycle%3Dyear"
+        carried = client.get(path + "?" + query, follow_redirects=False)
+        assert carried.status_code == 307
+        assert carried.headers["location"] == f"{target}?{query}"
 
 
 def test_account_menu_uses_unified_settings_and_csrf_logout_fallback() -> None:

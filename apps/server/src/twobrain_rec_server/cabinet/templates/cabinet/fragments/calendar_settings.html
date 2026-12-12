@@ -1,3 +1,4 @@
+{% import "cabinet/components/icons.html" as icons %}
 {% import "cabinet/components/primitives.html" as ui %}
 {% import "cabinet/components/sections.html" as sections %}
 
@@ -36,7 +37,7 @@
         <h2 id="calendar-provider-dialog-{{ provider.provider_family }}-title">Подключить {{ provider.label }}</h2>
         <p>{{ provider.explanation }}</p>
       </div>
-      <button type="button" class="icon-button" data-calendar-provider-close aria-label="Закрыть окно подключения">×</button>
+      <button type="button" class="icon-button" data-calendar-provider-close aria-label="Закрыть окно подключения">{{ icons.icon("x") }}</button>
     </header>
     <div class="calendar-provider-modal__body">
       {% if provider.method_category == "oauth" %}
@@ -197,7 +198,7 @@
                     <h2 id="calendar-disconnect-dialog-{{ source.source_id }}-title">{{ source.disconnect_confirmation.title }}</h2>
                     <p>{{ source.provider_label }}</p>
                   </div>
-                  <button type="button" class="icon-button" data-calendar-provider-close aria-label="Закрыть подтверждение отключения">×</button>
+                  <button type="button" class="icon-button" data-calendar-provider-close aria-label="Закрыть подтверждение отключения">{{ icons.icon("x") }}</button>
                 </header>
                 <div class="calendar-provider-modal__body calendar-disconnect__body">
                   <p>{{ source.disconnect_confirmation.future_sync_copy }}</p>

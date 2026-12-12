@@ -9,12 +9,12 @@ final class DesktopNotificationAccessibilityTests: XCTestCase {
                         "5 секунд", "6 секунд", "7 секунд", "8 секунд"]
         for (seconds, phrase) in expected.enumerated() {
             XCTAssertEqual(F277CardTestSupport.prompt(seconds: seconds).accessibilitySummary,
-                "Встреча в Zoom. Запись начнётся через \(phrase).")
+                "Встреча в Zoom. Запись начнётся через \(phrase). Отсчёт стоит, пока вы на карточке.")
         }
         for (seconds, phrase) in [(11, "11 секунд"), (14, "14 секунд"), (20, "20 секунд"),
                                   (21, "21 секунду"), (22, "22 секунды"), (25, "25 секунд")] {
             XCTAssertEqual(F277CardTestSupport.prompt(seconds: seconds).accessibilitySummary,
-                "Встреча в Zoom. Запись начнётся через \(phrase).")
+                "Встреча в Zoom. Запись начнётся через \(phrase). Отсчёт стоит, пока вы на карточке.")
         }
     }
 

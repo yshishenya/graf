@@ -36,6 +36,7 @@ from twobrain_rec_server.auth.workspace_onboarding import ensure_personal_worksp
 from twobrain_rec_server.billing.referral_binding import bind_referral_attribution
 from twobrain_rec_server.cabinet.auth_rendering import (
     _safe_browser_next_path,
+    email_code_ttl_seconds,
     render_email_code_page,
 )
 from twobrain_rec_server.db.models import (
@@ -1165,6 +1166,7 @@ def _email_code_error_response(
     response_type = EmailCodeRetryResponse if error == "email_code_wrong" else HTMLResponse
     return response_type(
         render_email_code_page(
+            code_ttl_seconds=email_code_ttl_seconds(request),
             email=email,
             state_nonce=state_nonce,
             next_path=next_path,

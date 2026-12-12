@@ -44,7 +44,10 @@ from twobrain_rec_server.billing.notification_preferences import (
     NotificationPreferences,
     merge_preferences,
 )
-from twobrain_rec_server.cabinet.auth_rendering import render_email_code_page
+from twobrain_rec_server.cabinet.auth_rendering import (
+    email_code_ttl_seconds,
+    render_email_code_page,
+)
 from twobrain_rec_server.cabinet.queries import (
     get_account_profile_view,
     get_account_settings_surface,
@@ -193,11 +196,7 @@ async def _render_settings(
             profile_result=profile,
             preferences_result=preferences,
             provider_unlink_result=provider_unlink,
-            account_active=(
-                "security" if request.url.path.endswith("/account/security") else "profile"
-            ),
             notification_preferences=notification_draft or notification_preferences,
-            show_account_navigation=request.url.path.startswith(("/account", "/desktop/account")),
             billing_return_path=safe_billing_return_path(request.query_params.get("next"))
             if category == "account" and len(request.query_params.getlist("next")) == 1
             else None,
@@ -346,6 +345,7 @@ async def _start_email_link(
     if email is None:
         return HTMLResponse(
             render_email_code_page(
+                code_ttl_seconds=email_code_ttl_seconds(request),
                 email="",
                 state_nonce="",
                 next_path=next_path,
@@ -371,6 +371,7 @@ async def _start_email_link(
     if retry_after is not None:
         return HTMLResponse(
             render_email_code_page(
+                code_ttl_seconds=email_code_ttl_seconds(request),
                 email=email,
                 state_nonce="",
                 next_path=next_path,
@@ -416,6 +417,7 @@ async def _start_email_link(
             await db.commit()
             return HTMLResponse(
                 render_email_code_page(
+                    code_ttl_seconds=email_code_ttl_seconds(request),
                     email=email,
                     state_nonce=state.state_nonce,
                     next_path=next_path,
@@ -431,6 +433,7 @@ async def _start_email_link(
     await db.commit()
     return HTMLResponse(
         render_email_code_page(
+            code_ttl_seconds=email_code_ttl_seconds(request),
             email=email,
             state_nonce=state.state_nonce,
             next_path=next_path,
@@ -525,6 +528,7 @@ async def _verify_email_link(
     if email is None or not state or not code:
         return HTMLResponse(
             render_email_code_page(
+                code_ttl_seconds=email_code_ttl_seconds(request),
                 email=email or "",
                 state_nonce=state,
                 next_path=next_path,
@@ -1331,36 +1335,18 @@ async def revoke_embedded_settings_session(
     )
 
 
-@router.get("/account", response_class=HTMLResponse, include_in_schema=False)
-async def account_center_page(
-    request: Request,
-    provider_link: str | None = ProviderLinkResultQuery,
-    device_revoke: str | None = DeviceRevokeResultQuery,
-    session: str | None = SessionResultQuery,
-    account_close: str | None = AccountCloseResultQuery,
-    profile: str | None = ProfileResultQuery,
-    preferences: str | None = PreferencesResultQuery,
-    provider_unlink: str | None = ProviderUnlinkResultQuery,
-    tenant_scope: TenantScope = WebTenantDependency,
-    principal: AuthenticatedPrincipal = PrincipalDependency,
-    db: AsyncSession | None = WebDbDependency,
-) -> HTMLResponse:
-    """Stable account-center entry point used by the cabinet navigation."""
-    return await _render_settings(
-        request,
-        category="account",
-        embedded=False,
-        tenant_scope=tenant_scope,
-        principal=principal,
-        db=db,
-        provider_link=provider_link,
-        device_revoke=device_revoke,
-        session=session,
-        account_close=account_close,
-        profile=profile,
-        preferences=preferences,
-        provider_unlink=provider_unlink,
-    )
+def _account_alias_redirect(request: Request, target: str) -> RedirectResponse:
+    """Old account addresses keep working and lead to the single settings page."""
+    query = request.url.query
+    return RedirectResponse(f"{target}?{query}" if query else target, status_code=307)
+
+
+@router.get("/account", include_in_schema=False)
+@router.get("/account/profile", include_in_schema=False)
+@router.get("/account/security", include_in_schema=False)
+async def account_center_alias(request: Request) -> RedirectResponse:
+    """Profile and security are one "Аккаунт" page at /settings/account."""
+    return _account_alias_redirect(request, "/settings/account")
 
 
 @router.get("/account/settings", include_in_schema=False)
@@ -1369,56 +1355,9 @@ async def account_settings_alias() -> RedirectResponse:
     return RedirectResponse("/settings/account", status_code=307)
 
 
-@router.get("/account/profile", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/account/security", response_class=HTMLResponse, include_in_schema=False)
-async def account_profile_security_alias_page(
-    request: Request,
-    provider_link: str | None = ProviderLinkResultQuery,
-    device_revoke: str | None = DeviceRevokeResultQuery,
-    session: str | None = SessionResultQuery,
-    account_close: str | None = AccountCloseResultQuery,
-    profile: str | None = ProfileResultQuery,
-    preferences: str | None = PreferencesResultQuery,
-    provider_unlink: str | None = ProviderUnlinkResultQuery,
-    tenant_scope: TenantScope = WebTenantDependency,
-    principal: AuthenticatedPrincipal = PrincipalDependency,
-    db: AsyncSession | None = WebDbDependency,
-) -> HTMLResponse:
-    """Stable account IA aliases; both views share the verified account surface."""
-    return await _render_settings(
-        request,
-        category="account",
-        embedded=False,
-        tenant_scope=tenant_scope,
-        principal=principal,
-        db=db,
-        provider_link=provider_link,
-        device_revoke=device_revoke,
-        session=session,
-        account_close=account_close,
-        profile=profile,
-        preferences=preferences,
-        provider_unlink=provider_unlink,
-    )
-
-
-@router.get("/account/notifications", response_class=HTMLResponse, include_in_schema=False)
-async def account_notifications_alias_page(
-    request: Request,
-    notification: str | None = NotificationResultQuery,
-    tenant_scope: TenantScope = WebTenantDependency,
-    principal: AuthenticatedPrincipal = PrincipalDependency,
-    db: AsyncSession | None = WebDbDependency,
-) -> HTMLResponse:
-    return await _render_settings(
-        request,
-        category="notifications",
-        embedded=False,
-        tenant_scope=tenant_scope,
-        principal=principal,
-        db=db,
-        notification=notification,
-    )
+@router.get("/account/notifications", include_in_schema=False)
+async def account_notifications_alias(request: Request) -> RedirectResponse:
+    return _account_alias_redirect(request, "/settings/notifications")
 
 
 async def _account_close_action(
@@ -1763,86 +1702,16 @@ async def save_embedded_settings_notifications(
     return RedirectResponse("/desktop/settings/notifications?notification=saved", status_code=303)
 
 
-@router.get("/desktop/account", response_class=HTMLResponse, include_in_schema=False)
-async def embedded_account_center_page(
-    request: Request,
-    provider_link: str | None = ProviderLinkResultQuery,
-    device_revoke: str | None = DeviceRevokeResultQuery,
-    session: str | None = SessionResultQuery,
-    account_close: str | None = AccountCloseResultQuery,
-    profile: str | None = ProfileResultQuery,
-    preferences: str | None = PreferencesResultQuery,
-    provider_unlink: str | None = ProviderUnlinkResultQuery,
-    tenant_scope: TenantScope = WebTenantDependency,
-    principal: AuthenticatedPrincipal = PrincipalDependency,
-    db: AsyncSession | None = WebDbDependency,
-) -> HTMLResponse:
-    return await _render_settings(
-        request,
-        category="account",
-        embedded=True,
-        tenant_scope=tenant_scope,
-        principal=principal,
-        db=db,
-        provider_link=provider_link,
-        device_revoke=device_revoke,
-        session=session,
-        account_close=account_close,
-        profile=profile,
-        preferences=preferences,
-        provider_unlink=provider_unlink,
-    )
+@router.get("/desktop/account", include_in_schema=False)
+@router.get("/desktop/account/profile", include_in_schema=False)
+@router.get("/desktop/account/security", include_in_schema=False)
+async def embedded_account_center_alias(request: Request) -> RedirectResponse:
+    return _account_alias_redirect(request, "/desktop/settings/account")
 
 
-@router.get("/desktop/account/profile", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/desktop/account/security", response_class=HTMLResponse, include_in_schema=False)
-async def embedded_account_profile_security_alias_page(
-    request: Request,
-    provider_link: str | None = ProviderLinkResultQuery,
-    device_revoke: str | None = DeviceRevokeResultQuery,
-    session: str | None = SessionResultQuery,
-    account_close: str | None = AccountCloseResultQuery,
-    profile: str | None = ProfileResultQuery,
-    preferences: str | None = PreferencesResultQuery,
-    provider_unlink: str | None = ProviderUnlinkResultQuery,
-    tenant_scope: TenantScope = WebTenantDependency,
-    principal: AuthenticatedPrincipal = PrincipalDependency,
-    db: AsyncSession | None = WebDbDependency,
-) -> HTMLResponse:
-    return await _render_settings(
-        request,
-        category="account",
-        embedded=True,
-        tenant_scope=tenant_scope,
-        principal=principal,
-        db=db,
-        provider_link=provider_link,
-        device_revoke=device_revoke,
-        session=session,
-        account_close=account_close,
-        profile=profile,
-        preferences=preferences,
-        provider_unlink=provider_unlink,
-    )
-
-
-@router.get("/desktop/account/notifications", response_class=HTMLResponse, include_in_schema=False)
-async def embedded_account_notifications_alias_page(
-    request: Request,
-    notification: str | None = NotificationResultQuery,
-    tenant_scope: TenantScope = WebTenantDependency,
-    principal: AuthenticatedPrincipal = PrincipalDependency,
-    db: AsyncSession | None = WebDbDependency,
-) -> HTMLResponse:
-    return await _render_settings(
-        request,
-        category="notifications",
-        embedded=True,
-        tenant_scope=tenant_scope,
-        principal=principal,
-        db=db,
-        notification=notification,
-    )
+@router.get("/desktop/account/notifications", include_in_schema=False)
+async def embedded_account_notifications_alias(request: Request) -> RedirectResponse:
+    return _account_alias_redirect(request, "/desktop/settings/notifications")
 
 
 @router.post(

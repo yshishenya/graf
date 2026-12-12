@@ -123,7 +123,7 @@ async def _render_fair_use_page(
             device_class="desktop_webview" if embedded else "browser",
         ),
         active_nav="settings",
-        settings_active="account",
+        settings_active="fair-use",
         content_template="cabinet/pages/fair_use_content.html",
         reviews=reviews,
         unavailable=unavailable,

@@ -1,8 +1,13 @@
 {% extends "admin/base.html" %}
 
 {% block content %}
-  <section class="admin-panel admin-denied" aria-label="Нет доступа">
-    <h2>Нет доступа</h2>
+  <section class="admin-panel admin-denied">
     <p>{{ reason }}</p>
+    <div class="admin-actions admin-denied__actions">
+      {% if back_href %}
+        <a class="admin-button" href="{{ back_href }}">{{ back_label or "Назад" }}</a>
+      {% endif %}
+      <a class="admin-button admin-button--secondary" href="/meetings">В кабинет</a>
+    </div>
   </section>
 {% endblock %}

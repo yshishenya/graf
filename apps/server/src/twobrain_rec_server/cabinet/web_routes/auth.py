@@ -40,6 +40,7 @@ from twobrain_rec_server.auth.sessions import (
 from twobrain_rec_server.cabinet.access import share_invitation_continuation_matches
 from twobrain_rec_server.cabinet.auth_rendering import (
     _safe_browser_next_path,
+    email_code_ttl_seconds,
     render_email_code_page,
     render_login_page,
     render_signup_page,
@@ -448,6 +449,7 @@ async def browser_email_login_start(
     await db.commit()
     response = HTMLResponse(
         render_email_code_page(
+            code_ttl_seconds=email_code_ttl_seconds(request),
             email=normalized_email,
             state_nonce=state.state_nonce,
             next_path=safe_next,
@@ -609,6 +611,7 @@ async def browser_email_signup_start(
     await db.commit()
     response = HTMLResponse(
         render_email_code_page(
+            code_ttl_seconds=email_code_ttl_seconds(request),
             email=normalized_email,
             state_nonce=state.state_nonce,
             next_path=safe_next,
@@ -658,6 +661,7 @@ async def browser_email_login_verify(
     if invitation_flow and invitation_context is None:
         return HTMLResponse(
             render_email_code_page(
+                code_ttl_seconds=email_code_ttl_seconds(request),
                 email=normalized_email or "",
                 state_nonce=state,
                 next_path=safe_next,
@@ -678,6 +682,7 @@ async def browser_email_login_verify(
     if resolved_workspace_id is None or normalized_email is None:
         return HTMLResponse(
             render_email_code_page(
+                code_ttl_seconds=email_code_ttl_seconds(request),
                 email=normalized_email or "",
                 state_nonce=state,
                 next_path=safe_next,
@@ -704,6 +709,7 @@ async def browser_email_login_verify(
     if retry_after is not None:
         return HTMLResponse(
             render_email_code_page(
+                code_ttl_seconds=email_code_ttl_seconds(request),
                 email=normalized_email,
                 state_nonce=state,
                 next_path=safe_next,
@@ -847,6 +853,7 @@ async def browser_email_signup_verify(
         )
         return HTMLResponse(
             render_email_code_page(
+                code_ttl_seconds=email_code_ttl_seconds(request),
                 email=normalized_email or "",
                 state_nonce=state,
                 next_path=safe_next,
@@ -876,6 +883,7 @@ async def browser_email_signup_verify(
         )
         return HTMLResponse(
             render_email_code_page(
+                code_ttl_seconds=email_code_ttl_seconds(request),
                 email=normalized_email,
                 state_nonce=state,
                 next_path=safe_next,

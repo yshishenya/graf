@@ -39,37 +39,49 @@ async def list_workspace_users(
     invitation_status: str | None = None,
     limit: int = 50,
 ) -> dict[str, object]:
-    member_stmt = (
-        select(WorkspaceMembership, UserIdentity)
-        .join(UserIdentity, UserIdentity.id == WorkspaceMembership.user_id)
-        .where(WorkspaceMembership.workspace_id == context.workspace_id)
-    )
+    member_conditions = [WorkspaceMembership.workspace_id == context.workspace_id]
+    invitation_conditions = [WorkspaceInvitation.workspace_id == context.workspace_id]
     if role:
-        member_stmt = member_stmt.where(WorkspaceMembership.role == role)
+        member_conditions.append(WorkspaceMembership.role == role)
     if status:
-        member_stmt = member_stmt.where(WorkspaceMembership.status == status)
+        member_conditions.append(WorkspaceMembership.status == status)
     if search:
         pattern = f"%{search.strip().lower()}%"
-        member_stmt = member_stmt.where(
+        member_conditions.append(
             or_(
                 func.lower(UserIdentity.display_name).like(pattern),
                 func.lower(UserIdentity.external_subject).like(pattern),
             )
         )
+        invitation_conditions.append(func.lower(WorkspaceInvitation.target_contact).like(pattern))
+    if invitation_status:
+        invitation_conditions.append(WorkspaceInvitation.status == invitation_status)
+    member_stmt = (
+        select(WorkspaceMembership, UserIdentity)
+        .join(UserIdentity, UserIdentity.id == WorkspaceMembership.user_id)
+        .where(*member_conditions)
+    )
+    member_total = int(
+        await db.scalar(
+            select(func.count())
+            .select_from(WorkspaceMembership)
+            .join(UserIdentity, UserIdentity.id == WorkspaceMembership.user_id)
+            .where(*member_conditions)
+        )
+        or 0
+    )
+    invitation_total = int(
+        await db.scalar(
+            select(func.count()).select_from(WorkspaceInvitation).where(*invitation_conditions)
+        )
+        or 0
+    )
     member_rows = (
         await db.execute(
             member_stmt.order_by(WorkspaceMembership.role, UserIdentity.display_name).limit(limit)
         )
     ).all()
-    invitation_stmt = select(WorkspaceInvitation).where(
-        WorkspaceInvitation.workspace_id == context.workspace_id
-    )
-    if invitation_status:
-        invitation_stmt = invitation_stmt.where(WorkspaceInvitation.status == invitation_status)
-    if search:
-        invitation_stmt = invitation_stmt.where(
-            func.lower(WorkspaceInvitation.target_contact).like(pattern)
-        )
+    invitation_stmt = select(WorkspaceInvitation).where(*invitation_conditions)
     invitations = (
         (
             await db.execute(
@@ -94,6 +106,9 @@ async def list_workspace_users(
             }
             for invitation in invitations
         ],
+        "limit": limit,
+        "total_members": member_total,
+        "total_invitations": invitation_total,
         "filters": {
             "search": search,
             "role": role,

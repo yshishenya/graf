@@ -474,7 +474,7 @@ public enum AutomaticRecordingRule: String, Codable, CaseIterable, Equatable, Se
     public var displayName: String {
         switch self {
         case .always: return "Всегда"
-        case .ask: return "Спрашивать"
+        case .ask: return "Записывать после отсчёта"
         case .never: return "Никогда"
         }
     }

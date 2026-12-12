@@ -1935,7 +1935,7 @@ public enum DesktopUploadCustodyCopy {
         case "custody.cannot_send":
             return "Не можем отправить запись"
         case "custody.retention_warning":
-            return "Срок хранения близко"
+            return "Срок хранения скоро закончится"
         case "custody.terminal_undelivered":
             return "Запись не отправлена"
         case "custody.known_by_server":
@@ -1949,7 +1949,7 @@ public enum DesktopUploadCustodyCopy {
         switch copyKey {
         case "custody.uploading":
             return count > 1
-                ? "\(count) записи под контролем. Локальные копии сохранены на этом Mac."
+                ? "В очереди на отправку: \(RussianPlural.recordings(count)). Локальные копии сохранены на этом Mac."
                 : "Локальная копия сохранена на этом Mac."
         case "custody.saved_will_send", "custody.saving_local":
             return "Отправим автоматически, когда сервер будет доступен."

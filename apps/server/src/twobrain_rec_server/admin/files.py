@@ -101,6 +101,11 @@ async def list_admin_files(
         .all()
     )
     rows: list[dict[str, object]] = []
+    # Filters on deletion state, type and size need the per-meeting summary. Without
+    # them the rest of the list can be counted cheaply, so the page can say "N of M".
+    needs_summary = bool(deletion_state or file_type) or min_size is not None or max_size is not None
+    uncounted_matches = 0
+    has_more = False
     for meeting in meetings:
         if not _meeting_matches_filters(
             meeting,
@@ -114,6 +119,9 @@ async def list_admin_files(
             max_duration=max_duration,
         ):
             continue
+        if len(rows) >= limit and not needs_summary:
+            uncounted_matches += 1
+            continue
         summary = await admin_file_summary(db, context=context, meeting=meeting)
         if deletion_state and summary["deletion_state"] != deletion_state:
             continue
@@ -121,11 +129,17 @@ async def list_admin_files(
             summary, file_type=file_type, min_size=min_size, max_size=max_size
         ):
             continue
-        rows.append(summary)
         if len(rows) >= limit:
+            has_more = True
             break
+        rows.append(summary)
+    has_more = has_more or uncounted_matches > 0
     return {
         "files": rows,
+        "limit": limit,
+        # The exact number is known only when no summary-based filter is used.
+        "total": None if needs_summary else len(rows) + uncounted_matches,
+        "has_more": has_more,
         "filters": {
             "q": q,
             "owner_user_id": str(owner_user_id) if owner_user_id else None,

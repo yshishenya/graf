@@ -42,7 +42,7 @@ public enum DesktopNotificationCardContent: Equatable, Sendable {
             else if count % 10 == 1 { ending = "секунду" }
             else if (2...4).contains(count % 10) { ending = "секунды" }
             else { ending = "секунд" }
-            return ("Встреча в \(name)", "Запись начнётся через \(count) \(ending)")
+            return ("Встреча в \(name)", "Запись начнётся через \(count) \(ending). \(Self.recordingPromptHoldHint)")
         case let .problem(title, message, _, _), let .preview(title, message): return (title, message)
         case .shortRecording: return ("", "Запись не сохранена — короче 30 секунд")
         }
@@ -71,16 +71,28 @@ public enum DesktopNotificationCardContent: Equatable, Sendable {
         if case let .recordingPrompt(name, _, _) = self { return "Запомнить выбор для \(name)" }
         return nil
     }
+    /// Что именно запомнится: зависит от кнопки, которую нажмут.
+    fileprivate var checkboxHelp: String? {
+        if case let .recordingPrompt(name, _, _) = self {
+            return "Если нажать «Записать», GRAF будет записывать встречи в \(name) всегда. Если «Не записывать» — никогда. Изменить можно в настройках."
+        }
+        return nil
+    }
     fileprivate var remembers: Bool {
         if case let .recordingPrompt(_, _, value) = self { return value }
         return false
     }
+    /// Сам срок (8 секунд) и запись по тишине не меняются. Пока курсор над
+    /// карточкой или у неё фокус клавиатуры/VoiceOver, отсчёт стоит на месте и
+    /// продолжается после ухода, как у остальных карточек с паузой.
     fileprivate var allowsHold: Bool {
         switch self {
-        case .preview, .problem, .shortRecording: return true
-        case .meeting, .recordingPrompt: return false
+        case .preview, .problem, .shortRecording, .recordingPrompt: return true
+        case .meeting: return false
         }
     }
+    /// Короткая подсказка в тексте карточки: почему отсчёт может стоять.
+    static let recordingPromptHoldHint = "Отсчёт стоит, пока вы на карточке."
     fileprivate var iconName: String? {
         switch self {
         case .meeting: return "calendar"
@@ -166,6 +178,13 @@ public final class DesktopNotificationCardPresenter {
     }
     public var isVisible: Bool { panel?.isVisible == true }
     public private(set) var presentedContent: DesktopNotificationCardContent?
+    /// Срок с учётом идущей паузы: пока курсор или фокус на карточке, он
+    /// сдвигается вместе с часами. Без паузы совпадает с `deadline`.
+    var effectiveDeadline: Date? {
+        guard let deadline else { return nil }
+        guard let holdStarted else { return deadline }
+        return deadline.addingTimeInterval(max(0, environment.now().timeIntervalSince(holdStarted)))
+    }
     var window: NSWindow? { panel }
     private(set) var selectedScreenID: UInt32?
     private(set) var deadline: Date?
@@ -725,6 +744,8 @@ public final class DesktopNotificationCardView: NSView {
         remember.font = Self.scaled(Self.actionFont(weight: .regular), by: scale)
         remember.cell?.wraps = true; remember.cell?.lineBreakMode = .byWordWrapping
         remember.setAccessibilityLabel(next.checkboxTitle)
+        remember.toolTip = next.checkboxHelp
+        remember.setAccessibilityHelp(next.checkboxHelp)
         remember.state = next.remembers ? .on : .off
         remember.setAccessibilityValue(NSNumber(value: next.remembers))
         if measured.checkboxHeight > 0 {

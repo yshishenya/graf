@@ -28,6 +28,20 @@ public enum GrafTrayRecordingState: Equatable, Sendable {
         case .stopping: CaptureStatusPresentation.title(for: .stopping)
         }
     }
+
+    /// Строка со временем в меню-баре. Называет настоящее состояние, чтобы
+    /// «Запись с ограничением» и «микрофон выключен» не выглядели как обычная запись.
+    func elapsedLine(elapsed: String) -> String? {
+        switch self {
+        case .recording, .paused, .degraded:
+            return (label ?? CaptureStatusPresentation.title(for: .active)) + " · " + elapsed
+        case .idle, .starting, .failed, .stopping:
+            return nil
+        }
+    }
+
+    /// Подсказка в меню-баре, когда причина сбоя неизвестна.
+    static let failedHint = "Запись остановилась с ошибкой. Откройте GRAF и проверьте запись."
 }
 
 public enum CalendarProjectionUpdate: Equatable, Sendable {
@@ -308,7 +322,11 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
                 item.toolTip = reason
                 item.setAccessibilityLabel(reason)
             } else {
-                addItem("Нужна помощь", id: "graf.menu.failed", informational: true)
+                addItem(
+                    Self.truncatedMenuTitle(GrafTrayRecordingState.failedHint),
+                    id: "graf.menu.failed",
+                    informational: true
+                ).toolTip = GrafTrayRecordingState.failedHint
             }
         case .starting:
             addItem(GrafTrayRecordingState.starting.label ?? "Начинаем запись…", id: "graf.menu.starting", informational: true)
@@ -325,10 +343,8 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
         case .stopping:
             addItem(GrafTrayRecordingState.stopping.label ?? "Сохраняем запись…", id: "graf.menu.stopping", informational: true)
         }
-        if model.recordingState == .recording || model.recordingState == .paused ||
-            model.recordingState == .degraded {
-            addItem(CaptureStatusPresentation.title(for: .active) + " · " + DesktopControlModel.shared.elapsed(),
-                    id: "graf.menu.elapsed", informational: true)
+        if let elapsedLine = model.recordingState.elapsedLine(elapsed: DesktopControlModel.shared.elapsed()) {
+            addItem(elapsedLine, id: "graf.menu.elapsed", informational: true)
         }
         if let warning = DesktopControlModel.shared.snapshot.storageWarning?
             .trimmingCharacters(in: .whitespacesAndNewlines),

@@ -116,7 +116,7 @@ const stylesheet = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/s
     await page.getByRole('dialog').getByRole('button', { name: 'Удалить', exact: true }).click();
     await page.getByText('Нет обсуждений с выбранными фильтрами.', { exact: true }).waitFor(); assert.equal(root, null); assert.equal(await page.locator('[data-comment-count]').count(), 0, 'deleted root clears aggregate badge');
     await page.getByRole('button', { name: 'Добавить комментарий', exact: true }).click();
-    await page.getByRole('button', { name: 'Добавить emoji', exact: true }).click();
+    await page.getByRole('button', { name: 'Добавить эмодзи', exact: true }).click();
     await page.keyboard.press('Escape'); assert.equal(await input.isVisible(), true);
     await page.keyboard.press('Escape'); assert.equal(await input.count(), 0);
     viewer = true;

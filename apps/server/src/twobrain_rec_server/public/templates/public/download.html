@@ -11,12 +11,12 @@
     {% if windows_release %}
     <meta
       name="description"
-      content="Скачайте ГРАФ для macOS и Windows. Версия для Linux появится позже."
+      content="Скачайте ГРАФ для macOS и Windows."
     >
     {% else %}
     <meta
       name="description"
-      content="Скачайте ГРАФ для macOS. Версии для Windows и Linux появятся позже."
+      content="Скачайте ГРАФ для macOS. Версия для Windows появится позже."
     >
     {% endif %}
     <meta name="theme-color" content="#0a0810">
@@ -54,9 +54,9 @@
           <h1 id="download-title">Скачать ГРАФ</h1>
           <p class="hero-lede">
             {% if windows_release %}
-            Сейчас доступны версии для macOS и Windows. Linux — скоро.
+            Сейчас доступны версии для macOS и Windows.
             {% else %}
-            Сейчас доступна версия для macOS. Windows и Linux — скоро.
+            Сейчас доступна версия для macOS. Windows — скоро.
             {% endif %}
           </p>
         </section>
@@ -82,7 +82,7 @@
                 download
                 data-analytics-cta="download_page_installer"
                 data-analytics-target="installer_package"
-              >Скачать универсальный установщик ГРАФ</a>
+              >Скачать для macOS</a>
               {# Передача атрибуции: приложение открывается со ссылкой на кампанию
                  визита, потому что вход и регистрация проходят внутри него. #}
               {% set bridge = public_analytics.product_activation_bridge if public_analytics else None %}
@@ -95,6 +95,7 @@
                 data-graf-attribution-id="{{ bridge.graf_attribution_id }}"
                 data-graf-attribution-reliability="{{ bridge.attribution_reliability }}"
               >Открыть приложение</a>
+              <p class="platform-action-note">Уже установили ГРАФ? Эта кнопка откроет приложение на этом Mac. Если ГРАФ еще не установлен, macOS ничего не откроет: сначала скачайте установщик.</p>
               {% endif %}
             </div>
           </article>
@@ -134,18 +135,6 @@
             <span class="planned-status" aria-label="Windows: скоро">Скоро</span>
           </article>
           {% endif %}
-
-          <article class="platform-download" data-platform="linux" data-platform-status="planned">
-            <div class="platform-name">
-              <span class="platform-index" aria-hidden="true">03</span>
-              <div>
-                <p class="eyebrow">Скоро</p>
-                <h3>Linux</h3>
-              </div>
-            </div>
-            <p class="platform-description">Готовим версию для Linux.</p>
-            <span class="planned-status" aria-label="Linux: скоро">Скоро</span>
-          </article>
         </section>
 
         <section class="setup-path" aria-labelledby="setup-title">
@@ -153,11 +142,22 @@
             <p class="eyebrow">Первый запуск</p>
             <h2 id="setup-title">Три шага до первой записи</h2>
           </div>
-          <ol>
-            <li><span>01</span><strong>Установите</strong><small>Откройте скачанный пакет.</small></li>
-            <li><span>02</span><strong>Войдите</strong><small>Используйте аккаунт ГРАФ.</small></li>
-            <li><span>03</span><strong>Начните запись</strong><small>Ручной старт всегда доступен.</small></li>
-          </ol>
+          <div>
+            <ol>
+              <li><span>01</span><strong>Установите</strong><small>Откройте скачанный пакет.</small></li>
+              <li><span>02</span><strong>Войдите</strong><small>Используйте аккаунт ГРАФ.</small></li>
+              <li><span>03</span><strong>Начните запись</strong><small>Ручной старт всегда доступен.</small></li>
+            </ol>
+            <div class="first-run">
+              <h3>Что произойдет при первом запуске</h3>
+              <p>macOS попросит два разрешения, чтобы ГРАФ сохранил обе стороны разговора без бота в звонке:</p>
+              <ul>
+                <li>запись системного звука — голоса собеседников из звонка;</li>
+                <li>доступ к микрофону — ваш голос.</li>
+              </ul>
+              <p>Если звук слышен только с одной стороны, откройте <a href="/help/na-mac-slyshno-tolko-odnu-storonu">проверку разрешений macOS</a>.</p>
+            </div>
+          </div>
         </section>
 
         <section class="setup-path" id="code-signing-policy" aria-labelledby="code-signing-title">

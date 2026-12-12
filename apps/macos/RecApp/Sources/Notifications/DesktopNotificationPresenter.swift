@@ -532,11 +532,17 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         let now = clock()
         let visibleRecently = envelope.lastVisibleTick.map { (0...2.5).contains(now.timeIntervalSince($0)) } ?? false
         let valid = isCurrent(envelope, now: now)
-            && (envelope.kind != .recordingPrompt || (visibleRecently && now >= envelope.deadline))
+            && (envelope.kind != .recordingPrompt || (visibleRecently && now >= promptDeadline(envelope)))
         guard active?.token == token else { return }
         retire(envelope)
         if valid { envelope.onExpire?() } else { envelope.onInvalidated?() }
         reconcileCard(now: clock())
+    }
+    /// Единственный срок вопроса о записи принадлежит карточке: пауза при
+    /// наведении и фокусе сдвигает его там. Конверт хранит последнее известное значение.
+    private func promptDeadline(_ envelope: Envelope) -> Date {
+        guard envelope.kind == .recordingPrompt, let value = card.effectiveDeadline else { return envelope.deadline }
+        return max(value, envelope.deadline)
     }
     private func tick(token: UUID) -> DesktopNotificationCardContent? {
         let now = clock()
@@ -546,6 +552,8 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
            !(0...2.5).contains(now.timeIntervalSince(previous)) { return nil }
         envelope.lastVisibleTick = now
         guard envelope.kind == .recordingPrompt else { return envelope.content }
+        // Пока курсор или фокус на карточке, срок едет вместе с часами и остаток не меняется.
+        envelope.deadline = promptDeadline(envelope)
         if case let .recordingPrompt(name, _, _) = envelope.content {
             envelope.content = .recordingPrompt(displayName: name,
                 remainingSeconds: max(0, Int(ceil(envelope.deadline.timeIntervalSince(now)))), rememberChoice: envelope.remember)
@@ -555,7 +563,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
     private func handleAction(_ action: DesktopNotificationCardAction, token: UUID) {
         guard let envelope = active, envelope.token == token else { return }
         guard isCurrent(envelope, now: clock()),
-              envelope.kind != .recordingPrompt || clock() < envelope.deadline else {
+              envelope.kind != .recordingPrompt || clock() < promptDeadline(envelope) else {
             invalidateEnvelope(envelope)
             reconcileCard(now: clock())
             return

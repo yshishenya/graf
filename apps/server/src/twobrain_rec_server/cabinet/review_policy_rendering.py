@@ -4,7 +4,7 @@ from html import escape
 
 from twobrain_rec_server.api.schemas import ArtifactEgressState, MeetingReviewResponse
 from twobrain_rec_server.auth.csrf import CSRF_FORM_FIELD_NAME
-from twobrain_rec_server.cabinet.rendering_shared import _base_path, _ui_text
+from twobrain_rec_server.cabinet.rendering_shared import _base_path, _ui_state_text, _ui_text
 from twobrain_rec_server.cabinet.templates import render_icon, render_template
 from twobrain_rec_server.cabinet.user_time import format_user_datetime
 from twobrain_rec_server.deletion.report import BOUNDED_DELETE_COPY
@@ -32,7 +32,7 @@ def _render_access_summary(review: MeetingReviewResponse) -> str:
     )
     return f"""
       <div class="state-list">
-        <div class="state-row"><strong>{escape(_ui_text(access.label))}</strong><span class="chip {escape(access.state)}">{escape(_ui_text(access.state))}</span></div>
+        <div class="state-row"><strong>{escape(_ui_text(access.label))}</strong><span class="chip {escape(access.state)}">{escape(_ui_state_text(access.state))}</span></div>
         {reason}
         {capability_rows}
       </div>
@@ -47,7 +47,7 @@ def _render_share_panel(review: MeetingReviewResponse) -> str:
         f"""
         <div class="state-row">
           <span><strong>{escape(grant.display_name)}</strong><br><span class="muted">{escape(_ui_text(grant.role_label))}</span></span>
-          <span class="chip {escape(grant.status)}">{escape(_ui_text(grant.status))}</span>
+          <span class="chip {escape(grant.status)}">{escape(_ui_state_text(grant.status))}</span>
         </div>
         """
         for grant in share.active_grants
@@ -56,9 +56,9 @@ def _render_share_panel(review: MeetingReviewResponse) -> str:
         grants = f'<div class="muted">{escape(_ui_text("No active user grants."))}</div>'
     return f"""
       <div class="state-list">
-        <div class="state-row"><span>{escape(_ui_text("Team visibility"))}</span><span class="chip {escape(share.team_visibility)}">{escape(_ui_text(share.team_visibility))}</span></div>
-        <div class="state-row"><span>{escape(_ui_text("Copy link"))}</span><span class="chip {escape(share.copy_link_state)}">{escape(_ui_text(share.copy_link_state))}</span></div>
-        <div class="state-row"><span>{escape(_ui_text("Public links"))}</span><span class="chip {escape(share.public_link_state)}">{escape(_ui_text(share.public_link_state))}</span></div>
+        <div class="state-row"><span>{escape(_ui_text("Team visibility"))}</span><span class="chip {escape(share.team_visibility)}">{escape(_ui_state_text(share.team_visibility))}</span></div>
+        <div class="state-row"><span>{escape(_ui_text("Copy link"))}</span><span class="chip {escape(share.copy_link_state)}">{escape(_ui_state_text(share.copy_link_state))}</span></div>
+        <div class="state-row"><span>{escape(_ui_text("Public links"))}</span><span class="chip {escape(share.public_link_state)}">{escape(_ui_state_text(share.public_link_state))}</span></div>
         {grants}
       </div>
     """
@@ -86,17 +86,11 @@ def _render_artifact_state(review: MeetingReviewResponse, artifact: ArtifactEgre
     reason = (
         f'<span class="muted">{escape(_ui_text(artifact.reason))}</span>' if artifact.reason else ""
     )
-    if artifact.state == "available" and artifact.artifact_class != "package":
-        action = (
-            f'<a class="mini-link" href="/api/v1/cabinet/meetings/{review.meeting.meeting_id}/downloads/'
-            f'{escape(artifact.artifact_class)}">{escape(_ui_text("Download"))}</a>'
-        )
-    elif artifact.state == "available":
+    # Files are fetched in one place, the "Экспорт и файлы" dialog; this list only reports state.
+    if artifact.state == "available" and artifact.artifact_class == "package":
         action = f'<span class="chip available">{escape(_ui_text("Export ready"))}</span>'
     else:
-        action = (
-            f'<span class="chip {escape(artifact.state)}">{escape(_ui_text(artifact.state))}</span>'
-        )
+        action = f'<span class="chip {escape(artifact.state)}">{escape(_ui_state_text(artifact.state))}</span>'
     return f"""
       <div class="state-row">
         <span><strong>{label}</strong><br>{reason}</span>
@@ -151,7 +145,7 @@ def _render_activity(review: MeetingReviewResponse) -> str:
     rows = "".join(
         f"""
         <div class="activity-item">
-          <div class="state-row"><strong>{escape(_ui_text(item.event_type))}</strong><span class="chip {escape(item.outcome)}">{escape(_ui_text(item.outcome))}</span></div>
+          <div class="state-row"><strong>{escape(_ui_text(item.event_type))}</strong><span class="chip {escape(item.outcome)}">{escape(_ui_state_text(item.outcome))}</span></div>
           <div class="muted">{escape(_ui_text(item.actor_label))} · {escape(format_user_datetime(item.created_at, show_zone=True))}</div>
         </div>
         """

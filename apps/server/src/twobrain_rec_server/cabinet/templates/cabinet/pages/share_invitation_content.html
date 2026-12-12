@@ -7,7 +7,7 @@
     <h1 id="share-invitation-title">{% if content_scope == "full_meeting" %}Запись встречи доступна{% else %}Итоги встречи доступны{% endif %}</h1>
     <div class="panel compact-panel" aria-label="Сведения о встрече">
       <strong>{{ meeting_title }}</strong>
-      <p class="muted">{% if meeting_time_is_upload %}Загружено {% endif %}{{ user_time_element(meeting_occurred_at, show_zone=True) }}{% if meeting_duration_seconds is not none %} · {{ (meeting_duration_seconds // 60) }} мин{% endif %} · Приглашение до {{ user_time_element(invitation_expires_at, show_zone=True) }}</p>
+      <p class="muted">{% if meeting_time_is_upload %}Загружено {% endif %}{{ user_time_element(meeting_occurred_at, show_zone=True) }}{% if meeting_duration_seconds is not none %} · {{ format_duration(meeting_duration_seconds) }}{% endif %} · Приглашение до {{ user_time_element(invitation_expires_at, show_zone=True) }}</p>
     </div>
     {% if content_scope == "full_meeting" %}
     <p class="muted">Доступные материалы встречи можно посмотреть в GRAF.</p>

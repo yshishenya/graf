@@ -91,34 +91,109 @@ final class DesktopNotificationPromptLifecycleTests: XCTestCase {
         XCTAssertEqual(expired, 1)
     }
 
-    func testPromptAndMeetingDeadlinesIgnoreHoverAndKeyFocus() async throws {
+    func testMeetingDeadlineIgnoresHoverAndKeyFocus() async throws {
         try F277CardTestSupport.requireScreen()
         try await F277CardTestSupport.requireFocusHost()
-        let cases: [(DesktopNotificationCardContent, Int)] = [
-            (F277CardTestSupport.prompt(), 8),
-            (.meeting(title: "Встреча", startText: "10:00", hasJoinLink: true), 120)
-        ]
-        for (content, duration) in cases {
-            let fixture = F277CardFixture()
-            let presenter = fixture.presenter()
-            defer { presenter.dismiss() }
-            var expired = 0
-            let deadline = fixture.now.addingTimeInterval(TimeInterval(duration))
-            XCTAssertTrue(presenter.present(content, dismissAfter: deadline,
-                onAction: { _ in }, onExpire: { expired += 1 }, onInvalidated: { XCTFail("Обычные тики допустимы") }))
-            presenter.setHovered(true)
-            try await F277CardTestSupport.requestFocus(presenter)
-            for _ in 1..<duration {
-                fixture.now.addTimeInterval(1)
-                presenter.refresh()
-                XCTAssertEqual(expired, 0)
-                XCTAssertEqual(presenter.deadline, deadline)
-            }
+        let fixture = F277CardFixture()
+        let presenter = fixture.presenter()
+        defer { presenter.dismiss() }
+        var expired = 0
+        let deadline = fixture.now.addingTimeInterval(120)
+        XCTAssertTrue(presenter.present(.meeting(title: "Встреча", startText: "10:00", hasJoinLink: true),
+            dismissAfter: deadline, onAction: { _ in }, onExpire: { expired += 1 },
+            onInvalidated: { XCTFail("Обычные тики допустимы") }))
+        presenter.setHovered(true)
+        try await F277CardTestSupport.requestFocus(presenter)
+        for _ in 1..<120 {
             fixture.now.addTimeInterval(1)
             presenter.refresh()
-            XCTAssertEqual(expired, 1)
-            XCTAssertFalse(presenter.isVisible)
+            XCTAssertEqual(expired, 0)
+            XCTAssertEqual(presenter.deadline, deadline)
         }
+        fixture.now.addTimeInterval(1)
+        presenter.refresh()
+        XCTAssertEqual(expired, 1)
+        XCTAssertFalse(presenter.isVisible)
+    }
+
+    func testPromptCountdownStandsStillWhileHoveredAndResumesWithSameRemainder() throws {
+        try F277CardTestSupport.requireScreen()
+        let fixture = F277CardFixture()
+        let presenter = fixture.presenter()
+        defer { presenter.dismiss() }
+        var expired = 0
+        XCTAssertTrue(presenter.present(F277CardTestSupport.prompt(), dismissAfter: nil,
+            onAction: { _ in XCTFail("Пауза не выполняет действие") }, onExpire: { expired += 1 }))
+        let visibleAt = fixture.now
+        XCTAssertEqual(presenter.deadline, visibleAt.addingTimeInterval(8), "Срок остаётся 8 секунд")
+        // Три секунды идёт отсчёт, потом курсор заходит на карточку.
+        for second in 1...3 { fixture.now = visibleAt.addingTimeInterval(Double(second)); presenter.refresh() }
+        presenter.setHovered(true)
+        // Минута на карточке: запись не стартует, карточка на месте.
+        for _ in 1...60 { fixture.now.addTimeInterval(1); presenter.refresh() }
+        XCTAssertEqual(expired, 0)
+        XCTAssertTrue(presenter.isVisible)
+        XCTAssertEqual(presenter.effectiveDeadline, fixture.now.addingTimeInterval(5), "Осталось те же 5 секунд")
+        presenter.setHovered(false)
+        XCTAssertEqual(presenter.deadline, fixture.now.addingTimeInterval(5))
+        // После ухода отсчёт идёт дальше и по умолчанию тишина = запись.
+        for _ in 1...4 { fixture.now.addTimeInterval(1); presenter.refresh() }
+        XCTAssertEqual(expired, 0)
+        fixture.now.addTimeInterval(1)
+        presenter.refresh()
+        XCTAssertEqual(expired, 1)
+        XCTAssertFalse(presenter.isVisible)
+    }
+
+    func testPromptCountdownStandsStillWhileKeyboardFocusIsOnCard() async throws {
+        try F277CardTestSupport.requireScreen()
+        try await F277CardTestSupport.requireFocusHost()
+        let fixture = F277CardFixture()
+        let presenter = fixture.presenter()
+        defer { presenter.dismiss() }
+        var expired = 0
+        XCTAssertTrue(presenter.present(F277CardTestSupport.prompt(), dismissAfter: nil,
+            onAction: { _ in }, onExpire: { expired += 1 }))
+        let visibleAt = fixture.now
+        presenter.setHovered(false)
+        fixture.now = visibleAt.addingTimeInterval(2)
+        presenter.refresh()
+        try await F277CardTestSupport.requestFocus(presenter)
+        for _ in 1...30 { fixture.now.addTimeInterval(1); presenter.refresh() }
+        XCTAssertEqual(expired, 0, "Пока фокус на карточке (клавиатура, VoiceOver), запись не стартует")
+        XCTAssertTrue(presenter.isVisible)
+        try XCTUnwrap(presenter.window).resignKey()
+        let resumedDeadline = fixture.now.addingTimeInterval(6)
+        XCTAssertEqual(presenter.deadline, resumedDeadline, "Осталось те же 6 секунд")
+        // Тики идут раз в секунду: пропуск дольше 2,5 с считается сном и отменяет вопрос.
+        for _ in 1...5 { fixture.now.addTimeInterval(1); presenter.refresh() }
+        XCTAssertEqual(expired, 0)
+        fixture.now = resumedDeadline
+        presenter.refresh()
+        XCTAssertEqual(expired, 1)
+    }
+
+    func testPromptWithoutHoverStillAutoStartsAfterEightSeconds() throws {
+        try F277CardTestSupport.requireScreen()
+        let fixture = F277CardFixture()
+        let presenter = fixture.presenter()
+        defer { presenter.dismiss() }
+        var expired = 0
+        XCTAssertTrue(presenter.present(F277CardTestSupport.prompt(), dismissAfter: nil,
+            onAction: { _ in }, onExpire: { expired += 1 }))
+        let visibleAt = fixture.now
+        for second in 1...7 { fixture.now = visibleAt.addingTimeInterval(Double(second)); presenter.refresh() }
+        XCTAssertEqual(expired, 0)
+        fixture.now = visibleAt.addingTimeInterval(8)
+        presenter.refresh()
+        XCTAssertEqual(expired, 1, "Решение владельца: тишина по умолчанию = запись через 8 секунд")
+    }
+
+    func testPromptTextTellsThatCountdownStandsWhileOnCard() {
+        XCTAssertEqual(
+            F277CardTestSupport.prompt(seconds: 5).accessibilitySummary,
+            "Встреча в Zoom. Запись начнётся через 5 секунд. Отсчёт стоит, пока вы на карточке."
+        )
     }
 
     func testDelayedOrBackwardsPromptTickInvalidatesBeforeExpiryForEitherCheckboxValue() throws {

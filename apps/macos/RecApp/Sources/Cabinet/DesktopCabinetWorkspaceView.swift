@@ -4,14 +4,12 @@ import TwoBrainRecShared
 
 @MainActor
 public struct DesktopCabinetWorkspaceView: View {
-    public static let workspaceTitle = "Встречи"
     public static let workspaceAccessibilityLabel = "Встречи и обзор записей"
-    public static let embeddedSurfaceHeight: CGFloat = 420
+    public static let loadingTitle = "Загружаем встречи…"
     public static let shellEmbeddedSurfaceMinHeight: CGFloat = 520
 
     private let configuration: DesktopCabinetConfiguration?
     private let initialRoute: URL?
-    private let presentation: DesktopCabinetWorkspacePresentation
     private let reloadToken: UUID?
     private let workspaceZoom: WorkspaceZoomPreference
     private let navigationEventLogger: EmbeddedCabinetWebView.NavigationEventLogger?
@@ -29,6 +27,7 @@ public struct DesktopCabinetWorkspaceView: View {
     private let externalCabinetState: Binding<DesktopCabinetState>?
     @StateObject private var navigationController = EmbeddedCabinetNavigationController()
     @State private var internalCabinetState: DesktopCabinetState
+    @State private var hasFinishedFirstLoad = false
     @Binding private var currentRoute: URL?
 
     public init(
@@ -36,7 +35,6 @@ public struct DesktopCabinetWorkspaceView: View {
         initialRoute: URL? = nil,
         currentRoute: Binding<URL?> = .constant(nil),
         cabinetState: Binding<DesktopCabinetState>? = nil,
-        presentation: DesktopCabinetWorkspacePresentation = .card,
         reloadToken: UUID? = nil,
         workspaceZoom: WorkspaceZoomPreference = .default,
         navigationEventLogger: EmbeddedCabinetWebView.NavigationEventLogger? = nil,
@@ -56,7 +54,6 @@ public struct DesktopCabinetWorkspaceView: View {
         let resolvedInitialState = initialState ?? (configuration == nil ? .notConfigured : .loading)
         self.configuration = configuration
         self.initialRoute = initialRoute
-        self.presentation = presentation
         self.reloadToken = reloadToken
         self.workspaceZoom = workspaceZoom
         self.navigationEventLogger = navigationEventLogger
@@ -77,58 +74,22 @@ public struct DesktopCabinetWorkspaceView: View {
     }
 
     public var body: some View {
-        Group {
-            switch presentation {
-            case .card:
-                let stack = VStack(alignment: .leading, spacing: 12) {
-                    header
-                    content
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(Self.workspaceAccessibilityLabel)
-                .accessibilityIdentifier(DesktopCabinetAccessibilityIdentifier.workspace)
-
-                stack
-                    .padding(16)
-                    .background(
-                        RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.sm)
-                            .fill(DesktopMeetingShellChrome.shellSurfaceColor)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.sm)
-                            .stroke(DesktopMeetingShellChrome.shellStrokeColor, lineWidth: 1)
-                    )
-            case .shell:
-                content
-                    .accessibilitySortPriority(1)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel(Self.workspaceAccessibilityLabel)
-                    .accessibilityIdentifier(DesktopCabinetAccessibilityIdentifier.workspace)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        content
+            .accessibilitySortPriority(1)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Self.workspaceAccessibilityLabel)
+            .accessibilityIdentifier(DesktopCabinetAccessibilityIdentifier.workspace)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background {
+                DesktopCabinetNavigationTitlebarAccessory(
+                    controller: navigationController,
+                    isVisible: configuration != nil && shouldShowEmbeddedSurface
+                )
+                .frame(width: 0, height: 0)
             }
-        }
-        .background {
-            DesktopCabinetNavigationTitlebarAccessory(
-                controller: navigationController,
-                isVisible: configuration != nil && shouldShowEmbeddedSurface
-            )
-            .frame(width: 0, height: 0)
-        }
-    }
-
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Label(Self.workspaceTitle, systemImage: "rectangle.stack.fill")
-                .font(.headline)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-            Spacer()
-            Text(statusText)
-                .font(.caption)
-                .foregroundStyle(statusColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
+            .onChange(of: activeCabinetState) { _, state in
+                if state == .ready { hasFinishedFirstLoad = true }
+            }
     }
 
     @ViewBuilder
@@ -160,25 +121,39 @@ public struct DesktopCabinetWorkspaceView: View {
                 ?? "\(navigationController.sessionBoundaryID)")
             .accessibilityIdentifier(DesktopCabinetAccessibilityIdentifier.embeddedSurface)
 
-            switch presentation {
-            case .card:
-                webView
-                    .frame(
-                        maxWidth: .infinity,
-                        minHeight: Self.embeddedSurfaceHeight,
-                        maxHeight: Self.embeddedSurfaceHeight
-                    )
-            case .shell:
-                webView
-                    .frame(
-                        maxWidth: .infinity,
-                        minHeight: Self.shellEmbeddedSurfaceMinHeight,
-                        maxHeight: .infinity
-                    )
-            }
+            webView
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: Self.shellEmbeddedSurfaceMinHeight,
+                    maxHeight: .infinity
+                )
+                .overlay {
+                    if DesktopCabinetWorkspace.showsLoadingPlaceholder(
+                        state: activeCabinetState,
+                        hasFinishedFirstLoad: hasFinishedFirstLoad
+                    ) {
+                        loadingPlaceholder
+                    }
+                }
         } else {
             unavailableState
         }
+    }
+
+    /// Пока кабинет открывается в первый раз, под веб-областью пусто: говорим об этом словами.
+    private var loadingPlaceholder: some View {
+        VStack(spacing: DesktopMeetingShellChrome.spacingMedium) {
+            ProgressView()
+                .controlSize(.regular)
+            Text(Self.loadingTitle)
+                .font(.subheadline)
+                .foregroundStyle(DesktopDesignTokens.muted)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(DesktopDesignTokens.background)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Self.loadingTitle)
     }
 
     private var unavailableState: some View {
@@ -212,13 +187,11 @@ public struct DesktopCabinetWorkspaceView: View {
         }
         .frame(
             maxWidth: .infinity,
-            minHeight: presentation == .shell ? 360 : 160,
-            maxHeight: presentation == .shell ? .infinity : nil,
+            minHeight: 360,
+            maxHeight: .infinity,
             alignment: .center
         )
-        .padding(presentation == .shell ? DesktopMeetingShellChrome.spacingXLarge : 14)
-        .background(DesktopDesignTokens.surface2.opacity(presentation == .shell ? 0 : 1))
-        .clipShape(RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.sm))
+        .padding(DesktopMeetingShellChrome.spacingXLarge)
         .accessibilityElement(children: recoveryTarget == nil ? .combine : .contain)
         .accessibilityIdentifier(DesktopCabinetAccessibilityIdentifier.unavailableState)
     }
@@ -264,7 +237,7 @@ public struct DesktopCabinetWorkspaceView: View {
               let route = recoveryURL,
               route.path != configuration.meetingsURL().path
         else { return false }
-        return [.offline, .timeout, .malformedResponse, .blockedRoute].contains(activeCabinetState)
+        return [.offline, .timeout, .serverUnavailable, .malformedResponse, .blockedRoute].contains(activeCabinetState)
     }
 
     private var homeRecoveryTarget: DesktopCabinetRecoveryTarget? {
@@ -324,42 +297,6 @@ public struct DesktopCabinetWorkspaceView: View {
         )
     }
 
-    private var statusText: String {
-        switch activeCabinetState {
-        case .ready:
-            return "Готово"
-        case .loading:
-            return "Загрузка"
-        case .notConfigured:
-            return "Не подключено"
-        case .expiredSession:
-            return "Нужен вход"
-        case .workspaceReselectionRequired:
-            return "Выберите пространство"
-        case .accessDenied:
-            return "Нет доступа"
-        case .notFound:
-            return "Не найдено"
-        case .offline, .timeout:
-            return "Нет связи"
-        case .blockedRoute:
-            return "Ограничено"
-        default:
-            return "Требуется внимание"
-        }
-    }
-
-    private var statusColor: Color {
-        switch activeCabinetState {
-        case .ready:
-            return DesktopDesignTokens.green
-        case .loading:
-            return DesktopDesignTokens.muted
-        default:
-            return DesktopDesignTokens.amber
-        }
-    }
-
     private var activeCabinetState: DesktopCabinetState {
         externalCabinetState?.wrappedValue ?? internalCabinetState
     }
@@ -367,11 +304,6 @@ public struct DesktopCabinetWorkspaceView: View {
     private var activeCabinetStateBinding: Binding<DesktopCabinetState> {
         externalCabinetState ?? $internalCabinetState
     }
-}
-
-public enum DesktopCabinetWorkspacePresentation: Equatable, Sendable {
-    case card
-    case shell
 }
 
 public enum DesktopCabinetNavigationShortcut: String, CaseIterable, Equatable, Sendable {
@@ -497,7 +429,7 @@ private struct DesktopCabinetNavigationControls: View {
         HStack(spacing: 0) {
             navigationButton(
                 title: "Домой",
-                hint: "Открыть канонический список встреч",
+                hint: "Открыть список встреч",
                 symbol: "house",
                 enabled: controller.canGoHome && !controller.isLoading,
                 shortcut: .home,

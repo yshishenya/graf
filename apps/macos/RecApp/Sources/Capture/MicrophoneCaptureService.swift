@@ -397,7 +397,7 @@ public final class MicrophoneCaptureService: @unchecked Sendable {
     public func preflight(
         sessionId: String,
         inputDeviceId: String? = nil,
-        inputDisplayName: String = "Default Microphone"
+        inputDisplayName: String = SystemAudioStatusLabels.defaultMicrophoneName
     ) -> MicrophoneCaptureSession {
         MicrophoneCaptureSession(
             sessionId: sessionId,
@@ -410,7 +410,7 @@ public final class MicrophoneCaptureService: @unchecked Sendable {
     public func requestPermissionAndPreflight(
         sessionId: String,
         inputDeviceId: String? = nil,
-        inputDisplayName: String = "Default Microphone"
+        inputDisplayName: String = SystemAudioStatusLabels.defaultMicrophoneName
     ) async -> MicrophoneCaptureSession {
         let currentState = authorizer.currentPermissionState()
         let state = currentState == .unknown

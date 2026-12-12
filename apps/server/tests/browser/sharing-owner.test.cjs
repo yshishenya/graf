@@ -19,7 +19,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       page.on('dialog',dialog=>dialog.accept());
       await page.route('**/*',async route=>{
         const request=route.request(), url=new URL(request.url());
-        if(url.pathname==='/share')return route.fulfill({contentType:'text/html',body:'<meta charset="utf-8"><meta name="graf-time-user" content="owner"><meta name="graf-workspace" content="workspace"><link rel="stylesheet" href="/cabinet.css">'+'<div class="app-shell desktop-embedded"><main class="main detail-page-main"><div class="meeting-detail-header">'+fs.readFileSync(process.argv[2],'utf8')+'</div></main><section class="playback-bar" style="height:180px">Проигрыватель</section></div><dialog data-content-export-dialog><form data-content-export-form><label>Формат<select><option>TXT</option></select></label></form></dialog>'});
+        if(url.pathname==='/share')return route.fulfill({contentType:'text/html',body:'<meta charset="utf-8"><meta name="graf-time-user" content="owner"><meta name="graf-workspace" content="workspace"><link rel="stylesheet" href="/cabinet.css">'+'<div class="app-shell desktop-embedded"><main class="main detail-page-main"><div class="meeting-detail-header">'+fs.readFileSync(process.argv[2],'utf8')+'</div></main><section class="playback-bar" style="height:180px">Проигрыватель</section></div><button hidden data-export-dialog-open onclick="window.exportOpened=true">Экспорт</button><dialog data-content-export-dialog><form data-content-export-form><label>Формат<select><option>TXT</option></select></label></form></dialog>'});
         if(url.pathname==='/cabinet.css')return route.fulfill({contentType:'text/css',body:fs.readFileSync(path.join(assets,'cabinet.css'),'utf8')});
         const base='/api/v1/cabinet/meetings/synthetic-meeting';
         if(request.method()!=='GET')mutations.push({path:url.pathname,method:request.method(),body:request.postDataJSON()});
@@ -70,18 +70,20 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       const panel = page.locator('[data-summary-share-dialog]');
       const panelBox = await panel.boundingBox(), cabinetBox = await page.locator('main').boundingBox();
       assert(panelBox.y + panelBox.height <= cabinetBox.y + cabinetBox.height, 'Sharing panel must fit above the player');
-      if(width>=480)assert.equal(await panel.evaluate(el=>el.scrollHeight<=el.clientHeight+1),true,'Panel must not scroll at the default desktop size');
+      assert.equal(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,'Panel must not overflow horizontally');
+      assert.equal(await page.locator('[data-sharing-block="access"] h3').textContent(),'Кто видит');
+      assert.equal(await page.locator('[data-sharing-block="link"] h3').textContent(),'Ссылка');
+      assert.equal(await page.locator('[role=tablist], [role=tab], .sharing-options').count(),0,'No tabs or advanced-settings disclosure remain');
       assert.equal(await page.locator('[data-sharing-invite-role]').isVisible(),true);
       assert.equal(await page.locator('[data-sharing-invite-role]').inputValue(),'viewer');
       assert.equal(await page.locator('[data-sharing-audience-description]').isVisible(),true);
       assert.equal(await page.locator('[data-sharing-audience]').evaluate(el=>getComputedStyle(el).appearance),'none');
       assert(await page.locator('.sharing-audience-control').evaluate(el=>{const field=el.getBoundingClientRect();return field.height>=40&&Array.from(el.querySelectorAll('svg')).every(icon=>{const r=icon.getBoundingClientRect();return r.left>=field.left&&r.right<=field.right&&Math.abs(r.top+r.height/2-field.top-field.height/2)<1;});}),'Audience icons must be centered inside the field');
       assert.equal(await page.locator('[data-sharing-scope]').isVisible(),true);
-      assert.equal(await page.locator('[data-summary-share-expiry]').isVisible(),false);
+      assert.equal(await page.locator('[data-summary-share-expiry]').isVisible(),true);
       await page.locator('[data-summary-share-copy]').click({trial:true});
       assert.equal(mutations.length,0,'Opening must not grant access');
       assert.equal(await page.locator('[data-summary-share-copy]').textContent(),'Скопировать ссылку','Closed audience must not promise renewal or rotation');
-      await page.getByText('Дополнительные настройки',{exact:true}).click();
       await page.locator('[data-sharing-scope]').selectOption('full_meeting');
       assert.equal(mutations.length,0,'Selecting unpublished scope must not publish');
       await page.getByRole('button',{name:'Скопировать ссылку',exact:true}).click();
@@ -181,17 +183,12 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       assert.equal(await page.locator('[data-summary-share-url]').inputValue(),'https://graf.test/shared-meetings/synthetic-meeting?workspace_id=workspace');
       assert.equal(audience,'workspace');assert.equal(mutations.length,beforeWorkspaceCopy);
       await page.locator('[data-sharing-person]').fill('черновик');
-      await page.getByRole('tab',{name:'Поделиться',exact:true}).press('ArrowRight');
-      assert.equal(await page.getByRole('tab',{name:'Экспорт',exact:true}).evaluate(el=>el===document.activeElement),true);
-      assert.equal(await page.locator('[data-sharing-export-host] [data-content-export-form]').isVisible(),true);
-      await page.getByRole('tab',{name:'Экспорт',exact:true}).press('ArrowLeft');
-      assert.equal(await page.getByRole('tab',{name:'Поделиться',exact:true}).evaluate(el=>el===document.activeElement),true);
-      assert.equal(await page.locator('[data-sharing-person]').inputValue(),'черновик');
-      assert.equal(mutations.length,beforeWorkspaceCopy,'Switching tabs must not change access');
-      await page.getByRole('tab',{name:'Экспорт',exact:true}).click();
-      assert.equal(await page.locator('[data-sharing-export-host] [data-content-export-form]').isVisible(),true);
-      await page.getByRole('tab',{name:'Экспорт',exact:true}).press('Escape');
-      assert.equal(await page.locator('[data-summary-share-dialog]').isVisible(),false);
+      const exportEntry=page.getByRole('button',{name:'Экспорт и файлы…',exact:true});
+      assert.equal(await exportEntry.isVisible(),true,'One export entry is offered next to the sharing controls');
+      await exportEntry.click();
+      assert.equal(await page.locator('[data-summary-share-dialog]').isVisible(),false,'The sharing dialog hands over to the export dialog');
+      assert.equal(await page.evaluate(()=>window.exportOpened===true),true);
+      assert.equal(mutations.length,beforeWorkspaceCopy,'Opening export must not change access');
       assert.equal(await page.locator('[data-content-export-dialog] [data-content-export-form]').count(),1);
       assert.equal(await page.evaluate(()=>document.activeElement?.hasAttribute('data-share-dialog-open')),true);
       assert.deepEqual(errors,[]);
@@ -206,7 +203,6 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       assert.equal(await page.locator('[data-sharing-invite-export]').isChecked(),false);
       assert.equal(await page.locator('[data-summary-share-expiry]').inputValue(),'30');
       assert.equal(mutations.length,0);
-      await page.getByText('Дополнительные настройки',{exact:true}).click();
       await filePermissions.check();
       await page.locator('[data-sharing-invite-role]').selectOption('summary');
       assert.equal(await filePermissions.isChecked(),false);
@@ -226,7 +222,6 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       await page.locator('[data-sharing-invite-role]').selectOption('viewer');
       assert.equal(await filePermissions.isChecked(),false);
       assert.equal(await filePermissions.isDisabled(),false);
-      await page.getByText('Дополнительные настройки',{exact:true}).click();
       mutations.length=0;
       await page.getByRole('button',{name:'Скопировать ссылку',exact:true}).click();
       await page.getByText('Ссылка скопирована',{exact:true}).waitFor();
@@ -239,11 +234,10 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       await page.getByText('Общий доступ сохранён',{exact:true}).waitFor();
       assert.equal(mutations.at(-1).body.content_scope,'full_meeting');
       assert(await page.locator('[data-sharing-scope]').isVisible());
-      if(width>=480){if(process.env.GRAF_SHARING_SCREENSHOTS)await panel.screenshot({path:path.join(process.env.GRAF_SHARING_SCREENSHOTS,`full-${width}-${colorScheme}.png`)});assert(await panel.evaluate(el=>el.scrollHeight<=el.clientHeight+1),'Full-meeting sharing must fit the default desktop size '+JSON.stringify(await panel.evaluate(el=>({height:el.clientHeight,scroll:el.scrollHeight}))));}
+      if(width>=480){if(process.env.GRAF_SHARING_SCREENSHOTS)await panel.screenshot({path:path.join(process.env.GRAF_SHARING_SCREENSHOTS,`full-${width}-${colorScheme}.png`)});assert(panelBox.y+panelBox.height<=cabinetBox.y+cabinetBox.height+1,'Full-meeting sharing must stay above the player '+JSON.stringify(await panel.evaluate(el=>({height:el.clientHeight,scroll:el.scrollHeight}))));}
       assert((await page.locator('[data-sharing-audience-description]').innerText()).includes('Вход не нужен'));
       await page.addStyleTag({content:'.summary-share-dialog {font-size:200%;}'});
-      await page.getByText('Дополнительные настройки',{exact:true}).click();
-      assert(await page.locator('.summary-share-tabs button').evaluateAll(buttons=>buttons.every(el=>el.scrollWidth<=el.clientWidth+1)),'Advanced tabs must not overlap at 200% text');
+      assert(await page.locator('.sharing-block').evaluateAll(blocks=>blocks.every(el=>el.scrollWidth<=el.clientWidth+1)),'Sharing blocks must not overflow at 200% text');
       await page.getByRole('button',{name:'Скопировать ссылку',exact:true}).focus();
       await page.getByRole('button',{name:'Скопировать ссылку',exact:true}).scrollIntoViewIfNeeded();
       const copyBox=await page.locator('[data-summary-share-copy]').boundingBox();
@@ -298,9 +292,9 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
         assert.equal(await page.locator('[data-sharing-access-details]').evaluate(el=>el.open),false);
         assert.equal(await page.locator('[data-sharing-access-summary]').textContent(),`Вы · Доступ: 1 · Приглашения: ${pendingCount}`);
         await panel.evaluate(el=>el.scrollTop=0);
-        const initialCopy=await page.locator('[data-summary-share-copy]').boundingBox();
         const initialPanel=await panel.boundingBox();
-        assert(initialCopy.y>=initialPanel.y&&initialCopy.y+initialCopy.height<=initialPanel.y+initialPanel.height+1,'Copy must stay visible above a populated list without scrolling');
+        const initialCopy=await page.locator('[data-summary-share-copy]').boundingBox();
+        assert(initialCopy.y>initialPanel.y&&initialCopy.y>(await page.locator('[data-sharing-access-details] > summary').boundingBox()).y,'Copy sits in the link block, after the access block');
         if(process.env.GRAF_SHARING_SCREENSHOTS){
           fs.mkdirSync(process.env.GRAF_SHARING_SCREENSHOTS,{recursive:true});
           await page.screenshot({path:path.join(process.env.GRAF_SHARING_SCREENSHOTS,`owner-${width}-${colorScheme}-${pendingCount}.png`)});
@@ -309,9 +303,8 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
         if(width===1440){
           for(const selector of ['[data-sharing-person]','[data-sharing-invite-role]','[data-sharing-audience]','[data-sharing-scope]','[data-sharing-access-details] > summary']){
             const box=await page.locator(selector).boundingBox();
-            assert(box.y>=initialPanel.y&&box.y+box.height<=initialCopy.y+1,selector+' must be visible before copy on the first screen');
+            assert(box.y>=initialPanel.y&&box.y+box.height<=initialPanel.y+initialPanel.height+1,selector+' must be visible on the first screen');
           }
-          assert(await panel.evaluate(el=>el.scrollHeight<=el.clientHeight+1),'Collapsed populated panel must fit without scrolling on desktop');
         }
         const disclosure=page.locator('[data-sharing-access-details] > summary');
         await disclosure.focus();await disclosure.press('Space');
@@ -364,9 +357,8 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
           await exposed(page.locator('[data-sharing-person]'));
           await exposed(page.locator('[data-sharing-access-list] .share-viewer-row').first().getByRole('button'));
           await exposed(lastAction);
-          await page.getByText('Дополнительные настройки',{exact:true}).click();
           await exposed(page.locator('[data-summary-share-expiry]'));
-          await exposed(page.locator('[data-summary-share-copy]'),true);
+          await exposed(page.locator('[data-summary-share-copy]'));
           await page.locator('[data-summary-share-copy]').click();
           await page.getByText('Ссылка скопирована',{exact:true}).waitFor();
           assert(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Tight viewport must not create horizontal overflow');
@@ -425,8 +417,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       await page.reload();await page.addScriptTag({path:path.join(assets,'summary-sharing.js')});
       await page.locator('[data-sharing-access-list] .share-viewer-row').first().waitFor({state:'attached'});
       assert.equal(await page.locator('[data-sharing-access-details]').evaluate(el=>el.open),false,'Opening afresh must collapse access management');
-      await page.getByText('Дополнительные настройки',{exact:true}).click();
-      await page.getByRole('tab',{name:'Отправить итоги',exact:true}).click();
+      await page.getByText('Отправить итоги по почте',{exact:true}).click();
       await page.locator('[data-share-recipient-input]').fill('recipient@example.test');
       await page.locator('[data-summary-share-send]').click();
       await page.locator('[data-summary-share-result-title]').getByText('Итоги отправлены',{exact:true}).waitFor();

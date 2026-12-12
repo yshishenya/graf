@@ -320,8 +320,8 @@
     function emojiPicker(opener, select) {
       dismissPicker();
       const popup = el("div", "playback-comment-picker"); picker = popup;
-      popup.setAttribute("role", "dialog"); popup.setAttribute("aria-label", "Выбрать emoji");
-      const search = el("input"); search.type = "search"; search.placeholder = "Поиск emoji"; search.setAttribute("aria-label", "Поиск emoji");
+      popup.setAttribute("role", "dialog"); popup.setAttribute("aria-label", "Выбрать эмодзи");
+      const search = el("input"); search.type = "search"; search.placeholder = "Поиск эмодзи"; search.setAttribute("aria-label", "Поиск эмодзи");
       const options = el("div", "playback-comment-emoji-options");
       const draw = () => {
         options.replaceChildren();
@@ -331,7 +331,7 @@
           const choice = button(emoji, () => { dismissPicker(); select(emoji); opener.focus(); });
           choice.title = label; options.append(choice);
         }
-        if (!options.childElementCount) options.append(el("p", "", "Нет подходящих emoji"));
+        if (!options.childElementCount) options.append(el("p", "", "Нет подходящих эмодзи"));
       };
       search.addEventListener("input", draw); popup.append(search, options);
       opener.parentElement.append(popup); draw(); search.focus();
@@ -384,7 +384,7 @@
       const tools = el("div", "playback-comment-editor-tools");
       const submit = el("button", "playback-comment-send", comment ? "Сохранить" : "Отправить"); submit.type = "submit";
       const cancel = button("Отмена", () => { dismissEditor(); (opener.isConnected ? opener : trigger).focus(); });
-      const emoji = button("☺", () => emojiPicker(emoji, value => insert(value))); emoji.setAttribute("aria-label", "Добавить emoji");
+      const emoji = button("☺", () => emojiPicker(emoji, value => insert(value))); emoji.setAttribute("aria-label", "Добавить эмодзи");
       const mention = button("@", () => { insert("@"); suggest(); }); mention.setAttribute("aria-label", "Упомянуть участника");
       const browse = button("Все комментарии", () => { dismissEditor(); show(); load(); });
       const refresh = button("Обновить обсуждение", async () => {

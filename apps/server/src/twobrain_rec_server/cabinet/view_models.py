@@ -1692,6 +1692,8 @@ def settings_category_navigation(
     base = "/desktop/settings" if embedded else "/settings"
     definitions = (
         ("account", "Аккаунт", "Профиль, интерфейс и безопасность.", "Личная настройка", "/account", "Личное", "settings"),
+        ("referrals", "Пригласить друзей", "Ссылка для друзей и бонусные дни.", "Личная настройка", "/referrals", "Личное", "bookmark"),
+        ("fair-use", "Проверка добросовестного использования", "Проверки лимитов и апелляции.", "В этом пространстве", "/account/fair-use", "Личное", "check"),
         ("workspace", "Пространства", "Новые встречи и приглашения.", "В этом пространстве", "/workspace", "Рабочее пространство", "users-round"),
         ("billing", "Тариф и оплата", "Тариф, хранилище и платежи.", "В этом пространстве", "/billing", "Рабочее пространство", "activity"),
         ("recording", "Запись", "Правила автозаписи на Mac.", "На этом Mac", "/recording", "Встречи", "video"),
@@ -1699,13 +1701,21 @@ def settings_category_navigation(
         ("calendar", "Календари", "Подключения, календари и подсказки.", "Личная настройка", "/integrations/calendar", "Встречи", "calendar-days"),
         ("notifications", "Уведомления", "Подсказки и системные сообщения.", "Личная настройка", "/notifications", "Приложение", "bell"),
     )
+    # These pages live outside the settings tree; the sidebar still lists them as settings sections.
+    standalone_hrefs = {
+        "referrals": "/referrals",
+        "fair-use": "/desktop/account/fair-use" if embedded else "/account/fair-use",
+    }
     return tuple(
         SettingsCategoryView(
             id=category_id,
             label=label,
             description=description,
             scope_label=scope_label,
-            href="/billing" if embedded and category_id == "billing" else base + suffix,
+            href=standalone_hrefs.get(
+                category_id,
+                "/billing" if embedded and category_id == "billing" else base + suffix,
+            ),
             group_label=group_label,
             icon=icon,
         )
@@ -2688,7 +2698,7 @@ def reason_label(reason_code: str | None) -> str | None:
         "mediascribe_poll_limit_exceeded": "Сервис транскрипции не завершил обработку в отведенное время. Повторите позже или обратитесь к оператору.",
         "mediascribe_submission_in_progress": "Предыдущая отправка еще выполняется. Подождите завершения и обновите страницу.",
         "mediascribe_result_not_ready": "Сервис транскрипции еще готовит результат. Повторная проверка будет выполнена автоматически.",
-        "provider_result_not_ready": "Запись сохранена. GRAF проверит обработку автоматически; расшифровка появится после диаризации.",
+        "provider_result_not_ready": "Запись сохранена. GRAF проверит обработку автоматически; расшифровка появится, когда мы определим, кто говорит.",
         "processing_retry_deadline_exceeded": "Автоматические попытки закончились. Проверьте обработку или обратитесь к оператору.",
         "manual_processing_check": "GRAF проверяет текущую попытку обработки.",
         "blocked_mediascribe_submission_outcome_unknown": "Не удалось подтвердить результат отправки записи. Повторная отправка остановлена во избежание дубликата; обратитесь к оператору.",

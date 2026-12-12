@@ -83,13 +83,13 @@ async function verifyWindowsAudioDownload(browser) {
   const useWebKit = process.env.GRAF_BROWSER === 'webkit';
   const browser = await (useWebKit ? webkit : chromium).launch({headless:true});
   try {
-    for (const mode of ['standalone', 'sharing', 'sharing-failure']) {
+    for (const mode of ['standalone', 'failure']) {
       const page = await browser.newPage();
       page.setDefaultTimeout(5000);
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
       await page.route('https://graf.test/**', route => {
-        if (route.request().method() === 'POST') return route.fulfill(mode === 'sharing-failure'
+        if (route.request().method() === 'POST') return route.fulfill(mode === 'failure'
           ? {status:503, json:{code:'export_generation_failed'}}
           : {contentType:'text/plain', headers:{'Content-Disposition':'attachment; filename="synthetic.txt"'}, body:'Synthetic export'});
         return route.fulfill({contentType:'text/html', body:`<meta charset="utf-8">
@@ -106,35 +106,30 @@ async function verifyWindowsAudioDownload(browser) {
                 <p data-export-status></p><button data-export-submit>Сохранить</button>
               </form>
             </dialog>
-            <dialog id="sharing"><h2>Поделиться</h2></dialog>
           </main>`});
       });
       await page.goto('https://graf.test/export');
       await page.addScriptTag({content:fs.readFileSync(script, 'utf8')});
-      if (mode === 'standalone') await page.locator('[data-export-dialog-open]').click();
-      else await page.evaluate(() => {
-        const sharing = document.querySelector('#sharing');
-        sharing.append(document.querySelector('[data-content-export-form]'));
-        sharing.show();
-      });
+      // Export lives in one dialog; the sharing dialog and the menu only open it.
+      await page.locator('[data-export-dialog-open]').click();
       const submit = page.locator('[data-export-submit]');
-      if (mode === 'sharing-failure') await submit.click();
+      if (mode === 'failure') await submit.click();
       else {
         // WebKit can deliver the browser download after the form reports success.
         const [browserDownload] = await Promise.all([page.waitForEvent('download'), submit.click()]);
         assert.equal(browserDownload.suggestedFilename(), 'synthetic.txt');
         assert.equal(fs.readFileSync(await browserDownload.path(), 'utf8'), 'Synthetic export');
       }
-      await page.locator(`[data-export-status][data-state=${mode === 'sharing-failure' ? 'error' : 'success'}]`).waitFor({state:'attached'});
+      await page.locator(`[data-export-status][data-state=${mode === 'failure' ? 'error' : 'success'}]`).waitFor({state:'attached'});
       if (mode === 'standalone') {
         assert.equal(await page.locator('[data-content-export-dialog]').evaluate(el => el.open), false);
         assert.equal(await page.locator('[data-export-dialog-open]').evaluate(el => el === document.activeElement), true);
       } else {
-        assert.equal(await page.locator('#sharing').evaluate(el => el.open), true);
+        assert.equal(await page.locator('[data-content-export-dialog]').evaluate(el => el.open), true);
         assert.equal(await page.locator('[data-export-submit]').evaluate(el => el === document.activeElement), true,
-          `${mode}: export must retain focus inside the dialog that owns the reused form`);
+          `${mode}: a failed export keeps the dialog open and keeps focus on the action`);
       }
-      if (mode !== 'sharing-failure') {
+      if (mode !== 'failure') {
         await page.evaluate(() => {
           window.chrome = {webview: new EventTarget()};
           window.chrome.webview.postMessage = () => {};
@@ -150,9 +145,8 @@ async function verifyWindowsAudioDownload(browser) {
         assert(await alert.isVisible(), 'the local save error is visible outside the system picker');
         assert.equal(await alert.getAttribute('role'), 'alert');
         assert.match(await alert.textContent(), /выберите другую папку/);
-        assert(await alert.evaluate((node, mode) =>
-          node.parentElement.matches(mode === 'standalone' ? '[data-meeting-detail-header]' : '#sharing [data-content-export-form]'), mode));
-        assert(await page.locator(mode === 'standalone' ? '[data-export-dialog-open]' : '[data-export-submit]')
+        assert(await alert.evaluate(node => node.parentElement.matches('[data-meeting-detail-header]')));
+        assert(await page.locator('[data-export-dialog-open]')
           .evaluate(el => el === document.activeElement), 'failure does not move focus');
         await page.evaluate(() => window.GRAFDesktopSaveResult('previous', location.href, 0, 1, true));
         assert.equal(await alert.count(), 1);

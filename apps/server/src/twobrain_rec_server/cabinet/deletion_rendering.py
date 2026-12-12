@@ -7,7 +7,12 @@ from twobrain_rec_server.api.schemas import (
     DeletionVerificationReport,
     LocalPurgeTask,
 )
-from twobrain_rec_server.cabinet.rendering_shared import _base_path, _page_shell, _ui_text
+from twobrain_rec_server.cabinet.rendering_shared import (
+    _base_path,
+    _page_shell,
+    _ui_state_text,
+    _ui_text,
+)
 from twobrain_rec_server.cabinet.templates import render_template, trusted_component_html
 from twobrain_rec_server.cabinet.view_models import AccountProfileView
 
@@ -58,7 +63,7 @@ def _render_deletion_report_content(
         "cabinet/pages/deletion_report_content.html",
         base_path=_base_path(embedded),
         meeting_title=meeting_title,
-        overall_state_label=_ui_text(report.overall_state.value),
+        overall_state_label=_ui_state_text(report.overall_state.value),
         bounded_copy=report.bounded_copy,
         bounded_copy_text=_ui_text(report.bounded_copy),
         artifact_band=trusted_component_html(
@@ -104,7 +109,7 @@ def _render_report_artifact_row(row: ArtifactDeletionState) -> str:
     return f"""
       <div class="state-row">
         <span><strong>{escape(_ui_text(row.label))}</strong><br><span class="muted">{escape(_ui_text(reason))}</span></span>
-        <span class="chip {escape(row.state.value)}">{escape(_ui_text(row.state.value))}</span>
+        <span class="chip {escape(row.state.value)}">{escape(_ui_state_text(row.state.value))}</span>
       </div>
     """
 
@@ -119,7 +124,7 @@ def _render_local_purge_task(task: LocalPurgeTask) -> str:
     return f"""
       <div class="state-row">
         <span><strong>{escape(_ui_text(task.task_type.value))}</strong><br><span class="muted">{escape(_ui_text(task.safe_reason or "metadata only"))}</span></span>
-        <span class="chip {escape(task.state.value)}">{escape(_ui_text(task.state.value))}</span>
+        <span class="chip {escape(task.state.value)}">{escape(_ui_state_text(task.state.value))}</span>
       </div>
     """
 
@@ -131,7 +136,7 @@ def _render_lifecycle_activity(activity: list) -> str:
         f"""
         <div class="state-row">
           <span><strong>{escape(_ui_text(item.event_type))}</strong><br><span class="muted">{escape(_ui_text(item.actor_label))} · {escape(_ui_text(item.safe_reason or "metadata only"))}</span></span>
-          <span class="chip {escape(item.outcome)}">{escape(_ui_text(item.outcome))}</span>
+          <span class="chip {escape(item.outcome)}">{escape(_ui_state_text(item.outcome))}</span>
         </div>
         """
         for item in activity
@@ -145,5 +150,5 @@ def render_deletion_index(rows, *, page, has_more, embedded, profile, csrf_token
         "cabinet/pages/deletion_index_content.html", rows=rows, page=page, has_more=has_more,
         base_path=base_path,
     )
-    return _page_shell("Удаления", content, embedded=embedded, profile=profile, csrf_token=csrf_token,
+    return _page_shell("Отчеты об удалении", content, embedded=embedded, profile=profile, csrf_token=csrf_token,
                        content_source="deletion_index.content")

@@ -1,6 +1,5 @@
 import re
 from datetime import UTC, datetime, timedelta
-from html import escape
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -879,7 +878,10 @@ def test_meeting_list_renders_exact_waiting_progress_action_and_empty_states() -
     )
 
     assert "Пока нет встреч" in first_empty
-    assert "Начните запись или загрузите готовый файл." in first_empty
+    assert "Загрузите готовую запись." in first_empty
+    assert "data-manual-upload-open" in first_empty
+    assert 'href="/download">Скачать приложение</a>' in first_empty
+    assert "Начните запись" not in first_empty
     assert "Ничего не найдено" in refined_empty
     assert "Измените запрос или сбросьте фильтры." in refined_empty
     assert 'aria-label="Сбросить поиск и фильтры"' in refined_empty
@@ -915,6 +917,61 @@ def test_refined_result_count_discloses_when_the_visible_page_is_truncated() -> 
 
     assert "Найдено:" not in unfiltered_page
     assert 'data-meeting-result-complete="false"' in unfiltered_page
+    assert "Показаны последние 1 встреч." in unfiltered_page
+    assert "data-meeting-list-more-link" in unfiltered_page
+
+
+def test_truncated_meeting_list_offers_more_and_keeps_filters() -> None:
+    response = MeetingListResponse(
+        items=[_item() for _ in range(3)],
+        filters=MeetingFilterState(q="синк", status="ready", access=None, sort="started_desc"),
+        generated_at=datetime.now(UTC),
+    )
+    response._has_more = True
+
+    page = render_meeting_list_page(
+        response, poll_url="/meetings?q=%D1%81%D0%B8%D0%BD%D0%BA&status=ready&limit=50", limit=50
+    )
+
+    assert "Показаны последние 3 встреч." in page
+    assert "Показать еще" in page
+    href = re.search(r'data-meeting-list-more-link href="([^"]+)"', page)
+    assert href is not None
+    assert "limit=100" in href.group(1)
+    assert "status=ready" in href.group(1)
+    assert "q=%D1%81%D0%B8%D0%BD%D0%BA" in href.group(1)
+    assert href.group(1).count("limit=") == 1
+
+    complete = MeetingListResponse(
+        items=[_item()],
+        filters=MeetingFilterState(q=None, status=None, access=None, sort="started_desc"),
+        generated_at=datetime.now(UTC),
+    )
+    assert "data-meeting-list-more" not in render_meeting_list_page(complete)
+
+    capped = render_meeting_list_page(response, limit=200)
+    assert "data-meeting-list-more-link" not in capped
+    assert "Уточните поиск или фильтры" in capped
+
+    oldest_first = MeetingListResponse(
+        items=[_item()],
+        filters=MeetingFilterState(q=None, status=None, access=None, sort="started_asc"),
+        generated_at=datetime.now(UTC),
+    )
+    oldest_first._has_more = True
+    assert "Показаны первые 1 встреч." in render_meeting_list_page(oldest_first)
+
+
+def test_expanded_meeting_list_marks_first_new_row_for_scroll() -> None:
+    response = MeetingListResponse(
+        items=[_item() for _ in range(60)],
+        filters=MeetingFilterState(q=None, status=None, access=None, sort="started_desc"),
+        generated_at=datetime.now(UTC),
+    )
+    page = render_meeting_list_page(response, limit=100)
+
+    assert page.count('id="meeting-list-first-new"') == 1
+    assert "data-meeting-list-more" not in page
 
 
 def test_deletion_feedback_precedes_list_and_client_focus_recovery_is_deterministic() -> None:
@@ -1014,13 +1071,15 @@ def test_empty_meeting_list_reuses_toolbar_upload_and_native_recording() -> None
     )
 
     assert "Пока нет встреч" in page
-    assert "Начните запись или загрузите готовый файл." in page
+    assert "Загрузите готовую запись." in page
+    assert "Начните запись" not in page
     assert "Первый запуск" not in page
     assert "Установите GRAF" not in page
     assert page.count("data-sidebar-download") == 1
-    assert page.count('href="/download"') == 1
+    # Пустое состояние даёт свои действия: загрузку и (в вебе) скачивание приложения.
+    assert page.count('href="/download"') == 2
     assert "data-manual-upload-empty-open" not in page
-    assert page.count("data-manual-upload-open") == 1
+    assert page.count("data-manual-upload-open") == 2
     assert "Подключить календари" not in page
 
 
@@ -1613,14 +1672,14 @@ def test_feature_159_download_and_profile_surface_contract_is_surface_aware() ->
         assert menu_match is not None
         menu = menu_match.group(0)
         ordered_labels = (
-            "Длинное синтетическое имя пользователя", "Вид", "Настройки", "Решение проблем", "Документация",
-            "Техническая поддержка", "Обратная связь", "Присоединиться к ТГ-каналу",
-            "Выйти",
+            "Длинное синтетическое имя пользователя", "Вид", "Настройки", "Выйти",
         )
         assert all(menu.index(label) < menu.index(ordered_labels[index + 1]) for index, label in enumerate(ordered_labels[:-1]))
         assert ">Аккаунт</strong>" not in menu
-        assert menu.count('role="separator"') == 3
-        assert menu.count('aria-disabled="true"') == 10
+        assert menu.count('role="separator"') == 2
+        # Пункты-заглушки без действия не показываем, пока у них нет ссылок.
+        assert menu.count('aria-disabled="true"') == 0
+        assert "disabled" not in menu.replace("<fieldset data-settings-inputs disabled>", "")
         assert f'href="{account_href}"' in menu
         assert f'href="{settings_href}"' in menu
         assert ('data-graf-app-quit' in menu) is quit_marker
@@ -1630,14 +1689,9 @@ def test_feature_159_download_and_profile_surface_contract_is_surface_aware() ->
         for label in (
             "Сообщить о проблеме", "Записать сетевой журнал", "Диагностика сети",
             "Начало работы", "Что нового", "Центр помощи", "Конфиденциальность и обмен данными",
-            "Техническая поддержка", "Обратная связь", "Присоединиться к ТГ-каналу",
+            "Техническая поддержка", "Обратная связь", "ТГ-канал",
         ):
-            expected_label = escape(label).replace("&#x27;", "&#39;")
-            assert re.search(
-                rf'<button[^>]+disabled[^>]+aria-disabled="true"[^>]*>.*?{re.escape(expected_label)}',
-                menu,
-                flags=re.DOTALL,
-            )
+            assert label not in menu
     assert 'data-account-preferences data-settings-autosave' in web
     assert 'data-account-preferences data-settings-autosave' in embedded
     assert 'aria-haspopup="menu"' not in web
@@ -1710,7 +1764,7 @@ def test_feature_159_settings_use_one_primary_sidebar_and_canonical_meetings_ret
     for embedded, meetings_href in ((False, "/meetings"), (True, "/desktop/meetings")):
         page = render_settings_page(embedded=embedded, category="account")
         assert page.count("data-settings-primary-nav>") == 1
-        assert page.count("data-settings-primary-nav-item") == 8
+        assert page.count("data-settings-primary-nav-item") == 10
         assert f'href="{meetings_href}"' in page
         assert page.count('data-settings-primary-nav-item="account"') == 1
         primary_sidebar = re.search(
@@ -2263,22 +2317,64 @@ def test_auth_page_composition_lives_in_templates() -> None:
     assert (CABINET_AUTH_TEMPLATES / "email_code.html").exists()
 
 
-def test_auth_pages_do_not_render_disabled_placeholders_as_links() -> None:
+def test_auth_pages_do_not_render_dead_controls_or_internal_jargon() -> None:
     login = render_login_page(workspace_id=uuid4(), providers=[])
     signup = render_signup_page(workspace_id=uuid4(), providers=[])
+    unconfigured_login = render_login_page(workspace_id=None, providers=[])
+    unconfigured_signup = render_signup_page(workspace_id=None, providers=[])
 
     for page in (login, signup):
         assert 'href="#"' not in page
-        assert 'aria-disabled="true"' in page
-        assert '<a class="mini-link is-disabled"' not in page
+        assert 'aria-disabled="true"' not in page
+        assert "<button" not in page.split('class="auth-planned"')[-1].split("</ul>")[0]
+        assert "SSO" not in page
+        assert "OAuth" not in page
+        assert "Зачем GRAF доступ к календарю?" not in page
+        # «Скоро» видно текстом на любой ширине, а не только в скрытой плашке.
+        assert "Появятся скоро:" in page
+        assert '<li class="auth-planned__item">' in page
+    for page in (unconfigured_login, unconfigured_signup):
+        assert "серверные настройки" not in page
+        assert "временно недоступ" in page
 
-    assert (
-        '<span class="mini-link is-disabled" aria-disabled="true">Войти через SSO</span>' in login
+
+def test_login_methods_sentence_lists_every_enabled_provider() -> None:
+    from types import SimpleNamespace
+
+    providers = [
+        SimpleNamespace(provider="yandex", enabled=True, label="Yandex"),
+        SimpleNamespace(provider="vk", enabled=True, label="VK"),
+    ]
+    both = render_login_page(workspace_id=uuid4(), providers=providers)
+    assert "Войти можно через Яндекс ID, VK ID, Mail.ru, Одноклассники или по коду из письма." in both
+
+    yandex_only = render_login_page(workspace_id=uuid4(), providers=providers[:1])
+    assert "Mail.ru" not in yandex_only.split("auth-signup")[1]
+    assert "Войти можно через Яндекс ID или по коду из письма." in yandex_only
+
+    none = render_login_page(workspace_id=uuid4(), providers=[])
+    assert "Войти можно по коду из письма." in none
+
+
+def test_email_code_page_states_the_real_code_lifetime() -> None:
+    from twobrain_rec_server.cabinet.auth_rendering import render_email_code_page
+
+    page = render_email_code_page(
+        email="synthetic@example.test",
+        state_nonce="synthetic-nonce",
+        next_path="/meetings",
+        code_ttl_seconds=900,
     )
-    assert (
-        '<span class="mini-link auth-help is-disabled" aria-disabled="true">'
-        "Зачем GRAF доступ к календарю?</span>" in signup
+    assert "Код действует 15 минут." in page
+    assert "ограниченное время" not in page
+    assert "Код действует 1 минуту." in render_email_code_page(
+        email="synthetic@example.test", state_nonce="n", next_path="/meetings", code_ttl_seconds=60
     )
+    unknown = render_email_code_page(
+        email="", state_nonce="", next_path="/meetings", error="email_code_expired"
+    )
+    assert 'placeholder="name@company.ru"' in unknown
+    assert "you@example.com" not in unknown
 
 
 def test_auth_pages_link_to_current_product_terms_and_privacy_notice() -> None:
@@ -2561,7 +2657,6 @@ def test_playback_timeline_keeps_full_width_lanes_and_separate_speaker_manager()
     assert ".speaker-manager-popover[hidden]" in css
     assert "row-gap: 1px;" in css
     assert "max-height: 120px;" in css
-    assert ".speaker-timeline-hint" in css
     assert "overflow-wrap: anywhere;" in css
     assert "data-speaker-name-open" in script
     assert "data-speaker-manager-toggle" in script
@@ -3609,8 +3704,11 @@ def test_120_meeting_detail_renders_one_accessible_metadata_only_export_dialog()
         embedded=True,
     )
 
-    assert page.count("data-export-dialog-open") == 1
-    assert 'aria-controls="content-export-dialog"' in page
+    # One dialog ("Экспорт и файлы"), reachable from the actions menu and from "Сведения → Файлы".
+    assert page.count("data-export-dialog-open") == 2
+    assert page.count('id="content-export-dialog"') == 1
+    assert page.count('aria-controls="content-export-dialog"') == 2
+    assert "Экспорт и файлы" in page
     assert 'aria-labelledby="content-export-title"' in page
     assert 'id="content-export-title" tabindex="-1" data-export-dialog-title' in page
     assert f'data-processing-result-id="{result_id}"' in page
