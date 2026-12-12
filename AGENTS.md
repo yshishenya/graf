@@ -117,13 +117,17 @@ third-party asset-provenance review.
 ## Validation and release
 
 Use `release-and-validation.md` for the selected lane and closeout evidence.
-Default PR validation requires GitHub Actions `governance-fast`, `macos-pr` and
-`pr-metadata`, bound to the exact PR SHA and checked base. Use the common
+Since 2026-12-12 `governance-fast`, `macos-pr` and `pr-metadata` still run on PRs but no
+longer block merge (owner decision; protection backup in `.dev/`). When their evidence is
+wanted, it is bound to the exact PR SHA and checked base. Use the common
 `scripts/validate-pr-checks.py` for current evidence; text-only edits do not rerun code. `infra/scripts/ci-local.sh --fast` / `--full` remain
 available as local diagnostic/fallback lanes; `infra/scripts/cd-remote.sh
 --dry-run` is required before production execution.
 
-Выпуск сервера — одна команда: `scripts/ship.py` (проверки и пробный прогон) и
+Ручная выкладка владельца: `scripts/deploy.sh` (чистый master, без ожидания CI, около 5 минут);
+не возвращай блокирующие проверки и ожидание CI без прямой просьбы владельца.
+
+Выпуск сервера с полным CI и тегом — одна команда: `scripts/ship.py` (проверки и пробный прогон) и
 `scripts/ship.py --deploy` (выкладка и публикация). Она берёт текущий коммит master
 и его полный CI, который `master-full` сам запускает после каждого слияния. Отдельного
 PR подготовки и ручной заморозки кандидата нет. Красный полный CI на master — дефект

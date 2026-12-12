@@ -156,6 +156,20 @@ def test_public_html_security_headers_discovery_and_canonical_are_shared() -> No
         assert f"https://rec.2brain.pro{path}" in sitemap.text
 
 
+def test_public_stylesheet_uses_the_preloaded_font_fingerprints() -> None:
+    css = (PUBLIC_STATIC_DIR / "landing.css").read_text(encoding="utf-8")
+
+    with TestClient(create_app(Settings())) as client:
+        for subset in ("cyrillic", "latin"):
+            url = public_static_asset_url(f"fonts/onest-{subset}.woff2")
+            css_url = url.removeprefix(f"{PUBLIC_STATIC_URL}/")
+            assert f"url('{css_url}')" in css
+
+            font = client.get(url)
+            assert font.status_code == 200
+            assert font.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
 def test_fingerprinted_public_static_assets_have_immutable_cache_only_with_version() -> None:
     app = create_app(Settings())
     with TestClient(app) as client:

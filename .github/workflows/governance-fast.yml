@@ -260,10 +260,8 @@ jobs:
           while IFS= read -r path; do
             if [[ "$(classify_path "$path")" == server || "$path" == infra/scripts/prepare-ci-apt.sh || "$path" == infra/scripts/prepare-ci-browser.py ]]; then
               source infra/scripts/prepare-ci-apt.sh
-              if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
-                sudo apt-get update
-                sudo apt-get install -y --no-install-recommends ffmpeg
-              fi
+              source infra/scripts/install-ci-ffmpeg.sh
+              install_ci_ffmpeg
               ffmpeg -nostdin -version >/dev/null
               ffprobe -version >/dev/null
               npm ci --ignore-scripts --prefix apps/server/tests/browser

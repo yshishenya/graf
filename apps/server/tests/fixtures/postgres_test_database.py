@@ -6,6 +6,7 @@ import re
 import subprocess
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -395,6 +396,12 @@ def isolated_cluster_container_name(database_url: str) -> str:
 @pytest.fixture
 def postgres_isolated_cluster_database_url() -> Iterator[str]:
     """Own a cluster for proofs that create the fixed production role names."""
+    with isolated_postgres_cluster() as url:
+        yield url
+
+
+@contextmanager
+def isolated_postgres_cluster(*, tls_directory: Path | None = None) -> Iterator[str]:
     suffix = uuid4().hex
     container = f"{ISOLATED_CLUSTER_CONTAINER_PREFIX}{suffix}"
     database = f"{TEST_DATABASE_PREFIX}{suffix}"
@@ -440,6 +447,19 @@ def postgres_isolated_cluster_database_url() -> Iterator[str]:
         cleanup_needed = False
         print("postgres_bootstrap stage=cleanup status=confirmed")
 
+    startup = ["postgres:17-alpine"]
+    if tls_directory is not None:
+        startup = [
+            "--pull=never", "--tmpfs", "/run/graf-tls:rw",
+            "--mount", f"type=bind,source={tls_directory},target=/graf-test-certs,readonly",
+            "--entrypoint", "sh", "postgres:17-alpine", "-eu", "-c",
+            "cp /graf-test-certs/server.crt /graf-test-certs/server.key /run/graf-tls/; "
+            "chown postgres:postgres /run/graf-tls/server.crt /run/graf-tls/server.key; "
+            "chmod 0600 /run/graf-tls/server.key; "
+            "exec /usr/local/bin/docker-entrypoint.sh postgres -c ssl=on "
+            "-c ssl_cert_file=/run/graf-tls/server.crt -c ssl_key_file=/run/graf-tls/server.key",
+        ]
+
     try:
         for attempt in (1, 2):
             stage = "start"
@@ -451,7 +471,7 @@ def postgres_isolated_cluster_database_url() -> Iterator[str]:
                     ["docker", "run", "--detach", "--rm", "--name", container,
                      "--env", "POSTGRES_DB=postgres", "--env", "POSTGRES_USER=twobrain_rec",
                      "--env", "POSTGRES_PASSWORD", "--tmpfs", "/var/lib/postgresql/data:rw",
-                     "--publish", "127.0.0.1::5432", "postgres:17-alpine"],
+                     "--publish", "127.0.0.1::5432", *startup],
                     capture_output=True, text=True, check=False,
                     timeout=start_timeout,
                     env={**os.environ, "POSTGRES_PASSWORD": password},
@@ -496,7 +516,11 @@ def postgres_isolated_cluster_database_url() -> Iterator[str]:
         if port_result.returncode or not match or not 0 < int(match[1]) < 65536:
             pytest.fail("isolated bootstrap PostgreSQL must expose a loopback port", pytrace=False)
         url = f"postgresql+asyncpg://twobrain_rec:{password}@127.0.0.1:{match[1]}/{database}"
-        prepare_schema(url)
+        with pytest.MonkeyPatch.context() as environment:
+            if tls_directory is not None:
+                environment.setenv("PGSSLMODE", "verify-full")
+                environment.setenv("PGSSLROOTCERT", str(tls_directory / "ca.crt"))
+            prepare_schema(url)
         yield url
     finally:
         if cleanup_needed:

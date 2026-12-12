@@ -611,6 +611,7 @@ case "$*" in
 esac
 ''')
     shutil.copy2(ROOT / "infra/scripts/prepare-ci-browser.py", runner.parent)
+    shutil.copy2(ROOT / "infra/scripts/install-ci-ffmpeg.sh", runner.parent)
     browser.chmod(0o755)
     apt = tmp_path / "apt"
     parent = apt / "sources.list.d"
@@ -879,7 +880,7 @@ ffprobe() { printf 'ffprobe\n' >> "$PREP_EVENTS"; [[ "$TOOLS_STATE" != broken-ff
            "CHANGED_PATH": {"non-server": "README.md", "helper-change": "infra/scripts/prepare-ci-apt.sh",
                             "browser-helper-change": "infra/scripts/prepare-ci-browser.py",
                             "other-infra": "infra/scripts/ci-local.sh"}.get(tools_state, "apps/server/src/example.py"),
-           "TOOLS_STATE": tools_state, "PREP_EVENTS": str(events), "ROOT_MODEL": str(model),
+           "TOOLS_STATE": tools_state, "PREP_EVENTS": str(events), "ROOT_MODEL": str(model), "GRAF_APT_PAUSE_SECONDS": "0",
            "APT_SOURCE": str(source), "APT_PARENT": str(parent), "APT_KEY": str(key),
            "GITHUB_ACTIONS": "true", "RUNNER_OS": "Linux",
            "RUNNER_ENVIRONMENT": "self-hosted" if tools_state == "self-hosted" else "github-hosted",
@@ -983,11 +984,15 @@ ffprobe() { printf 'ffprobe\n' >> "$PREP_EVENTS"; [[ "$TOOLS_STATE" != broken-ff
     assert not list(parent.glob(".ubuntu.sources-*"))
     assert not list(key_parent.glob(".ubuntu-keyring-*"))
     installs = [row for row in rows if row.startswith("apt-get")]
-    if tools_state in {"missing-ffmpeg", "missing-ffprobe", "install-failed"}:
+    # A failing package source is tried three times, in the fast lane and in the full check alike.
+    tries = 3
+    if tools_state in {"missing-ffmpeg", "missing-ffprobe"}:
         assert len(installs) == 2 and installs[0] == "apt-get update"
         assert installs[1].endswith("ffmpeg")
+    elif tools_state == "install-failed":
+        assert len(installs) == 2 * tries and installs[0] == "apt-get update" and installs[1].endswith("ffmpeg")
     elif tools_state == "update-failed":
-        assert installs == ["apt-get update"]
+        assert installs == ["apt-get update"] * tries
     else:
         assert installs == []
     if tools_state in helper_failures | {"update-failed", "install-failed", "broken-ffmpeg", "broken-ffprobe"}:

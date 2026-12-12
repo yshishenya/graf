@@ -1195,6 +1195,25 @@ if [[ -z "$backup_reference" ]]; then
   echo "reason=backup_reference_missing"
   exit 1
 fi
+# Every backup copies the whole object store (15 GB and growing), and nothing
+# else ever removed them: the daily prune timer was never installed on the
+# server, so releases filled the disk. The fresh backup above is verified, so
+# keep it plus the two before it and drop the rest, and untag the release images
+# no recent attempt needs. Housekeeping never blocks or fails a release.
+prune_old_backups() {
+  TWOBRAIN_BACKUP_ROOT="$(dirname "$backup_reference")" \
+    infra/scripts/prune-rec-backups.sh --execute --keep-last 3
+}
+prune_old_release_images() {
+  python3 infra/scripts/prune-retained-images.py --execute --keep-attempts 5
+}
+prune_old_backups >/tmp/twobrain-rec-prune-backups.out 2>&1 \
+  && echo "backup_prune=pass $(tr '\n' ' ' </tmp/twobrain-rec-prune-backups.out)" \
+  || echo "backup_prune=failed (the release goes on)"
+prune_old_release_images >/tmp/twobrain-rec-prune-images.out 2>&1 \
+  && echo "image_prune=pass $(tr '\n' ' ' </tmp/twobrain-rec-prune-images.out)" \
+  || echo "image_prune=failed (the release goes on)"
+rm -f /tmp/twobrain-rec-prune-backups.out /tmp/twobrain-rec-prune-images.out
 # The restore rehearsal is no longer part of the release: it restores the whole
 # database and object store into disposable targets and dominated release time.
 # It now runs on a schedule instead (`.github/workflows/backup-restore-

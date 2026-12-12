@@ -10,7 +10,7 @@ from sqlalchemy import event, literal, select
 
 from tests.contract.test_ingest_openapi_contract import auth_headers
 from tests.fakes.auth_contexts import USER_ID, WORKSPACE_ID
-from tests.fixtures.cabinet import SAFE_TRANSCRIPT_TEXT, seed_cabinet_meetings
+from tests.fixtures.cabinet import SAFE_TRANSCRIPT_TEXT, create_ready_meeting, seed_cabinet_meetings
 from tests.fixtures.cabinet_access import (
     SHARED_USER_ID,
     add_workspace_user,
@@ -422,19 +422,25 @@ def test_detail_second_read_observes_access_change_in_same_session(client, chang
 
 
 def test_detail_source_and_selected_template_match_original_helper(client, monkeypatch):
-    meeting_id = seed_cabinet_meetings(client).ready_id
-    source_id = _publish_summary(client, meeting_id, custom=True)
+    first = seed_cabinet_meetings(client).ready_id
+    second = create_ready_meeting(client, "cabinet-second-ready", "Вторая встреча")
+    cases = [
+        (first, "detail-budget-personal", _publish_summary(client, first, custom=True)),
+        (second, "graf-auto-v1", _publish_summary(client, second)),
+    ]
 
     async def original_reads(*_args, **_kwargs):
         return None
 
     async def scenario():
         async with client.app_state["sessionmaker"]() as db:
-            args = dict(workspace_id=WORKSPACE_ID, meeting_id=meeting_id, viewer_user_id=USER_ID,
-                        selected_summary_template_key="detail-budget-personal", source_result_id=source_id)
-            actual = await queries.get_cabinet_meeting_review(db, **args)
-            monkeypatch.setattr(queries, "_prefetch_meeting_review_reads", original_reads)
-            expected = await queries.get_cabinet_meeting_review(db, **args)
-            assert actual is not None and expected is not None
-            assert actual.model_dump(mode="json") == expected.model_dump(mode="json")
+            for meeting_id, template_key, source_id in cases:
+                args = dict(workspace_id=WORKSPACE_ID, meeting_id=meeting_id, viewer_user_id=USER_ID,
+                            selected_summary_template_key=template_key, source_result_id=source_id)
+                actual = await queries.get_cabinet_meeting_review(db, **args)
+                with monkeypatch.context() as patch:
+                    patch.setattr(queries, "_prefetch_meeting_review_reads", original_reads)
+                    expected = await queries.get_cabinet_meeting_review(db, **args)
+                assert actual is not None and expected is not None
+                assert actual.model_dump(mode="json") == expected.model_dump(mode="json")
     client.portal.call(scenario)

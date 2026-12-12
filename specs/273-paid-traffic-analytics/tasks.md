@@ -341,6 +341,7 @@ T088, T090 и T093 не назначаются дублирующие задач
 - [ ] T104 Заполнить out-of-git `GRAF_ANALYTICS_ALERT_OWNER_*` конкретными владельцами, синхронизировать rules-файл, выполнить channel-outage/drill с fallback и записать redacted receipt; отсутствие имени должно блокировать readiness (FR-055, FR-056; partial)
 - [ ] T105 Проверить внешние опубликованные копии consent text и provider-facing copy на редакцию `2026-10-22.1`, записать metadata-only receipt и блокировать launch при расхождении (FR-046; partial)
 - [ ] T106 Перед каждым side-effect writer уровня 1, 2 и 3, включая public relay и Yandex/PostHog delivery, вычислять текущее withdrawal-aware legal-basis решение и fail-closed прекращать запись или отправку после отзыва основания; покрыть каждый writer contract-тестом (FR-048, FR-049; partial)
+  - Публичный браузерный срез: `apps/server/src/twobrain_rec_server/public/static/public/analytics.js` и `apps/server/tests/browser/public-consent-control.test.cjs`. Одно чтение на загрузке и при возврате с прежним выбором; новое изменение или потеря выбора из другой вкладки учитываются отдельно. Сохранение, прерванное уходом в кэш, проверить с задержанными `revoke` и `grant` по сценарию 5. Принятие среза не закрывает остальные writers (FR-003, FR-059; #7696).
 - [ ] T107 Исправить trace отказа рекламной передачи так, чтобы сохранялись `transfer_ref` и фактический `refused_at`, а `append_advertising_transfer_lines` выполнял идемпотентную дедупликацию и атомарную запись при повторе/сбое/конкуренции; добавить regression-тесты (FR-049; partial)
 
 ## Phase 11: Convergence — ограничение кардинальности публичной атрибуции
@@ -671,6 +672,18 @@ Refs #7696/#7698; это не каноническое соответствие 
 Новых задач/закрытий нет. Учебный PASS и новый технический выпуск
 не включают writer и не закрывают T113 либо коммерческие критерии.
 
+Для существующей T113 (#7804, частичный PR #8172) уточнение C1–C4:
+общий срок и ограничитель в `infra/scripts/rehearse-rec-restore.sh`,
+`infra/scripts/rec-object-verify.py` → публикация до срока. Строгую
+квитанцию в `infra/scripts/rehearse-restore-scheduled.sh` можно проверять
+отдельно с подставным SSH. Общая приёмка требует связанного результата.
+Проверки в
+`apps/server/tests/integration/test_deployment_restore_safety.py`,
+`apps/server/tests/integration/test_deployment_object_restore.py` и
+`apps/server/tests/unit/test_rec_object_verify.py`.
+До внедрения требуются независимый чеклист и scoped analyze. Выполнение
+подтверждается матрицей C1–C4, ревью исходника и проверками текущих SHA.
+
 ### Журнал репетиции T113 — 09.12.2026
 
 Существующая T113, [#7804](https://github.com/yshishenya/graf/issues/7804):
@@ -797,3 +810,13 @@ capacity, actual rights, legal/provider/browser readback и операционн
 ## Phase 17: Convergence — просмотр карт 16.11.2026
 
 - [X] T122 [US2] (Issue #8058) Разрешить безопасный просмотр карт только двух automatic replay страниц в официальных HTTPS окнах Метрики: `apps/server/src/twobrain_rec_server/public/{analytics,templates}.py`, `public/static/public/metrica.js`; сохранить CSP/X-Frame-Options остальных страниц и блокировку посторонних frame. Проверки границ заголовков в `apps/server/tests/unit/test_public_analytics.py`, trusted/untrusted frame в `apps/server/tests/browser/public-metrica-automatic.test.cjs`; независимый пересмотр требований и кода. Основание — официальный раздел «Показ данных в iframe» документации карт; фактический показ остаётся T121.
+
+## Закрытый отчёт T123
+
+- [ ] T123 [US3] [#8114](https://github.com/yshishenya/graf/issues/8114)
+  Подготовить `infra/scripts/product-analytics-monitor.py` и соседний
+  `infra/scripts/product-analytics-monitor.sql`. Покрыть MON-001–MON-007
+  в `apps/server/tests/unit/test_product_analytics_monitor.py` и
+  `apps/server/tests/contract/test_product_analytics_monitor.py`.
+  После независимого ревью требований и анализа выполнить учебную
+  проверку, ревью кода, точные проверки PR и разрешённый рабочий запуск.
