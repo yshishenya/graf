@@ -1,3 +1,4 @@
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -134,12 +135,17 @@ class AuditEvent:
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
+_MAX_RETAINED_AUDIT_EVENTS = 1000
+
+
 class InMemoryIngestStore:
     def __init__(self) -> None:
         self.meetings: dict[UUID, MeetingRecord] = {}
         self.meetings_by_local_id: dict[tuple[UUID, UUID, str], UUID] = {}
         self.sessions: dict[UUID, UploadSessionRecord] = {}
-        self.audit_events: list[AuditEvent] = []
+        # Nothing reads these events back (they are persisted by the caller);
+        # keep only a bounded tail so a long-running process does not grow.
+        self.audit_events: deque[AuditEvent] = deque(maxlen=_MAX_RETAINED_AUDIT_EVENTS)
 
     def create_or_get_meeting(
         self,
