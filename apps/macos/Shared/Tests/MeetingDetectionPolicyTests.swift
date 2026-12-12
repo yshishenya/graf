@@ -9,7 +9,7 @@ import XCTest
 final class MeetingDetectionPolicyTests: XCTestCase {
     func testAutomaticRecordingRuleLabelsAndDefaultResolution() {
         XCTAssertEqual(AutomaticRecordingRule.always.displayName, "Всегда")
-        XCTAssertEqual(AutomaticRecordingRule.ask.displayName, "Спрашивать")
+        XCTAssertEqual(AutomaticRecordingRule.ask.displayName, "Записывать после отсчёта")
         XCTAssertEqual(AutomaticRecordingRule.never.displayName, "Никогда")
         XCTAssertEqual(MeetingDetectionSettings().recordingRule(for: "zoom"), .ask)
     }

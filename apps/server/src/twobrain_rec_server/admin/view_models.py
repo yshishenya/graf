@@ -55,6 +55,7 @@ def build_overview_view(
     workspace_name: str,
     actor_role: str,
     overview: dict[str, Any],
+    **extra: Any,
 ) -> SimpleNamespace:
     return _page_view(
         page_title="Администрирование",
@@ -62,6 +63,7 @@ def build_overview_view(
         actor_role=actor_role,
         active="overview",
         overview=overview,
+        **extra,
     )
 
 
@@ -71,6 +73,7 @@ def build_users_view(
     actor_role: str,
     users: dict[str, Any],
     filters: dict[str, Any] | None = None,
+    **extra: Any,
 ) -> SimpleNamespace:
     return _page_view(
         page_title="Пользователи",
@@ -79,6 +82,7 @@ def build_users_view(
         active="users",
         users=users,
         filters=filters or users.get("filters", {}),
+        **extra,
     )
 
 
@@ -87,6 +91,7 @@ def build_user_detail_view(
     workspace_name: str,
     actor_role: str,
     user: dict[str, Any],
+    **extra: Any,
 ) -> SimpleNamespace:
     return _page_view(
         page_title="Пользователь",
@@ -94,6 +99,7 @@ def build_user_detail_view(
         actor_role=actor_role,
         active="users",
         user=user,
+        **extra,
     )
 
 
@@ -103,6 +109,7 @@ def build_files_view(
     actor_role: str,
     files: dict[str, Any],
     filters: dict[str, Any] | None = None,
+    **extra: Any,
 ) -> SimpleNamespace:
     return _page_view(
         page_title="Файлы",
@@ -111,6 +118,7 @@ def build_files_view(
         active="files",
         files=files,
         filters=filters or files.get("filters", {}),
+        **extra,
     )
 
 
@@ -119,6 +127,7 @@ def build_file_detail_view(
     workspace_name: str,
     actor_role: str,
     file: dict[str, Any],
+    **extra: Any,
 ) -> SimpleNamespace:
     return _page_view(
         page_title="Файл встречи",
@@ -126,6 +135,7 @@ def build_file_detail_view(
         actor_role=actor_role,
         active="files",
         file=file,
+        **extra,
     )
 
 
@@ -134,6 +144,7 @@ def build_balance_view(
     workspace_name: str,
     actor_role: str,
     usage: dict[str, Any],
+    **extra: Any,
 ) -> SimpleNamespace:
     return _page_view(
         page_title="Использование и лимиты",
@@ -141,6 +152,7 @@ def build_balance_view(
         actor_role=actor_role,
         active="balance",
         usage=usage,
+        **extra,
     )
 
 
@@ -150,6 +162,7 @@ def build_metrics_view(
     actor_role: str,
     metrics: dict[str, Any],
     filters: dict[str, Any] | None = None,
+    **extra: Any,
 ) -> SimpleNamespace:
     return _page_view(
         page_title="Метрики",
@@ -171,6 +184,7 @@ def build_metrics_view(
             },
         ),
         filters=filters or {},
+        **extra,
     )
 
 
@@ -179,6 +193,7 @@ def build_audit_view(
     workspace_name: str,
     actor_role: str,
     audit: dict[str, Any],
+    **extra: Any,
 ) -> SimpleNamespace:
     return _page_view(
         page_title="Аудит",
@@ -187,6 +202,7 @@ def build_audit_view(
         active="audit",
         audit=audit,
         filters=audit.get("filters", {}),
+        **extra,
     )
 
 
@@ -195,6 +211,7 @@ def build_meeting_detection_view(
     workspace_name: str,
     actor_role: str,
     meeting_detection: dict[str, Any],
+    **extra: Any,
 ) -> SimpleNamespace:
     return _page_view(
         page_title="ВКС-детектор",
@@ -202,4 +219,21 @@ def build_meeting_detection_view(
         actor_role=actor_role,
         active="meeting-detection",
         meeting_detection=meeting_detection,
+        **extra,
+    )
+
+
+def build_error_view(
+    *,
+    workspace_name: str,
+    actor_role: str,
+    page_title: str,
+    active: str,
+) -> SimpleNamespace:
+    """Navigation shell for error pages that still know the workspace."""
+    return _page_view(
+        page_title=page_title,
+        workspace_name=workspace_name,
+        actor_role=actor_role,
+        active=active,
     )

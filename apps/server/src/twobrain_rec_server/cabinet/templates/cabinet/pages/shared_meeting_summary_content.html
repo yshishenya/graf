@@ -6,7 +6,7 @@
     <p class="meeting-about"><span class="meeting-meta-label">{{ 'О чем встреча' if protocol_about else 'Тип встречи' }}:</span> {{ protocol.meeting_type }}</p>
     {% endif %}
     <p class="muted">
-      {% if time_is_upload %}Загружено {% endif %}{{ user_time_element(occurred_at, show_zone=True) }} · {{ (duration_seconds // 60) }} мин
+      {% if time_is_upload %}Загружено {% endif %}{{ user_time_element(occurred_at, show_zone=True) }} · {{ format_duration(duration_seconds) }}
     </p>
     {% if protocol %}
     <p class="meeting-participants"><span class="meeting-meta-label">Участники:</span> {{ protocol.participants | join(', ') or 'Не определено' }}</p>

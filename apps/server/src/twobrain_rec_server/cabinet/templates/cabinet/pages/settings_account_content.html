@@ -1,5 +1,4 @@
 {% import "cabinet/components/sections.html" as sections %}
-{% import "cabinet/components/account_navigation.html" as account_ui %}
 {% import "cabinet/components/primitives.html" as ui %}
 {% import "cabinet/components/icons.html" as icons %}
 <main id="cabinet-main" class="cabinet-main" tabindex="-1">
@@ -7,7 +6,6 @@
     <div class="settings-page__content">
     {{ ui.settings_header("Аккаунт") }}
     {% if billing_return_path %}<p><a class="button quiet" href="{{ billing_return_path }}">Вернуться к оплате</a></p>{% endif %}
-    {% if show_account_navigation %}{{ account_ui.navigation(embedded=embedded, active=account_active, csrf_token=csrf_token) }}{% endif %}
     {% if account_outcome %}
     <section class="settings-status{% if account_outcome.kind == 'error' %} settings-status--error{% elif account_outcome.kind == 'warning' %} settings-status--warning{% endif %}" role="{{ 'alert' if account_outcome.kind == 'error' else 'status' }}" tabindex="-1" data-outcome-focus aria-labelledby="account-outcome-title">
       <h2 id="account-outcome-title">{{ account_outcome.title }}</h2>
@@ -151,9 +149,10 @@
         <form class="settings-confirmation-form" action="{{ account_path }}/close" method="post">
           {{ sections.csrf_field(csrf_token) }}
           <p id="account-close-help" class="muted">Закроем через 7 дней. До этого можно отменить. Новые списания отключатся. {{ ui.tooltip("account-close-access", "До закрытия доступ к аккаунту и данным сохраняется.", "Что будет с доступом и данными") }}</p>
+          <p id="account-close-effects" class="muted">Что произойдет после закрытия: доступ к аккаунту прекратится, платный тариф закончится, а все ваши встречи вместе с записями, расшифровками и итогами будут поставлены на удаление. Вернуть их после закрытия нельзя. Копии, которыми вы уже поделились за пределами GRAF, мы удалить не можем. Если в пространстве есть другие участники, сначала передайте им пространство. Подробнее: <a href="/privacy">Политика обработки персональных данных</a>.</p>
           <label class="field-label" for="account-close-confirm">Введите «Закрыть аккаунт»</label>
           <div class="settings-form-actions">
-            <input id="account-close-confirm" name="confirm_close" type="text" required pattern="Закрыть аккаунт" autocomplete="off" aria-describedby="account-close-help">
+            <input id="account-close-confirm" name="confirm_close" type="text" required pattern="Закрыть аккаунт" title="Введите точно: Закрыть аккаунт" autocomplete="off" aria-describedby="account-close-help account-close-effects">
             <button class="button quiet" type="submit">Закрыть через 7 дней</button>
           </div>
         </form>

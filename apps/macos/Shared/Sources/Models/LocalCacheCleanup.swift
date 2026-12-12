@@ -206,7 +206,7 @@ public enum LocalCacheCleanupCopy {
     public static let accessibilityConfirmation =
         "Подтвердите удаление локальной копии транскрипции. Серверная встреча не удаляется."
 
-    public static let cacheTitle = "Локальный кэш"
+    public static let cacheTitle = "Локальные копии"
     public static let cacheExplanation =
         "GRAF может автоматически удалять только локальные файлы транскрипции подтверждённых записей. " +
         "Аудио для прослушивания и описание записи остаются."
@@ -218,14 +218,14 @@ public enum LocalCacheCleanupCopy {
     public static let autoEvictionOperatorOverride =
         "Автоматическая очистка временно отключена администратором."
     public static let cacheWarning =
-        "Локальный кэш заполняется. Старые подтверждённые файлы транскрипции будут очищены автоматически."
+        "Локальные копии занимают много места. Старые подтверждённые файлы транскрипции будут удалены автоматически."
 
     public static func spaceLine(size: String) -> String {
         "Освободится: \(size)."
     }
 
     public static func confirmButtonTitle(size: String) -> String {
-        "Освободить \(size)"
+        "Удалить текст, освободить \(size)"
     }
 
     public static func evictionResult(size: String) -> String {
@@ -237,7 +237,7 @@ public enum LocalCacheCleanupCopy {
     }
 
     public static func accessibilityStatus(used: String, budget: String) -> String {
-        "Локальный кэш: занято \(used) из \(budget)."
+        "Локальные копии: занято \(used) из \(budget)."
     }
 
     public static func accessibilityToggle(detail: String) -> String {

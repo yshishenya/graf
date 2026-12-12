@@ -10,7 +10,7 @@ std::string statusText(SessionState state) {
     case SessionState::ready: return "Готово к записи";
     case SessionState::starting: return "Запуск записи";
     case SessionState::recording: return "Идёт запись";
-    case SessionState::paused: return "Запись на паузе";
+    case SessionState::paused: return "Идёт запись · микрофон выключен";
     case SessionState::degraded: return "Запись ограничена";
     case SessionState::stopping: return "Остановка записи";
     case SessionState::finalizing: return "Сохранение записи";

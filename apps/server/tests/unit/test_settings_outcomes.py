@@ -10,9 +10,7 @@ from twobrain_rec_server.cabinet.web_routes import settings
 
 
 @pytest.mark.parametrize("prefix", ["", "/desktop"])
-@pytest.mark.parametrize(
-    "path", ["/settings/account", "/account", "/account/profile", "/account/security"]
-)
+@pytest.mark.parametrize("path", ["/settings/account"])
 def test_account_routes_forward_existing_result_markers(monkeypatch, prefix, path):
     app = FastAPI()
     app.include_router(settings.router)

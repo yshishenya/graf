@@ -1,3 +1,4 @@
+import re
 from html.parser import HTMLParser
 from pathlib import Path
 from struct import unpack
@@ -87,7 +88,8 @@ def test_public_download_template_exposes_one_universal_installer() -> None:
     assert "graf-local.pkg" not in content
     assert "arm64" not in content.lower()
     assert "x86_64" not in content.lower()
-    assert content.count('data-platform-status="planned"') == 2
+    assert content.count('data-platform-status="planned"') == 1
+    assert 'data-platform="linux"' not in content
 
 
 def test_public_downloads_use_read_only_runtime_mount_outside_git() -> None:
@@ -179,3 +181,44 @@ def test_fingerprinted_public_static_assets_have_immutable_cache_only_with_versi
     assert fingerprinted.status_code == stable.status_code == 200
     assert fingerprinted.headers["cache-control"] == "public, max-age=31536000, immutable"
     assert stable.headers["cache-control"] == "no-cache"
+
+
+def _hex_to_rgb(value: str) -> tuple[int, int, int]:
+    value = value.lstrip("#")
+    return (int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16))
+
+
+def _luminance(rgb: tuple[float, float, float]) -> float:
+    def channel(v: float) -> float:
+        v /= 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (channel(v) for v in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _contrast(foreground: str, background: tuple[float, float, float]) -> float:
+    lighter, darker = sorted(
+        (_luminance(_hex_to_rgb(foreground)), _luminance(background)), reverse=True
+    )
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def test_public_landing_css_has_no_text_below_12px() -> None:
+    css = (PUBLIC_STATIC_DIR / "landing.css").read_text(encoding="utf-8")
+
+    sizes = [int(size) for size in re.findall(r"font-size:\s*(\d+)px", css)]
+    assert sizes and min(sizes) >= 12
+
+
+def test_public_price_condition_text_is_readable() -> None:
+    css = (PUBLIC_STATIC_DIR / "landing.css").read_text(encoding="utf-8")
+    rule = re.search(r"\.price-foot\s*\{([^}]*)\}", css)
+    assert rule
+    size = re.search(r"font-size:\s*(\d+)px", rule.group(1))
+    color = re.search(r"color:\s*(#[0-9a-fA-F]{6})", rule.group(1))
+    assert size and color
+    # Price card background: rgba(255,255,255,.82) over the pale purple section.
+    card = tuple(255 * 0.82 + c * 0.18 for c in _hex_to_rgb("#eee7ff"))
+    assert int(size.group(1)) >= 13
+    assert _contrast(color.group(1), card) >= 4.5

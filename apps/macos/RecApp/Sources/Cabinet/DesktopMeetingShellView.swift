@@ -861,14 +861,14 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
             Button(role: .destructive, action: onStopRecording) {
                 Image(systemName: "stop.fill")
                     .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .bold))
-                    .foregroundStyle(DesktopDesignTokens.accentForeground)
+                    .foregroundStyle(DesktopDesignTokens.onRed)
                     .frame(
                         width: DesktopMeetingShellChrome.compactRailActionHitSize,
                         height: DesktopMeetingShellChrome.compactRailActionHitSize
                     )
                     .background(
                         RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.control, style: .continuous)
-                            .fill(DesktopDesignTokens.red.opacity(0.88))
+                            .fill(DesktopDesignTokens.red)
                     )
             }
             .buttonStyle(.plain)
@@ -1242,7 +1242,7 @@ public struct DesktopMeetingShellCabinetStatusPresentation: Equatable, Sendable 
                 systemImage: "clock",
                 tone: .neutral
             )
-        case .offline, .timeout:
+        case .offline, .timeout, .serverUnavailable:
             return DesktopMeetingShellCabinetStatusPresentation(
                 tileTitle: "Сервер недоступен",
                 tileDetail: "Записи остаются на этом Mac",
@@ -1266,21 +1266,21 @@ public struct DesktopMeetingShellCabinetStatusPresentation: Equatable, Sendable 
         case .accessDenied:
             return DesktopMeetingShellCabinetStatusPresentation(
                 tileTitle: "Нет доступа",
-                tileDetail: "Проверьте права",
+                tileDetail: "Обратитесь к владельцу пространства",
                 systemImage: "lock.trianglebadge.exclamationmark",
                 tone: .warning
             )
         case .notFound:
             return DesktopMeetingShellCabinetStatusPresentation(
-                tileTitle: "Обзор не найден",
-                tileDetail: "Проверьте встречу",
+                tileTitle: "Встреча не найдена",
+                tileDetail: "Откройте список встреч",
                 systemImage: "questionmark.folder",
                 tone: .warning
             )
         case .malformedResponse:
             return DesktopMeetingShellCabinetStatusPresentation(
-                tileTitle: "Нужна проверка",
-                tileDetail: "Ответ сервера неожиданный",
+                tileTitle: "Не удалось загрузить",
+                tileDetail: "Повторите попытку позже",
                 systemImage: "exclamationmark.triangle",
                 tone: .warning
             )
@@ -1466,8 +1466,10 @@ private struct RecordingTitlebarHUD: View {
                     Text(recordingElapsedText(at: context.date))
                         .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .semibold, design: .monospaced))
                         .foregroundStyle(DesktopDesignTokens.text)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
-                .frame(width: 54)
+                .frame(minWidth: 54)
 
                 if showsControls {
                     Divider()
@@ -1542,16 +1544,9 @@ private struct RecordingTitlebarHUD: View {
 
     private func recordingElapsedText(at date: Date) -> String {
         guard let startedAt = session.startedAt else {
-            return "0:00"
+            return RecordingElapsedFormat.text(seconds: 0)
         }
-        let elapsed = max(0, Int(date.timeIntervalSince(startedAt)))
-        let hours = elapsed / 3600
-        let minutes = (elapsed % 3600) / 60
-        let seconds = elapsed % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
-        }
-        return String(format: "%d:%02d", minutes, seconds)
+        return RecordingElapsedFormat.text(seconds: Int(date.timeIntervalSince(startedAt)))
     }
 }
 

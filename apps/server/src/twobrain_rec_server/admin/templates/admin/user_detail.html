@@ -13,12 +13,15 @@
       <div><dt>Файлы</dt><dd>{{ view.user.files.server_known }}</dd></div>
       <div><dt>Активные сеансы</dt><dd>{{ view.user.sessions.active }}</dd></div>
     </dl>
-    {% if view.actor_role == "owner" or view.user.role == "member" %}
+  </section>
+  {% if view.actor_role == "owner" or view.user.role == "member" %}
+    <section class="admin-panel" aria-labelledby="user-role-title">
+      <h2 id="user-role-title">Сменить роль</h2>
       <form class="admin-form admin-form--inline" method="post" action="/admin/users/{{ view.user.user_id }}/membership">
         <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
-        <label>Роль
-          <select name="role">
-            <option value="">Не менять</option>
+        <label>Новая роль (сейчас: {{ role_labels.get(view.user.role, view.user.role) }})
+          <select name="role" required>
+            <option value="">Выберите роль</option>
             {% for role in ["owner", "admin", "member"] %}
               {% if view.actor_role == "owner" or role == "member" %}
                 <option value="{{ role }}">{{ role_labels.get(role, role) }}</option>
@@ -26,30 +29,79 @@
             {% endfor %}
           </select>
         </label>
-        <label>Статус
-          <select name="status">
-            <option value="">Не менять</option>
-            {% for status in ["active", "inactive", "blocked", "revoked"] %}
-              <option value="{{ status }}">{{ status_labels.get(status, status) }}</option>
+        <label>Причина
+          <select name="reason_code">
+            {% for code, title in membership_reason_choices %}
+              <option value="{{ code }}">{{ title }}</option>
             {% endfor %}
           </select>
         </label>
-        <label>Причина
-          <input name="reason_code" type="text" maxlength="120" placeholder="например policy_violation">
+        <p class="admin-hint admin-consequences" id="role-consequences">
+          Новая роль сразу изменит права этого человека. Роль «Владелец» дает полный контроль над рабочей областью, включая оплату.
+          {% if view.user.role == "owner" %}
+            Если понизить владельца, а он указан плательщиком подписки, повторяющиеся платежи по подписке будут отключены.
+          {% endif %}
+        </p>
+        <label class="admin-checkbox">
+          <input type="checkbox" name="confirm" value="true" required aria-describedby="role-consequences">
+          Понимаю последствия
         </label>
-        <button type="submit">Сохранить</button>
+        <button type="submit">Сменить роль</button>
       </form>
-    {% else %}
+    </section>
+    <section class="admin-panel admin-panel--danger" aria-labelledby="user-access-title">
+      <h2 id="user-access-title">Доступ к рабочей области</h2>
+      {% if view.user.status != "active" %}
+        <form class="admin-form admin-form--inline" method="post" action="/admin/users/{{ view.user.user_id }}/membership">
+          <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
+          <input type="hidden" name="status" value="active">
+          <button type="submit">Вернуть доступ</button>
+        </form>
+      {% endif %}
+      <form class="admin-form admin-form--inline" method="post" action="/admin/users/{{ view.user.user_id }}/membership">
+        <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
+        <label>Причина
+          <select name="reason_code">
+            {% for code, title in membership_reason_choices %}
+              <option value="{{ code }}">{{ title }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <p class="admin-hint admin-consequences" id="access-consequences">
+          Пользователь потеряет доступ к рабочей области.
+          {% if view.user.role == "owner" %}
+            Это владелец: если он указан плательщиком подписки, повторяющиеся платежи по подписке будут отключены.
+          {% endif %}
+        </p>
+        <label class="admin-checkbox">
+          <input type="checkbox" name="confirm" value="true" required aria-describedby="access-consequences">
+          Понимаю последствия
+        </label>
+        <div class="admin-actions">
+          {% if view.user.status != "blocked" %}
+            <button type="submit" name="status" value="blocked" class="admin-button--danger">Заблокировать</button>
+          {% endif %}
+          {% if view.user.status != "revoked" %}
+            <button type="submit" name="status" value="revoked" class="admin-button--danger">Отозвать доступ</button>
+          {% endif %}
+          {% if view.user.status != "inactive" %}
+            <button type="submit" name="status" value="inactive" class="admin-button--danger">Сделать неактивным</button>
+          {% endif %}
+        </div>
+      </form>
+    </section>
+  {% else %}
+    <section class="admin-panel">
       <p class="admin-empty">Администратор может менять только участников с ролью «Участник».</p>
-    {% endif %}
-  </section>
+    </section>
+  {% endif %}
   <section class="admin-grid" aria-label="Детали пользователя">
     <article class="admin-panel">
       <h2>Устройства</h2>
       {% if view.user.devices %}
         <ul class="admin-list">
           {% for device in view.user.devices %}
-            <li>{{ device.device_public_id }} · {{ device.platform }} · {{ status_labels.get(device.status, device.status) }}</li>
+            <li>{{ admin_label("platform", device.platform) }} · {{ device.device_public_id }} · {{ status_labels.get(device.status, device.status) }}</li>
           {% endfor %}
         </ul>
       {% else %}
@@ -61,7 +113,7 @@
       {% if view.user.sessions.recent %}
         <ul class="admin-list">
           {% for session in view.user.sessions.recent %}
-            <li>{{ session.provider }} · {{ status_labels.get(session.status, session.status) }} · до {{ user_time_element(session.expires_at, show_zone=True) }}</li>
+            <li>{{ admin_label("provider", session.provider) }} · {{ status_labels.get(session.status, session.status) }} · до {{ user_time_element(session.expires_at, show_zone=True) }}</li>
           {% endfor %}
         </ul>
       {% else %}
@@ -71,9 +123,9 @@
     <article class="admin-panel">
       <h2>Использование</h2>
       <dl class="admin-metrics">
-        <div><dt>Минуты</dt><dd>{{ view.user.usage.recording_minutes }}</dd></div>
-        <div><dt>Хранилище</dt><dd>{{ view.user.usage.storage_bytes }}</dd></div>
-        <div><dt>Обработка</dt><dd>{{ view.user.usage.processing_jobs }}</dd></div>
+        <div><dt>Минуты записи</dt><dd>{{ format_minutes(view.user.usage.recording_minutes) }}</dd></div>
+        <div><dt>Хранилище</dt><dd>{{ format_bytes(view.user.usage.storage_bytes) }}</dd></div>
+        <div><dt>Задачи обработки</dt><dd>{{ view.user.usage.processing_jobs }}</dd></div>
       </dl>
     </article>
     <article class="admin-panel">
@@ -81,9 +133,10 @@
       {% if view.user.recent_audit %}
         <ul class="admin-list">
           {% for event in view.user.recent_audit %}
-            <li>{{ event.action }} · {{ event.outcome }} · {{ event.target_kind }}</li>
+            <li>{{ admin_label("audit_action", event.action) }} · {{ admin_label("audit_outcome", event.outcome) }} · {{ admin_label("audit_object", event.target_kind) }}</li>
           {% endfor %}
         </ul>
+        <p class="admin-panel__more"><a href="/admin/audit?user_id={{ view.user.user_id }}">Журнал действий этого пользователя</a></p>
       {% else %}
         <p class="admin-empty">Нет недавних событий.</p>
       {% endif %}

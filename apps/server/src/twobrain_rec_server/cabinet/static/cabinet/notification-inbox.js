@@ -186,7 +186,7 @@
     panel.querySelectorAll('[data-notification-filter]').forEach(b => b.setAttribute('aria-pressed', String(b === button))); load();
   });
   more.onclick = () => load(true);
-  document.addEventListener('keydown', event => { if (event.key === 'Escape' && !panel.hidden) { close(true); event.stopPropagation(); } });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); close(true); event.stopPropagation(); } });
   document.addEventListener('click', event => { if (!root.contains(event.target) && !panel.contains(event.target)) close(); });
   window.addEventListener('resize', () => { if (!panel.hidden) close(panel.contains(document.activeElement)); });
   document.addEventListener('scroll', event => { if (!panel.hidden && !panel.contains(event.target)) positionPanel(); }, true);
@@ -197,7 +197,18 @@
     const code = event.detail?.xhr?.status;
     if ([401,403,404,410].includes(code)) { clear(); if (!document.hidden) load(); }
   });
-  document.addEventListener('htmx:afterSwap', () => { if (root.isConnected && !document.hidden) load(false, true); });
+  // The meeting list is swapped every second while a recording is processing;
+  // that must not turn into one notifications request per swap.
+  let lastSwapRefresh = 0;
+  document.addEventListener('htmx:afterSwap', event => {
+    if (!root.isConnected || document.hidden) return;
+    const target = event.detail?.target;
+    if (target instanceof Element && (target.id === 'meeting-list-region' || target.closest('#meeting-list-region'))) return;
+    const now = Date.now();
+    if (now - lastSwapRefresh < 10000) return;
+    lastSwapRefresh = now;
+    load(false, true);
+  });
   document.addEventListener('htmx:afterSettle', consumeOpenedNotice);
   window.setInterval(() => { if (root.isConnected && !document.hidden) load(false, true); }, 30000);
   load();

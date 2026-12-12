@@ -3,17 +3,16 @@
      data-meeting-context-panel="more" role="menu" aria-label="Действия со встречей"
      aria-labelledby="meeting-actions-trigger"
      tabindex="-1" hidden>
-  {% if content_export_available %}
+  {% if export_dialog_available and (content_export_available or audio_download_available) %}
     <button type="button" class="meeting-action-item" role="menuitem" tabindex="-1"
             data-export-dialog-open aria-haspopup="dialog" aria-controls="content-export-dialog">
       <span class="meeting-action-item__icon">{{ icons.icon("transcript") }}</span>
       <span class="meeting-action-item__body">
-        <strong>Экспортировать…</strong>
-        <small>Расшифровка или итоги</small>
+        <strong>Экспорт и файлы…</strong>
+        <small>Расшифровка, итоги и запись</small>
       </span>
     </button>
-  {% endif %}
-  {% if audio_download_available %}
+  {% elif audio_download_available %}
     <a class="meeting-action-item" role="menuitem" tabindex="-1"
        href="{{ audio_download_href }}">
       <span class="meeting-action-item__icon">{{ icons.icon("audio") }}</span>
@@ -90,6 +89,10 @@
     <section class="meeting-details-section" aria-labelledby="meeting-details-files-title">
       <h3 id="meeting-details-files-title">Файлы</h3>
       {{ artifacts }}
+      {% if export_dialog_available and (content_export_available or audio_download_available) %}
+      <button type="button" class="button quiet" data-export-dialog-open aria-haspopup="dialog"
+              aria-controls="content-export-dialog">Экспорт и файлы…</button>
+      {% endif %}
     </section>
     <details class="meeting-details-more">
       <summary>Дополнительные сведения</summary>

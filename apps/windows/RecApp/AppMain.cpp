@@ -1114,8 +1114,8 @@ private:
         setAccessible(recordButton_, L"Начать запись системного звука");
         recordButton_.Click([this](auto const&, auto const&) { recordCapture(); });
         captureCard.Children().Append(recordButton_);
-        pauseButton_ = styledButton(L"Пауза");
-        setAccessible(pauseButton_, L"Поставить запись на паузу");
+        pauseButton_ = styledButton(L"Выключить микрофон");
+        setAccessible(pauseButton_, L"Выключить микрофон");
         pauseButton_.Click([this](auto const&, auto const&) {
             pauseResumeCapture();
         });
@@ -3601,7 +3601,7 @@ private:
             snapshot.reason == graf::windows::ReasonCode::microphoneEndpointUnavailable;
         captureStatus_.Text(winrt::to_hstring(snapshot.statusText));
         recordingStripText_.Text(winrt::to_hstring(snapshot.statusText +
-            (microphoneLost ? " · Микрофон отключён · Только системный звук" : paused ? " · Микрофон на паузе"
+            (microphoneLost ? " · Микрофон отключён · Только системный звук" : paused ? " · Системный звук записывается"
                     : " · Системный звук и микрофон")));
         if (active && recordingStartedAt_ != 0) {
             const auto seconds = (GetTickCount64() - recordingStartedAt_) / 1000;
@@ -3805,9 +3805,9 @@ private:
             }
         }
         if (active) pauseButton_.Content(box_value(capture_->privacyPending() ? L"Подождите…" :
-            snapshot.state == graf::windows::SessionState::paused ? L"Продолжить" : L"Пауза"));
+            snapshot.state == graf::windows::SessionState::paused ? L"Включить микрофон" : L"Выключить микрофон"));
         pauseButton_.IsEnabled(!capture_->privacyPending() && (snapshot.state == graf::windows::SessionState::recording || paused));
-        setAccessible(pauseButton_, paused ? L"Продолжить запись локального микрофона" : L"Поставить локальный микрофон на паузу");
+        setAccessible(pauseButton_, paused ? L"Включить микрофон" : L"Выключить микрофон");
         if (compactRecordButton_) compactRecordButton_.IsEnabled(canStartRecording());
         if (compactRecordButton_) compactRecordButton_.Visibility(active ? Visibility::Collapsed : Visibility::Visible);
         if (compactAttentionButton_) {

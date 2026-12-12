@@ -43,7 +43,7 @@ final class MeetingDetectionCountdownTests: XCTestCase {
                     .recordingPrompt(displayName: "Test meeting", remainingSeconds: 1, rememberChoice: false))
                 let contentView = try XCTUnwrap(p.card.window?.contentView)
                 XCTAssertTrue(F277CardTestSupport.labels(contentView).contains {
-                    $0.stringValue == "Запись начнётся через 1 секунду"
+                    $0.stringValue == "Запись начнётся через 1 секунду. Отсчёт стоит, пока вы на карточке."
                 })
                 if remember { checkbox.performClick(nil) }
                 XCTAssertEqual(checked, remember, "Флажок работает до конца видимых восьми секунд")

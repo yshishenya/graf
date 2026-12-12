@@ -96,13 +96,26 @@ if ! otool -l "$APP_BUNDLE/Contents/MacOS/GRAF" | grep -Fq '@executable_path/../
   install_name_tool -add_rpath '@executable_path/../Frameworks' "$APP_BUNDLE/Contents/MacOS/GRAF"
 fi
 
+# Пустые ресурсы ru/en нужны, чтобы AppKit выбрал русские системные строки
+# (меню, окна выбора файла, «О программе») на русской macOS.
+for localization in ru en; do
+  mkdir -p "$APP_BUNDLE/Contents/Resources/$localization.lproj"
+  printf '/* GRAF: системные строки берутся из macOS на выбранном языке. */\n' \
+    > "$APP_BUNDLE/Contents/Resources/$localization.lproj/InfoPlist.strings"
+done
+
 cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key>
-  <string>en</string>
+  <string>ru</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>ru</string>
+    <string>en</string>
+  </array>
   <key>CFBundleDisplayName</key>
   <string>GRAF Dev</string>
   <key>CFBundleExecutable</key>

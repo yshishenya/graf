@@ -171,7 +171,7 @@ final class CaptureControlTests: XCTestCase {
         XCTAssertTrue(degraded.stopActionAvailable)
         XCTAssertEqual(
             CaptureControlView.degradedSourceRecovery(for: degraded),
-            "Тракт удаления эха недоступен. Остановите запись и начните новую после проверки аудиоустройств."
+            "Модуль подавления эха недоступен. Остановите запись и начните новую после проверки аудиоустройств."
         )
         XCTAssertThrowsError(try controller.markDegraded(source: "echo_processing"))
         XCTAssertEqual(try controller.requestStop(reason: .failed).stopReason, .failed)
@@ -400,14 +400,14 @@ final class CaptureControlTests: XCTestCase {
     }
 
     func testFailedRecordingSummaryRequiresAttentionWithoutClaimingDataLoss() {
-        XCTAssertEqual(LocalRecordingPresentation.from(.failed).title, "Нужна помощь")
+        XCTAssertEqual(LocalRecordingPresentation.from(.failed).title, "Запись завершилась с ошибкой")
         XCTAssertTrue(LocalRecordingPresentation.from(.failed).requiresAttention)
     }
 
     func testFailedRecordingKeepsWarningWithOrWithoutPlayableFragment() {
         for hasFragment in [false, true] {
             let presentation = LocalRecordingPresentation.from(.failed)
-            XCTAssertEqual(presentation.title, "Нужна помощь")
+            XCTAssertEqual(presentation.title, "Запись завершилась с ошибкой")
             XCTAssertEqual(presentation.systemImage, "exclamationmark.triangle.fill")
             XCTAssertEqual(presentation.tone, .danger)
             XCTAssertTrue(presentation.requiresAttention)
@@ -424,7 +424,7 @@ final class CaptureControlTests: XCTestCase {
         XCTAssertEqual(LocalRecordingPresentation.from(.active).title, "Идет запись")
         XCTAssertEqual(LocalRecordingPresentation.from(.saved).title, "Сохранено на Mac")
         XCTAssertEqual(LocalRecordingPresentation.from(.degraded).title, "Сохранено с ограничением")
-        XCTAssertEqual(LocalRecordingPresentation.from(.blocked).title, "Нужна помощь")
+        XCTAssertEqual(LocalRecordingPresentation.from(.blocked).title, "Запись остановилась")
     }
 
     func testCaptureMetersAreVisibleOnlyWhileRecordingLevelsAreActive() throws {

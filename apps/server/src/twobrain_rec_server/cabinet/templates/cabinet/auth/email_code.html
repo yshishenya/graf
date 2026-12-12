@@ -48,8 +48,8 @@
     </form>{% endif %}
     <form class="auth-form" action="{{ resend_path }}" method="post">
       {% if retry_requires_email %}
-      <label for="email-code-retry">Email</label>
-      <input id="email-code-retry" name="email" type="email" autocomplete="email" required maxlength="240" placeholder="you@example.com">
+      <label for="email-code-retry">Почта</label>
+      <input id="email-code-retry" name="email" type="email" autocomplete="email" required maxlength="240" placeholder="name@company.ru">
       {% else %}<input type="hidden" name="email" value="{{ email }}">{% endif %}
       <input type="hidden" name="next" value="{{ next_path }}">
       {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
@@ -60,5 +60,5 @@
       {% if billing_return_path %}<a class="mini-link" href="{{ billing_return_path }}">Вернуться к оплате</a>{% endif %}
     </div>
   </section>
-  <p class="auth-legal">Код действует ограниченное время. Не пересылайте его другим людям.</p>
+  <p class="auth-legal">{% if code_ttl_label %}Код действует {{ code_ttl_label }}.{% else %}Код действует недолго.{% endif %} Не пересылайте его другим людям.</p>
 </main>

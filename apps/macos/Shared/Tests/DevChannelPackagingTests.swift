@@ -81,6 +81,47 @@ final class DevChannelPackagingTests: XCTestCase {
         XCTAssertTrue(combined.contains("signing identity is unavailable"))
     }
 
+    /// Находка 1 ревью интерфейса: пакет объявлял английский основным языком,
+    /// поэтому системные меню и окна оставались английскими на русской macOS.
+    /// Тест разбирает настоящий plist из сборочных скриптов (подставляя значения
+    /// вместо переменных оболочки), а не ищет подстроки в тексте скрипта.
+    func testBothInfoPlistTemplatesDeclareRussianFirstAndKeepIdentity() throws {
+        let expectations: [(script: String, bundleID: String)] = [
+            ("apps/macos/Scripts/build-dev-app.sh", "pro.2brain.graf.dev"),
+            ("apps/macos/Installer/Scripts/build-local-installer.sh", "pro.2brain.graf")
+        ]
+        for expectation in expectations {
+            let plist = try Self.infoPlist(fromScript: expectation.script)
+            XCTAssertEqual(plist["CFBundleDevelopmentRegion"] as? String, "ru", expectation.script)
+            XCTAssertEqual(plist["CFBundleLocalizations"] as? [String], ["ru", "en"], expectation.script)
+            XCTAssertEqual(plist["CFBundleIdentifier"] as? String, expectation.bundleID, expectation.script)
+            XCTAssertEqual(plist["CFBundleExecutable"] as? String, "GRAF", expectation.script)
+        }
+    }
+
+    func testBothBuildersCreateRussianAndEnglishLocalizationFolders() throws {
+        for script in ["apps/macos/Scripts/build-dev-app.sh", "apps/macos/Installer/Scripts/build-local-installer.sh"] {
+            let source = try Self.readRepositoryFile(script)
+            XCTAssertTrue(source.contains("for localization in ru en"), script)
+            XCTAssertTrue(source.contains("$localization.lproj"), script)
+        }
+    }
+
+    private static func infoPlist(fromScript relativePath: String) throws -> [String: Any] {
+        let source = try readRepositoryFile(relativePath)
+        let opening = try XCTUnwrap(source.range(of: "Contents/Info.plist\" <<EOF\n"), "Info.plist heredoc not found")
+        let closing = try XCTUnwrap(source.range(of: "\nEOF\n", range: opening.upperBound..<source.endIndex))
+        var body = String(source[opening.upperBound..<closing.lowerBound])
+        body = body.replacingOccurrences(
+            of: "\\$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?",
+            with: "x",
+            options: .regularExpression
+        )
+        let data = try XCTUnwrap(body.data(using: .utf8))
+        let object = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+        return try XCTUnwrap(object as? [String: Any])
+    }
+
     private static func readRepositoryFile(_ relativePath: String) throws -> String {
         try String(contentsOf: repositoryRoot().appendingPathComponent(relativePath), encoding: .utf8)
     }

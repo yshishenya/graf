@@ -1,3 +1,4 @@
+{% import "cabinet/auth/_providers.html" as providers_ui %}
 <main class="auth-page">
   <section class="auth-panel" aria-label="{% if invitation_flow %}Вход по приглашению{% else %}Вход в кабинет{% endif %}">
     <div class="auth-brand-lockup">
@@ -23,38 +24,22 @@
       <p>{{ error_message }}</p>
     </section>
     {% endif %}
-    {% if providers or not recovery_mode %}
+    {% if active_providers or planned_providers or not recovery_mode %}
     <div class="auth-methods">
       <div class="auth-method-title">Способ входа</div>
-      <div class="auth-actions{% if providers %} auth-provider-grid{% endif %}{% if recovery_mode %} auth-provider-grid--recovery{% endif %}">
-        {% if not workspace_configured %}
-        <div class="truth-copy">Кабинет входа не настроен. Проверьте серверные настройки.</div>
-        {% elif providers %}
-        {% for provider in providers %}
-        {% if provider.active %}
-        <a class="auth-provider" href="{{ provider.href }}">
-          <span class="provider-mark">{{ provider.mark }}</span>
-          <span>{{ provider.label }}</span>
-        </a>
-        {% else %}
-        <span class="auth-provider" aria-disabled="true">
-          <span class="provider-mark">{{ provider.mark }}</span>
-          <span>{{ provider.label }}</span>
-          <span class="provider-pill">скоро</span>
-        </span>
-        {% endif %}
-        {% endfor %}
-        {% else %}
-        <span class="chip disabled">OAuth позже</span>
-        {% endif %}
-      </div>
+      {% if not workspace_configured %}
+      <div class="truth-copy">Вход временно недоступен. Попробуйте позже.</div>
+      {% else %}
+      {% if active_providers %}{{ providers_ui.active_list(active_providers, "auth-provider-grid--recovery" if recovery_mode else "") }}{% endif %}
+      {{ providers_ui.planned_list(planned_providers) }}
+      {% endif %}
     </div>
     {% endif %}
     {% if not recovery_mode %}
     <div class="auth-divider">или</div>
     <form class="auth-form" action="/login/email/start" method="post">
       <label>
-        {% if invitation_flow %}Email из приглашения{% else %}Рабочая почта{% endif %}
+        {% if invitation_flow %}Почта из приглашения{% else %}Рабочая почта{% endif %}
         <input name="email" type="email" value="{{ email_value }}" placeholder="name@company.ru" autocomplete="email" required>
       </label>
       <input type="hidden" name="next" value="{{ next_path }}">
@@ -63,11 +48,10 @@
     {% endif %}
     {% if not recovery_mode %}
     <div class="auth-secondary">
-      <span class="mini-link is-disabled" aria-disabled="true">Войти через SSO</span>
       {% if invitation_flow %}
       <div class="auth-signup">Новый аккаунт создастся автоматически после подтверждения email.</div>
       {% else %}
-      <div class="auth-signup">Войти можно через Яндекс, VK или по коду из письма.</div>
+      <div class="auth-signup">{{ login_methods_sentence }}</div>
       {% endif %}
     </div>
     {% endif %}

@@ -247,7 +247,7 @@ final class DesktopCabinetConfigurationTests: XCTestCase {
         XCTAssertEqual(DesktopCabinetState.state(forHTTPStatus: 401), .expiredSession)
         XCTAssertEqual(DesktopCabinetState.state(forHTTPStatus: 403), .accessDenied)
         XCTAssertEqual(DesktopCabinetState.state(forHTTPStatus: 404), .notFound)
-        XCTAssertEqual(DesktopCabinetState.state(forHTTPStatus: 502), .offline)
+        XCTAssertEqual(DesktopCabinetState.state(forHTTPStatus: 502), .serverUnavailable)
         XCTAssertEqual(DesktopCabinetState.state(forHTTPStatus: 418), .malformedResponse)
     }
 

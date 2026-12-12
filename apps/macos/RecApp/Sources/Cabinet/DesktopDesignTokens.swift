@@ -41,6 +41,8 @@ public enum DesktopDesignTokens {
     public static let green = color(dark: 0x2FC9A6, light: 0x066E58)
     public static let amber = color(dark: 0xF0A742, light: 0x9A5B00)
     public static let red = color(dark: 0xFF6B6B, light: 0xB4232C)
+    /// Значок на сплошной красной заливке: в тёмной теме тёмный, в светлой белый (не ниже 3:1).
+    public static let onRed = color(dark: 0x151719, light: 0xFFFFFF)
     public static let dangerText = color(dark: 0xFFD6D6, light: 0x8F1D27)
     public static let focusRing = color(dark: 0xC0B6FF, light: 0x4D32CC)
 

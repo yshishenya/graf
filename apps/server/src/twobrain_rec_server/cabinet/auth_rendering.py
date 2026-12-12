@@ -80,6 +80,55 @@ def _login_provider_actions(providers: list, *, next_path: str) -> list[dict[str
     return actions
 
 
+def _split_provider_actions(
+    actions: list[dict[str, str | bool]],
+) -> tuple[list[dict[str, str | bool]], list[dict[str, str | bool]]]:
+    """Рабочие способы входа и те, что только запланированы (не кнопки)."""
+    active = [action for action in actions if action["active"]]
+    planned = [action for action in actions if not action["active"]]
+    return active, planned
+
+
+def _login_methods_sentence(active: list[dict[str, str | bool]]) -> str:
+    labels = [str(action["label"]) for action in active]
+    if not labels:
+        return "Войти можно по коду из письма."
+    return f"Войти можно через {', '.join(labels)} или по коду из письма."
+
+
+def email_code_ttl_seconds(request: object) -> int | None:
+    """Реальный срок действия кода: тот же, что у состояния входа и письма."""
+    app = getattr(request, "app", None)
+    settings = getattr(getattr(app, "state", None), "settings", None)
+    value = getattr(settings, "auth_callback_state_ttl_seconds", None)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def _ru_plural(number: int, one: str, few: str, many: str) -> str:
+    if 11 <= number % 100 <= 14:
+        return many
+    last = number % 10
+    if last == 1:
+        return one
+    if 2 <= last <= 4:
+        return few
+    return many
+
+
+def _code_ttl_label(seconds: int | None) -> str | None:
+    if not seconds:
+        return None
+    minutes = max(1, seconds // 60)
+    if minutes < 60:
+        return f"{minutes} {_ru_plural(minutes, 'минуту', 'минуты', 'минут')}"
+    hours = minutes // 60
+    rest = minutes % 60
+    hours_label = f"{hours} {_ru_plural(hours, 'час', 'часа', 'часов')}"
+    if not rest:
+        return hours_label
+    return f"{hours_label} {rest} {_ru_plural(rest, 'минуту', 'минуты', 'минут')}"
+
+
 def _login_provider_mark(provider_id: str, label: str) -> str:
     marks = {
         "yandex": "Я",
@@ -105,6 +154,7 @@ def render_login_page(
     provider_actions = _login_provider_actions(providers, next_path=safe_next)
     if recovery_mode:
         provider_actions = [action for action in provider_actions if action["active"]]
+    active_providers, planned_providers = _split_provider_actions(provider_actions)
     success_result = error in {
         "email_connected_relogin_required",
         "yandex_connected_relogin_required",
@@ -116,6 +166,9 @@ def render_login_page(
         "cabinet/auth/login.html",
         workspace_configured=workspace_id is not None,
         providers=provider_actions,
+        active_providers=active_providers,
+        planned_providers=planned_providers,
+        login_methods_sentence=_login_methods_sentence(active_providers),
         next_path=safe_next,
         billing_return_path=_billing_return_for_auth(safe_next),
         signup_href=f"/sign-up?{urlencode({'next': safe_next})}",
@@ -148,10 +201,14 @@ def render_signup_page(
 ) -> str:
     safe_next = _safe_browser_next_path(next_path)
     email_mode = str(mode or "").lower() == "email"
+    provider_actions = _login_provider_actions(providers, next_path=safe_next)
+    active_providers, planned_providers = _split_provider_actions(provider_actions)
     content = render_template(
         "cabinet/auth/signup.html",
         workspace_configured=workspace_id is not None,
-        providers=_login_provider_actions(providers, next_path=safe_next),
+        providers=provider_actions,
+        active_providers=active_providers,
+        planned_providers=planned_providers,
         next_path=safe_next,
         email_mode=email_mode,
         email_value=email_value or "",
@@ -177,6 +234,7 @@ def render_email_code_page(
     error: str | None = None,
     flow: str = "login",
     csrf_token: str | None = None,
+    code_ttl_seconds: int | None = None,
     product_analytics_provider: dict[str, object] | None = None,
     public_analytics: dict[str, object] | None = None,
 ) -> str:
@@ -261,6 +319,7 @@ def render_email_code_page(
         message_heading=message_heading,
         embedded_code_panel=flow == "desktop_link",
         can_verify=can_verify,
+        code_ttl_label=_code_ttl_label(code_ttl_seconds),
         retry_requires_email=not bool(email),
     )
     return _standalone_page(

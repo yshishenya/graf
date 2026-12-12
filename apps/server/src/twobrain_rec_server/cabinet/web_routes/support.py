@@ -37,7 +37,9 @@ WebCSRFDependency = Depends(require_web_csrf)
 StorageDependency = Depends(get_request_storage)
 CabinetSearchQuery = Query(default=None, max_length=120)
 CabinetSortQuery = Query(default="started_desc")
-CabinetLimitQuery = Query(default=50, ge=1, le=100)
+CabinetLimitQuery = Query(default=50, ge=1, le=200)
+# Номер очередной проверки списка; по нему сервер удлиняет паузу между проверками.
+CabinetPollStepQuery = Query(default=0, ge=0, le=100000, alias="poll")
 WebMeetingStatusFilter = Literal["ready", "processing", "partial", "failed"]
 WebMeetingAccessFilter = Literal["owner", "team", "shared"]
 
