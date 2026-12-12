@@ -1084,7 +1084,7 @@ def _renewal_notice(subscription, *, unresolved=False):
 def _capacity_label(capacity_bytes: int) -> str:
     value = float(capacity_bytes)
     for unit in ("байт", "КБ", "МБ", "ГБ", "ТБ"):
-        if round(value, 2) < 1000 or unit == "TB":
+        if round(value, 2) < 1000 or unit == "ТБ":
             break
         value /= 1000
     label = f"{value:.2f}".rstrip("0").rstrip(".").replace(".", ",")

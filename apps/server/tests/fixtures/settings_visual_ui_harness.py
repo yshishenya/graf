@@ -126,7 +126,6 @@ def settings_preview(request: Request, category: str = "overview"):
         surface = AccountSettingsSurface(unavailable=True)
     return HTMLResponse(
         render_settings_page(
-            show_account_navigation=False,
             category=category,
             embedded=request.url.path.startswith("/desktop"),
             profile=profile,
