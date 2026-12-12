@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import textwrap
 
@@ -38,10 +39,21 @@ def run(tmp_path, *, present=False, plan=(), **env):
     if present:
         tool('ffmpeg', 'exit 0\n')
         tool('ffprobe', 'exit 0\n')
-    # `command -v` must not find a real ffmpeg of the host
-    path = f'{bin_dir}:/usr/bin:/bin' if present else f'{bin_dir}:' + ':'.join(
-        part for part in os.environ['PATH'].split(':') if not (Path(part) / 'ffmpeg').exists())
-    result = subprocess.run(['bash', '-c', f'set -euo pipefail; source {SCRIPT}; install_ci_ffmpeg'], env=dict(os.environ, PATH=path, **env), text=True, capture_output=True)
+    # `command -v` must not find a real ffmpeg of the host. A runner image may keep ffmpeg in
+    # /usr/bin next to bash, so the host directories are not filtered: the few real tools the
+    # script and the fakes need are linked into a private directory that holds no ffmpeg.
+    bash = shutil.which('bash')
+    if present:
+        path = f'{bin_dir}:/usr/bin:/bin'
+    else:
+        real_tools = tmp_path / 'real-tools'
+        real_tools.mkdir(exist_ok=True)
+        for name in ('bash', 'env', 'grep', 'sed', 'seq'):
+            found = shutil.which(name)
+            if found and not (real_tools / name).exists():
+                (real_tools / name).symlink_to(found)
+        path = f'{bin_dir}:{real_tools}'
+    result = subprocess.run([bash, '-c', f'set -euo pipefail; source {SCRIPT}; install_ci_ffmpeg'], env=dict(os.environ, PATH=path, **env), text=True, capture_output=True)
     return result, log.read_text().splitlines()
 
 
