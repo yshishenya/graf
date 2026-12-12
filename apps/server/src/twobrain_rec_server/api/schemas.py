@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -866,6 +867,11 @@ class CreateMeetingRequest(BaseModel):
     duration_seconds: int = Field(gt=0)
 
 
+class StrictCalendarMeetingRequest(CreateMeetingRequest):
+    calendar_match_attempt_id: UUID
+    started_at: AwareDatetime
+
+
 class MeetingResponse(BaseModel):
     meeting_id: UUID
     workspace_id: UUID
@@ -889,6 +895,13 @@ class CreateUploadSessionRequest(BaseModel):
     )
     expected_track_sizes: dict[TrackRole, int] = Field(default_factory=dict)
     manifest_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+class CreateCalendarUploadSessionRequest(CreateUploadSessionRequest):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_media_revision_id: UUID
+    calendar_match_attempt_id: UUID
 
 
 class CreateMediaRevisionUploadSessionRequest(BaseModel):
@@ -919,11 +932,107 @@ class UploadSessionResponse(BaseModel):
     desktop_truth_rule: str | None = None
 
 
+class CalendarUploadSessionProof(BaseModel):
+    session_id: UUID
+    meeting_id: UUID
+    media_revision_id: UUID
+    status: Literal["pending", "uploading"]
+    expires_at: datetime
+    expected_tracks: list[TrackRole]
+    expected_track_sizes: dict[TrackRole, int]
+
+
 class MediaRevisionUploadSessionResponse(BaseModel):
     """Durable reprocess upload handle pinned to one immutable revision."""
 
     media_revision: MediaRevisionSummary
     upload_session: UploadSessionResponse
+
+
+PlaybackPreparationStateValue = Literal[
+    "preparing",
+    "available",
+    "unavailable",
+    "deleting",
+    "deleted",
+]
+PlaybackPreparationReasonCode = Literal[
+    "normalization_queued",
+    "normalization_running",
+    "normalization_publishing",
+    "normalization_retry_wait",
+    "reconciliation_pending",
+    "canonical_artifact_missing",
+    "canonical_ready",
+    "access_denied",
+    "audio_not_archived",
+    "storage_capacity_exceeded",
+    "empty_source",
+    "no_audio",
+    "ambiguous_audio_tracks",
+    "unsupported_media",
+    "encrypted_media",
+    "corrupt_source",
+    "limit_exceeded",
+    "source_missing",
+    "source_mismatch",
+    "meeting_deleting",
+    "meeting_deleted",
+    "audio_purged",
+]
+RetentionPolicyStateValue = Literal[
+    "active",
+    "blocked",
+    "unsafe",
+    "expired",
+    "not_configured",
+]
+StorageThresholdValue = Literal["normal", "80%", "95%", "full", "unknown"]
+StorageActionValue = Literal["none", "open_billing_storage", "contact_owner"]
+
+
+class DesktopPlaybackProof(BaseModel):
+    """Per-response playback proof; every default stays fail-closed."""
+
+    state: PlaybackPreparationStateValue = "unavailable"
+    can_play: bool = False
+    reason_code: PlaybackPreparationReasonCode = "no_audio"
+    media_revision_id: UUID | None = None
+    local_media_revision_id: str | None = None
+    object_verified: bool = False
+    verified_at: datetime | None = None
+    automatic_recovery: bool = False
+
+
+class DesktopSyncRetentionState(BaseModel):
+    delete_after: datetime | None = None
+    policy_state: RetentionPolicyStateValue = "not_configured"
+
+
+class DesktopSyncFinalizedUploadState(BaseModel):
+    session_id: UUID
+    media_revision_id: UUID
+    local_media_revision_id: str | None = None
+    archive_audio: bool
+    finalized_at: datetime | None = None
+    status: UploadSessionStatus = UploadSessionStatus.FINALIZED
+
+
+class DesktopStorageStatusResponse(BaseModel):
+    billing_role: Literal["owner", "admin", "member"]
+    access_mode: Literal["manage", "read_only"]
+    plan_code: str
+    used_bytes: int | None = None
+    reserved_bytes: int | None = None
+    capacity_bytes: int | None = None
+    available_bytes: int | None = None
+    threshold: StorageThresholdValue = "unknown"
+    action: StorageActionValue = "none"
+    action_path: str | None = None
+    meeting_retention_days: int | None = None
+    source_audio_retention_days: int | None = None
+    retention_policy_state: RetentionPolicyStateValue = "not_configured"
+    observed_at: datetime | None = None
 
 
 class DesktopSyncMeetingState(BaseModel):
@@ -932,6 +1041,7 @@ class DesktopSyncMeetingState(BaseModel):
     processing_status: ProcessingStatus
     deletion_state: DeletionState = DeletionState.NONE
     access_state: str = "owner"
+    retention: DesktopSyncRetentionState = Field(default_factory=DesktopSyncRetentionState)
 
 
 class MissingRange(BaseModel):
@@ -1004,6 +1114,11 @@ class CustodyReadModel(BaseModel):
     metadata_safety: CustodyMetadataSafety = CustodyMetadataSafety.METADATA_ONLY
 
 
+class DesktopCalendarMatchReceipt(BaseModel):
+    attempt_id: UUID
+    state: Literal["matched_user", "declined_by_user"]
+
+
 class DesktopRecordingSyncStateResponse(BaseModel):
     local_recording_id: str
     local_media_revision_id: str
@@ -1012,8 +1127,13 @@ class DesktopRecordingSyncStateResponse(BaseModel):
     upload_session: DesktopSyncUploadSessionState
     processing: DesktopSyncProcessingState
     review: DesktopSyncReviewState
+    playback: DesktopPlaybackProof = Field(default_factory=DesktopPlaybackProof)
+    finalized_upload: DesktopSyncFinalizedUploadState | None = None
     conflict: DesktopSyncConflict = Field(default_factory=DesktopSyncConflict)
     custody: CustodyReadModel | None = None
+    calendar_match_receipt: DesktopCalendarMatchReceipt | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class UploadPartResponse(BaseModel):
@@ -1313,37 +1433,6 @@ PlaybackUnavailableReason = Literal[
     "storage_unavailable",
 ]
 PlaybackSourceMode = Literal["none", "stored_review_m4a"]
-PlaybackPreparationStateValue = Literal[
-    "preparing",
-    "available",
-    "unavailable",
-    "deleting",
-    "deleted",
-]
-PlaybackPreparationReasonCode = Literal[
-    "normalization_queued",
-    "normalization_running",
-    "normalization_publishing",
-    "normalization_retry_wait",
-    "reconciliation_pending",
-    "canonical_artifact_missing",
-    "canonical_ready",
-    "access_denied",
-    "audio_not_archived",
-    "storage_capacity_exceeded",
-    "empty_source",
-    "no_audio",
-    "ambiguous_audio_tracks",
-    "unsupported_media",
-    "encrypted_media",
-    "corrupt_source",
-    "limit_exceeded",
-    "source_missing",
-    "source_mismatch",
-    "meeting_deleting",
-    "meeting_deleted",
-    "audio_purged",
-]
 GovernanceState = Literal[
     "available", "disabled", "planned", "policy_blocked", "browser_handoff", "out_of_scope"
 ]

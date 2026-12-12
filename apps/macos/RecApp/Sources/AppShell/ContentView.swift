@@ -27,10 +27,15 @@ struct ContentView: View {
     @State private var meetingMuteTruthService = MeetingMuteTruthService()
     @State private var captureSession: CaptureSession?
     @State private var recordingBlocker: RecordingBlockerPresentation?
+    @State private var localFootprintProvider: LocalRecordingFootprintProvider?
+    @State private var localFootprintRisk: LocalBufferRiskState = .mustDegradeOrStop
+    @State private var localFootprintMeasuredAt: Date?
+    @State private var storageWarning: String?
     @State private var recordingEvidenceEvents: [RecordingEvidenceEvent] = []
     @State private var localRecordingManifest: LocalRecordingManifest?
     @State private var selectedRecordingMicrophoneDeviceId: String?
     @State private var recordingMicrophoneInputs: [PhysicalAudioDevice] = []
+    @State private var microphoneInputsGeneration = 0
     private let interfacePreferences = InterfacePreferencesStore()
     @State private var recordingMicrophoneSelection: RecordingMicrophoneSelection?
     @State private var activeMicrophoneSampleSource: AppOwnedMicrophoneSampleSource?
@@ -38,7 +43,9 @@ struct ContentView: View {
     @State private var deletionSyncInProgress = false
     @State private var recordingDeletionOperations: [RecordingDeletionOperation] = []
     @State private var uploadQueueItems: [DesktopUploadQueueItem] = []
+    @ObservedObject private var userTimeContext = DesktopUserTimeContext.shared
     @State private var localRecordingRows: [EmbeddedCabinetLocalRecordingRow] = []
+    @State private var localCacheEvictionScheduler: LocalCacheEvictionScheduler?
     @State private var desktopCalendarReminderService = DesktopCalendarReminderService()
     @State private var desktopCalendarPrompt: DesktopCalendarPrompt?
     @State private var desktopCalendarJoinInProgress = false
@@ -167,6 +174,18 @@ struct ContentView: View {
             onOpenSupportSignIn: {
                 openSupportSignIn()
             },
+            onRefreshLocalCacheStatus: {
+                await localCacheStatus()
+            },
+            onSetAutoEvictionEnabled: { enabled in
+                setLocalCacheAutoEvictionEnabled(enabled)
+            },
+            onFreeLocalSpace: { itemID in
+                await cleanupLocalTranscription(itemID: itemID)
+            },
+            onProbeLocalCacheCleanupAvailability: { items in
+                await probeLocalCacheCleanupAvailability(items: items)
+            },
             initialInspectorExpanded: interfacePreferences.inspectorExpanded,
             onInspectorExpandedChange: { value in
                 interfacePreferences.saveInspectorExpanded(value)
@@ -177,6 +196,7 @@ struct ContentView: View {
                 blockedReason: recordingBlocker,
                 localRecordingStatus: localRecordingPresentation,
                 muteTruthWarning: meetingMuteTruthWarningText,
+                storageWarning: storageWarning,
                 recordingMicrophoneSelection: recordingMicrophoneSelection,
                 recordingMicrophoneInputs: recordingMicrophoneInputs,
                 selectedRecordingMicrophoneDeviceId: selectedRecordingMicrophoneDeviceId,
@@ -322,57 +342,53 @@ struct ContentView: View {
     }
 
     var body: some View {
-        contentBase
-        .onAppear {
-            openPendingSharedMeeting()
-            refreshRecordingMicrophoneInputs()
-            if selectedRecordingMicrophoneDeviceId == nil {
-                selectedRecordingMicrophoneDeviceId = interfacePreferences.selectedMicrophoneDeviceID
-                if let selectedRecordingMicrophoneDeviceId {
-                    recordingMicrophoneSelection = microphoneCaptureService.resolveRecordingMicrophoneSelection(
-                        selectedInputDeviceId: selectedRecordingMicrophoneDeviceId
-                    )
-                }
-            }
-            AppLog.writeRaw(
-                event: "app_opened",
-                detail: currentApplicationIdentityDetail + " capture=app_owned_system_audio microphone=app_owned"
-            )
-            refreshPermissionOnboarding(reason: "app_appeared")
-            Task { await refreshPermissionOnboardingWithFunctionalProbe(reason: "app_appeared") }
-            refreshUploadQueueAndProcess(reason: "app_appeared")
-            startUploadQueueNetworkMonitorIfNeeded()
-            startMeetingDetectionIfNeeded()
-            appUpdateController.updateProtectedWork(protectedUpdateWork)
-            syncControlPanel()
-            // Первый запуск приложения: веха отправляется из настоящего пути,
-            // когда пользователь уже принял раскрытие о телеметрии (FR-021).
-            Task {
-                await activationReporter.noteFirstLaunch(
-                    appVersion: currentApplicationVersion,
-                    installChannel: currentInstallChannel
-                )
-            }
+        activationLifecycleView
+    }
+
+    private var activationLifecycleView: some View {
+        backgroundLifecycleView
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            appIsActive = false
         }
-        .onChange(of: trayRecordingState, initial: true) { _, state in
-            (NSApp.delegate as? AppLifecycleDelegate)?.updateTrayRecordingState(state)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            appIsActive = true
+            microphoneCaptureService.invalidateAvailableRecordingMicrophoneInputs()
+            Task { await refreshRecordingMicrophoneInputs() }
+            Task { await refreshLocalFootprintRisk(force: true) }
+            refreshPermissionOnboarding(reason: "app_became_active")
+            Task { await refreshPermissionOnboardingWithFunctionalProbe(reason: "app_became_active") }
+            Task { await synchronizeRecordingDeletions() }
+            refreshUploadQueueAndProcess(reason: "app_became_active")
+            Task { await refreshCalendarReminder(reason: "app_became_active") }
+            Task { await refreshMeetingDetectionRegistry(reason: "app_became_active") }
         }
-        .onChange(of: uploadQueueItems) { _, items in
-            refreshLocalRecordingRows(for: items)
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in
+            microphoneCaptureService.invalidateAvailableRecordingMicrophoneInputs()
+            Task { await refreshRecordingMicrophoneInputs() }
         }
-        .onChange(of: controlPanelSnapshot) { _, _ in syncControlPanel() }
-        .onChange(of: protectedUpdateWork) { _, work in
-            appUpdateController.updateProtectedWork(work)
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)) { notification in
+            microphoneCaptureService.invalidateAvailableRecordingMicrophoneInputs()
+            Task { await refreshRecordingMicrophoneInputs() }
+            handleRecordingMicrophoneDisconnect(notification.object as? AVCaptureDevice)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .twoBrainRecMeetingDetectionSettingsDidChange)) { _ in
-            reloadMeetingDetectionSettings()
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+            Task { await synchronizeRecordingDeletions() }
+            refreshUploadQueueAndProcess(reason: "system_wake")
+            Task { await refreshCalendarReminder(reason: "system_wake") }
+            Task { await refreshMeetingDetectionRegistry(reason: "system_wake") }
+            Task { await uploadMeetingDetectionTelemetry(reason: "system_wake") }
+            restartMeetingDetectionObservation(reason: "system_wake")
         }
-        .onReceive(NotificationCenter.default.publisher(for: .twoBrainRecDismissMeetingDetectionPrompt)) { _ in
-            dismissMeetingDetectionPrompt()
-        }
+        // Closing/hiding the cabinet must not end capture. The application
+        // termination notification above owns the awaited resource cleanup.
+    }
+
+    private var backgroundLifecycleView: some View {
+        appearanceLifecycleView
         .task { await synchronizeRecordingDeletionsLoop() }
         .task { await refreshCalendarReminderLoop() }
         .task { await refreshMeetingDetectionRegistryLoop() }
+        .task { await runLocalCacheEviction(trigger: .launch) }
         .task(id: meetingDetectionRegistryRequiresRemoteRefresh) {
             await retryMeetingDetectionRegistryLoop()
         }
@@ -394,7 +410,7 @@ struct ContentView: View {
             // приложение запоминает связь и передаёт метки кампании во вход.
             activationReporter.noteAccountConnected()
             invalidateMeetingDetectionRegistryForAuthChange()
-            applyAccountSwitchReset(AccountSwitchResetPlan.standard)
+            applyAccountSwitchReset()
             desktopUploadQueueService.setDeletionScope(nil)
             uploadQueueItems = (try? desktopUploadQueueService.loadItems()) ?? []
             recordingDeletionOperations = []
@@ -418,37 +434,61 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .twoBrainRecOpenMeetingsFromTray)) { _ in
             openMeetingsFromTray()
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            appIsActive = false
+    }
+
+    private var appearanceLifecycleView: some View {
+        contentBase
+        .onAppear {
+            openPendingSharedMeeting()
+            Task {
+                await refreshRecordingMicrophoneInputs()
+                restoreSavedMicrophoneSelectionIfNeeded()
+            }
+            AppLog.writeRaw(
+                event: "app_opened",
+                detail: currentApplicationIdentityDetail + " capture=app_owned_system_audio microphone=app_owned"
+            )
+            refreshPermissionOnboarding(reason: "app_appeared")
+            Task { await refreshPermissionOnboardingWithFunctionalProbe(reason: "app_appeared") }
+            configureLocalFootprintProviderIfNeeded()
+            Task { await refreshLocalFootprintRisk(force: true) }
+            refreshUploadQueueAndProcess(reason: "app_appeared")
+            startUploadQueueNetworkMonitorIfNeeded()
+            startMeetingDetectionIfNeeded()
+            appUpdateController.updateProtectedWork(protectedUpdateWork)
+            syncControlPanel()
+            // Первый запуск приложения: веха отправляется из настоящего пути,
+            // когда пользователь уже принял раскрытие о телеметрии (FR-021).
+            Task {
+                await activationReporter.noteFirstLaunch(
+                    appVersion: currentApplicationVersion,
+                    installChannel: currentInstallChannel
+                )
+            }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            appIsActive = true
-            refreshPermissionOnboarding(reason: "app_became_active")
-            Task { await refreshPermissionOnboardingWithFunctionalProbe(reason: "app_became_active") }
-            Task { await synchronizeRecordingDeletions() }
-            refreshUploadQueueAndProcess(reason: "app_became_active")
-            Task { await refreshCalendarReminder(reason: "app_became_active") }
-            Task { await refreshMeetingDetectionRegistry(reason: "app_became_active") }
+        .onChange(of: trayRecordingState, initial: true) { _, state in
+            (NSApp.delegate as? AppLifecycleDelegate)?.updateTrayRecordingState(state)
         }
-        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in
-            microphoneCaptureService.invalidateAvailableRecordingMicrophoneInputs()
-            refreshRecordingMicrophoneInputs()
+        .onChange(of: uploadQueueItems) { _, items in
+            refreshLocalRecordingRows(for: items)
+            Task { await refreshLocalFootprintRisk(force: false) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)) { notification in
-            microphoneCaptureService.invalidateAvailableRecordingMicrophoneInputs()
-            refreshRecordingMicrophoneInputs()
-            handleRecordingMicrophoneDisconnect(notification.object as? AVCaptureDevice)
+        .onChange(of: userTimeContext.timeZone) { _, _ in
+            refreshLocalRecordingRows(for: uploadQueueItems)
         }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
-            Task { await synchronizeRecordingDeletions() }
-            refreshUploadQueueAndProcess(reason: "system_wake")
-            Task { await refreshCalendarReminder(reason: "system_wake") }
-            Task { await refreshMeetingDetectionRegistry(reason: "system_wake") }
-            Task { await uploadMeetingDetectionTelemetry(reason: "system_wake") }
-            restartMeetingDetectionObservation(reason: "system_wake")
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name.NSSystemTimeZoneDidChange)) { _ in
+            refreshLocalRecordingRows(for: uploadQueueItems)
         }
-        // Closing/hiding the cabinet must not end capture. The application
-        // termination notification above owns the awaited resource cleanup.
+        .onChange(of: controlPanelSnapshot) { _, _ in syncControlPanel() }
+        .onChange(of: protectedUpdateWork) { _, work in
+            appUpdateController.updateProtectedWork(work)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .twoBrainRecMeetingDetectionSettingsDidChange)) { _ in
+            reloadMeetingDetectionSettings()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .twoBrainRecDismissMeetingDetectionPrompt)) { _ in
+            dismissMeetingDetectionPrompt()
+        }
     }
 
     @MainActor
@@ -480,15 +520,48 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func refreshRecordingMicrophoneInputs() {
-        recordingMicrophoneInputs = microphoneCaptureService.availableRecordingMicrophoneInputs()
+    private func restoreSavedMicrophoneSelectionIfNeeded() {
+        guard selectedRecordingMicrophoneDeviceId == nil,
+              let savedDeviceID = interfacePreferences.selectedMicrophoneDeviceID else {
+            return
+        }
+        let savedSelection = microphoneCaptureService.resolveRecordingMicrophoneSelection(
+            selectedInputDeviceId: savedDeviceID
+        )
+        if savedSelection.isAccepted {
+            selectedRecordingMicrophoneDeviceId = savedDeviceID
+            recordingMicrophoneSelection = savedSelection
+            return
+        }
+        guard savedSelection.rejectionReason == .deviceUnavailable else {
+            selectedRecordingMicrophoneDeviceId = savedDeviceID
+            recordingMicrophoneSelection = savedSelection
+            return
+        }
+        interfacePreferences.saveSelectedMicrophoneDeviceID(nil)
+        selectedRecordingMicrophoneDeviceId = nil
+        recordingMicrophoneSelection = microphoneCaptureService.resolveRecordingMicrophoneSelection(
+            selectedInputDeviceId: nil
+        )
+    }
+
+    @MainActor
+    private func refreshRecordingMicrophoneInputs() async {
+        microphoneInputsGeneration += 1
+        let generation = microphoneInputsGeneration
+        let service = microphoneCaptureService
+        let inputs = await Task.detached(priority: .userInitiated) {
+            service.availableRecordingMicrophoneInputs()
+        }.value
+        guard generation == microphoneInputsGeneration else { return }
+        recordingMicrophoneInputs = inputs
     }
 
     @MainActor
     private func handleRecordingMicrophoneDisconnect(_ device: AVCaptureDevice?) {
         guard RecordingMicrophoneDisconnectPolicy.shouldMarkDegraded(
             disconnectedDeviceID: device?.uniqueID,
-            selectedDeviceID: selectedRecordingMicrophoneDeviceId,
+            selectedDeviceID: selectedRecordingMicrophoneDeviceId ?? recordingMicrophoneSelection?.inputDeviceId,
             sessionState: captureSession?.state
         ),
         let degraded = try? captureController.markDegraded(
@@ -568,42 +641,30 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func applyAccountSwitchReset(_ plan: AccountSwitchResetPlan) {
-        if plan.resetCabinetRoute {
-            selectedCabinetRoute = desktopCabinetConfiguration?.meetingsURL()
-            desktopCabinetState = desktopCabinetConfiguration == nil ? .notConfigured : .loading
-        }
-        if plan.clearCalendarPrompt {
-            desktopCalendarPrompt = nil
-            desktopCalendarReminderService = DesktopCalendarReminderService()
-        }
-        if plan.clearPendingCalendarState {
-            desktopCalendarJoinInProgress = false
-            desktopCalendarPendingPromptID = nil
-            desktopCalendarPendingGeneration = nil
-            desktopCalendarPendingSince = nil
-            desktopCalendarJoinFailedID = nil
-            desktopCalendarJoinFailedAt = nil
-            desktopCalendarJoinFailedGeneration = nil
-            activeCalendarContextEventId = nil
-            activeCalendarMatchAttemptId = nil
-            activeCalendarMatchLocalRecordingId = nil
-        }
-        if plan.closeLocalPlayer {
-            LocalRecordingPlayer.shared.close()
-        }
-        if plan.clearSelectedRecording {
-            DesktopControlModel.shared.showRecording(nil)
-        }
-        if plan.reloadCabinet {
-            cabinetReloadToken = UUID()
-        }
+    private func applyAccountSwitchReset() {
+        selectedCabinetRoute = desktopCabinetConfiguration?.meetingsURL()
+        desktopCabinetState = desktopCabinetConfiguration == nil ? .notConfigured : .loading
+        desktopCalendarPrompt = nil
+        desktopCalendarReminderService = DesktopCalendarReminderService()
+        desktopCalendarJoinInProgress = false
+        desktopCalendarPendingPromptID = nil
+        desktopCalendarPendingGeneration = nil
+        desktopCalendarPendingSince = nil
+        desktopCalendarJoinFailedID = nil
+        desktopCalendarJoinFailedAt = nil
+        desktopCalendarJoinFailedGeneration = nil
+        activeCalendarContextEventId = nil
+        activeCalendarMatchAttemptId = nil
+        activeCalendarMatchLocalRecordingId = nil
+        LocalRecordingPlayer.shared.close()
+        DesktopControlModel.shared.showRecording(nil)
+        cabinetReloadToken = UUID()
     }
 
     @MainActor
     private func refreshLocalRecordingRows(for items: [DesktopUploadQueueItem]) {
         let root = desktopUploadQueueService.recordingsRootURL
-        let timeZone = DesktopUserTimeContext.shared.timeZone
+        let timeZone = userTimeContext.timeZone
         Task {
             let rows = await Task.detached(priority: .utility) {
                 EmbeddedCabinetLocalRecordingRow.rows(for: items, recordingsRootURL: root, timeZone: timeZone)
@@ -620,6 +681,7 @@ struct ContentView: View {
         value.stopping = recordingStopInProgress
         let permissionBlocker = recordingBlocker == nil && !effectivePermissionOnboardingStatus.isReady
         value.blocker = recordingBlocker?.message ?? (permissionBlocker ? "Разрешите доступ к микрофону и звуку Mac, чтобы начать запись." : nil)
+        value.storageWarning = storageWarning
         value.uploadItems = uploadQueueItems
         return value
     }
@@ -833,6 +895,8 @@ struct ContentView: View {
             inputDeviceId: selection.inputDeviceId,
             inputDisplayName: selection.inputDisplayName ?? "Default Microphone"
         )
+        microphoneCaptureService.invalidateAvailableRecordingMicrophoneInputs()
+        await refreshRecordingMicrophoneInputs()
         refreshPermissionOnboarding(reason: "microphone_permission_requested")
     }
 
@@ -1663,11 +1727,183 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func meetingDetectionStorageRisk() -> LocalBufferRiskState {
-        let usedBytes = uploadQueueItems.reduce(Int64(0)) {
-            $0 + $1.artifactProfile.totalUploadBytes
+    private func configureLocalFootprintProviderIfNeeded() {
+        guard localFootprintProvider == nil else { return }
+        localFootprintProvider = LocalRecordingFootprintProvider(
+            rootURL: desktopUploadQueueService.recordingsRootURL
+        )
+    }
+
+    @MainActor
+    @discardableResult
+    private func refreshLocalFootprintRisk(force: Bool = true) async -> LocalBufferRiskState {
+        configureLocalFootprintProviderIfNeeded()
+        guard let localFootprintProvider else {
+            localFootprintRisk = .mustDegradeOrStop
+            storageWarning = nil
+            return .mustDegradeOrStop
         }
-        return LocalRecordingStorageProbe(usedBytes: usedBytes).riskState()
+        let risk = force
+            ? await localFootprintProvider.refresh()
+            : await localFootprintProvider.risk()
+        localFootprintRisk = risk
+        localFootprintMeasuredAt = Date()
+        storageWarning = CaptureControlView.storageWarningText(for: risk)
+        if force, risk != .healthy {
+            Task { await runLocalCacheEviction(trigger: .footprintRefresh) }
+        }
+        return risk
+    }
+
+    @MainActor
+    private func localCacheScheduler() -> LocalCacheEvictionScheduler {
+        if let localCacheEvictionScheduler { return localCacheEvictionScheduler }
+        let queueService = desktopUploadQueueService
+        let client = DesktopUploadClient.configuredFromEnvironment()
+        let cleanup = makeLocalCacheCleanupService()
+        let loader = LocalCacheEvictionCandidateLoader(
+            queueURL: queueService.queueFileURL,
+            recordingsRootURL: queueService.recordingsRootURL,
+            client: client,
+            scopeProvider: { queueService.deletionScopeFence().scope }
+        )
+        let scheduler = LocalCacheEvictionScheduler(
+            footprintProvider: LocalCacheEvictionRuntime.footprintProvider(
+                rootURL: queueService.recordingsRootURL
+            ),
+            settingsProvider: { LocalCacheEvictionSettings.snapshot() },
+            candidateProvider: { await loader.load() },
+            evictor: { candidate in
+                await cleanup.cleanup(itemID: candidate.itemID, action: .automaticEviction)
+            }
+        )
+        localCacheEvictionScheduler = scheduler
+        return scheduler
+    }
+
+    @MainActor
+    private func makeLocalCacheCleanupService() -> LocalCacheCleanupService {
+        let queueService = desktopUploadQueueService
+        return LocalCacheCleanupService(
+            queueURL: queueService.queueFileURL,
+            recordingsRootURL: queueService.recordingsRootURL,
+            client: DesktopUploadClient.configuredFromEnvironment(),
+            fenceProvider: {
+                let current = queueService.deletionScopeFence()
+                return LocalCacheCleanupScopeFence(
+                    scope: current.scope,
+                    generation: current.generation
+                ) {
+                    queueService.isDeletionScopeCurrent(
+                        scope: current.scope,
+                        generation: current.generation
+                    )
+                }
+            }
+        )
+    }
+
+    @MainActor
+    private func presentLocalCacheCleanupConfirmation(itemID: String, bytes: Int64) {
+        let size = LocalCacheByteFormat.string(from: bytes)
+        let alert = NSAlert()
+        alert.messageText = LocalCacheCleanupCopy.confirmationTitle
+        alert.informativeText = LocalCacheCleanupCopy.confirmationBody +
+            "\n\n" + LocalCacheCleanupCopy.spaceLine(size: size)
+        alert.addButton(withTitle: LocalCacheCleanupCopy.confirmButtonTitle(size: size))
+        alert.addButton(withTitle: LocalCacheCleanupCopy.cancelTitle)
+        alert.alertStyle = .warning
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Task { _ = await cleanupLocalTranscription(itemID: itemID) }
+    }
+
+    @MainActor
+    private func cleanupLocalTranscription(itemID: String) async -> LocalCacheCleanupOutcome {
+        let outcome = await makeLocalCacheCleanupService().cleanup(
+            itemID: itemID,
+            action: .manualCleanup
+        )
+        if case .completed = outcome {
+            uploadQueueItems = (try? desktopUploadQueueService.loadItems()) ?? uploadQueueItems
+            LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
+        }
+        AppLog.writeRaw(event: "local_cache.cleanup", detail: cleanupLogDetail(outcome))
+        return outcome
+    }
+
+    private func cleanupLogDetail(_ outcome: LocalCacheCleanupOutcome) -> String {
+        switch outcome {
+        case .completed(let bytes):
+            return "action=manual_cleanup outcome=completed bytes=\(bytes)"
+        case .noop:
+            return "action=manual_cleanup outcome=noop"
+        case .unexpectedMissing:
+            return "action=manual_cleanup outcome=unexpected_missing"
+        case .scopeChanged:
+            return "action=manual_cleanup outcome=scope_changed"
+        case .localFileChanged:
+            return "action=manual_cleanup outcome=local_file_changed"
+        case .notEligible(let primaryReason, _):
+            return "action=manual_cleanup outcome=not_eligible reason=\(primaryReason.rawValue)"
+        case .failed(let code):
+            return "action=manual_cleanup outcome=failed code=\(code)"
+        }
+    }
+
+    @MainActor
+    private func localCacheStatus() async -> LocalCacheStatusPresentation? {
+        await localCacheScheduler().status()
+    }
+
+    @MainActor
+    private func probeLocalCacheCleanupAvailability(
+        items: [DesktopUploadQueueItem]
+    ) async -> Set<String> {
+        let queueService = desktopUploadQueueService
+        let probe = LocalCacheCleanupAvailabilityProbe(
+            queueURL: queueService.queueFileURL,
+            recordingsRootURL: queueService.recordingsRootURL
+        )
+        return await probe.offerableItemIDs(among: items)
+    }
+
+    @MainActor
+    private func setLocalCacheAutoEvictionEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: LocalCacheEvictionSettings.userDefaultsKey)
+        AppLog.writeRaw(event: "local_cache.setting", detail: "auto_eviction_enabled=\(enabled)")
+        localCacheScheduler().notify(.footprintRefresh)
+    }
+
+    @MainActor
+    private func runLocalCacheEviction(trigger: LocalCacheEvictionTrigger) async {
+        let result = await localCacheScheduler().run(trigger)
+        guard case .completed(_, let deleted, let freedBytes) = result, deleted > 0 else {
+            return
+        }
+        uploadQueueItems = (try? desktopUploadQueueService.loadItems()) ?? uploadQueueItems
+        LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
+        if let localFootprintProvider {
+            await localFootprintProvider.invalidate()
+        }
+        AppLog.writeRaw(
+            event: "local_cache.eviction",
+            detail: "trigger=\(trigger.rawValue) deleted=\(deleted) freed_bytes=\(freedBytes)"
+        )
+    }
+
+    @MainActor
+    private func meetingDetectionStorageRisk() -> LocalBufferRiskState {
+        if let risk = MeetingDetectionFootprintFreshness.freshRisk(
+            measuredAt: localFootprintMeasuredAt,
+            risk: localFootprintRisk
+        ) {
+            return risk
+        }
+        // The detection loop only reads this value. Schedule a fresh measurement
+        // so a long background stay cannot leave auto-record suppressed until an
+        // unrelated queue event happens.
+        Task { await refreshLocalFootprintRisk(force: true) }
+        return .mustDegradeOrStop
     }
 
     @MainActor
@@ -1956,6 +2192,7 @@ struct ContentView: View {
 
         localRecordingManifest = nil
         recordingBlocker = nil
+        let measuredStorageRisk = await refreshLocalFootprintRisk()
         let scopeApproval: CaptureScopeApproval
         do {
             if let meetingDetectionTarget {
@@ -2033,7 +2270,7 @@ struct ContentView: View {
         let prerequisite = evaluatedMeetingDetectionRecordingPrerequisite(
             permissions: permissionGate.snapshot,
             sourceAppIsCurrent: meetingDetectionTarget.map { isCurrentMeetingDetectionDecision($0) } ?? true,
-            storageRisk: meetingDetectionStorageRisk()
+            storageRisk: measuredStorageRisk
         )
 
         do {
@@ -2055,8 +2292,7 @@ struct ContentView: View {
                 if let presentation = permissionGate.presentation {
                     recordingBlocker = .init(
                         kind: .permission,
-                        message: "\(presentation.title). \(presentation.message)",
-                        recoveryAction: .openPermissions
+                        message: "\(presentation.title). \(presentation.message)"
                     )
                 } else {
                     recordingBlocker = recordingBlockerPresentation(for: prerequisite)
@@ -2570,6 +2806,7 @@ struct ContentView: View {
                 calendarMatchAttemptId: activeCalendarMatchAttemptId
             )
             clearActiveCalendarMatchState()
+            Task { await runLocalCacheEviction(trigger: .recordingStopped) }
             AppLog.writeRaw(
                 event: AuditEventName.recordingStopped.rawValue,
                 detail: "sessionId=\(stopped.id) reason=\(stopped.stopReason?.rawValue ?? "none") localRecordingStatus=\(manifest.status.rawValue)"
@@ -2691,6 +2928,7 @@ struct ContentView: View {
         }
         uploadQueueRefreshInProgress = true
         let service = desktopUploadQueueService
+        let uploadedBefore = Set(uploadQueueItems.filter { $0.state == .uploaded }.map(\.id))
         Task {
             do {
                 if !(await localRecordingWriter.isRecordingAsync()) {
@@ -2700,6 +2938,7 @@ struct ContentView: View {
                     }.value
                 }
                 try? await service.refreshDeletionScope()
+                Task { await runLocalCacheEviction(trigger: .footprintRefresh) }
                 try? await Task.detached(priority: .utility) { try service.finishLocalOnlyDeletions() }.value
                 _ = try await Task.detached(priority: .utility) { try service.scanAndEnqueueCompletedRecordings() }.value
                 _ = try await Task.detached(priority: .utility) { try service.applyRetentionExpiry() }.value
@@ -2743,6 +2982,9 @@ struct ContentView: View {
                     )
                     if refreshAgain {
                         refreshUploadQueueAndProcess(reason: "coalesced_\(reason)")
+                    }
+                    if items.contains(where: { $0.state == .uploaded && !uploadedBefore.contains($0.id) }) {
+                        Task { await runLocalCacheEviction(trigger: .uploadFinalized) }
                     }
                 }
             } catch {
@@ -3046,6 +3288,16 @@ struct ContentView: View {
                 uploadQueueItems = try desktopUploadQueueService.loadItems()
                 LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
                 Task { await synchronizeRecordingDeletions() }
+            case EmbeddedCabinetLocalRecordingBridge.freeSpaceAction:
+                guard let item = try desktopUploadQueueService.loadItems().first(where: { $0.id == itemId }),
+                      let bytes = LocalCacheCleanupCandidatePolicy.cleanupBytes(for: item) else {
+                    return
+                }
+                Task { @MainActor in
+                    let offerable = await probeLocalCacheCleanupAvailability(items: [item])
+                    guard offerable.contains(item.id) else { return }
+                    presentLocalCacheCleanupConfirmation(itemID: itemId, bytes: bytes)
+                }
             default:
                 return
             }
@@ -3076,23 +3328,23 @@ struct ContentView: View {
         case .none:
             return nil
         case .captureUnavailable:
-            return .init(kind: .capture, message: "Запись не началась: источник записи занят или недоступен. \(action).", recoveryAction: .retry)
+            return .init(kind: .capture, message: "Запись не началась: источник записи занят или недоступен. \(action).")
         case .policyDisabled:
-            return .init(kind: .policy, message: "Запись отключена политикой. \(action).", recoveryAction: .none, isRetryable: false)
+            return .init(kind: .policy, message: "Запись отключена политикой. \(action).")
         case .permissionDenied:
-            return .init(kind: .permission, message: "Запись не началась: нужен доступ к микрофону или системному звуку. \(action).", recoveryAction: .openPermissions)
+            return .init(kind: .permission, message: "Запись не началась: нужен доступ к микрофону или системному звуку. \(action).")
         case .storageUnsafe:
-            return .init(kind: .storage, message: "Запись не началась: недостаточно безопасного места для локальной копии. \(action).", recoveryAction: .openStorage)
+            return .init(kind: .storage, message: "Запись не началась: недостаточно безопасного места для локальной копии. \(action).")
         case .indicatorUnavailable:
-            return .init(kind: .indicator, message: "Запись не началась: локальный индикатор недоступен. \(action).", recoveryAction: .retry)
+            return .init(kind: .indicator, message: "Запись не началась: локальный индикатор недоступен. \(action).")
         case .sourceAppIneligible:
-            return .init(kind: .source, message: "Запись не началась: источник не подтвержден. \(action).", recoveryAction: .chooseMicrophone)
+            return .init(kind: .source, message: "Запись не началась: источник не подтвержден. \(action).")
         case .alreadyRecording:
-            return .init(kind: .alreadyRecording, message: "Запись уже идет.", recoveryAction: .none)
+            return .init(kind: .alreadyRecording, message: "Запись уже идет.")
         case .captureFailed:
-            return .init(kind: .capture, message: "Запись не началась: системный звук не запустился. \(action).", recoveryAction: .retry)
+            return .init(kind: .capture, message: "Запись не началась: системный звук не запустился. \(action).")
         case .unknown:
-            return .init(kind: .unknown, message: "Запись не началась: нужна повторная проверка. \(action).", recoveryAction: .retry)
+            return .init(kind: .unknown, message: "Запись не началась: нужна повторная проверка. \(action).")
         }
     }
 
@@ -3132,7 +3384,10 @@ struct ContentView: View {
             guard localRecordingActive else { return nil }
             return .active(paused: captureSession?.state == .paused)
         }
-        return .from(manifest.status)
+        return .from(
+            manifest.status,
+            partialContinuity: manifest.partialContinuity == true
+        )
     }
 
     private var meetingMuteTruthWarningText: String? {

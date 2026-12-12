@@ -7,7 +7,13 @@
     <meta name="yandex-verification" content="de5457f669a9f4ed">
     {% endif %}
     <title>{{ page_title }}</title>
+    {% with social_image_filename="graf-summary-landing.png",
+            social_image_alt="Пример итогов встречи и следующих действий в ГРАФ",
+            social_image_width=1600, social_image_height=1000, social_card="summary",
+            twitter_image_filename="graf-app-icon-dark-512.png",
+            twitter_image_alt="Знак приложения ГРАФ" %}
     {% include "public/_meta.html" %}
+    {% endwith %}
     <meta
       name="description"
       content="ГРАФ записывает звонки в любом приложении и готовит расшифровку по спикерам, итоги и следующие действия. 7 дней бесплатно на macOS."
@@ -17,6 +23,14 @@
     <link rel="preload" href="{{ public_static_asset_url('fonts/onest-cyrillic.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="{{ public_static_asset_url('fonts/onest-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ public_static_asset_url('landing.css') }}">
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "ГРАФ",
+        "url": {{ canonical_url | tojson }}
+      }
+    </script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -278,7 +292,7 @@
         <div class="shell pricing-grid">
           <div class="section-heading reveal">
             <p class="eyebrow eyebrow-violet">Подписка</p>
-            <h2>Записи и расшифровки<br />без лимита по времени</h2>
+            <h2>Записи и расшифровки<br />до 4 часов на встречу</h2>
             <p>Попробуйте ГРАФ в своей работе — карта для пробного периода не нужна</p>
             <div class="billing-toggle" role="group" aria-label="Период оплаты">
               <button type="button" aria-pressed="false" data-period="month" data-price="{{ public_offer.monthly_label }}" data-price-period="в месяц" data-price-note="Оплата раз в месяц">1 месяц</button>
@@ -296,7 +310,7 @@
               <small data-price-note-value>≈ {{ public_offer.annual_monthly_equivalent_label }} в месяц · экономия {{ public_offer.annual_saving_label }}</small>
             </div>
             <ul>
-              <li>Запись и расшифровка без ограничения длительности</li>
+              <li>Запись и расшифровка — до 4 часов на одну встречу</li>
               <li>5 ГБ хранения на «Личном», 500 МБ в пробном периоде; увеличение — за доплату</li>
               <li>Расшифровка по спикерам и таймкоды</li>
               <li>Краткий итог и следующие действия</li>
@@ -359,7 +373,13 @@
           <a href="/terms">Условия</a>
           <a href="/offer">Оплата и возврат</a>
           <a href="/analytics-consent">Об аналитике</a>
-          {% if public_analytics.get('consent_ui_enabled', false) %}
+          <a href="/download#code-signing-policy">Политика подписи кода</a>
+          {% if public_analytics.get('automatic_enabled', false) %}
+            <button id="analytics-settings" class="cookie-settings-link" type="button" data-metrica-toggle>
+              Отключить Метрику и Вебвизор
+            </button>
+            <span role="status" aria-live="polite" data-metrica-status></span>
+          {% elif public_analytics.get('consent_ui_enabled', false) %}
             <button class="cookie-settings-link" type="button" data-cc="show-preferencesModal">
               Настройки cookies
             </button>

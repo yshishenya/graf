@@ -3,15 +3,18 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+from importlib import import_module
 from pathlib import Path
 
 import asyncpg
+from alembic.script import ScriptDirectory
 
 OWNER_ROLE = "twobrain_rec"
 APP_ROLE = "twobrain_rec_app"
 MAINTENANCE_ROLE = "twobrain_rec_maintenance"
 MEDIA_ROLE = "twobrain_rec_media"
 DATABASE_NAME = "twobrain_rec"
+STRICT_UPLOAD_SEQUENCE = "public.strict_upload_attempt_no"
 DATABASE_NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 MEDIA_READ_ONLY_TABLES = (
     "alembic_version",
@@ -23,6 +26,10 @@ MEDIA_READ_ONLY_TABLES = (
 )
 MEDIA_WORKFLOW_COLUMNS = ("workflow_id", "workspace_id", "meeting_id", "media_revision_id", "purpose", "status", "attempt_ordinal", "created_at")
 MEDIA_STORAGE_COLUMNS = {
+    "meeting_purge_journal": (
+        "id", "workspace_id", "meeting_id", "artifact_class", "object_key", "storage_epoch",
+        "storage_scope", "media_revision_id", "deletion_epoch", "state", "write_state",
+    ),
     "time_credit_ledger_entries": (
         "workspace_id", "state", "applied_start", "applied_end", "capacity_snapshot_bytes",
     ),
@@ -260,6 +267,20 @@ async def _verify_runtime_roles(
     }:
         raise RuntimeError("media storage column privileges are unsafe")
 
+    sequence_grants = await connection.fetch(
+        """
+        select role_name, privilege
+        from unnest($1::text[]) as roles(role_name)
+        cross join unnest(array['USAGE', 'SELECT', 'UPDATE', 'USAGE WITH GRANT OPTION'])
+            as privileges(privilege)
+        where has_sequence_privilege(role_name::name, $2::text, privilege)
+        """,
+        [APP_ROLE, MAINTENANCE_ROLE, MEDIA_ROLE],
+        STRICT_UPLOAD_SEQUENCE,
+    )
+    if {(row["role_name"], row["privilege"]) for row in sequence_grants} != {(APP_ROLE, "USAGE")}:
+        raise RuntimeError("strict upload attempt sequence privileges are unsafe")
+
     for table_name, column_name in MEDIA_LOCK_COLUMNS:
         has_lock_column = await connection.fetchval(
             "select has_column_privilege($1::name, $2::text, $3::text, 'UPDATE')",
@@ -274,6 +295,245 @@ async def _verify_runtime_roles(
         )
         if not has_lock_column or has_business_column:
             raise RuntimeError("media database role lock privileges are unsafe")
+
+
+async def _restrict_receipt_observation_source(connection: asyncpg.Connection) -> None:
+    table = "public.billing_receipt_observation_deltas"
+    if not await connection.fetchval("select to_regclass($1)", table):
+        return  # The role bootstrap also runs before the migration is installed.
+    sequence = table + "_id_seq"
+    trigger = "public.rec_append_receipt_observation()"
+    bases = "public.rec_receipt_observation_bases(jsonb)"
+    writer = "twobrain_rec_receipt_observation_writer"
+    runtime = f"public, {APP_ROLE}, {MAINTENANCE_ROLE}, {MEDIA_ROLE}"
+    for statement in (
+        f"revoke all on {table} from {runtime}",
+        f"revoke all on sequence {sequence} from {runtime}",
+        f"revoke all on function {trigger}, {bases} from {runtime}",
+        f"grant select on {table} to {MAINTENANCE_ROLE}",
+    ):
+        await connection.execute(statement)
+    safe = await connection.fetchval(
+        """
+        select not (r.rolcanlogin or r.rolinherit or r.rolsuper or r.rolbypassrls
+                    or r.rolcreatedb or r.rolcreaterole or r.rolreplication)
+            and not exists (select from pg_auth_members m where r.oid in (m.roleid, m.member))
+            and not has_schema_privilege(r.oid, 'public', 'CREATE')
+            and has_schema_privilege(r.oid, 'public', 'USAGE')
+            and p.proowner = r.oid and p.prosecdef
+            and has_table_privilege(r.oid, $2, 'INSERT')
+            and not has_any_column_privilege(r.oid, $2, 'SELECT,UPDATE,REFERENCES')
+            and not has_table_privilege(r.oid, $2, 'DELETE,TRUNCATE,TRIGGER')
+            and has_sequence_privilege(r.oid, $3, 'USAGE')
+            and not has_sequence_privilege(r.oid, $3, 'SELECT,UPDATE')
+            and has_function_privilege(r.oid, $5, 'EXECUTE')
+            and not exists (
+                select from pg_class c join pg_namespace n on n.oid = c.relnamespace
+                where n.nspname !~ '^pg_' and n.nspname <> 'information_schema'
+                  and c.oid not in ($2::text::regclass, $3::text::regclass)
+                  and case
+                    when c.relkind = 'S' then has_sequence_privilege(r.oid, c.oid, 'USAGE,SELECT,UPDATE')
+                    when c.relkind in ('r','p','v','m','f') then
+                        has_table_privilege(r.oid, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                        or has_any_column_privilege(r.oid, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')
+                    else false
+                  end
+            )
+        from pg_roles r join pg_proc p on p.oid = $4::text::regprocedure
+        where r.rolname = $1
+        """,
+        writer, table, sequence, trigger, bases,
+    )
+    if not safe:
+        raise RuntimeError("receipt observation writer role is unsafe")
+    for role in (APP_ROLE, MAINTENANCE_ROLE, MEDIA_ROLE):
+        safe = await connection.fetchval(
+            """
+            select has_table_privilege($1::name, $2, 'SELECT') = $6
+               and ($6 or not has_any_column_privilege($1::name, $2, 'SELECT'))
+               and not has_any_column_privilege($1::name, $2, 'INSERT,UPDATE,REFERENCES')
+               and not has_table_privilege($1::name, $2, 'DELETE,TRUNCATE,TRIGGER')
+               and not has_sequence_privilege($1::name, $3, 'USAGE,SELECT,UPDATE')
+               and not has_function_privilege($1::name, $4, 'EXECUTE')
+               and not has_function_privilege($1::name, $5, 'EXECUTE')
+            """,
+            role, table, sequence, trigger, bases, role == MAINTENANCE_ROLE,
+        )
+        if not safe:
+            raise RuntimeError("receipt observation runtime privileges are unsafe")
+
+
+async def _verify_fair_use_definitions(connection: asyncpg.Connection, schema) -> None:
+    # Parse the expected SQL with this PostgreSQL version, rather than comparing formatting.
+    policy_query = """
+        select polname,polcmd,polpermissive,polroles,
+            pg_get_expr(polqual,polrelid) as using_expression,
+            pg_get_expr(polwithcheck,polrelid) as check_expression
+        from pg_policy where polrelid=to_regclass($1) order by polname
+    """
+    for table, policies in schema.POLICIES.items():
+        await connection.execute(f"CREATE TEMP TABLE {table} (LIKE public.{table}) ON COMMIT DROP")
+        for name, definition in policies.items():
+            await connection.execute(f"CREATE POLICY {name} ON pg_temp.{table} {definition}")
+        actual = await connection.fetch(policy_query, f"public.{table}")
+        expected = await connection.fetch(policy_query, f"pg_temp.{table}")
+        if actual != expected:
+            raise RuntimeError("fair-use policy definition is unsafe")
+    await connection.execute(
+        f"CREATE UNIQUE INDEX {schema.INDEX} ON pg_temp.billing_audit_events {schema.INDEX_DEFINITION}"
+    )
+    index_query = """
+        select i.indisunique,i.indisvalid,i.indisready,i.indislive,i.indisprimary,
+            i.indisexclusion,i.indnullsnotdistinct,i.indnkeyatts,i.indnatts,
+            i.indkey,i.indclass,i.indcollation,i.indoption,c.relam,
+            pg_get_expr(i.indexprs,i.indrelid) as expressions,
+            pg_get_expr(i.indpred,i.indrelid) as predicate
+        from pg_index i join pg_class c on c.oid=i.indexrelid
+        where i.indexrelid=to_regclass($1) and i.indrelid=to_regclass($2)
+    """
+    actual = await connection.fetchrow(index_query, f"public.{schema.INDEX}", "public.billing_audit_events")
+    expected = await connection.fetchrow(index_query, f"pg_temp.{schema.INDEX}", "pg_temp.billing_audit_events")
+    if actual != expected:
+        raise RuntimeError("fair-use history index is unsafe")
+    for table in schema.POLICIES:
+        await connection.execute(f"DROP TABLE pg_temp.{table}")
+
+
+async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
+    """Keep migration-owned transition/audit protection after broad runtime grants."""
+    schema = import_module("twobrain_rec_server.db.migrations.versions.0113_fair_use_operator_history")
+    versions = await connection.fetch("select version_num from public.alembic_version")
+    if len(versions) != 1:
+        raise RuntimeError("fair-use migration marker is unsafe")
+    marker = versions[0]["version_num"]
+    installed = marker in (
+        schema.revision,
+        "0114_f200_calendar_upload_pin",
+        "0115_f200_strict_upload_journal",
+        "0116_retention_scan_maintenance",
+    )
+    if not installed:
+        scripts = ScriptDirectory(str(Path(schema.__file__).resolve().parent.parent))
+        if not any(revision.revision == marker for revision in scripts.walk_revisions(head=schema.down_revision)):
+            raise RuntimeError("fair-use migration marker is unsafe")
+    names = ("rec_guard_fair_use_review", "rec_append_fair_use_audit",
+             "rec_guard_fair_use_audit", "rec_guard_fair_use_truncate")
+    functions = await connection.fetch(
+        "select p.proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace "
+        "where n.nspname='public' and p.proname=any($1::text[])", list(names),
+    )
+    if not functions:
+        partial = await connection.fetchval("""
+            select to_regclass('public.uq_fair_use_audit_transition') is not null
+                or exists(select from pg_policy where polrelid='public.fair_use_reviews'::regclass
+                          and polname='fair_use_review_read')
+                or exists(select from public.alembic_version
+                          where version_num in ('0113_fair_use_operator_history',
+                                               '0116_retention_scan_maintenance'))
+        """)
+        if installed or partial:
+            raise RuntimeError("fair-use history schema is incomplete")
+        return  # Bootstrap also runs before 0113 is installed.
+    if not installed or len(functions) != len(names):
+        raise RuntimeError("fair-use history schema is incomplete")
+    for role in ("PUBLIC", *schema.RUNTIME):
+        for statement in schema.runtime_grants(role):
+            await connection.execute(statement)
+    owner = await connection.fetchval("select relowner from pg_class where oid='public.fair_use_reviews'::regclass")
+    writer = await connection.fetchval("select oid from pg_roles where rolname=$1", schema.WRITER)
+    if not writer:
+        raise RuntimeError("fair-use audit writer is missing")
+    for signature, (returns, body) in schema.CONTEXT_HELPERS.items():
+        expected_bodies = [body]
+        if signature == "rec_maintenance_allowed()":
+            # 0114 adds the retention_scan operation to the same helper.
+            retention_schema = import_module(
+                "twobrain_rec_server.db.migrations.versions.0116_retention_scan_maintenance"
+            )
+            expected_bodies = [
+                retention_schema.maintenance_allowed_body(
+                    retention_schema.PREVIOUS_OPERATIONS
+                ),
+                retention_schema.maintenance_allowed_body(),
+            ]
+        valid = await connection.fetchval("""
+            select prosrc = ANY($2::text[]) and proowner=$3 and not prosecdef and provolatile='s'
+                and prorettype=$4::regtype and prolang=(select oid from pg_language where lanname='sql')
+                and proconfig is null
+            from pg_proc where oid=to_regprocedure($1)
+        """, f"public.{signature.replace('(name text)', '(text)')}", expected_bodies, owner, returns)
+        if not valid:
+            raise RuntimeError("fair-use context helper is unsafe")
+    for name, body in schema.FUNCTIONS.items():
+        row = await connection.fetchrow("""
+            select prosrc,proowner,prosecdef,proconfig,prorettype='trigger'::regtype as is_trigger,
+                prolang=(select oid from pg_language where lanname='plpgsql') as plpgsql
+            from pg_proc where oid=to_regprocedure($1)
+        """, f"public.{name}()")
+        definer = name == "rec_append_fair_use_audit"
+        if not row or (row["prosrc"] != body or row["proowner"] != (writer if definer else owner)
+                       or row["prosecdef"] != definer or not row["is_trigger"] or not row["plpgsql"]
+                       or set(row["proconfig"] or ()) != {"search_path=pg_catalog, pg_temp", "row_security=on"}):
+            raise RuntimeError("fair-use protection function is unsafe")
+    for table, name, function, _events, flags in schema.TRIGGERS:
+        valid = await connection.fetchval("""
+            select count(*)=1 and bool_and(tgtype=$4 and tgenabled='A' and not tgisinternal
+                and tgnargs=0 and tgqual is null and tgfoid=to_regprocedure($3))
+            from pg_trigger where tgrelid=to_regclass($1) and tgname=$2
+        """, f"public.{table}", name, f"public.{function}()", flags)
+        if not valid:
+            raise RuntimeError("fair-use protection trigger is unsafe")
+    safe = await connection.fetchval("""
+        select not (r.rolcanlogin or r.rolinherit or r.rolsuper or r.rolbypassrls
+            or r.rolcreatedb or r.rolcreaterole or r.rolreplication)
+            and not exists(select from pg_auth_members m where r.oid in (m.roleid,m.member))
+            and has_schema_privilege(r.oid,'public','USAGE')
+            and not has_schema_privilege(r.oid,'public','CREATE')
+            and not has_table_privilege(r.oid,'public.billing_audit_events','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            and not has_any_column_privilege(r.oid,'public.billing_audit_events','SELECT,UPDATE,REFERENCES')
+            and not exists(select from information_schema.columns c
+                where c.table_schema='public' and c.table_name='billing_audit_events'
+                and not has_column_privilege(r.oid,'public.billing_audit_events',c.column_name,'INSERT'))
+            and not exists(select from pg_proc p where p.proowner=r.oid
+                and p.oid <> 'public.rec_append_fair_use_audit()'::regprocedure)
+            and not exists(select from pg_class c join pg_namespace n on n.oid=c.relnamespace
+                where n.nspname !~ '^pg_' and n.nspname <> 'information_schema' and (
+                    c.relowner=r.oid or case when c.relkind='S' then has_sequence_privilege(r.oid,c.oid,'USAGE,SELECT,UPDATE')
+                    when c.relkind in ('r','p','v','m','f') and c.oid <> 'public.billing_audit_events'::regclass then
+                        has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                        or has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') else false end))
+        from pg_roles r where r.oid=$1
+    """, writer)
+    if not safe:
+        raise RuntimeError("fair-use audit writer is unsafe")
+    tables = await connection.fetchval("""
+        select count(*)=2 and bool_and(relrowsecurity and relforcerowsecurity and relowner=$1)
+        from pg_class where oid in ('public.fair_use_reviews'::regclass,'public.billing_audit_events'::regclass)
+    """, owner)
+    if not tables:
+        raise RuntimeError("fair-use row protection is unsafe")
+    await _verify_fair_use_definitions(connection, schema)
+    for role in schema.RUNTIME:
+        for name in schema.FUNCTIONS:
+            if await connection.fetchval("select has_function_privilege($1::name,$2,'EXECUTE')", role, f"public.{name}()"):
+                raise RuntimeError("fair-use runtime function privilege is unsafe")
+        if await connection.fetchval("select has_parameter_privilege($1::name,'session_replication_role','SET')", role):
+            raise RuntimeError("fair-use runtime parameter privilege is unsafe")
+        rights = await connection.fetchval("""
+            select has_table_privilege($1::name,'public.fair_use_reviews','SELECT')=$2
+                and not has_table_privilege($1::name,'public.fair_use_reviews','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                and not has_any_column_privilege($1::name,'public.fair_use_reviews','REFERENCES')
+        """, role, role != MEDIA_ROLE)
+        if not rights:
+            raise RuntimeError("fair-use runtime table privilege is unsafe")
+        columns = await connection.fetch("select attname from pg_attribute where attrelid='public.fair_use_reviews'::regclass and attnum>0 and not attisdropped")
+        inserts = set(schema.REVIEW_INSERT.split(",")) if role == MAINTENANCE_ROLE else set()
+        updates = set((schema.APP_UPDATE if role == APP_ROLE else schema.OPERATOR_UPDATE).split(",")) if role != MEDIA_ROLE else set()
+        for column in columns:
+            for privilege, expected in [("INSERT", inserts), ("UPDATE", updates)]:
+                granted = await connection.fetchval("select has_column_privilege($1::name,'public.fair_use_reviews',$2,$3)", role, column["attname"], privilege)
+                if granted != (column["attname"] in expected):
+                    raise RuntimeError("fair-use runtime column privilege is unsafe")
 
 
 async def _bootstrap() -> None:
@@ -318,6 +578,9 @@ async def _bootstrap() -> None:
                 f"grant usage, select on sequences to {APP_ROLE}, {MAINTENANCE_ROLE}",
                 f"revoke all privileges on all tables in schema public from {MEDIA_ROLE}",
                 f"revoke all privileges on all sequences in schema public from {MEDIA_ROLE}",
+                f"revoke all privileges on sequence {STRICT_UPLOAD_SEQUENCE} "
+                f"from public, {APP_ROLE}, {MAINTENANCE_ROLE}",
+                f"grant usage on sequence {STRICT_UPLOAD_SEQUENCE} to {APP_ROLE}",
                 f"alter default privileges for role {OWNER_ROLE} in schema public "
                 f"revoke all privileges on tables from {MEDIA_ROLE}",
                 f"alter default privileges for role {OWNER_ROLE} in schema public "
@@ -351,6 +614,23 @@ async def _bootstrap() -> None:
                 f"public.rec_playback_normalization_cleanup_page(integer) to {MEDIA_ROLE}",
             ):
                 await connection.execute(statement)
+            for table in ("storage_notification_states", "storage_notification_scan"):
+                if await connection.fetchval("select to_regclass($1)", f"public.{table}"):
+                    await connection.execute(
+                        f"revoke all privileges on public.{table} "
+                        f"from public, {APP_ROLE}, {MAINTENANCE_ROLE}, {MEDIA_ROLE}"
+                    )
+                    grants = "select, insert, update, delete" if table.endswith("states") else "select, insert, update"
+                    await connection.execute(f"grant {grants} on public.{table} to {MAINTENANCE_ROLE}")
+            receipt_identities = "public.billing_receipt_identities"
+            if await connection.fetchval("select to_regclass($1)", receipt_identities):
+                await connection.execute(
+                    f"revoke all privileges on {receipt_identities} "
+                    f"from public, {APP_ROLE}, {MAINTENANCE_ROLE}, {MEDIA_ROLE}"
+                )
+                await connection.execute(
+                    f"grant select, insert on {receipt_identities} to {MAINTENANCE_ROLE}"
+                )
             for table, columns in MEDIA_STORAGE_COLUMNS.items():
                 # Table-level REVOKE does not remove separately granted column rights.
                 all_columns = await connection.fetch(
@@ -365,6 +645,8 @@ async def _bootstrap() -> None:
                 await connection.execute(
                     f"grant select ({', '.join(columns)}) on public.{table} to {MEDIA_ROLE}"
                 )
+            await _restrict_receipt_observation_source(connection)
+            await _restrict_fair_use_history(connection)
             await _verify_runtime_roles(connection, database_name=database_name)
     finally:
         await connection.close()

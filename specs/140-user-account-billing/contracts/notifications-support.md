@@ -1,5 +1,36 @@
 # Contract: notifications and support
 
+## MRC: кабинет до нового письма method required — 12.11.2026
+
+FR-110/MRC1–MRC6 уточняют отображение продления в `/billing` и
+`/billing/subscription`, включая desktop aliases. Сначала проверяется
+сохранённая операция текущего периода по таблице MRC data-model.md.
+При незавершённом результате основная подсказка: «Проверяем результат
+предыдущего списания. Новый платёж не будет создан до завершения проверки».
+Баннер ведёт в `/billing/history#billing-help` с действием «Проверить результат».
+При отключённом продлении дополнительно явно указано: «Автопродление
+отключено. Новые автоматические попытки запрещены; прежний платёж
+продолжает проверяться». Не обещать остановку уже отправленной операции,
+отсутствие списания или изменение оплаченного срока.
+
+Этот статус имеет приоритет над старым method_required, receipt/price/
+temporary blockers, result=method_required и обещанием ближайшей новой даты.
+Баннер не предлагает заменить карту или оплатить заново для разрешения
+прежнего результата; primary actions новой оплаты/early payment/resume
+скрыты до разрешения. История, помощь и «Отключить автопродление» остаются
+доступными; нейтральная навигация к способу оплаты не выдаётся за решение.
+При завершённой истории или только ещё не отправленном scheduled прежние
+достоверные method/price/receipt подсказки и правила трёх окон сохраняются.
+Сбой чтения не становится утверждением, что незавершённого платежа нет.
+
+Это UI contract, не подтверждение нового producer или доставки письма.
+Общая ValueError/TypeError ветка, отсутствие provider_id и сама строка
+resolution не являются основанием нового письма «нет карты»/«не списано».
+Существующий saved_method_missing → attempt_failed не дублируется.
+Обязательность/получатель/claim/Postal/реальная приёмка #7524 не меняются.
+Используются существующие status semantics, GRAF tokens и русский текст;
+WCAG2.2AA, клавиатура, VoiceOver, обе темы, 200%/360px — отдельная приёмка.
+
 ## Notification matrix
 
 | Event | Recipient | Minimum content | Timing |
@@ -8,12 +39,13 @@
 | Trial ending | тот же владелец | те же даты и условия, ссылка на тарифы | один раз в каждом окне [T−72ч, T−24ч) и [T−24ч, T); необязательные письма |
 | Trial expired | тот же владелец | те же даты и условия, переход на бесплатный тариф без автосписания, ссылка на тарифы | [T, T+24ч); обязательное письмо |
 | Renewal upcoming | Owner | plan, amount/date, masked method, cancel/manage link | T-3 days |
-| Payment succeeded + receipt | Owner/receipt contact by policy | amount/period, receipt availability, next date | after confirmed success |
+| Payment succeeded | текущий плательщик по действующим правилам | подтверждённая сумма, фактический предоставленный срок, безопасная ссылка на историю; без обещания следующего списания или чека | после подтверждения и сохранения предоставленного срока |
+| Payment receipt available | получатель по действующим правилам чека | готовность подтверждённого чека и безопасная ссылка на историю платежей | после отдельного подтверждения готовности |
 | Renewal failed → Free | Owner | exact paid cutoff, `Free` now, no automatic retry, manual resume link | after confirmed failure/cutoff |
 | Renewal outcome unknown | Owner | `Free` now, no second charge, status/support link | at cutoff and material resolution |
 | Cancel/resume/method required | Owner | resulting state and date/amount/action | immediately after ledger change |
 | Recurring authority refused | verified payer | refusal effective time, future charges stopped, safe status/support link | immediately and persistently after atomic refusal |
-| Charged after refusal | verified payer | access remains Free, recurring authority remains off, safe invoice reference and support email instruction | immediately after authoritative late success |
+| Confirmed renewal after refusal | действующий подтверждённый плательщик | одно подтверждение по исходному счёту: сумма, фактический предоставленный срок и ссылка на счёт; без обещания следующего списания | после подтверждения и сохранения предоставленного срока |
 | Storage threshold/add-on | Owner | used/capacity, effect/price/date, delete/manage link | 80/95/100% and change transitions |
 | Fair-use review | affected user/Owner | named capability/reason class, effect, review-by ≤24h, appeal/support link; no meeting content | before non-urgent restriction or immediately for urgent containment |
 | Referral reward | participant as authorized | invitee discount or 7/30-day credit, cap/expiry/applied interval | maturity/application/reversal |
@@ -122,3 +154,101 @@ FR-101 и FR-108. Уведомление описывает уже зафикс�
 история не раскрывается. В ссылку и текст не попадают идентификаторы
 пространства или провайдера, токены, данные приглашённого или материалы встреч.
 Исторические письма без новых полей не дополняются догадками.
+
+## Позднее начало оплаченного периода
+
+Уточнение F140 FR-070–072/104 и F278 FR-041. Использовать прежнее событие
+`payment:<invoice UUID>:succeeded` и шаблон `payment_succeeded`; срок и
+уведомление сохраняются вместе. Единственный дополнительный признак
+`renewal_timing=after_cutoff` допускается только при условиях уточнения
+T048/T068 в спецификации. Постановка и шаблон принимают именно это значение.
+Шаблон без признака или с неизвестным значением сохраняет прежний текст.
+Дополнительная фраза описывает начало срока в GRAF, а не момент списания у
+банка, длительность недоступности или состояние на момент доставки.
+
+Получатель остаётся привязанным к событию; штатная доставка ищет его
+действующий подтверждённый адрес. Обязательность не зависит от настройки
+необязательной почты. Откат не оставляет новой записи; повтор не создаёт
+нового подтверждения и не обновляет историческое. Старые типы сохраняют
+совместимость чтения, а ожидающие записи обрабатываются по действующим
+правилам; этот срез не создаёт для них новую отправку. Если услуга не
+предоставлена, действует отдельная финансовая сверка, а письмо об успешно
+предоставленном сроке не создаётся.
+
+
+## Порог заполнения архива — S1–S9
+
+Единый выбор учитываемого playback при замене, полный резерв и предметная
+матрица уточнены в [договоре проекции архива](playback-storage-projection.md);
+права чтения F099/F292/F286 и lifecycle источников сохраняются.
+
+Необязательный STORAGE_THRESHOLD отделён от обязательного подтверждения
+STORAGE_SELECTION_CHANGED: marketing toggle не отключает последнее.
+Producer наблюдает личный архив, включая Free без подписки, после рабочего
+изменения bytes/capacity. Семантика первого снимка, скачка и повторного подъёма,
+owner scope и ошибки задана Session T070/T068 в spec.md. Snapshot и outbox
+атомарны, один logical event/generation/recipient/channel/template.
+
+Исторический текст: «По состоянию на {дата, МСК} было занято {used} из
+{capacity} байт». Уровень 80/95/100 вычисляется без округления из этих чисел;
+не добавлять дату/лимит из текущего тарифа при доставке. Одно действие —
+/billing/usage на настроенном публичном origin. При нескольких пространствах
+пользователь выбирает нужное штатным переключателем. Текст предлагает
+посмотреть актуальное использование и способы освободить/восстановить место;
+не обещает текущий запрет, покупку или доступность уже удалённых данных.
+
+Разрешены только storage_level, storage_used_bytes, storage_capacity_bytes,
+storage_observed_at и фиксированный action_path. Неполный старый snapshot
+подавляется безопасной причиной, не дополняется текущими данными.
+Перед сохранённым claim заново сверяются исходный активный необъединённый
+Owner, marker/membership/billing owner, verified email и optional preference.
+Подтверждённое отсутствие → terminal suppressed, временная ошибка →
+сохраняемый retry >=60 секунд, не более пяти попыток; после обращения к
+Postal известный временный отказ повторяется в тех же границах, unknown
+автоматически не повторяется. Состояние claim сохраняется до транспорта,
+блокировки не держатся через HTTP. Более новый снимок сам по себе не отменяет
+исторический. Принятие Postal не доказывает inbox/read; #7524 отдельно.
+
+
+## ACN: планирование и отмена закрытия аккаунта
+
+ACN1–ACN6 в spec.md уточняют строку Security/account close для T070/T068.
+Новые письма только из сохраняемого schedule/cancel, без рассылки старой истории.
+Письмо scheduled исторически сообщает «Вы запланировали закрытие аккаунта
+{requested, МСК}. Крайний срок отмены: {finalize, МСК}.
+Проверьте текущий статус и последствия в настройках аккаунта»; future/current
+утверждение допускается только после отдельной source-проверки и здесь не нужно.
+Письмо canceled: «Вы отменили закрытие аккаунта {canceled, МСК}.
+Планирование было сохранено {requested, МСК}, крайний срок отмены —
+{finalize, МСК}. Проверьте текущий статус в настройках аккаунта».
+Состояние автопродления/очистки/сессий не выводится из отмены.
+Одно действие — /settings/account на настроенном публичном origin GRAF.
+
+Allowlist: phase=scheduled|canceled, account_close_request_id (канонический
+request UUID hex, внутренний, не текст письма), account_close_requested_at,
+account_close_finalize_at и только для canceled — account_close_canceled_at.
+Даты — канонические timezone-aware UTC ISO8601 из исходной записи, включая
+секунды/доли; вывод в Europe/Moscow с секундами и явной МСК.
+Build отбрасывает неизвестные поля; неполный/некорректный snapshot даёт пустой
+снимок для terminal suppression. Sender сверяет все разрешённые поля с
+источником; неизвестный phase, event id/recipient/workspace mismatch, не v1,
+не семь суток, недопустимые даты/состояние, finalized_at либо признаки начала
+финализации запрещают отправку. Допустимые дофинализационные состояния:
+scheduled, canceled, blocked без frozen content_workspace_ids и
+finalization_started_at. scheduled допускает историческое canceled;
+canceled требует сохранённого state=canceled и requested<=canceled<finalize.
+
+На постановке и при сохранённом claim тот же active/unmerged requester
+остаётся Owner исходного personal workspace с active membership и active
+verified nonempty email. Для нескольких адресов выбирается минимальный из
+действующих; адрес не сохраняется в outbox. Preference не отключает письмо.
+Нет разрешения → no enqueue / terminal suppressed; read/lock error → rollback
+источника или bounded retry claim ≥60s/≤5. Источник и delivery блокируются
+только до фиксации claim, HTTP без блокировок; unknown не повторяется.
+Смена snapshot между poll и claim не отправляет прежний текст, следующий poll
+читает заново. Порядок locks и старые строки определены в plan.md.
+
+Ссылка только открывает настройки после штатной авторизации; она сама не
+отменяет закрытие, не восстанавливает доступ и не даёт сессию. Отправка уже
+claimed до финализации может дойти позднее; не обещать отзыв у Postal.
+Реальная получательская приёмка #7524 и остальная матрица отдельно.

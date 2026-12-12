@@ -775,19 +775,7 @@ public enum SystemAudioCPUGateEvaluator {
 
 public enum SystemAudioStatusLabels {
     public static let captureRegion = "Управление записью"
-    public static let recordingIdle = "Запись не идет"
     public static let recordingStopped = "Запись остановлена"
-    public static let recordingFailed = "Запись завершилась с ошибкой"
-
-    public static func localRecordingStatus(_ status: LocalRecordingSessionStatus) -> String {
-        switch status {
-        case .saved: return "Локальная запись сохранена"
-        case .degraded: return "Локальная запись сохранена с ограничениями"
-        case .blocked: return "Локальная запись заблокирована"
-        case .failed: return recordingFailed
-        case .active: return "Локальная запись идет"
-        }
-    }
 
     public static func captureFailureDetail(failureCode: String, hasPlayableFragment: Bool) -> String {
         let reason: String
@@ -927,6 +915,7 @@ public enum SystemAudioAccessibilityIdentifier {
     public static let recordingMicrophoneStatus = "systemAudio.recordingMicrophone.status"
     public static let recordingMicrophoneRecovery = "systemAudio.recordingMicrophone.recovery"
     public static let muteTruthWarning = "systemAudio.muteTruth.warning"
+    public static let storageWarning = "systemAudio.storage.warning"
     public static let calendarPrompt = "systemAudio.calendar.prompt"
     public static let calendarPromptPrimaryButton = "systemAudio.calendar.prompt.primary"
     public static let calendarPromptDismissButton = "systemAudio.calendar.prompt.dismiss"

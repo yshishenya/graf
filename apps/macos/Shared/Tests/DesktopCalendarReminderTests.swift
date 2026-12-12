@@ -865,7 +865,7 @@ final class DesktopCalendarReminderTests: XCTestCase {
             XCTAssertNil(light.layer?.animation(forKey: "recordingPulse"))
             XCTAssertEqual(light.layer?.opacity, 1)
         }
-        for state in [GrafTrayRecordingState.stopping, .idle, .starting] {
+        for state in [GrafTrayRecordingState.stopping, .failed, .idle, .starting] {
             light.update(state: state, reduceMotion: false)
             XCTAssertEqual(light.isHidden, state != .stopping)
             XCTAssertNil(light.layer?.animation(forKey: "recordingPulse"))
@@ -903,9 +903,10 @@ final class DesktopCalendarReminderTests: XCTestCase {
                                           onMuteMicrophone: {}, onUnmuteMicrophone: {}, onQuit: {})
         let transitions: [(CaptureSessionState?, Bool, Bool, GrafTrayRecordingState)] = [
             (nil, false, false, .idle), (.starting, false, false, .idle),
-            (.failed, false, false, .idle), (.active, true, false, .recording),
+            (.failed, false, false, .failed), (.active, true, false, .recording),
             (.paused, true, false, .paused), (.active, true, false, .recording),
-            (.degraded, true, false, .recording), (.active, false, true, .stopping),
+            (.degraded, true, false, .degraded),
+            (.failed, true, false, .failed), (.active, false, true, .stopping),
             (.stopped, false, false, .idle), (.finalized, false, false, .idle)
         ]
         for (session, active, stopping, expected) in transitions {
@@ -926,6 +927,80 @@ final class DesktopCalendarReminderTests: XCTestCase {
         tray.showRecordingState(.idle)
         XCTAssertFalse(tray.statusItemLabel.contains("Идет запись"))
         XCTAssertTrue(tray.statusItemLabel.contains(update.bannerTitle))
+    }
+
+    func testFailedTraySessionOffersRetryWithoutStopOrMute() throws {
+        let model = CalendarTrayModel { DesktopCalendarPromptResponse(events: []) }
+        var starts = 0
+        var stops = 0
+        let tray = CalendarTrayController(model: model, onOpenSettings: {}, onOpenMeetings: {},
+                                          onStartRecording: { starts += 1 }, onStopRecording: { stops += 1 },
+                                          onMuteMicrophone: {}, onUnmuteMicrophone: {}, onQuit: {})
+        tray.showRecordingState(.failed)
+        tray.rebuildMenu()
+        let first = try XCTUnwrap(tray.menu.items.first)
+        XCTAssertEqual(first.title, "Повторить запись")
+        XCTAssertNotNil(first.action)
+        XCTAssertNil(tray.menu.items.first { $0.identifier?.rawValue == "graf.menu.stop" })
+        XCTAssertNil(tray.menu.items.first { $0.identifier?.rawValue == "graf.menu.mute" })
+        XCTAssertNil(tray.menu.items.first { $0.identifier?.rawValue == "graf.menu.unmute" })
+        tray.startRecording()
+        XCTAssertEqual(starts, 1)
+        tray.stopRecording()
+        XCTAssertEqual(stops, 0)
+    }
+
+    func testFailedTraySessionShowsSafeReason() throws {
+        var snapshot = DesktopControlSnapshot()
+        snapshot.blocker = "Запись не началась: недостаточно безопасного места для локальной копии."
+        DesktopControlModel.shared.update(snapshot)
+        defer { DesktopControlModel.shared.update(DesktopControlSnapshot()) }
+
+        let model = CalendarTrayModel { DesktopCalendarPromptResponse(events: []) }
+        let tray = CalendarTrayController(model: model, onOpenSettings: {}, onOpenMeetings: {},
+                                          onStartRecording: {}, onStopRecording: {},
+                                          onMuteMicrophone: {}, onUnmuteMicrophone: {}, onQuit: {})
+        tray.showRecordingState(.failed)
+        tray.rebuildMenu()
+
+        XCTAssertEqual(tray.menu.items.first?.title, "Повторить запись")
+        let reason = try XCTUnwrap(tray.menu.items.first { $0.identifier?.rawValue == "graf.menu.failed-reason" })
+        XCTAssertTrue(reason.toolTip?.contains("недостаточно безопасного места") == true)
+        XCTAssertEqual(reason.toolTip, snapshot.blocker)
+        XCTAssertNil(tray.menu.items.first { $0.identifier?.rawValue == "graf.menu.stop" })
+        XCTAssertNil(tray.menu.items.first { $0.identifier?.rawValue == "graf.menu.mute" })
+    }
+
+    func testTrayShowsStorageWarningWithoutBlockingStart() throws {
+        var snapshot = DesktopControlSnapshot()
+        snapshot.storageWarning = "Запись разрешена, но старые локальные записи скоро нужно будет удалить."
+        DesktopControlModel.shared.update(snapshot)
+        defer { DesktopControlModel.shared.update(DesktopControlSnapshot()) }
+
+        let model = CalendarTrayModel { DesktopCalendarPromptResponse(events: []) }
+        var starts = 0
+        let tray = CalendarTrayController(model: model, onOpenSettings: {}, onOpenMeetings: {},
+                                          onStartRecording: { starts += 1 }, onStopRecording: {},
+                                          onMuteMicrophone: {}, onUnmuteMicrophone: {}, onQuit: {})
+        tray.showRecordingState(.idle)
+        tray.rebuildMenu()
+
+        XCTAssertEqual(tray.menu.items.first?.title, "Начать запись")
+        XCTAssertNotNil(tray.menu.items.first { $0.identifier?.rawValue == "graf.menu.storage-warning" })
+        tray.startRecording()
+        XCTAssertEqual(starts, 1)
+    }
+
+    func testDegradedTraySessionOffersStopWithoutMute() throws {
+        let model = CalendarTrayModel { DesktopCalendarPromptResponse(events: []) }
+        let tray = CalendarTrayController(model: model, onOpenSettings: {}, onOpenMeetings: {},
+                                          onStartRecording: {}, onStopRecording: {},
+                                          onMuteMicrophone: {}, onUnmuteMicrophone: {}, onQuit: {})
+        tray.showRecordingState(.degraded)
+        tray.rebuildMenu()
+        XCTAssertNotNil(tray.menu.items.first { $0.identifier?.rawValue == "graf.menu.stop" })
+        XCTAssertNil(tray.menu.items.first { $0.identifier?.rawValue == "graf.menu.mute" })
+        XCTAssertNil(tray.menu.items.first { $0.identifier?.rawValue == "graf.menu.unmute" })
     }
 
     func testNativeTrayMenuCommandsFollowCaptureStateAndRejectStaleActions() throws {

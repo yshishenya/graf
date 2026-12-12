@@ -60,6 +60,12 @@ class Settings(BaseSettings):
     minio_secret_key: str = "twobrain_rec_dev_secret"
     minio_bucket: str = "twobrain-rec-ingest"
     minio_secure: bool = False
+    strict_storage_scope: str | None = None
+    strict_storage_recovery_directory: Path | None = None
+    strict_storage_recovery_allow_legacy: bool = False
+    strict_storage_recovery_file: Path | None = None
+    strict_storage_recovery_id: UUID | None = None
+    strict_storage_read_fence_directory: Path | None = None
 
     public_base_url: AnyUrl | None = None
 
@@ -106,6 +112,7 @@ class Settings(BaseSettings):
     support_incident_rate_limit_window_seconds: PositiveInt = Field(default=3600)
     support_incident_rate_limit_max_attempts: PositiveInt = Field(default=10)
     public_analytics_enabled: bool = False
+    public_analytics_automatic_enabled: bool = False
     public_analytics_yandex_metrica_id: str | None = None
     public_analytics_validation_mode: str = "disabled"
     public_analytics_replay_enabled: bool = False
@@ -249,6 +256,12 @@ class Settings(BaseSettings):
     share_identity_hash_secret_file: Path | None = None
     auth_callback_state_ttl_seconds: PositiveInt = Field(default=900)
     legacy_header_auth_enabled: bool = False
+    # Opt-in. The first deployment must run a per-workspace dry-run and verify
+    # a fresh backup before an operator enables destructive retention.
+    retention_scheduler_enabled: bool = False
+    # Second key: even after the scheduler is enabled, the first pass is a
+    # dry-run until an operator explicitly allows destructive deletion.
+    retention_scheduler_dry_run_only: bool = True
     retention_meeting_delete_after_days: PositiveInt | None = Field(default=365)
     retention_backup_expiry_days: PositiveInt | None = Field(default=30)
     retention_local_buffer_expiry_days: PositiveInt | None = Field(default=7)

@@ -1,0 +1,50 @@
+name: governance-fast-shadow
+
+# Trial-only shadow of the proposed PR selection. It is never a required check,
+# never produces a release receipt, and its failure never changes the real
+# governance-fast decision. Manual dispatch only while the trial is evaluated.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: branch or SHA to measure
+        required: true
+        default: master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: governance-fast-shadow-${{ inputs.ref }}
+  cancel-in-progress: false
+
+jobs:
+  shadow:
+    name: governance-fast-shadow
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.12"
+      - name: Run the trial selection only
+        env:
+          GRAF_CI_F301_SELECTION: "1"
+          GRAF_CI_BASE_REF: origin/master
+        run: |
+          git fetch --no-tags origin master
+          /usr/bin/time -p infra/scripts/ci-local.sh --fast 2>&1 | tee shadow-output.log
+      - name: Publish measurement only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: true
+          name: graf-f301-shadow-${{ github.run_id }}-${{ github.run_attempt }}
+          path: shadow-output.log
+          retention-days: 14
+          if-no-files-found: warn

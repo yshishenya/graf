@@ -2,7 +2,7 @@
 
 **Feature Branch**: `099-review-m4a-normalization`
 **Created**: 2026-07-09
-**Status**: Historical release validated; 2026-10-17 attempt-ownership repair in progress
+**Status**: Historical release evidence retained; T014/#3361 destination-preservation repair merged in #8128; real automatic accepted-source stage A passed 2026-11-17, format matrix B and failure/lifecycle C remain open
 **Input**: User description: "Давай вариант 3. У нас всегда в записи должен быть m4a. Для загруженных записей будем транскодировать. Запиши это как отдельную будущую фичу 099 с подробным контекстом."
 
 ## Product Context
@@ -19,6 +19,53 @@
 Главный продуктовый принцип 099: каждая запись, которую пользователь может открыть в review, должна иметь один понятный playback artifact. UI и API не должны угадывать, из чего собирать звук в момент просмотра.
 
 ## Clarifications
+
+### Session 2026-11-17 — фактическая автоматическая обработка, T014/#3361
+
+Продолжение исходных FR-026–030/FR-040/FR-042 и SC-013/015/020/022;
+новых продуктовых решений и вопросов пользователю нет. Исправление
+сохранности destination из #8128 принято только в его проверенной области.
+Настоящая серверная приёмка должна начинаться с обычного принятия собственного
+синтетического источника. После этого GRAF сам получает задание и публикует
+один полностью проверенный результат, независимо от готовности расшифровки.
+Ручной запуск обработки из проверки не подтверждает эту автоматичность.
+
+Для каждого заявленного успешного случая проверяется сам сохранённый
+результат, включая полное декодирование после его скачивания, а не только
+статус записи. Для отказов проверяется отсутствие доступного частичного или
+непроверенного аудио. Сохраняются вся исходная матрица поддерживаемых форматов,
+правила copy/remux/transcode, выбор дорожки, ограничения, автоматические
+повторы, восстановление, backfill и приоритет удаления. Первый короткий WAV
+может подтвердить связность серверных компонентов, но не всю эту матрицу.
+Для каждого ещё не проверенного условия сохраняется явный открытый результат;
+оно не исключается из приёмки ради успешного отчёта.
+
+Проверки используют только собственные временные данные и изолированные
+ресурсы. Они не наследуют адреса, секреты или включённые интеграции рабочих
+сред. Новые записи приложения следуют действующему single-source контракту
+F275 и паре canonical WAV/playback M4A; исторические описания отдельных
+microphone/system источников ниже не разрешают создавать или повторно
+отправлять старые пакеты. Серверный опыт не подтверждает автоматически
+запуск производственного worker, его контейнерные ограничения, интерфейс,
+установленное приложение, выпуск или развёртывание.
+
+### Session 2026-11-17 — сохранность существующего пути, T014/#3361
+
+Уточняется действующая сохранность данных, без нового продуктового выбора;
+вопросов пользователю 0. Загрузка владеет локальным файлом только после
+успешного исключительного создания этим вызовом. При отказе создания
+(`EEXIST`, нехватка места, отказ доступа) прежний обычный файл, сама
+символическая ссылка и её цель остаются неизменными. После создания при
+ошибке записи, синхронизации, размера или digest удаляется собственный
+незавершённый файл; исходный объект не меняется. Чтение по умолчанию и у обоих production consumers ограничено порциями
+не более 4 MiB; явно переданный иной `chunk_size` сохраняет действующий контракт.
+Файл создаётся с `0600`, перезапись и следование ссылке запрещены. Полученный descriptor закрывается; ответ хранилища закрывается
+и соединение освобождается при успехе и перечисленных отказах. Существующие
+машинные причины ошибок и автоматические повторы сохраняются. Это общий
+контракт синхронного и асинхронного verified-download и обоих потребителей
+нормализации/отправки на обработку. Гонка замены пути другим процессом после
+успешного создания и ошибки самой очистки/закрытия не исследованы этим
+исправлением; их разрешение и фактическая производственная приёмка не заявлены.
 
 ### Session 2026-10-17 — защита повторной попытки
 
@@ -305,13 +352,14 @@ Source media становится пригодным для downstream processin
 **Acceptance Scenarios**:
 
 1. **Given** manual upload produced one accepted source artifact, **When** normalization starts, **Then** the normalization work references that accepted source artifact and does not create a second source artifact for the same logical upload.
-2. **Given** first-party recording produced accepted microphone/system source artifacts, **When** playback m4a is created, **Then** the playback artifact is attached to the same recording lineage and does not replace source artifact truth.
+2. **Given** a first-party recording produced accepted source artifacts under the currently supported ingest contract, **When** playback m4a is created, **Then** the playback artifact is attached to the same recording lineage and does not replace source artifact truth. Historical microphone/system examples do not authorize new legacy uploads after F275.
 3. **Given** source media is not finalized, failed, aborted, expired or marked unsafe, **When** normalization is considered, **Then** no playback artifact is created from that unaccepted source.
 4. **Given** transcript processing succeeds while playback normalization fails, **When** the user opens the list or review page, **Then** transcript status and playback status are shown as separate truthful states.
 5. **Given** playback normalization succeeds while transcript processing is still pending or failed, **When** the user opens review, **Then** playback can be ready without pretending transcript/summary processing succeeded.
 6. **Given** deletion starts while normalization is preparing a playback artifact, **When** lifecycle state is evaluated, **Then** the temporary output is blocked or cleaned up and no new playback-ready artifact is exposed after deletion begins.
 7. **Given** backfill evaluates older records, **When** it finds records with missing or unsafe source lineage, **Then** those records receive explicit skip reasons rather than creating replacement source media.
 8. **Given** a future implementation proposes a direct original-file playback path, **When** requirements are reviewed against 099, **Then** the proposal is rejected unless it is explicitly moved to a separate approved feature that changes the canonical playback contract.
+9. **Given** a supported synthetic source is accepted through the ordinary user path, **When** GRAF receives the resulting work automatically, **Then** exactly one validated stored playback artifact becomes available without the check directly starting normalization; the downloaded stored result passes full decode. A single source case proves only that case, and unexecuted format, failure, recovery and lifecycle cases remain open.
 
 ## Edge Cases
 
@@ -397,6 +445,8 @@ Source media становится пригодным для downstream processin
 - **FR-035**: Normalization MUST include conflict handling for concurrent automatic retry/backfill/worker attempts so only one active canonical playback artifact exists per recording.
 - **FR-036**: Deletion or retention actions that begin while normalization is preparing output MUST prevent newly prepared temporary output from becoming playback-ready after the lifecycle state becomes deleting, deleted or audio-purged.
 - **FR-037**: Resource and lifecycle failures MUST be observable through safe status/audit metadata without exposing raw file names, raw audio, object keys, signed URLs or private provider payloads.
+- **FR-045**: При проверяемой загрузке отказ создания локального файла MUST сохранять существующие обычный файл, символическую ссылку и её цель. Очистка MUST удалять только незавершённый файл, успешно созданный текущим вызовом. Успех и ошибки до/после создания MUST сохранять ограниченное чтение, `0600`, запрет перезаписи/следования ссылке, закрытие полученного descriptor и ответа хранилища с освобождением соединения; исходный объект MUST оставаться неизменным. Общие sync/async пути и оба потребителя MUST сохранять действующие причины ошибок.
+
 - **FR-038**: A manually uploaded M4A MUST be reused byte-for-byte only when validation proves full compliance with the canonical playback profile; any mismatch MUST trigger conversion, an audio-profile mismatch MUST trigger transcoding, a container-layout-only mismatch MAY use lossless remux, and the original MUST remain a separate source artifact.
 - **FR-039**: Normalization MUST use the only usable audio track or the single container-designated default when multiple usable tracks exist; if no unique track can be selected, it MUST fail with a clear ambiguous-track state and MUST NOT guess, mix tracks or expose a partial playback artifact.
 - **FR-040**: Every supported, valid accepted source with usable audio MUST automatically converge to one validated canonical playback m4a without user or workspace-administrator action; only objectively invalid, unsupported or missing-audio sources MAY end in a final non-ready state.
@@ -449,6 +499,8 @@ Source media становится пригодным для downstream processin
 - **SC-023**: 100% of eligible `worker_interrupted` retry-wait jobs selected during worker startup are automatically dispatched without a user/admin action, while retry-wait jobs with another reason remain deferred until their scheduled time.
 - **SC-024**: 0 active, unexpired normalization attempts are selected by automatic cleanup; expired or non-active attempts remain eligible for residue cleanup.
 
+- **SC-025**: 100% случаев матрицы T014 в Quickstart §2026-11-17 проходят на импортированном общем модуле и настоящей временной файловой системе: существующие файл/ссылка сохранены при отказе создания; собственный partial удалён при перечисленных ошибках после создания; ресурсы освобождены, границы чтения и права соблюдены. Sync/async и оба потребителя сохраняют согласованную классификацию. Синтетический транспорт не является приёмкой MinIO, приложения или production.
+
 ## Assumptions
 
 - `meeting-review.m4a` is the canonical review playback artifact for the foreseeable product direction.
@@ -493,12 +545,17 @@ Source media становится пригодным для downstream processin
 ## Legacy Impact
 
 - Classification: untouched
-- Текущий срез T125–T128 исправляет владение существующей попыткой обработки;
+- Исторический срез T125–T128 исправлял владение существующей попыткой обработки;
   он не добавляет совместимые псевдонимы, запасные механизмы, старые режимы,
   зависимости или параллельный путь обработки.
 - Существующие API, схема БД, accepted-source и playback contract, автоматические
   повторы, backfill и deletion остаются действующими. Новых исключений совместимости
   нет; owner/expiry/removal trigger/retirement task: N/A.
 - Историческая реализация F099 и её опубликованные результаты сохраняют свой
-  объём. Этот раздел описывает текущую поправку #7647 и не объявляет завершённой
-  новую производственную приёмку F290.
+  объём. Поправка #7647 не заменяет производственную приёмку F290.
+- Исправление владения локальным destination в общем verified-download слито
+  в #8128. Следующий этап T014/#3361 проверяет существующую автоматическую
+  серверную цепочку на синтетических accepted sources. Новый совместимый или
+  параллельный путь обработки и создание старых пакетов не разрешены.
+  T014 остаётся открытой до исходных критериев и применимых проверок;
+  исторические результаты и границы отдельных исправлений сохраняются.

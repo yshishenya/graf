@@ -1181,7 +1181,13 @@ def test_pr_metadata_requires_concrete_issue_link_and_expected_sha() -> None:
 
     assert validator.validate(body, "216", title="[F216] Перестроить процесс", expected_sha=sha) == []
     assert validator.validate(body.replace("Classification: `untouched`", "Classification: `untouched`."), "216", title="[F216] Перестроить процесс", expected_sha=sha) == []
-    assert any("mismatch" in error for error in validator.validate(body, "216", expected_sha="b" * 40))
+    # The body no longer has to repeat the head commit: an older line or no line is accepted.
+    title = "[F216] Перестроить процесс"
+    assert validator.validate(body, "216", title=title, expected_sha="b" * 40) == []
+    without_line = "\n".join(line for line in body.splitlines() if "Exact source SHA" not in line) + "\n"
+    assert without_line != body
+    assert validator.validate(without_line, "216", title=title, expected_sha=sha) == []
+    assert any("full 40-character" in error for error in validator.validate(body, "216", title=title, expected_sha="short"))
     assert any("issue linkage" in error for error in validator.validate(body.replace("Refs #6090", "Refs #___"), "216"))
     wrong_umbrella_link = body.replace("Refs #6090", "Refs #999")
     assert any("declared umbrella issue" in error for error in validator.validate(wrong_umbrella_link, "216"))

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from twobrain_rec_server.api.auth import (
     EMAIL_CODE_AUTH_METHOD_CATEGORY,
+    _record_web_registration_step,
     _set_browser_auth_state_cookie,
     attribution_handoff_for_request_async,
     build_provider_callback_url,
@@ -84,7 +85,6 @@ from twobrain_rec_server.product_analytics.anonymous_aggregate import (
 from twobrain_rec_server.product_analytics.browser_context import (
     build_request_browser_provider_context,
 )
-from twobrain_rec_server.public.analytics import record_public_registration_step
 from twobrain_rec_server.public.templates import (
     public_analytics_page_context,
     record_public_page_response,
@@ -94,6 +94,11 @@ from twobrain_rec_server.public.web import public_web_db_session
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["cabinet-web"])
+
+_AUTH_PAGE_HEADERS = {
+    "Cache-Control": "private, no-store",
+    "Referrer-Policy": "no-referrer",
+}
 
 LoginNextQuery = Query(default="/meetings", alias="next", max_length=512)
 LoginErrorQuery = Query(default=None, max_length=120)
@@ -115,33 +120,6 @@ def _attribution_request_values(request: Request) -> dict[str, Any]:
     values: dict[str, Any] = dict(getattr(request, "cookies", None) or {})
     values.update(dict(getattr(request, "query_params", None) or {}))
     return values
-
-
-async def _record_web_registration_step(
-    request: Request,
-    *,
-    db: AsyncSession | None,
-    step: str,
-) -> None:
-    """Count one step of web registration with the campaign of the visit (FR-020).
-
-    Registration is measured in the route that performs it, because before
-    sign-in the browser has no analytics identity and may send nothing optional
-    at all (FR-007, FR-010), while the campaign of the visit is known to the
-    server in every case. A step is a level 1 counter: no identifier is stored,
-    and a refused write leaves a measurement gap instead of a broken
-    registration (FR-058). The level 1 brake that governs public page counting
-    also governs these steps, so an operator can stop the counter when its basis
-    falls away (FR-048) without touching the optional levels.
-    """
-    settings = getattr(request.app.state, "settings", None)
-    if settings is not None and not settings.product_analytics_anonymous_aggregate_enabled:
-        return
-    # The counter must not cancel or commit the registration transaction.
-    async with public_web_db_session(request) as measurement_db:
-        await record_public_registration_step(
-            measurement_db, request, step, now=datetime.now(UTC)
-        )
 
 
 def _request_ip(request: Request) -> str:
@@ -225,7 +203,8 @@ async def browser_login_page(
                 request, "login_signup"
             ),
             public_analytics=public_analytics_page_context(request, "/login"),
-        )
+        ),
+        headers=_AUTH_PAGE_HEADERS,
     )
     async with public_web_db_session(request) as measurement_db:
         return await record_public_page_response(request, response, db=measurement_db)
@@ -258,7 +237,8 @@ async def browser_signup_page(
                 request, "login_signup"
             ),
             public_analytics=public_analytics_page_context(request, "/sign-up"),
-        )
+        ),
+        headers=_AUTH_PAGE_HEADERS,
     )
     async with public_web_db_session(request) as measurement_db:
         return await record_public_page_response(request, response, db=measurement_db)
@@ -476,7 +456,8 @@ async def browser_email_login_start(
             product_analytics_provider=build_request_browser_provider_context(
                 request, "login_signup"
             ),
-        )
+        ),
+        headers=_AUTH_PAGE_HEADERS,
     )
     _set_email_auth_browser_cookie(
         request,
@@ -636,7 +617,8 @@ async def browser_email_signup_start(
             product_analytics_provider=build_request_browser_provider_context(
                 request, "login_signup"
             ),
-        )
+        ),
+        headers=_AUTH_PAGE_HEADERS,
     )
     _set_email_auth_browser_cookie(
         request,
@@ -686,6 +668,7 @@ async def browser_email_login_verify(
                 ),
             ),
             status_code=400,
+            headers=_AUTH_PAGE_HEADERS,
         )
     resolved_workspace_id = (
         invitation_context[0]
@@ -705,6 +688,7 @@ async def browser_email_login_verify(
                 ),
             ),
             status_code=400,
+            headers=_AUTH_PAGE_HEADERS,
         )
     retry_after = await enforce_auth_rate_limits(
         db,
@@ -730,7 +714,7 @@ async def browser_email_login_verify(
                 ),
             ),
             status_code=429,
-            headers=_auth_rate_limit_headers(retry_after),
+            headers={**_AUTH_PAGE_HEADERS, **_auth_rate_limit_headers(retry_after)},
         )
     try:
         result = await _consume_email_login_code(
@@ -753,6 +737,10 @@ async def browser_email_login_verify(
         if not isinstance(result, EmailCodeRetryResponse):
             _clear_email_auth_browser_cookie(request, response, state_nonce=state)
         await db.commit()
+        if isinstance(result, EmailLoginCompletion) and result.registered:
+            await _record_web_registration_step(
+                request, db=db, step=WEB_REGISTRATION_STEP_COMPLETED,
+            )
         return response
     except Exception:
         await db.rollback()
@@ -822,7 +810,7 @@ async def logout_current_browser_session(
                 request_id=getattr(request.state, "request_id", None),
             )
         await db.commit()
-    redirect = RedirectResponse(safe_next, status_code=303)
+    redirect = RedirectResponse(safe_next, status_code=303, headers=_AUTH_PAGE_HEADERS)
     redirect.delete_cookie(
         key=auth_session_cookie_name(request),
         path="/",
@@ -869,6 +857,7 @@ async def browser_email_signup_verify(
                 ),
             ),
             status_code=400,
+            headers=_AUTH_PAGE_HEADERS,
         )
     retry_after = await enforce_auth_rate_limits(
         db,
@@ -897,7 +886,7 @@ async def browser_email_signup_verify(
                 ),
             ),
             status_code=429,
-            headers=_auth_rate_limit_headers(retry_after),
+            headers={**_AUTH_PAGE_HEADERS, **_auth_rate_limit_headers(retry_after)},
         )
     try:
         result = await _consume_email_login_code(
@@ -1111,7 +1100,7 @@ async def browser_login_provider_start(
         request_id=getattr(request.state, "request_id", None),
     )
     await db.commit()
-    response = RedirectResponse(authorization_url, status_code=303)
+    response = RedirectResponse(authorization_url, status_code=303, headers=_AUTH_PAGE_HEADERS)
     _set_browser_auth_state_cookie(response, nonce=browser_state_nonce, max_age=state_ttl_seconds)
     return response
 
@@ -1203,7 +1192,12 @@ async def _browser_auth_error_response(
     # counted and keeps the campaign labels of the visit (FR-009, FR-014, FR-027).
     async with public_web_db_session(request) as measurement_db:
         return await record_public_page_response(
-            request, HTMLResponse(page, status_code=status_code, headers=headers),
+            request,
+            HTMLResponse(
+                page,
+                status_code=status_code,
+                headers={**(headers or {}), **_AUTH_PAGE_HEADERS},
+            ),
             db=measurement_db,
         )
 
@@ -1255,6 +1249,7 @@ async def _ambiguous_email_recovery_response(
                     public_analytics=public_analytics_page_context(request, "/login"),
                 ),
                 status_code=400,
+                headers=_AUTH_PAGE_HEADERS,
             ),
             db=measurement_db,
         )
@@ -1269,6 +1264,7 @@ async def _prepare_email_auth_response(
     clear_referral_on_registration: bool = False,
 ) -> HTMLResponse | RedirectResponse:
     if isinstance(result, HTMLResponse):
+        result.headers.update(_AUTH_PAGE_HEADERS)
         return result
     if isinstance(result, EmailRecoveryRequired):
         return await _ambiguous_email_recovery_response(
@@ -1308,7 +1304,9 @@ async def _prepare_email_auth_response(
         user_id=result.user_id,
         auth_session_id=result.auth_session_id,
     )
-    response = RedirectResponse(redirect_path or "/meetings", status_code=303)
+    response = RedirectResponse(
+        redirect_path or "/meetings", status_code=303, headers=_AUTH_PAGE_HEADERS
+    )
     _set_browser_auth_cookie(
         request,
         response,

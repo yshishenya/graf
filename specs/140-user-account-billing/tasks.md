@@ -62,7 +62,7 @@ description: "Dependency-ordered implementation tasks for the GRAF personal acco
 - [X] T019 [US1] Implement idempotent personal-workspace bootstrap plus account-center view models, owner/member capability projection, and safe navigation using `apps/server/src/twobrain_rec_server/auth/workspace_onboarding.py`, `apps/server/src/twobrain_rec_server/cabinet/view_models.py`, and `apps/server/src/twobrain_rec_server/cabinet/web_routes/settings.py`.
 - [X] T020 [P] [US1] Add profile, security, notifications, language/theme, active-session/device screens, recovery-safe login-method unlink guard, and the admin usage label `Использование и лимиты` by extending `apps/server/src/twobrain_rec_server/cabinet/web_routes/settings.py`, `apps/server/src/twobrain_rec_server/auth/provider_links.py`, `apps/server/src/twobrain_rec_server/admin/view_models.py`, `apps/server/src/twobrain_rec_server/admin/templates/admin/balance.html`, and `apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/pages/settings_account_content.html`.
 - [X] T021 [US1] Implement explicit trial activation, verification gate, one-time identity eligibility, and expiry projection in `apps/server/src/twobrain_rec_server/billing/trial.py` and `apps/server/src/twobrain_rec_server/cabinet/web_routes/billing.py`.
-- [X] T022 [US1] Implement account-close scheduling, seven-day cancellation, immediate access/quota revocation at accepted deletion, and Temporal finalization integration by extending `apps/server/src/twobrain_rec_server/deletion/service.py`, `apps/server/src/twobrain_rec_server/db/models/deletion.py`, and `apps/server/src/twobrain_rec_server/workflows/maintenance_worker.py`.
+- [ ] T022 [US1] Implement account-close scheduling, seven-day cancellation, immediate access/quota revocation at accepted deletion, and Temporal finalization integration by extending `apps/server/src/twobrain_rec_server/deletion/service.py`, `apps/server/src/twobrain_rec_server/db/models/deletion.py`, and `apps/server/src/twobrain_rec_server/workflows/maintenance_worker.py`. (Issue #4876).
 - [ ] T023 [US1] Add Russian-first account templates, keyboard/focus states, no-JS navigation fallback, clean-room visual tokens, and read-only browser handoff/expired/offline states in `apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/pages/settings_account_content.html`, `apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/components/account_navigation.html`, `apps/server/src/twobrain_rec_server/cabinet/static/cabinet/cabinet.css`, `apps/macos/RecApp/Sources/Cabinet/DesktopCabinetRoutePolicy.swift`, and `apps/macos/RecApp/Sources/Cabinet/DesktopCabinetWorkspaceView.swift`. (Issue #4877).
 
 **Checkpoint**: Account center and trial are independently usable; account close remains distinct from canceling paid renewal and never disables local Record/Stop.
@@ -531,6 +531,14 @@ reviewer-owned checklists/renewal-reminder.md предшествуют коду;
 review/analyze/converge и точные PR gates. Полная T048 остаётся `[ ]`.
 
 
+Продолжение исходных T048/#4903 и T068/#4922 для `renewal_upcoming`.
+После независимого ревью и сверки задач реализовать проверку права при
+взятии очереди в `apps/server/src/twobrain_rec_server/workflows/worker.py`.
+Причинные сценарии из quickstart добавить в
+`apps/server/tests/integration/test_billing_notification_flow.py`.
+Планировщик, платёжная операция и идентификатор события сохраняются.
+Исходные строки обеих задач остаются открытыми.
+
 Следующая часть T048/#4903 — содержание подтверждения оплаты и включения
 продления по FR-047/070/071/105. Порядок: уточнение spec/contract/plan →
 независимый checklists/notification-content.md → scoped analyze → RED
@@ -540,3 +548,551 @@ billing/entitlements.py, billing/purchases.py, cabinet/web_routes/billing.py;
 существующие тесты unit/test_billing_notifications.py,
 integration/test_billing_purchase_journey.py и integration/test_billing_return.py. Все исходные
 87 ID/описаний сохраняются; T048/T068 остаются `[ ]`, новых дублей issues нет.
+
+## Уточнение исполнения T075/T077 — регистрация чеков, 10.11.2026
+
+Без новых идентификаторов задач. Исходные T074/T075/T077 остаются открытыми.
+
+1. **T075/T077:** независимое ревью `checklists/receipt-escalation.md`,
+   затем analyze требований R1–R6 и сверка #4930/#4932.
+2. **T075:** сначала отрицательные сценарии
+   `apps/server/tests/integration/test_billing_receipt_escalation.py`;
+   затем общий переход в `apps/server/src/twobrain_rec_server/billing/receipts.py`
+   и его вызовы в `entitlements.py`, `webhook_reconciliation.py`,
+   `reconciliation.py` того же каталога. Подключить ограниченный периодический
+   проход в `apps/server/src/twobrain_rec_server/workflows/worker.py`.
+3. **T077:** источник сохраняет подтверждённые основания, просрочки и
+   неизвестный возраст; после проверки источника — отдельное уточнение
+   стыка с независимым O16, без клиентской очереди и без новых внешних служб.
+4. **T074:** приёмка всего test-shop сценария и остальных исходных требований
+   отдельно от проверок с подставным провайдером. Все исходные строки задач,
+   существующие ограничения и сроки остаются в силе.
+
+### Исполнение T077/#4932 — передача фискальных оснований O16
+
+Уточнение прежней задачи, без новых ID и изменения исходной отметки.
+Ворота: чеклист `checklists/receipt-o16.md` → независимое ревью →
+scoped analyze ROC1–ROC4 → сверка существующей #4932.
+
+1. PostgreSQL, RED до миграции: `apps/server/tests/integration/test_billing_monitoring_postgres.py`
+   и отдельные сценарии миграции/ролей. Затем следующая свободная миграция в
+   `apps/server/src/twobrain_rec_server/db/migrations/versions/`,
+   `apps/server/scripts/bootstrap_runtime_database_roles.py`,
+   `apps/server/src/twobrain_rec_server/db/rls_validation.py` и
+   `specs/031-rls-hardening/contracts/rls-policy-matrix.md`: анонимный
+   append, полный перенос, отказ неполных прав, атомарность и прежнее удаление.
+2. Транспорт только после источника: `billing/observation_probe.py` и
+   `billing/observation_alerts.py` под `apps/server/src/twobrain_rec_server/`,
+   `infra/scripts/billing-observation-probe.sh` и
+   `infra/docs/billing-observation.md`: закрытый v2, replay, прежний peer
+   status, отдельные виды, recovery/lineage и прежняя очередь/паузы.
+   RED в `apps/server/tests/unit/test_billing_observation_alerts.py` и
+   `apps/server/tests/contract/test_billing_observation_infra.py`.
+3. Пройти quickstart, независимое ревью и converge; связать результат с
+   прежней #4932 и PR. GitHub exact SHA/base — отдельно. T074 test-shop,
+   release/full, production и фактическая приёмка владельцем не считаются
+   пройденными по локальному циклу.
+
+### Граница текущего среза T048/T068: позднее начало оплаченного периода
+
+Сохранить исходные T048 и T068 без отметки выполнения. Производитель
+в `billing/entitlements.py`, существующий шаблон в `billing/notifications.py`
+и постоянная проверка в `test_billing_notification_flow.py` входят в срез,
+описанный в плане и quickstart. #4903/#4922 частично связаны, #7524 требует
+отдельного получения. Старый тест, требующий Free только из-за отзыва,
+не принимается как свидетельство F278 FR-041; решение по неиспользуемому
+помощнику и его потребителям отдельно от добавления фразы в письмо.
+
+## Исполнение US9/P2, T070/#4926 и T068/#4922 — пороги архива
+
+Уточнение существующих задач от 11.11.2026, полоса high-risk-product.
+Все 87 исходных строк, ID, описания и отметки сохранены; T070/T068 `[ ]`.
+Только S1–S9 Session 2026-11-10, US9/AC4–5, FR-017–019/070–072/093–099
+и действующий F278 FR-019/026/028. Новых задач или issues нет.
+Независимый `checklists/storage-notices.md`: 14 отмечены / 0 открыты,
+основания — `review-storage-notices-requirements.md`. Это качество требований;
+перед исходниками ещё обязательны scoped Analyze и синхронизация этих issues.
+
+1. **T068, RED до реализации.** Добавить причинные случаи S9 в
+   `apps/server/tests/integration/test_billing_notification_flow.py`,
+   единичные проверки текста в `apps/server/tests/unit/test_billing_notifications.py`
+   и проверки state/cursor/RLS/конкуренции в
+   `apps/server/tests/integration/test_billing_storage_notifications.py`.
+   Использовать существующий одноразовый PostgreSQL runner с полным Alembic
+   head, настоящими ограниченными ролями и подставным транспортом.
+   Начальную синтетическую историю можно подготовить отдельно; сам подъём
+   вызвать рабочими upload/finalize/normalization через
+   `_accept_first_party_recording`/`FakeNormalizationPipeline` либо настоящим
+   expiry/entitlement transition. Прямой enqueue/ручная правка TrackArtifact
+   или cache не заменяют причинный переход. До кода зафиксировать ожидаемый RED.
+2. **T070, схема и права после RED.** Новая миграция от фактического head в
+   `apps/server/src/twobrain_rec_server/db/migrations/versions/`, модели в
+   `apps/server/src/twobrain_rec_server/db/models/billing.py`, exports в
+   `apps/server/src/twobrain_rec_server/db/models/__init__.py`.
+   Две таблицы из `data-model.md` §«Состояние наблюдения архива»:
+   `storage_notification_states`: «workspace_id PK/FK workspaces ON DELETE CASCADE»;
+   «owner_user_id nullable UUID»; «band normal/80/95/100»;
+   «generation bigint >=0»; «observed_at finite UTC». Ошибка не создаёт state,
+   generation не сбрасывается при смене владельца A→B→A.
+   `storage_notification_scan`: одна system-owned строка; nullable cycle/upper/after,
+   все null на границе; finite cycle с upper, after nullable либо <=upper;
+   «attempted/observed/skipped/failed — неотрицательные bigint»;
+   «attempted=observed+skipped+failed». Закрытый nullable last_error_code;
+   last_finished_summary nullable, только started_at/finished_at/четыре
+   счётчика/incomplete, finite UTC, finished_at>=started_at, unknown keys denied.
+   Summary сохраняется при новом цикле; cursor UUID не FK.
+   ENABLE/FORCE RLS, exact maintenance session_user=current_user,
+   row_security=on, без superuser/BYPASSRLS. State SELECT/INSERT/UPDATE только
+   billing_reconciliation/billing; SELECT/DELETE также для
+   billing_reconciliation/account. Cursor SELECT/INSERT/UPDATE только billing.
+   Обновить `apps/server/scripts/bootstrap_runtime_database_roles.py`,
+   `apps/server/src/twobrain_rec_server/db/rls_validation.py` и
+   `specs/031-rls-hardening/contracts/rls-policy-matrix.md`; повтор bootstrap
+   не возвращает широкие grants. Непустая таблица запрещает downgrade,
+   исторического backfill и сброса поколений нет.
+3. **T070, наблюдение.** В
+   `apps/server/src/twobrain_rec_server/billing/storage_notifications.py`
+   переиспользовать playback projection из `billing/storage.py`, classifier
+   из `billing/catalog.py` и effective capacity из `billing/purchases.py`/
+   `billing/entitlements.py` по действующим правилам кабинета и допуска.
+   При необходимом общем helper обновить всех callers, включая
+   `apps/server/src/twobrain_rec_server/cabinet/web_routes/billing.py` и
+   `apps/server/src/twobrain_rec_server/normalization/service.py`;
+   не создавать второй расчёт или неиспользуемую абстракцию.
+   Один fresh as_of после locks; Free без subscription включён, резервы
+   исключены. S1/S2: first/highest-only, отдельные 80→95→100, снижение без
+   письма, новый подъём и generation; отсутствие права/почты/согласия
+   продвигает band без backlog, ошибка его не поглощает. Closed/merged
+   owner не создаёт state. Один helper eligibility для observer и claim.
+4. **T070, обход и стык.** В том же модуле cursor lock до savepoint →
+   workspace advisory → Workspace row → subscription/state → snapshot/outbox
+   → advance → commit. Cycle cutoff/upper фиксируют конечный UUID диапазон
+   personal workspaces; created_at после cutoff и поздний commit позади cursor
+   идут в следующий цикл. До100 кандидатов/вызов, budget60с/query2с/lock1с;
+   условная граница ceil((N+L)/100)+1 вызовов по Plan, не календарный SLA
+   или единый MVCC. Savepoint failure сохраняет только cursor aggregate/error/
+   advance, не пишет state после освобождения Workspace lock; общий DB/commit
+   failure не объявляет продвижение. Сохранять cancellation и видимую неполноту.
+   В `apps/server/src/twobrain_rec_server/workflows/worker.py` подключить отдельную
+   storage транзакцию после предыдущего commit существующей activity,
+   guard `require_billing_maintenance_database`; новый workflow не создавать.
+5. **T070, доставка.** Тот же `workflows/worker.py` и
+   `apps/server/src/twobrain_rec_server/billing/notifications.py`:
+   storage включён в выборку без verified address; advisory → Workspace row
+   → queue lock, eligibility исходного recipient/marker/member/billing owner/
+   active unmerged identity/current address/preference проверяется перед
+   committed unknown claim. Подтверждённая потеря → terminal suppressed,
+   ошибка → durable retry>=60с/max5; unknown Postal автоматически не повторять.
+   Locks не держать через HTTP. Optional STORAGE_THRESHOLD отделить от
+   mandatory STORAGE_SELECTION_CHANGED. Payload только storage_level,
+   storage_used_bytes, storage_capacity_bytes, storage_observed_at,
+   action_path=/billing/usage; «целые used>=0, capacity>0», band соответствует
+   классификации. Исторические точные байты/дата МСК; старый malformed snapshot
+   подавить, не дополнить текущим. Нет TTL/supersede, текущих обещаний лимита,
+   покупки или доступности удалённых данных; один безопасный переход.
+6. **T070, жизненный цикл.** В
+   `apps/server/src/twobrain_rec_server/auth/account_closure.py` удалить state
+   по frozen content_workspace_ids в существующем begin-finalization, атомарно
+   с identity=closed до fanout. Workspace сохраняется, одного FK недостаточно.
+   Observer/sender не берут closure request после Workspace; после rollback
+   savepoint нет даже error-state. Cooling не новый запрет; blocked/retry после
+   begin и физический cascade не воскрешают state. Нового finalizer нет.
+7. **T068, окончательная матрица до closeout среза.** Полный Quickstart
+   §«Storage 80/95/100», пункты1–7: bytes до/на/после, первый/скачок/снижение/
+   повторный подъём, Free без subscription, рабочая замена M4A и capacity-only;
+   commit/new sessions/rollback/unknown commit/restart/concurrency и один
+   сохранённый claim перед одним stub. Отрицательные owner/member/merge/closed/
+   email/preference после enqueue и после выборки. N=0/1/100/101/201, новые
+   вставки с обеих сторон cursor, поздние commit, lock/query/deadline/cancel/
+   DB failures, savepoint-finalizer race и сохранённый summary. Настоящие
+   RLS/SET ROLE/ошибочные contexts, повтор bootstrap, CHECK, пустой downgrade/
+   upgrade и отказ непустого, synthetic backup/restore с поколениями.
+   Проверить template allowlist/исторический текст, retry и unknown no replay.
+   Дополнить только затронутые
+   `apps/server/tests/unit/test_account_closure.py`,
+   `apps/server/tests/unit/test_account_close_fanout.py`,
+   `apps/server/tests/integration/test_account_lifecycle.py`,
+   `apps/server/tests/unit/test_billing_reconciliation_activity.py`,
+   `apps/server/tests/integration/test_storage_quota.py` и проверки ролей
+   по фактическим callers; неизменные положительные наборы не повторять.
+8. **Общие ворота.** Независимое ревью кода → `$speckit-converge` → профильные
+   PostgreSQL/notification/publication/account-close/RLS и Ruff/процесс/diff;
+   owned `changes/unreleased/F140.yaml`; обязательные governance-fast,
+   macos-pr и pr-metadata на точном source SHA/текущей базе, штатный common
+   до/после merge и readback parent/tree. Synthetic container/dump удалить
+   finally, сохранить только logs/XML/versions/hashes/results.
+
+Зависимости: review14/0 → Analyze → existing issues → T068 RED → T070
+schema/roles → observer → activity/sender/finalizer → T068 причинная матрица
+→ code review/converge/PR. Независимые файлы unit renderer и PG observer
+могут готовиться параллельно после допуска; общие worker/finalizer последовательно.
+Минимальный результат US9 — одна сохраняемая наблюдаемая цепочка всех трёх
+уровней без нового сервиса/зависимости. Широкие T070/T068, остальные семейства,
+реальное получение #7524, GRAF Dev, выпуск/сервер имеют собственную приёмку.
+Этот порядок не меняет исходный `[P]` T068 в обещание независимости от T070.
+
+## Исполнение US9/P2, T070/#4926 и T068/#4922 — операторский fair-use, 11.11.2026
+
+Это порядок исполнения двух существующих task rows, не новые task IDs/issues.
+Все87 исходных строк/ID/описаний/отметок сохраняются. T068/T070 остаются `[ ]`:
+полный FR107, другие события и реальная приёмка не выполнены. Lane
+high-risk-product; Spec FU1–FU8, Plan Phase0/1, data-model и единственный
+normative contracts/fair-use-operator.md, включая audit v1. Независимый
+review-fair-use-operator-requirements.md:19checked/0unchecked после R1;
+это качество требований, не приёмка кода. До выполнения ниже нужны scoped
+Analyze и сверка существующих issues по канону, без дубликатов.
+
+**Цель US9 этого среза:** уполномоченная служба вручную принимает проверенное
+внешнее основание, субъект подаёт апелляцию, служба сохраняет решение;
+каждый первый переход атомарно даёт audit/outbox и одну подставную отправку.
+**Независимая проверка:** настоящий CLI create → commit → отдельный LOGIN
+сеанс → cabinet POST/CSRF → resolve cleared/confirmed → отдельные commit →
+обычный sender/committed claim → один stub на событие/исходного адресата;
+повтор и rollback не создают дубликатов, SQL app/maintenance не подделывает
+audit. Очередь напрямую в положительном причинном сценарии не заполнять.
+
+### Подготовка и фундамент: T068 RED → T070 PostgreSQL
+
+1. **T068, причинный RED.** В
+   `apps/server/tests/integration/test_billing_notification_flow.py` добавить
+   рабочий CLI/кабинет→commit→sender сценарий; DB/роль отрицательные случаи
+   выделить в `apps/server/tests/integration/test_billing_fair_use_operator.py`,
+   CLI format/dry-run в `apps/server/tests/unit/test_billing_fair_use_cli.py`.
+   Зафиксировать точные nodeids и ожидаемый предметный отказ до продукта,
+   затем исполнять только новые и действительно затронутые прежние случаи.
+   Проверить весь контракт Quickstart §операторского источника1–12,
+   реальные PostgreSQL17 LOGIN/FORCE RLS и отдельные sessions, без внешней сети.
+2. **T070, защита фактических переходов.** От проверенного head0112 добавить
+   `apps/server/src/twobrain_rec_server/db/migrations/versions/0113_fair_use_operator_history.py`:
+   BEFORE INVOKER review guard, AFTER DEFINER automatic audit и BEFORE INVOKER
+   audit namespace guard по выбранному контракту; новая таблица не нужна.
+   Физические10столбцов/8metadata keys/типы/null/enum audit v1 — только из
+   contracts/fair-use-operator.md, без второй схемы. Operator-ref
+   «ASCII `^op-[0-9a-f]{32}$`, ровно35символов», без trim/casefold/coercion;
+   maintenance declarations transaction-local и отдельно от actual authority.
+   DB задаёт первый starts_at/review_by ровно+24ч, appealed_at/ref, resolved_at;
+   original/first/terminal metadata и no-op updated_at неизменны. Resolve
+   допустим только при canonical created audit; legacy без backfill/рассылки.
+   RLS split SELECT/INSERT/UPDATE убирает старый FOR ALL/DELETE; UPDATE USING
+   сохраняет validated F178 SELECT FOR UPDATE/FOR SHARE, WITH CHECK+guard
+   запрещают actual merge UPDATE. rec_maintenance_allowed один не authority.
+3. **T070, права и совместимость.** В
+   `apps/server/scripts/bootstrap_runtime_database_roles.py` и
+   `apps/server/src/twobrain_rec_server/db/rls_validation.py` поддержать exact
+   роли/схему. NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB
+   NOCREATEROLE NOREPLICATION writer имеет только schema USAGE и INSERT10
+   audit столбцов, без SELECT/UPDATE/DELETE/sequence/membership/ownership
+   таблиц/чужих функций. fixed search_path=pg_catalog,pg_temp, qualified public
+   refs, row_security=on, REVOKE PUBLIC/runtime EXECUTE, ENABLE ALWAYS и
+   TRUNCATE guard; запрет runtime SET session_replication_role/attach/disable.
+   Table+column REVOKE после broad bootstrap grants до того же commit;
+   проверять definitions/owner/effective ACL/memberships/parameter ACL после
+   двух bootstrap и в новой LOGIN session. Частичная схема/небезопасная роль
+   отказывает атомарно. Непустая новая история блокирует destructive downgrade;
+   старые строки сохраняются без поддельного actor/time/audit.
+
+### Рабочая история US9: T070 create → appeal → resolve → sender
+
+4. **T070, единый операторский путь.** Создать
+   `apps/server/src/twobrain_rec_server/cli/billing_fair_use.py` по прежнему
+   billing_registry/SafeParser и require_billing_maintenance_database;
+   в `apps/server/src/twobrain_rec_server/billing/fair_use.py` использовать
+   общие create_review/persist_review и сохраняемое resolve. Default READ ONLY,
+   --execute, no backdate/urgent/protected capability; только
+   server_processing|storage, четыре прежних reason, непрозрачный evidence-ref,
+   точный operator-ref/evidence-reviewed. Конечные поля решения
+   «cleared: not_substantiated|no_longer_applicable; confirmed: basis_confirmed».
+   Workspace→review→audit/outbox; membership/identity NOWAIT/rollback без
+   обратного ожидания с F178/closure. Проверять активную связь/owner/closed/
+   finalizing, совместимость replay, неизменные даты и конфликт решения.
+   SQL-generated audit Python не вставляет. Вывод только result_code/dry_run/
+   status, без аргументов/DSN/SQL/traceback. Повтор после terminal не ставит
+   старое notice и не добавляет нового адресата.
+5. **T070, апелляция и честный кабинет.** Обновить только нужные стыки
+   `apps/server/src/twobrain_rec_server/cabinet/web_routes/fair_use.py`,
+   `apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/pages/fair_use_content.html`
+   и общего billing/fair_use.py. Сохранить session/CSRF/subject/lineage,
+   first appeal→один audit/outbox, повтор/terminal→no-op. DB timestamp не должен
+   ломать прежний первый result=appealed против already_appealed: не сравнивать
+   его с app timestamp как доказательство первого перехода. UI/mail различают
+   notice/appeal/result и исторический deadline, не обещают enforcement,
+   снятие всех санкций или реальную доставку. Restricted/appealed остаются
+   F178 blockers, notice/cleared/confirmed исключены include_confirmed=False.
+   Сохранить keyboard/focus/status/CSRF и структуру страницы без новых assets.
+6. **T070, очередь и sender.** В
+   `apps/server/src/twobrain_rec_server/billing/events.py`,
+   `apps/server/src/twobrain_rec_server/billing/notifications.py` и
+   `apps/server/src/twobrain_rec_server/workflows/worker.py` сохранить family
+   fair_use.review, разные стабильные review/phase keys и неизменного subject/
+   отличного owner на момент перехода. Payload только phase/capability/reason/
+   исторический review_by МСК/action_path=/account/fair-use; служебная связь
+   с review не отображается. До claim вновь проверять источник/исходного
+   получателя/active identity/current право/verified email; не следовать merge
+   или новому owner. Missing-address строки выбираются для terminal suppression.
+   Подтверждённая утрата→suppressed; read error→durable retry «не более пяти
+   суммарных попыток и не раньше чем через60секунд» в selector И claim.
+   Mandatory mail игнорирует marketing preference, claim commit до HTTP,
+   locks не держать через HTTP, unknown после POST не повторять.
+7. **T070, безопасная совместимость очистки.** В
+   `apps/server/scripts/cleanup_smoke_artifacts.py` actual maintenance+exact
+   cleanup context→прежний Workspace root lock→preflight exact scope на любую
+   review/reserved audit ДО DML/objects. История/read error даёт только
+   protected_fair_use_history/rollback/0changes. Удалить выполнение DELETE
+   fair_use_reviews даже пустого. Нет cleanup GUC/depth исключения;
+   account-close сохраняет retained metadata. Обычный smoke без истории
+   очищается, concurrent source/preflight сериализуется с FK/root lock.
+
+### Проверки T068 и общие ворота
+
+8. **T068, законченная матрица этого среза.** Названные integration файлы,
+   `apps/server/tests/unit/test_fair_use.py`,
+   `apps/server/tests/contract/test_fair_use_ui.py` и
+   `apps/server/tests/unit/test_billing_notifications.py`: create/appeal/оба
+   решения, отдельный commit/new session, replay/concurrency/rollback/audit
+   error/unknown commit/queue error и исходный recipient. Actual SQL app,
+   maintenance spoof/COPY/UPSERT, reserved↔ordinary UPDATE laundering,
+   DELETE/TRUNCATE/role/GUC/depth bypass, row_security off/wrong context.
+   Operator empty/null/short/overlong/control/whitespace/Unicode/uppercase,
+   missing attestation; audit unknown/missing key, wrong type/bool-as-number,
+   null/enum/version/UUID/time/interfield mismatch по v1. Trusted setup только
+   для старой истории и отрицательной формы guard под NOLOGIN writer;
+   положительные пути идут настоящими runtime LOGIN, не schema owner.
+   Regression actual F178 row-lock hold и forbidden UPDATE, lineage/stale
+   preview; cleanup preflight/source race/0partial/обычная очистка; legacy
+   migration/no backfill, bootstrap twice, empty downgrade/upgrade и отказ
+   nonempty. Адаптировать только реально затронутые role fixtures/callers
+   persist_review/direct FairUseReviewRecord и profile merge/cleanup tests;
+   не возвращать app grants ради старого теста. Прежние SQL/платёжные/
+   storage положительные наборы повторять лишь при затронутой зависимости.
+9. **Общие ворота.** Независимое code review → $speckit-converge FU1–FU8 →
+   профильный PG17/RLS/CLI/UI/sender/cleanup/F178 и Ruff/process/diff → owned
+   `changes/unreleased/F140.yaml` → commit/push/PR с Refs#4926/#4922,
+   governance-fast/macos-pr/pr-metadata точного SHA/текущей базы,
+   common до/после merge и readback parent/tree. Временные synthetic БД/
+   container/dump убрать finally, оставить версии/hashes/log/XML/results.
+
+Зависимости: checklist19/0→Analyze→existing issues→T068 RED→T070 schema/roles
+→CLI/shared transitions→cabinet/outbox/sender→cleanup→T068 actual-role матрица
+→independent code review/converge/точные PR gates. После schema/roles renderer
+unit cases и отдельный CLI parser test могут готовиться независимо;
+fair_use.py/worker.py/migration/bootstrap менять последовательно из-за общих
+стыков. Минимальный законченный результат — вся цепочка create/appeal/resolve,
+не одна прямая запись очереди. Это не новый automatic abuse detector,
+capability enforcement, urgent containment, реальный SLA/оператор/получатель
+#7524, выпуск/сервер/Dev и не полные T068/T070. Новых зависимостей/служб нет.
+
+
+## Детализация существующих T070/T068: account-close notices ACN1–ACN6 — 12.11.2026
+
+Это последовательные шаги исходных T070/#4926 и T068/#4922 (US9/P2),
+а не новые task IDs или самостоятельные issues. Все87 исходных task rows/marks
+сохраняются. Lane high-risk-product; Legacy Impact: untouched. Независимый
+checklist account-close-notices.md:14/0, report requirements PASS; далее
+Analyze и существующие issues обязательны до первого теста/кода.
+Цель: обязательное историческое письмо нового schedule/cancel от browser
+источника через commit/outbox до штатного sender без изменения закрытия.
+
+### Подготовка и причинный RED (T068, US9; источник US1)
+
+1. В `apps/server/tests/integration/test_billing_notification_flow.py`
+   добавить browser session+CSRF+explicit confirmation путь существующего
+   `cabinet/web_routes/settings.py:_account_close_action`: schedule→commit,
+   повтор→тот же request без письма, cancel→commit, новый schedule→новый
+   request/event. Проверить из отдельного соединения три исходных snapshots
+   вместо нынешних0, не отсутствие нового модуля/collection error. Только
+   disposable PostgreSQL17, настоящие app/maintenance LOGIN/NOBYPASSRLS,
+   неизменённые policies. RED сохранить прежде минимальной реализации.
+   В том же файле проверить rollback до commit, read/enqueue error rollback
+   перехода/recurring version/очереди; no permission/address допускает переход
+   без письма и без будущего backfill. Отсутствие подтверждения/CSRF/session,
+   foreign workspace и неOwner сохраняют отказ без перехода/очереди.
+
+### Источник и историческое письмо (T070, US9)
+
+2. В `apps/server/src/twobrain_rec_server/auth/account_closure.py`
+   подключить producer после flush нового schedule и сохранённого cancel,
+   сохранив прежний early return. Новый небольшой
+   `apps/server/src/twobrain_rec_server/auth/account_closure_notifications.py`
+   использует существующие ACCOUNT_CLOSE/outbox и исходного requester:
+   active/unmerged identity, personal workspace с исходным Owner marker,
+   active Owner membership, active verified nonempty email; выбор адреса —
+   минимальный действующий, без хранения в очереди. Mandatory preference bypass,
+   отсутствие→no enqueue, ошибка→rollback у caller, без внутреннего commit.
+   Event `account.close:<request.id.hex>:scheduled|canceled`, уникальность по
+   прежнему delivery key, no replay/backfill/переприсвоение получателя.
+3. В `apps/server/src/twobrain_rec_server/billing/notifications.py` и
+   `apps/server/tests/unit/test_billing_notifications.py` выполнить строгие
+   snapshot builder/renderer по §ACN договора: phase scheduled|canceled,
+   canonical UUID hex, aware UTC ISO8601 исходных requested/finalize/canceled
+   включая секунды/доли; canceled field только canceled. Неизвестные поля
+   отбрасываются; неполный/некорректный снимок пустой для suppression.
+   Исторический русский текст с секундами/МСК, одно `/settings/account` на
+   configured public origin, без UUID/token/PII/financial/meeting content.
+   Поздний scheduled после cancel не обещает текущего закрытия/списаний/очистки.
+   Адаптировать только затронутый generic allowlisted-copy integration case,
+   не ослаблять отсутствие доказуемого snapshot ради старого ожидания.
+
+### Сохранённый claim и настоящий sender (T070, US9)
+
+4. В новом `auth/account_closure_notifications.py` source/recipient gate
+   сверяет event/request/recipient/workspace и весь allowlisted snapshot с
+   исходной записью, policy `account-close-v1`, интервал «ровно семь суток»,
+   requested<=canceled<finalize. До финализации разрешены scheduled/canceled/
+   blocked; canceled notice требует state=canceled. finalized_at,
+   content_workspace_ids, finalization_started_at или closed/merged запрещают
+   новую отправку. Source locks shared NOWAIT: request→workspace→identity→
+   membership→verified identities, затем delivery FOR UPDATE в worker.
+   Не следовать merge/new owner/payer; grants/RLS/schema не менять.
+5. В `apps/server/src/twobrain_rec_server/workflows/worker.py` включить
+   ACCOUNT_CLOSE в bounded notice selector/claim с missing email обработкой;
+   strict malformed retry metadata и future not-before gate под lock.
+   После source locks сравнить весь poll snapshot с сохранённым delivery;
+   mutation→следующий проход без старого body. Terminal отсутствие→suppressed;
+   pretransport read/lock error и known retryable Postal failure→сохраняемый
+   retry «не раньше60секунд, максимум пять суммарных попыток»; исчерпание→failed.
+   Сохранить claim/attempt=failed/postal_outcome_unknown до HTTP, release locks,
+   ошибка сохранения→0HTTP, unknown/crash→без автоматического повтора.
+   Другие семейства sender сохраняют поведение.
+
+### Независимая приёмка цепочки и общие ворота (T068, US9)
+
+6. В `apps/server/tests/integration/test_billing_notification_flow.py`
+   prove actual browser source→separate committed read→ordinary sender с
+   test-local transport stub. Mandatory при optional email=false; точные
+   snapshots/text, historical scheduled после cancel; old incomplete/tampered/
+   foreign/event/recipient/workspace/policy/dates/phase mismatches→0transport.
+   Утрата Owner marker/membership/active identity/verified address, merged,
+   closed и finalization boundary→terminal suppression. Wrong worker context
+   и cross-tenant read не расширяют доступ; другой tenant неизменен.
+7. В том же integration файле independent connections проверяют источник
+   NOWAIT при hold request/workspace/identity/membership/email и обратный F178/
+   closure порядок, rollback/no partial, concurrent senders и poll→claim
+   mutation. В callback отдельное соединение видит saved claim+attempt ДО
+   HTTP и может взять source/delivery locks. Restart/known failure/due boundary/
+   future delay/max5/unknown/crash/claim commit failure покрывают ACN5 без сна
+   или реального транспорта. Неверные retry JSON types/ranges не исполняются.
+8. Профильные регрессии:
+   `apps/server/tests/unit/test_account_closure.py`,
+   `apps/server/tests/unit/test_account_close_fanout.py`,
+   `apps/server/tests/integration/test_account_lifecycle.py`,
+   `apps/server/tests/unit/test_billing_notifications.py`, затронутые cases
+   `apps/server/tests/integration/test_account_merge.py` и соседних sender
+   families в `test_billing_notification_flow.py`. Запускать выбранные случаи
+   штатным `apps/server/scripts/run_local_postgres_tests.sh --focused`;
+   не суммировать отдельные прогоны в фиктивную общую проверку.
+9. Независимое code review→$speckit-converge ACN1–ACN6→профильный Ruff/
+   process/diff→собственный `changes/unreleased/F140.yaml`→commit/push/PR с
+   Refs#4926/#4922. Exact head/currentbase, governance-fast/macos-pr/pr-metadata,
+   `scripts/validate-pr-checks.py`, открытые замечания, штатный merge и проверка
+   результата/parent/tree. Временные синтетические БД/containers убрать штатно;
+   hashes/log/results оставить во внешнем каталоге. Dev/release-full/deploy и
+   настоящая получательская #7524 отдельно, исходные T068/T070 остаются `[ ]`.
+
+Зависимости: requirements14/0→tasks→Analyze→existing issue canon/sync→RED1
+→producer2→copy3→source gate4→sender5→acceptance6/7→regression8→review/converge9.
+Реализация общих auth/worker стыков последовательна; независимые renderer unit
+cases можно подготовить после RED отдельно от producer при непересекающихся
+файлах. Новых агентов-исполнителей/зависимостей/таблиц/служб не требуется.
+Минимальный законченный результат — обе исторические фазы с настоящим source
+и claim, а не ручная постановка готового delivery. Полный T068/T070, другие
+состояния чеков/уведомления, эксплуатационный FR107 и исходные launch gates
+этой детализацией не принимаются и не отменяются.
+
+## Детализация существующих T068/T070: правдивый результат продления MRC — 12.11.2026
+
+Продолжение US9/P2 с потребителями US4/US5/P1, FR-110/MRC1–MRC6.
+Это подготовка достоверного состояния перед отдельным источником письма
+method_required, не новое уведомление. Lane **high-risk-product**; Legacy
+Impact: untouched. Исходные87 task rows/marks, включая открытые T068/#4922
+и T070/#4926, сохраняются. Независимый requirements checklist
+`checklists/method-required-notices.md`:14/0, основания каждого пункта в
+`review-method-required-notices-requirements.md`; этот PASS не принимает код.
+Штатный setup-tasks использует прежнюю структуру фаз и исторические task IDs.
+
+### Подготовка и причинный RED — T068, US9; US4/US5
+
+1. После `$speckit-analyze` без CRITICAL/HIGH и sync существующих #4922/#4926
+   добавить в `apps/server/tests/integration/test_billing_renewal_planner_postgres.py`
+   причинные случаи настоящего planner→commit→новая AsyncSession→charge:
+   ValueError до POST из недоступного синтетического ключа при существующем
+   verified method; ValueError после одного MockTransport POST из неверного
+   строкового provider ID. Следующая session должна прочитать operation/invoice
+   manual_resolution и subscription pending. Старый handler должен падать
+   именно на ожидании pending, не collection/fixture ошибке. Повтор charge
+   не меняет число POST:0 до отправки/1 после неё. Сохранять исходные деньги,
+   сроки, grants, method, authority/version/key/snapshot/audit; допускаются
+   только прежние state/status/audit перехода и renewal_resolution.
+   Только disposable PostgreSQL17, настоящие LOGIN/NOBYPASSRLS роли и прежний
+   maintenance context; без .env/рабочей DSN/реальной сети, платежей или почты.
+
+### Общий источник и обработчик — T070, US9; US5
+
+2. В `apps/server/src/twobrain_rec_server/billing/renewal_charge.py` добавить
+   один query builder периода и один предикат. Ограничения модели:
+   «exact workspace, kind=renewal, JSON `paid_through_at`, равный
+   UTC ISO8601 текущего subscription.paid_through по существующему формату»;
+   «Без paid_through нет такой выборки». `canceled|succeeded` завершены;
+   `scheduled` без provider_id ещё не отправлена; `scheduled` с ID и остальные
+   неразрешённые состояния, включая manual_resolution, требуют проверки.
+   Отсутствие ID само по себе не доказывает отсутствие POST. Planner под
+   прежним workspace lock после Owner/initial-checkout читает FOR UPDATE до
+   catalog/method/receipt и при незавершённости сохраняет pending без новой
+   операции. Ошибку SQL не заменять пустой историей. Сохранить три окна F278,
+   immutable successors, дедупликацию и guards. Общий ValueError/TypeError
+   оставляет operation/invoice manual_resolution, subscription pending и
+   прежний audit reason; saved_method_missing→attempt_failed не дублировать.
+
+### Обе страницы и потребители — T070, US9; US4/US5
+
+3. В `apps/server/src/twobrain_rec_server/cabinet/web_routes/billing.py`
+   читать историю периода один раз на страницу, переиспользовать её для
+   projection/notice/resume. Сохранить tuple(label, nominal_first) и строковый
+   wrapper. Общие query/predicate использовать также в storage preview/resume;
+   POST resume заново проверяет историю под workspace lock. В шаблонах
+   `apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/pages/billing_overview_content.html`
+   и `apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/pages/billing_subscription_content.html`
+   явный unresolved renewal имеет приоритет над blockers/recurring-off и
+   верхним result=method_required. Текст/ссылка/действие строго по MRC договору
+   `contracts/notifications-support.md`: проверка прежнего результата,
+   `/billing/history#billing-help`, «Проверить результат»; при recurring-off
+   отдельно запрет будущих автоматических попыток. Скрыть competing primary
+   actions новой/досрочной оплаты/resume до разрешения; сохранить cancel,
+   историю и помощь. Новых сущностей/миграций/зависимостей/egress/писем нет.
+
+### Причинный GREEN и приёмка — T068, US9; US4/US5
+
+4. В `apps/server/tests/unit/test_renewal_charge.py` отдельно TypeError и
+   изменённые ожидания pending; в `apps/server/tests/unit/test_billing_purchases.py`
+   общий classifier/query, tuple2/string, storage/resume, SQL failure, без
+   paid_through и точные границы workspace/period/kind, finished/unsent/
+   scheduled+ID. В PostgreSQL файле шага1 настоящие сохранённые
+   manual_resolution/unknown/sent+старый method_required комбинировать с
+   missing method, price/catalog/receipt blockers; новое окно не создаёт
+   invoice/operation/POST, rollback не сохраняет pending. Контроли другой
+   период/canceled/succeeded/unsent и прежние три окна не теряют поведения.
+5. В том же PostgreSQL файле вызвать оба настоящих page handlers с сохранённым
+   post-POST manual_resolution без ID, старым method_required, каждым blocker,
+   recurring_allowed true/false и result=method_required. Не подменять
+   projection/query/notice. Проверить статус/баннер, отсутствие ложного совета
+   и nominal-first/новой quote/оплаты, наличие истории/помощи/cancel. В
+   `apps/server/tests/contract/test_billing_ui.py` и
+   `apps/server/tests/contract/test_billing_accessibility.py` закрепить только
+   необходимые template/status semantics. Прогоны штатным
+   `apps/server/scripts/run_local_postgres_tests.sh --focused`; сохранить
+   exact pre/post hashes, команды/exit/logs и штатную очистку temporary DB.
+6. Профильная регрессия MRC quickstart→независимое code review→
+   `$speckit-converge` MRC1–MRC6→Ruff/diff→собственный
+   `changes/unreleased/F140.yaml`→проверенный commit/push/PR с Refs#4922/#4926.
+   До merge точные head/current base, governance-fast/macos-pr/pr-metadata,
+   `scripts/validate-pr-checks.py`, открытые замечания и проверка результата.
+   Единственный свободный GRAF Dev, обе темы, клавиатура/VoiceOver,
+   200%/360px — отдельная ручная приёмка; Jinja/handler assertions её не заменяют.
+   Выпуск/развёртывание и настоящее получение #7524 отдельно. Исходные
+   T068/T070 остаются `[ ]`; SSN retention и прочие семьи не приняты.
+
+Зависимости: requirements14/0→tasks→Analyze→existing issue sync→RED1→
+общий источник2→потребители3→GREEN4/5→review/converge/gates6.
+Минимальный результат включает обе страницы и все общие потребители, а не
+одну заменённую строку. Независимые unit/contract случаи в разных файлах
+возможны после RED; общий renewal/routes и PG файл выполняются последовательно.
+Это возможность разделения работ, не запуск дополнительных агентов.

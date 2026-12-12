@@ -18,7 +18,7 @@ Retry of an unresolved operation before `provider_key_expires_at` must reuse the
 
 ## Hosted checkout
 
-Create payment with positive server amount, `capture=true`, hosted confirmation, approved receipt lines and `save_payment_method=true` only after recurring consent. Base and co-termed storage add-on are separate positive receipt lines; mid-cycle upgrade line names capacity and service interval. Fiscal description names plan/cycle/purchased duration, not a final calendar interval that may shift after an unknown result. Every initial/one-attempt renewal charge passes the same builder. Return page cannot activate access.
+Create payment with positive server amount, `capture=true`, hosted confirmation, approved receipt lines and `save_payment_method=true` only after recurring consent. Base and co-termed storage add-on are separate positive receipt lines; mid-cycle upgrade line names capacity and service interval. Fiscal description names plan/cycle/purchased duration, not a final calendar interval that may shift after an unknown result. Initial charges and each [eligible renewal attempt](operations-reconciliation.md#scheduled-operations) use the same builder. Return page cannot activate access.
 
 ## Webhook
 
@@ -34,7 +34,7 @@ Store only encrypted opaque `payment_method.id` plus safe presentation. A new me
 
 ## Decline and no-grace mapping
 
-Any confirmed `payment.canceled` means the single renewal failed: no scheduled new-key retry. At exact paid cutoff GRAF projects Free and requires manual resume/new method. HTTP timeout/500 is `unknown`, reusing identical request/key or GET; after cutoff it still gives no paid grace and blocks new payment until resolved. Without an effective refusal, late success creates a separate full-duration entitlement grant from restoration time. With earlier cancel/payment-data refusal/account close, recurring authority remains off, no grant is created, one internal financial incident is recorded and the user receives the static support-email instruction. There is no product refund case or `Оставить оплаченный период` workflow. The invoice retains purchased duration/planned interval; actual interval exists only if a grant was created.
+Confirmed cancellation and unknown outcome follow the current F278 renewal and cutoff rules. At the paid cutoff an unresolved outcome does not grant paid grace and blocks a replacement payment. GRAF reads the original unresolved operation without creating a new key or a new charge. Under F278 FR-041 and F140 FR-104, confirmation of that operation grants the full term once to the same authorized payer, including after recurring authority was withdrawn. The grant does not restore that authority. Independent inability to provide the service follows its own reconciliation path. No product refund case or customer choice is created.
 
 ## Observing a manual merchant refund
 
@@ -47,3 +47,12 @@ The persisted row is a read-only observed provider refund. It may feed determini
 ## Receipts and reconciliation
 
 Approved configuration supplies VAT/subject/text, verified primary email snapshot and launch `payment_mode=full_payment` only after finance/legal approval; configs requiring a separate prepayment-settlement receipt block launch. Track registration, not assumed email delivery: `canceled` alerts immediately, `pending` polls and escalates at 3 days. For manual refund GRAF only observes YooKassa `receipt_registration`/receipt truth; operator selected amount/items in the merchant cabinet. Daily official CSV uses separate payments/refunds sets; audited import binds shop/environment/schema/language/config, Moscow report date, all parts/last-part, row identity/hash and requires configured empty reports to distinguish zero from missing. SFTP is deferred. Any mismatch is an owned internal gap.
+
+### Scoped follow-up: receipt confirmation and escalation clock — 2026-11-10
+
+См. [R1–R6](../spec.md#уточнение-t075t077-подтверждение-и-сроки-регистрации-чека--10112026).
+Сигнал требует GET и проверки полученного ID/родителя. Только подтверждённый
+`pending` участвует в повторном чтении. Успешный GET платежа и отдельный GET
+чека оплаты не образуют двух оснований. Запись отмены/просрочки не изменяет
+выданный доступ и не вызывает финансовые мутации. У возвратного чека — своя
+проверенная привязка; клиентское письмо о возврате отсутствует.

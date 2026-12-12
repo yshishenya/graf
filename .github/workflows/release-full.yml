@@ -36,7 +36,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.requested_sha }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
 
       - name: Validate candidate identity and reserve once
@@ -139,6 +139,7 @@ jobs:
           "$venv_dir/bin/python" -m pip install --disable-pip-version-check \
             "specify-cli @ git+https://github.com/github/spec-kit.git@${SPEC_KIT_REF}" \
             "pytest==9.1.1" \
+            "pytest-xdist==3.8.0" \
             "uv==0.11.28"
           bin_dir="$RUNNER_TEMP/graf-bin"
           mkdir -p "$bin_dir"
@@ -173,7 +174,7 @@ jobs:
             (cd apps/server && PYTHONPATH=src uv run --extra dev ruff check .)
             python3 -m compileall -q apps/server/src apps/server/tests apps/server/scripts
             python3 scripts/check_spec_kit_governance.py
-            pytest -q tests/governance
+            pytest -q -n 4 tests/governance
             PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=harness/src \
               python3 -c 'from dev_harness.validators import self_test; raise SystemExit(self_test())'
             while IFS= read -r shell_path; do
@@ -226,8 +227,8 @@ jobs:
   server-phases:
     name: Ubuntu postgres strict and performance
     needs: reserve
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     env:
       CANDIDATE_ID: ${{ inputs.candidate_id }}
       REQUESTED_SHA: ${{ inputs.requested_sha }}
@@ -270,6 +271,7 @@ jobs:
           "$venv_dir/bin/python" -m pip install --disable-pip-version-check \
             "specify-cli @ git+https://github.com/github/spec-kit.git@${SPEC_KIT_REF}" \
             "pytest==9.1.1" \
+            "pytest-xdist==3.8.0" \
             "uv==0.11.28"
           bin_dir="$RUNNER_TEMP/graf-bin"
           mkdir -p "$bin_dir"
@@ -296,14 +298,12 @@ jobs:
       - name: Prepare pinned browser test resources
         run: |
           source infra/scripts/prepare-ci-apt.sh
-          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ffmpeg
-          fi
+          source infra/scripts/install-ci-ffmpeg.sh
+          install_ci_ffmpeg
           ffmpeg -nostdin -version >/dev/null
           ffprobe -version >/dev/null
           npm ci --ignore-scripts --prefix apps/server/tests/browser
-          apps/server/tests/browser/node_modules/.bin/playwright install --with-deps chromium
+          python3 -I infra/scripts/prepare-ci-browser.py
 
       - name: Run Ubuntu postgres strict and performance component
         env:
@@ -370,7 +370,7 @@ jobs:
   server-parallel:
     name: Ubuntu postgres parallel shard
     needs: reserve
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     # Every part keeps running after a sibling fails so the aggregating job can
     # always check the coverage proof of all parts at once.
@@ -420,6 +420,7 @@ jobs:
           "$venv_dir/bin/python" -m pip install --disable-pip-version-check \
             "specify-cli @ git+https://github.com/github/spec-kit.git@${SPEC_KIT_REF}" \
             "pytest==9.1.1" \
+            "pytest-xdist==3.8.0" \
             "uv==0.11.28"
           bin_dir="$RUNNER_TEMP/graf-bin"
           mkdir -p "$bin_dir"
@@ -446,14 +447,12 @@ jobs:
       - name: Prepare pinned browser test resources
         run: |
           source infra/scripts/prepare-ci-apt.sh
-          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ffmpeg
-          fi
+          source infra/scripts/install-ci-ffmpeg.sh
+          install_ci_ffmpeg
           ffmpeg -nostdin -version >/dev/null
           ffprobe -version >/dev/null
           npm ci --ignore-scripts --prefix apps/server/tests/browser
-          apps/server/tests/browser/node_modules/.bin/playwright install --with-deps chromium
+          python3 -I infra/scripts/prepare-ci-browser.py
 
       - name: Run Ubuntu postgres parallel shard component
         shell: bash

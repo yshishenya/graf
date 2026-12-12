@@ -6,16 +6,18 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twobrain_rec_server.api.problems import ProblemDetail
+from twobrain_rec_server.auth.account_closure_notifications import enqueue_account_close_notice
 from twobrain_rec_server.billing.storage import lock_storage_workspace
 from twobrain_rec_server.db.models import (
     AccountClosureRequest,
     AuthSession,
     ProductActivationMilestone,
     RegisteredDevice,
+    StorageNotificationState,
     UserIdentity,
     Workspace,
     WorkspaceMembership,
@@ -203,6 +205,9 @@ async def begin_account_close_finalization(
             title="Не удалось подтвердить закрываемый профиль",
         )
     identity.status = "closed"
+    await db.execute(delete(StorageNotificationState).where(
+        StorageNotificationState.workspace_id.in_(content_workspace_ids),
+    ))
     # Close queued transports in the same commit as access, before async fanout.
     # A late delivery finish cannot reopen a cancelled attempt.
     for provider in ("posthog", "yandex"):
@@ -335,6 +340,7 @@ async def schedule_account_close(
     )
     db.add(request)
     await db.flush()
+    await enqueue_account_close_notice(db, request, phase="scheduled")
     return close_view(request, now=now_utc)
 
 
@@ -368,6 +374,8 @@ async def cancel_account_close(
         )
     request.state = "canceled"
     request.canceled_at = now_utc
+    await db.flush()
+    await enqueue_account_close_notice(db, request, phase="canceled")
     return close_view(request, now=now_utc)
 
 

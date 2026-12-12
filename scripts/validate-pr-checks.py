@@ -157,11 +157,30 @@ def validate_bundle(pr, repository, policy, base, bundles):
                 metadata_digest=current["metadata_digest"], checks=refs)
 
 
+GH_ATTEMPTS = 3
+GH_RETRY_SECONDS = 2
+
+
+def gh_read(args):
+    """Run a read-only `gh` call, retrying transient GitHub transport failures.
+
+    Only the transport is retried; whatever comes back is still validated by the
+    caller, so a retry can never turn a bad proof into a good one.
+    """
+    for attempt in range(1, GH_ATTEMPTS + 1):
+        try:
+            return subprocess.check_output(args, stderr=subprocess.DEVNULL)
+        except subprocess.CalledProcessError:
+            if attempt == GH_ATTEMPTS:
+                raise
+            time.sleep(GH_RETRY_SECONDS * attempt)
+
+
 def api(repository, endpoint, *, pages_key=None):
     args = ["gh", "api", f"repos/{repository}/{endpoint}"]
     if pages_key is not None:
         args += ["--paginate", "--slurp"]
-    value = json.loads(subprocess.check_output(args, stderr=subprocess.DEVNULL))
+    value = json.loads(gh_read(args))
     return [row for page in value for row in (page[pages_key] if pages_key else page)] if pages_key is not None else value
 
 
@@ -197,7 +216,7 @@ def download_artifact(repository, run, workflow, *, optional=False):
     row = matches[0]
     require(utc(row["expires_at"]) > dt.datetime.now(dt.timezone.utc), "expired artifact timestamp")
     require(row.get("workflow_run", {}).get("id") == run["id"], "artifact run mismatch")
-    data = subprocess.check_output(["gh", "api", f"repos/{repository}/actions/artifacts/{row['id']}/zip"], stderr=subprocess.DEVNULL)
+    data = gh_read(["gh", "api", f"repos/{repository}/actions/artifacts/{row['id']}/zip"])
     require(len(data) <= 20_000_000, "oversized proof archive")
     filename = {"governance-fast": f"receipt-{run['id']}.json", "code-scope": "code-scope.json", "macos-pr": "native-scope.json", "pr-metadata": "pr-metadata.json"}[workflow]
     with zipfile.ZipFile(io.BytesIO(data)) as archive:

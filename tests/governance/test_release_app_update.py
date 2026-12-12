@@ -64,7 +64,7 @@ def test_dry_run_plans_without_touching_anything(tmp_path):
     assert 'dry run' in plan
     assert '2026.09.18.1' in plan
     # The plan must state the trust steps and the publication boundary.
-    for step in ('build_and_sign', 'notarize_wait_apple', 'staple_and_trust_gates',
+    for step in ('build_and_sign', 'notarize_app', 'notarize_pkg', 'trust_gates',
                  'sparkle_sign_and_upload', 'feed_check'):
         assert step in plan, f'the plan must name {step}'
     assert 'never' in plan
@@ -108,6 +108,22 @@ def test_mandatory_gates_are_present_and_not_optional():
     assert 'fail "stapled package failed Gatekeeper assessment"' in source
     # A non-notarized build may never reach publication.
     assert 'GRAF_REQUIRE_PUBLIC_UPDATE_TRUST=1' in source
+
+
+def test_release_validates_the_app_inside_the_pkg():
+    """The PKG payload app needs its own stapled ticket, not only the outer PKG."""
+    source = SCRIPT.read_text()
+    assert source.count('validate-pkg-payload.sh') >= 2
+    validator = SCRIPT.with_name('validate-pkg-payload.sh')
+    assert validator.is_file()
+    text = validator.read_text()
+    assert 'pkgutil --expand-full' in text
+    assert 'xcrun stapler validate' in text
+    assert 'syspolicy_check distribution' in text
+    assert 'fail syspolicy' in text
+    # The gate must fail closed and point at the correct build order; a
+    # pkgutil --flatten repair of an --expand-full tree is not installable, so
+    # it is deliberately not offered as a shortcut.
 
 
 def test_app_update_helper_keeps_signing_stage_separate_from_publication():
@@ -158,3 +174,28 @@ def test_script_is_posix_shell_clean():
         assert bashism not in source, f'POSIX sh must not use {bashism}'
     result = subprocess.run(['sh', '-n', str(SCRIPT)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_installer_is_built_from_the_stapled_app():
+    """The ticket lives in the app, so the app is notarized before the package."""
+    source = SCRIPT.read_text()
+    assert '--kinds zip' in source
+    assert '--kinds pkg' in source
+    assert 'GRAF_REPACKAGE_APP="$FINAL_APP"' in source
+    assert 'adopt-pkg' in source
+    assert source.index('--kinds zip') < source.index('GRAF_REPACKAGE_APP')
+    assert source.index('GRAF_REPACKAGE_APP') < source.index('--kinds pkg')
+    builder = SCRIPT.with_name('build-local-installer.sh').read_text()
+    assert 'package_installer()' in builder
+    assert 'GRAF_REPACKAGE_APP' in builder
+    assert 'GRAF_REPACKAGE_APP must point at an existing signed app bundle.' in builder
+
+
+def test_release_driver_reads_the_app_phase_directory():
+    """The release driver must find the candidate archive the two-phase build writes."""
+    driver = SCRIPT.parents[4] / 'scripts/release.sh'
+    text = driver.read_text()
+    assert 'app_notary_dir()' in text
+    assert text.count('$(app_notary_dir)') >= 2
+    assert '-app"' in text
+    assert 'notary/$version-$source_sha/final' not in text
