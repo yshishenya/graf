@@ -95,6 +95,11 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["cabinet-web"])
 
+_AUTH_PAGE_HEADERS = {
+    "Cache-Control": "private, no-store",
+    "Referrer-Policy": "no-referrer",
+}
+
 LoginNextQuery = Query(default="/meetings", alias="next", max_length=512)
 LoginErrorQuery = Query(default=None, max_length=120)
 SignupModeQuery = Query(default=None, max_length=32, alias="mode")
@@ -198,7 +203,8 @@ async def browser_login_page(
                 request, "login_signup"
             ),
             public_analytics=public_analytics_page_context(request, "/login"),
-        )
+        ),
+        headers=_AUTH_PAGE_HEADERS,
     )
     async with public_web_db_session(request) as measurement_db:
         return await record_public_page_response(request, response, db=measurement_db)
@@ -231,7 +237,8 @@ async def browser_signup_page(
                 request, "login_signup"
             ),
             public_analytics=public_analytics_page_context(request, "/sign-up"),
-        )
+        ),
+        headers=_AUTH_PAGE_HEADERS,
     )
     async with public_web_db_session(request) as measurement_db:
         return await record_public_page_response(request, response, db=measurement_db)
@@ -449,7 +456,8 @@ async def browser_email_login_start(
             product_analytics_provider=build_request_browser_provider_context(
                 request, "login_signup"
             ),
-        )
+        ),
+        headers=_AUTH_PAGE_HEADERS,
     )
     _set_email_auth_browser_cookie(
         request,
@@ -609,7 +617,8 @@ async def browser_email_signup_start(
             product_analytics_provider=build_request_browser_provider_context(
                 request, "login_signup"
             ),
-        )
+        ),
+        headers=_AUTH_PAGE_HEADERS,
     )
     _set_email_auth_browser_cookie(
         request,
@@ -659,6 +668,7 @@ async def browser_email_login_verify(
                 ),
             ),
             status_code=400,
+            headers=_AUTH_PAGE_HEADERS,
         )
     resolved_workspace_id = (
         invitation_context[0]
@@ -678,6 +688,7 @@ async def browser_email_login_verify(
                 ),
             ),
             status_code=400,
+            headers=_AUTH_PAGE_HEADERS,
         )
     retry_after = await enforce_auth_rate_limits(
         db,
@@ -703,7 +714,7 @@ async def browser_email_login_verify(
                 ),
             ),
             status_code=429,
-            headers=_auth_rate_limit_headers(retry_after),
+            headers={**_AUTH_PAGE_HEADERS, **_auth_rate_limit_headers(retry_after)},
         )
     try:
         result = await _consume_email_login_code(
@@ -799,7 +810,7 @@ async def logout_current_browser_session(
                 request_id=getattr(request.state, "request_id", None),
             )
         await db.commit()
-    redirect = RedirectResponse(safe_next, status_code=303)
+    redirect = RedirectResponse(safe_next, status_code=303, headers=_AUTH_PAGE_HEADERS)
     redirect.delete_cookie(
         key=auth_session_cookie_name(request),
         path="/",
@@ -846,6 +857,7 @@ async def browser_email_signup_verify(
                 ),
             ),
             status_code=400,
+            headers=_AUTH_PAGE_HEADERS,
         )
     retry_after = await enforce_auth_rate_limits(
         db,
@@ -874,7 +886,7 @@ async def browser_email_signup_verify(
                 ),
             ),
             status_code=429,
-            headers=_auth_rate_limit_headers(retry_after),
+            headers={**_AUTH_PAGE_HEADERS, **_auth_rate_limit_headers(retry_after)},
         )
     try:
         result = await _consume_email_login_code(
@@ -1088,7 +1100,7 @@ async def browser_login_provider_start(
         request_id=getattr(request.state, "request_id", None),
     )
     await db.commit()
-    response = RedirectResponse(authorization_url, status_code=303)
+    response = RedirectResponse(authorization_url, status_code=303, headers=_AUTH_PAGE_HEADERS)
     _set_browser_auth_state_cookie(response, nonce=browser_state_nonce, max_age=state_ttl_seconds)
     return response
 
@@ -1180,7 +1192,12 @@ async def _browser_auth_error_response(
     # counted and keeps the campaign labels of the visit (FR-009, FR-014, FR-027).
     async with public_web_db_session(request) as measurement_db:
         return await record_public_page_response(
-            request, HTMLResponse(page, status_code=status_code, headers=headers),
+            request,
+            HTMLResponse(
+                page,
+                status_code=status_code,
+                headers={**(headers or {}), **_AUTH_PAGE_HEADERS},
+            ),
             db=measurement_db,
         )
 
@@ -1232,6 +1249,7 @@ async def _ambiguous_email_recovery_response(
                     public_analytics=public_analytics_page_context(request, "/login"),
                 ),
                 status_code=400,
+                headers=_AUTH_PAGE_HEADERS,
             ),
             db=measurement_db,
         )
@@ -1246,6 +1264,7 @@ async def _prepare_email_auth_response(
     clear_referral_on_registration: bool = False,
 ) -> HTMLResponse | RedirectResponse:
     if isinstance(result, HTMLResponse):
+        result.headers.update(_AUTH_PAGE_HEADERS)
         return result
     if isinstance(result, EmailRecoveryRequired):
         return await _ambiguous_email_recovery_response(
@@ -1285,7 +1304,9 @@ async def _prepare_email_auth_response(
         user_id=result.user_id,
         auth_session_id=result.auth_session_id,
     )
-    response = RedirectResponse(redirect_path or "/meetings", status_code=303)
+    response = RedirectResponse(
+        redirect_path or "/meetings", status_code=303, headers=_AUTH_PAGE_HEADERS
+    )
     _set_browser_auth_cookie(
         request,
         response,

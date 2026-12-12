@@ -31,8 +31,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--older-than-days",
         type=int,
-        default=30,
-        help="Delete directories older than this many days (default 30)",
+        default=None,
+        help="Delete directories older than this many days (default 30; "
+        "ignored with --keep-last unless given explicitly)",
+    )
+    parser.add_argument(
+        "--keep-last",
+        type=int,
+        default=None,
+        help="Keep the newest N verified backups whatever their age and delete "
+        "every older verified backup (the deploy uses this: each backup copies "
+        "the whole object store, so age alone lets them pile up)",
     )
     parser.add_argument(
         "--backup-root",
@@ -44,7 +53,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
-    if args.older_than_days < 1:
+    if args.keep_last is not None and args.keep_last < 1:
+        return fail("invalid_keep_last")
+    if args.older_than_days is None:
+        # Count-based retention deletes by rank; the age rule stays the default
+        # only when no count was asked for.
+        args.older_than_days = 0 if args.keep_last is not None else 30
+    if args.older_than_days < 0 or (args.older_than_days == 0 and args.keep_last is None):
         return fail("invalid_older_than_days")
     root = Path(args.backup_root)
     if not root.is_absolute():
@@ -108,11 +123,18 @@ def main(argv: list[str]) -> int:
     newest_overall = parsed[0][1]
     newest_owned = next((entry for _, entry, owned in parsed if owned), None)
     now = datetime.now(timezone.utc)
+    # Newest-first ranks among verified backups only: a failed attempt never
+    # takes a slot from a good one.
+    kept_by_count = set()
+    if args.keep_last is not None:
+        kept_by_count = set(
+            [entry for _, entry, owned in parsed if owned][: args.keep_last]
+        )
     for stamp, entry, owned in parsed:
         if not owned:
             skipped += 1
             continue
-        if entry == newest_overall or entry == newest_owned:
+        if entry == newest_overall or entry == newest_owned or entry in kept_by_count:
             skipped += 1
             continue
         age_days = (now - stamp).total_seconds() / 86_400

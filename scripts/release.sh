@@ -20,10 +20,19 @@ usage: scripts/release.sh <YYYY.MM.DD.N> [options]
   --deploy            deploy to production after a clean dry run
   --no-app            skip building and attaching the macOS app update
   --from <step>       resume at a step: prep, train, ci, decide, deploy, publish
+  prepare             prepare the ready candidate and stop before any deploy
+                      (equivalent to --stop-after decide)
   --stop-after <step> stop once this step is done and preserve resumable state
+  --skip-ready-snapshot deploy without the ready-candidate snapshot (emergency only)
+  --skip-image-prepare prepare without building the server images ahead of the deploy
+                      (emergency only; the deploy then builds them itself)
 
 The macOS app update is built in the background while the release train runs
 and is attached to the release before it becomes public; --no-app skips it.
+
+Only confirmed hosted-runner failures retry failed jobs of the same CI run (at most twice).
+Driver events: .dev/release/driver-<version>.log; step and CI timings:
+.dev/release/release-timing-<version>.json. External command output stays in the terminal.
 
 Steps: prep, train, ci, decide, deploy, publish.
 Without --merge the script stops after the release-preparation pull request is
@@ -39,6 +48,18 @@ deploy=false
 with_app=true
 resume_step=""
 stop_after=""
+skip_ready_state=false
+skip_image_prepare=false
+
+prepare_mode=false
+if [[ "${1:-}" == "prepare" ]]; then
+  # One explicit word for the first half of the release: everything up to the
+  # go decision and the ready-candidate record, and nothing on production.
+  prepare_mode=true
+  shift
+  [[ "${1:-}" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+$ ]] \
+    || { printf 'release: prepare needs a version like YYYY.MM.DD.N\n' >&2; exit 2; }
+fi
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -48,11 +69,19 @@ while [[ $# -gt 0 ]]; do
     --deploy) deploy=true; shift ;;
     --no-app) with_app=false; shift ;;
     --from) resume_step="${2:-}"; shift 2 ;;
-    --stop-after) stop_after="${2:-}"; shift ;;
+    --stop-after) stop_after="${2:-}"; shift 2 ;;
+    --skip-ready-snapshot) skip_ready_state=true; shift ;;
+    --skip-image-prepare) skip_image_prepare=true; shift ;;
     -*) printf 'release: unknown option %s\n' "$1" >&2; usage >&2; exit 2 ;;
     *) version="$1"; shift ;;
   esac
 done
+
+if [[ "$prepare_mode" == true ]]; then
+  [[ -z "$stop_after" ]] || { printf 'release: prepare does not combine with --stop-after\n' >&2; exit 2; }
+  [[ "$deploy" != true ]] || { printf 'release: prepare cannot deploy\n' >&2; exit 2; }
+  stop_after=decide
+fi
 
 [[ "$version" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+$ ]] \
   || { printf 'release: version must look like YYYY.MM.DD.N, got %s\n' "${version:-<empty>}" >&2; exit 2; }
@@ -66,10 +95,50 @@ release_was_public_before_run=false
 release_tag_owned_by_run=false
 release_publication_started=false
 release_stop_requested=false
+# A deploy that started production actions and did not report pass leaves no
+# signed draft behind: the next attempt prepares a fresh one.
+deploy_execute_started=false
+deploy_execute_passed=false
 candidate_file=""
 
+# Only driver-owned events enter the journal. Do not tee arbitrary tool output:
+# build and deploy failures may include private paths, settings or signed URLs.
+timing_invocation="$(date -u +%s)-$$"
+timing_enabled=true
+release_completed=false
+record_timing() {
+  [[ "$timing_enabled" == true ]] || return 0
+  if ! python3 scripts/release_timing.py "$version" "$timing_invocation" "$@" 2>/dev/null; then
+    timing_enabled=false
+    printf 'release: не удалось записать журнал или время шагов; выпуск продолжается без записи\n' >&2
+  fi
+}
+
+# Only the parser's typed facts reach the journal; the deployment log itself is
+# command output and never stored. Measurement failure must not change the
+# deployment result, so every write here is optional.
+record_deploy_measurements() {
+  local log="$1" line
+  [[ -f "$log" ]] || return 0
+  while IFS= read -r line; do
+    case "$line" in
+      deploy_source=build|deploy_source=cache)
+        record_timing deploy-source "${line#deploy_source=}" || true ;;
+      deploy_step=*)
+        # The parser guarantees "<allowed_name> <integer_seconds>".
+        record_timing deploy-step ${line#deploy_step=} || true ;;
+    esac
+  done < <(python3 scripts/release_deploy_measurements.py "$log" 2>/dev/null || true)
+}
+
 cleanup_unpublished_release() {
-  local status=$?
+  local status=$? outcome=failed
+  if [[ "${timing_enabled:-false}" == true ]]; then
+    if [[ "$status" == 0 ]]; then
+      if [[ "$release_completed" == true ]]; then outcome=pass; else outcome=stopped; fi
+    fi
+    record_timing finish "$status" "$outcome"
+  fi
   if [[ -n "${app_sign_pid:-}" ]]; then
     kill "$app_sign_pid" >/dev/null 2>&1 || true
     wait "$app_sign_pid" >/dev/null 2>&1 || true
@@ -83,6 +152,7 @@ cleanup_unpublished_release() {
   [[ -n "${app_build_log:-}" ]] && rm -f "$app_build_log" || true
   [[ -n "${app_sign_log:-}" ]] && rm -f "$app_sign_log" || true
   [[ -n "${release_notes_file:-}" ]] && rm -f "$release_notes_file" || true
+  delete_draft_after_failed_deploy "$status"
   [[ "$release_published" == "true" || "$release_was_public_before_run" == "true" || "$release_publication_started" == "true" || "$release_stop_requested" == "true" ]] && return "$status"
   abandon_unpublished_candidate
   [[ "$release_tag_owned_by_run" == "true" ]] || return "$status"
@@ -96,6 +166,22 @@ cleanup_unpublished_release() {
     git tag -d "$tag" >/dev/null 2>&1 || true
   fi
   return "$status"
+}
+
+# F302/T007: preparation signs the app update into the draft release.  When the
+# production deploy then fails, that signed draft must not survive: it would be
+# published by a later run against a deploy that never passed.  Only a draft is
+# deleted, never a public release, and the tag stays (gh keeps it by default);
+# a refusal before production actions keeps the draft.
+delete_draft_after_failed_deploy() {
+  local status="$1"
+  [[ "$status" != 0 && "$deploy_execute_started" == true && "$deploy_execute_passed" != true ]] || return 0
+  [[ "$release_published" != true && "$release_publication_started" != true \
+     && "$release_was_public_before_run" != true ]] || return 0
+  [[ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)" == "true" ]] || return 0
+  printf 'release_cleanup=deleting_draft tag=%s reason=deploy_failed\n' "$tag" >&2
+  gh release delete "$tag" --yes >/dev/null 2>&1 \
+    || printf 'release_cleanup=draft_delete_failed tag=%s\n' "$tag" >&2
 }
 
 # A frozen candidate is an immutable record and is never rewritten.  Preparing
@@ -153,6 +239,10 @@ print(
 PY
 }
 trap cleanup_unpublished_release EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+record_timing start
 
 step_index=0
 step_started=0
@@ -161,6 +251,7 @@ step() {
   printf '\n=== [%s] %s\n' "$step_index" "$1"
   step_started="$(date -u +%s)"
   printf 'release_step=%s started_at=%s\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  record_timing step-start "${1%%:*}"
 }
 step_done() {
   local finished elapsed
@@ -168,6 +259,7 @@ step_done() {
   elapsed=$((finished - step_started))
   printf 'release_step=%s duration_seconds=%s status=done\n' "$1" "$elapsed"
   total_elapsed=$((total_elapsed + elapsed))
+  record_timing step-done "$1"
 }
 # The three checks that branch protection requires, as "name=STATE" pairs.  An
 # empty result means the check runs do not exist yet.
@@ -375,7 +467,6 @@ PY
   feature_ids="$(numeric_feature_ids "$features")"
   [[ -n "$feature_ids" ]] \
     || { printf 'release: release features marker has no numeric IDs\n' >&2; exit 1; }
-  feature_id="${feature_ids%%,*}"
   printf 'release_features=%s feature_ids=%s\n' "$features" "$feature_ids"
 
   git add -A
@@ -401,7 +492,11 @@ PY
 
   # A release can name several features (for example "F99 F297"). Resolve the
   # umbrella from the numeric ID list, never by concatenating the raw marker.
-  feature_id="${feature_ids%%,*}"
+  feature_prefixes=""
+  for feature_number in $(printf '%s' "$feature_ids" | tr ',' ' '); do
+    feature_prefixes="${feature_prefixes}[F${feature_number}]"
+  done
+  feature_declaration="$(printf 'F%s' "$(printf '%s' "$feature_ids" | sed 's/,/, F/g')")"
   umbrella=""
   for candidate_feature in $(printf '%s' "$feature_ids" | tr ',' ' '); do
     umbrella="$(grep -oE "Фича ${candidate_feature}, issue #[0-9]+" CHANGELOG.md | head -1 | grep -oE '[0-9]+$' || true)"
@@ -419,7 +514,7 @@ PY
 
 ## Feature identity
 
-- Feature ID: F${feature_id}
+- Feature ID: ${feature_declaration}
 - Spec task IDs: \`T001\`
 - Exact source SHA: \`${source_sha}\`
 
@@ -452,7 +547,7 @@ Refs #${umbrella}
 - [ ] Обязательные проверки GitHub на точном SHA
 EOF
   pr_url="$(gh pr create --base master --head "$branch" \
-    --title "[F${feature_id}] Подготовка релиза ${version}" --body-file "$body_file")"
+    --title "${feature_prefixes} Подготовка релиза ${version}" --body-file "$body_file")"
   rm -f "$body_file"
   pr_number="${pr_url##*/}"
   printf 'release_pr=%s\n' "$pr_number"
@@ -495,7 +590,7 @@ EOF
   [[ "$head_sha" == "$source_sha" ]] \
     || { printf 'release: pull request head %s moved away from %s\n' "${head_sha:0:12}" "${source_sha:0:12}" >&2; exit 1; }
   gh pr merge "$pr_number" --squash \
-    --subject "[F${feature_id}] Подготовка релиза ${version}" \
+    --subject "${feature_prefixes} Подготовка релиза ${version}" \
     --body "Обязательные проверки governance-fast, macos-pr и pr-metadata пройдены на точном SHA ${source_sha}."
   step_done "prep:merge"
 
@@ -523,7 +618,6 @@ PY
   feature_ids="$(numeric_feature_ids "$features")"
   [[ -n "$feature_ids" ]] \
     || { printf 'release: release features marker has no numeric IDs\n' >&2; exit 1; }
-  feature_id="${feature_ids%%,*}"
   printf 'release_features=%s feature_ids=%s\n' "$features" "$feature_ids"
 fi
 
@@ -534,6 +628,13 @@ app_build_pid=""
 app_build_log=""
 app_sign_pid=""
 app_sign_log=""
+# Digests of the server images prepared for this exact SHA, when preparation
+# built them ahead of the deploy.
+image_args=()
+# F302/T007: the files of the draft release that preparation signed and
+# uploaded, as snapshot arguments, and whether this run accepted them.
+draft_args=()
+app_attached_ready=false
 upload_release_input() {
   # The signer reads the candidate archive and the release notes from the release
   # itself, so both must be attached before it runs.  The asset name is set by
@@ -679,6 +780,247 @@ NOTES
 }
 
 open_draft_release
+
+# ----------------------------------------------------- ready-candidate record
+
+record_ready_state() {
+  # F302: every input the deploy later trusts is frozen into one record right
+  # after preparation, so a stale or substituted candidate is refused before any
+  # production action instead of being noticed mid-flight.
+  local state=".dev/release/ready-${version}.json" candidate_file decision app
+  app="$(app_notary_dir)/final"
+  candidate_file="$(ls -t .dev/release/candidates/rc-*.json | head -1)"
+  decision="$(ls -t .dev/release/decisions/*.decision.json | head -1)"
+  local cid
+  cid="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['candidate_id'])" "$candidate_file")"
+  python3 scripts/release_candidate_state.py --output "$state" write \
+    --version "$version" --source-sha "$source_sha" \
+    --candidate "$candidate_file" --decision "$decision" \
+    --evidence ".dev/ci-evidence/authoritative-${cid}.json" \
+    ${image_args[@]+"${image_args[@]}"} \
+    ${draft_args[@]+"${draft_args[@]}"} \
+    --app-zip "$app/GRAF-${version}-candidate.zip" \
+    --app-pkg "$app/GRAF-${version}.pkg"
+  step_done "ready:record"
+}
+
+# ------------------------------------------------- F302/T007: signed draft
+
+# The signed files the publish step serves later; the signer leaves them here
+# and uploads the same bytes to the draft release.
+signed_asset_names() {
+  printf '%s\n' "GRAF-${version}.zip" graf-appcast.xml \
+    "GRAF-${version}.sha256" "GRAF-${version}-signing-attestation.json"
+}
+
+# Every file on the draft release as name=sha256:<digest>.  GitHub reports the
+# digest of an uploaded asset; an asset without one is downloaded and hashed,
+# never trusted by name.  A missing draft or a failed request is an error.
+# Which release the snapshot is compared with: the draft (true) until it is
+# published, then the published release itself (false), so a retried
+# publication after a failed appcast step checks the very same files.
+release_assets_draft=true
+draft_asset_records() {
+  local repo rows name digest url
+  repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" || return 1
+  rows="$(gh api --paginate "repos/${repo}/releases?per_page=100" \
+    --jq '.[]|select(.tag_name=="'"$tag"'" and .draft=='"$release_assets_draft"')|.assets[]|[.name, (.digest // "none"), .url]|join(" ")')" \
+    || return 1
+  [[ -n "$rows" ]] || return 1
+  # Space-separated with an explicit "none": names, digests and URLs hold no
+  # spaces, and read must not merge an empty middle field the way it merges
+  # repeated tabs.
+  while read -r name digest url; do
+    [[ -n "$name" && -n "$digest" && -n "$url" ]] || return 1
+    if [[ "$digest" == none ]]; then
+      digest="sha256:$(gh api --header 'Accept: application/octet-stream' "$url" | shasum -a 256 | awk '{print $1}')" \
+        || return 1
+    fi
+    printf '%s=%s\n' "$name" "$digest"
+  done <<<"$rows"
+}
+
+# Snapshot arguments for the draft: every live draft file plus the local signed
+# files that must hold the same bytes.
+collect_draft_args() {
+  local records line name dir="$root/apps/macos/.build/updates"
+  draft_args=()
+  records="$(draft_asset_records)" || return 1
+  while IFS= read -r line; do
+    if [[ -n "$line" ]]; then
+      draft_args+=(--draft-asset "$line")
+    fi
+  done <<<"$records"
+  while IFS= read -r name; do
+    draft_args+=(--local-asset "${name}=${dir}/${name}")
+  done < <(signed_asset_names)
+}
+
+# True when the draft already carries the complete signed set for this exact
+# source: every signed file equals the local bytes, the signing attestation
+# names the source SHA and the candidate archive on the draft is the one built
+# for it.  Only then may a repeated preparation skip signing; a draft left by an
+# older attempt never passes for the current one.
+draft_signed_set_matches() {
+  local records name local_digest dir="$root/apps/macos/.build/updates" candidate
+  records="$(draft_asset_records 2>/dev/null)" || return 1
+  while IFS= read -r name; do
+    [[ -f "$dir/$name" && ! -L "$dir/$name" ]] || return 1
+    local_digest="sha256:$(shasum -a 256 "$dir/$name" | awk '{print $1}')"
+    grep -Fxq "${name}=${local_digest}" <<<"$records" || return 1
+  done < <(signed_asset_names)
+  python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("commit") == sys.argv[2] else 1)' \
+    "$dir/GRAF-${version}-signing-attestation.json" "${source_sha:-}" 2>/dev/null || return 1
+  candidate="$(app_notary_dir)/final/GRAF-${version}-candidate.zip"
+  [[ -f "$candidate" ]] || return 1
+  local_digest="sha256:$(shasum -a 256 "$candidate" | awk '{print $1}')"
+  grep -Fxq "GRAF-${version}-candidate.zip=${local_digest}" <<<"$records" || return 1
+  return 0
+}
+
+attach_app_to_draft() {
+  # Signing and upload touch only the draft release: nothing becomes public
+  # here.  The release itself and the appcast follow the passed deploy.
+  if [[ "$with_app" != true ]]; then
+    printf 'release_app_attach=skipped reason=no_app\n'
+    return 0
+  fi
+  if draft_signed_set_matches; then
+    printf 'release_app_attach=reused tag=%s\n' "$tag"
+  else
+    # A child process keeps errexit active inside app_sign (a condition would
+    # switch it off), and the exit trap still stops it on interruption.
+    app_sign &
+    app_sign_pid="$!"
+    if ! wait "$app_sign_pid"; then
+      app_sign_pid=""
+      printf 'release: не удалось подписать обновление и загрузить его в черновик %s\n' "$tag" >&2
+      exit 1
+    fi
+    app_sign_pid=""
+  fi
+  draft_signed_set_matches \
+    || { printf 'release: черновик %s не содержит полный подписанный набор\n' "$tag" >&2; exit 1; }
+  app_attached_ready=true
+  collect_draft_args \
+    || { printf 'release: не удалось прочитать файлы черновика %s\n' "$tag" >&2; exit 1; }
+  local count=0 item
+  for item in "${draft_args[@]}"; do
+    if [[ "$item" == --draft-asset ]]; then count=$((count + 1)); fi
+  done
+  printf 'release_app_attach=draft tag=%s files=%s\n' "$tag" "$count"
+}
+
+# A signed draft is published only after a deploy of the same source passed.
+# The record survives between runs, so a resumed "--from publish" cannot make
+# a prepared draft public without a passed deploy.
+deploy_pass_record=".dev/release/deploy-pass-${version}.json"
+record_deploy_pass() {
+  python3 - "$deploy_pass_record" "$version" "$source_sha" <<'PY'
+import datetime as dt
+import json
+import pathlib
+import sys
+
+path, version, source = sys.argv[1:]
+pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
+pathlib.Path(path).write_text(json.dumps({
+    "version": version,
+    "source_sha": source,
+    "deploy_result": "pass",
+    "recorded_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+}, indent=2) + "\n", encoding="utf-8")
+PY
+}
+require_deploy_pass() {
+  python3 - "$deploy_pass_record" "$version" "$source_sha" <<'PY' \
+    || { printf 'release: черновик %s подписан при подготовке, но выкладка этого SHA не прошла; публикация остановлена\n' "$tag" >&2; exit 1; }
+import json
+import sys
+
+path, version, source = sys.argv[1:]
+try:
+    record = json.load(open(path, encoding="utf-8"))
+except (OSError, ValueError):
+    raise SystemExit(1)
+ok = record.get("version") == version and record.get("source_sha") == source and record.get("deploy_result") == "pass"
+raise SystemExit(0 if ok else 1)
+PY
+}
+
+ready_snapshot_has_draft() {
+  python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("draft_assets") else 1)' \
+    ".dev/release/ready-${version}.json" 2>/dev/null
+}
+
+require_ready_state() {
+  [[ "$skip_ready_state" == true ]] && { printf 'release_ready_snapshot=skipped_by_operator\n'; return 0; }
+  local state=".dev/release/ready-${version}.json" app decision prepared_draft=false
+  app="$(app_notary_dir)/final"
+  decision="$(ls -t .dev/release/decisions/*.decision.json | head -1)"
+  if [[ -z "${source_sha:-}" ]]; then
+    source_sha="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['source_sha'])" "$decision")"
+  fi
+  draft_args=()
+  if ready_snapshot_has_draft; then
+    prepared_draft=true
+    collect_draft_args \
+      || { printf 'release: не удалось прочитать файлы черновика %s\n' "$tag" >&2; exit 1; }
+  fi
+  python3 scripts/release_candidate_state.py --output "$state" verify \
+    --version "$version" --source-sha "$source_sha" --require-environment \
+    ${draft_args[@]+"${draft_args[@]}"} \
+    --app-zip "$app/GRAF-${version}-candidate.zip" \
+    --app-pkg "$app/GRAF-${version}.pkg"
+  [[ "$prepared_draft" == true ]] && app_attached_ready=true
+  return 0
+}
+
+prepare_server_images() {
+  # F302/T003: the two server images are built (or confirmed) for the exact SHA
+  # during preparation, so the deploy reuses the cache and never rebuilds.  The
+  # build runs on the deployment host in a detached worktree and touches no
+  # service.  A failure stops the preparation: an unconfirmed image input must
+  # not reach production silently.
+  image_args=()
+  if [[ "$skip_image_prepare" == true ]]; then
+    printf 'release_images_prepare=skipped_by_operator\n'
+    return 0
+  fi
+  local log line name digest seen_runtime=false seen_media=false count=0
+  log="$(mktemp)"
+  if ! infra/scripts/cd-remote.sh --prepare-images --branch master | tee "$log" | tail -4; then
+    rm -f "$log"
+    printf 'release: не удалось подготовить серверные образы по точному SHA\n' >&2
+    exit 1
+  fi
+  while IFS= read -r line; do
+    case "$line" in
+      release_image=*)
+        name="${line#release_image=}"
+        digest="${name#* }"
+        name="${name%% *}"
+        if [[ -n "$name" && -n "$digest" ]]; then
+          image_args+=(--image "${name}=${digest}")
+          count=$((count + 1))
+          case "$name" in
+            runtime) seen_runtime=true ;;
+            media-runtime) seen_media=true ;;
+          esac
+        fi
+        ;;
+    esac
+  done < "$log"
+  rm -f "$log"
+  # Exactly the two release targets, each once.  Count images, not array
+  # elements: every image adds two entries (--image and name=digest).
+  if [[ "$count" -ne 2 || "$seen_runtime" != true || "$seen_media" != true ]]; then
+    printf 'release: подготовка серверных образов вернула неполный набор\n' >&2
+    exit 1
+  fi
+  printf 'release_images_prepared=%s\n' "$count"
+}
+
 if [[ "$resume_step" != "publish" && "$resume_step" != "deploy" ]]; then
   start_app_build
 fi
@@ -741,6 +1083,47 @@ download_evidence() {
 
 # ------------------------------------------------------------------ step: ci
 
+watch_release_full() {
+  local id="$1" max_reruns=2 used=0 status report helper_status line action reason
+  local job_pattern='^release_ci_job=([0-9]+) role=(infrastructure|derived|unexplained) reason=([a-z_]+)$'
+  local decision_pattern='^release_ci_rerun=(started|declined) reason=([a-z_]+)$'
+  local -a helper_args
+  while (( used <= max_reruns )); do
+    record_timing ci-start "$id" "$((used + 1))"
+    status=0
+    gh run watch "$id" --exit-status --interval 60 || status=$?
+    record_timing ci-end "$status"
+    [[ "$status" != 0 ]] || return 0
+
+    helper_args=("$id" "$candidate_id" "$source_sha" "$used")
+    if (( used >= max_reruns )); then helper_args=(--explain-only "${helper_args[@]}"); fi
+    # Success means the new attempt was observed, not just that a request was sent.
+    helper_status=0
+    report="$(python3 scripts/release_ci_retry.py "${helper_args[@]}")" || helper_status=$?
+    action=declined reason=unavailable
+    while IFS= read -r line; do
+      if [[ "$line" =~ $job_pattern ]]; then
+        record_timing ci-job "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+        printf '%s\n' "$line"
+      elif [[ "$line" =~ $decision_pattern ]]; then
+        action="${BASH_REMATCH[1]}" reason="${BASH_REMATCH[2]}"
+      fi
+    done <<< "$report"
+    if (( used >= max_reruns )); then
+      action=declined reason=rerun_limit
+    elif [[ "$helper_status" != 0 && "$action" == started ]]; then
+      action=declined reason=unavailable
+    fi
+    record_timing ci-decision "$action" "$reason"
+    if [[ "$action" != started ]]; then
+      printf 'release_ci_rerun=declined reason=%s\n' "$reason"
+      return "$status"
+    fi
+    used=$((used + 1))
+    printf 'release_ci_rerun=started reason=%s attempt=%s reruns=%s/%s\n' "$reason" "$((used + 1))" "$used" "$max_reruns"
+  done
+}
+
 if should_run ci; then
   step "ci: полная проверка релиза"
   if [[ -z "${candidate_id:-}" ]]; then
@@ -755,7 +1138,7 @@ if should_run ci; then
     --jq "[.[]|select(.headSha==\"${source_sha}\")][0].databaseId")"
   [[ -n "$run_id" && "$run_id" != "null" ]] || { printf 'release: release-full run not found\n' >&2; exit 1; }
   printf 'release_full_run=%s\n' "$run_id"
-  gh run watch "$run_id" --exit-status --interval 60
+  watch_release_full "$run_id"
   mkdir -p .dev/ci-evidence
   work="$(mktemp -d)"
   download_evidence "$run_id" "graf-full-ci-${candidate_id}" "$work"
@@ -797,18 +1180,39 @@ if should_run decide; then
     cat "$app_build_log"
     app_build_pid=""
   fi
-  start_app_sign
+  if [[ "$prepare_mode" == true ]]; then
+    step "images: подготовить серверные образы по точному SHA"
+    prepare_server_images
+    step_done "images:prepare"
+    step "app-attach: подписать обновление и загрузить в черновик"
+    attach_app_to_draft
+    step_done "app-attach:draft"
+  fi
+  step "ready: записать снимок готового кандидата"
+  record_ready_state
+  # The legacy one-run path still signs next to the deploy.  Preparation has
+  # already signed into the draft and stops here, so nothing runs in the
+  # background that the exit would cut off.
+  [[ "$app_attached_ready" == true ]] || start_app_sign
 fi
+
 
 # -------------------------------------------------------------- step: deploy
 
 if should_run deploy; then
+  step "deploy: проверить готового кандидата"
+  require_ready_state
+  step_done "deploy:ready"
   step "deploy: предварительный прогон"
   decision_file="${decision_file:-$(ls -t .dev/release/decisions/*.decision.json | head -1)}"
   candidate_id="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['candidate_id'])" "$decision_file")"
   evidence=".dev/ci-evidence/authoritative-${candidate_id}.json"
+  ready_args=()
+  [[ "$skip_ready_state" == true ]] \
+    || ready_args=(--ready-snapshot ".dev/release/ready-${version}.json" --version "$version")
   infra/scripts/cd-remote.sh --dry-run --branch master \
-    --candidate "$decision_file" --evidence "$evidence" | tee /tmp/release-dry-run.log | tail -6
+    --candidate "$decision_file" --evidence "$evidence" \
+    ${ready_args[@]+"${ready_args[@]}"} | tee /tmp/release-dry-run.log | tail -6
   grep -q '^deploy_result=dry_run$' /tmp/release-dry-run.log \
     || { printf 'release: dry run did not report deploy_result=dry_run\n' >&2; exit 1; }
   step_done "deploy:dry-run"
@@ -827,10 +1231,20 @@ EOF
   fi
 
   step "deploy: выкатка в прод"
-  infra/scripts/cd-remote.sh --execute --branch master \
-    --candidate "$decision_file" --evidence "$evidence" | tee /tmp/release-deploy.log | tail -8
+  deploy_execute_started=true
+  rm -f "$deploy_pass_record"
+  if ! infra/scripts/cd-remote.sh --execute --branch master \
+      --candidate "$decision_file" --evidence "$evidence" \
+      ${ready_args[@]+"${ready_args[@]}"} | tee /tmp/release-deploy.log | tail -8; then
+    record_deploy_measurements /tmp/release-deploy.log || true
+    printf 'release: production deploy failed\n' >&2
+    exit 1
+  fi
+  record_deploy_measurements /tmp/release-deploy.log || true
   grep -q '^deploy_result=pass$' /tmp/release-deploy.log \
     || { printf 'release: production deploy did not report deploy_result=pass\n' >&2; exit 1; }
+  deploy_execute_passed=true
+  record_deploy_pass
   step_done "deploy:execute"
 
 fi
@@ -849,7 +1263,22 @@ if should_run publish; then
       || { printf 'release: could not open the release draft %s\n' "$tag" >&2; exit 1; }
   fi
   ensure_release_tag
-  if [[ "$with_app" == "true" && -z "${app_sign_pid:-}" \
+  if [[ "$with_app" == "true" && "$skip_ready_state" != true ]] && ready_snapshot_has_draft; then
+    # The draft was signed during preparation.  Check it against the snapshot
+    # once more right before it becomes public: a file changed since the deploy
+    # check must stop the publication, not ship.  A retry after the release
+    # already went public (the appcast step failed) checks the published files
+    # instead: they must still be exactly the prepared ones.
+    if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)" == "false" ]]; then
+      release_assets_draft=false
+      printf 'release_publish_retry=already_public tag=%s check=published_assets\n' "$tag"
+    fi
+    step "publish: сверить черновик с готовым кандидатом"
+    require_deploy_pass
+    require_ready_state
+    step_done "publish:draft-check"
+  fi
+  if [[ "$with_app" == "true" && "$app_attached_ready" != true && -z "${app_sign_pid:-}" \
      && "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)" == "true" ]]; then
     start_app_sign
   fi
@@ -897,5 +1326,6 @@ if [[ -n "$stop_after" ]]; then
   printf '\nrelease_result=stopped after=%s version=%s total_duration_seconds=%s\n' \
     "$stop_after" "$version" "$((finished_all - started_all))"
 else
+  release_completed=true
   printf '\nrelease_result=pass version=%s total_duration_seconds=%s\n' "$version" "$((finished_all - started_all))"
 fi

@@ -39,6 +39,16 @@ ACCOUNT_MODULES = (
     CABINET + "web_routes/account_merge.py",
     CABINET + "web_routes/provider_links.py",
 )
+# Every public page, redirect and measurement contract. A change under public/ used
+# to reach only the full release run, where the redirect contract failed late.
+PUBLIC_WEB = tuple(f"tests/contract/{name}" for name in (
+    "test_public_analytics_consent_enforcement.py",
+    "test_public_guide_navigation.py",
+    "test_public_guides_hub.py",
+    "test_public_organic_measurement.py",
+    "test_public_traffic_measurement_contract.py",
+    "test_public_yandex_webmaster_verification.py",
+))
 GROUPS = {
     "cabinet-shell": (ASSETS,),
     "settings": (
@@ -52,10 +62,11 @@ GROUPS = {
     "openapi-contract": (OPENAPI_DRIFT,),
     "copy-conventions": (COPY_CONVENTION,),
     "account-routes": (ACCOUNT_ROUTES,),
+    "public-web": PUBLIC_WEB,
 }
 # Proofs that build the real application and therefore need the disposable
 # PostgreSQL runner; the remaining groups run without a database.
-DATABASE_TARGETS = frozenset({OPENAPI_DRIFT})
+DATABASE_TARGETS = frozenset({OPENAPI_DRIFT, *PUBLIC_WEB})
 REQUIRED_TESTS = {
     ASSETS: RAIL_TEST,
     GROUPS["calendar-auto-context"][1]:
@@ -65,8 +76,48 @@ REQUIRED_TESTS = {
 }
 
 
+F301_DATABASE = frozenset({
+    "tests/integration/test_billing_fair_use_operator.py",
+    "tests/integration/test_billing_notification_flow.py",
+    "tests/integration/test_billing_return.py",
+    "tests/integration/test_billing_rls.py",
+    "tests/integration/test_billing_usability.py",
+    "tests/integration/test_deployment_backup_snapshot.py",
+    "tests/integration/test_meeting_comments_browser.py",
+    "tests/integration/test_playback_normalization_postgres.py",
+    "tests/integration/test_postgres_migrations.py",
+    "tests/integration/test_provider_refund_observation.py",
+    "tests/integration/test_smoke_cleanup_deadlock.py",
+    "tests/integration/test_product_analytics_autocapture_pages.py",
+})
+
+
+def f301_selection(paths: list[str]) -> dict | None:
+    """Trial-only mapping; the default mandatory check is unchanged."""
+    if os.environ.get("GRAF_CI_F301_SELECTION") != "1":
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "ci_pr_selection", Path(__file__).resolve().with_name("ci_pr_selection.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.select(paths)
+
+
+def requires_database(targets: list[str]) -> bool:
+    """One shared predicate for planning and execution."""
+    return bool(F301_DATABASE & set(targets))
+
+
 def select_tests(paths: list[str], covered: list[str], root: Path = ROOT) -> dict:
     matches: dict[str, list[str]] = {}
+    trial = f301_selection(paths)
+    extra = {}
+    if trial is not None:
+        for group in trial["groups"]:
+            extra[f"f301-{group['name']}"] = tuple(group["tests"])
+        if trial["expanded_all"]:
+            extra["f301-unknown-expanded"] = tuple(trial["tests"])
     for path in sorted(set(filter(None, paths))):
         if Path(path).is_absolute() or ".." in Path(path).parts or any(ord(c) < 32 or ord(c) == 127 for c in path):
             raise ValueError("unsupported_changed_path")
@@ -80,6 +131,7 @@ def select_tests(paths: list[str], covered: list[str], root: Path = ROOT) -> dic
         openapi = path.startswith("apps/server/src/twobrain_rec_server/api/") or path in {
             "apps/server/src/twobrain_rec_server/main.py", OPENAPI_CONTRACT,
         }
+        public_web = path.startswith(PUBLIC)
         copy = path.startswith((CABINET + "templates/", PUBLIC + "templates/")) or path in COPY_MODULES
         account = path in ACCOUNT_MODULES or path.startswith((CABINET + "templates/", PUBLIC + "templates/"))
         for group, targets in GROUPS.items():
@@ -89,9 +141,11 @@ def select_tests(paths: list[str], covered: list[str], root: Path = ROOT) -> dic
                     or (openapi and group == "openapi-contract")
                     or (copy and group == "copy-conventions")
                     or (account and group == "account-routes")
+                    or (public_web and group == "public-web")
                     or path in {"apps/server/" + t for t in targets}):
                 matches.setdefault(group, []).append(path)
-    selected = sorted({target for group in matches for target in GROUPS[group]})
+    selected = sorted({target for group in matches for target in GROUPS[group]}
+                      | {target for targets in extra.values() for target in targets})
     for target in selected:
         file = root / "apps/server" / target
         if not file.is_file() or not file.resolve().is_relative_to(root.resolve()):
@@ -103,13 +157,16 @@ def select_tests(paths: list[str], covered: list[str], root: Path = ROOT) -> dic
     covered_tests = [target for target in selected if any(
         target == item or target.startswith(item.rstrip("/") + "/") for item in covered
     )]
-    database_required = "calendar-auto-context" in matches or any(
+    database_required = ("calendar-auto-context" in matches or any(
         target in DATABASE_TARGETS for target in selected
-    )
+    ) or requires_database(selected))
     return {
         "changed_paths": sorted(set(filter(None, paths))),
-        "groups": [{"name": group, "matched_paths": matches[group], "tests": list(GROUPS[group])}
-                   for group in sorted(matches)],
+        "groups": ([{"name": group, "matched_paths": matches[group], "tests": list(GROUPS[group])}
+                    for group in sorted(matches)]
+                   + [{"name": name, "matched_paths": trial["unknown_paths"] if name.endswith("expanded") else
+                       next(g["matched_paths"] for g in trial["groups"] if f"f301-{g['name']}" == name),
+                       "tests": list(targets)} for name, targets in sorted(extra.items())]),
         "tests": [target for target in selected if target not in covered_tests],
         "covered_tests": covered_tests,
         "environment": (["prepared server .venv", "Node.js", "PostgreSQL", "MinIO", "Docker"]
@@ -117,7 +174,8 @@ def select_tests(paths: list[str], covered: list[str], root: Path = ROOT) -> dic
                         ["prepared server .venv", "Node.js", "no database or Docker"]),
         "scope": "working_tree_diagnostic",
         "coverage": "partial",
-        "next_gate": "governance-fast_then_release-full",
+        "next_gate": "f301_trial_shadow" if trial is not None else "governance-fast_then_release-full",
+        "joint_scenarios": trial["joint_scenarios"] if trial is not None else [],
     }
 
 
@@ -145,7 +203,8 @@ def execute(targets: list[str]) -> int:
     with tempfile.TemporaryDirectory(prefix="graf-behavior-tests-") as directory:
         report = Path(directory) / "junit.xml"
         calendar = any(target in GROUPS["calendar-auto-context"] for target in targets)
-        database = calendar or any(target in DATABASE_TARGETS for target in targets)
+        database = (calendar or any(target in DATABASE_TARGETS for target in targets)
+                    or requires_database(targets))
         command = (["bash", str(ROOT / "apps/server/scripts/run_local_postgres_tests.sh"), "--focused"]
                    if database else [str(interpreter), "-m", "pytest"])
         result = subprocess.run(
