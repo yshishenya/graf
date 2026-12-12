@@ -261,7 +261,7 @@ def test_one_database_deadline_starts_before_identity_sql(fence, monkeypatch):
             operator, "time", SimpleNamespace(monotonic=lambda: time.monotonic() - 29.85)
         )
         start = time.monotonic()
-        with pytest.raises(ActivationHold):
+        with pytest.raises(ActivationHold, match="database_unverified"):
             await operator.drain_product_database(
                 fence,
                 source=Connection(),
@@ -271,5 +271,39 @@ def test_one_database_deadline_starts_before_identity_sql(fence, monkeypatch):
                 cluster_id="123",
             )
         assert time.monotonic() - start < 0.5 and len(calls) == 1
+
+    asyncio.run(run())
+
+
+def test_running_writer_is_rejected_after_stop():
+    rows, networks = inventory()
+    with pytest.raises(ActivationHold):
+        operator._validate_inventory(
+            rows, networks, project="synthetic", postal_network="postal-network", stopped=True
+        )
+
+
+def test_failure_after_alter_says_database_may_be_closed(fence, monkeypatch):
+    async def run():
+        async def identity(*args, **kwargs):
+            return None
+
+        class Connection:
+            def is_in_transaction(self):
+                return False
+
+            async def execute(self, sql):
+                raise OSError("connection lost after the server may have applied it")
+
+        monkeypatch.setattr(operator, "_database_identity", identity)
+        with pytest.raises(ActivationHold, match="database_possibly_closed"):
+            await operator.drain_product_database(
+                fence,
+                source=Connection(),
+                owner=Connection(),
+                name="synthetic",
+                oid=1,
+                cluster_id="123",
+            )
 
     asyncio.run(run())

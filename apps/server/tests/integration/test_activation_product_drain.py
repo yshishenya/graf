@@ -214,6 +214,9 @@ def test_native_database_drain(cluster, fence, barrier, monkeypatch):
                 monkeypatch.setattr(
                     operator, "time", SimpleNamespace(monotonic=lambda: time.monotonic() - 29.5)
                 )
+            # The drain owns `owner`; poll on a separate session.
+            watcher = await asyncpg.connect(**cluster, database="postgres")
+            connections.append(watcher)
             task = asyncio.create_task(
                 operator.drain_product_database(
                     fence,
@@ -225,7 +228,7 @@ def test_native_database_drain(cluster, fence, barrier, monkeypatch):
                 )
             )
             async with asyncio.timeout(5):
-                while await owner.fetchval(
+                while await watcher.fetchval(
                     "SELECT datallowconn FROM pg_database WHERE oid=$1", oid
                 ):
                     if task.done():
@@ -234,7 +237,7 @@ def test_native_database_drain(cluster, fence, barrier, monkeypatch):
             if barrier == "unknown_alter":
                 with pytest.raises(ActivationHold):
                     await task
-                assert not await owner.fetchval(
+                assert not await watcher.fetchval(
                     "SELECT datallowconn FROM pg_database WHERE oid=$1", oid
                 )
                 return
@@ -243,7 +246,7 @@ def test_native_database_drain(cluster, fence, barrier, monkeypatch):
             with pytest.raises(asyncpg.PostgresError):
                 await asyncpg.connect(**cluster, database=name, timeout=1)
             if barrier == "shared_transaction":
-                assert await owner.fetchval(
+                assert await watcher.fetchval(
                     "SELECT EXISTS(SELECT 1 FROM pg_locks "
                     "WHERE locktype='advisory' AND classid=273 AND objid=3 "
                     "AND mode='ShareLock' AND granted)"
@@ -264,11 +267,11 @@ def test_native_database_drain(cluster, fence, barrier, monkeypatch):
                     await late.close()
                 result = await asyncio.wait_for(task, 5)
                 assert result == dict(db_oid=oid, other_sessions=0, prepared_transactions=0)
-                assert await owner.fetchval(
+                assert await watcher.fetchval(
                     "SELECT EXISTS(SELECT 1 FROM pg_locks "
                     "WHERE locktype='advisory' AND classid=273 AND objid=3 AND mode='ExclusiveLock' AND granted)"
                 )
-            assert not await owner.fetchval(
+            assert not await watcher.fetchval(
                 "SELECT datallowconn FROM pg_database WHERE oid=$1", oid
             )
             assert json.loads(fence.path.read_bytes())["status"] == "revoked"

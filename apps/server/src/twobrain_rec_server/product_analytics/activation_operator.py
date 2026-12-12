@@ -94,7 +94,8 @@ async def _command(argv, *, deadline):
                     except TimeoutError:
                         with suppress(ProcessLookupError):
                             child.kill()  # The CLI child only, never a Docker container.
-                        await child.communicate()
+                        # wait(), not communicate(): a plugin grandchild may hold the pipe open.
+                        await child.wait()
 
                 cleanup = asyncio.create_task(reap())
                 while not cleanup.done():
@@ -364,15 +365,18 @@ async def drain_product_database(fence, *, source, owner, name: str, oid: int, c
         and re.fullmatch(r"[0-9]{1,20}", cluster_id),
         "activation_operator_database_binding",
     )
+    altered = False
     try:
         async with asyncio.timeout_at(deadline):
             await _database_identity(source, owner, name=name, oid=oid, cluster_id=cluster_id)
             _revoked(fence)
+            altered = True  # From here the server may already have closed the database.
             await owner.execute(f'ALTER DATABASE "{name}" ALLOW_CONNECTIONS false')
             await _closed(owner, name, oid)
             while not await source.fetchval("SELECT pg_try_advisory_lock(273,3)"):
                 await asyncio.sleep(0.02)
-            while True:
+            quiet = 0  # Two consecutive empty reads: a late backend may not be listed yet.
+            while quiet < 2:
                 await source.execute("SELECT pg_stat_clear_snapshot()")
                 other = await source.fetchval(
                     """SELECT count(*) FROM pg_stat_activity
@@ -381,8 +385,7 @@ async def drain_product_database(fence, *, source, owner, name: str, oid: int, c
                 )
                 prepared = await source.fetchval("""SELECT count(*) FROM pg_prepared_xacts
                     WHERE database=current_database()""")
-                if other == 0 and prepared == 0:
-                    break
+                quiet = quiet + 1 if other == 0 and prepared == 0 else 0
                 await asyncio.sleep(0.02)
             await _database_identity(source, owner, name=name, oid=oid, cluster_id=cluster_id)
             await _closed(owner, name, oid)
@@ -391,6 +394,16 @@ async def drain_product_database(fence, *, source, owner, name: str, oid: int, c
             return {"db_oid": oid, "other_sessions": 0, "prepared_transactions": 0}
     except asyncio.CancelledError:
         raise
+    except ActivationHold as hold:
+        if altered and str(hold) != "activation_operator_database_not_closed":
+            raise ActivationHold("activation_operator_database_possibly_closed") from None
+        raise
     except Exception:
         # Never expose driver/CLI errors with connection details or private text.
-        raise ActivationHold("activation_operator_database_unverified") from None
+        # After the ALTER was attempted the database may be closed: say so, and
+        # the operator must verify and reopen it explicitly (no automatic resume).
+        raise ActivationHold(
+            "activation_operator_database_possibly_closed"
+            if altered
+            else "activation_operator_database_unverified"
+        ) from None
