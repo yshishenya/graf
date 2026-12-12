@@ -40,7 +40,6 @@ from twobrain_rec_server.product_analytics.acquisition import (
 from twobrain_rec_server.product_analytics.anonymous_aggregate import (
     sanitize_anonymous_aggregate_label,
 )
-from twobrain_rec_server.product_analytics.event_catalog import PRODUCT_ACTIVATION_EVENT_NAMES
 from twobrain_rec_server.product_analytics.forbidden_fields import (
     assert_no_forbidden_fields,
     find_forbidden_fields,
@@ -253,16 +252,6 @@ def campaign_labels_for_event(
     return labels, state
 
 
-def campaign_labels_from_values(values: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Read the campaign labels of a request, a link or a page context.
-
-    Only the label names of the contract are read, so a caller cannot smuggle a
-    click identifier or a personal value into an event through this helper.
-    """
-    source = values or {}
-    return {field: source.get(field) for field in CAMPAIGN_LABEL_FIELDS if source.get(field)}
-
-
 def attribution_bridge_id_for_request(values: Mapping[str, Any] | None) -> str | None:
     """Return the bridge identifier a request carries, in its checked shape.
 
@@ -360,24 +349,6 @@ def create_attribution_bridge(
     # already been dropped when it looked like private data.
     assert_no_forbidden_fields({"source_context": dict(bridge.source_context)})
     return bridge
-
-
-def reliability_for_event(
-    event_name: str,
-    *,
-    bridge_present: bool,
-    account_connected: bool,
-) -> str:
-    """The reliability level a conversion milestone must carry (FR-023)."""
-    if event_name not in PRODUCT_ACTIVATION_EVENT_NAMES:
-        raise ValueError("attribution reliability is defined for conversion milestones only")
-    if not bridge_present:
-        return ATTRIBUTION_RELIABILITY_UNKNOWN
-    return (
-        ATTRIBUTION_RELIABILITY_LINKED
-        if account_connected
-        else ATTRIBUTION_RELIABILITY_WEAK
-    )
 
 
 def build_app_handoff_url(

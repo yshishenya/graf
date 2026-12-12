@@ -69,7 +69,3 @@ public enum LocalBufferRiskState: String, Codable, Sendable {
         self != .critical && self != .mustDegradeOrStop
     }
 }
-
-public protocol LocalBufferWriting {
-    func riskState(usedBytes: Int64, freeDiskBytes: Int64, policy: LocalBufferPolicy) -> LocalBufferRiskState
-}

@@ -133,18 +133,6 @@ def recurring_actor_matches_current_owner(
         return False
 
 
-def _snapshot_storage_capacity(snapshot: object, *, fallback: int) -> int:
-    if isinstance(snapshot, dict):
-        value = snapshot.get("storage_capacity_bytes")
-        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-            return value
-        catalog = snapshot.get("catalog_snapshot")
-        value = catalog.get("storage_bytes") if isinstance(catalog, dict) else None
-        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-            return value
-    return fallback
-
-
 async def grant_confirmed_payment(
     db: AsyncSession,
     *,

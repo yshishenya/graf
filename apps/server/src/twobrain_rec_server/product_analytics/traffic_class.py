@@ -106,28 +106,6 @@ def is_reportable_traffic(traffic_class: Any) -> bool:
     return isinstance(traffic_class, str) and traffic_class in REPORTED_TRAFFIC_CLASSES
 
 
-def reportable_traffic_classes() -> tuple[str, ...]:
-    return REPORTED_TRAFFIC_CLASSES
-
-
-def build_traffic_class_disclosure() -> dict[str, Any]:
-    """Report caveat text: what is excluded and why the share is disclosed."""
-    return {
-        "reported_classes": list(REPORTED_TRAFFIC_CLASSES),
-        "excluded_classes": [
-            traffic_class
-            for traffic_class in TRAFFIC_CLASSES
-            if traffic_class not in REPORTED_TRAFFIC_CLASSES
-        ],
-        "exclusion_marker": TRAFFIC_CLASS_HEADER,
-        "caveat": (
-            "Internal, support, test and automated visits are counted with their own "
-            "class and excluded from reports, so reported numbers describe external "
-            "traffic only."
-        ),
-    }
-
-
 def _header_value(headers: Mapping[str, Any] | None, name: str) -> Any:
     if headers is None:
         return None

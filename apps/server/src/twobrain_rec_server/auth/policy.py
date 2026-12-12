@@ -251,10 +251,3 @@ async def read_auth_providers(
         ),
     )
 
-
-def is_provider_enabled(policy: WorkspaceAuthPolicy, provider: str) -> bool:
-    try:
-        normalized = provider.lower()
-    except AttributeError:
-        return False
-    return _provider_toggle(policy, normalized)

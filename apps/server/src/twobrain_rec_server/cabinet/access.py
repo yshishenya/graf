@@ -5,7 +5,7 @@ import json
 import math
 import re
 import secrets
-from collections.abc import Collection, Sequence
+from collections.abc import Collection
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -457,23 +457,6 @@ def owner_access_state() -> MeetingAccessState:
     ).to_schema()
 
 
-def denied_access_state(
-    reason: str = "Access is unavailable for this viewer.",
-) -> MeetingAccessState:
-    return AccessDecision(
-        state="denied",
-        label="Not available",
-        reason=reason,
-        can_view=False,
-        can_share=False,
-        can_manage_team_visibility=False,
-        can_download=False,
-        can_export=False,
-        content_scope="summary_only",
-        can_view_full_meeting=False,
-    ).to_schema()
-
-
 async def decide_meeting_access(
     db: AsyncSession,
     meeting: Meeting,
@@ -784,27 +767,6 @@ async def batch_workspace_audience_grants(
             target.pop(meeting_id, None)
         target.update(result)
     return result
-
-
-async def batch_decide_meeting_access(
-    db: AsyncSession,
-    meetings: Sequence[Meeting],
-    *,
-    workspace_id: UUID,
-    viewer_user_id: UUID,
-    recipient_proof: ShareRecipientAccessProof | None = None,
-) -> list[AccessDecision]:
-    """Batch variant of `decide_meeting_access` for a set of meetings."""
-    return [
-        await decide_meeting_access(
-            db,
-            meeting,
-            workspace_id=workspace_id,
-            viewer_user_id=viewer_user_id,
-            recipient_proof=recipient_proof,
-        )
-        for meeting in meetings
-    ]
 
 
 async def active_user_grant(
@@ -1696,38 +1658,6 @@ async def create_share_invitation(
     return invitation
 
 
-async def share_invitation_recipient_address(
-    db: AsyncSession,
-    *,
-    workspace_id: UUID,
-    raw_token: str,
-    encryption_key: bytes,
-) -> str | None:
-    """Recover the invited address only for the matching active magic link."""
-    invitation = await db.scalar(
-        select(MeetingShareInvitation).where(
-            MeetingShareInvitation.workspace_id == workspace_id,
-            MeetingShareInvitation.token_hash == hash_share_token(raw_token),
-            MeetingShareInvitation.status.in_(ACTIVE_INVITATION_STATES),
-            MeetingShareInvitation.expires_at > datetime.now(UTC),
-        )
-    )
-    if invitation is None:
-        return None
-    sealed = invitation.encrypted_recipient_address or invitation.encrypted_delivery_address
-    if not sealed:
-        return None
-    try:
-        address, stored_token = open_invitation_delivery(sealed, key=encryption_key)
-    except ProblemDetail:
-        return None
-    if not hmac.compare_digest(hash_share_token(stored_token), invitation.token_hash):
-        return None
-    if invitation.normalized_address_hash not in invitation_address_hashes(address):
-        return None
-    return address
-
-
 async def create_share_invitation_continuation(
     db: AsyncSession,
     *,
@@ -1858,33 +1788,6 @@ async def consume_share_invitation_continuation(
     # correct verified address.
     await db.flush()
     return raw_token
-
-
-async def finalize_share_invitation_continuation(
-    db: AsyncSession,
-    *,
-    workspace_id: UUID,
-    nonce: str,
-) -> bool:
-    now = datetime.now(UTC)
-    invitation = await db.scalar(
-        select(MeetingShareInvitation)
-        .where(
-            MeetingShareInvitation.workspace_id == workspace_id,
-            MeetingShareInvitation.continuation_nonce == nonce,
-            MeetingShareInvitation.continuation_used_at.is_(None),
-            MeetingShareInvitation.status.in_((*ACTIVE_INVITATION_STATES, "accepted")),
-        )
-        .with_for_update()
-    )
-    if invitation is None:
-        return False
-    invitation.continuation_used_at = now
-    invitation.continuation_nonce = None
-    invitation.continuation_token_ciphertext = None
-    invitation.continuation_expires_at = None
-    await db.flush()
-    return True
 
 
 async def revoke_share_invitation(

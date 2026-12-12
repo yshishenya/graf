@@ -714,18 +714,6 @@ class ObservedRefund:
     observed_at: datetime
 
 
-def refund_observation_is_new(*, provider_refund_id: str, known_ids: set[str]) -> bool:
-    return provider_refund_id not in known_ids
-
-
-def referral_correction_needed(*, observed_status: str, referral_credit_state: str) -> bool:
-    return observed_status == "succeeded" and referral_credit_state in {
-        "pending",
-        "matured",
-        "applied",
-    }
-
-
 def _provider_id(value: object) -> str:
     try:
         return validate_provider_identifier(value)

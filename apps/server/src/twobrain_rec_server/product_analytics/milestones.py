@@ -244,21 +244,6 @@ def first_value_decision(
     return FirstValueDecision(True, "ready_useful_result_viewed", useful_result_type)
 
 
-def is_first_value_eligible(
-    *,
-    result_state: str,
-    useful_output_present: bool,
-    useful_result_type: str | None,
-    imported_or_historical: bool = False,
-) -> bool:
-    return first_value_decision(
-        result_state=result_state,
-        useful_output_present=useful_output_present,
-        useful_result_type=useful_result_type,
-        imported_or_historical=imported_or_historical,
-    ).eligible
-
-
 # These SQL primitives do not commit or send. The trusted ingress must perform
 # fresh legal/readiness checks, commit admission, then let maintenance deliver.
 async def admit_account_milestone(

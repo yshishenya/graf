@@ -89,8 +89,3 @@ class CalendarProvider(Protocol):
         sync_token: str | None = None,
     ) -> CalendarEventPage: ...
 
-
-def require_safe_failure_code(code: str) -> str:
-    if code not in SAFE_FAILURE_CODES:
-        raise ValueError(f"unsafe provider failure code: {code}")
-    return code

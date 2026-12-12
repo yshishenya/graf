@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
@@ -113,13 +112,6 @@ LogoutNextForm = Form(default="/login?next=/meetings", alias="next", max_length=
 
 def _auth_rate_limit_headers(retry_after: int) -> dict[str, str]:
     return {"Retry-After": str(max(1, retry_after))}
-
-
-def _attribution_request_values(request: Request) -> dict[str, Any]:
-    """The cookies and the query of a request, as the attribution path reads them."""
-    values: dict[str, Any] = dict(getattr(request, "cookies", None) or {})
-    values.update(dict(getattr(request, "query_params", None) or {}))
-    return values
 
 
 def _request_ip(request: Request) -> str:
