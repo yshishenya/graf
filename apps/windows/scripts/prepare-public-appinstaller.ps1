@@ -28,7 +28,13 @@ function Text($Value, [bool]$AllowEmpty = $false) {
 function Quad($Value) {
     Text $Value
     Require ($Value -cmatch '^\d+\.\d+\.\d+\.\d+$') 'input_version'
-    foreach ($part in $Value.Split('.')) { Require ([long]$part -le 65535) 'input_version' }
+    # MSIX forbids leading zeros in a version part, so CalVer 2026.12.09.1 must
+    # be published as 2026.12.9.1. Reject the ambiguous form instead of
+    # silently changing a release identity.
+    foreach ($part in $Value.Split('.')) {
+        Require ($part.Length -le 5 -and ($part -ceq '0' -or $part[0] -ne '0')) 'input_version'
+        Require ([long]$part -le 65535) 'input_version'
+    }
     return [version]$Value
 }
 function Https($Value) {

@@ -1,0 +1,74 @@
+name: master-full
+
+# Every commit that lands on master gets the authoritative full check on its
+# own, keyed by the commit ("rc-sha-<commit>"). release-full already refuses to run
+# the same key twice, so this means exactly one full check per commit, and a
+# release can use a proof that already exists instead of starting a new one.
+# The first job only starts that run: it checks out nothing and runs no code
+# from the repository. The second job follows the run to its end, so this
+# workflow is green or red together with the full check of the commit. When
+# GitHub loses a job (no runner, runner shut down or disconnected) it starts
+# the failed jobs again, at most twice; a test failure is never retried.
+# A follow-up workflow cannot do this: GitHub starts no `workflow_run` for a
+# run that was dispatched with the workflow token.
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: master-full-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    name: Start the full check for this commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      dispatched: ${{ steps.dispatch.outputs.dispatched }}
+    steps:
+      - name: Dispatch release-full once for the pushed commit
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSHED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$PUSHED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          tip="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/master" --jq .object.sha)"
+          if [[ "$tip" != "$PUSHED_SHA" ]]; then
+            # release-full only accepts the current master commit. A newer push
+            # starts its own run, so this one has nothing left to prove.
+            echo "master_full=superseded pushed=${PUSHED_SHA} tip=${tip}"
+            exit 0
+          fi
+          gh workflow run release-full.yml --repo "$GITHUB_REPOSITORY" --ref master \
+            -f "candidate_id=rc-sha-${PUSHED_SHA}" -f "requested_sha=${PUSHED_SHA}"
+          echo "dispatched=true" >> "$GITHUB_OUTPUT"
+          echo "master_full=dispatched candidate_id=rc-sha-${PUSHED_SHA}"
+
+  watch:
+    name: Follow the full check of this commit
+    needs: dispatch
+    if: needs.dispatch.outputs.dispatched == 'true'
+    runs-on: ubuntu-24.04
+    # Long enough for every allowed attempt of release-full, whose longest job may
+    # take 90 minutes: a watch that ends early would make this workflow red while
+    # the retried full check is still running. GitHub allows a job 360 minutes.
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Wait for the result and retry only jobs GitHub lost
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSHED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$PUSHED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          python3 scripts/release_sha_proof.py watch --sha "$PUSHED_SHA" --repository "$GITHUB_REPOSITORY"

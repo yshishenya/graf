@@ -60,6 +60,9 @@ def docker(tmp_path, monkeypatch):
                  postgres_id='7532000000000000001', minio_id='41c77879-1c96-45aa-9842-b6d97a88d996')
     def command(*args, input=None, timeout=None):
         calls.append(args)
+        if args[:2] == ('git', '-C'):
+            # A build checkout identifies itself exactly like the current one.
+            args = ('git',) + tuple(args[3:])
         if state['fail'] and args[:len(state['fail'])] == state['fail']:
             raise ValueError('injected command failure')
         if args[:2] == ('git', 'rev-parse'):
@@ -2176,7 +2179,9 @@ else:
     decision = tmp_path / 'decision.json'
     decision.write_text(json.dumps(dict(candidate_id='rc-fixture', source_sha=source, status='go',
                                         full_evidence_digest=full_digest)))
-    executable(tools / 'ssh', '#!/bin/sh\n[ "$1" = fixture-host ] || exit 93\nexec /bin/bash -c "$2"\n')
+    # The deploy script passes keepalive options before the host; skip them like ssh does.
+    executable(tools / 'ssh', '#!/bin/sh\nwhile [ "$1" = -o ]; do shift 2; done\n'
+               '[ "$1" = fixture-host ] || exit 93\nexec /bin/bash -c "$2"\n')
     if not Path('/usr/bin/flock').exists():  # macOS: exercise the same inherited FD with fcntl.
         executable(tools / 'lock9', '#!/usr/bin/env python3\nimport fcntl\nfcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)\n')
         executable(tools / 'bash', '#!/bin/sh\n'
@@ -2422,3 +2427,124 @@ def test_runtime_rejects_incompatible_f200_schema_before_release_mutations(
     assert len(trace.read_text().splitlines()) == 1
     assert not (tmp_path / '.git/graf-release-images').exists()
     assert not (tmp_path / 'secrets').exists()
+
+
+def test_prepared_image_cache_builds_once_then_confirms_without_rebuild(docker, capsys):
+    source = docker.args.source_sha
+    images.cache_images(argparse.Namespace(source_sha=source, build_dir=None))
+    first = capsys.readouterr().out.splitlines()
+    assert f'release_image=runtime sha256:{"c"*64}' in first
+    assert f'release_image=media-runtime sha256:{"d"*64}' in first
+    assert 'images_source=build' in first
+    builds = [call for call in docker.calls if call[:2] == ('docker', 'build')]
+    assert len(builds) == 2
+    assert builds[0][-1] == '.' and 'infra/server/Dockerfile' in builds[0]
+
+    # A second preparation reuses the cache and inspects it again; no rebuild.
+    images.cache_images(argparse.Namespace(source_sha=source, build_dir=None))
+    second = capsys.readouterr().out.splitlines()
+    assert 'images_source=cache' in second
+    assert len([call for call in docker.calls if call[:2] == ('docker', 'build')]) == 2
+
+    expected = f'runtime=sha256:{"c"*64},media-runtime=sha256:{"d"*64}'
+    images.cache_status(argparse.Namespace(source_sha=source, expect=expected))
+    assert 'images_source=cache' in capsys.readouterr().out
+
+    with pytest.raises(ValueError, match='differ from the prepared snapshot'):
+        images.cache_status(argparse.Namespace(source_sha=source,
+                                              expect=f'runtime=sha256:{"e"*64},media-runtime=sha256:{"d"*64}'))
+    with pytest.raises(ValueError, match='no cached images'):
+        images.cache_status(argparse.Namespace(source_sha='b'*40, expect=None))
+
+
+def test_image_preparation_refuses_while_an_attempt_is_unfinished(docker, capsys):
+    state = docker.directory
+    attempt = state / 'attempts' / ('a' * 32)
+    attempt.mkdir(parents=True)
+    images.write(state / 'active.json', {'attempt': attempt.name})
+    with pytest.raises(ValueError, match='unfinished deployment attempt'):
+        images.cache_images(argparse.Namespace(source_sha=docker.args.source_sha, build_dir=None))
+    # A finished attempt no longer owns the runtime; preparation may proceed.
+    images.write(attempt / 'result.json', {'result': 'deployed'})
+    images.cache_images(argparse.Namespace(source_sha=docker.args.source_sha, build_dir=None))
+    assert 'images_source=build' in capsys.readouterr().out
+
+
+def test_image_preparation_refuses_a_moved_build_checkout(docker, tmp_path):
+    docker.state['head'] = 'b' * 40
+    with pytest.raises(ValueError, match='exact clean source'):
+        images.cache_images(argparse.Namespace(source_sha=docker.args.source_sha, build_dir=str(tmp_path)))
+
+
+def test_remote_prepare_images_builds_in_a_detached_worktree(tmp_path):
+    """The remote image step must never move the deployed checkout."""
+    def git(*args):
+        return subprocess.check_output(
+            ['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', *args],
+            cwd=tmp_path, text=True, stderr=subprocess.PIPE,
+        ).strip()
+
+    git('init', '-q')
+    helper = tmp_path / 'infra/scripts/release-images.py'
+    helper.parent.mkdir(parents=True)
+    helper.write_text('raise SystemExit(2)\n')
+    git('add', '.')
+    git('commit', '-qm', 'candidate')
+    expected = git('rev-parse', 'HEAD')
+
+    stub_dir = tmp_path / 'bin'
+    stub_dir.mkdir()
+    record = tmp_path / 'argv.txt'
+    stub = stub_dir / 'python3'
+    stub.write_text(
+        '#!/bin/sh\n'
+        f'printf "%s\\n" "$@" > {record}\n'
+        'echo "release_image=runtime sha256:' + 'c' * 64 + '"\n'
+        'echo "release_image=media-runtime sha256:' + 'd' * 64 + '"\n'
+        'echo "images_source=build"\n'
+    )
+    stub.chmod(0o755)
+
+    script = (ROOT / 'infra/scripts/cd-remote.sh').read_text()
+    start = script.index('if [ "$mode" = "prepare-images" ]')
+    end = script.index('if [[ "$mode" == forward-* ]]', start)
+    run = ('set -eu\nexpected_sha="$1"\nmode=prepare-images\n'
+           'release_images_source="$(git show "$expected_sha:infra/scripts/release-images.py")"\n'
+           + script[start:end])
+    result = subprocess.run(
+        ['bash', '-c', run, 'release-test', expected],
+        cwd=tmp_path, text=True, capture_output=True,
+        env={**os.environ, 'PATH': str(stub_dir) + os.pathsep + os.environ['PATH']},
+    )
+    assert result.returncode == 0, result.stderr
+    assert 'prepare_images_result=pass' in result.stdout
+    assert f'release_image=runtime sha256:{"c"*64}' in result.stdout
+    arguments = record.read_text().splitlines()
+    assert 'cache-images' in arguments
+    assert arguments[arguments.index('--source-sha') + 1] == expected
+    build_dir = Path(arguments[arguments.index('--build-dir') + 1])
+    assert not build_dir.exists()
+    # The deployed checkout never moved and no stray worktree is registered.
+    assert git('rev-parse', 'HEAD') == expected
+    assert len(git('worktree', 'list').splitlines()) == 1
+
+
+def test_remote_refuses_a_changed_image_cache_before_the_predecessor_check(tmp_path):
+    stub_dir = tmp_path / 'bin'
+    stub_dir.mkdir()
+    stub = stub_dir / 'python3'
+    stub.write_text('#!/bin/sh\necho "release-images: cache-status refused: cached images differ"\nexit 1\n')
+    stub.chmod(0o755)
+    script = (ROOT / 'infra/scripts/cd-remote.sh').read_text()
+    start = script.index('if [ -n "${expected_images:-}" ]')
+    end = script.index('set +e\npredecessor_check=', start)
+    run = ('set -eu\nmode=execute\nexpected_sha="' + 'a' * 40 + '"\n'
+           'expected_images="media-runtime=sha256:' + 'd' * 64 + ',runtime=sha256:' + 'c' * 64 + '"\n'
+           'release_images_source="ignored"\n' + script[start:end]
+           + 'echo "predecessor_reached"\n')
+    result = subprocess.run(['bash', '-c', run, 'release-test'], cwd=tmp_path, text=True,
+                            capture_output=True,
+                            env={**os.environ, 'PATH': str(stub_dir) + os.pathsep + os.environ['PATH']})
+    assert result.returncode == 1
+    assert 'reason=prepared_images_mismatch' in result.stdout
+    assert 'predecessor_reached' not in result.stdout

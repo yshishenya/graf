@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import timedelta
@@ -102,8 +103,11 @@ def test_cli_dry_run_restart_replay_and_safe_metadata(registry_database, tmp_pat
     assert saved["latest_accepted"]["receipt_id"] == first["receipt_id"]
     assert saved["last_attempt"] == saved["latest_accepted"]
     rendered = restarted.stdout
-    for private in ("synthetic", "1.00", str(tmp_path), "contract", "payment_id"):
+    for private in ("synthetic", str(tmp_path), "contract", "payment_id"):
         assert private not in rendered
+    # The amount must not appear, but "1.00" also occurs inside a clock value such as
+    # "16:59:11.000614"; a number may not continue on either side of the match.
+    assert re.search(r"(?<![0-9.])1\.00(?![0-9])", rendered) is None
 
 
 def test_replacement_rejected_input_historical_replay_and_gap_generations(registry_database, tmp_path):

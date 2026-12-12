@@ -1,5 +1,57 @@
 # Quickstart and validation matrix
 
+## MRC: ложное отсутствие карты и незавершённый результат — 12.11.2026
+
+До реализации: scoped checklist независимого reviewer полностью PASS,
+tasks/analyze и sync существующих #4922/#4926. Диагностические семь случаев
+от 12.11 не повторять вместо причинной регрессии. Lane high-risk-product;
+дальше только synthetic fixtures и изолированная disposable PostgreSQL,
+без .env/рабочей БД/реальных provider API/почты. Сеть provider запрещена,
+разрешён только локальный MockTransport. Перед крупной сборкой проверить диск.
+
+1. **Causal RED → GREEN** в `tests/integration/test_billing_renewal_planner_postgres.py`:
+   настоящий planner создаёт одну операцию/счёт, commit, новая AsyncSession,
+   настоящий charge получает ValueError до POST (неверная валюта/ключ/authority)
+   и после единственного синтетического POST (невалидный строковый provider ID).
+   После commit ещё одна session видит manual_resolution и pending, исходные
+   деньги/права/согласие/key неизменны. Повтор charge сохраняет результат,
+   число POST=0 до отправки либо 1 после отправки; старый handler должен
+   причинно провалить ожидание pending. TypeError отдельно покрывается unit.
+2. **Planner**: сохранённые manual_resolution/unknown/sent и старый
+   method_required при отсутствующем методе, новой цене/неподтверждённом
+   каталоге и адресе чека. В новом окне не возникает operation/invoice/POST;
+   resolution=pending. Rollback не сохраняет новую проекцию. Другой период,
+   canceled/succeeded и scheduled без provider_id не считаются незавершёнными;
+   нормальный метод и три окна не теряют прежнее поведение.
+3. **Обе настоящие страницы** через page handlers с сохранёнными PG строками:
+   manual_resolution без ID после POST, старый method_required, каждый blocker,
+   recurring_allowed true/false, result=method_required. Основной статус и
+   баннер показывают проверку, нет совета о карте/новой оплате, nominal-first
+   и ложного обещания отсутствия списания. История/помощь и cancel доступны;
+   resume quote/новый платеж не создаются. Query reuse не меняет tuple2/string
+   контракт projection/wrapper и storage preview/resume callers.
+4. **Fail closed и границы**: SQL/read error не становится пустой историей;
+   same/cross workspace, другой период/kind, scheduled с ID, confirmed fail,
+   success, unsent scheduled и без paid_through. Проверять снимки настоящих
+   исходных invoice/operation/subscription/grants/method/authority и audit,
+   разрешая только ожидаемые state/status/resolution и прежний audit перехода.
+
+Адресные команды из `apps/server` после настройки disposable PG штатным
+`scripts/run_local_postgres_tests.sh --help` (не использовать рабочую DSN):
+
+```sh
+uv run pytest tests/unit/test_renewal_charge.py tests/unit/test_billing_purchases.py -q
+uv run pytest tests/contract/test_billing_ui.py tests/contract/test_billing_accessibility.py -q
+uv run pytest tests/integration/test_billing_renewal_planner_postgres.py -q
+```
+
+Сохранить exact pre/post source hashes, команды/exit/logs и отличить unit,
+PG/handlers, CI и ручную приёмку. GRAF Dev проверять только после доказанной
+свободности и по local-development.md; темы/клавиатура/VoiceOver/200%/360px
+не считаются пройденными из Jinja или автоматических assertions. Их отсутствие
+сохранять явно. Выпуск/развёртывание, настоящее получение #7524 и полный
+T068/T070 этим срезом не принимаются; #7899 последняя.
+
 ## T077/O16 J5/J6: независимое наблюдение и почта — 03.11.2026
 
 Дизайн A1–A7 [контракта](contracts/operator-observation.md), ещё не результаты.
@@ -651,12 +703,16 @@ elsewhere; real-shop canary is a separate approved release step.
    the provider amount exactly.
 7. Zero-amount method replacement remains disabled unless the real/test shop
    proves the required capability; failed replacement preserves the old method.
-8. Cancel writes recurring-authority refusal before future provider mutation;
-   current term remains. Renewal creates one automatic operation. Confirmed
-   failure or unconfirmed cutoff projects Free immediately with no retry/grace;
-   unknown blocks pay-again. A late confirmation grants one full paid term to
-   the same authorized payer; a previous refusal remains in force for future sends.
-   Independent inability to provide service follows financial reconciliation.
+8. Проверить отзыв согласия до новой отправки и сохранность оплаченного срока.
+   Продление использует три окна FR-042. На каждое окно приходится не более
+   одной новой попытки, пропущенные окна не догоняются. Подтверждённый отказ
+   не сокращает срок. При неизвестном исходе нет новой попытки или ручной
+   оплаты. Ровно на границе срока без подтверждённого продления применяется
+   Free без льготного периода. Проверить окончательный неуспех с выключенным
+   автопродлением и неизвестность с продолжающейся сверкой. Позднее
+   подтверждение даёт один полный срок тому же уполномоченному плательщику без
+   восстановления отозванного согласия. Независимая невозможность предоставить
+   услугу проходит отдельную финансовую сверку.
 
 ### 3. Free usage, unlimited paid use and storage
 
@@ -670,10 +726,11 @@ elsewhere; real-shop canary is a separate approved release step.
 10. Trial/`Личный` return `limit_mode=unlimited` for meetings/minutes/
     transcription/AI and never deny from a commercial remaining counter while
     still recording actual-use observability.
-11. Catalog/admission assert decimal capacities: Free `250_000_000`, Trial
-    `500_000_000`, Personal `2_000_000_000`, add-on totals
-    `5_000_000_000`, `20_000_000_000`, `100_000_000_000` and
-    `500_000_000_000`. Only active validated canonical
+11. Каталог и допуск используют точное число десятичных байтов: Free
+    `250_000_000`, Trial `500_000_000`, «Личный» `5_000_000_000` плюс
+    0–99 пакетов по `5_000_000_000`. Проверить границы 0/1/99 и отказ
+    для отрицательного, дробного или превышающего предел числа по F278 FR-019.
+    Only active validated canonical
     `meeting-review.m4a` `TrackArtifact.byte_length` counts; current/legacy WAV,
     DB content, replicas, backups, transient/local/deleted artifacts contribute
     zero. Object-stat mismatch, invalid normalization and active-artifact
@@ -733,11 +790,14 @@ elsewhere; real-shop canary is a separate approved release step.
     provider/invoice/payment/refund id, method/contact, webhook/CSV payload,
     secret or meeting content. Yandex/session replay are absent on financial
     routes.
-24. Missing catalog/add-on price or any required approval fails closed before
-    invoice. Stop-all-charges blocks GRAF checkout/binding/renewal while
-    preserving cancel/payment-data refusal, history/static support instruction,
-    Record/Stop, deletion and export. Backup/restore, migration rollback,
-    disk-full and registry-gap drills leave owned metadata-only evidence.
+24. Без действующего тарифа или цены дополнения счёт не создаётся. Без
+    обязательных внешних согласований рабочая оплата остаётся выключенной.
+    Проверить [штатное выключение оплаты и восстановление](contracts/operations-reconciliation.md#payment-shutdown-and-recovery).
+    Новые checkout, привязка и списания заблокированы, наблюдение за
+    начатыми операциями продолжается. Сохраняются отмена, отказ от платёжных
+    данных, история, поддержка, Record/Stop, удаление и экспорт. Для
+    восстановления из копии, отката схемы, заполнения диска и пропуска
+    реестра сохраняются только технические доказательства с ответственным.
 
 ### T068/T070: уведомления о пробном сроке
 
@@ -831,23 +891,30 @@ evidence-файла и владелец gap. Истёкшая запись, см
 
 1. Создать disposable test database/bucket/Temporal namespace и synthetic owner;
    подтвердить, что production hostname и production secret files недоступны.
-2. На точном SHA выполнить focused suite и credential-free E2E:
+2. На точном SHA выполнить автоматические проверки с подставным провайдером
+   и профильный прогон на одноразовой PostgreSQL из корня репозитория:
 
    ```sh
-   cd apps/server
-   uv run pytest tests/contract/test_billing_launch_gates.py -q
-   uv run pytest tests/e2e/test_billing_test_shop.py -q
-   cd ../..
+   bash apps/server/scripts/run_local_postgres_tests.sh --focused \
+     tests/contract/test_billing_safety_contract.py \
+     tests/unit/test_renewal_charge.py \
+     tests/integration/test_billing_renewal_planner_postgres.py \
+     tests/e2e/test_billing_test_shop.py -q
    ```
+
+   Этот прогон проверяет программные границы выключателя и сохранённое
+   поведение продления. Действующие службы и возможности магазина
+   подтверждаются отдельными шагами ниже.
 
 3. В течение разрешённого окна проверить monthly и annual initial payment,
    duplicate/out-of-order webhook, browser timeout, saved-method consent,
    authoritative GET и receipt lines. Объект return URL или webhook сам по себе
    не создаёт entitlement.
-4. Проверить один renewal success и один provider-confirmed failure: после
-   failure доступ сразу проецируется в Free, без grace/retry; unknown блокирует
-   pay-again и не создаёт вторую charge key. Проверить late success/refusal
-   precedence и exactly-once grant.
+4. Проверить успешное продление и подтверждённый отказ по FR-042.
+   Отказ сохраняет оплаченный срок. На границе срока без подтверждённого
+   продления применяется Free без льготного периода. Повтор той же операции
+   сохраняет ключ, неизвестный исход запрещает новую оплату. Проверить
+   однократное предоставление поздно подтверждённого срока и сохранение отзыва.
 5. В merchant cabinet (не через GRAF) выполнить test-only full и partial refund,
    если shop это поддерживает. GRAF только наблюдает webhook/GET/list/registry;
    ожидается ноль refund mutation calls и отсутствие refund status в UI.
@@ -870,9 +937,16 @@ closeout записи. Обязательная последовательнос
    webhook TLS/source filtering, выключенный флаг оплаты и read-only reconciliation.
 2. Выполнить base plan + один разрешённый add-on payment. Подтвердить
    authoritative GET, webhook, exact receipt, entitlement и storage projection.
-3. Провести согласованный renewal failure → immediate Free (тестовый метод
-   провайдера или иной заранее одобренный безопасный сценарий), затем проверить
-   no-grace/no-retry и late-outcome precedence. Не создавать вторую операцию.
+3. В разрешённом рабочем окне подтвердить досрочную разовую оплату
+   сохранённым способом с отдельной скидкой по F278 FR-039 и
+   [§8 runbook](../../docs/runbooks/billing-launch.md#8-ограниченная-приёмка-f278).
+   Проверить один полный следующий период, сохранение текущего остатка и
+   отсутствие второй оплаты или восстановления отозванного согласия.
+   Календарные окна, окончательный отказ и переход в Free на границе, а
+   также неопределённый и поздний исход проверяются в отдельно допущенной
+   тестовой среде. Сохраняется отдельное окно тестового магазина на той же
+   установке по §8. Управляемое время применяют только на изолированном
+   стенде. Даты рабочих подписок сохраняются.
 4. В merchant cabinet вручную выполнить full и partial refund. В GRAF проверить
    только read-only webhook/GET/list/registry convergence, bounded gap ownership
    и отсутствие customer-facing refund result/notification.
@@ -920,10 +994,12 @@ unresolved incident все записи становятся `stale`; checkout �
   приложения использовать [общий rollback runbook](../../docs/deployments/2brain-rec/rollback-runbook.md);
   downgrade схемы без утверждённого backup запрещён.
 
-Evidence rehearsal считается `pass`, если после stop провайдерные mutation
-возвращают fail-closed, текущий оплаченный срок не меняется, а локальная запись
-инцидента не содержит provider/payment/refund ID или payload. Любой другой
-результат блокирует real-shop canary.
+Результат `pass` требует проверки обеих настроек и действующих API,
+processing и maintenance по §6 runbook. Новые операции заблокированы,
+webhook, GET/list и сверка начатых операций продолжаются. Выключение само
+по себе не меняет оплаченный срок, а техническая запись об инциденте
+не содержит идентификаторов провайдера, платежа, возврата или исходных
+данных. Нарушение любого условия блокирует проверку рабочего магазина.
 
 ## Production gate — separate approved release step
 
@@ -937,10 +1013,13 @@ infra/scripts/cd-remote.sh --dry-run
 
 Only explicit release authorization permits `--execute` and checkout enablement.
 The controlled canary proves base + one enabled add-on payment, authoritative
-GET/webhook, entitlement/storage, payment receipt, one renewal failure→Free,
-manual merchant-cabinet full + partial refunds outside GRAF, observed refund
-receipt/list/registry convergence and zero product refund mutation. Commit,
-push, release and deployment are outside this planning command.
+GET/webhook, entitlement/storage, payment receipt, досрочную разовую оплату
+сохранённым способом по F278 FR-039, manual merchant-cabinet full + partial
+refunds outside GRAF, observed refund
+receipt/list/registry convergence and zero product refund mutation.
+Календарное продление, окончательный отказ и поздний исход проверяются
+отдельной тестовой матрицей. Фактическое получение #7524 также имеет
+собственную приёмку. Выпуск и развёртывание требуют отдельного разрешения.
 
 
 ## Сверка пяти открытых задач — 2026-10-27
@@ -1043,6 +1122,65 @@ planner/charge и переход в cutoff; отдельно поздний от
 не обещает текущего будущего списания при задержанной доставке. Реальных
 провайдеров/почты нет; broad T048/T068/#7524 и выпуск остаются открытыми.
 
+
+### T048/T068: право на напоминание после постановки
+
+В одноразовом PostgreSQL использовать настоящие роли, штатный планировщик
+`plan_due_renewals`, новый сеанс отправщика и подставной транспорт. Проверка
+в `apps/server/tests/integration/test_billing_notification_flow.py` должна
+проходить от источника очереди, без прямой записи события. Для уже поставленных
+писем проверить следующие отдельные случаи.
+
+1. Действующий владелец получает одно письмо. Отключённая необязательная
+   почта и последующий отказ от продления не меняют получателя и содержание.
+   Повторный проход отправщика не вызывает транспорт повторно.
+2. Смена владельца подписки, потеря активного членства, объединение аккаунта
+   или исчезновение последнего подтверждённого адреса до взятия дают
+   `suppressed` без вызова транспорта. Соседняя строка обрабатывается.
+   Новый владелец не получает старое письмо. При замене подтверждённого
+   адреса до взятия используется только новый действующий адрес того же
+   пользователя. Отдельно пройти начало и завершение финализации
+   аккаунта штатными функциями. При уже закрытом профиле письмо
+   подавляется даже с сохранившимся подтверждённым адресом. Контроль с
+   ещё отменяемым запросом закрытия даёт одно письмо.
+3. Два параллельных отправщика дают одну сохранённую попытку. Проверить оба
+   порядка с изменением полномочий: изменение зафиксировано до взятия, либо
+   взятие зафиксировано первым и использует свой подтверждённый адрес.
+4. При ошибке чтения перезапуск отправщика непосредственно до и ровно
+   через 60 секунд проверяет сохранённый срок повтора. Пятая ошибка даёт
+   `failed`, обращений к транспорту нет. При восстановлении до предела
+   проверяются текущие полномочия, ключ остаётся тем же. Неопределённый
+   исход после обращения к транспорту не повторяется. При потере ответа
+   на commit взятия проверить оба исхода новым сеансом. Сохранённый
+   `failed/postal_outcome_unknown` не приводит к отправке. При
+   `pending/retry` отправка возможна только после нового взятия.
+5. Удержать блокировку на первых 50 строках либо на их пространстве.
+   Доступная следующая строка доходит до транспорта, а занятые строки
+   сохраняют получателя и счётчик попыток. После снятия блокировки они
+   снова доступны к обработке.
+6. Ответ Postal `429` в профиле подтверждённого непринятия оставляет
+   `retry/1` и срок 60 секунд. Новый процесс проверяет за секунду и
+   непосредственно до срока: повторных HTTP-запросов нет. Ровно в срок
+   действующий владелец даёт один запрос с прежним ключом. При утрате
+   права после первого отказа строка переходит в `suppressed/1` без
+   повторного запроса. Пятый известный отказ завершает строку без шестой
+   попытки. Отдельный ответ `503` с неопределённым приёмом оставляет
+   `failed/1/postal_outcome_unknown` без последующего запроса, в том
+   числе после 60 секунд.
+
+Отдельная проверка совместимости для выпуска. Создать напоминание штатным
+планировщиком и сохранить отложенный повтор. На точном образе отката
+проверить, что до срока нет вызова транспорта и что подтверждённая утрата
+права до взятия не приводит к отправке. Затем подтвердить восстановление обработки
+после возвращения совместимого отправщика с прежним ключом и счётчиком.
+Для пути с остановкой отдельно проверить отсутствие активного прежнего
+потребителя, сохранность строки на всём интервале и возобновление только
+совместимым обработчиком. Локальная имитация времени и транспорта
+проверяет поведение кода. Фактическая смена образа проверяется отдельно.
+
+Проверить отсутствие изменений в операциях продления и отдельно прогнать
+штатные соседние финансовые сценарии. Приёмка #7524 требует фактического
+получения, а здесь проверяется только синтетический транспорт.
 
 ### T048: сумма и сроки подтверждённых событий — 01.11.2026
 
