@@ -516,6 +516,16 @@ scripts/deploy.sh             # выложить текущий master
 по-прежнему запускаются и показывают результат, но слияние не блокируют. Защита до снятия
 сохранена в `.dev/master-protection-before-20261212.json` (локальная копия владельца).
 
+Раз в неделю сервер сам проверяет, что хранимая копия восстанавливается: таймер
+`graf-restore-rehearsal.timer` (воскресенье 03:10 UTC) запускает
+`infra/scripts/rehearse-restore-on-host.sh`. Скрипт берёт новейшую полную копию, восстанавливает
+её во временные цели и удаляет их. Журналы лежат в `/var/log/graf-restore-rehearsal/`, последний
+вердикт — в файле `last-result` (`pass` или `blocked`). Сбой виден как упавший юнит:
+`systemctl status graf-restore-rehearsal.service`. Ключи GitHub для этого не нужны. Установка
+(один раз, от root): скопировать `infra/systemd/graf-restore-rehearsal.{service,timer}` в
+`/etc/systemd/system/`, выполнить `systemctl daemon-reload` и
+`systemctl enable --now graf-restore-rehearsal.timer`.
+
 ### Полный CI на каждый коммит master (F304)
 
 Workflow `master-full` на каждый `push` в master сам запускает `release-full` с
