@@ -4484,11 +4484,6 @@
         }
         return payload;
       };
-      const dismissStatus = () => {
-        setBusy(false);
-        if (status) status.hidden = true;
-        button.focus({ preventScroll: true });
-      };
       const renderCandidate = (candidate, generation = candidateRequestGeneration) => {
         if (generation !== candidateRequestGeneration) return false;
         if (Object.prototype.hasOwnProperty.call(candidate, "current_outcome_set_id")) {

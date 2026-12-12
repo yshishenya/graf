@@ -32,9 +32,8 @@ def test_share_fragment_exposes_explicit_materials_and_personal_roles_accessibly
 
 
 def test_only_one_sharing_handler_owns_dialog() -> None:
-    legacy = (STATIC / "cabinet.js").read_text()
     script = (STATIC / "summary-sharing.js").read_text()
-    assert 'dialog.hasAttribute("data-summary-share-dialog")' in legacy
+    assert "initShareDialogs" not in (STATIC / "cabinet.js").read_text()
     assert "dialog.show()" in script and "opener?.focus" in script
     assert "navigator.clipboard.writeText" in script
     assert "data-summary-share-url" in script

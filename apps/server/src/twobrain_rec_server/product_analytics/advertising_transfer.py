@@ -411,14 +411,6 @@ class SubscriberPriorConsent:
     decided_at: str | None = None
     evidence_ref: str | None = None
 
-    def granted_for(self, purpose: str) -> bool:
-        return (
-            self.state == CONSENT_STATE_GRANTED
-            and self.grant_kind == GRANT_KIND_SUBSCRIBER_PRIOR_CONSENT
-            and self.scope == SUBSCRIBER_PRIOR_CONSENT_SCOPE
-            and purpose in TELECOM_ADVERTISING_PURPOSES
-        )
-
     def as_dict(self) -> dict[str, Any]:
         return {
             "state": self.state,
