@@ -510,8 +510,7 @@ def test_refresh_current_summary_type_is_slot_scoped_and_idempotent(client) -> N
         f"{UUID('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee')}/preview",
         headers=auth_headers(),
     )
-    assert deprecated.status_code == 410
-    assert deprecated.json()["code"] == "summary_candidate_deprecated"
+    assert deprecated.status_code == 404
 
 
 def test_refresh_without_saved_summary_starts_first_generation(client) -> None:

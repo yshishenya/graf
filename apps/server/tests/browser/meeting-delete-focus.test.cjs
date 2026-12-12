@@ -18,7 +18,7 @@ const dialog = {
 document.querySelector = selector => selector === '[data-meeting-delete-dialog]' ? dialog : opener;
 vm.runInNewContext(`
   ${section('const modalFocusTargets =', 'const updateSelection =')}
-  ${section('const initMeetingDeleteDialog =', 'const initShareDialogs =')}
+  ${section('const initMeetingDeleteDialog =', 'const copyBillingText =')}
   initMeetingDeleteDialog();
 `, { document, isUsableFocusTarget: () => true });
 

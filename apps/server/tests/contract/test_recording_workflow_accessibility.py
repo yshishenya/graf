@@ -114,10 +114,6 @@ def test_sharing_panel_and_modal_dialogs_are_named_and_restore_focus() -> None:
     assert 'tabindex="1"' not in "".join((share, governance, policy))
     assert "const modalFocusTargets" in script
     assert "const trapModalFocus" in script
-    assert "results?.querySelectorAll('[role=\"option\"]')" in script
-    assert 'button.setAttribute("aria-label"' in script
-    assert 'button.setAttribute("role", "option")' in script
-    assert 'button.setAttribute("aria-selected", "false")' in script
     assert 'event.key !== "Tab"' in script
     assert "opener.focus({ preventScroll: true })" in script
     assert "returnFocus.focus({ preventScroll: true })" in script

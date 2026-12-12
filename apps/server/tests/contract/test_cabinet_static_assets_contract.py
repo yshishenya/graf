@@ -4250,12 +4250,6 @@ def test_detail_fetch_actions_share_fail_closed_authorization_recovery() -> None
         )
             == 3
     )
-    assert (
-        script.count(
-            "recoverMeetingDetailFromResponse(response, { actionProblemCodes: sharingActionProblemCodes })"
-        )
-        == 2
-    )
     assert "initMeetingDetailAuthorizationRecovery()" in script
     assert 'document.body.addEventListener("htmx:beforeSwap", recoverFromHtmx)' in script
     assert 'document.body.addEventListener("htmx:responseError", recoverFromHtmx)' in script

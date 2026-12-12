@@ -29,7 +29,7 @@ meeting-global pointer удалены. `prove_meeting_outcome_live.py` выпо�
 | Historical migrations | `db/migrations/versions/0031_*`, `0032_*`, `0076_meeting_summary_slots.py` | Исторические schema/backfill/verifier SQL; не runtime. |
 | Deletion compatibility | `deletion/service.py` | При начале удаления очищается старый meeting-global pointer; slot/deletion fence остаются отдельной truth boundary. |
 | Operator reconciliation | `cli/summary_slots.py`, wrapper `scripts/reconcile_initial_outcomes.py`, live proof field projection | Metadata-only inspection и exact slot-backed read; нет генерации, accept или content output. |
-| Historical acceptance surface | Deprecated routes в `api/cabinet.py`, fail-closed `resolve_summary_candidate` в `outcomes/ai_service.py`, `accepted_by_user_id` model/migration fields | Оставлены только для compatibility/schema fixtures; decision helper завершается `summary_candidate_deprecated` до DB access, preview DTO/builder удалены, user accept/reject не меняет state и не публикует результат. |
+| Historical acceptance surface | Маршруты 410 удалены из `api/cabinet.py` (теперь 404); fail-closed `resolve_summary_candidate` в `outcomes/ai_service.py`, `accepted_by_user_id` model/migration fields | Оставлены только для compatibility/schema fixtures; decision helper завершается `summary_candidate_deprecated` до DB access, preview DTO/builder удалены, user accept/reject не меняет state и не публикует результат. |
 
 Новых runtime owners вне этого списка нет.
 

@@ -169,9 +169,8 @@ def test_summary_contract_has_no_mandatory_accept_or_reject_surface() -> None:
         RUNTIME_ROOT / "cabinet/templates/cabinet/pages/meeting_detail_content.html"
     ).read_text(encoding="utf-8")
 
-    assert 'operation_id="deprecatedAcceptSummaryCandidate"' in cabinet_source
-    assert 'operation_id="deprecatedRejectSummaryCandidate"' in cabinet_source
-    assert 'code="summary_candidate_deprecated"' in cabinet_source
+    assert "summary-candidates/{candidate_id}/accept" not in cabinet_source
+    assert "summary-candidates/{candidate_id}/reject" not in cabinet_source
     assert '/summary-candidates/${candidate.candidate_id}/${accept ? "accept" : "reject"}' not in browser_source
     assert "data-summary-candidate-preview" not in meeting_template
     assert 'text: "Использовать"' not in browser_source

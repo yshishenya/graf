@@ -8,7 +8,7 @@ def test_access_sharing_downloads_openapi_contract_is_exposed(client) -> None:
         "/api/v1/cabinet/meetings/{meeting_id}/shares": "createMeetingShareGrant",
         "/api/v1/cabinet/meetings/{meeting_id}/shares/{grant_id}": "revokeMeetingShareGrant",
         "/api/v1/cabinet/meetings/{meeting_id}/shares/{grant_id}/rotate": "rotateMeetingShareLink",
-        "/api/v1/cabinet/share-recipients": "searchMeetingShareRecipients",
+        "/api/v1/cabinet/meetings/{meeting_id}/share-recipients": "searchMeetingShareRecipientsForMeeting",
         "/api/v1/cabinet/meetings/{meeting_id}/share-invitations": "createMeetingShareInvitation",
         "/api/v1/cabinet/meetings/{meeting_id}/share-invitations/{invitation_id}": "revokeMeetingShareInvitation",
         "/api/v1/cabinet/share/{share_token}": "resolveLoginRequiredShareLink",
