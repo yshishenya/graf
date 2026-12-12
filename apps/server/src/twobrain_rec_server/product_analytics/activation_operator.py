@@ -859,18 +859,22 @@ def _json_digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
-async def _backup_lifecycle(source, register):
+async def _backup_lifecycle(source, register, *, root):
     from twobrain_rec_server.db.tenant_context import maintenance_context_settings
 
     from . import restore_replay as replay
-    from .legal_basis_lifecycle import _version2_records
+    from .local_retention import local_retention_database_catalog
 
     raw = replay.private_bytes(register)
+    ledger_policy = runpy.run_path(str(root / "infra/scripts/rec-db-verify.py"))["POLICY"]
     async with source.transaction(isolation="repeatable_read", readonly=True):
         for key, value in maintenance_context_settings(replay.CONTEXT).items():
             await source.execute("SELECT set_config($1,$2,true)", key, value)
         _require(
-            await source.fetchval("SELECT rec_maintenance_allowed()") is True,
+            await source.fetchval("""SELECT rec_maintenance_allowed()
+                 AND session_user='twobrain_rec_maintenance' AND current_user=session_user
+                 AND current_setting('row_security')='on'""")
+            is True,
             "activation_operator_lifecycle_context",
         )
         policy = [tuple(row) for row in await source.fetch(replay.CLOSURE_POLICY_QUERY)]
@@ -889,17 +893,61 @@ async def _backup_lifecycle(source, register):
             and await source.fetchval(replay.CLOSURE_ACCESS_QUERY) is True,
             "activation_operator_lifecycle_policy",
         )
+        catalog = await local_retention_database_catalog(source)
+        policy = [
+            tuple(row)
+            for row in await source.fetch("""
+            SELECT polname,polpermissive,polcmd::text,polroles::text,
+                pg_get_expr(polqual,polrelid),pg_get_expr(polwithcheck,polrelid)
+            FROM pg_policy WHERE polrelid='public.product_activation_milestones'::regclass
+        """)
+        ]
+        _require(
+            policy
+            == [("activation_account_isolation", True, "*", "{0}", ledger_policy, ledger_policy)]
+            and await source.fetchval("""
+            SELECT relrowsecurity AND relforcerowsecurity
+                AND has_table_privilege(session_user,oid,'SELECT') FROM pg_class
+            WHERE oid='public.product_activation_milestones'::regclass
+        """)
+            is True,
+            "activation_operator_lifecycle_ledger_policy",
+        )
         now = await source.fetchval("SELECT clock_timestamp()")
         text = raw.decode("utf-8")
         cases = replay.parse_disposition_cases(text, now=now)
-        withdrawn = any(
-            kind == "basis_withdrawal" and item["level"] == "attribution_profiles"
-            for kind, item in _version2_records(text)
-        )
+        access = await source.fetch(replay.LOCAL_ACCESS_QUERY)
+        replay.check_local_access(access)
         rows = [dict(row) for row in await source.fetch(replay.CLOSURE_ROWS_QUERY)]
-        replay.replay_accounts(rows, cases, withdrawn=withdrawn, now=now)
+        accounts, categories, late = replay.source_replay_accounts(
+            rows, cases, required_categories=replay.withdrawn_local_categories(text), now=now
+        )
+        scopes = {case.scope for case in categories}
+        for category, table in replay.LOCAL_CATEGORY_TABLES.items():
+            if category in scopes:
+                remains = await source.fetchval(f'SELECT EXISTS(SELECT FROM public."{table}")')
+            elif category in {"activation_milestone_decisions", "client_acquisition_attribute"}:
+                remains = await source.fetchval(
+                    f'SELECT EXISTS(SELECT FROM public."{table}" WHERE account_id=ANY($1::uuid[]))',
+                    list(accounts),
+                )
+            else:
+                continue
+            _require(remains is False, "activation_operator_lifecycle_remnants")
         _require(replay.private_bytes(register) == raw, "activation_operator_register_changed")
-        digest = _json_digest(dict(rows=rows, register_sha256=hashlib.sha256(raw).hexdigest()))
+        digest = _json_digest(
+            dict(
+                rows=rows,
+                register_sha256=hashlib.sha256(raw).hexdigest(),
+                retention_catalog_sha256=catalog,
+                ledger_policy=policy,
+                category_coverage=sorted(scopes),
+                local_access=[tuple(row) for row in access],
+                applied_after_recorded_due=late,
+                historical_deadlines="unverified",
+                provider_dispositions="outside_local_scope",
+            )
+        )
     # The caller must be able to run identity/quiet queries outside this transaction.
     _require(not source.is_in_transaction(), "activation_operator_transaction_active")
     return digest, raw
@@ -1396,7 +1444,7 @@ async def _create_coherent_backup(
                 ) as database_limit:
                     try:
                         coverage, register_raw = await _settled_sql(
-                            _backup_lifecycle(source, register)
+                            _backup_lifecycle(source, register, root=root)
                         )
                         before = await _settled_sql(
                             asyncio.to_thread(_object_manifest, client, bucket, deadline=deadline)
@@ -3107,6 +3155,8 @@ async def _physical_connection(*, deadline, **kwargs):
 async def _runtime_databases(*, settings, password, host, snapshot, deadline):
     from alembic.script import ScriptDirectory
 
+    from .local_retention import local_retention_database_catalog
+
     urls = _runtime_database_urls(settings)
     head = ScriptDirectory(
         str(Path(__file__).resolve().parents[1] / "db/migrations")
@@ -3152,6 +3202,7 @@ async def _runtime_databases(*, settings, password, host, snapshot, deadline):
                 and 170000 <= int(await source.fetchval("SHOW server_version_num")) < 180000,
                 "activation_operator_schema_revision",
             )
+            retention_catalog = await local_retention_database_catalog(source)
         await source.execute("SET SESSION AUTHORIZATION twobrain_rec_maintenance")
         await source.execute("SET row_security=on")
         await _database_identity(source, owner, name="twobrain_rec", oid=oid, cluster_id=cluster)
@@ -3210,9 +3261,15 @@ async def _runtime_databases(*, settings, password, host, snapshot, deadline):
                 db_oid=oid,
                 schema_revision=head,
                 roles_sha256=_json_digest(proofs),
+                retention_catalog_sha256=retention_catalog,
             ),
         )
         await _database_identity(source, owner, name="twobrain_rec", oid=oid, cluster_id=cluster)
+        async with source.transaction(readonly=True):
+            _require(
+                await local_retention_database_catalog(source) == retention_catalog,
+                "activation_operator_retention_catalog_changed",
+            )
 
 
 def _policy_static(value):
