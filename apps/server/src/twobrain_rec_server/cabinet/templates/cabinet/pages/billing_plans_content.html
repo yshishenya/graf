@@ -50,7 +50,7 @@
       <section class="billing-section billing-row-section" aria-labelledby="billing-trial-title">
         <div><h2 id="billing-trial-title">{{ "Пробный период действует" if item.is_current else "Попробуйте 7 дней бесплатно" }}</h2><p>Без лимита по минутам · {{ item.storage_label }} для записей. Карта не нужна.</p></div>
         {% if billing_owner and trial_state == "eligible" and not operation_pending|default(False) %}{{ sections.trial_confirmation(csrf_token|default(None), trial_preview_starts_at_label|default(None), trial_preview_ends_at_label|default(None)) }}
-        {% elif billing_owner and trial_state == "verification_required" %}<a class="button quiet" href="/account/security">Подтвердить почту для пробного периода</a>{% endif %}
+        {% elif billing_owner and trial_state == "verification_required" %}<a class="button quiet" href="/settings/account">Подтвердить почту для пробного периода</a>{% endif %}
       </section>
       {% endfor %}
       <div class="billing-page__footer">{% if billing_owner and current_plan_code|default(None) == "personal" %}<a class="button quiet" href="/billing/storage">Настроить хранилище</a>{% endif %}{% if billing_owner %}<a class="button quiet" href="/billing/history#billing-help">Нужна помощь с оплатой?</a>{% endif %}</div>

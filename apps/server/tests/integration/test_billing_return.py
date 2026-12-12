@@ -131,7 +131,7 @@ def test_billing_return_rejects_authority_or_purchase_state(target):
     assert redirects.safe_billing_return_path(target) is None
 
 
-@pytest.mark.parametrize("base", ["/settings/account", "/desktop/settings/account", "/account", "/desktop/account"])
+@pytest.mark.parametrize("base", ["/settings/account", "/desktop/settings/account"])
 def test_account_alias_opens_email_and_keeps_one_safe_return(client, owner, base):
     _, headers = owner
     target = "/billing/checkout?cycle=year"

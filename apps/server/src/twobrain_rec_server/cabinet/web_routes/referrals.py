@@ -170,7 +170,7 @@ async def referrals_page(
         embedded=False,
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         active_nav="settings",
-        settings_active="account",
+        settings_active="referrals",
         csrf_token=_csrf_token_for_principal(request, principal, tenant_scope=tenant_scope),
         product_analytics_provider=build_request_browser_provider_context(
             request,

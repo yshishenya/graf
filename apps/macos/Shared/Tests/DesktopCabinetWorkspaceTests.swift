@@ -939,11 +939,11 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
                 _ = webView.load(URLRequest(url: oldURL))
             }
             for _ in 0..<250 {
-                if capture.response != nil, document.state == .offline, !controller.isLoading { break }
+                if capture.response != nil, document.state == .serverUnavailable, !controller.isLoading { break }
                 try await Task.sleep(for: .milliseconds(20))
             }
             staleResponse = try XCTUnwrap(capture.response)
-            XCTAssertEqual(document.state, .offline)
+            XCTAssertEqual(document.state, .serverUnavailable)
             webView.navigationDelegate = coordinator
             _ = webView.load(request)
             try await waitForDocument(at: try XCTUnwrap(request.url))
@@ -2205,8 +2205,51 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
         XCTAssertEqual(DesktopCabinetState.state(forHTTPStatus: 403), .accessDenied)
         XCTAssertEqual(DesktopCabinetState.state(forHTTPStatus: 404), .notFound)
         XCTAssertEqual(DesktopCabinetState.state(forHTTPStatus: 504), .timeout)
-        XCTAssertEqual(DesktopCabinetState.state(forHTTPStatus: 503), .offline)
+        XCTAssertEqual(DesktopCabinetState.state(forHTTPStatus: 503), .serverUnavailable)
+        XCTAssertEqual(DesktopCabinetState.state(forHTTPStatus: 500), .serverUnavailable)
         XCTAssertEqual(DesktopCabinetState.state(forHTTPStatus: 429), .malformedResponse)
+    }
+
+    /// Находка 28 ревью: ошибка сервера не должна обвинять интернет пользователя.
+    func testServerErrorsAreNotPresentedAsMissingInternet() {
+        let state = DesktopCabinetState.serverUnavailable
+        XCTAssertFalse(state.userMessage.localizedCaseInsensitiveContains("Проверьте интернет"))
+        XCTAssertTrue(state.userMessage.contains("Сервер GRAF"))
+        XCTAssertEqual(state.recoveryActionTitle, "Повторить")
+        XCTAssertFalse(state.shouldShowEmbeddedSurface)
+        XCTAssertNotEqual(state.unavailableTitle, DesktopCabinetState.offline.unavailableTitle)
+        XCTAssertNotEqual(state.unavailableSystemImage, "wifi.slash")
+        // Настоящее отсутствие сети по-прежнему говорит про интернет.
+        XCTAssertTrue(DesktopCabinetState.offline.userMessage.contains("интернет"))
+    }
+
+    func testServerUnavailableOffersRetryOfTheCurrentPage() throws {
+        let configuration = DesktopCabinetConfiguration(baseURL: try XCTUnwrap(URL(string: "https://graf.example.test")))
+        XCTAssertEqual(
+            DesktopCabinetWorkspace.recoveryTarget(for: .serverUnavailable, configuration: configuration),
+            DesktopCabinetWorkspace.recoveryTarget(for: .offline, configuration: configuration)
+        )
+        let tile = DesktopMeetingShellCabinetStatusPresentation.resolved(cabinetConfigured: true, cabinetState: .serverUnavailable)
+        XCTAssertEqual(tile.tone, .error)
+    }
+
+    func testNativeLoadingPlaceholderShowsOnlyForTheFirstLoad() {
+        XCTAssertTrue(DesktopCabinetWorkspace.showsLoadingPlaceholder(state: .loading, hasFinishedFirstLoad: false))
+        XCTAssertFalse(DesktopCabinetWorkspace.showsLoadingPlaceholder(state: .loading, hasFinishedFirstLoad: true))
+        for state in DesktopCabinetState.allCases where state != .loading {
+            XCTAssertFalse(DesktopCabinetWorkspace.showsLoadingPlaceholder(state: state, hasFinishedFirstLoad: false), "\(state)")
+        }
+    }
+
+    func testCabinetTileCopyAvoidsJargon() {
+        for state in DesktopCabinetState.allCases {
+            let tile = DesktopMeetingShellCabinetStatusPresentation.resolved(cabinetConfigured: true, cabinetState: state)
+            for text in [tile.tileTitle, tile.tileDetail] {
+                XCTAssertFalse(text.contains("Обзор"), "\(state): \(text)")
+                XCTAssertFalse(text.localizedCaseInsensitiveContains("неожидан"), "\(state): \(text)")
+                XCTAssertFalse(text.localizedCaseInsensitiveContains("канонич"), "\(state): \(text)")
+            }
+        }
     }
 
     func testRevokedEmbeddedWorkspaceRequiresExplicitReauthenticationAndReselection() throws {
@@ -2581,7 +2624,7 @@ private struct RealWorkspaceFixture: View {
     let presenter: DesktopNotificationPresenter
     var body: some View {
         DesktopCabinetWorkspaceView(configuration: configuration, initialRoute: initialRoute,
-            currentRoute: $document.route, cabinetState: $document.state, presentation: .shell,
+            currentRoute: $document.route, cabinetState: $document.state,
             notificationPresenter: presenter)
     }
 }

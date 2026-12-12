@@ -31,6 +31,33 @@ final class DesktopDesignTokensTests: XCTestCase {
         try assertToken(DesktopDesignTokens.speakerContrastText, dark: 0x151719, light: 0xFFFFFF)
     }
 
+    /// Находка 20 ревью: белый значок на красном с прозрачностью 0,88 давал около 2,7:1.
+    /// Значок на красной кнопке остановки обязан быть не ниже 3:1 в обеих темах.
+    func testIconOnRedStopButtonHasAtLeastThreeToOneContrastInBothThemes() throws {
+        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+            let fill = try resolve(DesktopDesignTokens.red, in: appearance)
+            let icon = try resolve(DesktopDesignTokens.onRed, in: appearance)
+            XCTAssertEqual(fill.alphaComponent, 1, accuracy: 0.001)
+            let ratio = Self.contrastRatio(icon, fill)
+            XCTAssertGreaterThanOrEqual(ratio, 3, "\(appearance.rawValue): \(ratio)")
+        }
+    }
+
+    private static func contrastRatio(_ first: NSColor, _ second: NSColor) -> Double {
+        func luminance(_ color: NSColor) -> Double {
+            func channel(_ value: CGFloat) -> Double {
+                let v = Double(value)
+                return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channel(color.redComponent)
+                + 0.7152 * channel(color.greenComponent)
+                + 0.0722 * channel(color.blueComponent)
+        }
+        let lighter = max(luminance(first), luminance(second))
+        let darker = min(luminance(first), luminance(second))
+        return (lighter + 0.05) / (darker + 0.05)
+    }
+
     func testStateTonesMatchTheCabinetTintedSurfaces() throws {
         try assertToken(
             DesktopDesignTokens.accentSurface,

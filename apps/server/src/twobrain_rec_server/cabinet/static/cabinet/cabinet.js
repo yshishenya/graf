@@ -13,6 +13,18 @@
   window.GRAFPlatform = {refresh: () => applyPlatformCopy()};
   applyPlatformCopy();
 
+  // A backdrop click closes a dialog only when the press also started on the
+  // backdrop: releasing the mouse after selecting text must not discard the form.
+  const closeOnBackdropClick = (dialog, close) => {
+    let pressedOnBackdrop = null;
+    dialog.addEventListener("mousedown", (event) => { pressedOnBackdrop = event.target === dialog; });
+    dialog.addEventListener("click", (event) => {
+      const startedOnBackdrop = pressedOnBackdrop !== false;
+      pressedOnBackdrop = null;
+      if (event.target === dialog && startedOnBackdrop) close();
+    });
+  };
+
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
   let pendingDeleteRows = [];
   let deleteReturnFocus = null;
@@ -397,6 +409,7 @@
         send.className = "button quiet upload-activity-action";
         send.type = "button";
         send.textContent = "Отправить";
+        send.setAttribute("aria-label", `Отправить запись ${displayTitle}`);
         send.dataset.grafLocalRecordingAction = "send";
         send.dataset.grafLocalRecordingId = item.id;
         actions.append(send);
@@ -1745,6 +1758,8 @@
           ? details
           : document.querySelector("[data-filter-disclosure][open], [data-sort-disclosure][open]");
         if (!openDisclosure) return;
+        // Mark the key as handled so the sidebar does not fold on the same press.
+        event.preventDefault();
         openDisclosure.open = false;
         openDisclosure.querySelector("summary")?.focus({ preventScroll: true });
       });
@@ -2905,7 +2920,7 @@
     return {
       state: "active",
       title: "Обработка записи",
-      copy: "Спикеры еще определяются. Расшифровка появится после завершения диаризации.",
+      copy: "Мы еще определяем, кто говорит. Расшифровка появится, когда это закончится.",
       canCheck: false,
       canStartNewAttempt: false,
       showRefresh: false,
@@ -3983,9 +3998,7 @@
       event.preventDefault();
       closeDialog(true);
     });
-    dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) closeDialog(true);
-    });
+    closeOnBackdropClick(dialog, () => closeDialog(true));
     const keepFocusInsideDialog = (event) => trapModalFocus(dialog, event);
     dialog.addEventListener("keydown", keepFocusInsideDialog);
     dialog.querySelector("[data-processing-reprocess-form]")?.addEventListener("submit", (event) => {
@@ -4483,11 +4496,6 @@
           throw error;
         }
         return payload;
-      };
-      const dismissStatus = () => {
-        setBusy(false);
-        if (status) status.hidden = true;
-        button.focus({ preventScroll: true });
       };
       const renderCandidate = (candidate, generation = candidateRequestGeneration) => {
         if (generation !== candidateRequestGeneration) return false;
@@ -4991,7 +4999,22 @@
         const icon = document.createElement("span");
         icon.className = "summary-format-icon";
         icon.setAttribute("aria-hidden", "true");
-        icon.textContent = "▤";
+        // Same neutral document icon the server renders for formats without their own icon.
+        const svgNamespace = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNamespace, "svg");
+        svg.setAttribute("class", "ui-icon");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "2");
+        svg.setAttribute("stroke-linecap", "round");
+        svg.setAttribute("stroke-linejoin", "round");
+        for (const pathData of ["M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8l6 6v12a2 2 0 0 1-2 2z", "M14 2v6h6"]) {
+          const path = document.createElementNS(svgNamespace, "path");
+          path.setAttribute("d", pathData);
+          svg.appendChild(path);
+        }
+        icon.appendChild(svg);
         const name = document.createElement("span");
         name.className = "summary-format-name";
         name.textContent = safeName;
@@ -5452,9 +5475,7 @@
         event.preventDefault();
         closeDialog();
       });
-      dialog?.addEventListener("click", (event) => {
-        if (event.target === dialog) closeDialog();
-      });
+      if (dialog) closeOnBackdropClick(dialog, () => closeDialog());
       dialog?.addEventListener("keydown", (event) => trapModalFocus(dialog, event));
       form?.addEventListener("keydown", event => {
         if(event.key==='Enter' && event.target instanceof HTMLInputElement && !event.isComposing){
@@ -5818,7 +5839,7 @@
       );
       const live = document.querySelector("[data-playback-live-status]");
       if (!target) {
-        if (live) live.textContent = "Источник этой ревизии недоступен в текущей расшифровке.";
+        if (live) live.textContent = "Источник этой версии недоступен в текущей расшифровке.";
         return;
       }
       // Exact segment identity only: a newer transcript must not resolve by guessed time.
@@ -6176,7 +6197,7 @@
       }));
       player.addEventListener("ratechange", () => {
         scheduleSelectionBoundary();
-        if (speedToggle) speedToggle.textContent = `${player.playbackRate}x`;
+        if (speedToggle) speedToggle.textContent = `${player.playbackRate}×`;
         shell.querySelectorAll("[data-playback-speed-option]").forEach((button) => button.setAttribute("aria-checked", String(Number(button.dataset.playbackSpeedOption) === player.playbackRate)));
       });
       shell.addEventListener("change", (event) => {
@@ -6458,9 +6479,7 @@
         event.preventDefault();
         closeCalendarDialog(dialog);
       });
-      dialog.addEventListener("click", (event) => {
-        if (event.target === dialog) closeCalendarDialog(dialog);
-      });
+      closeOnBackdropClick(dialog, () => closeCalendarDialog(dialog));
     });
     document.querySelectorAll("[data-calendar-disconnect-cancel]").forEach((button) => {
       if (button.dataset.calendarCancelReady === "true") return;
@@ -7092,18 +7111,48 @@
     "meeting_not_accepting_uploads",
     "idempotency_conflict"
   ].includes(code);
-  const uploadFailureMessage = (code) => ({
-    empty_media_upload: "Файл пустой",
-    upload_part_bytes_exceeded: "Файл слишком большой",
-    unsafe_meeting_title: "Измените название"
-  })[code] || "Не удалось загрузить";
+  const manualUploadLimits = () => {
+    const dialog = document.querySelector("[data-manual-upload-dialog]");
+    const number = (value) => {
+      const parsed = Number.parseInt(value || "", 10);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    };
+    return {
+      bytes: number(dialog?.dataset.uploadMaxBytes),
+      bytesLabel: dialog?.dataset.uploadMaxBytesLabel || "",
+      duration: number(dialog?.dataset.uploadMaxDuration),
+      durationLabel: dialog?.dataset.uploadMaxDurationLabel || ""
+    };
+  };
+  const uploadFailureMessage = (code) => {
+    const limits = manualUploadLimits();
+    return ({
+      empty_media_upload: "Файл пустой",
+      upload_part_bytes_exceeded: limits.bytesLabel
+        ? `Файл больше ${limits.bytesLabel}`
+        : "Файл слишком большой",
+      recording_duration_exceeded: limits.durationLabel
+        ? `Запись длиннее ${limits.durationLabel}`
+        : "Запись слишком длинная",
+      unsafe_meeting_title: "Измените название"
+    })[code] || "Не удалось загрузить. Повторите попытку";
+  };
 
+  // Decimal units (base 1000) and Russian names, like the rest of the cabinet.
   const formatBytes = (value) => {
     if (!Number.isFinite(value) || value <= 0) return "";
-    if (value < 1024) return `${value} B`;
-    if (value < 1024 * 1024) return `${Math.round(value / 1024)} KB`;
-    return `${(value / 1024 / 1024).toFixed(value < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+    const decimal = (amount, digits) => {
+      const text = amount.toFixed(digits);
+      return (text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text).replace(".", ",");
+    };
+    if (value < 1000) return `${value} байт`;
+    if (value < 1000 * 1000) return `${Math.round(value / 1000)} КБ`;
+    if (value < 1000 * 1000 * 1000) return `${decimal(value / 1e6, value < 1e7 ? 1 : 0)} МБ`;
+    return `${decimal(value / 1e9, 2)} ГБ`;
   };
+  const formatUploadDuration = (seconds) => window.GRAFTime?.formatDuration
+    ? window.GRAFTime.formatDuration(seconds)
+    : `${Math.floor(seconds / 60)} мин`;
 
   const readMediaDuration = (file) => new Promise((resolve) => {
     const url = URL.createObjectURL(file);
@@ -7172,6 +7221,7 @@
     const form = dialog.querySelector("[data-manual-upload-form]");
     const dropZone = dialog.querySelector("[data-manual-upload-dropzone]");
     const dropTitle = dialog.querySelector("[data-manual-upload-drop-title]");
+    const dropHint = dialog.querySelector("[data-manual-upload-drop-hint]");
     const fileInput = dialog.querySelector("[data-manual-upload-file]");
     const fileCard = dialog.querySelector("[data-manual-upload-file-card]");
     const fileName = dialog.querySelector("[data-manual-upload-file-name]");
@@ -7218,6 +7268,7 @@
       if (fileMeta) fileMeta.textContent = "";
       if (fileDuration) fileDuration.textContent = "";
       if (dropTitle) dropTitle.textContent = "Перетащите файл";
+      if (dropHint) dropHint.hidden = false;
       dropZone?.classList.remove("has-file");
     };
 
@@ -7421,7 +7472,7 @@
       };
       if (activity.titleLabel) activity.titleLabel.textContent = displayTitle;
       if (activity.meta) {
-        activity.meta.textContent = `${file.name || "Файл"} · ${formatBytes(file.size)} · ${duration} сек.`;
+        activity.meta.textContent = `${file.name || "Файл"} · ${formatBytes(file.size)} · ${formatUploadDuration(duration)}`;
       }
       activeUploadActivities.add(activity);
       row.addEventListener("click", (event) => {
@@ -7504,8 +7555,8 @@
             activity,
             "accepted",
             workflowStarted
-              ? "На сервере · Обрабатываем"
-              : "На сервере · Ждет обработки",
+              ? "Загружено · Обрабатываем"
+              : "Загружено · В очереди на обработку",
             workflowStarted ? "success" : "warning"
           );
           clearUploadActivityPayload(activity);
@@ -7530,7 +7581,7 @@
       };
       xhr.onerror = () => {
         activity.xhr = null;
-        setActivityState(activity, "failed", "Не удалось загрузить", "error");
+        setActivityState(activity, "failed", "Нет связи с сервером. Проверьте интернет и повторите", "error");
       };
       xhr.onabort = () => {
         activity.xhr = null;
@@ -7541,6 +7592,14 @@
       xhr.open("POST", dialog.dataset.uploadEndpoint || "/api/v1/cabinet/media-uploads");
       xhr.setRequestHeader("X-CSRF-Token", csrfToken);
       xhr.send(data);
+    };
+
+    const manualUploadFormatAccepted = (file, accept) => {
+      const tokens = accept.split(",").map((token) => token.trim().toLowerCase()).filter(Boolean);
+      if (!tokens.length) return true;
+      const name = (file.name || "").toLowerCase();
+      const type = (file.type || "").toLowerCase();
+      return tokens.some((token) => token.startsWith(".") ? name.endsWith(token) : token === type);
     };
 
     const setSelectedFile = async (file) => {
@@ -7560,19 +7619,57 @@
       if (fileMeta) fileMeta.textContent = formatBytes(selectedFile.size);
       if (fileDuration) fileDuration.textContent = "Проверяем…";
       if (dropTitle) dropTitle.textContent = "Файл выбран";
+      if (dropHint) dropHint.hidden = true;
       dropZone?.classList.add("has-file");
       setValidation();
+
+      const limits = manualUploadLimits();
+      const rejectFile = (message) => {
+        if (fileDuration) fileDuration.textContent = "";
+        setValidation(message, "error");
+        syncReady();
+      };
+      if (!selectedFile.size) {
+        rejectFile("Файл пустой. Выберите другой аудио- или видеофайл.");
+        return;
+      }
+      if (!manualUploadFormatAccepted(selectedFile, fileInput?.accept || "")) {
+        const extension = (selectedFile.name || "").includes(".")
+          ? (selectedFile.name || "").split(".").pop().toUpperCase()
+          : "";
+        rejectFile(
+          `${extension ? `Формат ${extension} не поддерживается.` : "Этот формат не поддерживается."} `
+          + "Выберите WAV, MP3, M4A, MP4 или другой аудио- или видеофайл."
+        );
+        return;
+      }
+      if (limits.bytes && selectedFile.size > limits.bytes) {
+        rejectFile(
+          `Файл больше допустимого: ${formatBytes(selectedFile.size)}, максимум ${limits.bytesLabel}. `
+          + "Сожмите запись или разделите на части."
+        );
+        return;
+      }
 
       const activeFile = selectedFile;
       const duration = await readMediaDuration(selectedFile);
       if (activeFile !== selectedFile) return;
+      if (duration && limits.duration && duration > limits.duration) {
+        rejectFile(
+          `Запись длиннее допустимого: ${formatUploadDuration(duration)}, максимум ${limits.durationLabel}.`
+        );
+        return;
+      }
       if (duration && durationInput) {
         durationInput.value = String(duration);
-        if (fileDuration) fileDuration.textContent = `${duration} сек.`;
+        if (fileDuration) fileDuration.textContent = formatUploadDuration(duration);
         setValidation();
       } else {
         if (fileDuration) fileDuration.textContent = "Длительность не прочитана";
-        setValidation("Не удалось прочитать длительность файла. Выберите другой аудио- или видеофайл.", "error");
+        setValidation(
+          "Браузер не смог прочитать длительность этой записи. Попробуйте тот же звук в формате MP3, M4A или WAV.",
+          "error"
+        );
       }
       syncReady();
     };
@@ -7690,7 +7787,10 @@
       }
       const duration = Number.parseInt(durationInput.value || "0", 10);
       if (!Number.isFinite(duration) || duration <= 0) {
-        setValidation("Не удалось прочитать длительность файла. Выберите другой аудио- или видеофайл.", "error");
+        setValidation(
+          "Браузер не смог прочитать длительность этой записи. Попробуйте тот же звук в формате MP3, M4A или WAV.",
+          "error"
+        );
         syncReady();
         return;
       }
@@ -7708,9 +7808,7 @@
       resetDraft();
     });
 
-    dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) closeDialog();
-    });
+    closeOnBackdropClick(dialog, () => closeDialog());
 
     if (window.location.hash === "#manual-upload") {
       const trigger = document.querySelector("[data-manual-upload-open]");
@@ -7776,10 +7874,22 @@
         toggle.focus({ preventScroll: true });
       });
       document.addEventListener("keydown", (event) => {
-        const openOverlay = document.querySelector(
-          "dialog[open], [data-profile-menu]:not([hidden])"
-        );
-        if (event.key === "Escape" && !openOverlay && !(settingsRail && expandedMedia.matches)) {
+        // Escape belongs to whatever was open first: dialogs, menus, panels,
+        // disclosures and text editing must be able to close without folding the rail.
+        const escapeBelongsToAnotherControl = event.defaultPrevented
+          || event.isComposing
+          || Boolean(document.querySelector([
+            "dialog[open]",
+            "[data-profile-menu]:not([hidden])",
+            "[data-notification-panel]:not([hidden])",
+            "[data-filter-disclosure][open]",
+            "[data-sort-disclosure][open]",
+            "details.summary-format-info[open]",
+            "[role='menu']:not([hidden])",
+          ].join(", ")))
+          || (typeof Element !== "undefined" && event.target instanceof Element
+            && Boolean(event.target.closest("input, textarea, select, [contenteditable='true'], [contenteditable='']")));
+        if (event.key === "Escape" && !escapeBelongsToAnotherControl && !(settingsRail && expandedMedia.matches)) {
           const focusWasInSidebar = settingsRail && sidebar.contains(document.activeElement);
           setManualRailState(false);
           if (focusWasInSidebar) toggle.focus({ preventScroll: true });
@@ -7987,7 +8097,7 @@
         }
       });
       document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape" && !menu.hidden) setOpen(false, true);
+        if (event.key === "Escape" && !menu.hidden) { event.preventDefault(); setOpen(false, true); }
       });
       document.addEventListener("click", (event) => {
         if (!menu.hidden && event.target instanceof Node && !root.contains(event.target)) setOpen(false);
@@ -8602,7 +8712,9 @@
         directCopy.hidden = false;
         directCopy.disabled = submitting || !allowed;
         directCopy.setAttribute("aria-busy", submitting ? "true" : "false");
-        directCopy.title = detailScope() === "summary" ? "Копировать итоги" : "Копировать расшифровку";
+        const copyLabel = detailScope() === "summary" ? "Копировать итоги" : "Копировать расшифровку";
+        directCopy.title = copyLabel;
+        directCopy.textContent = copyLabel;
         if (!allowed && !submitting) setStatus("Содержимое этой вкладки пока недоступно для копирования.", "unavailable", directStatus);
         else if (directStatus?.dataset.state === "unavailable") setStatus("", "", directStatus);
       }
@@ -8672,9 +8784,7 @@
       event.preventDefault();
       close();
     });
-    dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) close();
-    });
+    closeOnBackdropClick(dialog, () => close());
     dialog.addEventListener("keydown", (event) => trapModalFocus(dialog, event));
     scope?.addEventListener("change", updateFormats);
     format?.addEventListener("change", updateOptions);
@@ -8722,11 +8832,11 @@
       export_revision_stale: "Данные изменились. Закройте окно, обновите встречу и повторите.",
       meeting_deletion_active: "Экспорт недоступен: встреча удаляется.",
       meeting_not_found: "Доступ к встрече изменился. Обновите страницу.",
-      export_policy_denied: "Политика доступа к этому составу изменилась.",
-      export_unavailable: "Этот состав сейчас недоступен по готовности или политике.",
+      export_policy_denied: "Права на эту часть встречи изменились. Обновите страницу.",
+      export_unavailable: "Эта часть встречи сейчас недоступна: она еще не готова или закрыта правами доступа.",
       subtitle_timing_unavailable: "Не удалось подготовить субтитры: у одного из фрагментов нет корректного времени. Выберите другой формат, чтобы сохранить весь текст.",
       export_generation_failed: "Не удалось собрать файл. Повторите экспорт.",
-      audit_unavailable: "Экспорт остановлен: не удалось сохранить обязательную запись аудита. Повторите позже.",
+      audit_unavailable: "Экспорт остановлен: не удалось записать его в журнал действий. Повторите позже.",
       unsupported_export_combination: "Выберите совместимый формат.",
       clipboard_unavailable: "Не удалось скопировать текст. Используйте скачивание TXT."
     }[code] || "Не удалось подготовить файл. Попробуйте еще раз.");
@@ -8841,9 +8951,7 @@
       event.preventDefault();
       close();
     });
-    dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) close();
-    });
+    closeOnBackdropClick(dialog, () => close());
     dialog.addEventListener("keydown", (event) => trapModalFocus(dialog, event, { cycleAll: true }));
   };
 
@@ -9182,9 +9290,7 @@
         event.preventDefault();
         close();
       });
-      dialog.addEventListener("click", (event) => {
-        if (event.target === dialog) close();
-      });
+      closeOnBackdropClick(dialog, () => close());
       dialog.addEventListener("keydown", (event) => trapModalFocus(dialog, event));
       let searchSequence = 0;
       let searchController = null;
@@ -9712,7 +9818,26 @@
     event.returnValue = "";
   });
 
+  // The list keeps its search, filters and sort in the URL; remember it so the
+  // "back" arrow on a meeting returns to the same view instead of the bare list.
+  const MEETING_LIST_RETURN_KEY = "graf-meeting-list-return";
+  const initMeetingListReturn = () => {
+    try {
+      const path = window.location.pathname.replace(/\/+$/, "");
+      if (path === "/meetings" || path === "/desktop/meetings") {
+        sessionStorage.setItem(MEETING_LIST_RETURN_KEY, `${path}${window.location.search}`);
+        return;
+      }
+      const back = document.querySelector(".meeting-detail-back");
+      const saved = sessionStorage.getItem(MEETING_LIST_RETURN_KEY);
+      if (!back || !saved) return;
+      const base = new URL(back.getAttribute("href") || "", window.location.href).pathname.replace(/\/+$/, "");
+      if (saved.split("?")[0] === base) back.setAttribute("href", saved);
+    } catch (_) { /* Without storage the arrow opens the plain list. */ }
+  };
+
   const initCabinet = ({ deferBillingStatus = false } = {}) => {
+    initMeetingListReturn();
     initMeetingTitleEditor();
     initAuthTransition();
     initCabinetRail();
@@ -10071,7 +10196,7 @@
     panel.querySelectorAll('[data-notification-filter]').forEach(b => b.setAttribute('aria-pressed', String(b === button))); load();
   });
   more.onclick = () => load(true);
-  document.addEventListener('keydown', event => { if (event.key === 'Escape' && !panel.hidden) { close(true); event.stopPropagation(); } });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); close(true); event.stopPropagation(); } });
   document.addEventListener('click', event => { if (!root.contains(event.target) && !panel.contains(event.target)) close(); });
   window.addEventListener('resize', () => { if (!panel.hidden) close(panel.contains(document.activeElement)); });
   document.addEventListener('scroll', event => { if (!panel.hidden && !panel.contains(event.target)) positionPanel(); }, true);
@@ -10082,7 +10207,18 @@
     const code = event.detail?.xhr?.status;
     if ([401,403,404,410].includes(code)) { clear(); if (!document.hidden) load(); }
   });
-  document.addEventListener('htmx:afterSwap', () => { if (root.isConnected && !document.hidden) load(false, true); });
+  // The meeting list is swapped every second while a recording is processing;
+  // that must not turn into one notifications request per swap.
+  let lastSwapRefresh = 0;
+  document.addEventListener('htmx:afterSwap', event => {
+    if (!root.isConnected || document.hidden) return;
+    const target = event.detail?.target;
+    if (target instanceof Element && (target.id === 'meeting-list-region' || target.closest('#meeting-list-region'))) return;
+    const now = Date.now();
+    if (now - lastSwapRefresh < 10000) return;
+    lastSwapRefresh = now;
+    load(false, true);
+  });
   document.addEventListener('htmx:afterSettle', consumeOpenedNotice);
   window.setInterval(() => { if (root.isConnected && !document.hidden) load(false, true); }, 30000);
   load();

@@ -77,7 +77,7 @@
         {% if trial_result|default(None) == "activated" %}<p role="status" aria-live="polite">Пробный период активирован на 7 дней.</p>
         {% elif trial_result|default(None) == "pending" %}<p role="status" aria-live="polite">Платеж уже проверяется. Пробный период пока не запускаем.</p>
         {% elif trial_result|default(None) == "already" or trial_state == "already" %}<p role="status" aria-live="polite">Пробный период уже использован.</p>
-        {% elif trial_result|default(None) == "verification_required" or trial_state == "verification_required" %}<p role="alert">Подтвердите почту, чтобы начать 7 дней бесплатно. <a href="/account/security">Открыть аккаунт и безопасность</a>.</p>
+        {% elif trial_result|default(None) == "verification_required" or trial_state == "verification_required" %}<p role="alert">Подтвердите почту, чтобы начать 7 дней бесплатно. <a href="/settings/account">Открыть аккаунт и безопасность</a>.</p>
         {% elif trial_result|default(None) == "confirmation_required" %}<p role="alert">Подтвердите запуск пробного периода кнопкой еще раз.</p>
         {% elif trial_result|default(None) == "unavailable" %}<p role="alert">Пробный период сейчас недоступен. Обновите страницу или повторите позже.</p>{% endif %}
 
@@ -117,7 +117,7 @@
             {% if method_present|default(payment_method_label|default(False)) %}<p>Карта используется для разрешенных вами оплат. Замена карты пока недоступна.</p>
               {% if renewal_allowed %}<p>Перед удалением карты отключите автопродление в настройках выше.</p><a href="#billing-renewal-settings">Настроить автопродление</a>
               {% else %}<p>Удаление карты не меняет оплаченный доступ. Уже отправленный платеж продолжит проверяться.</p><form action="/billing/payment-method/delete" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<input type="hidden" name="return_to" value="overview"><button class="button quiet" type="submit">Подтвердить удаление карты</button></form>{% endif %}
-            {% else %}<p>Для автопродления карту можно сохранить при оплате в ЮKassa. Данные карты не проходят через GRAF. Перед оплатой проверите сумму и срок.</p>{% endif %}
+            {% else %}<p>Для автопродления карту можно сохранить при оплате в ЮKassa. Данные карты не проходят через GRAF. Перед оплатой проверьте сумму и срок.</p>{% endif %}
           </details>{% endif %}
         {% endif %}
       </section>

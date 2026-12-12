@@ -799,6 +799,10 @@ public enum SystemAudioStatusLabels {
         return "Запись остановлена: \(reason). \(result)"
     }
 
+    /// Название микрофона, когда macOS его не назвала. Прежняя английская запись
+    /// «Default Microphone» могла сохраниться в старых записях, её тоже показываем по-русски.
+    public static let defaultMicrophoneName = "Микрофон по умолчанию"
+    public static let legacyEnglishDefaultMicrophoneName = "Default Microphone"
     public static let recordButtonTitle = "Начать запись"
     public static let recordButtonAccessibilityLabel = "Начать запись системного звука"
     public static let stopButtonTitle = "Остановить запись"

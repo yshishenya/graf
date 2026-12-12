@@ -381,7 +381,7 @@ def test_cabinet_js_keeps_fragment_state_ephemeral() -> None:
     assert "graf-checkout-renewal:" in renewal
     assert all(name in renewal for name in ("graf-time-user", "graf-workspace", "graf-time-session"))
     assert "JSON.stringify" not in renewal
-    assert script.replace(renewal, "").count("sessionStorage") == 15
+    assert script.replace(renewal, "").count("sessionStorage") == 17
     assert script.count('sessionStorage.removeItem("htmx-history-cache")') == 1
     assert script.count('sessionStorage.removeItem("htmx-current-path-for-history")') == 2
     assert "graf-summary-candidate-" in script
@@ -4435,16 +4435,17 @@ def test_cabinet_js_uses_product_facing_ellipsis_in_async_states() -> None:
     for short_upload_copy in [
         '"Загрузка"',
         '"Загрузка продолжена"',
-        '"На сервере · Обрабатываем"',
-        '"На сервере · Ждет обработки"',
-        '"Не удалось загрузить"',
+        '"Загружено · Обрабатываем"',
+        '"Загружено · В очереди на обработку"',
+        '"Не удалось загрузить. Повторите попытку"',
         '"Загрузка остановлена"',
     ]:
         assert short_upload_copy in script
 
     for actionable_upload_error in [
         'empty_media_upload: "Файл пустой"',
-        'upload_part_bytes_exceeded: "Файл слишком большой"',
+        '"Файл слишком большой"',
+        "recording_duration_exceeded:",
         'unsafe_meeting_title: "Измените название"',
         "uploadFailureMessage(failureCode)",
     ]:
@@ -4638,8 +4639,8 @@ def test_cabinet_js_owns_manual_upload_without_frontend_toolchain() -> None:
         "abort",
         "refreshMeetingList",
         "workflow_started",
-        "На сервере · Ждет обработки",
-        "На сервере · Обрабатываем",
+        "Загружено · В очереди на обработку",
+        "Загружено · Обрабатываем",
         "authUploadFailure",
         "conflictUploadFailure",
         "window.location.reload()",
@@ -5055,7 +5056,7 @@ def test_feature_191_centralizes_interaction_tokens_and_compact_upload_contract(
     assert ".calendar-provider-modal__header h2 {\n  font-size: var(--font-size-section);" in css
 
     for copy in [
-        "Загрузить файл",
+        "Загрузить запись",
         "Аудио или видео с аудиодорожкой.",
         "Перетащите файл",
         "WAV, MP3, M4A, MP4 и другие",
@@ -5268,7 +5269,9 @@ for (const embedded of [false, true]) {
   assert.equal(classes.has('is-rail-pinned'),false,'focus in main hides panel'); assert.equal(writes.length,0);
   toggle.click(); assert.equal(classes.has('is-rail-pinned'),true); assert.equal(writes.at(-1)[1],'expanded');
   overlay={}; docs.keydown({key:'Escape'}); assert.equal(classes.has('is-rail-pinned'),true);
-  overlay=null; docs.keydown({key:'Escape'}); assert.equal(classes.has('is-rail-pinned'),false); assert.equal(writes.at(-1)[1],'collapsed');
+  overlay=null; docs.keydown({key:'Escape',defaultPrevented:true}); assert.equal(classes.has('is-rail-pinned'),true,'Escape already handled by another control keeps the rail');
+      docs.keydown({key:'Escape',isComposing:true}); assert.equal(classes.has('is-rail-pinned'),true);
+      overlay=null; docs.keydown({key:'Escape'}); assert.equal(classes.has('is-rail-pinned'),false); assert.equal(writes.at(-1)[1],'collapsed');
   narrow.matches=false; narrow.change(); assert.equal(classes.has('is-rail-pinned'),false);
 }
 """

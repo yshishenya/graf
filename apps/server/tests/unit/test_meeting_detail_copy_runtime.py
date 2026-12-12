@@ -46,7 +46,7 @@ function setup({tab = 'outcomes', denied = false, missing = false, clipboard = t
   const navigator = {clipboard: clipboard ? {writeText: async text => writes.push(text)} : undefined};
   const fetch = async (url, options) => { requests.push({url, ...options}); await fetchGate.promise; return {ok:!error, json:async () => ({code:error}), text:() => textGate.promise}; };
   const recoverMeetingDetailFromResponse = async () => recovered;
-  const restoreMeetingActionFocus = () => {}, trapModalFocus = () => {}, csrfToken = '';
+  const restoreMeetingActionFocus = () => {}, trapModalFocus = () => {}, closeOnBackdropClick = () => {}, csrfToken = '';
   const window = {};
   let project;
   eval(projection + '\nproject = updateProcessingExportVisibility;');

@@ -728,7 +728,7 @@ def test_cabinet_embedded_ready_detail_keeps_playback_and_seek_controls(client) 
     assert 'data-seek-seconds="0.0"' in response.text
     assert 'data-seek-seconds="12.5"' in response.text
     assert f'href="/api/v1/cabinet/meetings/{seeds.ready_id}/downloads/audio"' in response.text
-    assert "Скачать аудио…" in response.text
+    assert "Экспорт и файлы…" in response.text
 
 
 def test_cabinet_owner_default_audio_download_has_web_embedded_parity(client) -> None:
@@ -743,7 +743,8 @@ def test_cabinet_owner_default_audio_download_has_web_embedded_parity(client) ->
     for surface, response in responses.items():
         assert response.status_code == 200, surface
         assert f'href="/api/v1/cabinet/meetings/{seeds.ready_id}/downloads/audio"' in response.text
-        assert "Скачать аудио…" in response.text
+        assert "Экспорт и файлы…" in response.text
+        assert response.text.count("Скачать запись") == 1
         assert response.text.count("Повторно обработать запись") >= 1
         assert 'data-processing-reprocess-available="true"' in response.text
 

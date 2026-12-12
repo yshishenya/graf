@@ -381,13 +381,26 @@ cp "$WORDMARK_DARK" "$APP_BUNDLE/Contents/Resources/GrafWordmarkDark.png"
 cp "$WORDMARK_DARK_2X" "$APP_BUNDLE/Contents/Resources/GrafWordmarkDark@2x.png"
 cp "$WORDMARK_LIGHT" "$APP_BUNDLE/Contents/Resources/GrafWordmarkLight.png"
 cp "$WORDMARK_LIGHT_2X" "$APP_BUNDLE/Contents/Resources/GrafWordmarkLight@2x.png"
+# Пустые ресурсы ru/en нужны, чтобы AppKit выбрал русские системные строки
+# (меню, окна выбора файла, «О программе») на русской macOS.
+for localization in ru en; do
+  mkdir -p "$APP_BUNDLE/Contents/Resources/$localization.lproj"
+  printf '/* GRAF: системные строки берутся из macOS на выбранном языке. */\n' \
+    > "$APP_BUNDLE/Contents/Resources/$localization.lproj/InfoPlist.strings"
+done
+
 cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key>
-  <string>en</string>
+  <string>ru</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>ru</string>
+    <string>en</string>
+  </array>
   <key>CFBundleExecutable</key>
   <string>GRAF</string>
   <key>CFBundleDisplayName</key>

@@ -3007,7 +3007,7 @@ public struct DesktopUploadQueueSummary: Equatable, Sendable {
         case LocalRecordingFailureReason.emptyRequiredTrack.rawValue,
              LocalRecordingFailureReason.noFrames.rawValue,
              LocalRecordingFailureReason.stoppedBeforeFrames.rawValue:
-            return "в записи нет достаточного аудио для транскрибации"
+            return "в записи недостаточно звука, чтобы получить текст"
         case LocalRecordingFailureReason.protectedAudioBlocked.rawValue:
             return "защищенный звук не отправляется на сервер"
         case LocalRecordingFailureReason.captureFailed.rawValue,

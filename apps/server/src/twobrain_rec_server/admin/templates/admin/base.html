@@ -46,10 +46,11 @@
         {% if view is defined and view.navigation is defined %}
           <nav class="nav admin-nav" aria-label="Админ-навигация">
             {% for item in view.navigation.items %}
-              <a class="admin-nav__link{% if item.id == view.navigation.active %} active is-active{% endif %}" href="{{ item.href }}">{{ item.label }}</a>
+              <a class="admin-nav__link{% if item.id == view.navigation.active %} active is-active{% endif %}" href="{{ item.href }}"{% if item.id == view.navigation.active %} aria-current="page"{% endif %}>{{ item.label }}</a>
             {% endfor %}
           </nav>
         {% endif %}
+        <a class="admin-nav__back" href="/meetings">В кабинет</a>
       </aside>
       <main id="admin-main" class="main admin-main" tabindex="-1">
         <header class="topline admin-header">
@@ -59,6 +60,15 @@
             {% block subtitle %}{% endblock %}
           </div>
         </header>
+        {% if flash %}
+          <div class="admin-flash">
+            {% if flash.kind == "error" %}
+              <p class="notice notice--error" role="alert">{{ flash.text }}</p>
+            {% else %}
+              <p class="notice notice--success" role="status">{{ flash.text }}</p>
+            {% endif %}
+          </div>
+        {% endif %}
         {% block content %}{% endblock %}
       </main>
     </div>

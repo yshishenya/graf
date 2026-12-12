@@ -894,21 +894,21 @@ public enum UploadItemState: String, Codable, CaseIterable, Sendable {
         case .saving:
             return "Сохраняется"
         case .queued:
-            return "Ожидает загрузки"
+            return "Ожидает отправки"
         case .uploading:
-            return "Загружается"
+            return "Отправляется"
         case .retrying:
-            return "Повторяем загрузку"
+            return "Повторяем отправку"
         case .uploaded:
-            return "Загружено"
+            return "Отправлено"
         case .degraded:
-            return "Загрузка с ограничениями"
+            return "Отправка с ограничениями"
         case .failed:
-            return "Загрузка не удалась"
+            return "Отправка не удалась"
         case .blocked:
             return "Нужна проверка"
         case .terminalDeleted:
-            return "Закрыто"
+            return "Удалено"
         }
     }
 
@@ -1319,7 +1319,7 @@ public enum DesktopSyncConflictState: String, Codable, CaseIterable, Sendable {
         case .localFilesMissing, .localChecksumChanged:
             return "локальные файлы изменились, нужна проверка"
         case .queueDocumentMalformed, .queueSchemaMigrationBlocked:
-            return "очередь загрузки требует проверки"
+            return "очередь отправки требует проверки"
         case .serverMeetingDeleted:
             return "запись удалена на сервере, нужна проверка"
         case .accessRevoked, .authRequired, .staleDeviceIdentity:
@@ -1327,7 +1327,7 @@ public enum DesktopSyncConflictState: String, Codable, CaseIterable, Sendable {
         case .serverExpectedMetadataMismatch, .serverRangesInconsistent:
             return "данные на устройстве и сервере не совпадают"
         case .uploadSessionExpired:
-            return "сеанс загрузки устарел, создадим новый"
+            return "сеанс отправки устарел, создадим новый"
         case .processingFailed, .processingBlocked:
             return "обработка на сервере остановлена"
         case .retentionExpired:

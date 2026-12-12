@@ -23,7 +23,7 @@ const asset = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/static
         assert.equal(await page.locator('[data-detail-panel="recording"]').isVisible(), true);
         assert.match(await page.locator('[data-playback-live-status]').textContent(), /00:12/);
       } else {
-        assert.match(await page.locator('[data-playback-live-status]').textContent(), /ревизии недоступен/);
+        assert.match(await page.locator('[data-playback-live-status]').textContent(), /версии недоступен/);
         assert.equal(await page.locator('[data-transcript-turn]').isVisible(), false);
       }
       await page.close();

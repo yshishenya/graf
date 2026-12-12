@@ -4,7 +4,7 @@ from html import escape
 
 from twobrain_rec_server.api.schemas import ArtifactEgressState, MeetingReviewResponse
 from twobrain_rec_server.auth.csrf import CSRF_FORM_FIELD_NAME
-from twobrain_rec_server.cabinet.rendering_shared import _base_path, _ui_text
+from twobrain_rec_server.cabinet.rendering_shared import _base_path, _ui_state_text, _ui_text
 from twobrain_rec_server.cabinet.templates import render_icon, render_template
 from twobrain_rec_server.cabinet.user_time import format_user_datetime
 from twobrain_rec_server.deletion.report import BOUNDED_DELETE_COPY
@@ -32,17 +32,11 @@ def _render_artifact_state(review: MeetingReviewResponse, artifact: ArtifactEgre
     reason = (
         f'<span class="muted">{escape(_ui_text(artifact.reason))}</span>' if artifact.reason else ""
     )
-    if artifact.state == "available" and artifact.artifact_class != "package":
-        action = (
-            f'<a class="mini-link" href="/api/v1/cabinet/meetings/{review.meeting.meeting_id}/downloads/'
-            f'{escape(artifact.artifact_class)}">{escape(_ui_text("Download"))}</a>'
-        )
-    elif artifact.state == "available":
+    # Files are fetched in one place, the "Экспорт и файлы" dialog; this list only reports state.
+    if artifact.state == "available" and artifact.artifact_class == "package":
         action = f'<span class="chip available">{escape(_ui_text("Export ready"))}</span>'
     else:
-        action = (
-            f'<span class="chip {escape(artifact.state)}">{escape(_ui_text(artifact.state))}</span>'
-        )
+        action = f'<span class="chip {escape(artifact.state)}">{escape(_ui_state_text(artifact.state))}</span>'
     return f"""
       <div class="state-row">
         <span><strong>{label}</strong><br>{reason}</span>
@@ -97,7 +91,7 @@ def _render_activity(review: MeetingReviewResponse) -> str:
     rows = "".join(
         f"""
         <div class="activity-item">
-          <div class="state-row"><strong>{escape(_ui_text(item.event_type))}</strong><span class="chip {escape(item.outcome)}">{escape(_ui_text(item.outcome))}</span></div>
+          <div class="state-row"><strong>{escape(_ui_text(item.event_type))}</strong><span class="chip {escape(item.outcome)}">{escape(_ui_state_text(item.outcome))}</span></div>
           <div class="muted">{escape(_ui_text(item.actor_label))} · {escape(format_user_datetime(item.created_at, show_zone=True))}</div>
         </div>
         """

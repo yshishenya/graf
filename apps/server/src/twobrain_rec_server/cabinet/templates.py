@@ -17,6 +17,7 @@ from twobrain_rec_server.cabinet.user_time import (
     user_time_element,
     viewer_time_context,
 )
+from twobrain_rec_server.cabinet.view_models import format_duration
 from twobrain_rec_server.templates import (
     html_response,
     package_path,
@@ -96,6 +97,7 @@ def render_template(template_name: str, **context: Any) -> str:
         get_cabinet_templates(),
         template_name,
         format_user_datetime=format_user_datetime,
+        format_duration=format_duration,
         user_time_element=user_time_element,
         display_timezone_name=display_timezone_name,
         time_reload_allowed=time_reload_allowed,

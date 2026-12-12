@@ -8,6 +8,20 @@ public struct MeetingDetectionSettingsView: View {
     public static let pageTitle = "Запись встреч"
     public static let autoRecordSectionTitle = "Автозапись для приложений"
     public static let applyToAllTitle = "Для всех приложений"
+    /// Что значит выбранное правило. Нужно, чтобы «Всегда» не включало автозапись молча.
+    public static func ruleExplanation(for rule: AutomaticRecordingRule?) -> String? {
+        switch rule {
+        case .always:
+            return "«Всегда»: GRAF начинает запись сразу, как находит встречу в этих приложениях, без карточки и отсчёта."
+        case .ask:
+            return "«Записывать после отсчёта»: GRAF покажет карточку на 8 секунд, и запись начнётся сама, если вы не откажетесь."
+        case .never:
+            return "«Никогда»: GRAF не записывает встречи в этих приложениях сам. Начать запись можно вручную."
+        case nil:
+            return nil
+        }
+    }
+
     private let store: MeetingDetectionSettingsStore
     private let registryStore: MeetingTargetRegistryStore
     private let notificationCenter: NotificationCenter
@@ -65,7 +79,7 @@ public struct MeetingDetectionSettingsView: View {
                     Text(Self.pageTitle)
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(.primary)
-                    Text("«Спрашивать»: запись начнется через 8 секунд, если не отказаться.")
+                    Text(Self.ruleExplanation(for: .ask) ?? "")
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -99,6 +113,12 @@ public struct MeetingDetectionSettingsView: View {
                             Text("Для приложений выбраны разные правила.")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
+                        } else if !promptCapableTargets.isEmpty,
+                                  let explanation = Self.ruleExplanation(for: bulkRuleBinding.wrappedValue) {
+                            Text(explanation)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
 
@@ -284,7 +304,7 @@ public enum LocalSettingsSection: String, CaseIterable, Equatable, Sendable {
         case .recording: "Запись"
         case .notifications: "Уведомления"
         case .calendar: "Календарь"
-        case .billing: "Биллинг"
+        case .billing: "Оплата"
         }
     }
 

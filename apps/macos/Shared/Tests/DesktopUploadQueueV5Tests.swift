@@ -2272,7 +2272,7 @@ final class DesktopUploadQueueTests: XCTestCase {
             try service.localPlaybackURL(itemId: item.id).standardizedFileURL.resolvingSymlinksInPath(),
             package.reviewURL.standardizedFileURL.resolvingSymlinksInPath()
         )
-        XCTAssertEqual(LocalRecordingPresentation.from(.blocked).detail, "Локальная запись заблокирована")
+        XCTAssertEqual(LocalRecordingPresentation.from(.blocked).detail, "Сбой при обработке звука. Прослушайте запись и проверьте, сохранилась ли нужная часть.")
         XCTAssertEqual(SystemAudioStatusLabels.captureFailureDetail(
             failureCode: "aec_capture_failed",
             hasPlayableFragment: (try? service.localPlaybackURL(itemId: item.id)) != nil),
@@ -2334,7 +2334,7 @@ final class DesktopUploadQueueTests: XCTestCase {
         XCTAssertFalse(row.canOpen)
         XCTAssertFalse(row.showsPartialDuration)
         XCTAssertThrowsError(try service.localPlaybackURL(itemId: item.id))
-        XCTAssertEqual(LocalRecordingPresentation.from(.failed).detail, "Запись завершилась с ошибкой")
+        XCTAssertEqual(LocalRecordingPresentation.from(.failed).detail, "Откройте запись и проверьте, что сохранилось. Если звука нет, запишите заново.")
         XCTAssertEqual(SystemAudioStatusLabels.captureFailureDetail(
             failureCode: "aec_capture_failed",
             hasPlayableFragment: (try? service.localPlaybackURL(itemId: item.id)) != nil),

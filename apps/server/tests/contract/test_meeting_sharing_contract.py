@@ -6,7 +6,6 @@ from pathlib import Path
 import httpx
 import pytest
 import urllib3
-from jinja2 import Template
 from sqlalchemy import select
 from temporalio.client import Client
 
@@ -53,19 +52,49 @@ def test_share_fragment_is_meeting_bound_and_has_truthful_capability_copy() -> N
     assert "Только итоги" in source
 
 
-def test_share_dialog_audio_link_uses_the_scope_of_the_meeting() -> None:
-    template = Template(FRAGMENT.read_text(encoding="utf-8"))
+def test_share_dialog_has_no_download_links_and_points_to_the_single_export_place() -> None:
+    from twobrain_rec_server.cabinet.templates import render_template
+
+    meeting_id = "11111111-1111-4111-8111-111111111111"
+    artifact = {"artifact_class": "audio", "action": "download", "state": "available"}
+    for workspace_id in (None, "22222222-2222-4222-8222-222222222222"):
+        html = render_template(
+            "cabinet/fragments/meeting_share.html",
+            meeting_id=meeting_id, artifacts=[artifact], share_workspace_id=workspace_id,
+        )
+        assert "/downloads/" not in html
+        assert "data-sharing-open-export" in html and "Экспорт и файлы" in html
+
+
+def test_export_dialog_is_the_one_place_for_files_and_keeps_the_audio_scope() -> None:
+    from types import SimpleNamespace
+
+    from twobrain_rec_server.api.schemas import (
+        ContentExportCapabilityResponse,
+        ContentExportReadiness,
+    )
+    from twobrain_rec_server.cabinet.rendering import _render_content_export_dialog
+
     meeting_id = "11111111-1111-4111-8111-111111111111"
     workspace_id = "22222222-2222-4222-8222-222222222222"
-    artifact = {"artifact_class": "audio", "action": "download", "state": "available"}
-    own = template.render(meeting_id=meeting_id, artifacts=[artifact])
-    shared = template.render(meeting_id=meeting_id, artifacts=[artifact], share_workspace_id=workspace_id)
-    denied = template.render(
-        meeting_id=meeting_id, artifacts=[{**artifact, "action": "none"}], share_workspace_id=workspace_id,
+    ready = ContentExportReadiness(state="available")
+    review = SimpleNamespace(
+        meeting=SimpleNamespace(meeting_id=meeting_id),
+        transcript=SimpleNamespace(available=True),
+        content_exports=ContentExportCapabilityResponse(
+            transcript=ready, summary=ready, combined=ready,
+            formats={"transcript": ["txt"], "summary": ["txt"], "combined": ["txt"]},
+            duration_seconds=60,
+        ),
     )
-    assert f'href="/api/v1/cabinet/meetings/{meeting_id}/downloads/audio"' in own
-    assert f'href="/api/v1/cabinet/shared-meetings/{meeting_id}/downloads/audio?workspace_id={workspace_id}"' in shared
-    assert f'href="/api/v1/cabinet/meetings/{meeting_id}/downloads/audio' not in shared
+    own_href = f"/api/v1/cabinet/meetings/{meeting_id}/downloads/audio"
+    shared_href = f"/api/v1/cabinet/shared-meetings/{meeting_id}/downloads/audio?workspace_id={workspace_id}"
+    own = _render_content_export_dialog(review, csrf_token="synthetic", embedded=False, audio_download_href=own_href)
+    shared = _render_content_export_dialog(review, csrf_token="synthetic", embedded=False, audio_download_href=shared_href)
+    denied = _render_content_export_dialog(review, csrf_token="synthetic", embedded=False, audio_download_href=None)
+    assert "Экспорт и файлы" in own and f'href="{own_href}"' in own
+    assert f'href="{shared_href.replace("&", "&amp;")}"' in shared or f'href="{shared_href}"' in shared
+    assert f'href="{own_href}"' not in shared
     assert "/downloads/audio" not in denied
 
 
@@ -214,7 +243,10 @@ def test_recipient_lookup_never_imports_contacts_or_grants_access(client, monkey
 @pytest.mark.browser
 def test_browser_recipient_selection_never_requests_contacts_or_sends(tmp_path):
     page = tmp_path / "share.html"
-    page.write_text(Template(FRAGMENT.read_text(encoding="utf-8")).render(
+    from twobrain_rec_server.cabinet.templates import render_template
+
+    page.write_text(render_template(
+        "cabinet/fragments/meeting_share.html",
         meeting_id="synthetic-meeting", share_workspace_id="synthetic-workspace",
     ), encoding="utf-8")
     script = Path(__file__).parents[1] / "browser/share-recipient-privacy.test.cjs"

@@ -129,7 +129,7 @@ async def read_admin_audit_journal(
         object_kind=object_kind,
         object_id=object_id,
         outcome=outcome,
-        limit=limit,
+        limit=limit + 1,
     )
     auth_events = await _auth_events(
         db,
@@ -141,7 +141,7 @@ async def read_admin_audit_journal(
         object_kind=object_kind,
         object_id=object_id,
         outcome=outcome,
-        limit=limit,
+        limit=limit + 1,
     )
     egress_events = await _egress_events(
         db,
@@ -153,7 +153,7 @@ async def read_admin_audit_journal(
         object_kind=object_kind,
         object_id=object_id,
         outcome=outcome,
-        limit=limit,
+        limit=limit + 1,
     )
     lifecycle_events = await _lifecycle_events(
         db,
@@ -165,8 +165,9 @@ async def read_admin_audit_journal(
         object_kind=object_kind,
         object_id=object_id,
         outcome=outcome,
-        limit=limit,
+        limit=limit + 1,
     )
+    # Each source is asked for one extra row, so "more than the limit" is detectable.
     entries = [
         {
             "event_id": str(event.id),
@@ -238,6 +239,8 @@ async def read_admin_audit_journal(
     entries.sort(key=lambda item: str(item["created_at"] or ""), reverse=True)
     return {
         "entries": entries[:limit],
+        "limit": limit,
+        "truncated": len(entries) > limit,
         "freshness": "source_backed",
         "filters": {
             "date_from": date_from.isoformat() if date_from else None,

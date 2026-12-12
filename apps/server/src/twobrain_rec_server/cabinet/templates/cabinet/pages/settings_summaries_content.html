@@ -1,3 +1,4 @@
+{% import "cabinet/components/icons.html" as icons %}
 {% import "cabinet/components/primitives.html" as ui %}
 <main id="cabinet-main" class="cabinet-main" tabindex="-1">
   <div class="cabinet-workspace settings-page">
@@ -31,7 +32,7 @@
         <form data-summary-template-form>
           <div class="summary-format-dialog__header">
             <div><h2 id="summary-template-dialog-title" data-summary-template-dialog-title>Новый формат</h2></div>
-            <button type="button" class="icon-button" data-summary-template-dialog-close aria-label="Закрыть">×</button>
+            <button type="button" class="icon-button" data-summary-template-dialog-close aria-label="Закрыть">{{ icons.icon("x") }}</button>
           </div>
           <label>Название<input name="name" maxlength="80" required autocomplete="off"></label>
           <label>Что включить в итоги<textarea name="purpose" maxlength="240" required rows="2" placeholder="Например, решения команды и задачи на следующую неделю"></textarea></label>
@@ -56,14 +57,14 @@
       </dialog>
     </section>
     <section class="settings-section summary-sharing-settings" data-summary-sharing-settings aria-labelledby="summary-sharing-settings-title">
-      <h2 id="summary-sharing-settings-title">Отправка участникам</h2>
-      <label class="settings-control-row"><span class="settings-control-row__copy"><strong>Предлагать отправить итоги</strong><span class="settings-control-row__description">Когда итоги готовы, покажем действие «Отправить участникам».</span></span><input type="checkbox" data-summary-pref-ask disabled></label>
+      <h2 id="summary-sharing-settings-title">Отправка итогов</h2>
+      <label class="settings-control-row"><span class="settings-control-row__copy"><strong>Предлагать отправить итоги</strong><span class="settings-control-row__description">Когда итоги готовы, покажем действие «Отправить итоги».</span></span><input type="checkbox" data-summary-pref-ask disabled></label>
       <label class="settings-control-row"><span class="settings-control-row__copy"><strong>Приостановить автоотправку</strong><span class="settings-control-row__description">Новые автоматические письма не отправятся. После возобновления отмененные отправки останутся отмененными.</span></span><input type="checkbox" data-summary-pref-pause disabled></label>
-      <p class="muted">Автоотправка включается отдельно в окне «Поделиться итогами» для встречи или следующих встреч серии.</p>
+      <p class="muted">Автоотправка включается отдельно в окне «Поделиться встречей» (блок «Отправить итоги по почте») для встречи или следующих встреч серии.</p>
       <h3>Автоотправка включена</h3><ul data-summary-pref-rules></ul>
       <h3>Ожидают отправки</h3><ul data-summary-pref-queue></ul>
       <p data-summary-pref-status role="status" aria-live="polite" aria-atomic="true"></p>
-      <noscript><a href="/api/v1/cabinet/summary-sharing/preferences/form">Изменить отправку участникам</a></noscript>
+      <noscript><a href="/api/v1/cabinet/summary-sharing/preferences/form">Изменить отправку итогов</a></noscript>
     </section>
     </div>
   </div>

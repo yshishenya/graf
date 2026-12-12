@@ -84,6 +84,51 @@ from twobrain_rec_server.outcomes.templates import (
     BUILT_IN_TEMPLATES,
 )
 
+MEETING_LIST_PAGE_SIZE = 50
+MEETING_LIST_MAX_LIMIT = 200
+# Пока идет обработка, список обновляется сначала часто, потом реже.
+MEETING_LIST_POLL_FAST_STEPS = 60
+MEETING_LIST_POLL_MEDIUM_STEPS = 160
+
+
+def meeting_list_poll_interval_seconds(step: int) -> int:
+    if step < MEETING_LIST_POLL_FAST_STEPS:
+        return 1
+    if step < MEETING_LIST_POLL_MEDIUM_STEPS:
+        return 3
+    return 10
+
+
+@dataclass(frozen=True, slots=True)
+class ManualUploadLimits:
+    """Реальные ограничения загрузки с сервера; None означает «не знаем точно»."""
+
+    max_bytes: int | None = None
+    max_duration_seconds: int | None = None
+
+
+def manual_upload_limits_from_settings(settings: object) -> ManualUploadLimits:
+    def positive_int(name: str) -> int | None:
+        value = getattr(settings, name, None)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+    return ManualUploadLimits(
+        max_bytes=positive_int("max_upload_part_bytes"),
+        max_duration_seconds=positive_int("max_recording_duration_seconds"),
+    )
+
+
+def format_decimal_bytes(value: int) -> str:
+    """Размер в байтах, КБ, МБ, ГБ, ТБ по основанию 1000, как в остальном кабинете."""
+    amount = float(max(0, value))
+    unit = "байт"
+    for unit in ("байт", "КБ", "МБ", "ГБ", "ТБ"):
+        if round(amount, 2) < 1000 or unit == "ТБ":
+            break
+        amount /= 1000
+    label = f"{amount:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+    return f"{label} {unit}"
+
 
 @dataclass(frozen=True, slots=True)
 class AccountMergePresentation:
@@ -265,6 +310,9 @@ def render_meeting_list_page(
     poll_url: str | None = None,
     product_analytics_provider: dict[str, object] | None = None,
     profile=None,
+    limit: int = MEETING_LIST_PAGE_SIZE,
+    poll_step: int = 0,
+    upload_limits: ManualUploadLimits | None = None,
 ) -> str:
     query_value = " ".join((response.filters.q or "").split())
     sort_value = cabinet_view_models.normalize_meeting_list_sort(response.filters.sort)
@@ -280,7 +328,12 @@ def render_meeting_list_page(
         filter_reset_url=f"{_base_path(embedded)}?sort={sort_value}",
         list_region=trusted_component_html(
             _render_meeting_list_region(
-                response, embedded=embedded, csrf_token=csrf_token, poll_url=poll_url
+                response,
+                embedded=embedded,
+                csrf_token=csrf_token,
+                poll_url=poll_url,
+                limit=limit,
+                poll_step=poll_step,
             ),
             source="meeting_list.region",
         ),
@@ -291,6 +344,7 @@ def render_meeting_list_page(
             _render_manual_upload_fragment(
                 embedded=embedded,
                 csrf_token=csrf_token,
+                upload_limits=upload_limits,
             ),
             source="meeting_list.manual_upload",
         ),
@@ -420,7 +474,7 @@ def render_summary_sharing_form(*, meeting_id, csrf_token, template_key, share_w
     if share_workspace_id is not None:
         action += f"?workspace_id={share_workspace_id}"
     return _page_shell(
-        "Поделиться итогами", embedded=False, csrf_token=csrf_token,
+        "Поделиться встречей", embedded=False, csrf_token=csrf_token,
         content_template="cabinet/pages/summary_sharing_form_content.html",
         meeting_id=meeting_id, template_key=template_key, form_action=action,
         link=link, batch=batch, error=error, idempotency_key=idempotency_key or str(uuid4()),
@@ -517,9 +571,7 @@ def render_settings_page(
     profile_result: str | None = None,
     preferences_result: str | None = None,
     provider_unlink_result: str | None = None,
-    account_active: str = "profile",
     notification_preferences: object | None = None,
-    show_account_navigation: bool = False,
     billing_return_path: str | None = None,
 ) -> str:
     billing_return_path = safe_billing_return_path(billing_return_path)
@@ -650,9 +702,7 @@ def render_settings_page(
         "preferences_result": {"saved": "Настройки языка, часового пояса и темы сохранены."}.get(
             preferences_result
         ),
-        "account_active": account_active,
         "notification_preferences": notification_preferences or NotificationPreferences(),
-        "show_account_navigation": show_account_navigation,
     }
     return _page_shell(
         titles[resolved_category],
@@ -769,8 +819,12 @@ def render_meeting_list_fragment(
     *,
     embedded: bool = False,
     poll_url: str | None = None,
+    limit: int = MEETING_LIST_PAGE_SIZE,
+    poll_step: int = 0,
 ) -> str:
-    return _render_meeting_list_region(response, embedded=embedded, poll_url=poll_url)
+    return _render_meeting_list_region(
+        response, embedded=embedded, poll_url=poll_url, limit=limit, poll_step=poll_step
+    )
 
 
 def render_calendar_settings_page(
@@ -903,12 +957,92 @@ def calendar_connection_result_from_problem(code: str | None) -> str:
     return result_map.get(code or "", "failed")
 
 
+def _meeting_list_more_url(*, embedded: bool, poll_url: str | None, next_limit: int) -> str:
+    """URL того же списка (с поиском и фильтрами), но с большим лимитом."""
+    base = _base_path(embedded)
+    query_items: list[tuple[str, str]] = []
+    if poll_url:
+        parts = urlsplit(poll_url)
+        query_items = [
+            (key, value)
+            for key, value in parse_qs(parts.query, keep_blank_values=True).items()
+            for value in value
+            if key not in {"limit", "poll"} and value != ""
+        ]
+    query_items.append(("limit", str(next_limit)))
+    return f"{base}?{urlencode(query_items)}#meeting-list-first-new"
+
+
+def _render_meeting_list_more(
+    response: MeetingListResponse,
+    *,
+    embedded: bool,
+    poll_url: str | None,
+    limit: int,
+    sort_value: str,
+) -> str:
+    """Подпись о том, что список обрезан, и кнопка «Показать ещё»."""
+    if not response._has_more:
+        return ""
+    shown = len(response.items)
+    newest_first = sort_value in {"started_desc", "updated_desc"}
+    summary = (
+        f"Показаны последние {shown} встреч."
+        if newest_first
+        else f"Показаны первые {shown} встреч."
+    )
+    if limit >= MEETING_LIST_MAX_LIMIT:
+        return (
+            '<p class="meeting-list-more muted" data-meeting-list-more>'
+            f"{summary} Уточните поиск или фильтры, чтобы найти остальные.</p>"
+        )
+    next_limit = min(max(limit, MEETING_LIST_PAGE_SIZE) + MEETING_LIST_PAGE_SIZE, MEETING_LIST_MAX_LIMIT)
+    href = escape(_meeting_list_more_url(embedded=embedded, poll_url=poll_url, next_limit=next_limit))
+    return (
+        '<p class="meeting-list-more" data-meeting-list-more>'
+        f'<span class="muted">{summary}</span> '
+        f'<a class="button" data-meeting-list-more-link href="{href}">Показать еще</a></p>'
+    )
+
+
+def _mark_first_new_meeting_row(rows: list[str], *, limit: int) -> list[str]:
+    """Помечает первую встречу из новой порции, чтобы после «Показать ещё» пролистать к ней."""
+    previous_limit = limit - MEETING_LIST_PAGE_SIZE
+    if previous_limit <= 0 or previous_limit >= len(rows):
+        return rows
+    marked = list(rows)
+    marked[previous_limit] = marked[previous_limit].replace(
+        '<li class="meeting-row', '<li id="meeting-list-first-new" class="meeting-row', 1
+    )
+    return marked
+
+
+def _render_meeting_list_empty(*, embedded: bool) -> str:
+    upload_button = (
+        '<button class="button primary" type="button" data-manual-upload-open>'
+        f'{render_icon("upload")}<span>Загрузить запись</span></button>'
+    )
+    if embedded:
+        copy = "Начните запись в приложении или загрузите готовую запись."
+        actions = upload_button
+    else:
+        copy = "Загрузите готовую запись. Записывать встречи можно в приложении GRAF."
+        actions = upload_button + '<a class="button" href="/download">Скачать приложение</a>'
+    return (
+        '<div class="empty-state"><strong>Пока нет встреч</strong>'
+        f"<span>{copy}</span>"
+        f'<span class="empty-state__actions">{actions}</span></div>'
+    )
+
+
 def _render_meeting_list_region(
     response: MeetingListResponse,
     *,
     embedded: bool,
     csrf_token: str | None = None,
     poll_url: str | None = None,
+    limit: int = MEETING_LIST_PAGE_SIZE,
+    poll_step: int = 0,
 ) -> str:
     query_value = " ".join((response.filters.q or "").split())
     has_refinement = bool(query_value or response.filters.status or response.filters.access)
@@ -916,15 +1050,19 @@ def _render_meeting_list_region(
     time_basis: cabinet_view_models.MeetingListTimeBasis = (
         "updated" if sort_value in {"updated_desc", "updated_asc"} else "meeting"
     )
-    rows = "\n".join(
-        _render_meeting_row(
-            item,
-            embedded=embedded,
-            csrf_token=csrf_token,
-            time_basis=time_basis,
-        )
-        for item in response.items
+    row_markup = _mark_first_new_meeting_row(
+        [
+            _render_meeting_row(
+                item,
+                embedded=embedded,
+                csrf_token=csrf_token,
+                time_basis=time_basis,
+            )
+            for item in response.items
+        ],
+        limit=limit,
     )
+    rows = "\n".join(row_markup)
     if rows:
         list_content = f'<ol class="meeting-list" role="list" aria-label="Встречи">{rows}</ol>'
     else:
@@ -934,11 +1072,13 @@ def _render_meeting_list_region(
                 "<span>Измените запрос или сбросьте фильтры.</span></div>"
             )
         else:
-            list_content = (
-                '<div class="empty-state"><strong>Пока нет встреч</strong>'
-                "<span>Начните запись или загрузите готовый файл.</span></div>"
-            )
-    poll_attrs = _meeting_list_poll_attrs(response, poll_url=poll_url, poll_empty=embedded)
+            list_content = _render_meeting_list_empty(embedded=embedded)
+    more_content = _render_meeting_list_more(
+        response, embedded=embedded, poll_url=poll_url, limit=limit, sort_value=sort_value
+    )
+    poll_attrs = _meeting_list_poll_attrs(
+        response, poll_url=poll_url, poll_empty=embedded, poll_step=poll_step
+    )
     result_count_copy = (
         f"Найдено: больше {len(response.items)}"
         if response._has_more
@@ -962,6 +1102,7 @@ def _render_meeting_list_region(
         <section class="list-card cabinet-card" aria-label="Встречи" data-meeting-list{poll_attrs}>
           {list_content}
         </section>
+        {more_content}
       </div>
     """
     return render_template(
@@ -974,29 +1115,67 @@ def _render_manual_upload_fragment(
     *,
     embedded: bool,
     csrf_token: str | None,
+    upload_limits: ManualUploadLimits | None = None,
 ) -> str:
     base_path = _base_path(embedded)
+    limits = upload_limits or ManualUploadLimits()
+    limit_parts = []
+    if limits.max_bytes:
+        limit_parts.append(f"размер до {format_decimal_bytes(limits.max_bytes)}")
+    if limits.max_duration_seconds:
+        limit_parts.append(
+            f"длительность до {cabinet_view_models.format_duration(limits.max_duration_seconds)}"
+        )
     return render_template(
         "cabinet/fragments/manual_upload.html",
         embedded=embedded,
         upload_available=bool(csrf_token),
         upload_endpoint="/api/v1/cabinet/media-uploads",
         media_accept=MANUAL_MEDIA_UPLOAD_ACCEPT,
+        upload_max_bytes=limits.max_bytes,
+        upload_max_duration_seconds=limits.max_duration_seconds,
+        upload_max_bytes_label=format_decimal_bytes(limits.max_bytes) if limits.max_bytes else "",
+        upload_max_duration_label=(
+            cabinet_view_models.format_duration(limits.max_duration_seconds)
+            if limits.max_duration_seconds
+            else ""
+        ),
+        upload_limits_label=(", ".join(limit_parts)[:1].upper() + ", ".join(limit_parts)[1:]),
         detail_base_path=base_path,
         login_href=f"/login?next={base_path}",
     )
 
 
+def _without_query_keys(url: str, keys: frozenset[str]) -> str:
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+    kept = [
+        (key, value)
+        for key, value in parse_qs(parts.query, keep_blank_values=True).items()
+        for value in value
+        if key not in keys
+    ]
+    query = urlencode(kept)
+    return f"{parts.path}?{query}" if query else parts.path
+
+
 def _meeting_list_poll_attrs(
-    response: MeetingListResponse, *, poll_url: str | None, poll_empty: bool
+    response: MeetingListResponse,
+    *,
+    poll_url: str | None,
+    poll_empty: bool,
+    poll_step: int = 0,
 ) -> str:
     if not poll_url:
         return ""
     if not _meeting_list_should_poll(response, poll_empty=poll_empty):
         return ""
-    hx_get = escape(poll_url)
+    hx_get = escape(_without_query_keys(poll_url, frozenset({"poll"})))
+    interval = meeting_list_poll_interval_seconds(max(0, poll_step))
     return (
-        f' data-upload-progress-poll hx-get="{hx_get}" hx-trigger="every 1s" '
+        f' data-upload-progress-poll hx-get="{hx_get}" hx-trigger="every {interval}s" '
+        f'hx-vals=\'{{"poll": {max(0, poll_step) + 1}}}\' '
         'hx-target="#meeting-list-region" hx-select="#meeting-list-region" hx-swap="outerHTML"'
     )
 
@@ -1287,6 +1466,7 @@ def _render_meeting_detail_content(
         current_summary_format_template_id=(str(review.template.template_id or "")),
         summary_settings_href=_settings_path(embedded) + "#summary-formats",
         audio_download_available=(review.governance.download.state == "available"),
+        export_dialog_available=review.content_exports is not None,
         audio_download_href=audio_download_href,
         outcomes=trusted_component_html(
             _render_notes_outcomes(review, result_view_proofs=result_view_proofs),
@@ -1358,6 +1538,11 @@ def _render_meeting_detail_content(
                 csrf_token=csrf_token,
                 embedded=embedded,
                 endpoint=content_export_endpoint,
+                audio_download_href=(
+                    audio_download_href
+                    if review.governance.download.state == "available"
+                    else None
+                ),
             ),
             source="meeting_detail.content_export_dialog",
         ),
@@ -1469,7 +1654,7 @@ def _render_meeting_workspace_actions(
     if shared_workspace_id is not None:
         form_query["workspace_id"] = str(shared_workspace_id)
     form_url += "?" + urlencode(form_query)
-    form_link = f'<noscript><a href="{escape(form_url)}">Поделиться итогами</a></noscript>' if share_available else ""
+    form_link = f'<noscript><a href="{escape(form_url)}">Поделиться встречей</a></noscript>' if share_available else ""
     more_action = ""
     if more_actions_available:
         more_action = """
@@ -1491,6 +1676,7 @@ def _render_content_export_dialog(
     csrf_token: str | None,
     embedded: bool,
     endpoint: str | None = None,
+    audio_download_href: str | None = None,
 ) -> str:
     capability = review.content_exports
     if capability is None:
@@ -1580,6 +1766,12 @@ def _render_content_export_dialog(
     outcome_id = str(capability.outcome_set_id or "")
     submit_label = "Сохранить…" if embedded else "Скачать файл"
     delivery_mode = "save" if embedded else "download"
+    audio_row = (
+        '<div class="content-export-file-row"><span>Аудиозапись</span>'
+        f'<a class="mini-link" href="{escape(audio_download_href)}">Скачать запись</a></div>'
+        if audio_download_href
+        else ""
+    )
     return f"""
       <dialog id="content-export-dialog" class="content-export-dialog" data-content-export-dialog aria-labelledby="content-export-title">
         <form
@@ -1593,7 +1785,7 @@ def _render_content_export_dialog(
           {format_data}
         >
           <header class="content-export-header">
-            <h2 id="content-export-title" tabindex="-1" data-export-dialog-title>Сохранить файл</h2>
+            <h2 id="content-export-title" tabindex="-1" data-export-dialog-title>Экспорт и файлы</h2>
             <button type="button" class="icon-button content-export-close" aria-label="Закрыть экспорт" data-export-dialog-close>{_ui_icon("x")}</button>
           </header>
           <div class="content-export-body">
@@ -1613,6 +1805,7 @@ def _render_content_export_dialog(
                 <button type="button" class="quiet content-export-copy" data-export-copy>Скопировать текст</button>
               </div>
             </details>
+            {audio_row}
           </div>
           <footer class="content-export-footer">
             <p class="content-export-status" data-export-status role="status" aria-live="polite" aria-atomic="true"></p>
@@ -1682,7 +1875,7 @@ def _notes_source_label(source_basis: str) -> str:
         "not_supported": "не поддерживается",
         "policy_deferral": "отложено политикой",
         "transcript_only": "только расшифровка",
-        "processing_status": "статус обработки",
+        "processing_status": "итоги еще готовятся",
         "stored_output": "сохраненные итоги",
     }.get(source_basis, _ui_text(source_basis))
 
@@ -2457,7 +2650,7 @@ def _render_available_playback(*, playback: PlaybackReviewState, speakers_state:
             <button type="button" class="playback-round" data-playback-skip="15" aria-label="Вперед на 15 секунд" title="Вперед на 15 секунд (→)">{_ui_icon("forward-15")}</button>
             <button type="button" class="playback-round" data-playback-next aria-label="Следующая реплика" title="Следующая реплика (Shift+→)"{' disabled' if not has_speakers else ''}>{_ui_icon("skip-next")}</button>
             <div class="playback-menu-anchor">
-              <button type="button" class="playback-speed" data-playback-speed-toggle aria-label="Скорость воспроизведения" aria-haspopup="menu" aria-expanded="false" aria-controls="playback-speed-menu">1x</button>
+              <button type="button" class="playback-speed" data-playback-speed-toggle aria-label="Скорость воспроизведения" aria-haspopup="menu" aria-expanded="false" aria-controls="playback-speed-menu">1×</button>
               <div id="playback-speed-menu" class="playback-menu playback-speed-menu" data-playback-speed-menu role="menu" aria-label="Скорость воспроизведения" hidden>{speed_items}</div>
             </div>
           </div>
@@ -2671,12 +2864,12 @@ def _render_revision_status(review: MeetingReviewResponse) -> str:
     label = escape(_ui_text(review.meeting.status_label))
     reason = escape(
         _ui_text(review.processing.reason_label or review.processing.reason_code)
-        or "Текущая медиа-ревизия"
+        or "Текущая версия записи"
     )
     return f"""
-      <section class="revision-status" aria-label="Статус медиа-ревизии" data-media-revision-id="{media_revision_id}" data-local-media-revision-id="{local_media_revision_id}">
+      <section class="revision-status" aria-label="Статус версии записи" data-media-revision-id="{media_revision_id}" data-local-media-revision-id="{local_media_revision_id}">
         <span class="chip {escape(review.meeting.status)}">{label}</span>
-        <span class="row-meta"><span>Медиа-ревизия</span><span>{reason}</span></span>
+        <span class="row-meta"><span>Версия записи</span><span>{reason}</span></span>
       </section>
     """
 
@@ -2999,7 +3192,7 @@ def _empty_title(review: MeetingReviewResponse) -> str:
 
 def _empty_body(review: MeetingReviewResponse) -> str:
     if review.transcript.degraded_reason == "diarization_pending":
-        return "Расшифровка появится после завершения диаризации. Промежуточный текст не показываем."
+        return "Расшифровка появится, когда мы определим, кто говорит. Промежуточный текст не показываем."
     if review.processing.reason_label:
         return _ui_text(review.processing.reason_label)
     if review.processing.state in {"processing", "submitted"}:

@@ -38,6 +38,7 @@ from twobrain_rec_server.cabinet.queries import (
     shared_meeting_display_metadata,
 )
 from twobrain_rec_server.cabinet.rendering import (
+    manual_upload_limits_from_settings,
     render_meeting_detail_fragment,
     render_meeting_detail_page,
     render_meeting_list_fragment,
@@ -55,6 +56,7 @@ from twobrain_rec_server.cabinet.templates import (
 from twobrain_rec_server.cabinet.web_routes.support import (
     CabinetAccessFilter,
     CabinetLimitQuery,
+    CabinetPollStepQuery,
     CabinetSearchQuery,
     CabinetSortQuery,
     CabinetStatusFilter,
@@ -503,6 +505,7 @@ async def meeting_list_page(
     access: CabinetAccessFilter = None,
     sort: str = CabinetSortQuery,
     limit: int = CabinetLimitQuery,
+    poll_step: int = CabinetPollStepQuery,
     tenant_scope: TenantScope = WebTenantDependency,
     principal: AuthenticatedPrincipal = PrincipalDependency,
     storage: object = StorageDependency,
@@ -548,7 +551,7 @@ async def meeting_list_page(
         return RedirectResponse(url=canonical_path, status_code=303)
     if _is_hx_request(request):
         result = cabinet_html_response(
-            render_meeting_list_fragment(response, poll_url=canonical_path),
+            render_meeting_list_fragment(response, poll_url=canonical_path, limit=limit, poll_step=poll_step),
             hx_request=True,
         )
         if needs_url_normalization:
@@ -567,6 +570,9 @@ async def meeting_list_page(
             display_timezone=profile.timezone,
             csrf_token=_csrf_token_for_principal(request, principal),
             poll_url=canonical_path,
+            limit=limit,
+            poll_step=poll_step,
+            upload_limits=manual_upload_limits_from_settings(request.app.state.settings),
             profile=profile,
             product_analytics_provider=build_request_browser_provider_context(
                 request,

@@ -123,8 +123,7 @@ public struct CaptureControlView: View {
                     .help(readinessStatus.isReady ? SystemAudioStatusLabels.recordButtonAccessibilityLabel : "Настроить разрешения macOS для записи")
                 }
 
-                if session.map({ CaptureStatusItem.showsStopButton(for: $0) }) != true,
-                   let readinessSummary = Self.readinessSummary(for: readinessStatus) {
+                if let readinessSummary = Self.visibleReadinessSummary(for: readinessStatus, session: session) {
                     HStack(spacing: 8) {
                         Label(
                             readinessSummary,
@@ -242,7 +241,8 @@ public struct CaptureControlView: View {
                 }
             }
 
-            if let recoveryCopy = Self.recordingMicrophoneRecoveryCopy(for: recordingMicrophoneSelection) {
+            if let recoveryCopy = Self.recordingMicrophoneRecoveryCopy(for: recordingMicrophoneSelection),
+               Self.shouldShowMicrophoneRecoveryNote(blockedReason: blockedReason, recoveryCopy: recoveryCopy) {
                 Label(recoveryCopy, systemImage: "mic.badge.xmark")
                     .font(.caption)
                     .foregroundStyle(DesktopDesignTokens.amber)
@@ -311,6 +311,27 @@ public struct CaptureControlView: View {
         }
     }
 
+    /// Строку о готовности показываем только когда есть что чинить.
+    /// Постоянное «всё готово» только занимает место.
+    public static func visibleReadinessSummary(
+        for status: DesktopPermissionOnboardingStatus,
+        session: CaptureSession?
+    ) -> String? {
+        guard !status.isReady else { return nil }
+        if let session, CaptureStatusItem.showsStopButton(for: session) { return nil }
+        return readinessSummary(for: status)
+    }
+
+    /// Совет про микрофон не повторяем отдельной строкой, если баннер ошибки уже содержит его текст.
+    public static func shouldShowMicrophoneRecoveryNote(
+        blockedReason: RecordingBlockerPresentation?,
+        recoveryCopy: String?
+    ) -> Bool {
+        guard let recoveryCopy, !recoveryCopy.isEmpty else { return false }
+        guard let blockedReason else { return true }
+        return !blockedReason.message.contains(recoveryCopy)
+    }
+
     public static func degradedSourceRecovery(for session: CaptureSession) -> String? {
         guard session.state == .degraded else {
             return nil
@@ -321,7 +342,7 @@ public struct CaptureControlView: View {
         case "system_audio":
             "Системный звук"
         case "echo_processing":
-            "Тракт удаления эха"
+            "Модуль подавления эха"
         default:
             "Один из источников"
         }
@@ -431,7 +452,10 @@ public struct CaptureControlView: View {
         for selection: RecordingMicrophoneSelection?
     ) -> String? {
         guard let selection else { return nil }
-        let name = selection.inputDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var name = selection.inputDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name == SystemAudioStatusLabels.legacyEnglishDefaultMicrophoneName {
+            name = SystemAudioStatusLabels.defaultMicrophoneName
+        }
         let displayName = (name?.isEmpty == false ? name : nil) ?? "текущий микрофон macOS"
 
         switch selection.selectionResult {
@@ -555,6 +579,7 @@ private struct StatusNoteView: View {
     let title: String
     let detail: String?
     let iconColor: Color
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
@@ -571,9 +596,10 @@ private struct StatusNoteView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let detail, !detail.isEmpty {
                     Text(detail)
-                        .font(.caption2)
-                        .foregroundStyle(DesktopDesignTokens.muted)
-                        .lineLimit(3)
+                        .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                        .foregroundStyle(
+                            colorSchemeContrast == .increased ? DesktopDesignTokens.text : DesktopDesignTokens.muted
+                        )
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

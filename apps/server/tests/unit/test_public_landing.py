@@ -219,7 +219,9 @@ def test_public_landing_explains_google_calendar_data_use() -> None:
     assert 'id="calendar"' not in html
     faq_marker = '<details open data-faq-id="google_calendar">'
     assert faq_marker in html
-    assert html.index(faq_marker) < html.index('data-faq-id="recognition"')
+    # The long legal answer follows the product questions, not before them.
+    assert html.index('data-faq-id="recognition"') < html.index(faq_marker)
+    assert html.index('data-faq-id="storage"') < html.index(faq_marker)
     faq_item = html.split(faq_marker, 1)[1].split("</details>", 1)[0]
     for copy in (
         "Как ГРАФ использует Google Calendar",
@@ -304,6 +306,7 @@ def test_sale_ready_template_renders_exact_price_and_annual_saving() -> None:
     assert "2 000 ₽ экономии" in html
     assert "≈ 833 ₽ в месяц" in html
     assert "−20%" not in html
+    assert "price-notice" not in html.split('<article class="price-card', 1)[1]
 
     parser = _StructuredDataParser()
     parser.feed(html)
@@ -341,6 +344,13 @@ def test_catalog_ready_template_publishes_tariff_before_payment_is_enabled() -> 
     assert "1 000 ₽" in html
     assert "10 000 ₽" in html
     assert "Оплата временно недоступна" in html
+    # Unavailable payment is a visible note under the price, not a footnote.
+    assert '<p class="price-notice" role="note">' in html
+    assert 'class="price-foot">Оплата' not in html
+    # The trial and the paid renewal are described separately.
+    assert "Пробный период — без карты и без списаний." in html
+    assert "Автопродление платного тарифа можно отключить до оплаты" in html
+    assert "на «Личном»" not in html
 
     parser = _StructuredDataParser()
     parser.feed(html)
@@ -420,16 +430,19 @@ def test_public_download_handoff_is_available(client) -> None:
 
     assert response.status_code == 200
     assert "Скачать ГРАФ" in response.text
-    assert "Скачать универсальный установщик ГРАФ" in response.text
+    assert ">Скачать для macOS</a>" in response.text
+    assert "универсальный установщик" not in response.text
+    assert "Linux" not in response.text
+    assert "запись системного звука" in response.text
+    assert "доступ к микрофону" in response.text
     assert "Apple Silicon или Intel" in response.text
     assert "macOS 14.5 или новее" in response.text
     assert response.text.count("/static/public/downloads/graf.pkg?v=") == 1
     cards = PlatformCards()
     cards.feed(response.text)
-    assert cards.statuses == {"macos": None, "windows": "planned", "linux": "planned"}
+    assert cards.statuses == {"macos": None, "windows": "planned"}
     assert sum(link.startswith("/static/public/downloads/graf.pkg?v=") for link in cards.links["macos"]) == 1
     assert cards.links["windows"] == []
-    assert cards.links["linux"] == []
 
 
 def test_public_legal_and_discovery_routes_are_available(client) -> None:

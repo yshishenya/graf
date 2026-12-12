@@ -1,0 +1,21 @@
+{% macro active_list(active, extra_class="") -%}
+<div class="auth-actions auth-provider-grid{% if extra_class %} {{ extra_class }}{% endif %}">
+  {% for provider in active %}
+  <a class="auth-provider" href="{{ provider.href }}">
+    <span class="provider-mark">{{ provider.mark }}</span>
+    <span>{{ provider.label }}</span>
+  </a>
+  {% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro planned_list(planned) -%}
+{% if planned %}
+<div class="auth-planned">
+  <p class="auth-planned__title">Появятся скоро:</p>
+  <ul class="auth-planned__list">
+    {% for provider in planned %}<li class="auth-planned__item"><span class="provider-mark" aria-hidden="true">{{ provider.mark }}</span><span>{{ provider.label }}</span></li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+{%- endmacro %}

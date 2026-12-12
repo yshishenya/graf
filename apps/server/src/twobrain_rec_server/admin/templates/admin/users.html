@@ -36,29 +36,41 @@
         </select>
       </label>
       <button type="submit">Применить</button>
+      <a class="admin-reset-link" href="/admin/users">Сбросить</a>
     </form>
-    <table class="admin-table">
-      <thead><tr><th>Имя</th><th>Роль</th><th>Статус</th></tr></thead>
-      <tbody>
-        {% for user in view.users.members %}
-          <tr>
-            <td><a href="/admin/users/{{ user.user_id }}">{{ user.display_name or user.user_id }}</a></td>
-            <td>{{ role_labels.get(user.role, user.role) }}</td>
-            <td>{{ status_labels.get(user.status, user.status) }}</td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    {% if view.users.members %}
+      <table class="admin-table admin-table--compact">
+        <caption class="sr-only">Пользователи рабочей области</caption>
+        <thead><tr><th scope="col">Имя</th><th scope="col">Роль</th><th scope="col">Статус</th></tr></thead>
+        <tbody>
+          {% for user in view.users.members %}
+            <tr>
+              <td><a href="/admin/users/{{ user.user_id }}">{{ user.display_name or user.user_id }}</a></td>
+              <td>{{ role_labels.get(user.role, user.role) }}</td>
+              <td>{{ status_labels.get(user.status, user.status) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% set members_total = view.users.get("total_members", view.users.members | length) %}
+      <p class="admin-count">Показано {{ view.users.members | length }} из {{ members_total }}{% if members_total > view.users.members | length %}. Уточните поиск, чтобы увидеть остальных.{% endif %}</p>
+    {% else %}
+      <p class="admin-empty">Никого не нашли.{% if view.filters.search or view.filters.role or view.filters.status or view.filters.invitation_status %} Попробуйте изменить условия поиска или нажмите «Сбросить».{% endif %}</p>
+    {% endif %}
   </section>
   <section class="admin-panel">
     <h2>Создать приглашение</h2>
     <form class="admin-form" method="post" action="/admin/invitations">
       <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
       <label>Контакт
-        <input name="target_contact" type="text" required maxlength="240" placeholder="почта, телефон или идентификатор провайдера">
+        <input name="target_contact" type="text" required maxlength="240" autocomplete="off" aria-describedby="invite-contact-hint">
       </label>
-      <label>Провайдер
-        <input name="target_provider" type="text" maxlength="64" placeholder="email, yandex, vk">
+      <label>Способ входа
+        <select name="target_provider" aria-describedby="invite-contact-hint">
+          {% for code, title in invitation_provider_choices %}
+            <option value="{{ code }}">{{ title }}</option>
+          {% endfor %}
+        </select>
       </label>
       <label>Роль
         <select name="invited_role">
@@ -69,26 +81,57 @@
           {% endif %}
         </select>
       </label>
-      <button type="submit">Создать</button>
+      <button type="submit">Создать приглашение</button>
+      <p id="invite-contact-hint" class="admin-hint">В поле «Контакт» укажите почту, телефон или имя в выбранном сервисе входа. Если способ входа не важен, оставьте «Любой способ входа».</p>
+      {% if view.actor_role == "owner" %}
+        <p id="invite-role-hint" class="admin-hint">Владелец получает полный контроль над рабочей областью, включая оплату. Для роли «Владелец» поставьте галочку ниже.</p>
+        <label class="admin-checkbox">
+          <input type="checkbox" name="confirm" value="true">
+          Для роли «Владелец»: понимаю, что человек получит полный контроль, включая оплату
+        </label>
+      {% endif %}
     </form>
   </section>
   <section class="admin-panel">
     <h2>Приглашения</h2>
     {% if view.users.invitations %}
-      <ul class="admin-list">
-        {% for invitation in view.users.invitations %}
-          <li>
-            <span>{{ invitation.target_contact }} · {{ role_labels.get(invitation.invited_role, invitation.invited_role) }} · {{ status_labels.get(invitation.status, invitation.status) }} · до {{ user_time_element(invitation.expires_at, show_zone=True) }}</span>
-            {% if invitation.status == "pending" %}
-              <form class="admin-inline-form" method="post" action="/admin/invitations/{{ invitation.id }}/revoke">
-                <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
-                <input type="hidden" name="reason_code" value="admin_revoke">
-                <button type="submit">Отозвать</button>
-              </form>
-            {% endif %}
-          </li>
-        {% endfor %}
-      </ul>
+      <table class="admin-table">
+        <caption class="sr-only">Приглашения в рабочую область</caption>
+        <thead><tr><th scope="col">Контакт</th><th scope="col">Роль</th><th scope="col">Статус</th><th scope="col">Действует до</th><th scope="col">Действия</th></tr></thead>
+        <tbody>
+          {% for invitation in view.users.invitations %}
+            <tr>
+              <td>{{ invitation.target_contact }}</td>
+              <td>{{ role_labels.get(invitation.invited_role, invitation.invited_role) }}</td>
+              <td>{{ status_labels.get(invitation.status, invitation.status) }}</td>
+              <td>{{ user_time_element(invitation.expires_at, show_zone=True) }}</td>
+              <td>
+                {% if invitation.status == "pending" %}
+                  <div class="admin-row-actions">
+                    {% if "@" in invitation.target_contact %}
+                      <form class="admin-inline-form" method="post" action="/admin/invitations/{{ invitation.id }}/resend">
+                        <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
+                        <button type="submit" aria-label="Отправить приглашение еще раз: {{ invitation.target_contact }}">Отправить еще раз</button>
+                      </form>
+                    {% endif %}
+                    <form class="admin-inline-form" method="post" action="/admin/invitations/{{ invitation.id }}/revoke">
+                      <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
+                      <input type="hidden" name="reason_code" value="admin_revoke">
+                      <label class="admin-checkbox admin-checkbox--inline">
+                        <input type="checkbox" name="confirm" value="true" required>
+                        Подтверждаю
+                      </label>
+                      <button type="submit" class="admin-button--danger" aria-label="Отозвать приглашение: {{ invitation.target_contact }}">Отозвать</button>
+                    </form>
+                  </div>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% set invitations_total = view.users.get("total_invitations", view.users.invitations | length) %}
+      <p class="admin-count">Показано {{ view.users.invitations | length }} из {{ invitations_total }}{% if invitations_total > view.users.invitations | length %}. Уточните поиск, чтобы увидеть остальные.{% endif %}</p>
     {% else %}
       <p class="admin-empty">Пока нет приглашений.</p>
     {% endif %}
