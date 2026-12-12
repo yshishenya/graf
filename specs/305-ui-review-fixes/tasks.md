@@ -31,7 +31,7 @@ Feature: 305. Lane: high-risk. Source: [spec.md](spec.md), [plan.md](plan.md). U
 ## Phase 6: Проверка и закрытие
 
 - [X] T009 Выполнить автоматические проверки из [quickstart.md](quickstart.md), записать результаты в [validation.md](validation.md).
-- [ ] T010 Живая проверка GRAF Dev (меню, ⌘Q, карточка отсчёта, 5xx) и проверка Windows. Не выполнена, см. validation.md. (Issue #8318)
+- [ ] T010 Живая проверка GRAF Dev: меню, ⌘Q и микрофон во время записи выполнены 2026-12-13; карточка отсчёта, 5xx и Windows не выполнены, см. validation.md. (Issue #8318)
 - [ ] T011 Required GitHub-проверки на точном SHA PR (governance-fast, macos-pr, pr-metadata); убедиться по `scripts/validate-pr-checks.py`.
 
 ## Dependencies
