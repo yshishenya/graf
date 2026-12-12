@@ -117,20 +117,22 @@ if a[0] == "compose" and "ps" in a:
     if failure != "empty-ps": print("synthetic-postgres")
 elif a[0] == "exec" or (a[0] == "compose" and "exec" in a):
     command = a[3:] if a[0] == "exec" else a[a.index("rec-postgres") + 1:]
+    if any("pg_database_size" in x for x in command):
+        sys.exit(7 if failure == "space" else 0)
     if failure == "mktemp" and any("mktemp " in x for x in command): sys.exit(7)
     if failure == "staging-invalid" and any("mktemp " in x for x in command):
         print("/tmp/unrelated")
         sys.exit(0)
     if failure == "cleanup" and ("rm" in command or any("rm " in x for x in command)):
         sys.exit(7)
-    command = [x.replace("/tmp/", str(root / "tmp") + "/") for x in command]
+    command = [x.replace("/var/lib/postgresql/data/", "/tmp/").replace("/tmp/", str(root / "tmp") + "/") for x in command]
     os.umask(0o022)  # A container does not inherit the caller's umask.
     result = subprocess.run(command, text=True, stdout=subprocess.PIPE)
-    sys.stdout.write(result.stdout.replace(str(root / "tmp") + "/", "/tmp/"))
+    sys.stdout.write(result.stdout.replace(str(root / "tmp") + "/", "/var/lib/postgresql/data/"))
     sys.exit(result.returncode)
 elif a[0] == "cp":
     if failure == "copy": sys.exit(7)
-    source = a[1].split(":", 1)[1].replace("/tmp/", str(root / "tmp") + "/")
+    source = a[1].split(":", 1)[1].replace("/var/lib/postgresql/data/", str(root / "tmp") + "/")
     shutil.copyfile(source, a[2])
     if failure == "corrupt-copy" and a[2].endswith("/inventory.jsonl"):
         pathlib.Path(a[2]).write_text("corrupt")
@@ -373,6 +375,7 @@ def test_backup_rejects_existing_target_without_changes(backup_env, kind) -> Non
     "failure",
     [
         "mktemp",
+        "space",
         "staging-invalid",
         "dump",
         "snapshot",
@@ -397,6 +400,8 @@ def test_backup_failures_never_pass_or_remove_other_staging(backup_env, failure)
     result = _backup({**backup_env, "BACKUP_TEST_FAILURE": failure})
     assert result.returncode != 0
     assert "backup_result=pass" not in result.stdout
+    if failure == "space":
+        assert "reason=postgres_staging_space_insufficient" in result.stdout + result.stderr
     after = (root / "unrelated").stat()
     assert (after.st_mode, after.st_uid, after.st_gid) == (
         original.st_mode,

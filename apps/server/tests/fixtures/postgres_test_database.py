@@ -470,7 +470,8 @@ def isolated_postgres_cluster(*, tls_directory: Path | None = None) -> Iterator[
                 result = subprocess.run(
                     ["docker", "run", "--detach", "--rm", "--name", container,
                      "--env", "POSTGRES_DB=postgres", "--env", "POSTGRES_USER=twobrain_rec",
-                     "--env", "POSTGRES_PASSWORD", "--tmpfs", "/var/lib/postgresql/data:rw",
+                     # docker cp needs a volume for snapshot artifacts. This fixture removes it with the container.
+                     "--env", "POSTGRES_PASSWORD", "--mount", "type=volume,target=/var/lib/postgresql/data",
                      "--publish", "127.0.0.1::5432", *startup],
                     capture_output=True, text=True, check=False,
                     timeout=start_timeout,

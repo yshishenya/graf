@@ -513,8 +513,8 @@ postgres_exec \
 # A new container staging is owned only after a validated successful create.
 trap 'stop_requested=1' HUP INT TERM
 candidate="$(postgres_exec \
-  sh -c 'umask 077; mktemp -d /tmp/twobrain-rec-backup.XXXXXX' 2>&9)"
-case "$candidate" in /tmp/twobrain-rec-backup.*) suffix="${candidate#/tmp/twobrain-rec-backup.}" ;; *) exit 1 ;; esac
+  sh -c 'umask 077; mktemp -d /var/lib/postgresql/data/twobrain-rec-backup.XXXXXX' 2>&9)"
+case "$candidate" in /var/lib/postgresql/data/twobrain-rec-backup.*) suffix="${candidate#/var/lib/postgresql/data/twobrain-rec-backup.}" ;; *) exit 1 ;; esac
 case "$suffix" in ''|*[!a-zA-Z0-9]*) exit 1 ;; esac
 postgres_staging="$candidate"
 trap 'exit 1' HUP INT TERM

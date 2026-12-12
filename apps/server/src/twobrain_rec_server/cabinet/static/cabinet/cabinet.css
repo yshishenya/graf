@@ -4664,13 +4664,13 @@ form[data-state="invalid"] .settings-form-status { color: var(--muted); }
 
 @media (prefers-contrast: more), (forced-colors: active) {
   .summary-format-popover,
-.meeting-actions-menu,
-.meeting-details-dialog,
-.content-export-dialog,
-.delete-dialog,
-.share-dialog,
-.summary-template-dialog,
-.share-viewer-row { border-color: CanvasText; }
+  .meeting-actions-menu,
+  .meeting-details-dialog,
+  .content-export-dialog,
+  .delete-dialog,
+  .share-dialog,
+  .summary-template-dialog,
+  .share-viewer-row { border-color: CanvasText; }
 }
 
 /* Shared shell controls stay usable after browser and HTMX initialization. */
