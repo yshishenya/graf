@@ -84,7 +84,11 @@ class ActivationFence:
     path: Path
 
     def _file(self, name: str) -> bytes:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.directory)
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.directory)
+        except OSError:
+            # Missing, replaced by a symlink or unreadable: one finite hold reason.
+            raise ActivationHold("activation_file_untrusted") from None
         try:
             before = os.fstat(fd)
             _require(stat.S_ISREG(before.st_mode) and before.st_uid == self.owner_uid

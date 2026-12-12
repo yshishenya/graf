@@ -308,6 +308,7 @@ class ResultAdmissionSession(ResultInspectionSession):
             result = await admit_account_milestone(
                 self.db, event, account_id=account_id, source_kind=source_kind,
                 before_insert=prepare_insert, _execute_insert=execute_insert,
+                maintenance_barrier=False,
             )
             self.checkpoint()
             if not inserted:

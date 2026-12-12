@@ -269,6 +269,7 @@ async def admit_account_milestone(
     requested_providers: tuple[str, ...] = (),
     before_insert: Callable[[], tuple[str, ...]] | None = None,
     _execute_insert: Callable[[Insert], Awaitable[Result]] | None = None,
+    maintenance_barrier: bool = True,
 ) -> tuple[ProductActivationMilestone, bool]:
     """Atomically keep one immutable account decision and its fixed intents."""
 
@@ -287,7 +288,11 @@ async def admit_account_milestone(
     if event.occurred_at.tzinfo is None or event.occurred_at > now:
         raise ValueError("milestone occurrence time is not verified")
     # Shared maintenance barrier precedes identity locks and lasts through COMMIT/ROLLBACK.
-    if not await db.scalar(select(func.pg_try_advisory_xact_lock_shared(273, 3))):
+    # The result-period session already holds the same barrier from its start
+    # and its read budget forbids another lock query, so it passes False.
+    if maintenance_barrier and not await db.scalar(
+        select(func.pg_try_advisory_xact_lock_shared(273, 3))
+    ):
         raise PermissionError("activation_maintenance_busy")
     # Account close takes the same identity lock before purge. A delayed auth
     # background task must not reinsert a first decision after that purge.

@@ -65,7 +65,7 @@ def test_ready_requires_exact_binding_initial_and_private_readonly_installation(
             fence.revoke()
         # A valid-looking ready file cannot replace the immutable initial.
         (path.parent / "initial.json").unlink()
-        with pytest.raises(FileNotFoundError):
+        with pytest.raises(ActivationHold, match="file_untrusted"):
             fence.read_ready(expected=expected, now=NOW)
     assert not (path.parent / "initial.json").exists()
 
