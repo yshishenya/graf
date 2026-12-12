@@ -78,6 +78,11 @@ def checkout(tmp_path: Path) -> Path:
     fake = repo / "infra/scripts/cd-remote.sh"
     fake.write_text('#!/usr/bin/env bash\necho "cd-remote $*" >> "$(dirname "$0")/../../calls.txt"\n', encoding="utf-8")
     fake.chmod(0o755)
+    publisher = repo / "scripts/publish_manual_release.py"
+    publisher.write_text(
+        "import pathlib\npathlib.Path(__file__).resolve().parents[1].joinpath('calls.txt').open('a').write('publish\\n')\n",
+        encoding="utf-8",
+    )
     (repo / ".gitignore").write_text("calls.txt\n", encoding="utf-8")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "init")
@@ -103,8 +108,17 @@ def test_a_clean_master_is_checked_and_then_deployed_manually(checkout: Path) ->
     assert calls(checkout) == [
         "cd-remote --dry-run --branch master",
         "cd-remote --execute --manual --branch master",
+        "publish",
     ]
     assert "deploy_result=pass" in result.stdout
+
+
+def test_no_release_option_skips_the_tag_and_the_release(checkout: Path) -> None:
+    result = deploy(checkout, "--no-release")
+
+    assert result.returncode == 0, result.stderr
+    assert calls(checkout)[-1] == "cd-remote --execute --manual --branch master"
+    assert "publish" not in calls(checkout)
 
 
 def test_dry_run_changes_nothing(checkout: Path) -> None:

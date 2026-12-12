@@ -3,6 +3,10 @@
 #
 #   scripts/deploy.sh            выложить текущий master
 #   scripts/deploy.sh --dry-run  только проверить, ничего не менять
+#   scripts/deploy.sh --no-release  выложить без тега и GitHub Release
+#
+# После успешной выкладки команда ставит тег vГГГГ.ММ.ДД.N и публикует GitHub Release
+# с русскими заметками (scripts/publish_manual_release.py).
 #
 # Нужен чистый checkout ветки master, равный origin/master. Дальше всё делает
 # infra/scripts/cd-remote.sh: резервная копия, сборка образов, запуск, проверки
@@ -11,10 +15,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 dry_run=0
+release=1
 case "${1:-}" in
   "") ;;
   --dry-run) dry_run=1 ;;
-  *) echo "usage: scripts/deploy.sh [--dry-run]" >&2; exit 2 ;;
+  --no-release) release=0 ;;
+  *) echo "usage: scripts/deploy.sh [--dry-run|--no-release]" >&2; exit 2 ;;
 esac
 
 git fetch --quiet origin master
@@ -39,3 +45,9 @@ if [[ "$dry_run" == "1" ]]; then
 fi
 infra/scripts/cd-remote.sh --execute --manual --branch master
 echo "deploy_result=pass total_seconds=$((SECONDS - started)) sha=$(git rev-parse HEAD)"
+if [[ "$release" == "1" ]]; then
+  if ! python3 scripts/publish_manual_release.py; then
+    echo "deploy: выкладка прошла, но тег и выпуск не опубликованы; повторите: python3 scripts/publish_manual_release.py" >&2
+    exit 3
+  fi
+fi
