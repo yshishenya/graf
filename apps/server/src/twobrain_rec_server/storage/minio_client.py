@@ -537,4 +537,3 @@ class MinioStorage:
 
 def get_storage(settings: Settings | None = None) -> MinioStorage:
     return MinioStorage(settings)
-

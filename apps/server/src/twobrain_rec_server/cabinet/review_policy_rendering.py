@@ -104,4 +104,3 @@ def _render_activity(review: MeetingReviewResponse) -> str:
         for item in activity.items[:6]
     )
     return f'<div class="activity-list">{rows}</div>'
-

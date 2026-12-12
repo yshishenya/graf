@@ -10,4 +10,3 @@ class UploadAuthorization:
     workspace_id: UUID
     device_id: UUID
     server_mediated: bool = True
-

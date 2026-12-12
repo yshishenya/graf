@@ -24,4 +24,3 @@ def build_provider_registry() -> dict[str, ProviderAdapter]:
 def get_provider_adapter(provider: str) -> ProviderAdapter:
     registry = build_provider_registry()
     return registry[normalize_provider(provider)]
-

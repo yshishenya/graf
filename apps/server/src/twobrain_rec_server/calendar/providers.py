@@ -88,4 +88,3 @@ class CalendarProvider(Protocol):
         page_token: str | None = None,
         sync_token: str | None = None,
     ) -> CalendarEventPage: ...
-

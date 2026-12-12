@@ -3255,4 +3255,3 @@ async def set_dependency_state(
     existing.last_verified_at = datetime.now(UTC)
     await db.commit()
     return existing
-
