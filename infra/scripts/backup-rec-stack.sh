@@ -95,16 +95,20 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 staging_candidate="$(postgres_exec \
-  sh -c 'umask 077; mktemp -d /tmp/twobrain-rec-backup.XXXXXX' 2>/dev/null)" \
+  sh -c 'umask 077; mktemp -d /var/lib/postgresql/data/twobrain-rec-backup.XXXXXX' 2>/dev/null)" \
   || fail postgres_staging_create_failed
 case "$staging_candidate" in
-  /tmp/twobrain-rec-backup.*) suffix="${staging_candidate#/tmp/twobrain-rec-backup.}" ;;
+  /var/lib/postgresql/data/twobrain-rec-backup.*) suffix="${staging_candidate#/var/lib/postgresql/data/twobrain-rec-backup.}" ;;
   *) fail postgres_staging_invalid ;;
 esac
 case "$suffix" in
   ''|*[!a-zA-Z0-9]*) fail postgres_staging_invalid ;;
 esac
 staging="$staging_candidate"
+# The dump is written next to the live database files: keep twice the database size plus 1 GiB free.
+postgres_exec \
+  sh -c 'avail=$(df -Pk /var/lib/postgresql/data | awk "NR==2{print \$4}"); size=$(psql -XqAt -U twobrain_rec -d twobrain_rec -c "SELECT pg_database_size(current_database())/1024"); [ -n "$avail" ] && [ -n "$size" ] && [ "$avail" -gt $((size * 2 + 1048576)) ]' \
+  >/dev/null 2>&1 || fail postgres_staging_space_insufficient
 script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 # PostgreSQL owns the exported snapshot until both dump and metadata finish.
 postgres_exec \
