@@ -4837,9 +4837,6 @@ form[data-state="invalid"] .settings-form-status { color: var(--muted); }
 .share-recipient-form { display: grid; gap: 8px; }
 .share-recipient-row input { min-width: 0; flex: 1 1 auto; }
 .share-recipient-row button { min-width: 76px; white-space: nowrap; }
-.share-scope-disclosure { border-block: 1px solid var(--line); padding: 14px 0; }
-.share-scope-disclosure summary { cursor: pointer; font-weight: 700; }
-.share-scope-disclosure p { max-width: 60ch; margin: 8px 0 0; color: var(--muted); line-height: 1.45; }
 .share-viewers { display: grid; gap: 12px; }
 .share-viewer-row { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .share-viewer-row > span:first-child { display: grid; gap: 3px; min-width: 0; }
@@ -4851,7 +4848,6 @@ form[data-state="invalid"] .settings-form-status { color: var(--muted); }
 .share-recipient-results button { min-height: 40px; }
 .share-recipient-results { display: grid; gap: 6px; margin-top: 8px; }
 .share-recipient-results[hidden] { display: none; }
-.share-recipient-confirmation-host[hidden] { display: none; }
 .share-recipient-results button { display: grid; gap: 3px; justify-content: start; align-items: start; width: 100%; text-align: left; white-space: normal; }
 .share-recipient-confirmation,
 .share-load-error { display: grid; gap: 8px; border: 1px solid var(--line-soft); border-radius: var(--radius-card); padding: 14px; background: var(--surface-2); }
@@ -4904,7 +4900,6 @@ form[data-state="invalid"] .settings-form-status { color: var(--muted); }
   .delete-dialog,
   .share-dialog,
   .summary-template-dialog,
-  .share-scope-disclosure,
   .share-viewer-row { border-color: CanvasText; }
 }
 

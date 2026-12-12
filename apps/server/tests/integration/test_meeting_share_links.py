@@ -114,8 +114,7 @@ def test_internal_share_search_is_meeting_bound_and_finds_verified_email(client)
         headers=auth_headers(),
         params={"query": "teammate"},
     )
-    assert legacy.status_code == 200
-    assert legacy.json()["items"] == []
+    assert legacy.status_code == 404
 
 
 def test_disabled_external_share_returns_truthful_problem_without_delivery(client) -> None:

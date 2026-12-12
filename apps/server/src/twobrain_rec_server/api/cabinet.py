@@ -511,7 +511,6 @@ StorageDependency = Depends(get_request_storage)
 CabinetSearchQuery = Query(default=None, max_length=120)
 CabinetStatusQuery = Query(default=None)
 CabinetAccessQuery = Query(default=None)
-ShareRecipientsMeetingIdQuery = Query(default=None)
 CabinetSortQuery = Query(default="updated_desc")
 CabinetLimitQuery = Query(default=50, ge=1, le=100)
 
@@ -2182,53 +2181,6 @@ async def get_summary_candidate_route(
     return await _summary_candidate_response_async(db, attempt, current_id)
 
 
-def _raise_deprecated_summary_candidate_surface() -> None:
-    raise ProblemDetail(
-        status=410,
-        code="summary_candidate_deprecated",
-        title="Candidate review is no longer available",
-    )
-
-
-@router.get(
-    "/cabinet/meetings/{meeting_id}/summary-candidates/{candidate_id}/preview",
-    operation_id="deprecatedPreviewSummaryCandidate",
-    deprecated=True,
-    dependencies=[PrincipalDependency, DeviceDependency],
-)
-async def deprecated_preview_summary_candidate_route(
-    meeting_id: UUID,
-    candidate_id: UUID,
-) -> None:
-    _raise_deprecated_summary_candidate_surface()
-
-
-@router.post(
-    "/cabinet/meetings/{meeting_id}/summary-candidates/{candidate_id}/accept",
-    operation_id="deprecatedAcceptSummaryCandidate",
-    deprecated=True,
-    dependencies=[PrincipalDependency, DeviceDependency, WebCSRFDependency],
-)
-async def deprecated_accept_summary_candidate_route(
-    meeting_id: UUID,
-    candidate_id: UUID,
-) -> None:
-    _raise_deprecated_summary_candidate_surface()
-
-
-@router.post(
-    "/cabinet/meetings/{meeting_id}/summary-candidates/{candidate_id}/reject",
-    operation_id="deprecatedRejectSummaryCandidate",
-    deprecated=True,
-    dependencies=[PrincipalDependency, DeviceDependency, WebCSRFDependency],
-)
-async def deprecated_reject_summary_candidate_route(
-    meeting_id: UUID,
-    candidate_id: UUID,
-) -> None:
-    _raise_deprecated_summary_candidate_surface()
-
-
 @router.post(
     "/cabinet/meetings/{meeting_id}/shares",
     response_model=ShareGrantResponse,
@@ -2312,7 +2264,7 @@ async def create_meeting_share_grant_route(
 
 async def _search_meeting_share_recipients(
     *,
-    meeting_id: UUID | None,
+    meeting_id: UUID,
     query: str,
     tenant_scope: TenantScope,
     principal: AuthenticatedPrincipal,
@@ -2325,10 +2277,6 @@ async def _search_meeting_share_recipients(
             code="cabinet_store_unavailable",
             title="Cabinet store unavailable",
         )
-    if meeting_id is None:
-        # Keep the legacy workspace-only endpoint inert instead of allowing it
-        # to become an identity enumeration primitive.
-        return ShareRecipientListResponse(items=[])
     _meeting, decision = await _authorized_meeting(
         db,
         workspace_id=db.info.get("share_owner_workspace", tenant_scope.workspace_id),
@@ -2356,30 +2304,6 @@ async def _search_meeting_share_recipients(
             )
             for row in rows
         ]
-    )
-
-
-@router.get(
-    "/cabinet/share-recipients",
-    response_model=ShareRecipientListResponse,
-    operation_id="searchMeetingShareRecipients",
-    dependencies=[PrincipalDependency, DeviceDependency],
-)
-async def search_legacy_share_recipients_route(
-    query: str = Query(min_length=0, max_length=80),
-    meeting_id: UUID | None = ShareRecipientsMeetingIdQuery,
-    tenant_scope: TenantScope = TenantDependency,
-    principal: AuthenticatedPrincipal = PrincipalDependency,
-    device: DeviceContext = DeviceDependency,
-    db: AsyncSession | None = ShareOperationDbDependency,
-) -> ShareRecipientListResponse:
-    return await _search_meeting_share_recipients(
-        meeting_id=meeting_id,
-        query=query,
-        tenant_scope=tenant_scope,
-        principal=principal,
-        device=device,
-        db=db,
     )
 
 

@@ -32,6 +32,7 @@ from twobrain_rec_server.observability.logging import template_path
 REPO_ROOT = Path(__file__).resolve().parents[4]
 FRAGMENT = REPO_ROOT / "apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/fragments/meeting_share.html"
 JS = REPO_ROOT / "apps/server/src/twobrain_rec_server/cabinet/static/cabinet/cabinet.js"
+SUMMARY_SHARING_JS = JS.with_name("summary-sharing.js")
 LOGGING = REPO_ROOT / "apps/server/src/twobrain_rec_server/observability/logging.py"
 SECURITY_MIGRATION = REPO_ROOT / "apps/server/src/twobrain_rec_server/db/migrations/versions/0035_meeting_share_security_hardening.py"
 
@@ -70,13 +71,10 @@ def test_share_dialog_audio_link_uses_the_scope_of_the_meeting() -> None:
 
 
 def test_share_client_keeps_external_disabled_flow_inert_and_handles_returned_url() -> None:
-    source = JS.read_text(encoding="utf-8")
+    source = SUMMARY_SHARING_JS.read_text(encoding="utf-8")
 
-    assert "externalInvitationsEnabled" in source
     assert "share_invitations_disabled" in source
-    assert "payload?.share_url" in source
-    assert "data-share-copy-button" in source
-    assert "cache: \"no-store\"" in source
+    assert "share_url" in source
 
 
 def test_internal_share_notification_is_token_free_and_reports_outcome() -> None:

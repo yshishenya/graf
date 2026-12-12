@@ -1101,17 +1101,11 @@ def test_format_selection_uses_the_slot_revision_and_starts_temporal(client) -> 
 
 def test_candidate_content_is_not_exposed_to_the_cabinet(client) -> None:
     schema = client.get("/openapi.json").json()
-    candidate_preview_path = (
-        "/api/v1/cabinet/meetings/{meeting_id}/summary-candidates/{candidate_id}/preview"
-    )
     preview_paths = [
         path for path in schema["paths"]
         if "/summary-candidates/" in path and path.endswith("/preview")
     ]
-    assert preview_paths == [candidate_preview_path]
-    operation = schema["paths"][candidate_preview_path]["get"]
-    assert operation["deprecated"] is True
-    assert operation["operationId"] == "deprecatedPreviewSummaryCandidate"
+    assert preview_paths == []
     assert "data-summary-candidate-preview" not in MEETING_TEMPLATE.read_text(encoding="utf-8")
     assert "/summary-candidates/${candidate.candidate_id}/preview" not in CABINET_JS.read_text(
         encoding="utf-8"
@@ -1184,8 +1178,7 @@ def test_candidate_content_is_not_exposed_to_the_cabinet(client) -> None:
         f"/api/v1/cabinet/meetings/{meeting_id}/summary-candidates/{candidate_id}/preview",
         headers=auth_headers(),
     )
-    assert deprecated_preview.status_code == 410
-    assert deprecated_preview.json()["code"] == "summary_candidate_deprecated"
+    assert deprecated_preview.status_code == 404
     assert candidate_marker not in deprecated_preview.text
     sharing_preview_url = f"/api/v1/cabinet/meetings/{meeting_id}/summary-sharing/preview"
     missing = client.get(
