@@ -17,6 +17,7 @@ struct RecordingMenuState: Equatable {
     var microphoneAction: DesktopControlAction
     var microphoneTitle: String
 
+    @MainActor
     static func resolve(_ snapshot: DesktopControlSnapshot) -> RecordingMenuState {
         let canStart = !snapshot.active && !snapshot.transitioning
         let canStop = !snapshot.stopping && (snapshot.active || snapshot.transitioning)
