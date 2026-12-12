@@ -1754,3 +1754,14 @@ commit и одна доставка подставным транспортом;
 удалённая встреча или встреча в удалении, неактивный владелец, повтор цикла;
 более 50 кандидатов за несколько циклов; сбой проверки письма не отменяет
 очистку. Получение настоящего письма человеком (#7524) отдельно.
+
+## FUN: проверка просрочки рассмотрения
+
+```sh
+apps/server/scripts/run_local_postgres_tests.sh --focused \
+  apps/server/tests/integration/test_billing_fair_use_operator.py \
+  -q -p no:cacheprovider -k "overdue or non_urgent or urgent"
+PYTHONPATH=apps/server/src apps/server/.venv/bin/python -m pytest \
+  apps/server/tests/unit/test_billing_notifications.py -q -p no:cacheprovider
+```
+Реальное письмо человеку (#7524) и работа оператора в срок проверяются отдельно.

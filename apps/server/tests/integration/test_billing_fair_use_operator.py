@@ -2949,3 +2949,234 @@ async def test_merge_filter_preserves_all_legacy_states(operator_case, operator_
             db, user_id=c.ids["user_a"], capability="storage", include_confirmed=False,
         ) is False
     assert await source_snapshot(c) == before
+
+
+# --- FR-107: missed review deadline letter and notice-before-effect (FUN) ---------
+
+async def run_overdue_notices(case, *, now):
+    from twobrain_rec_server.billing.fair_use import enqueue_overdue_review_notices
+
+    async with async_sessionmaker(case.maintenance, expire_on_commit=False)() as db:
+        await apply_tenant_context(db, CONTEXT)
+        queued = await enqueue_overdue_review_notices(db, now=now)
+        await db.commit()
+    return queued
+
+
+async def age_review(case, *, hours=48, deadline_hours=None):
+    """Move the stored review into the past; the trigger sets dates from the DB clock."""
+    shift = f"{hours} hours"
+    review_by = f"review_by - interval '{shift}'" if deadline_hours is None else (
+        f"starts_at - interval '{shift}' + interval '{deadline_hours} hours'")
+    async with case.owner.begin() as conn:
+        # The owner pauses the protection triggers only inside this transaction (DDL is
+        # transactional), so the rest of the history stays protected for every test.
+        for table in ("fair_use_reviews", "billing_audit_events", "billing_notification_deliveries"):
+            await conn.execute(text(f"ALTER TABLE public.{table} DISABLE TRIGGER USER"))
+        await conn.execute(text(f"""
+            UPDATE public.fair_use_reviews
+            SET starts_at = starts_at - interval '{shift}', review_by = {review_by}
+            WHERE workspace_id=:workspace
+        """), case.values)
+        await conn.execute(text(f"""
+            UPDATE public.billing_audit_events
+            SET created_at = created_at - interval '{shift}'
+            WHERE workspace_id=:workspace AND target_kind='fair_use_review'
+        """), case.values)
+        await conn.execute(text(f"""
+            UPDATE public.billing_notification_deliveries
+            SET created_at = created_at - interval '{shift}' WHERE workspace_id=:workspace
+        """), case.values)
+        for table in ("fair_use_reviews", "billing_audit_events", "billing_notification_deliveries"):
+            await conn.execute(text(f"ALTER TABLE public.{table} ENABLE TRIGGER USER"))
+
+
+async def overdue_rows(case):
+    async with case.owner.connect() as conn:
+        return (await conn.execute(text("""
+            SELECT id, recipient_id, state, safe_payload, event_id, created_at
+            FROM public.billing_notification_deliveries
+            WHERE workspace_id=:workspace AND event_id LIKE :pattern ORDER BY id
+        """), {**case.values, "pattern": "%:overdue"})).mappings().all()
+
+
+@pytest.mark.parametrize("moment", ["waiting", "at_deadline", "after_deadline"])
+async def test_overdue_review_letter_waits_for_the_deadline_then_comes_once(operator_case, moment):
+    c = operator_case
+    await prepare_cli_owner(c)
+    assert (await invoke_cli(c, cli_create_arguments(c) + ["--execute"]))[1] == 0
+    await age_review(c)
+    review = (await cli_snapshot(c))[0][0]
+    deadline = datetime.fromisoformat(review["review_by"])
+    now = {"waiting": deadline - timedelta(microseconds=1), "at_deadline": deadline,
+           "after_deadline": deadline + timedelta(hours=3)}[moment]
+
+    expected = 0 if moment == "waiting" else 1
+    assert await run_overdue_notices(c, now=now) == expected
+    assert await run_overdue_notices(c, now=now) == 0  # no duplicate on the next pass
+
+    rows = await overdue_rows(c)
+    assert len(rows) == expected
+    if expected:
+        row = rows[0]
+        assert row["recipient_id"] == c.values["subject"] and row["state"] == "pending"
+        assert row["event_id"] == f"fair_use.review:{str(review['id']).replace('-', '')}:overdue"
+        assert row["safe_payload"]["phase"] == "overdue"
+        assert "evidence_ref" not in row["safe_payload"] and c.values["evidence"] not in str(row["safe_payload"])
+
+
+@pytest.mark.parametrize("decision", ["cleared", "confirmed"])
+async def test_overdue_review_letter_is_not_queued_after_a_decision(operator_case, decision):
+    c = operator_case
+    await prepare_cli_owner(c)
+    assert (await invoke_cli(c, cli_create_arguments(c) + ["--execute"]))[1] == 0
+    code = "basis_confirmed" if decision == "confirmed" else "not_substantiated"
+    assert (await invoke_cli(c, [
+        "resolve", "--workspace", str(c.values["workspace"]), "--evidence-ref", c.values["evidence"],
+        "--operator-ref", OPERATOR, "--evidence-reviewed", "--decision", decision,
+        "--resolution-code", code, "--execute",
+    ]))[1] == 0
+    await age_review(c)
+    review = (await cli_snapshot(c))[0][0]
+    deadline = datetime.fromisoformat(review["review_by"])
+
+    assert await run_overdue_notices(c, now=deadline + timedelta(hours=2)) == 0
+    assert await overdue_rows(c) == []
+
+
+async def queue_overdue_after_deadline(x):
+    """Notice leaves first; the review then ages past its deadline and the letter is queued."""
+    c = x.case
+    await x.dispatch()
+    sent_before = len(x.calls)
+    await age_review(c)
+    deadline = datetime.fromisoformat((await cli_snapshot(c))[0][0]["review_by"])
+    assert await run_overdue_notices(c, now=datetime.now(UTC)) == 1
+    return sent_before, deadline
+
+
+async def test_overdue_review_letter_reaches_sender_once(fair_use_sender_case):
+    x = fair_use_sender_case
+    c = x.case
+    sent_before, _ = await queue_overdue_after_deadline(x)
+
+    await x.dispatch()
+    await x.dispatch()
+
+    assert len(x.calls) == sent_before + 1
+    assert x.calls[-1]["subject"] == "Срок проверки истёк"
+    assert "Это не подтверждает основание" in x.calls[-1]["plain_body"]
+    assert c.values["evidence"] not in x.calls[-1]["plain_body"]
+    assert [row["state"] for row in await overdue_rows(c)] == ["delivered"]
+
+
+async def test_overdue_review_letter_is_suppressed_when_the_review_was_resolved_first(
+    fair_use_sender_case,
+):
+    x = fair_use_sender_case
+    c = x.case
+    sent_before, _ = await queue_overdue_after_deadline(x)
+    assert (await invoke_cli(c, [
+        "resolve", "--workspace", str(c.values["workspace"]), "--evidence-ref", c.values["evidence"],
+        "--operator-ref", OPERATOR, "--evidence-reviewed", "--decision", "cleared",
+        "--resolution-code", "not_substantiated", "--execute",
+    ]))[1] == 0
+
+    await x.dispatch()
+
+    assert len(x.calls) == sent_before + 1  # only the cleared-result letter of the decision
+    assert x.calls[-1]["subject"] != "Срок проверки истёк"
+    assert [row["state"] for row in await overdue_rows(c)] == ["suppressed"]
+
+
+async def test_overdue_review_letter_queued_before_the_deadline_is_suppressed(fair_use_sender_case):
+    x = fair_use_sender_case
+    c = x.case
+    sent_before, deadline = await queue_overdue_after_deadline(x)
+    async with c.owner.begin() as conn:
+        await conn.execute(text("""
+            UPDATE public.billing_notification_deliveries SET created_at=:at
+            WHERE workspace_id=:workspace AND event_id LIKE :pattern
+        """), {**c.values, "at": deadline - timedelta(hours=1), "pattern": "%:overdue"})
+
+    await x.dispatch()
+
+    assert len(x.calls) == sent_before
+    assert [row["state"] for row in await overdue_rows(c)] == ["suppressed"]
+
+
+async def test_a_broken_review_schedule_cannot_be_stored(operator_case):
+    c = operator_case
+    await prepare_cli_owner(c)
+    assert (await invoke_cli(c, cli_create_arguments(c) + ["--execute"]))[1] == 0
+    before = (await cli_snapshot(c))[0]
+    for deadline_hours in (25, -1):
+        with pytest.raises(DBAPIError, match="ck_fair_use_review_deadline"):
+            await age_review(c, hours=72, deadline_hours=deadline_hours)
+    assert (await cli_snapshot(c))[0] == before
+    assert await run_overdue_notices(c, now=datetime.now(UTC) + timedelta(days=3)) == 0
+
+
+async def test_overdue_review_letter_ignores_a_worker_clock_ahead_of_the_database(operator_case):
+    c = operator_case
+    await prepare_cli_owner(c)
+    assert (await invoke_cli(c, cli_create_arguments(c) + ["--execute"]))[1] == 0
+    review = (await cli_snapshot(c))[0][0]
+    ahead = datetime.fromisoformat(review["review_by"]) + timedelta(hours=1)
+
+    # The database transaction start still precedes review_by, so the letter would be
+    # suppressed by the sender; it must not be queued at all, and not lost later.
+    assert await run_overdue_notices(c, now=ahead) == 0
+    assert await overdue_rows(c) == []
+
+
+async def test_overdue_review_letter_goes_to_the_subject_and_a_distinct_owner(operator_case):
+    c = operator_case
+    owner = uuid4()
+    async with c.owner.begin() as conn:
+        await conn.execute(text("INSERT INTO user_identities(id,organization_id,external_subject) VALUES (:owner,:org_a,:external)"),
+                           {**c.ids, "owner": owner, "external": "synthetic-" + owner.hex})
+        await conn.execute(text("INSERT INTO workspace_memberships(workspace_id,user_id,role,status) VALUES (:workspace_a,:owner,'owner','active')"),
+                           {**c.ids, "owner": owner})
+        await conn.execute(text("UPDATE workspaces SET owner_user_id=:owner WHERE id=:workspace_a"), {**c.ids, "owner": owner})
+    assert (await invoke_cli(c, cli_create_arguments(c) + ["--execute"]))[1] == 0
+    await age_review(c)
+
+    assert await run_overdue_notices(c, now=datetime.now(UTC)) == 1
+
+    assert {row["recipient_id"] for row in await overdue_rows(c)} == {c.values["subject"], owner}
+
+
+@pytest.mark.parametrize("attempt", ["insert_restricted", "notice_to_restricted"])
+async def test_non_urgent_review_cannot_take_effect_without_a_prior_notice(operator_case, attempt):
+    c = operator_case
+    start = datetime.now(UTC)
+    values = {**c.values, "id": uuid4(), "evidence": "incident:synthetic-urgent",
+              "start": start, "deadline": start + timedelta(hours=24)}
+    with pytest.raises(DBAPIError):
+        async with c.maintenance.begin() as conn:
+            await apply_tenant_context_to_connection(conn, CONTEXT)
+            await declare_operator(conn)
+            if attempt == "insert_restricted":
+                await conn.execute(text(CREATE.replace("'notice'", "'restricted'")), values)
+            else:
+                await conn.execute(text(CREATE), values)
+                await conn.execute(text(
+                    "UPDATE public.fair_use_reviews SET state='restricted' WHERE id=:id"), values)
+    async with c.owner.connect() as conn:
+        assert (await conn.execute(text(
+            "SELECT count(*) FROM public.fair_use_reviews WHERE state='restricted'"))).scalar_one() == 0
+
+
+async def test_operator_entry_rejects_urgent_and_a_notice_alone_restricts_nothing(operator_case):
+    from twobrain_rec_server.billing.fair_use import fair_use_restricted_for_lineage
+    from twobrain_rec_server.cli import billing_fair_use as cli
+
+    c = operator_case
+    await prepare_cli_owner(c)
+    with pytest.raises(SystemExit):
+        cli.parse_args(cli_create_arguments(c) + ["--urgent", "--execute"])
+    assert (await invoke_cli(c, cli_create_arguments(c) + ["--execute"]))[1] == 0
+    async with async_sessionmaker(c.maintenance, expire_on_commit=False)() as db:
+        await apply_tenant_context(db, CONTEXT)
+        assert await fair_use_restricted_for_lineage(db, user_id=c.values["subject"]) is False

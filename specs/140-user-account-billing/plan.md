@@ -1759,3 +1759,21 @@ Constitution Check до и после проекта PASS: capture/Record/Stop, 
    Идентификатор события передаётся прямым вызовом
    `enqueue_billing_notification`; владелец — `Workspace.owner_user_id`.
 5. Тесты: unit; PostgreSQL в `test_billing_notification_flow.py` (T068).
+
+## T068/T070: FUN — просрочка рассмотрения FR-107 (12.12.2026)
+
+Lane high-risk-product. Без миграций: письмо — новая фаза `overdue` существующего
+вида `fair_use_review`.
+
+1. `billing/notifications.py`: фаза `overdue` в допустимых фазах и тексте
+   («Срок проверки истёк», без подтверждения основания).
+2. `billing/fair_use.py`: `enqueue_review_notification(phase=…)`,
+   `enqueue_overdue_review_notices` (FOR SHARE SKIP LOCKED, анти-соединение по
+   доставкам, граница 50), проверка фазы `overdue` в `fair_use_notice_recipient`.
+3. `billing/maintenance.py`: вызов в `reconcile_billing_maintenance` и счётчик
+   `fair_use_overdue_notices`.
+4. Тесты: unit `test_billing_notifications.py`; PostgreSQL
+   `test_billing_fair_use_operator.py` (письмо, отправка, подавление, отказ
+   перехода в restricted, нет `--urgent`).
+Риск: общий проход обслуживания; ошибка очереди откатывает проход как и прежние
+шаги. Откат — убрать вызов, письма уже поставленные подавятся проверкой источника.

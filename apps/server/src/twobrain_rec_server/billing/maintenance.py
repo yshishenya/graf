@@ -14,6 +14,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twobrain_rec_server.billing.catalog import ADDON_CAPACITY_BYTES, PERSONAL_STORAGE_BYTES
+from twobrain_rec_server.billing.fair_use import enqueue_overdue_review_notices
 from twobrain_rec_server.billing.operations import (
     CHECKOUT_BLOCKING_STATES,
     INITIAL_CHECKOUT_OBSERVATION_EXPIRED,
@@ -373,6 +374,9 @@ async def reconcile_billing_maintenance(
             if subscription.capacity_bytes > PERSONAL_STORAGE_BYTES:
                 storage_addons_checked += 1
 
+    fair_use_overdue_notices = await enqueue_overdue_review_notices(
+        db, now=current, workspace_id=workspace_id
+    )
     pending_notifications_query = select(func.count(BillingNotificationDelivery.id)).where(
         BillingNotificationDelivery.state.in_(("pending", "retry"))
     )
@@ -392,5 +396,6 @@ async def reconcile_billing_maintenance(
         "storage_projections_checked": storage_projections_checked,
         "storage_addons_checked": storage_addons_checked,
         "pending_notifications": pending_notifications,
+        "fair_use_overdue_notices": fair_use_overdue_notices,
         **addon_counters,
     }
