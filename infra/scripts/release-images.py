@@ -231,6 +231,10 @@ def compose_images(config):
         ref = service.get("image") or f"{PROJECT}-{name}"
         require_match(ref, IMAGE_REF, "invalid image ref")
         services[name] = dict(ref=ref, target=target)
+        if name in {"rec-api", "rec-maintenance"} and (
+            "GRAF_PRODUCT_ACTIVATION_IMAGE_ID" in service.get("environment", {})
+        ):
+            services[name]["activation_binding_required"] = True
     require(services and any(row["target"] for row in services.values()), "missing application services")
     return services
 
@@ -241,7 +245,8 @@ def project_container_ids(timeout=None):
                    f"label=com.docker.compose.project={PROJECT}", **options).splitlines()
 
 
-def containers(*, reject_active_oneoffs=False, include_start_time=False, timeout=None):
+def containers(*, reject_active_oneoffs=False, include_start_time=False, timeout=None,
+               activation_images=None):
     """Every non-one-off container of this Compose project, keyed by service."""
     observed = {}
     ids = project_container_ids(timeout)
@@ -260,6 +265,13 @@ def containers(*, reject_active_oneoffs=False, include_start_time=False, timeout
             continue
         name = labels.get("com.docker.compose.service")
         require(name and name not in observed, "missing/ambiguous container service")
+        binding_image = (activation_images or {}).get(name)
+        if binding_image and state["Running"] and row["Image"] == binding_image["image"]:
+            selector = "GRAF_PRODUCT_ACTIVATION_IMAGE_ID="
+            bindings = [entry.removeprefix(selector) for entry in row["Config"].get("Env", [])
+                        if entry.startswith(selector)]
+            if binding_image.get("activation_binding_required", False) or bindings:
+                require(bindings == [binding_image["image"]], "activation image binding mismatch")
         observed[name] = dict(id=row["Id"], image=row["Image"], running=state["Running"])
         if include_start_time and name not in INFRASTRUCTURE_SERVICES:
             observed[name]["started_at"] = require_match(state["StartedAt"], DOCKER_START_TIME,
@@ -567,8 +579,13 @@ def verify(attempt, side, services=()):
     """Prove the running runtime uses exactly the images recorded for one side."""
     data = read(attempt / SIDES[side]["record"])
     require(data["platform"] == platform(), "Docker platform changed")
-    current = containers()
-    names = set(services) or {name for name, row in current.items() if row["running"]}
+    names = set(services)
+    activation_images = {
+        name: row for name, row in data["images"].items()
+        if name in {"rec-api", "rec-maintenance"} and (not names or name in names)
+    }
+    current = containers(activation_images=activation_images)
+    names = names or {name for name, row in current.items() if row["running"]}
     require(names, "no runtime containers observed")
     for name in names:
         require(name in data["images"] and current.get(name, {}).get("running") is True
@@ -1344,6 +1361,10 @@ def forward_launch_configuration(attempt, staged, *, compose=None):
     require(launch == override(staged["images"]), "forward launch images differ from staging")
     launch["services"]["rec-api"]["environment"] = {NORMALIZATION_ENABLED: "false", NORMALIZATION_DISPATCH: "false"}
     launch["services"][MEDIA_WORKER]["environment"] = {NORMALIZATION_DISPATCH: "false"}
+    for name in ("rec-api", "rec-maintenance"):
+        row = staged["images"].get(name)
+        if row and row.get("activation_binding_required", False):
+            launch["services"][name].setdefault("environment", {})["GRAF_PRODUCT_ACTIVATION_IMAGE_ID"] = row["image"]
     for name, updates in launch["services"].items():
         service = expected["services"][name]
         service.update(image=updates["image"], pull_policy=updates["pull_policy"])
@@ -1389,13 +1410,15 @@ def same_container(current, recorded):
 
 
 def forward_running(attempt, names, *, allow_restart=False):
-    current = containers(reject_active_oneoffs=True, include_start_time=True, timeout=5)
+    candidate = read(attempt / "candidate.json")["images"]
+    activation_images = {name: candidate[name] for name in names & {"rec-api", "rec-maintenance"}}
+    current = containers(reject_active_oneoffs=True, include_start_time=True, timeout=5,
+                         activation_images=activation_images)
     baseline = read(attempt / "baseline.json")["containers"]
     require({name for name, row in current.items() if row["running"]} == names | INFRASTRUCTURE_SERVICES,
             "forward runtime does not have exactly the expected running services")
     require(all(same_container(current[name], baseline[name]) if allow_restart else current[name] == baseline[name]
                 for name in INFRASTRUCTURE_SERVICES), "forward launch changed infrastructure containers")
-    candidate = read(attempt / "candidate.json")["images"]
     require(all(current[name]["image"] == candidate[name]["image"] for name in names),
             "forward runtime image differs from the candidate")
     return current
