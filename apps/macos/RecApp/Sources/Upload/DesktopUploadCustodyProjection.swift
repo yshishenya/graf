@@ -1013,10 +1013,6 @@ public struct DesktopSupportIncidentResponse: Decodable, Equatable, Sendable {
         incidentStatus == "pending_sync"
     }
 
-    public var isSynced: Bool {
-        incidentStatus == "synced"
-    }
-
     private enum CodingKeys: String, CodingKey {
         case incidentId = "incident_id"
         case incidentStatus = "incident_status"

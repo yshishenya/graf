@@ -5,7 +5,6 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from fastapi import Request
 from jinja2 import Environment
 from markupsafe import Markup
 from starlette.responses import HTMLResponse
@@ -18,8 +17,6 @@ from twobrain_rec_server.cabinet.user_time import (
     user_time_element,
     viewer_time_context,
 )
-from twobrain_rec_server.config import Settings
-from twobrain_rec_server.product_analytics.browser_context import build_browser_provider_context
 from twobrain_rec_server.templates import (
     html_response,
     package_path,
@@ -120,20 +117,6 @@ def trusted_component_html(html: str, *, source: str) -> Markup:
 def render_icon(name: str, *, label: str | None = None) -> str:
     template = get_cabinet_templates().get_template("cabinet/components/icons.html")
     return str(template.module.icon(name, label))
-
-
-def cabinet_template_response(
-    request: Request,
-    template_name: str,
-    *,
-    status_code: int = 200,
-    hx_request: bool = False,
-    **context: Any,
-) -> HTMLResponse:
-    settings = getattr(request.app.state, "settings", Settings())
-    context.setdefault("product_analytics_provider", build_browser_provider_context(settings, "cabinet_home"))
-    html = render_template(template_name, request=request, **context)
-    return cabinet_html_response(html, status_code=status_code, hx_request=hx_request)
 
 
 def cabinet_html_response(

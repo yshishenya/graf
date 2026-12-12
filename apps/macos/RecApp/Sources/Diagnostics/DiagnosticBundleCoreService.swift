@@ -35,54 +35,6 @@ public struct DiagnosticBundleService: Sendable {
         self.redactor = redactor
     }
 
-    public func buildFailureBundle(
-        failureFamily: String,
-        failureReason: String? = nil,
-        relatedSessionId: String? = nil,
-        manifestOverrides: [String: DiagnosticFieldValue] = [:]
-    ) throws -> DiagnosticBundle {
-        var manifest = manifestOverrides
-        manifest["failureFamily"] = .string(failureFamily)
-        manifest["failureReason"] = .string(failureReason ?? "unknown")
-
-        if let relatedSessionId {
-            manifest["sessionId"] = .string(relatedSessionId)
-        }
-
-        return try buildBundle(
-            DiagnosticBundleInput(
-                schemaVersion: "1",
-                createdAt: Date(),
-                manifest: manifest
-            )
-        )
-    }
-
-    public func buildTrackEvidenceBundle(
-        sessionId: String,
-        tracks: [AudioTrack],
-        streamHealth: [StreamHealthEvidence] = []
-    ) throws -> DiagnosticBundle {
-        var manifest: [String: DiagnosticFieldValue] = [
-            "sessionId": .string(sessionId),
-            "trackCount": .int(tracks.count),
-            "trackRoles": .array(tracks.map { .string($0.role.rawValue) }),
-            "trackStates": .array(tracks.map { .string($0.state.rawValue) }),
-            "hardFailureCount": .int(streamHealth.filter(\.hardFailure).count)
-        ]
-
-        let emptyBuffers = streamHealth.reduce(UInt64(0)) { $0 + $1.emptyBufferCount }
-        let droppedFrames = streamHealth.reduce(UInt64(0)) { $0 + $1.droppedFrameCount }
-        manifest["emptyBufferCount"] = .int(Int(emptyBuffers))
-        manifest["droppedFrameCount"] = .int(Int(droppedFrames))
-
-        return try buildBundle(
-            schemaVersion: "1",
-            manifest: manifest,
-            failureFamily: "track_evidence"
-        )
-    }
-
     public func buildMeetingDetectionDetectorBundle(
         evidence: MeetingDetectionDetectorEvidence
     ) throws -> DiagnosticBundle {

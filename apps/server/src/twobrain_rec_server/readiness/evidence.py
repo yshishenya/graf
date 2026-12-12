@@ -149,23 +149,6 @@ class ReferenceComparison(BaseModel):
         return self
 
 
-class ReadinessClaim(BaseModel):
-    claim: Literal[
-        "infra_smoke_ready",
-        "desktop_loop_verified",
-        "web_review_verified",
-        "policy_lifecycle_verified",
-        "internal_pilot_candidate",
-        "pilot_blocked",
-        "mvp_loop_ready",
-    ]
-    status: ClaimStatus
-    required_stage_ids: list[str]
-    supporting_evidence_ids: list[str] = Field(default_factory=list)
-    blocking_gap_ids: list[str] = Field(default_factory=list)
-    exclusions: list[str] = Field(default_factory=list)
-
-
 class ClaimSummary(BaseModel):
     outcome: ClaimOutcome = "partial_readiness"
     bounded_claims: list[str] = Field(default_factory=list)

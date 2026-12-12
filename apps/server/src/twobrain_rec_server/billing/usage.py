@@ -265,40 +265,6 @@ async def reserve_free_usage(
     return reservation
 
 
-async def release_expired_free_usage(
-    db: AsyncSession,
-    *,
-    workspace_id: UUID,
-    now: datetime,
-) -> int:
-    """Release stale reservations and return the number of released rows."""
-    rows = list(
-        await db.scalars(
-            select(UsageReservationRow)
-            .where(
-                UsageReservationRow.workspace_id == workspace_id,
-                UsageReservationRow.state == "active",
-                UsageReservationRow.expires_at.is_not(None),
-                UsageReservationRow.expires_at <= now,
-            )
-            .with_for_update()
-        )
-    )
-    for reservation in rows:
-        reservation.state = "released"
-        window = await db.scalar(
-            select(FreeUsageWindow).where(FreeUsageWindow.id == reservation.window_id).with_for_update()
-        )
-        if window is not None:
-            window.reserved_seconds = max(
-                0,
-                window.reserved_seconds
-                - max(0, reservation.declared_seconds - reservation.committed_seconds),
-            )
-    await db.flush()
-    return len(rows)
-
-
 async def release_free_usage(
     db: AsyncSession,
     *,

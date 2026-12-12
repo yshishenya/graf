@@ -45,8 +45,6 @@ public enum DesktopCalendarContextConfidence: String, Codable, Equatable, Sendab
 }
 
 public struct DesktopCalendarContextResolveRequest: Encodable, Equatable, Sendable {
-    public static let currentContractVersion = "calendar_auto_context_v1"
-
     public let recordingStartedAt: Date
     public let decisionIntent: DesktopCalendarMatchDecisionIntent
     public let eventId: String?

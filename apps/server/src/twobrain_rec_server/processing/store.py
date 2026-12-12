@@ -53,7 +53,6 @@ from twobrain_rec_server.domain.statuses import (
     ProcessingDependencyStateValue,
     ProcessingResultStatus,
     ProcessingStatus,
-    SummaryStatus,
     TrackRole,
 )
 from twobrain_rec_server.ingest.media_revisions import (
@@ -3256,9 +3255,3 @@ async def set_dependency_state(
     existing.last_verified_at = datetime.now(UTC)
     await db.commit()
     return existing
-
-
-def summary_status_from_result(result: ProcessingResult | None) -> SummaryStatus:
-    if result is None:
-        return SummaryStatus.NOT_REQUESTED
-    return SummaryStatus(result.summary_status)

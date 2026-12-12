@@ -340,10 +340,6 @@ async def request_validation_exception_handler(
     )
 
 
-def bad_request(code: str, title: str, detail: str | None = None) -> ProblemDetail:
-    return ProblemDetail(status=400, code=code, title=title, detail=detail)
-
-
 def forbidden(code: str = "forbidden", title: str = "Forbidden") -> ProblemDetail:
     return ProblemDetail(status=403, code=code, title=title)
 

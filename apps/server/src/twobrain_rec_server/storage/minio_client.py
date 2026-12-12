@@ -1,7 +1,7 @@
 import asyncio
 import os
 import stat
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
@@ -537,8 +537,3 @@ class MinioStorage:
 
 def get_storage(settings: Settings | None = None) -> MinioStorage:
     return MinioStorage(settings)
-
-
-async def iter_upload_chunks(stream: AsyncIterator[bytes]) -> Iterator[bytes]:
-    async for chunk in stream:
-        yield chunk

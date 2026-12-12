@@ -1023,11 +1023,6 @@ async def persist_audit_event(db: AsyncSession | None, event: AuditEvent, *, com
     await _finish_write(db, commit=commit)
 
 
-async def persist_latest_audit_event(db: AsyncSession | None) -> None:
-    if store.audit_events:
-        await persist_audit_event(db, store.audit_events[-1])
-
-
 async def persist_finalized_tracks(
     db: AsyncSession | None,
     meeting: MeetingRecord,

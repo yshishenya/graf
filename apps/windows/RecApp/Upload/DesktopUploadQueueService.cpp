@@ -1421,17 +1421,6 @@ void DesktopUploadQueueService::applyServerTruth(UploadCustodyItem& item, const 
     applyServerTruthValue(item, truth, validSafeReason);
 }
 
-bool DesktopUploadQueueService::markDeferred(std::string_view id, std::string reason) {
-    auto* item = find(id); if (quarantined_ || !item || !validSafeReason(reason) || reason.empty()) return false;
-    // The server asked the client to wait, so this is a pause and not a failed
-    // attempt: the retry budget counts work the server could not accept, and
-    // waiting longer must never be the reason a recording stops being sent.
-    item->status = UploadQueueStatus::retry;
-    item->safeReason = std::move(reason);
-    stamp(*item);
-    return persist();
-}
-
 bool DesktopUploadQueueService::markRetry(std::string_view id, std::string reason) {
     auto* item = find(id); if (quarantined_ || !item || !validSafeReason(reason) || reason.empty()) return false;
     item->status = UploadQueueStatus::retry;

@@ -10,7 +10,6 @@ from sqlalchemy.exc import IntegrityError
 
 from twobrain_rec_server.billing.provider_events import (
     ProviderEventError,
-    WebhookInbox,
     parse_provider_event,
     redacted_event_metadata,
     validate_webhook_secret,
@@ -61,14 +60,6 @@ def _is_json_content_type(value: object) -> bool:
         return False
     media_type = value.split(";", 1)[0].strip().lower()
     return media_type == "application/json"
-
-
-def _inbox(request: Request) -> WebhookInbox:
-    inbox = getattr(request.app.state, "billing_webhook_inbox", None)
-    if inbox is None:
-        inbox = WebhookInbox()
-        request.app.state.billing_webhook_inbox = inbox
-    return inbox
 
 
 async def _read_bounded_webhook_body(request: Request) -> bytes:

@@ -98,11 +98,6 @@ def _is_exact_google_redirect_uri(value: str, *, production: bool) -> bool:
     )
 
 
-def google_adapter_from_settings(settings: Any) -> GoogleCalendarAdapter | None:
-    config = google_oauth_config_from_settings(settings)
-    return GoogleCalendarAdapter(config) if config is not None else None
-
-
 @dataclass(frozen=True, slots=True)
 class GoogleTokenSet:
     access_token: str

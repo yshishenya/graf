@@ -99,10 +99,6 @@ ATTRIBUTION_SOURCE_DIRECT = DIRECT_REFERRER_CATEGORY
 ATTRIBUTION_SOURCE_UNKNOWN = "unknown"
 
 
-def attribution_window_days() -> int:
-    return ATTRIBUTION_WINDOW_DAYS
-
-
 def resolve_attribution_confidence(
     *,
     campaign_known: bool,
@@ -465,47 +461,6 @@ async def load_visit_attributions_by_refs(
     return tuple(_visit_attribution_from_row(row) for row in rows)
 
 
-async def load_visit_attribution_by_ref(
-    session: AsyncSession | None,
-    attribution_ref: Any,
-    *,
-    now: datetime | None = None,
-) -> VisitAttribution | None:
-    """Load one non-expired visit by its exact opaque reference.
-
-    This is intentionally the only durable lookup used at authentication time:
-    there is no "latest visit" query and no way to cross-link two visitors.  A
-    missing database or a stale reference is an ordinary attribution gap and
-    never breaks sign-in.
-    """
-
-    reference = _safe_visit_attribution_ref(attribution_ref)
-    if session is None or reference is None:
-        return None
-    moment = (now or datetime.now(UTC)).astimezone(UTC)
-    statement = (
-        select(PublicVisitAttributionRow)
-        .where(
-            PublicVisitAttributionRow.attribution_ref == reference,
-            PublicVisitAttributionRow.first_seen_at <= moment,
-            PublicVisitAttributionRow.expires_at > moment,
-        )
-        .limit(1)
-    )
-    try:
-        result = await session.execute(statement)
-        row = result.scalar_one_or_none()
-    except Exception as exc:  # noqa: BLE001 - attribution must never break auth
-        logger.warning(
-            "visit attribution lookup was not available: error=%s",
-            exc.__class__.__name__,
-        )
-        with contextlib.suppress(Exception):
-            await session.rollback()
-        return None
-    return _visit_attribution_from_row(row) if row is not None else None
-
-
 def _positive_setting(settings: Any | None, name: str, default: int) -> int:
     value = getattr(settings, name, default)
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
@@ -582,86 +537,6 @@ async def _admit_visit_attribution_references(
         for reference in ordered
         if reference in existing or reference in admitted_new
     )
-
-
-async def record_visit_attributions_safely(
-    session: AsyncSession | None,
-    attributions: Iterable[Mapping[str, Any]],
-    *,
-    now: datetime | None = None,
-    commit: bool = True,
-    settings: Any | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> tuple[str, ...]:
-    """Persist several exact visit snapshots atomically and idempotently."""
-    if not legal_basis_write_allowed(
-        ATTRIBUTION_PROFILES_LEVEL,
-        settings=settings,
-        environ=environ,
-    ):
-        return ()
-    values = [ensure_visit_attribution_reference(item, now=now) for item in attributions]
-    visits: list[VisitAttribution] = []
-    for item in values:
-        reference = _safe_visit_attribution_ref(item.get("attribution_ref"))
-        if reference is None:
-            continue
-        visits.append(
-            build_visit_attribution_from_attribution(
-                item,
-                landing_path=_public_landing_path(item.get("landing_path")),
-                yclid=item.get("yclid"),
-                first_seen_at=_attribution_moment(item.get("first_seen_at")) or now,
-                attribution_ref=reference,
-            )
-        )
-    if session is None or not visits:
-        return ()
-    try:
-        admitted_refs = await _admit_visit_attribution_references(
-            session,
-            (visit.attribution_ref for visit in visits),
-            settings=settings,
-        )
-        if not admitted_refs:
-            return ()
-        admitted = set(admitted_refs)
-        table = PublicVisitAttributionRow.__table__
-        statement = (
-            postgresql_insert(table)
-            .values(
-                [
-                    {
-                        "id": uuid4(),
-                        "attribution_ref": visit.attribution_ref,
-                        "source": visit.source,
-                        "medium": visit.medium,
-                        "campaign": visit.campaign,
-                        "content": visit.content,
-                        "term": visit.term,
-                        "yclid": visit.yclid,
-                        "landing_path": visit.landing_path,
-                        "first_seen_at": visit.first_seen_at,
-                        "expires_at": visit.expires_at,
-                    }
-                    for visit in visits
-                    if visit.attribution_ref in admitted
-                ]
-            )
-            .on_conflict_do_nothing(index_elements=[table.c.attribution_ref])
-        )
-        await session.execute(statement)
-        if commit:
-            await session.commit()
-        return admitted_refs
-    except Exception as exc:  # noqa: BLE001 - measurement must never break a page
-        logger.warning(
-            "visit attribution history was not recorded: error=%s",
-            exc.__class__.__name__,
-        )
-        with contextlib.suppress(Exception):
-            await session.rollback()
-        return ()
 
 
 async def record_visit_attribution_safely(
