@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium, webkit } = require(require.resolve('playwright', { paths: [process.env.GRAF_NODE_MODULES || process.cwd()] }));
-const asset = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/static/cabinet/cabinet.js');
+const asset = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/static/cabinet/result-visibility.js');
 const id = '00000000-0000-0000-0000-000000000010';
 const nonce = '00000000-0000-0000-0000-000000000020';
 const proof = 'synthetic.' + 'a'.repeat(64);

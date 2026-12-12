@@ -86,6 +86,7 @@ async function checkCopyEnhancement(browser, tabKey) {
         assert.equal(await copy.evaluate(el => el === document.activeElement), false, `${name}: no dead tab stop`);
       } else {
         await page.addScriptTag({ path: path.join(assets, 'cabinet.js') });
+        await page.addScriptTag({ path: path.join(assets, 'storage-packages.js') });
         assert(await copy.isVisible(), `${name}: bound copy action visible`);
         await copy.focus();
         await page.evaluate(() => {
@@ -478,6 +479,7 @@ async function checkCancellationReflow(browser, tabKey) {
       if (!fullShell) {
         await page.addStyleTag({ path: path.join(assets, 'cabinet.css') });
         await page.addScriptTag({ path: path.join(assets, 'cabinet.js') });
+        await page.addScriptTag({ path: path.join(assets, 'storage-packages.js') });
       }
       for (const link of await page.locator('.billing-page a:not(.button):visible').all()) {
         assert(await link.evaluate(el => getComputedStyle(el).textDecorationLine.includes('underline')), `${name}: text link distinguishable`);
@@ -859,7 +861,7 @@ async function checkCancellationReflow(browser, tabKey) {
       const meta = Object.entries(scope).map(([name, value]) =>
         `<meta name="${name === 'workspace' ? 'graf-workspace' : `graf-time-${name}`}" content="${value}">`).join('');
       return route.fulfill({contentType: 'text/html; charset=utf-8', body:
-        `<html lang="ru"><meta charset="utf-8">${meta}<link rel="stylesheet" href="/cabinet.css"><script src="/cabinet.js" defer></script><body data-surface-mode="standalone_browser">${pages.checkout}</body></html>`});
+        `<html lang="ru"><meta charset="utf-8">${meta}<link rel="stylesheet" href="/cabinet.css"><script src="/cabinet.js" defer></script><script src="/storage-packages.js" defer></script><body data-surface-mode="standalone_browser">${pages.checkout}</body></html>`});
     });
     const preferencePage = await preferenceContext.newPage();
     const renewal = preferencePage.getByRole('checkbox', { name: /Разрешаю автоматические списания/ });
