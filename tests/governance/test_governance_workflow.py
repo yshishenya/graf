@@ -92,6 +92,10 @@ def rehearsal_shell(tmp_path: Path, restore_workflow: dict):
     ssh.write_text(textwrap.dedent(r"""
         #!/bin/sh
         set -eu
+        while [ "${1:-}" = -o ]; do
+          echo "$2" >> "$SYNTHETIC_TRACE.options"
+          shift 2
+        done
         [ "$#" -eq 2 ]
         case "$2" in
           *"python3 -"*)
@@ -221,6 +225,21 @@ def test_restore_workflow_leaves_operator_receipt_available(rehearsal_shell) -> 
     assert "backup_reference=/synthetic-explicit-reference\n" in result.stdout
     assert "synthetic-restore-stdout\n" in result.stdout
     assert "synthetic-restore-stderr\n" in result.stdout
+
+
+def test_restore_rehearsal_keeps_the_long_ssh_session_alive(rehearsal_shell) -> None:
+    _, environment = rehearsal_shell
+    for extra in ([], ["--require-verified"]):
+        subprocess.run(
+            ["infra/scripts/rehearse-restore-scheduled.sh", "--execute",
+             "--backup-reference", "/synthetic-explicit-reference", *extra],
+            cwd=ROOT, env={**environment, "SYNTHETIC_MODE": "success"},
+            capture_output=True, text=True, timeout=10,
+        )
+    options = Path(environment["SYNTHETIC_TRACE"] + ".options").read_text().split()
+    assert "ServerAliveInterval=30" in options
+    assert "ServerAliveCountMax=40" in options
+    assert options.count("ServerAliveInterval=30") == 2
 
 
 @pytest.mark.parametrize(
