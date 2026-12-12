@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -42,6 +43,8 @@ PROCESSING_BLOCKING_STATES = {
     ProcessingStatus.POLLING.value,
     ProcessingStatus.IMPORTING.value,
 }
+
+logger = logging.getLogger(__name__)
 
 
 async def run_retention_scan(
@@ -186,7 +189,12 @@ async def run_retention_scan(
                 storage=storage,
                 temporal_client=temporal_client,
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "retention_deletion_failed meeting_id=%s error_type=%s",
+                meeting.id,
+                type(exc).__name__,
+            )
             # One storage/Temporal failure must not abort the workspace batch.
             # Roll back only this candidate's transaction and leave a safe,
             # metadata-only audit outcome for the next bounded scan.

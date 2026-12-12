@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -156,6 +157,8 @@ POST_EGRESS_REPORT_EVENT_TYPES = {
 
 RETRY_UNAVAILABLE_GUIDANCE = "Retry is unavailable for the current lifecycle state. Open the deletion report for safe status details."
 RETRY_OPERATOR_GUIDANCE = "Retry is available only after operator review confirms the failed artifact class is safe to retry."
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -1032,7 +1035,12 @@ async def reconcile_deletion_purges(
                 storage=storage,
             ):
                 reconciled += 1
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "deletion_reconciliation_failed meeting_id=%s error_type=%s",
+                meeting_id,
+                type(exc).__name__,
+            )
             await db.rollback()
             continue
     return reconciled
@@ -1425,7 +1433,12 @@ async def reconcile_transient_media_purges(
                     if await _storage_object_exists(storage, object_key):
                         raise RuntimeError("transient_storage_delete_unverified")
                 outcomes[journal_id] = True
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "transient_storage_delete_failed journal_id=%s error_type=%s",
+                    journal_id,
+                    type(exc).__name__,
+                )
                 outcomes[journal_id] = False
 
         current_journals = {
@@ -1730,7 +1743,12 @@ async def reconcile_source_retention_purges(
                     await _delete_storage_object(storage, artifact.storage_object_key)
                     if await _storage_object_exists(storage, artifact.storage_object_key):
                         raise RuntimeError("source_storage_delete_unverified")
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "source_storage_delete_failed journal_id=%s error_type=%s",
+                    journal.id,
+                    type(exc).__name__,
+                )
                 journal.state = "retryable_failed"
                 journal.safe_reason = "source_storage_delete_failed"
                 journal.next_retry_at = now + timedelta(
@@ -2462,7 +2480,12 @@ async def _reconcile_orphan_purge_journals(
                 if await _storage_object_exists(storage, object_key):
                     raise RuntimeError("storage_delete_unverified")
             outcomes[row_id] = True
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "storage_delete_failed journal_id=%s error_type=%s",
+                row_id,
+                type(exc).__name__,
+            )
             outcomes[row_id] = False
 
     locked_meeting = await db.scalar(
@@ -3039,7 +3062,13 @@ async def _purge_server_controlled_content(
             await _delete_storage_object(storage, object_key)
             if await _storage_object_exists(storage, object_key):
                 raise RuntimeError("storage_delete_unverified")
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "purge_storage_delete_failed journal_id=%s attempt=%s error_type=%s",
+                journal.id,
+                journal.attempt_count,
+                type(exc).__name__,
+            )
             if journal.attempt_count >= MAX_PURGE_JOURNAL_ATTEMPTS:
                 journal.state = "terminal_unknown"
                 journal.safe_reason = "storage_delete_terminal_unknown"
@@ -4004,9 +4033,14 @@ async def _request_temporal_cancellation(
             cancel = getattr(handle, "cancel", None)
             if cancel is not None:
                 await cancel()
-        except Exception:
+        except Exception as exc:
             # The durable deletion tombstone is authoritative; cancellation is
             # best-effort and Temporal History remains retained either way.
+            logger.info(
+                "workflow_cancel_failed workflow_id=%s error_type=%s",
+                workflow_id,
+                type(exc).__name__,
+            )
             continue
 
 
