@@ -381,13 +381,22 @@ def notification_copy(
         "security_abuse": "подозрение на злоупотребление безопасностью",
     }.get(event.safe_payload.get("reason", ""), "доказуемая неперсональная эксплуатация")
     fair_use_deadline = event.safe_payload.get("review_by", "в течение 24 часов")
-    if event.kind == BillingNotification.FAIR_USE_REVIEW and payload.get("phase") in {"notice", "appealed", "cleared", "confirmed"}:
+    if event.kind == BillingNotification.FAIR_USE_REVIEW and payload.get("phase") in {
+        "notice", "appealed", "cleared", "confirmed", "overdue",
+    }:
         title, result = {
             "notice": ("Проверка использования принята", "Сохранено начало проверки."),
             "appealed": ("Апелляция принята", "Сохранена первая апелляция."),
             "cleared": ("Результат проверки сохранён", "Основание не подтверждено или больше не применяется."),
             "confirmed": ("Результат проверки сохранён", "Основание подтверждено по результатам рассмотрения."),
+            "overdue": ("Срок проверки истёк", "Срок рассмотрения истёк, решение пока не сохранено."),
         }[payload["phase"]]
+        if payload["phase"] == "overdue":
+            return title, (
+                f"{result} Это не подтверждает основание. Функция: {fair_use_capability}. "
+                f"Причина: {fair_use_reason}. Срок рассмотрения был: {fair_use_deadline} МСК. "
+                "Состояние и возможность подать апелляцию или обратиться в поддержку указаны в кабинете."
+            )
         return title, (
             f"{result} Функция: {fair_use_capability}. Причина: {fair_use_reason}. "
             f"Первоначальный срок рассмотрения: {fair_use_deadline} МСК. "
@@ -729,7 +738,7 @@ def build_notification(
             "last4": r"[0-9]{4}",
             "referral_days": r"[1-9][0-9]{0,2}",
             "renewal_timing": r"after_cutoff",
-            "phase": r"notice|appealed|cleared|confirmed",
+            "phase": r"notice|appealed|cleared|confirmed|overdue",
             "fair_use_review_id": r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
         }.get(key) or (
             r"\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}"

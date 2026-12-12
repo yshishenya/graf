@@ -646,3 +646,28 @@ def test_transient_purge_incident_is_mandatory_even_when_optional_mail_is_off() 
     assert NotificationOutbox().enqueue(
         event, recipient_id="user-1", marketing_allowed=False,
     ) is not None
+
+
+def test_fair_use_overdue_phase_is_a_bounded_fact_not_a_confirmation() -> None:
+    event = build_notification(
+        event_id="fair_use.review:" + "a" * 32 + ":overdue",
+        kind=BillingNotification.FAIR_USE_REVIEW,
+        payload={
+            "phase": "overdue",
+            "fair_use_review_id": "11111111-1111-4111-8111-111111111111",
+            "capability": "server_processing",
+            "reason": "resale",
+            "review_by": "13.12.2026 12:00",
+            "evidence_ref": "incident:secret",
+        },
+    )
+
+    assert event.safe_payload["phase"] == "overdue"
+    assert "evidence_ref" not in event.safe_payload
+    title, body = notification_copy(event)
+    assert title == "Срок проверки истёк"
+    assert "решение пока не сохранено" in body
+    assert "Это не подтверждает основание" in body
+    assert "13.12.2026 12:00 МСК" in body
+    for forbidden in ("incident:secret", "подтверждено по результатам", "возмещ"):
+        assert forbidden not in body

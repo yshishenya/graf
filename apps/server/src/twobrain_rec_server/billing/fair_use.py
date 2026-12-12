@@ -10,7 +10,7 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, insert, select, text
+from sqlalchemy import Text, cast, exists, func, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twobrain_rec_server.billing.database import require_billing_maintenance_database
@@ -79,19 +79,22 @@ async def enqueue_review_notification(
     workspace_id: UUID,
     recipient_id: UUID,
     review: FairUseReviewRecord,
+    phase: str | None = None,
 ) -> bool:
     """Queue a mandatory, metadata-only review notice.
 
     Review identity and phase bind the outbox to its source; evidence is absent.
+    ``phase`` defaults to the stored state; "overdue" marks a missed deadline.
     """
+    phase = phase or review.state
     return await enqueue_billing_event(
         db,
         workspace_id=workspace_id,
         recipient_id=recipient_id,
         event_type="fair_use.review",
-        subject_ref=f"{review.id.hex}:{review.state}",
+        subject_ref=f"{review.id.hex}:{phase}",
         payload={
-            "phase": review.state,
+            "phase": phase,
             "fair_use_review_id": str(review.id),
             "action_path": "/account/fair-use",
             "capability": review.capability,
@@ -182,6 +185,71 @@ async def persist_review(
             review=row,
         )
     return row
+
+
+OVERDUE_NOTICE_BATCH = 50
+
+
+async def enqueue_overdue_review_notices(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    limit: int = OVERDUE_NOTICE_BATCH,
+    workspace_id: UUID | None = None,
+) -> int:
+    """Tell the subject and owner once when a review passed its 24-hour deadline.
+
+    Only unresolved reviews with a valid schedule qualify. The letter is a fact
+    about the missed deadline; it never confirms the basis or a restriction.
+    The caller owns the transaction. Returns the number of reviews noticed.
+    """
+    current = _aware(now or datetime.now(UTC))
+    table = FairUseReviewRecord
+    event_id = func.concat(
+        "fair_use.review:", func.replace(cast(table.id, Text), "-", ""), ":overdue",
+    )
+    query = (
+        select(table)
+        .where(
+            table.state.in_(("notice", "restricted", "appealed")),
+            table.resolved_at.is_(None),
+            table.starts_at.is_not(None),
+            table.review_by.is_not(None),
+            func.isfinite(table.starts_at),
+            func.isfinite(table.review_by),
+            table.review_by >= table.starts_at,
+            table.review_by <= table.starts_at + timedelta(hours=24),
+            # One clock: the database transaction start is also the letter's created_at,
+            # which the sender compares with review_by, so a selected review is never
+            # suppressed by a worker whose clock runs ahead of the database.
+            table.review_by <= func.least(current, func.transaction_timestamp()),
+            ~exists().where(
+                BillingNotificationDelivery.workspace_id == table.workspace_id,
+                BillingNotificationDelivery.event_id == event_id,
+            ),
+        )
+        .order_by(table.review_by, table.id)
+        .limit(limit)
+        .with_for_update(read=True, skip_locked=True)
+    )
+    if workspace_id is not None:
+        query = query.where(table.workspace_id == workspace_id)
+    queued = 0
+    for row in (await db.scalars(query)).all():
+        owner_user_id = await db.scalar(
+            select(Workspace.owner_user_id).where(Workspace.id == row.workspace_id)
+        )
+        recipients = {row.subject_user_id}
+        if owner_user_id is not None:
+            recipients.add(owner_user_id)
+        created = False
+        for recipient in sorted(recipients, key=str):
+            created |= await enqueue_review_notification(
+                db, workspace_id=row.workspace_id, recipient_id=recipient, review=row,
+                phase="overdue",
+            )
+        queued += int(created)
+    return queued
 
 
 def _operator_declaration(operator_ref: str, evidence_reviewed: bool) -> None:
@@ -380,7 +448,7 @@ async def fair_use_notice_recipient(db: AsyncSession, delivery: BillingNotificat
     if not isinstance(payload, dict):
         return None
     phase = payload.get("phase")
-    if phase not in ("notice", "appealed", "cleared", "confirmed"):
+    if phase not in ("notice", "appealed", "cleared", "confirmed", "overdue"):
         return None
     try:
         review_id = UUID(payload.get("fair_use_review_id", ""))
@@ -402,21 +470,28 @@ async def fair_use_notice_recipient(db: AsyncSession, delivery: BillingNotificat
             "action_path": "/account/fair-use",
         }.items()):
             return None
-        action, occurred_at = {
-            "notice": ("created", row.starts_at), "appealed": ("appealed", row.appealed_at),
-            "cleared": ("resolved", row.resolved_at), "confirmed": ("resolved", row.resolved_at),
-        }[phase]
-        audit = await db.scalar(select(BillingAuditEvent).where(
-            BillingAuditEvent.workspace_id == workspace.id,
-            BillingAuditEvent.target_kind == "fair_use_review", BillingAuditEvent.target_ref == str(row.id),
-            BillingAuditEvent.action == f"fair_use.review.{action}", BillingAuditEvent.outcome == "applied",
-        ))
-        metadata = audit.metadata_json if audit is not None else {}
-        if (audit is None or occurred_at is None or audit.created_at != occurred_at
-                or not isinstance(metadata, dict) or type(metadata.get("version")) is not int
-                or metadata.get("version") != 1 or metadata.get("state") != phase
-                or metadata.get("db_writer") != "twobrain_rec_fair_use_audit_writer"):
-            return None
+        if phase == "overdue":
+            # The deadline fact is the stored schedule itself: the letter is valid only
+            # while the review is still unresolved and was queued after its deadline.
+            if (row.state not in {"notice", "restricted", "appealed"} or row.resolved_at is not None
+                    or delivery.created_at is None or _aware(delivery.created_at) < _aware(row.review_by)):
+                return None
+        else:
+            action, occurred_at = {
+                "notice": ("created", row.starts_at), "appealed": ("appealed", row.appealed_at),
+                "cleared": ("resolved", row.resolved_at), "confirmed": ("resolved", row.resolved_at),
+            }[phase]
+            audit = await db.scalar(select(BillingAuditEvent).where(
+                BillingAuditEvent.workspace_id == workspace.id,
+                BillingAuditEvent.target_kind == "fair_use_review", BillingAuditEvent.target_ref == str(row.id),
+                BillingAuditEvent.action == f"fair_use.review.{action}", BillingAuditEvent.outcome == "applied",
+            ))
+            metadata = audit.metadata_json if audit is not None else {}
+            if (audit is None or occurred_at is None or audit.created_at != occurred_at
+                    or not isinstance(metadata, dict) or type(metadata.get("version")) is not int
+                    or metadata.get("version") != 1 or metadata.get("state") != phase
+                    or metadata.get("db_writer") != "twobrain_rec_fair_use_audit_writer"):
+                return None
         await _review_members(db, workspace=workspace, user_ids={delivery.recipient_id}, execute=True)
     except ValueError:
         return None

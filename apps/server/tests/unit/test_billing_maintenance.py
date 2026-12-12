@@ -8,6 +8,18 @@ import pytest
 from twobrain_rec_server.billing.maintenance import reconcile_billing_maintenance
 
 
+@pytest.fixture(autouse=True)
+def no_overdue_review_scan(monkeypatch) -> None:
+    """The review-deadline scan is owned by the fair-use PostgreSQL suite."""
+
+    async def none_due(_db, **_kwargs):
+        return 0
+
+    monkeypatch.setattr(
+        "twobrain_rec_server.billing.maintenance.enqueue_overdue_review_notices", none_due
+    )
+
+
 class _ScalarResult:
     def __init__(self, values):
         self._values = values
@@ -67,6 +79,7 @@ def test_billing_maintenance_returns_only_safe_counters(monkeypatch) -> None:
         "storage_projections_checked": 0,
         "storage_addons_checked": 0,
         "pending_notifications": 0,
+        "fair_use_overdue_notices": 0,
         "storage_addon_operations_projected": 0,
         "storage_addon_operations_scheduled": 0,
         "storage_addon_gaps": 0,
