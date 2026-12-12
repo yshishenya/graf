@@ -35,6 +35,7 @@ class BillingEvent(StrEnum):
     RENEWAL_LATE_SUCCESS = "renewal.late_success"
     RENEWAL_LATE_SUCCESS_REFUSED = "renewal.late_success_refused"
     RENEWAL_MANUAL_RESUME = "renewal.manual_resume"
+    RENEWAL_METHOD_REQUIRED = "renewal.method_required"
     STORAGE_THRESHOLD = "storage.threshold"
     RECEIPT_AVAILABLE = "receipt.available"
     REFERRAL_CREDIT = "referral.credit"
@@ -55,6 +56,7 @@ _EVENT_NOTIFICATION_KIND: dict[BillingEvent, BillingNotification] = {
     BillingEvent.RENEWAL_LATE_SUCCESS: BillingNotification.RENEWAL_LATE_SUCCESS,
     BillingEvent.RENEWAL_LATE_SUCCESS_REFUSED: BillingNotification.RENEWAL_LATE_SUCCESS_REFUSED,
     BillingEvent.RENEWAL_MANUAL_RESUME: BillingNotification.RENEWAL_MANUAL_RESUME,
+    BillingEvent.RENEWAL_METHOD_REQUIRED: BillingNotification.RENEWAL_METHOD_REQUIRED,
     BillingEvent.STORAGE_THRESHOLD: BillingNotification.STORAGE_THRESHOLD,
     BillingEvent.RECEIPT_AVAILABLE: BillingNotification.RECEIPT_AVAILABLE,
     BillingEvent.REFERRAL_CREDIT: BillingNotification.REFERRAL_CREDIT,

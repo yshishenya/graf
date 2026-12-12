@@ -1729,3 +1729,16 @@ bootstrap отклоняет выключенный/удалённый/подм�
 0117. Ручной шаг для оператора: после выкладки `\d+ billing_operations`
 показывает триггер `billing_operations_storage_cancel_history` с режимом
 Always.
+
+### MRN: проверка письма «нужен способ оплаты»
+
+Через `apps/server/scripts/run_local_postgres_tests.sh <файл> -q` (disposable
+PostgreSQL17, синтетика, без реальной почты). Unit:
+`apps/server/tests/unit/test_billing_notifications.py` и `test_renewal_charge.py`.
+PostgreSQL: `test_billing_renewal_planner_postgres.py` (одно письмо после
+commit; повтор planner, способ есть, незавершённая операция периода, продление
+выключено, другая причина, откат — писем нет) и сквозной
+`test_billing_notification_flow.py` (planner → commit → новая сессия →
+настоящий обработчик с подставным транспортом: одна доставка плательщику,
+текст и ссылка по контракту). Доставка учитывается монитором по состояниям (проверка в тесте). Получатель —
+плательщик с подтверждённой почтой. Получение настоящего письма человеком (#7524) отдельно.

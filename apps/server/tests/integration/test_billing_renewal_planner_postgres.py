@@ -11,7 +11,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy import event, select, text, update
+from sqlalchemy import event, func, select, text, update
 
 from tests.integration.test_rls_postgres_policies import _seed_probe_rows
 from twobrain_rec_server.billing import renewal_charge
@@ -33,6 +33,7 @@ from twobrain_rec_server.db.models import (
     BillingEntitlementGrant,
     BillingInvoice,
     BillingNotificationDelivery,
+    BillingNotificationPreference,
     BillingOperation,
     BillingPaymentMethod,
     BillingPlanVersion,
@@ -1040,6 +1041,14 @@ async def test_planner_distinguishes_finished_unsent_and_dispatched_rows(
     async with _session(case.factory) as db:
         after = await _financial_rows(db, case)
         assert after["workspace_subscriptions"][0]["renewal_resolution"] == expected
+        if expected == "method_required":
+            # A truly missing method now also queues its single mandatory letter.
+            letters = [
+                row for row in after["billing_notification_deliveries"]
+                if row["template_key"] == "renewal_method_required"
+            ]
+            assert len(letters) == 1
+            after["billing_notification_deliveries"].remove(letters[0])
         for snapshot in (before, after):
             row = snapshot["workspace_subscriptions"][0]
             row.pop("renewal_resolution")
@@ -1650,3 +1659,137 @@ async def test_yearly_reminder_uses_accepted_price_and_only_safe_last4(paid_work
         assert "период: год" in body
         assert "private" not in body and "4444444444444444" not in body
         assert (f"•••• {last4}" if last4 else "сохранённый способ оплаты") in body
+
+
+def _method_required_event_id(case):
+    paid_through = case.original["subscription"]["paid_through"].astimezone(UTC)
+    return f"renewal:{case.workspace.hex}:{paid_through:%Y%m%dT%H%M%SZ}:method_required"
+
+
+async def _method_required_letters(db, case):
+    return list(await db.scalars(
+        select(BillingNotificationDelivery).where(
+            BillingNotificationDelivery.workspace_id == case.workspace,
+            BillingNotificationDelivery.template_key == "renewal_method_required",
+        ).order_by(BillingNotificationDelivery.id)
+    ))
+
+
+async def _plan_once(case, *, offset_hours=24, commit=True):
+    async with _session(case.factory) as db:
+        planned = await plan_due_renewals(
+            db, now=case.t0 + timedelta(hours=offset_hours),
+            allowed_workspace_ids=frozenset({case.workspace}),
+        )
+        if commit:
+            await db.commit()
+        else:
+            await db.rollback()
+    return planned
+
+
+async def test_missing_method_queues_one_mandatory_letter_after_commit(paid_workspace):
+    case = paid_workspace
+    async with _session(case.factory) as db:
+        await _set_renewal_blocker(db, case, "method")
+        db.add(BillingNotificationPreference(user_id=case.owner, optional_email_enabled=False))
+        await db.commit()
+
+    assert await _plan_once(case) == ()
+    assert await _plan_once(case, offset_hours=30) == ()  # repeated pass, same period
+
+    async with _session(case.factory) as db:
+        letters = await _method_required_letters(db, case)
+        subscription = await db.get(WorkspaceSubscription, case.workspace)
+        assert subscription.renewal_resolution == "method_required"
+        assert len(letters) == 1
+        letter = letters[0]
+        assert (letter.recipient_id, letter.channel, letter.state, letter.attempts) == (
+            case.owner, "email", "pending", 0,
+        )
+        assert letter.event_id == _method_required_event_id(case)
+        assert set(letter.safe_payload) == {"access_until", "action_path"}
+        assert letter.safe_payload["action_path"] == "/billing/payment-method"
+        operations = await db.scalar(select(func.count()).select_from(BillingOperation).where(
+            BillingOperation.workspace_id == case.workspace, BillingOperation.kind == "renewal",
+        ))
+        assert operations == 0  # no money operation was created
+
+
+async def test_missing_method_letter_is_rolled_back_with_the_state(paid_workspace):
+    case = paid_workspace
+    async with _session(case.factory) as db:
+        await _set_renewal_blocker(db, case, "method")
+        await db.commit()
+    before = None
+    async with _session(case.factory) as db:
+        before = (await db.get(WorkspaceSubscription, case.workspace)).renewal_resolution
+    await _plan_once(case, commit=False)
+    async with _session(case.factory) as db:
+        assert await _method_required_letters(db, case) == []
+        assert (await db.get(WorkspaceSubscription, case.workspace)).renewal_resolution == before
+
+
+@pytest.mark.parametrize("blocker", ["price", "catalog", "provider_floor", "receipt"])
+async def test_other_blockers_do_not_queue_a_method_letter(paid_workspace, blocker):
+    """Price, catalog and floor are checked before the method; receipt after it.
+
+    The method is revoked for the first three, so only the branch order keeps
+    the letter away.  For the receipt contact the method is present.
+    """
+    case = paid_workspace
+    async with _session(case.factory) as db:
+        if blocker == "provider_floor":
+            await _set_renewal_blocker(db, case, "method")
+        elif blocker == "receipt":
+            await _set_renewal_blocker(db, case, "receipt")
+        else:
+            await _set_renewal_blocker(db, case, "method")
+            await _set_renewal_blocker(db, case, blocker)
+        await db.commit()
+    async with _session(case.factory) as db:
+        planned = await plan_due_renewals(
+            db, now=case.t0 + timedelta(hours=24),
+            provider_floor_minor=10**9 if blocker == "provider_floor" else 100,
+            allowed_workspace_ids=frozenset({case.workspace}),
+        )
+        assert planned == ()
+        await db.commit()
+    async with _session(case.factory) as db:
+        resolution = (await db.get(WorkspaceSubscription, case.workspace)).renewal_resolution
+        assert resolution == {
+            "price": "price_changed", "catalog": "catalog_not_approved",
+            "provider_floor": "provider_floor", "receipt": "receipt_contact_required",
+        }[blocker]
+        assert await _method_required_letters(db, case) == []
+
+
+async def test_saved_method_present_queues_no_method_letter(paid_workspace):
+    case = paid_workspace
+    assert len(await _plan_once(case)) == 1
+    async with _session(case.factory) as db:
+        assert await _method_required_letters(db, case) == []
+
+
+async def test_recurring_off_queues_no_method_letter(paid_workspace):
+    case = paid_workspace
+    async with _session(case.factory) as db:
+        await _set_renewal_blocker(db, case, "method")
+        subscription = await db.get(WorkspaceSubscription, case.workspace)
+        subscription.recurring_allowed = False
+        await db.commit()
+    await _plan_once(case)
+    async with _session(case.factory) as db:
+        assert await _method_required_letters(db, case) == []
+
+
+@pytest.mark.parametrize("state", ["manual_resolution", "unknown", "sent"])
+async def test_unresolved_period_result_queues_no_method_letter(paid_workspace, state):
+    case = paid_workspace
+    await _stage_unresolved_renewal(case, state=state)
+    async with _session(case.factory) as db:
+        await _set_renewal_blocker(db, case, "method")
+        await db.commit()
+    await _plan_once(case)
+    async with _session(case.factory) as db:
+        assert await _method_required_letters(db, case) == []

@@ -1706,3 +1706,31 @@ billing_operations работают с иными видами или по со�
 tasks.md SSN8). Для ARN: тот же триггер уже действует для любого
 производителя вида canceled; новый вид источника получает аналогичный триггер
 в миграции своей фичи.
+
+## T068/T070: письмо «нужен способ оплаты» — MRN, 12.12.2026
+
+Lane: **high-risk-product**, F140 T068/T070, US9/P2, FR-070/071/072,
+MRN1–MRN6 ([spec](spec.md#t068t070-письмо-нужен-способ-оплаты--mrn-12122026),
+[contract](contracts/notifications-support.md#mrn-письмо-нужен-способ-оплаты)).
+Constitution Check до и после проекта PASS: capture/Record/Stop не затронуты;
+деньги, права, согласие и сроки не меняются; provider-секреты, RLS и прежний
+workspace lock сохранены; payload metadata-only; новых таблиц, миграций,
+зависимостей, служб и внешнего egress нет. Legacy Impact: старые подписки в
+`method_required` внутри 72-часового окна получат по одному письму на первом
+проходе после выкладки (они действительно без способа оплаты; дедупликация по
+периоду; массовой рассылки вне окна нет). Строки и деньги не меняются.
+
+1. `billing/notifications.py`: новый вид `RENEWAL_METHOD_REQUIRED`
+   (`renewal_method_required`), обязательный; разрешённые поля `access_until`
+   (формат `дд.мм.гггг чч:мм`) и `action_path`; текст по контракту.
+2. `billing/events.py`: событие `renewal.method_required` в закрытой таксономии
+   и в соответствии видов.
+3. `billing/renewal_charge.py`: в `plan_due_renewals` в ветке отсутствия способа
+   (после сохранения `method_required`) вызвать общий помощник постановки
+   письма плательщику с id `renewal:<workspace hex>:<конец периода UTC
+   YYYYMMDDTHHMMSSZ>:method_required`. Остальные `continue`-ветки не меняются.
+4. Тесты: unit (`test_billing_notifications.py`, `test_renewal_charge.py`),
+   PostgreSQL (`test_billing_renewal_planner_postgres.py` — постановка и
+   отрицательные случаи), сквозной T068
+   (`test_billing_notification_flow.py` — planner → commit → sender).
+Новых миграций нет: `template_key` не ограничен CHECK; подтвердить тестом.
