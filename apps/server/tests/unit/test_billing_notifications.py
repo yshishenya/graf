@@ -517,3 +517,70 @@ def test_storage_selection_snapshot_requires_every_phase_field_and_preserves_int
     if phase == "canceled":
         assert set(event.safe_payload) == set(_storage_selection_payload(phase))
     assert "secret" not in notification_copy(event)[1]
+
+
+def test_method_required_event_is_allowlisted_and_not_a_refund_event() -> None:
+    from twobrain_rec_server.billing.events import (
+        BillingEvent,
+        event_id_for,
+        notification_kind_for,
+    )
+
+    assert notification_kind_for("renewal.method_required") is BillingNotification.RENEWAL_METHOD_REQUIRED
+    assert BillingEvent("renewal.method_required").value == "renewal.method_required"
+    assert event_id_for(
+        event_type="renewal.method_required",
+        subject_ref="renewal:" + "a" * 32 + ":20261230T120000Z",
+    ) == "renewal.method_required:renewal:" + "a" * 32 + ":20261230T120000Z"
+
+
+def test_method_required_copy_is_bounded_neutral_and_private() -> None:
+    event = build_notification(
+        event_id="renewal.method_required:synthetic",
+        kind=BillingNotification.RENEWAL_METHOD_REQUIRED,
+        payload={
+            "access_until": "30.12.2026 15:00",
+            "action_path": "/billing/payment-method",
+            "email": "private@example.test",
+            "provider_id": "pay_secret",
+            "amount_minor": "100000",
+            "last4": "4242",
+            "invoice": "INV-1",
+        },
+    )
+
+    assert event.safe_payload == {
+        "access_until": "30.12.2026 15:00",
+        "action_path": "/billing/payment-method",
+    }
+    title, body = notification_copy(event)
+    assert title == "Нужен способ оплаты для продления"
+    assert "сохранённый способ оплаты не найден" in body
+    assert "Конец оплаченного периода: 30.12.2026 15:00 МСК" in body
+    for forbidden in ("private@example.test", "pay_secret", "4242", "INV-1", "возврат", "не списан"):
+        assert forbidden not in body
+
+
+@pytest.mark.parametrize("access_until", ["31.02.2026 10:00", "завтра", "30.12.2026", None, 5])
+def test_method_required_invalid_date_uses_a_truthful_fallback(access_until) -> None:
+    event = build_notification(
+        event_id="renewal.method_required:synthetic",
+        kind=BillingNotification.RENEWAL_METHOD_REQUIRED,
+        payload={"access_until": access_until, "action_path": "/billing/payment-method"},
+    )
+
+    assert "access_until" not in event.safe_payload
+    _, body = notification_copy(event)
+    assert "Срок оплаченного периода указан в кабинете" in body
+    assert "МСК" not in body
+
+
+def test_method_required_is_mandatory_even_when_optional_mail_is_off() -> None:
+    event = build_notification(
+        event_id="renewal.method_required:synthetic",
+        kind=BillingNotification.RENEWAL_METHOD_REQUIRED,
+        payload={"access_until": "30.12.2026 15:00"},
+    )
+    outbox = NotificationOutbox()
+
+    assert outbox.enqueue(event, recipient_id="user-1", marketing_allowed=False) is not None

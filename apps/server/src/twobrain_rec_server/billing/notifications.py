@@ -37,6 +37,7 @@ class BillingNotification(StrEnum):
     RENEWAL_LATE_SUCCESS = "renewal_late_success"
     RENEWAL_LATE_SUCCESS_REFUSED = "renewal_late_success_refused"
     RENEWAL_MANUAL_RESUME = "renewal_manual_resume"
+    RENEWAL_METHOD_REQUIRED = "renewal_method_required"
     FAIR_USE_REVIEW = "fair_use_review"
     ACCOUNT_CLOSE = "account_close"
 
@@ -64,6 +65,7 @@ MANDATORY_NOTIFICATION_KINDS = frozenset(
         BillingNotification.RENEWAL_LATE_SUCCESS,
         BillingNotification.RENEWAL_LATE_SUCCESS_REFUSED,
         BillingNotification.RENEWAL_MANUAL_RESUME,
+        BillingNotification.RENEWAL_METHOD_REQUIRED,
         BillingNotification.FAIR_USE_REVIEW,
         BillingNotification.ACCOUNT_CLOSE,
     }
@@ -508,6 +510,15 @@ def notification_copy(
             "Подписку можно возобновить",
             "Продление не подтверждено. Если хотите снова включить автопродление, откройте управление подпиской.",
         ),
+        BillingNotification.RENEWAL_METHOD_REQUIRED: (
+            "Нужен способ оплаты для продления",
+            "При проверке продления сохранённый способ оплаты не найден, "
+            "поэтому автоматическое продление не сможет списать оплату. "
+            + (f"Конец оплаченного периода: {event.safe_payload['access_until']} МСК."
+               if "access_until" in event.safe_payload
+               else "Срок оплаченного периода указан в кабинете.")
+            + " Добавьте способ оплаты в разделе «Способ оплаты» кабинета.",
+        ),
         BillingNotification.FAIR_USE_REVIEW: (
             "Проверяем использование",
             f"Функция «{fair_use_capability}» временно может быть ограничена. "
@@ -633,6 +644,7 @@ def build_notification(
         BillingNotification.RENEWAL_LATE_SUCCESS: {"invoice"},
         BillingNotification.RENEWAL_LATE_SUCCESS_REFUSED: {"invoice"},
         BillingNotification.RENEWAL_MANUAL_RESUME: {"invoice"},
+        BillingNotification.RENEWAL_METHOD_REQUIRED: {"access_until"},
         BillingNotification.TRIAL_STARTED: {"trial_starts_at", "trial_ends_at"},
         BillingNotification.TRIAL_ENDING: {"trial_starts_at", "trial_ends_at"},
         BillingNotification.TRIAL_EXPIRED: {"trial_starts_at", "trial_ends_at"},
@@ -647,7 +659,11 @@ def build_notification(
     safe: dict[str, str] = {}
     for key in allowed_keys:
         value = payload.get(key)
-        if key in {"trial_starts_at", "trial_ends_at"} or (kind == BillingNotification.FAIR_USE_REVIEW and key == "review_by"):
+        if (
+            key in {"trial_starts_at", "trial_ends_at"}
+            or (kind == BillingNotification.FAIR_USE_REVIEW and key == "review_by")
+            or (kind == BillingNotification.RENEWAL_METHOD_REQUIRED and key == "access_until")
+        ):
             if isinstance(value, str) and re.fullmatch(
                 r"[0-9]{2}\.[0-9]{2}\.[0-9]{4} [0-9]{2}:[0-9]{2}", value
             ):

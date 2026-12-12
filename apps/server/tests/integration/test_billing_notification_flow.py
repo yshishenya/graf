@@ -3898,3 +3898,73 @@ async def test_storage_selection_two_polled_senders_contend_for_one_claim(storag
     assert (row.state, row.attempts) == ("delivered", 1) and len(x.calls) == 1
     await x.dispatch()
     assert len(x.calls) == 1
+
+
+@pytest.mark.strict_rls
+@pytest.mark.asyncio
+async def test_missing_method_letter_reaches_one_delivery_after_planner_commit(
+    paid_workspace, monkeypatch,
+):
+    from datetime import UTC, datetime
+
+    from twobrain_rec_server.billing import monitoring
+
+    case = paid_workspace
+    async with planner._session(case.factory) as db:
+        await planner._set_renewal_blocker(db, case, "method")
+        # Optional mail is off: a mandatory financial letter must still go out.
+        db.add(BillingNotificationPreference(user_id=case.owner, optional_email_enabled=False))
+        await db.commit()
+    # Two planner passes in one period commit exactly one mandatory letter.
+    assert await planner._plan_once(case) == ()
+    assert await planner._plan_once(case, offset_hours=30) == ()
+
+    async with planner._session(case.factory) as db:
+        letters = await planner._method_required_letters(db, case)
+        assert [row.event_id for row in letters] == [planner._method_required_event_id(case)]
+        letter = letters[0]
+        assert (letter.recipient_id, letter.state, letter.attempts) == (case.owner, "pending", 0)
+        groups = await monitoring._groups(
+            db, BillingNotificationDelivery, monitoring.DELIVERY_STATES, datetime.now(UTC),
+        )
+        # The monitor counts by state over the whole table; the new kind is a
+        # known state, never "unrecognized".
+        assert groups and {row["state"] for row in groups} <= set(monitoring.DELIVERY_STATES)
+    delivery_key = f"billing:{letter.id}"
+    calls = []
+
+    async def stop_after_poll(seconds):
+        assert seconds == 60
+        raise asyncio.CancelledError
+
+    async def synthetic_transport(*, delivery_key: str, recipient_email, subject, plain_body, **_):
+        if delivery_key != f"billing:{letter.id}":
+            return  # other synthetic rows of the shared database are not under test
+        async with planner._session(case.factory) as db:
+            claim = await db.get(BillingNotificationDelivery, letter.id)
+            calls.append((
+                delivery_key, recipient_email, subject, plain_body,
+                (claim.state, claim.attempts, claim.last_error_code),
+            ))
+
+    monkeypatch.setattr(worker, "send_billing_notification", synthetic_transport)
+    monkeypatch.setattr(worker, "asyncio", SimpleNamespace(
+        CancelledError=asyncio.CancelledError, sleep=stop_after_poll,
+    ))
+    for _ in range(2):
+        with pytest.raises(asyncio.CancelledError):
+            await worker.run_billing_notification_reconciler(case.settings)
+        assert len(calls) == 1
+
+    key, recipient, subject, body, claim = calls[0]
+    assert (key, recipient) == (delivery_key, "planner@example.invalid")
+    assert subject == "Нужен способ оплаты для продления"
+    assert "Конец оплаченного периода:" in body and "МСК" in body
+    for private in ("planner@example.invalid", "INV-", "pay_", "••••"):
+        assert private not in body
+    assert claim == ("failed", 1, "postal_outcome_unknown")
+    async with planner._session(case.factory) as db:
+        sent = await db.get(BillingNotificationDelivery, letter.id)
+        assert (sent.state, sent.attempts, sent.last_error_code) == ("delivered", 1, None)
+        assert sent.delivered_at is not None
+        assert sent.safe_payload == letter.safe_payload

@@ -435,6 +435,7 @@ async def plan_due_renewals(
         )
         if default_method is None:
             subscription.renewal_resolution = "method_required"
+            await _enqueue_method_required_notice(db, subscription=subscription)
             continue
         receipt_contact = await verified_receipt_contact(db, subscription.billing_owner_id)
         if not receipt_contact:
@@ -927,6 +928,37 @@ async def project_renewal_cutoffs(
         projected += 1
     await db.flush()
     return projected
+
+
+async def _enqueue_method_required_notice(
+    db: AsyncSession,
+    *,
+    subscription: WorkspaceSubscription,
+) -> None:
+    """Tell the payer once per paid period that renewal has no saved method.
+
+    The caller holds the workspace lock and owns the transaction, so a rollback
+    removes the letter together with the persisted ``method_required`` state.
+    The outbox deduplicates by workspace and paid-period end.
+    """
+    if subscription.billing_owner_id is None or subscription.paid_through is None:
+        return
+    period_end = _utc(subscription.paid_through)
+    await enqueue_billing_notification(
+        db,
+        workspace_id=subscription.workspace_id,
+        recipient_id=subscription.billing_owner_id,
+        event_id=(
+            f"renewal:{subscription.workspace_id.hex}:"
+            f"{period_end:%Y%m%dT%H%M%SZ}:method_required"
+        ),
+        kind=BillingNotification.RENEWAL_METHOD_REQUIRED,
+        payload={
+            "access_until": _moscow_label(subscription.paid_through),
+            "action_path": "/billing/payment-method",
+        },
+        marketing_allowed=False,
+    )
 
 
 async def _enqueue_renewal_attempt_failure(

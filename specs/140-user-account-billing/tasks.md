@@ -1266,3 +1266,31 @@ delivery. Минимальный законченный результат тр�
 новых агентов-исполнителей не требуется. Новых таблиц/зависимостей/служб/прав
 не добавлять. Детализация не принимает полные T068/T070, paid upgrade,
 method-required/transient purge/FR107/O16, другие уведомления и launch gates.
+
+## Детализация T068/T070: письмо «нужен способ оплаты» MRN1–MRN6 — 12.12.2026
+
+Шаги существующих T070/#4926 и T068/#4922 (US9/P2). Lane **high-risk-product**.
+Все исходные строки и отметки сохраняются; T068/T070 остаются `[ ]` как
+зонтичные до готовности письма об инциденте очистки и условий FR-107.
+Reviewer-owned `checklists/method-required-email.md` ждёт независимого ревью.
+Новых миграций, таблиц, зависимостей и служб нет; существующие #4922/#4926.
+
+1. **T068, причинный RED.** В `apps/server/tests/unit/test_billing_notifications.py`
+   (вид, обязательность, фильтр нагрузки, текст), `apps/server/tests/unit/test_renewal_charge.py`
+   и `apps/server/tests/integration/test_billing_renewal_planner_postgres.py`
+   (постановка и отрицательные случаи) добавить проверки, падающие до продукта.
+2. **T070, вид и событие.** В `billing/notifications.py` добавить
+   `RENEWAL_METHOD_REQUIRED`, обязательность, разрешённые поля, текст; в
+   `billing/events.py` — `renewal.method_required`.
+3. **T070, источник.** В `billing/renewal_charge.py` в ветке `method_required`
+   поставить письмо плательщику с идентификатором по контракту в той же
+   транзакции.
+4. **T068, сквозная проверка.** В `apps/server/tests/integration/test_billing_notification_flow.py`
+   доказать planner → commit → новая сессия → обработчик → одна доставка,
+   повторы и мониторинг без unrecognized.
+5. Профильные проверки через `run_local_postgres_tests.sh`, независимое code
+   review, `$speckit-converge`, Ruff, `changes/unreleased/F140.yaml`, PR с
+   Refs #4922/#4926.
+
+Зависимости: checklist→Analyze→existing issues→RED1→вид и событие2→источник3
+→сквозная4→review/converge5. Не принимает T068/T070 целиком.
