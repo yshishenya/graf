@@ -147,6 +147,41 @@ try {
         if ($passed -ne $case.Pass) { throw "Package resource language gate failed: $($case.Language)" }
     }
     Write-Output "Package resource language tests: $($languageCases.Count)/$($languageCases.Count) PASS."
+
+    # Store channel: the package uploaded to Partner Center carries the issued
+    # identity, declares x64 and has no tester signature (Microsoft signs it).
+    $testerIdentity = 'Name="com.graf.desktop" Publisher="CN=GRAF"'
+    $storeIdentity = 'Name="2brain.pro.GRAF.REC" Publisher="CN=BE57B037-6793-4CC8-A7C2-83C839A8B8EA"'
+    if (-not $fixtureManifest.Contains($testerIdentity)) { throw 'Store fixture: tester identity not found.' }
+    $unsigned = [pscustomobject]@{ Status = 'NotSigned'; SignerCertificate = $null }
+    $testerSigned = [pscustomobject]@{ Status = 'Valid'; SignerCertificate = [pscustomobject]@{ Subject = 'CN=GRAF' } }
+    $storeCases = @(
+        @{ Name = 'issued identity, unsigned'; Manifest = $fixtureManifest.Replace($testerIdentity, $storeIdentity); Signature = $unsigned; Channel = 'Store'; Pass = $true; Message = '' },
+        @{ Name = 'tester signature'; Manifest = $fixtureManifest.Replace($testerIdentity, $storeIdentity); Signature = $testerSigned; Channel = 'Store'; Pass = $false; Message = 'Store package must not carry the tester signature.' },
+        @{ Name = 'tester identity'; Manifest = $fixtureManifest; Signature = $unsigned; Channel = 'Store'; Pass = $false; Message = 'Unexpected package identity: com.graf.desktop' },
+        @{ Name = 'foreign publisher'; Manifest = $fixtureManifest.Replace($testerIdentity, 'Name="2brain.pro.GRAF.REC" Publisher="CN=OTHER"'); Signature = $unsigned; Channel = 'Store'; Pass = $false; Message = 'Unexpected package publisher: CN=OTHER' },
+        @{ Name = 'foreign name'; Manifest = $fixtureManifest.Replace($testerIdentity, 'Name="other.app" Publisher="CN=BE57B037-6793-4CC8-A7C2-83C839A8B8EA"'); Signature = $unsigned; Channel = 'Store'; Pass = $false; Message = 'Unexpected package identity: other.app' },
+        @{ Name = 'arm64'; Manifest = $fixtureManifest.Replace($testerIdentity, $storeIdentity).Replace('ProcessorArchitecture="x64"', 'ProcessorArchitecture="arm64"'); Signature = $unsigned; Channel = 'Store'; Pass = $false; Message = "Store package must declare x64: 'arm64'" },
+        @{ Name = 'architecture missing'; Manifest = $fixtureManifest.Replace($testerIdentity, $storeIdentity).Replace(' ProcessorArchitecture="x64"', ''); Signature = $unsigned; Channel = 'Store'; Pass = $false; Message = "Store package must declare x64: ''" },
+        @{ Name = 'store identity on tester channel'; Manifest = $fixtureManifest.Replace($testerIdentity, $storeIdentity); Signature = $testerSigned; Channel = 'Tester'; Pass = $false; Message = 'Unexpected package identity: 2brain.pro.GRAF.REC' }
+    )
+    foreach ($case in $storeCases) {
+        $archive = [IO.Compression.ZipFile]::Open($testPackage, [IO.Compression.ZipArchiveMode]::Update)
+        try {
+            $archive.GetEntry('AppxManifest.xml').Delete()
+            $writer = New-Object IO.StreamWriter($archive.CreateEntry('AppxManifest.xml').Open())
+            try { $writer.Write($case.Manifest) } finally { $writer.Dispose() }
+        } finally { $archive.Dispose() }
+        $testSignatureResult = $case.Signature
+        $passed = $true
+        $failure = ''
+        try { & (Join-Path $PSScriptRoot 'validate-package-smoke.ps1') -Package $testPackage -Channel $case.Channel | Out-Null }
+        catch { $passed = $false; $failure = $_.Exception.Message }
+        if ($passed -ne $case.Pass -or (-not $case.Pass -and $failure -cne $case.Message)) {
+            throw "Store channel gate failed: $($case.Name); accepted=$passed; $failure"
+        }
+    }
+    Write-Output "Store channel identity tests: $($storeCases.Count)/$($storeCases.Count) PASS (simulated OS results)."
 } finally {
     # Only generated files and their now-empty directory are removed.
     [IO.File]::Delete($testPackage)

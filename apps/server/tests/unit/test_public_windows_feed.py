@@ -220,3 +220,119 @@ def test_windows_delivery_is_counted_only_for_installer_files(path: str, counted
 )
 def test_windows_installer_media_types_are_declared(path: str, headers: dict[str, str]) -> None:
     assert installer_download_headers(path) == headers
+
+
+# --- Microsoft Store card (F200/T143) --------------------------------------
+
+from twobrain_rec_server.public.windows_feed import (  # noqa: E402
+    STORE_PRODUCT_ID,
+    WindowsStoreRelease,
+    load_windows_store_release,
+)
+
+
+def _write_store(directory: Path, payload: object) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "store.json").write_text(json.dumps(payload), encoding="utf-8")
+    return directory
+
+
+def _render_download(**context: object) -> str:
+    return render_template(
+        "public/download.html",
+        page_title="Скачать ГРАФ",
+        start_url="/login?next=/meetings",
+        public_analytics={},
+        canonical_url="https://rec.2brain.pro/download",
+        social_title="Скачать ГРАФ",
+        social_description="Приложение для записи и расшифровки встреч.",
+        **context,
+    )
+
+
+def test_store_card_is_off_without_a_confirmation(tmp_path: Path) -> None:
+    assert load_windows_store_release(tmp_path / "windows") is None
+
+    html = _render_download()
+
+    assert 'data-platform-status="planned"' in html
+    assert "apps.microsoft.com" not in html
+
+
+def test_confirmed_store_listing_is_returned(tmp_path: Path) -> None:
+    directory = _write_store(tmp_path / "windows", {"store_id": STORE_PRODUCT_ID, "published": True})
+
+    release = load_windows_store_release(directory)
+
+    assert release == WindowsStoreRelease(store_id="9PLTQD4KRC8L")
+    assert release.store_url == "https://apps.microsoft.com/detail/9PLTQD4KRC8L"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"store_id": STORE_PRODUCT_ID, "published": False},
+        {"store_id": STORE_PRODUCT_ID, "published": "true"},
+        {"store_id": STORE_PRODUCT_ID, "published": 1},
+        {"store_id": "9PLTQD4KRC8M", "published": True},
+        {"store_id": "https://evil.example/app", "published": True},
+        {"store_id": STORE_PRODUCT_ID},
+        {"store_id": STORE_PRODUCT_ID, "published": True, "url": "https://evil.example"},
+        ["not", "an", "object"],
+    ],
+)
+def test_unconfirmed_or_foreign_store_manifest_keeps_the_card_off(
+    tmp_path: Path, payload: object
+) -> None:
+    directory = _write_store(tmp_path / "windows", payload)
+
+    assert load_windows_store_release(directory) is None
+
+
+def test_store_manifest_symlink_is_rejected(tmp_path: Path) -> None:
+    directory = tmp_path / "windows"
+    directory.mkdir()
+    target = tmp_path / "elsewhere.json"
+    target.write_text(json.dumps({"store_id": STORE_PRODUCT_ID, "published": True}), encoding="utf-8")
+    (directory / "store.json").symlink_to(target)
+
+    assert load_windows_store_release(directory) is None
+
+
+def test_store_manifest_that_is_not_json_keeps_the_card_off(tmp_path: Path) -> None:
+    directory = tmp_path / "windows"
+    directory.mkdir()
+    (directory / "store.json").write_text("{not json", encoding="utf-8")
+
+    assert load_windows_store_release(directory) is None
+
+
+def test_download_page_links_only_to_the_store_card_when_confirmed() -> None:
+    html = _render_download(windows_store=WindowsStoreRelease(store_id=STORE_PRODUCT_ID))
+
+    assert 'data-platform="windows" data-platform-status="available"' in html
+    assert 'data-platform-channel="microsoft_store"' in html
+    assert 'href="https://apps.microsoft.com/detail/9PLTQD4KRC8L"' in html
+    assert "Открыть ГРАФ в Microsoft Store" in html
+    assert 'data-analytics-cta="download_page_installer"' in html
+    assert ".appinstaller" not in html
+    assert "Сейчас доступны версии для macOS и Windows" in html
+
+
+def test_store_card_takes_precedence_over_the_direct_channel() -> None:
+    release = WindowsRelease(
+        version="2026.12.08.1",
+        appinstaller="GRAF-Windows.appinstaller",
+        package="GRAF-Windows.msix",
+        package_sha256=PACKAGE_SHA,
+        publisher="CN=ИП Шишеня Ян Александрович, O=ИП Шишеня Ян Александрович, C=RU",
+    )
+
+    html = _render_download(
+        windows_release=release,
+        windows_store=WindowsStoreRelease(store_id=STORE_PRODUCT_ID),
+    )
+
+    assert html.count('data-platform="windows"') == 1
+    assert "apps.microsoft.com/detail/9PLTQD4KRC8L" in html
+    assert "GRAF-Windows.appinstaller" not in html
