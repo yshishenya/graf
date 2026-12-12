@@ -4,6 +4,7 @@ import pytest
 from fastapi.routing import APIRoute
 
 from twobrain_rec_server.api.cabinet import router as cabinet_api_router
+from twobrain_rec_server.api.cabinet_comments import router as cabinet_comments_router
 from twobrain_rec_server.api.cabinet_summary import router as cabinet_summary_router
 from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.api.summary_sharing import router as summary_sharing_router
@@ -37,7 +38,11 @@ def test_csrf_missing_or_stale_token_fails_closed() -> None:
 
 def test_unsafe_cabinet_api_routes_require_web_csrf_dependency() -> None:
     missing = []
-    for route in [*cabinet_api_router.routes, *cabinet_summary_router.routes]:
+    for route in [
+        *cabinet_api_router.routes,
+        *cabinet_summary_router.routes,
+        *cabinet_comments_router.routes,
+    ]:
         if not isinstance(route, APIRoute):
             continue
         if not (route.methods & {"POST", "PUT", "PATCH", "DELETE"}):
