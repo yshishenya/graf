@@ -217,12 +217,12 @@ description: "Dependency-ordered implementation tasks for the GRAF personal acco
 ### Tests for User Story 9
 
 - [X] T067 [P] [US9] Add notification outbox idempotency, preference bypass, delivery failure, masking, and safe-link tests in `apps/server/tests/unit/test_billing_notifications.py`.
-- [ ] T068 [P] [US9] Add end-to-end event coverage for trial reminders, payment success/failure, storage thresholds, receipt state, referral credit, unknown and late outcomes in `apps/server/tests/integration/test_billing_notification_flow.py`. (Issue #4922).
+- [X] T068 [P] [US9] Add end-to-end event coverage for trial reminders, payment success/failure, storage thresholds, receipt state, referral credit, unknown and late outcomes in `apps/server/tests/integration/test_billing_notification_flow.py`. (Issue #4922).
 
 ### Implementation for User Story 9
 
 - [X] T069 [US9] Implement billing notification event taxonomy, idempotent outbox records, Russian-first templates, and delivery state in `apps/server/src/twobrain_rec_server/billing/notifications.py`, `apps/server/src/twobrain_rec_server/billing/events.py`, and the existing Postal delivery worker.
-- [ ] T070 [US9] Implement fair-use classification/review-deadline/appeal state with bounded reason and wire trial, payment, renewal, storage, receipt, referral, fair-use and account-close events to notifications without creating a refund correspondence event in `apps/server/src/twobrain_rec_server/billing/fair_use.py`, `apps/server/src/twobrain_rec_server/billing/events.py`, and `apps/server/src/twobrain_rec_server/workflows/maintenance_worker.py`. (Issue #4926).
+- [X] T070 [US9] Implement fair-use classification/review-deadline/appeal state with bounded reason and wire trial, payment, renewal, storage, receipt, referral, fair-use and account-close events to notifications without creating a refund correspondence event in `apps/server/src/twobrain_rec_server/billing/fair_use.py`, `apps/server/src/twobrain_rec_server/billing/events.py`, and `apps/server/src/twobrain_rec_server/workflows/maintenance_worker.py`. (Issue #4926).
 - [X] T071 [US9] Add notification preferences, legal/financial override rules, safe deep links and accessible live-status rendering in `apps/server/src/twobrain_rec_server/cabinet/web_routes/settings.py`, `apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/components/notifications.html`, and `apps/server/src/twobrain_rec_server/cabinet/static/cabinet/cabinet.js`.
 
 **Checkpoint**: Users receive useful next actions without GRAF receiving or storing support-email content or raw financial identifiers.
@@ -1328,3 +1328,21 @@ Reviewer-owned `checklists/method-required-email.md` ждёт независим
 3. **T068, сквозная проверка.** Письмо → отправка подставным транспортом →
    одна доставка; подавление решённой проверки; отказ перехода в `restricted`.
 4. Независимое review кода, `changes/unreleased/F140.yaml`, PR с Refs #4922/#4926.
+
+## Закрытие T068/T070 — 12.12.2026
+
+Отметки `[X]` поставлены после трёх срезов, каждый с независимым ревью требований
+(чеклисты `method-required-email.md` 11/11, `transient-purge-notice.md` 10/10,
+`fair-use-overdue-notice.md` 10/10), независимым ревью кода и локальными тестами
+на настоящей PostgreSQL:
+
+- MRN — письмо «Нужен способ оплаты для продления» (PR #8292);
+- MPN — письмо «Временное аудио не удалено вовремя» (PR #8294);
+- FUN — письмо «Срок проверки истёк» и проверки «уведомление до действия» (PR #8296).
+
+Выложено в production: `v2026.12.12.8` (коммит `647b1a88f`).
+
+Что НЕ входит и остаётся отдельными условиями FR-107, а не закрытием этих строк:
+принудительное ограничение функций, срочное security-ограничение (containment),
+сама реакция человека-оператора за 24 часа (процесс эксплуатации; код делает пропуск
+срока видимым) и настоящая доставка письма человеку (#7524).
