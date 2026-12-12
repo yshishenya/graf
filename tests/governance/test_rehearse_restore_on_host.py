@@ -102,5 +102,8 @@ def test_units_point_at_the_script_and_run_weekly_with_catch_up() -> None:
     assert "ExecStart=/opt/projects/2brain-rec/infra/scripts/rehearse-restore-on-host.sh" in service
     assert "Type=oneshot" in service and "IOSchedulingClass=idle" in service
     assert "TimeoutStartSec=4h" in service
+    # root cannot use the deploy user's checkout (git "dubious ownership").
+    assert "User=yan" in service and "User=root" not in service
+    assert "LogsDirectory=graf-restore-rehearsal" in service
     assert "OnCalendar=Sun " in timer and "Persistent=true" in timer
     assert "Unit=graf-restore-rehearsal.service" in timer

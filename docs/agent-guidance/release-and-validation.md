@@ -521,8 +521,8 @@ scripts/deploy.sh             # выложить текущий master
 `infra/scripts/rehearse-restore-on-host.sh`. Скрипт берёт новейшую полную копию, восстанавливает
 её во временные цели и удаляет их. Журналы лежат в `/var/log/graf-restore-rehearsal/`, последний
 вердикт — в файле `last-result` (`pass` или `blocked`). Сбой виден как упавший юнит:
-`systemctl status graf-restore-rehearsal.service`. Ключи GitHub для этого не нужны. Установка
-(один раз, от root): скопировать `infra/systemd/graf-restore-rehearsal.{service,timer}` в
+`systemctl status graf-restore-rehearsal.service`. Юнит работает от пользователя выкладки `yan` (репозиторий принадлежит ему, а git отказывает root). Ключи GitHub не нужны. Установка
+(один раз, через sudo): скопировать `infra/systemd/graf-restore-rehearsal.{service,timer}` в
 `/etc/systemd/system/`, выполнить `systemctl daemon-reload` и
 `systemctl enable --now graf-restore-rehearsal.timer`.
 
