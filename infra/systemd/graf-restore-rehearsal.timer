@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly GRAF restore rehearsal
+
+[Timer]
+OnCalendar=Sun *-*-* 03:10:00 UTC
+AccuracySec=1min
+Persistent=true
+Unit=graf-restore-rehearsal.service
+
+[Install]
+WantedBy=timers.target

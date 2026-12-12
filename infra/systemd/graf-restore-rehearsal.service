@@ -1,0 +1,16 @@
+[Unit]
+Description=Weekly GRAF restore rehearsal of the newest backup
+After=docker.service network-online.target
+Wants=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Environment=TWOBRAIN_DEPLOY_PATH=/opt/projects/2brain-rec
+Environment=TWOBRAIN_REHEARSAL_LOG_DIR=/var/log/graf-restore-rehearsal
+ExecStart=/opt/projects/2brain-rec/infra/scripts/rehearse-restore-on-host.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=4h
+TimeoutStopSec=60
+KillMode=control-group
