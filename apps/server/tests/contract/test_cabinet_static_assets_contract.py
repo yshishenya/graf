@@ -381,7 +381,7 @@ def test_cabinet_js_keeps_fragment_state_ephemeral() -> None:
     assert "graf-checkout-renewal:" in renewal
     assert all(name in renewal for name in ("graf-time-user", "graf-workspace", "graf-time-session"))
     assert "JSON.stringify" not in renewal
-    assert script.replace(renewal, "").count("sessionStorage") == 17
+    assert script.replace(renewal, "").count("sessionStorage") == 13
     assert script.count('sessionStorage.removeItem("htmx-history-cache")') == 1
     assert script.count('sessionStorage.removeItem("htmx-current-path-for-history")') == 2
     assert "graf-summary-candidate-" in script
