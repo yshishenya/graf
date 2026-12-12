@@ -156,12 +156,14 @@ class ProductAnalyticsIngestService:
             return refused("authentication_required")
         if sessionmaker is None:
             return refused("database_unavailable")
+        validation_mode = self.settings.product_analytics_validation_mode
         if activation_milestone_write_blockers(self.settings):
             return refused("admission_blocked")
         try:
             async with self._account_transaction(principal, workspace_id, sessionmaker) as context:
                 row, created = await self._admit_event(
                     context, event, account_id=principal.user_id, source_kind=source_kind,
+                    validation_mode=validation_mode,
                 )
                 saved_event = build_activation_event(
                     row.event_name,
@@ -313,9 +315,21 @@ class ProductAnalyticsIngestService:
             raise PermissionError("result device unavailable")
         return session
 
-    async def _admit_event(self, context, event, *, account_id, source_kind):
+    async def _admit_event(
+        self, context, event, *, account_id, source_kind, validation_mode: str | None = None,
+    ):
+        # The mode seen before any lock wait must still hold right before INSERT.
+        validation_mode = validation_mode or self.settings.product_analytics_validation_mode
+
         def before_insert():
             self._check_admission(context)
+            if self.settings.product_analytics_validation_mode != validation_mode:
+                raise PermissionError("milestone admission blocked")
+            if validation_mode == "local_only":
+                # Local period: the decision is kept, no recipient intent is created.
+                if not self.settings.product_analytics_local_only_configuration_valid():
+                    raise PermissionError("local_only configuration changed")
+                return ()
             return tuple(
                 provider for provider in ("posthog", "yandex")
                 if (provider != "yandex" or (
