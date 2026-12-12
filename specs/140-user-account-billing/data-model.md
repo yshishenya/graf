@@ -930,7 +930,11 @@ phase в исходной записи не переписывает прежн�
 
 ## SSN: источник выбора и отмены хранилища — 12.11.2026
 
-Новых таблиц/колонок/миграций нет. Существующие BillingOperation,
+Новых таблиц и колонок нет; единственная миграция 0117_storage_cancel_history
+добавляет только триггер защиты строк `kind=storage_selection_cancel` (SSN8:
+запрещены DELETE и смена id, workspace_id, kind, idempotency_key,
+request_snapshot, created_at; state/provider_id/provider_key_expires_at/
+updated_at не заморожены). Существующие BillingOperation,
 BillingPurchaseQuote, WorkspaceSubscription и BillingNotificationDelivery
 сохраняют прежние RLS/tenant boundaries. Суммы не пишутся в широкий audit.
 

@@ -958,6 +958,21 @@ subscription не доказывает прежнее действие, а об�
 широкий BillingAuditEvent не получает финансовый snapshot/текст письма.
 Проверенный потребитель monitoring.OPERATION_KINDS должен узнать новый kind.
 
+Decision (SSN8, владелец 12.12.2026): «immutable source» для canceled
+доказывает PostgreSQL, а не код. Один уровень гарантии для SSN и ARN —
+триггер BEFORE UPDATE OR DELETE (ENABLE ALWAYS) только на строках
+`kind=storage_selection_cancel`: DELETE и смена id/workspace_id/kind/
+idempotency_key/request_snapshot/created_at отклоняются, INSERT и смена
+state/provider_id/provider_key_expires_at/updated_at разрешены. Rationale:
+замечание P1 — у обычных ролей app/maintenance есть UPDATE/DELETE на всю
+таблицу, а письмо строится из этой строки; проверка в коде при чтении не
+мешает подмене. Alternatives: отдельная таблица/колонки — лишняя миграция
+данных и дублирование истории; REVOKE UPDATE/DELETE на таблице — ломает
+жизненный цикл других видов операций; защита всех видов — выходит за границы
+среза. Проверено по коду: ни один путь не меняет защищённые поля этих строк
+(state-циклы и maintenance работают с другими видами; account merge не
+переносит operations; удаляет их только скрипт очистки синтетики smoke).
+
 Decision: не включать next_attempt_label в это письмо. Quote содержит разные
 закрытые фразы и календарное время, а renderer возобновления принимает иной
 набор. SSN3 требует исторические дату следующего неоплаченного периода и

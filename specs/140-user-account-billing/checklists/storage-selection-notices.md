@@ -25,6 +25,7 @@
 - [x] CHK013 Даны ли причинная browser→commit→отдельная session→ordinary sender приёмка и отрицательные сценарии rollback/roles/RLS/no-op/исторических данных? [Acceptance, Spec SSN7, Quickstart SSN]
 - [x] CHK014 Согласованы ли существующие финансовые/RLS/monitoring границы нового no-money источника без новой таблицы, транспорта, audit leakage или платёжного действия? [Consistency, Model/Research/Plan SSN]
 - [x] CHK015 Сохранены ли исходные T068/T070, общая матрица/FR107/O16, отдельные inbox#7524/Dev/release/deploy и запрет закрытия по частичному результату? [Traceability, Spec SSN7]
+- [ ] CHK016 Достаточно ли определён единый уровень гарантии «immutable source» (SSN8): защита PostgreSQL триггером для `storage_selection_cancel` с точным списком замороженных и свободных полей, роли, которых она касается, обход через replica/владельца, граница для других видов операций и применимость к следующему семейству ARN? [Completeness, Spec SSN8, Contract SSN, Plan SSN8]
 
 ## Notes
 
@@ -57,3 +58,12 @@ Analyze; он не заменяет их проверку до кода. Про�
 [дополнение независимого отчёта](../review-storage-selection-notices-requirements.md).
 До кода остаются Analyze и проверка существующих issues; реализация,
 фактическая приёмка/CI/Dev/inbox/выпуск/развёртывание не подтверждены.
+
+## Дополнение 12.12.2026: SSN8
+
+Владелец заблокировал слияние: у `billing_operations` не было защиты в базе
+от UPDATE/DELETE исторических полей, слово «immutable source» нельзя было
+доказать. Добавлены требование SSN8 (spec/contract/plan/research/data-model/
+quickstart/tasks шаг 10) и пункт CHK016. Он оставлен `[ ]`: отмечает только
+независимый reviewer после перечитывания SSN8. Итог до его ревью:
+**15 отмечены / 1 открыт**; прежний PASS 15/0 относится к SSN1–SSN7 без SSN8.

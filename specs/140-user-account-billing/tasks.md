@@ -1233,6 +1233,32 @@ delivery. Минимальный законченный результат тр�
    штатно; журналы/хеши оставить внешне. Release-full/deploy/#7524/единственный
    GRAFDev отдельно, исходные T068/T070 `[ ]`, #7899 последняя.
 
+10. SSN8 (T068/T070, US9; решение владельца 12.12.2026 по блокирующему P1):
+   защитить исходную строку отмены в PostgreSQL одним уровнем гарантии для SSN
+   и следующего семейства ARN. Миграция
+   `apps/server/src/twobrain_rec_server/db/migrations/versions/0117_storage_cancel_history.py`
+   (down_revision `0116_retention_scan_maintenance`) создаёт триггер
+   `billing_operations_storage_cancel_history` BEFORE UPDATE OR DELETE, ENABLE
+   ALWAYS: для `kind='storage_selection_cancel'` отклонять DELETE и UPDATE
+   id/workspace_id/kind/idempotency_key/request_snapshot/created_at; INSERT и
+   state/provider_id/provider_key_expires_at/updated_at и другие виды не
+   затрагивать. Обновить все привязки к голове миграций и
+   `apps/server/scripts/bootstrap_runtime_database_roles.py` (маркер 0117 и
+   проверка триггера). Тесты:
+   `apps/server/tests/integration/test_billing_operation_cancel_history.py`
+   (обе роли, DELETE, обход replica, другие виды, bootstrap, откат/подъём,
+   единственная голова); существующие повреждения исторической строки в
+   `test_billing_notification_flow.py` делать через временное выключение
+   триггера владельцем схемы, а не обычным UPDATE. Известные границы: скрипт
+   `apps/server/scripts/cleanup_smoke_artifacts.py` удаляет операции
+   синтетического smoke-пространства и упрётся в защиту, если там появится
+   строка отмены; smoke-сценарии хранилище не используют. state/provider_id
+   отмены не заморожены: источник-гейт шага 4 при чтении требует succeeded и
+   пустой provider_id. Код защиты и тесты готовы; reviewer-owned
+   `checklists/storage-selection-notices.md` (CHK016) ждёт независимого
+   ревью, T068/T070 остаются `[ ]` как зонтичные задачи всего семейства
+   уведомлений.
+
 Зависимости: requirements15/0→tasks review→Analyze→existing issue canon/sync
 →RED1→producer2→parser/text3→source gate4→sender5→acceptance6/7→regression8
 →review/converge9. Общие billing.py/worker.py стыки выполняются последовательно.

@@ -1713,3 +1713,19 @@ disposable PostgreSQL17, настоящие app/maintenance LOGIN/NOBYPASSRLS,
 
 Реальная получательская #7524, полные T068/T070, paid upgrade/method-required/
 transient purge/FR107/O16 и выпуск/развёртывание/Dev отдельно.
+
+### SSN8: проверка защиты исходной строки отмены в базе
+
+Файл `apps/server/tests/integration/test_billing_operation_cancel_history.py`,
+через `apps/server/scripts/run_local_postgres_tests.sh <файл> -q` (своя
+disposable PostgreSQL17, настоящие app/maintenance LOGIN/NOBYPASSRLS и
+штатный bootstrap, только синтетика). Доказывает: обе роли не могут DELETE и
+менять id/workspace_id/kind/idempotency_key/request_snapshot/created_at строки
+`storage_selection_cancel`, а state/provider_id/updated_at меняют; INSERT и
+другие виды работают; нельзя присвоить чужой строке этот вид; триггер ENABLE
+ALWAYS обходом `replica` не выключается, а роли не могут сменить режим;
+bootstrap отклоняет выключенный/удалённый/подменённый триггер; откат и
+повторный подъём миграции 0117 не меняют строки; единственная голова —
+0117. Ручной шаг для оператора: после выкладки `\d+ billing_operations`
+показывает триггер `billing_operations_storage_cancel_history` с режимом
+Always.

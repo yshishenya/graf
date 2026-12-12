@@ -5,7 +5,9 @@
 ## Summary
 
 Текущий проект12.11.2026 — SSN1–SSN7, подтверждения сохранённого выбора
-хранилища и его отмены в существующих T070/T068. Канонический scoped проект
+хранилища и его отмены в существующих T070/T068. Дополнение SSN8 (12.12.2026):
+одна миграция 0117_storage_cancel_history с триггером неизменяемости
+строк `storage_selection_cancel`; см. «SSN8» в заключительном разделе. Канонический scoped проект
 находится в заключительном разделе «SSN: выбор хранилища». Прежние
 датированные результаты ниже сохраняются и не разрешают новый код сами.
 
@@ -1571,7 +1573,8 @@ head/currentbase. release-full и развёртывание отдельно; #
 
 Lane high-risk-product; SSN1–SSN7 продолжают F140, Legacy Impact: untouched.
 Python/SQLAlchemy/PostgreSQL, прежние browser handlers и Postal. Новые таблицы,
-миграции, зависимости, службы и публичные маршруты не нужны. Record/Stop,
+зависимости, службы и публичные маршруты не нужны; единственная миграция —
+0117 только с триггером (SSN8, ниже). Record/Stop,
 оплаченные grants, расчёт покупки, согласие, deletion truth, auth/CSRF/RLS и
 metadata-only evidence сохраняются. Письмо не является новой ценой/согласием/
 платежом. Предварительная конституционная проверка PASS по I/II/III/IV/VI/VII;
@@ -1678,3 +1681,28 @@ checklists/storage-selection-notices.md → tasks/Analyze/existing issues → к
 Затем code review/Converge/свой F140 fragment/точные head+base и три GitHub
 checks/common validator. Release-full/deploy/inbox#7524 отдельно;
 T068/T070 остаются открыты, общая матрица не сокращается.
+
+### SSN8: защита исходной строки отмены в PostgreSQL — 12.12.2026
+
+Решение владельца по блокирующему P1: один уровень гарантии «immutable
+source» для SSN и следующего семейства ARN — триггер в базе. Миграция
+`0117_storage_cancel_history` (down_revision `0116_retention_scan_maintenance`)
+создаёт `public.rec_guard_storage_selection_cancel()` (plpgsql, SECURITY
+INVOKER, фиксированный search_path, EXECUTE у PUBLIC отозван) и триггер
+`billing_operations_storage_cancel_history` BEFORE UPDATE OR DELETE FOR EACH
+ROW с `ENABLE ALWAYS`, чтобы `session_replication_role=replica` его не
+отключал. Для строк `kind='storage_selection_cancel'` отклоняются DELETE и
+UPDATE, меняющий id, workspace_id, kind, idempotency_key, request_snapshot
+(сравнение jsonb), created_at; UPDATE чужой строки до этого вида тоже
+отклоняется. INSERT, state, provider_id, provider_key_expires_at и updated_at
+не затронуты; другие виды операций не затронуты. Откат миграции удаляет
+триггер и функцию. `scripts/bootstrap_runtime_database_roles.py` теперь знает
+маркер 0117 и проверяет, что триггер включён ALWAYS, функция совпадает с
+миграцией, а у ролей app/maintenance/media нет TRIGGER/TRUNCATE и права
+менять session_replication_role. Проверено по коду: путь записи отмены —
+только `INSERT` в cabinet/web_routes/billing.py; другие писатели
+billing_operations работают с иными видами или по состоянию, а DELETE этих
+строк делает только скрипт очистки синтетики smoke (см. ограничения в
+tasks.md SSN8). Для ARN: тот же триггер уже действует для любого
+производителя вида canceled; новый вид источника получает аналогичный триггер
+в миграции своей фичи.

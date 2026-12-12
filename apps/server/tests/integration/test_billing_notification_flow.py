@@ -3267,6 +3267,7 @@ def test_storage_selection_historical_price_and_stale_cancel(storage_selection_c
 async def test_storage_selection_canceled_source_is_closed_and_no_money(storage_selection_case, damage):
     from uuid import uuid4
 
+    from sqlalchemy import text
     from sqlalchemy.orm import make_transient
 
     from twobrain_rec_server.db.models import BillingPurchaseQuote
@@ -3278,7 +3279,14 @@ async def test_storage_selection_canceled_source_is_closed_and_no_money(storage_
         data={"selection_version": "1"}, follow_redirects=False).status_code == 303
     _, rows = await x.saved()
     canceled = next(r for r in rows["operations"] if r.kind == "storage_selection_cancel")
+    # The database refuses to rewrite a canceled-selection source (SSN8). Simulating a
+    # damaged historical row therefore needs the schema owner to switch the guard off for
+    # this one transaction; the guard is switched back on before the commit.
+    guard = "billing_operations_storage_cancel_history"
+    frozen_damage = damage not in {"provider", "quote", "invoice"}
     async with x.owner() as db:
+        if frozen_damage:
+            await db.execute(text(f"ALTER TABLE public.billing_operations DISABLE TRIGGER {guard}"))
         op = await db.get(BillingOperation, canceled.id)
         payload = dict(op.request_snapshot)
         if damage == "key":
@@ -3309,6 +3317,9 @@ async def test_storage_selection_canceled_source_is_closed_and_no_money(storage_
             op.request_snapshot = payload
             from sqlalchemy.orm.attributes import flag_modified
             flag_modified(op, "request_snapshot")
+        if frozen_damage:
+            await db.flush()
+            await db.execute(text(f"ALTER TABLE public.billing_operations ENABLE ALWAYS TRIGGER {guard}"))
         await db.commit()
     await x.dispatch()
     _, rows = await x.saved()

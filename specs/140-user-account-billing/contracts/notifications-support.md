@@ -294,6 +294,18 @@ Canceled: «Вы отменили сохранённый выбор хранил
 обещания нынешнего лимита, будущей оплаты или чека. next_attempt_label сюда
 не входит. Исходные числа — принятый immutable source, не новый расчёт.
 
+«Immutable source» для canceled означает защиту PostgreSQL (SSN8, миграция
+0117_storage_cancel_history, триггер `billing_operations_storage_cancel_history`
+BEFORE UPDATE OR DELETE FOR EACH ROW, ENABLE ALWAYS): у строки
+`kind='storage_selection_cancel'` запрещены DELETE и изменение `id`,
+`workspace_id`, `kind`, `idempotency_key`, `request_snapshot` (сравнение по
+смыслу JSON), `created_at`; ошибка «storage selection cancel history is
+immutable» (SQLSTATE 23001). INSERT разрешён; `state`, `provider_id`,
+`provider_key_expires_at`, `updated_at` не заморожены. Чужие виды операций не
+затронуты, а UPDATE не может присвоить чужой строке вид canceled. Правило
+действует для любого производителя этого источника и обязательно для
+следующего семейства ARN на том же уровне.
+
 Источник: scheduled operation+consumed quote, canceled no-money operation
 из data-model §SSN; полная проверка equality/identity/versions/date/price и
 source locks описана в plan §SSN. Исходный active/unmerged personal Owner,

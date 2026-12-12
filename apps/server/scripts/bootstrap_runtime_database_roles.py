@@ -411,6 +411,7 @@ async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
         "0114_f200_calendar_upload_pin",
         "0115_f200_strict_upload_journal",
         "0116_retention_scan_maintenance",
+        "0117_storage_cancel_history",
     )
     if not installed:
         scripts = ScriptDirectory(str(Path(schema.__file__).resolve().parent.parent))
@@ -429,7 +430,8 @@ async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
                           and polname='fair_use_review_read')
                 or exists(select from public.alembic_version
                           where version_num in ('0113_fair_use_operator_history',
-                                               '0116_retention_scan_maintenance'))
+                                               '0116_retention_scan_maintenance',
+                                               '0117_storage_cancel_history'))
         """)
         if installed or partial:
             raise RuntimeError("fair-use history schema is incomplete")
@@ -534,6 +536,44 @@ async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
                 granted = await connection.fetchval("select has_column_privilege($1::name,'public.fair_use_reviews',$2,$3)", role, column["attname"], privilege)
                 if granted != (column["attname"] in expected):
                     raise RuntimeError("fair-use runtime column privilege is unsafe")
+
+
+async def _verify_storage_cancel_history(connection: asyncpg.Connection) -> None:
+    """Prove the canceled-selection history guard is still the migration's own."""
+    schema = import_module("twobrain_rec_server.db.migrations.versions.0117_storage_cancel_history")
+    versions = await connection.fetch("select version_num from public.alembic_version")
+    if len(versions) != 1:
+        raise RuntimeError("storage cancel history migration marker is unsafe")
+    trigger = await connection.fetchrow("""
+        select tgenabled::text as enabled, tgtype, tgnargs, tgqual is null as unconditional,
+               tgfoid=to_regprocedure($2) as expected_function
+        from pg_trigger where tgrelid='public.billing_operations'::regclass
+            and tgname=$1 and not tgisinternal
+    """, schema.TRIGGER, f"public.{schema.FUNCTION}()")
+    if trigger is None:
+        if versions[0]["version_num"] == schema.revision:
+            raise RuntimeError("storage cancel history guard is missing")
+        return  # Bootstrap also runs before 0117 is installed.
+    # tgtype 27 = ROW + BEFORE + DELETE + UPDATE.
+    if (trigger["enabled"] != "A" or trigger["tgtype"] != 27 or trigger["tgnargs"] != 0
+            or not trigger["unconditional"] or not trigger["expected_function"]):
+        raise RuntimeError("storage cancel history guard is unsafe")
+    owner = await connection.fetchval("select relowner from pg_class where oid='public.billing_operations'::regclass")
+    function = await connection.fetchrow("""
+        select prosrc,proowner,prosecdef,proconfig,prorettype='trigger'::regtype as is_trigger,
+            prolang=(select oid from pg_language where lanname='plpgsql') as plpgsql
+        from pg_proc where oid=to_regprocedure($1)
+    """, f"public.{schema.FUNCTION}()")
+    if (not function or function["prosrc"] != schema.FUNCTION_BODY or function["proowner"] != owner
+            or function["prosecdef"] or not function["is_trigger"] or not function["plpgsql"]
+            or set(function["proconfig"] or ()) != {"search_path=pg_catalog, pg_temp"}):
+        raise RuntimeError("storage cancel history guard function is unsafe")
+    for role in (APP_ROLE, MAINTENANCE_ROLE, MEDIA_ROLE):
+        if await connection.fetchval(
+            "select has_table_privilege($1::name,'public.billing_operations','TRIGGER,TRUNCATE')"
+            " or has_parameter_privilege($1::name,'session_replication_role','SET')", role,
+        ):
+            raise RuntimeError("storage cancel history runtime privilege is unsafe")
 
 
 async def _bootstrap() -> None:
@@ -647,6 +687,7 @@ async def _bootstrap() -> None:
                 )
             await _restrict_receipt_observation_source(connection)
             await _restrict_fair_use_history(connection)
+            await _verify_storage_cancel_history(connection)
             await _verify_runtime_roles(connection, database_name=database_name)
     finally:
         await connection.close()
