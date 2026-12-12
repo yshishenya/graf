@@ -9,8 +9,18 @@ from sqlalchemy.engine import make_url
 from tests.fixtures import postgres_test_database as resources
 
 
+@pytest.fixture(params=[False, True], ids=["plain", "tls"])
+def cluster_attempt(request, tmp_path):
+    if request.param:
+        return resources.isolated_postgres_cluster.__wrapped__(tls_directory=tmp_path), tmp_path
+    return resources.postgres_isolated_cluster_database_url.__wrapped__(), None
+
+
 @pytest.mark.parametrize("failure", [None, "missing_docker", "start", "start_nonzero", "ready", "deadline", "port", "migration", "body", "cleanup"])
-def test_isolated_cluster_cleans_up_every_attempt(monkeypatch, failure):
+def test_isolated_cluster_cleans_up_every_attempt(monkeypatch, failure, cluster_attempt):
+    fixture, tls_directory = cluster_attempt
+    monkeypatch.setenv("PGSSLMODE", "require")
+    monkeypatch.delenv("PGSSLROOTCERT", raising=False)
     calls, migrated = [], []
 
     def run(args, **kwargs):
@@ -34,6 +44,12 @@ def test_isolated_cluster_cleans_up_every_attempt(monkeypatch, failure):
         return subprocess.CompletedProcess(args, int((command == "rm" and failure == "cleanup") or (command == "run" and failure == "start_nonzero")), stdout, "")
 
     def migrate(url):
+        if tls_directory is None:
+            assert os.environ["PGSSLMODE"] == "require"
+            assert "PGSSLROOTCERT" not in os.environ
+        else:
+            assert os.environ["PGSSLMODE"] == "verify-full"
+            assert os.environ["PGSSLROOTCERT"] == str(tls_directory / "ca.crt")
         migrated.append(url)
         if failure == "migration":
             raise RuntimeError("synthetic migration failure")
@@ -44,7 +60,6 @@ def test_isolated_cluster_cleans_up_every_attempt(monkeypatch, failure):
         clock = iter([0, 0, resources.ISOLATED_CLUSTER_READY_DEADLINE_SECONDS])
         monkeypatch.setattr(resources.time, "monotonic", lambda: next(clock))
         monkeypatch.setattr(resources.time, "sleep", lambda _: None)
-    fixture = resources.postgres_isolated_cluster_database_url.__wrapped__()
     if failure in {"missing_docker", "start", "start_nonzero", "ready", "deadline", "port"}:
         with pytest.raises(pytest.fail.Exception):
             next(fixture)
@@ -54,6 +69,8 @@ def test_isolated_cluster_cleans_up_every_attempt(monkeypatch, failure):
             next(fixture)
     else:
         url = next(fixture)
+        assert os.environ["PGSSLMODE"] == "require"
+        assert "PGSSLROOTCERT" not in os.environ
         parsed = make_url(url)
         assert parsed.username == "twobrain_rec" and parsed.password
         assert parsed.host == "127.0.0.1" and parsed.port == 49152
@@ -71,6 +88,17 @@ def test_isolated_cluster_cleans_up_every_attempt(monkeypatch, failure):
     name = start[start.index("--name") + 1]
     assert name.startswith("graf-postgres-test-bootstrap-")
     assert "127.0.0.1::5432" in start and "postgres:17-alpine" in start
+    startup = start[start.index("127.0.0.1::5432") + 1:]
+    if tls_directory is None:
+        assert startup == ["postgres:17-alpine"]
+    else:
+        assert "--pull=never" in startup
+        assert f"type=bind,source={tls_directory},target=/graf-test-certs,readonly" in startup
+        assert "/run/graf-tls:rw" in startup
+        assert "chmod 0600 /run/graf-tls/server.key" in startup[-1]
+        assert "postgres -c ssl=on" in startup[-1]
+    assert os.environ["PGSSLMODE"] == "require"
+    assert "PGSSLROOTCERT" not in os.environ
     assert [call for call in calls if call[1] == "rm"][-1] == ["docker", "rm", "--force", "--volumes", name]
     assert sum(call[1] == "run" for call in calls) == (2 if failure == "start" else 1)
 
@@ -79,7 +107,8 @@ def test_isolated_cluster_cleans_up_every_attempt(monkeypatch, failure):
     "transient", "double_timeout", "absent", "present", "remove_timeout", "remove_oserror",
     "lookup_nonzero", "lookup_timeout", "lookup_oserror", "lookup_unexpected",
 ])
-def test_start_timeout_retries_only_after_verified_cleanup(monkeypatch, case, capsys):
+def test_start_timeout_retries_only_after_verified_cleanup(monkeypatch, case, capsys, cluster_attempt):
+    fixture, _ = cluster_attempt
     calls, migrations = [], []
     run_count = remove_count = 0
     owned_name = None
@@ -127,7 +156,6 @@ def test_start_timeout_retries_only_after_verified_cleanup(monkeypatch, case, ca
 
     monkeypatch.setattr(resources.subprocess, "run", run)
     monkeypatch.setattr(resources, "prepare_schema", migrations.append)
-    fixture = resources.postgres_isolated_cluster_database_url.__wrapped__()
     if case in {"transient", "absent"}:
         url = next(fixture)
         assert migrations == [url]
@@ -148,6 +176,8 @@ def test_start_timeout_retries_only_after_verified_cleanup(monkeypatch, case, ca
     output = capsys.readouterr()
     assert "private-" not in output.out + output.err
     assert not any("POSTGRES_PASSWORD=" in str(call) for call in calls)
+    starts = [call for call in calls if call[1] == "run"]
+    assert starts == [starts[0]] * run_count
 
 
 def test_readiness_calls_never_extend_past_the_deadline(monkeypatch):

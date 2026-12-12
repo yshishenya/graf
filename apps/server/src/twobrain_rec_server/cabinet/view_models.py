@@ -88,6 +88,7 @@ from twobrain_rec_server.domain.media_filenames import (
 from twobrain_rec_server.domain.metadata_text import safe_metadata_text
 from twobrain_rec_server.domain.speaker_turns import (
     UNKNOWN_SPEAKER_LABEL,
+    CanonicalSpeakerModel,
     CanonicalSpeakerTurn,
     canonical_speaker_model,
     canonical_speech_available,
@@ -2746,6 +2747,7 @@ def transcript_state(
     playback_duration_seconds: int | None = None,
     speaker_names: dict[str, str] | None = None,
     require_diarization: bool = True,
+    speaker_model: CanonicalSpeakerModel | None = None,
 ) -> TranscriptReviewState:
     transcripts = sorted(transcript_segments, key=lambda row: (row.sequence, row.start_seconds))
     diarization_rows = sorted(
@@ -2787,7 +2789,7 @@ def transcript_state(
         if transcripts
         else diarization_rows[0].processing_result_id
     )
-    model = canonical_speaker_model(
+    model = speaker_model or canonical_speaker_model(
         transcripts,
         diarization_rows,
         processing_result_id=processing_result_id,
@@ -2903,6 +2905,7 @@ def speaker_state(
     transcript_segments: Iterable[TranscriptSegment] = (),
     speaker_names: dict[str, str] | None = None,
     can_rename: bool = False,
+    speaker_model: CanonicalSpeakerModel | None = None,
 ) -> SpeakerReviewState:
     speaker_names = speaker_names or {}
     rows = sorted(diarization_segments, key=lambda row: (row.start_seconds, row.sequence))
@@ -2917,7 +2920,7 @@ def speaker_state(
         )
 
     result_id = rows[0].processing_result_id if rows else transcripts[0].processing_result_id
-    model = canonical_speaker_model(
+    model = speaker_model or canonical_speaker_model(
         transcripts,
         rows,
         processing_result_id=result_id,
@@ -3547,6 +3550,14 @@ def build_review_response(
     )
     if not row_visibility:
         processing_projection.transcript_available = False
+    speaker_model = None
+    if row_visibility and content_status == "ready":
+        speaker_model = canonical_speaker_model(
+            transcript_segments,
+            diarization_segments,
+            processing_result_id=transcript_segments[0].processing_result_id,
+            speaker_names=speaker_names,
+        )
     return MeetingReviewResponse(
         meeting=item,
         calendar_context=calendar_context_summary(
@@ -3572,12 +3583,14 @@ def build_review_response(
             playback_duration_seconds=playback.duration_seconds,
             speaker_names=speaker_names,
             require_diarization=True,
+            speaker_model=speaker_model,
         ),
         speakers=speaker_state(
             diarization_segments if row_visibility else [],
             transcript_segments=transcript_segments if row_visibility else [],
             speaker_names=speaker_names,
             can_rename=can_rename_speakers,
+            speaker_model=speaker_model,
         ),
         calendar_roster=calendar_roster,
         notes=notes_state(status),

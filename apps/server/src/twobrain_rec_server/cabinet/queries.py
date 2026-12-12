@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import lru_cache
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from sqlalchemy import (
     String,
     and_,
     asc,
+    bindparam,
     case,
     cast,
     column,
@@ -168,6 +170,7 @@ from twobrain_rec_server.outcomes.progress import (
 )
 from twobrain_rec_server.outcomes.service import load_outcome_items
 from twobrain_rec_server.outcomes.templates import built_in_template_for_version
+from twobrain_rec_server.processing.fences import lock_meeting_fence
 from twobrain_rec_server.processing.results import (
     complete_processing_result_clause,
     effective_processing_result_query,
@@ -1461,16 +1464,12 @@ def _meeting_review_read_scope(db: AsyncSession):
             install_read_prefetch(db, previous)
 
 
-async def _prefetch_meeting_review_reads(
-    db: AsyncSession,
-    *,
-    meeting: Meeting,
-    viewer_user_id: UUID,
-    selected_summary_template_key: str | None,
-    source_result_id: UUID | None,
-) -> CabinetReadPrefetch:
-    """One row of bounded single-meeting reads; collections stay separate."""
-    workspace_id, meeting_id = meeting.workspace_id, meeting.id
+@lru_cache(maxsize=4)
+def _meeting_review_prefetch_query(has_template_key: bool, has_source_result: bool):
+    """Reuse only the SQL structure. Each snapshot supplies its own values."""
+    workspace_id = bindparam("review_workspace_id", type_=Workspace.id.type)
+    meeting_id = bindparam("review_meeting_id", type_=Meeting.id.type)
+    viewer_user_id = bindparam("review_viewer_user_id", type_=UserIdentity.id.type)
 
     def one(model, query):
         return aliased(model, query.limit(1).lateral())
@@ -1483,7 +1482,7 @@ async def _prefetch_meeting_review_reads(
         ProcessingWorkflow.workspace_id == workspace_id,
         ProcessingWorkflow.meeting_id == meeting_id,
         ProcessingWorkflow.media_revision_id.is_not_distinct_from(revision.id),
-    ).order_by(ProcessingWorkflow.attempt_ordinal.desc(), ProcessingWorkflow.created_at.desc()))
+    ).order_by(ProcessingWorkflow.attempt_ordinal.desc(), ProcessingWorkflow.created_at.desc(), ProcessingWorkflow.id.desc()))
     result_query = effective_processing_result_query(
         workspace_id=workspace_id, meeting_id=meeting_id, media_revision_id=revision.id,
     )
@@ -1498,15 +1497,19 @@ async def _prefetch_meeting_review_reads(
         MeetingSummarySlot.meeting_id == meeting_id,
         MeetingSummarySlot.is_meeting_default.is_(True),
     ))
-    selected_slot = one(MeetingSummarySlot, select(MeetingSummarySlot).where(
-        MeetingSummarySlot.workspace_id == workspace_id,
-        MeetingSummarySlot.meeting_id == meeting_id,
-        MeetingSummarySlot.template_key == selected_summary_template_key,
-    ))
     rows = {"revision": revision, "workflow": workflow, "result": result,
-            "effective": effective, "default_slot": default_slot, "selected_slot": selected_slot}
+            "effective": effective, "default_slot": default_slot}
+    slots = {"default": default_slot}
+    if has_template_key:
+        template_key = bindparam("review_template_key", type_=MeetingSummarySlot.template_key.type)
+        selected_slot = one(MeetingSummarySlot, select(MeetingSummarySlot).where(
+            MeetingSummarySlot.workspace_id == workspace_id,
+            MeetingSummarySlot.meeting_id == meeting_id,
+            MeetingSummarySlot.template_key == template_key,
+        ))
+        rows["selected_slot"] = slots["selected"] = selected_slot
     outcome_models = []
-    for prefix, slot in (("default", default_slot), ("selected", selected_slot)):
+    for prefix, slot in slots.items():
         outcome = one(MeetingOutcomeSet, select(MeetingOutcomeSet).where(
             MeetingOutcomeSet.workspace_id == workspace_id,
             MeetingOutcomeSet.meeting_id == meeting_id,
@@ -1551,10 +1554,10 @@ async def _prefetch_meeting_review_reads(
         TrackArtifact.media_revision_id == accepted.id,
         TrackArtifact.id == normalization.canonical_track_artifact_id,
     ))
-    archive = one(UploadSession, select(UploadSession).where(
+    archive = select(UploadSession.archive_audio).where(
         UploadSession.workspace_id == workspace_id, UploadSession.meeting_id == meeting_id,
         UploadSession.media_revision_id == accepted.id, UploadSession.status == "finalized",
-    ).order_by(UploadSession.created_at.desc(), UploadSession.id.desc()))
+    ).order_by(UploadSession.created_at.desc(), UploadSession.id.desc()).limit(1).lateral()
     calendar = one(RecordingCalendarContextLink, select(RecordingCalendarContextLink).where(
         RecordingCalendarContextLink.workspace_id == workspace_id,
         RecordingCalendarContextLink.meeting_id == meeting_id,
@@ -1562,7 +1565,7 @@ async def _prefetch_meeting_review_reads(
     dependency = one(ProcessingDependencyState, select(ProcessingDependencyState).where(
         ProcessingDependencyState.workspace_id == workspace_id,
         ProcessingDependencyState.meeting_id == meeting_id,
-    ).order_by(ProcessingDependencyState.updated_at.desc()))
+    ).order_by(ProcessingDependencyState.updated_at.desc(), ProcessingDependencyState.id.desc()))
     personal_default = one(SummaryTemplate, select(SummaryTemplate).where(
         SummaryTemplate.workspace_id == workspace_id,
         SummaryTemplate.id == Workspace.default_summary_template_id,
@@ -1571,23 +1574,52 @@ async def _prefetch_meeting_review_reads(
         SummaryTemplate.version == Workspace.default_summary_template_version,
         SummaryTemplate.status == "active",
     ))
-    attempt_key = selected_summary_template_key or default_slot.template_key
+    attempt_key = (func.coalesce(func.nullif(template_key, ""), default_slot.template_key)
+                   if has_template_key else default_slot.template_key)
+    attempt_result_id = (bindparam("review_source_result_id", type_=ProcessingResult.id.type)
+                         if has_source_result else result.id)
     attempt = one(MeetingOutcomeGenerationAttempt, select(MeetingOutcomeGenerationAttempt).where(
         MeetingOutcomeGenerationAttempt.workspace_id == workspace_id,
         MeetingOutcomeGenerationAttempt.meeting_id == meeting_id,
         MeetingOutcomeGenerationAttempt.template_key == attempt_key,
-        MeetingOutcomeGenerationAttempt.processing_result_id == (source_result_id or result.id),
+        MeetingOutcomeGenerationAttempt.processing_result_id == attempt_result_id,
         MeetingOutcomeGenerationAttempt.media_revision_id == revision.id,
     ).order_by(MeetingOutcomeGenerationAttempt.created_at.desc(), MeetingOutcomeGenerationAttempt.id.desc()))
     rows.update({"accepted": accepted, "policy": policy, "normalization": normalization,
-                 "canonical": canonical, "archive": archive, "calendar": calendar,
+                 "canonical": canonical, "calendar": calendar,
                  "dependency": dependency, "personal_default": personal_default, "attempt": attempt})
-    query = select(Workspace, *rows.values()).select_from(Workspace).where(Workspace.id == workspace_id)
+    query = select(Workspace, *rows.values(), archive.c.archive_audio).select_from(Workspace).where(
+        Workspace.id == workspace_id
+    )
     for model in rows.values():
         query = query.outerjoin(model, true())
-    loaded = (await db.execute(query.execution_options(populate_existing=True))).one()
-    workspace, *values = loaded
-    data = dict(zip(rows, values, strict=True))
+    query = query.outerjoin(archive, true())
+    return query.execution_options(populate_existing=True), tuple(rows)
+
+
+async def _prefetch_meeting_review_reads(
+    db: AsyncSession,
+    *,
+    meeting: Meeting,
+    viewer_user_id: UUID,
+    selected_summary_template_key: str | None,
+    source_result_id: UUID | None,
+) -> CabinetReadPrefetch:
+    """One row of bounded single-meeting reads; collections stay separate."""
+    workspace_id, meeting_id = meeting.workspace_id, meeting.id
+    query, row_names = _meeting_review_prefetch_query(
+        selected_summary_template_key is not None, source_result_id is not None,
+    )
+    params = {
+        "review_workspace_id": workspace_id,
+        "review_meeting_id": meeting_id,
+        "review_viewer_user_id": viewer_user_id,
+        "review_template_key": selected_summary_template_key,
+        "review_source_result_id": source_result_id,
+    }
+    loaded = (await db.execute(query, params)).one()
+    workspace, *values, archive_audio = loaded
+    data = dict(zip(row_names, values, strict=True))
     prefetch = CabinetReadPrefetch(workspace_id=workspace_id, viewer_user_id=viewer_user_id,
                                   cache_access=False)
     install_read_prefetch(db, prefetch)
@@ -1632,10 +1664,7 @@ async def _prefetch_meeting_review_reads(
     prefetch.calendar_links[meeting_id] = data["calendar"]
     if accepted_row is not None:
         accepted_pair = (meeting_id, accepted_row.id)
-        prefetch.archive_audio[accepted_pair] = (
-            True if data["archive"] is None or data["archive"].archive_audio is None
-            else bool(data["archive"].archive_audio)
-        )
+        prefetch.archive_audio[accepted_pair] = True if archive_audio is None else archive_audio
         job = data["normalization"]
         prefetch.normalization_jobs[accepted_pair] = job
         if job is not None:
@@ -1663,15 +1692,27 @@ async def get_cabinet_meeting_review(
     external_invitations_enabled: bool = False,
     invitation_encryption_key: bytes | None = None,
     recipient_proof: ShareRecipientAccessProof | None = None,
+    result_view_selection: dict | None = None,
+    lock_for_result_view: bool = False,
 ) -> MeetingReviewResponse | None:
+    if result_view_selection is not None:
+        result_view_selection.clear()
     with _meeting_review_read_scope(db):
-        meeting = await db.scalar(
-            select(Meeting).where(
-                Meeting.workspace_id == workspace_id,
-                Meeting.id == meeting_id,
+        if lock_for_result_view:
+            meeting = await lock_meeting_fence(db, workspace_id=workspace_id, meeting_id=meeting_id)
+        else:
+            meeting = await db.scalar(
+                select(Meeting).where(
+                    Meeting.workspace_id == workspace_id,
+                    Meeting.id == meeting_id,
+                )
             )
-        )
-        if meeting is None:
+        if meeting is None or (lock_for_result_view and (
+            meeting.created_by_user_id != viewer_user_id
+            or meeting.deletion_state != "none"
+            or meeting.deleted_at is not None
+            or meeting.deletion_requested_at is not None
+        )):
             return None
         decision = await decide_meeting_access(
             db,
@@ -1862,7 +1903,7 @@ async def get_cabinet_meeting_review(
             )
             is not None
         )
-        return build_review_response(
+        response = build_review_response(
             meeting,
             summary_progress_state=await summary_progress(
                 db, meeting=meeting, result=result, template_key=selected_summary_template_key,
@@ -1914,6 +1955,31 @@ async def get_cabinet_meeting_review(
             can_rename_speakers=source_result_id is None and (decision.state == "owner" or decision.can_edit or decision.role in {"owner", "admin"}),
             reprocess_available=reprocess_available,
         )
+
+        if result_view_selection is not None and media_revision is not None:
+            from twobrain_rec_server.cabinet.result_visibility import ResultViewRenderSelection
+            from twobrain_rec_server.ingest.media_revisions import source_fingerprint_for_revision
+
+            try:
+                fingerprint = source_fingerprint_for_revision(media_revision)
+            except ValueError:
+                fingerprint = None
+            if fingerprint is not None:
+                outcome_reference = None
+                for pair in prefetch.outcome_resolutions.values():
+                    if pair is not None and outcome_set is not None and pair[0].id == outcome_set.id:
+                        resolved, pinned = pair
+                        if pinned is not None:
+                            outcome_reference = (resolved.id, pinned.id, pinned.result_version)
+                        break
+                result_view_selection["selection"] = ResultViewRenderSelection(
+                    owner_id=meeting.created_by_user_id, workspace_id=meeting.workspace_id,
+                    meeting_id=meeting.id, media_revision_id=media_revision.id,
+                    source_fingerprint=fingerprint, deletion_epoch=meeting.deletion_epoch,
+                    transcript=(result.id, result.result_version) if result is not None else None,
+                    outcome=outcome_reference,
+                )
+        return response
 
 
 async def _meeting_activity_response(

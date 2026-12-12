@@ -1,13 +1,37 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Any
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from twobrain_rec_server.auth.context import AuthenticatedPrincipal
+from twobrain_rec_server.auth.sessions import is_session_token_valid, session_device_access
+from twobrain_rec_server.cabinet.result_projection_session import (
+    ResultAdmissionSession,
+    ResultInspectionSession,
+    validate_result_deadlines,
+)
 from twobrain_rec_server.config import Settings
-from twobrain_rec_server.db.tenant_context import WorkspaceAuthContext, apply_tenant_context
+from twobrain_rec_server.db.models import (
+    AuthSession,
+    AuthSessionDeviceBinding,
+    RegisteredDevice,
+    UserIdentity,
+    Workspace,
+    WorkspaceMembership,
+)
+from twobrain_rec_server.db.tenant_context import (
+    TenantDatabaseContext,
+    WorkspaceAuthContext,
+    apply_tenant_context,
+)
 from twobrain_rec_server.product_analytics.delivery_gap import AnalyticsDeliveryGap
 from twobrain_rec_server.product_analytics.event_catalog import (
     yandex_offline_conversion_event_names,
@@ -30,6 +54,23 @@ from twobrain_rec_server.product_analytics.provider_delivery_gate import (
 )
 from twobrain_rec_server.product_analytics.telemetry_gate import analytics_collection_allowed
 from twobrain_rec_server.product_analytics.yandex_offline import YandexOfflineConversionExporter
+
+if TYPE_CHECKING:
+    from twobrain_rec_server.cabinet.result_visibility import ResultViewBinding
+
+
+@dataclass(frozen=True, slots=True)
+class _AccountAdmissionContext:
+    db: AsyncSession
+    started_at: datetime | None = None
+    recheck: Callable[[], None] | None = None
+    owner: ResultInspectionSession | None = None
+
+
+@asynccontextmanager
+async def _account_session(sessionmaker):
+    async with sessionmaker() as db:
+        yield _AccountAdmissionContext(db)
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,27 +159,9 @@ class ProductAnalyticsIngestService:
         if activation_milestone_write_blockers(self.settings):
             return refused("admission_blocked")
         try:
-            async with sessionmaker() as db:
-                await apply_tenant_context(db, WorkspaceAuthContext(
-                    organization_id=principal.organization_id,
-                    workspace_id=workspace_id,
-                    user_id=principal.user_id,
-                    context_kind="auth_bootstrap",
-                ))
-                def before_insert() -> tuple[str, ...]:
-                    if activation_milestone_write_blockers(self.settings):
-                        raise PermissionError("milestone admission blocked")
-                    return tuple(
-                        provider for provider in ("posthog", "yandex")
-                        if (provider != "yandex" or (
-                            event.event_name in yandex_offline_conversion_event_names()
-                            and YandexOfflineConversionExporter.from_settings(self.settings).transfer_decision(event).allowed
-                        ))
-                        and resolve_provider_delivery_gate(self.settings, provider=provider).allowed
-                    )
-                row, created = await admit_account_milestone(
-                    db, event, account_id=principal.user_id,
-                    source_kind=source_kind, before_insert=before_insert,
+            async with self._account_transaction(principal, workspace_id, sessionmaker) as context:
+                row, created = await self._admit_event(
+                    context, event, account_id=principal.user_id, source_kind=source_kind,
                 )
                 saved_event = build_activation_event(
                     row.event_name,
@@ -146,13 +169,327 @@ class ProductAnalyticsIngestService:
                     occurred_at=row.occurred_at,
                     properties=row.safe_payload["properties"],
                 )
-                await db.commit()
         except PermissionError:
             return refused("admission_blocked")
         except Exception:  # analytics failure must not undo sign-in or a recording
             return refused("database_unavailable")
         return ProductAnalyticsIngestResult(
             True, "accepted" if created else MILESTONE_STATUS_DUPLICATE, saved_event, []
+        )
+
+    @asynccontextmanager
+    async def _result_period_context(self, sessionmaker, *, work_deadline, cleanup_deadline, inspection=False):
+        """T113 has no trusted runtime verifier. No date/config/request can open it.
+
+        Its future protected context must own its DB session and filesystem/DB
+        fences through commit/cleanup, and provide started_at plus a fresh guard.
+        Tests may substitute that context; the real source remains closed.
+        """
+        yield None
+
+    def _check_admission(self, context: _AccountAdmissionContext) -> None:
+        try:
+            if context.owner is not None:
+                context.owner.checkpoint()
+            if activation_milestone_write_blockers(self.settings):
+                raise PermissionError("milestone admission blocked")
+            if context.recheck is not None:
+                context.recheck()
+            if context.owner is not None:
+                context.owner.checkpoint()
+        except BaseException:
+            if context.owner is not None:
+                context.owner.failed = context.owner.budget.failed = True
+            raise
+
+    @asynccontextmanager
+    async def _account_transaction(
+        self, principal, workspace_id, sessionmaker, *, require_period=False,
+        work_deadline=None, cleanup_deadline=None, source_kind=None, inspection=False,
+    ):
+        if inspection and not require_period:
+            raise PermissionError("inspection period required")
+        source = (self._result_period_context(
+            sessionmaker, work_deadline=work_deadline, cleanup_deadline=cleanup_deadline,
+            **({"inspection": True} if inspection else {}),
+        ) if require_period else _account_session(sessionmaker))
+        async with source as context:
+            if context is None or (require_period and (
+                not isinstance(context, _AccountAdmissionContext)
+                or type(context.owner) is not (ResultInspectionSession if inspection else ResultAdmissionSession)
+                or context.db is not context.owner.db
+                or context.owner.deadline != work_deadline
+                or not isinstance(context.started_at, datetime) or context.started_at.utcoffset() is None
+                or context.started_at > datetime.now(UTC) or context.recheck is None
+            )):
+                raise PermissionError("milestone period unverified")
+            async with asyncio.timeout_at(work_deadline if require_period else None):
+                self._check_admission(context)
+                db = context.db
+                auth_context = WorkspaceAuthContext(
+                    organization_id=principal.organization_id, workspace_id=workspace_id,
+                    user_id=principal.user_id, context_kind="auth_bootstrap",
+                )
+                if require_period:
+                    context.owner.bind_account(principal.user_id, source_kind)
+                    await context.owner.tenant(auth_context)
+                else:
+                    await apply_tenant_context(db, auth_context)
+                if require_period and await db.scalar(select(UserIdentity.id).where(
+                    UserIdentity.id == principal.user_id, UserIdentity.status == "active",
+                    UserIdentity.organization_id == principal.organization_id,
+                    UserIdentity.merged_into_user_id.is_(None),
+                ).with_for_update(read=True)) is None:
+                    raise PermissionError("milestone account unavailable")
+                if require_period:
+                    session = await self._lock_result_session(db, principal, workspace_id, owner=context.owner)
+                    period_recheck = context.recheck
+
+                    def recheck():
+                        period_recheck()
+                        if not is_session_token_valid(session, datetime.now(UTC)):
+                            raise PermissionError("result session expired")
+
+                    context = replace(context, recheck=recheck)
+                yield context
+                if require_period and inspection:
+                    self._check_admission(context)
+                elif require_period:
+                    await context.owner.commit_pair(lambda: self._check_admission(context))
+                else:
+                    self._check_admission(context)
+                    await db.commit()
+
+    async def _lock_result_session(self, db, principal, workspace_id, *, owner):
+        if (
+            not principal.auth_via_session or principal.session_id is None
+            or principal.session_workspace_id != workspace_id
+            or workspace_id not in principal.workspace_ids
+            or self.settings.web_login_workspace_id is None
+            or workspace_id == self.settings.web_login_workspace_id
+        ):
+            raise PermissionError("result session unavailable")
+        session = await db.scalar(select(AuthSession).where(
+            AuthSession.id == principal.session_id,
+            AuthSession.user_id == principal.user_id,
+            AuthSession.workspace_id == workspace_id,
+        ).with_for_update().execution_options(populate_existing=True))
+        if session is None or not is_session_token_valid(session, datetime.now(UTC)):
+            raise PermissionError("result session unavailable")
+        membership = await db.scalar(select(WorkspaceMembership).where(
+            WorkspaceMembership.workspace_id == workspace_id,
+            WorkspaceMembership.user_id == principal.user_id,
+        ).with_for_update(read=True).execution_options(populate_existing=True))
+        workspace = await db.scalar(select(Workspace).where(
+            Workspace.id == workspace_id,
+        ).with_for_update(read=True).execution_options(populate_existing=True))
+        if (
+            membership is None or membership.status != "active" or workspace is None
+            or workspace.organization_id != principal.organization_id
+            or (workspace.kind == "personal" and (
+                workspace.owner_user_id != principal.user_id or membership.role != "owner"
+            ))
+        ):
+            raise PermissionError("result workspace unavailable")
+        await owner.tenant(TenantDatabaseContext(
+            organization_id=principal.organization_id, workspace_id=workspace_id,
+            user_id=principal.user_id, auth_session_id=session.id,
+            device_id=principal.session_device_id,
+        ))
+        # The parent UPDATE lock also excludes new binding rows via their FK.
+        links = list(await db.scalars(select(AuthSessionDeviceBinding).where(
+            AuthSessionDeviceBinding.auth_session_id == session.id,
+        ).order_by(AuthSessionDeviceBinding.id).with_for_update(read=True)
+            .execution_options(populate_existing=True)))
+        device_ids = {link.registered_device_id for link in links}
+        if session.device_id is not None:
+            device_ids.add(session.device_id)
+        devices = list(await db.scalars(select(RegisteredDevice).where(
+            RegisteredDevice.id.in_(device_ids),
+        ).order_by(RegisteredDevice.id).with_for_update(read=True)
+            .execution_options(populate_existing=True))) if device_ids else []
+        allowed, device = session_device_access(session, {row.id: row for row in devices}, links)
+        if not allowed or (device.id if device is not None else None) != principal.session_device_id:
+            raise PermissionError("result device unavailable")
+        return session
+
+    async def _admit_event(self, context, event, *, account_id, source_kind):
+        def before_insert():
+            self._check_admission(context)
+            return tuple(
+                provider for provider in ("posthog", "yandex")
+                if (provider != "yandex" or (
+                    event.event_name in yandex_offline_conversion_event_names()
+                    and YandexOfflineConversionExporter.from_settings(self.settings).transfer_decision(event).allowed
+                ))
+                and resolve_provider_delivery_gate(self.settings, provider=provider).allowed
+            )
+
+        if context.owner is not None:
+            return await context.owner.admit_event(
+                event, account_id=account_id, source_kind=source_kind, before_insert=before_insert,
+            )
+        return await admit_account_milestone(
+            context.db, event, account_id=account_id,
+            source_kind=source_kind, before_insert=before_insert,
+        )
+
+    async def admit_result_view(
+        self, *, principal: AuthenticatedPrincipal | None, workspace_id: UUID,
+        sessionmaker,
+        verify_view: Callable[[AsyncSession, datetime], Awaitable[ResultViewBinding | None]],
+        surface: str,
+        work_deadline: float | None = None, cleanup_deadline: float | None = None,
+    ) -> bool:
+        """Internal pair admission; the verifier must lock/recheck auth/source/proof.
+
+        No HTTP/event payload supplies this callback or the protected period.
+        A binding alone is not a fresh access decision.
+        """
+        if (
+            principal is None or not principal.auth_via_session or principal.session_id is None
+            or workspace_id not in principal.workspace_ids
+            or principal.session_workspace_id != workspace_id or sessionmaker is None
+            or surface not in {"cabinet_web", "cabinet_desktop"}
+        ):
+            return False
+        try:
+            if work_deadline is None and cleanup_deadline is None:
+                cleanup_deadline = asyncio.get_running_loop().time() + 2
+                work_deadline = cleanup_deadline - 0.5
+            validate_result_deadlines(work_deadline, cleanup_deadline)
+            async with asyncio.timeout_at(cleanup_deadline):
+                async with self._account_transaction(
+                    principal, workspace_id, sessionmaker, require_period=True,
+                    work_deadline=work_deadline, cleanup_deadline=cleanup_deadline,
+                    source_kind="browser" if surface == "cabinet_web" else "desktop",
+                ) as context:
+                    binding = await verify_view(context.db, context.started_at)
+                    context.owner.checkpoint()
+                    if (
+                        binding is None or binding.source.owner_id != principal.user_id
+                        or binding.source.workspace_id != workspace_id
+                        or binding.auth_session_id != principal.session_id
+                        or binding.session_device_id != principal.session_device_id
+                    ):
+                        raise PermissionError("result view unavailable")
+                    # Reuse the catalog builders without creating an import cycle with web routes.
+                    from twobrain_rec_server.cabinet.web import (
+                        build_first_result_viewed_product_analytics_payload,
+                        build_first_value_product_analytics_payload,
+                    )
+
+                    identity = build_safe_identity(user_source_id=str(principal.user_id)).stable_pseudonymous_user_id
+                    payloads = (
+                        build_first_result_viewed_product_analytics_payload(
+                            stable_pseudonymous_user_id=identity, result_state="ready",
+                            useful_output_present=True, surface=surface,
+                        ),
+                        build_first_value_product_analytics_payload(
+                            stable_pseudonymous_user_id=identity, result_state="ready",
+                            useful_output_present=True, useful_result_type=binding.block_type,
+                            first_recording_completed=binding.source.first_recording_completed,
+                        ),
+                    )
+                    for payload in payloads:
+                        if payload is None or (event := self.ingest(payload).event) is None:
+                            raise PermissionError("result event unavailable")
+                        await self._admit_event(
+                            context, event, account_id=principal.user_id,
+                            source_kind="browser" if surface == "cabinet_web" else "desktop",
+                        )
+            return True
+        except Exception:
+            return False
+
+    async def _inspect_result_view(
+        self, *, principal, workspace_id, sessionmaker, inspect_view, surface,
+        work_deadline, cleanup_deadline,
+    ):
+        if (
+            principal is None or not principal.auth_via_session or principal.session_id is None
+            or workspace_id not in principal.workspace_ids
+            or principal.session_workspace_id != workspace_id or sessionmaker is None
+            or surface not in {"cabinet_web", "cabinet_desktop"}
+        ):
+            return None
+        try:
+            validate_result_deadlines(work_deadline, cleanup_deadline)
+            async with asyncio.timeout_at(cleanup_deadline):
+                async with self._account_transaction(
+                    principal, workspace_id, sessionmaker, require_period=True, inspection=True,
+                    work_deadline=work_deadline, cleanup_deadline=cleanup_deadline,
+                    source_kind="browser" if surface == "cabinet_web" else "desktop",
+                ) as context:
+                    result = await inspect_view(context.db, context.started_at, context.owner)
+                    self._check_admission(context)
+            return result
+        except Exception:
+            return None
+
+    async def issue_result_view_proofs(
+        self, *, principal, workspace_id, sessionmaker, meeting_id, review, selection,
+        secret, surface, work_deadline, cleanup_deadline,
+        selected_summary_template_key=None, source_result_id=None,
+    ) -> dict[str, str]:
+        from twobrain_rec_server.cabinet.result_visibility import (
+            issue_result_view_proof,
+            load_fresh_result_view_bindings,
+        )
+
+        async def inspect(db, started_at, owner):
+            bindings = await load_fresh_result_view_bindings(
+                db, principal=principal, workspace_id=workspace_id, meeting_id=meeting_id,
+                started_at=started_at, selected_summary_template_key=selected_summary_template_key,
+                source_result_id=source_result_id, rendered_review=review, rendered_selection=selection,
+            )
+            proofs = {}
+            for key, binding in bindings.items():
+                owner.checkpoint()
+                proof = issue_result_view_proof(binding, secret=secret, issued_at=datetime.now(UTC))
+                owner.checkpoint()
+                if proof is not None:
+                    proofs[key] = proof
+            return proofs
+
+        return await self._inspect_result_view(
+            principal=principal, workspace_id=workspace_id, sessionmaker=sessionmaker,
+            inspect_view=inspect, surface=surface, work_deadline=work_deadline,
+            cleanup_deadline=cleanup_deadline,
+        ) or {}
+
+    async def renew_result_view_proof(
+        self, *, principal, workspace_id, sessionmaker, meeting_id, proof, secret,
+        surface, work_deadline, cleanup_deadline,
+        selected_summary_template_key=None, source_result_id=None,
+    ) -> str | None:
+        from twobrain_rec_server.cabinet.result_visibility import (
+            find_result_view_proof_binding,
+            issue_result_view_proof,
+            load_fresh_result_view_bindings,
+        )
+
+        async def inspect(db, started_at, owner):
+            bindings = await load_fresh_result_view_bindings(
+                db, principal=principal, workspace_id=workspace_id, meeting_id=meeting_id,
+                started_at=started_at, selected_summary_template_key=selected_summary_template_key,
+                source_result_id=source_result_id,
+            )
+            binding = find_result_view_proof_binding(
+                proof, bindings.values(), secret=secret,
+                required_status="expired", clock=lambda: datetime.now(UTC),
+                checkpoint=owner.checkpoint,
+            )
+            if binding is None:
+                return None
+            renewed = issue_result_view_proof(binding, secret=secret, issued_at=datetime.now(UTC))
+            owner.checkpoint()
+            return renewed
+
+        return await self._inspect_result_view(
+            principal=principal, workspace_id=workspace_id, sessionmaker=sessionmaker,
+            inspect_view=inspect, surface=surface, work_deadline=work_deadline,
+            cleanup_deadline=cleanup_deadline,
         )
 
 
