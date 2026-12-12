@@ -42,6 +42,11 @@ backup_reference="${TWOBRAIN_RESTORE_BACKUP_REFERENCE:-}"
 explicit_reference=0
 require_verified=0
 forward_attempt=""
+# The restore runs for tens of minutes over one SSH session. Without keepalive
+# probes an idle NAT or firewall drops it ("Connection reset by peer") and the
+# rehearsal reports a false failure. 30 s x 40 probes tolerates ~20 minutes of
+# network silence and still detects a really dead host.
+ssh_options="-o ServerAliveInterval=30 -o ServerAliveCountMax=40 -o ConnectTimeout=20"
 
 usage() {
   cat >&2 <<EOF
@@ -123,7 +128,7 @@ EOF
 fi
 
 if [ -z "$backup_reference" ]; then
-  if ! newest="$(ssh "$host" "cd '$path' && python3 -" <<'PYTHON'
+  if ! newest="$(ssh $ssh_options "$host" "cd '$path' && python3 -" <<'PYTHON'
 from datetime import datetime
 from pathlib import Path
 import re
@@ -182,7 +187,7 @@ import signal
 import subprocess
 import sys
 
-host, command, reference, object_mode, checked_at = sys.argv[1:]
+host, command, reference, object_mode, checked_at, *ssh_options = sys.argv[1:]
 expected = (
     "restore_rehearsal_result=pass\n"
     f"backup_reference={reference}\n"
@@ -211,7 +216,7 @@ for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
 if cancelled is not None:
     blocked("restore_rehearsal_failed", 128 + cancelled)
 try:
-    child = subprocess.Popen(["ssh", host, command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    child = subprocess.Popen(["ssh", *ssh_options, host, command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 except OSError:
     blocked("restore_rehearsal_failed")
 
@@ -252,11 +257,11 @@ if prefix != expected:
 if cancelled is not None:
     blocked("restore_rehearsal_failed", 128 + cancelled)
 sys.stdout.buffer.write(expected)
-' "$host" "$remote_command" "$backup_reference" "$object_mode" "$checked_at"
+' "$host" "$remote_command" "$backup_reference" "$object_mode" "$checked_at" $ssh_options
 fi
 
 if ! rehearsal_output="$(
-  ssh "$host" "$remote_command" 2>&1
+  ssh $ssh_options "$host" "$remote_command" 2>&1
 )"; then
   printf '%s\n' "$rehearsal_output"
   echo "restore_rehearsal_schedule_result=blocked"
