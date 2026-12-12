@@ -16,6 +16,7 @@ module keeps three promises that make the funnel readable:
 
 from __future__ import annotations
 
+import inspect
 import json
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -267,7 +268,7 @@ async def admit_account_milestone(
     account_id: UUID,
     source_kind: str,
     requested_providers: tuple[str, ...] = (),
-    before_insert: Callable[[], tuple[str, ...]] | None = None,
+    before_insert: Callable[[], tuple[str, ...] | Awaitable[tuple[str, ...]]] | None = None,
     _execute_insert: Callable[[Insert], Awaitable[Result]] | None = None,
     maintenance_barrier: bool = True,
 ) -> tuple[ProductActivationMilestone, bool]:
@@ -319,7 +320,8 @@ async def admit_account_milestone(
     # Refresh permissions AFTER waiting for the account lock, directly before
     # constructing/executing the INSERT. No transport runs in this callback.
     if before_insert is not None:
-        requested_providers = before_insert()
+        refreshed = before_insert()
+        requested_providers = await refreshed if inspect.isawaitable(refreshed) else refreshed
         if set(requested_providers) - {"posthog", "yandex"}:
             raise ValueError("unknown milestone provider")
     event_id = uuid5(

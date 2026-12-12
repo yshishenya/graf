@@ -2,15 +2,20 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from sqlalchemy import select
+from alembic.script import ScriptDirectory
+from alembic.util import CommandError
+from sqlalchemy import select, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twobrain_rec_server.auth.context import AuthenticatedPrincipal
@@ -34,7 +39,7 @@ from twobrain_rec_server.db.tenant_context import (
     WorkspaceAuthContext,
     apply_tenant_context,
 )
-from twobrain_rec_server.product_analytics.activation_fence import activation_fence
+from twobrain_rec_server.product_analytics.activation_fence import ActivationFence, activation_fence
 from twobrain_rec_server.product_analytics.delivery_gap import AnalyticsDeliveryGap
 from twobrain_rec_server.product_analytics.event_catalog import (
     yandex_offline_conversion_event_names,
@@ -68,6 +73,24 @@ class _AccountAdmissionContext:
     started_at: datetime | None = None
     recheck: Callable[[], None] | None = None
     owner: ResultInspectionSession | None = None
+
+
+@lru_cache(maxsize=1)
+def _packaged_schema_head() -> str | None:
+    # Reading every migration file is slow; the packaged head cannot change at runtime.
+    return ScriptDirectory(str(
+        Path(__file__).resolve().parents[1] / "db" / "migrations"
+    )).get_current_head()
+
+
+@dataclass(frozen=True, slots=True)
+class _ActivationBinding:
+    """Server-owned expectations for one admission; never taken from a request."""
+
+    fence: ActivationFence
+    source_sha: str
+    image_id: str
+    schema_head: str
 
 
 @asynccontextmanager
@@ -162,11 +185,13 @@ class ProductAnalyticsIngestService:
         validation_mode = self.settings.product_analytics_validation_mode
         if activation_milestone_write_blockers(self.settings):
             return refused("admission_blocked")
+        binding: _ActivationBinding | None = None
+
         async def save_decision():
             async with self._account_transaction(principal, workspace_id, sessionmaker) as context:
                 row, created = await self._admit_event(
                     context, event, account_id=principal.user_id, source_kind=source_kind,
-                    validation_mode=validation_mode,
+                    validation_mode=validation_mode, binding=binding,
                 )
                 saved_event = build_activation_event(
                     row.event_name,
@@ -179,11 +204,20 @@ class ProductAnalyticsIngestService:
         try:
             with ExitStack() as stack:
                 try:
-                    stack.enter_context(activation_fence(
+                    source_sha = os.environ["GRAF_DEV_SOURCE_SHA"]
+                    image_id = os.environ["GRAF_PRODUCT_ACTIVATION_IMAGE_ID"]
+                    if (re.fullmatch(r"[0-9a-f]{40}", source_sha) is None
+                            or re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is None):
+                        return refused("admission_blocked")
+                    schema_head = _packaged_schema_head()
+                    if schema_head is None:
+                        return refused("admission_blocked")
+                    fence = stack.enter_context(activation_fence(
                         Path(os.environ["GRAF_PRODUCT_ACTIVATION_STATE_FILE"]),
                         owner_uid=int(os.environ["GRAF_PRODUCT_ACTIVATION_OWNER_UID"]),
                     ))
-                except (KeyError, ValueError, OSError):
+                    binding = _ActivationBinding(fence, source_sha, image_id, schema_head)
+                except (KeyError, ValueError, OSError, CommandError):
                     return refused("admission_blocked")
                 # AsyncSession.__aexit__ shields a separate close task. Keep one
                 # uncancelled owner of the entire session, including that close,
@@ -352,6 +386,7 @@ class ProductAnalyticsIngestService:
 
     async def _admit_event(
         self, context, event, *, account_id, source_kind, validation_mode: str | None = None,
+        binding: _ActivationBinding | None = None,
     ):
         # The mode seen before any lock wait must still hold right before INSERT.
         validation_mode = validation_mode or self.settings.product_analytics_validation_mode
@@ -378,9 +413,46 @@ class ProductAnalyticsIngestService:
             return await context.owner.admit_event(
                 event, account_id=account_id, source_kind=source_kind, before_insert=before_insert,
             )
+        if binding is None:
+            raise PermissionError("activation binding unavailable")
+
+        async def bound_before_insert() -> tuple[str, ...]:
+            # Read the actual cluster, database, schema and account from the held
+            # transaction, never from the operator receipt that is compared to them.
+            rows = (await context.db.execute(text("""
+                SELECT pg_catalog.current_database() AS db_name, d.oid::bigint AS db_oid,
+                       c.system_identifier::text AS cluster_id, a.version_num AS schema_revision,
+                       u.created_at AS account_created_at, pg_catalog.clock_timestamp() AS db_now
+                FROM pg_catalog.pg_database AS d
+                CROSS JOIN pg_catalog.pg_control_system() AS c
+                CROSS JOIN public.alembic_version AS a
+                JOIN public.user_identities AS u ON u.id = :account_id
+                WHERE d.datname = pg_catalog.current_database()
+            """), {"account_id": account_id})).mappings().all()
+            if (len(rows) != 1 or rows[0]["db_name"] != make_url(self.settings.database_url).database
+                    or rows[0]["schema_revision"] != binding.schema_head):
+                raise PermissionError("activation_database_binding_unverified")
+            actual = rows[0]
+            # No await after this point: the SELECT may have waited while the
+            # operator revoked the basis or readiness, so everything is fresh now.
+            providers = before_insert()
+            ready = binding.fence.read_ready(expected={
+                "source_sha": binding.source_sha, "image_id": binding.image_id,
+                **{key: actual[key] for key in ("cluster_id", "db_name", "db_oid", "schema_revision")},
+            })
+            if ready.get("mode", validation_mode) != validation_mode:
+                # A local_only receipt must never admit another runtime mode.
+                raise PermissionError("activation_mode_mismatch")
+            if validation_mode == "local_only":
+                created = actual["account_created_at"]
+                if (created is None or created.tzinfo is None
+                        or not datetime.fromisoformat(ready["started_at"]) < created <= actual["db_now"]):
+                    raise PermissionError("activation_account_outside_t0")
+            return providers
+
         return await admit_account_milestone(
             context.db, event, account_id=account_id,
-            source_kind=source_kind, before_insert=before_insert,
+            source_kind=source_kind, before_insert=bound_before_insert,
         )
 
     async def admit_result_view(
