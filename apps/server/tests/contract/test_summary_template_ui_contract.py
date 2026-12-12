@@ -9,7 +9,7 @@ from tests.contract.test_meeting_detail_reference_contract import Elements
 from tests.fakes.auth_contexts import USER_ID, WORKSPACE_ID
 from tests.fakes.fake_temporal import FakeTemporalClient
 from tests.fixtures.cabinet import create_outcome_ready_meeting, seed_cabinet_meetings
-from twobrain_rec_server.api.cabinet import _summary_candidate_projection
+from twobrain_rec_server.api.cabinet_summary import _summary_candidate_projection
 from twobrain_rec_server.db.models import (
     DispatchIntent,
     MediaScribeJob,

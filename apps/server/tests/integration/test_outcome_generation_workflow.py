@@ -526,7 +526,7 @@ def test_stale_slot_event_identity_is_stable_and_type_scoped() -> None:
     # Summary reads use the same immutable tuple (meeting, type, state version)
     # for Feature 197's later coalescing decision; a workflow identity is not a
     # substitute for that slot event.
-    from twobrain_rec_server.api.cabinet import _summary_event_id
+    from twobrain_rec_server.api.cabinet_summary import _summary_event_id
 
     auto_v7 = _summary_event_id(
         meeting_id=meeting_id,
