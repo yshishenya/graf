@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -21,6 +22,7 @@ from twobrain_rec_server.db.models import (
     AuthAuditEvent,
     AuthSession,
     AuthSessionDeviceBinding,
+    BillingNotificationDelivery,
     BillingOperation,
     ExternalIdentity,
     RegisteredDevice,
@@ -90,7 +92,10 @@ async def _seed_personal_workspace(client) -> tuple[UUID, UUID]:
         return workspace.id, device_id
 
 
-def test_trial_requires_explicit_confirmation_and_is_one_per_identity(client) -> None:
+@pytest.mark.parametrize("rollback", [False, True])
+def test_trial_requires_explicit_confirmation_and_is_one_per_identity(
+    client, monkeypatch, rollback
+) -> None:
     workspace_id, device_id = asyncio.run(_seed_personal_workspace(client))
 
     async def seed_verified_identity() -> None:
@@ -105,6 +110,7 @@ def test_trial_requires_explicit_confirmation_and_is_one_per_identity(client) ->
                     is_active=True,
                 )
             )
+            db.add(WorkspaceSubscription(workspace_id=workspace_id, billing_owner_id=None))
             await db.commit()
 
     asyncio.run(seed_verified_identity())
@@ -119,6 +125,35 @@ def test_trial_requires_explicit_confirmation_and_is_one_per_identity(client) ->
     assert missing_confirmation.status_code == 303
     assert missing_confirmation.headers["location"].endswith("trial=confirmation_required")
 
+    async def saved():
+        async with client.app_state["sessionmaker"]() as db:
+            activation = await db.scalar(select(TrialActivation).where(TrialActivation.user_id == USER_ID))
+            deliveries = (
+                await db.scalars(select(BillingNotificationDelivery).where(
+                    BillingNotificationDelivery.workspace_id == workspace_id
+                ))
+            ).all()
+            sub = await db.get(WorkspaceSubscription, workspace_id)
+            assert sub.billing_owner_id is None
+            return activation, deliveries, sub.state
+
+    assert asyncio.run(saved()) == (None, [], "free")
+    if rollback:
+        from sqlalchemy.exc import IntegrityError
+
+        from twobrain_rec_server.cabinet.web_routes import billing
+
+        enqueue = billing.enqueue_trial_started
+
+        async def fail_after_enqueue(db, activation, *, now):
+            await enqueue(db, activation, now=now)
+            assert await db.scalar(select(BillingNotificationDelivery.id).where(
+                BillingNotificationDelivery.workspace_id == workspace_id
+            )) is not None
+            raise IntegrityError("synthetic rollback", None, Exception())
+
+        monkeypatch.setattr(billing, "enqueue_trial_started", fail_after_enqueue)
+
     activated = client.post(
         "/billing/trial/activate",
         headers=headers,
@@ -126,6 +161,10 @@ def test_trial_requires_explicit_confirmation_and_is_one_per_identity(client) ->
         follow_redirects=False,
     )
     assert activated.status_code == 303
+    if rollback:
+        assert activated.headers["location"].endswith("trial=already")
+        assert asyncio.run(saved()) == (None, [], "free")
+        return
     assert activated.headers["location"].endswith("trial=activated")
 
     # A second workspace context for the same identity cannot consume a second
@@ -196,6 +235,12 @@ def test_trial_requires_explicit_confirmation_and_is_one_per_identity(client) ->
             )
 
     assert asyncio.run(count_trials()) == 1
+    activation, deliveries, state = asyncio.run(saved())
+    assert state == "trial"
+    assert activation is not None
+    assert len(deliveries) == 1
+    assert deliveries[0].event_id == f"trial.started:{activation.id.hex}:started"
+    assert deliveries[0].recipient_id == USER_ID
 
 
 def test_trial_activation_is_blocked_while_checkout_is_pending(client) -> None:
@@ -1117,23 +1162,39 @@ def test_theme_only_form_survives_reload_without_changing_locale_or_timezone(cli
         follow_redirects=False,
     )
     assert initial.status_code == 303
-    for prefix in ("", "/desktop"):
+
+    async def stored_preferences() -> tuple[str, str | None, str]:
+        async with client.app_state["sessionmaker"]() as db:
+            user = await db.get(UserIdentity, USER_ID)
+            assert user is not None
+            return user.locale, user.timezone, user.theme
+
+    assert asyncio.run(stored_preferences()) == ("en-US", "UTC", "dark")
+    autosave_headers = {
+        **headers,
+        "X-Graf-Settings-Autosave": "true",
+        "X-Graf-Expected-Actor": str(USER_ID),
+        "X-Graf-Expected-Workspace": str(workspace_id),
+    }
+    for prefix, previous, theme in (("", "dark", "light"), ("/desktop", "light", "system")):
         saved = client.post(
-            f"{prefix}/settings/account/preferences", headers=headers,
-            data={"theme": "light"}, follow_redirects=False,
+            f"{prefix}/settings/account/preferences",
+            headers=autosave_headers,
+            data={"theme": theme, "expected_values": json.dumps({"theme": previous})},
+            follow_redirects=False,
         )
-        assert saved.status_code == 303
-        reloaded = client.get(f"{prefix}/settings/account")
-        assert reloaded.status_code == 200
-        assert 'data-theme="light"' in reloaded.text
-
-        async def persisted() -> None:
-            async with client.app_state["sessionmaker"]() as db:
-                user = await db.get(UserIdentity, USER_ID)
-                assert user is not None
-                assert (user.locale, user.timezone, user.theme) == ("en-US", "UTC", "light")
-
-        asyncio.run(persisted())
+        assert saved.status_code == 200, prefix
+        assert saved.json()["values"] == {"theme": theme}
+        assert asyncio.run(stored_preferences()) == ("en-US", "UTC", theme)
+        for path in ("/meetings", "/desktop/meetings"):
+            reloaded = client.get(path)
+            assert reloaded.status_code == 200
+            html_tag = reloaded.text.split("<html", 1)[1].split(">", 1)[0]
+            if theme == "system":
+                assert "data-theme=" not in html_tag
+            else:
+                assert f'data-theme="{theme}"' in html_tag
+            assert f'name="theme" value="{theme}" checked' in reloaded.text
 
 
 @pytest.mark.parametrize('prefix', ['', '/desktop'])

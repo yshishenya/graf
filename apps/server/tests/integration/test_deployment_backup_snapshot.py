@@ -247,6 +247,10 @@ def test_full_migrated_database_restore_comparison(
           (SELECT max(id) FROM billing_registry_imports),now(),now(),now()+interval '1 hour') RETURNING id;
     """
     assert psql(source, registry_rows, role="twobrain_rec_maintenance").splitlines() == ["1", "1"]
+    psql(source, """
+        INSERT INTO billing_receipt_observation_deltas
+          (canceled_delta, overdue_confirmed_delta, overdue_unknown_delta) VALUES (1, 2, 3);
+    """, role="twobrain_rec")
     reference = tmp_path / "reference"
     capture(source, "twobrain_rec", reference, dump=True)
     target = snapshot_postgres
@@ -254,12 +258,20 @@ def test_full_migrated_database_restore_comparison(
         # Only role attributes: schema/ACL must come from the real dump.
         psql(target, f"CREATE ROLE twobrain_rec_{role} LOGIN NOINHERIT; "
              f"ALTER ROLE twobrain_rec_{role} SET row_security=on", role="twobrain_rec")
+    psql(target, "CREATE ROLE twobrain_rec_receipt_observation_writer NOLOGIN NOINHERIT",
+         role="twobrain_rec")
+    psql(target, "CREATE ROLE twobrain_rec_fair_use_audit_writer NOLOGIN NOINHERIT",
+         role="twobrain_rec")
     database = "rec_restore_rehearsal_" + uuid.uuid4().hex
     psql(target, f'CREATE DATABASE "{database}"', database="postgres", role="twobrain_rec")
     with (reference / "postgres.dump").open("rb") as stream:
         subprocess.run(["docker", "exec", "-i", target, "pg_restore", "--exit-on-error",
                         "-U", "twobrain_rec", "-d", database], stdin=stream,
                        check=True, capture_output=True, timeout=30)
+    assert psql(target, """
+        SELECT sum(canceled_delta), sum(overdue_confirmed_delta), sum(overdue_unknown_delta)
+        FROM billing_receipt_observation_deltas;
+    """, database=database, role="twobrain_rec").strip() == "1|2|3"
     restored = tmp_path / "restored"
     capture(target, database, restored, dump=False)
     schema_database = "rec_restore_schema_" + uuid.uuid4().hex
@@ -279,30 +291,30 @@ def test_full_migrated_database_restore_comparison(
     shutil.copyfile(command[1], verifier_path)
     migrations_relative = Path("apps/server/src/twobrain_rec_server/db/migrations/versions")
     shutil.copytree(REPO / migrations_relative, checkout / migrations_relative)
-    next_migration = checkout / migrations_relative / "t113_next.py"
-    next_migration.write_text("revision = 't113_next'\ndown_revision = '0109_reconciliation_observations'\n")
+    next_migration = checkout / migrations_relative / "t114_next.py"
+    next_migration.write_text("revision = 't114_next'\ndown_revision = '0116_retention_scan_maintenance'\n")
     next_command = [command[0], str(verifier_path), *command[2:]]
     preflight = next_command[:3] + ["--inventory"]
     assert subprocess.run(preflight, capture_output=True).returncode == 0
     assert subprocess.run(next_command, capture_output=True).returncode == 0
     # Different supported markers must not pass source/restore comparison.
-    psql(target, "UPDATE alembic_version SET version_num='t113_next'", database=database, role="twobrain_rec")
+    psql(target, "UPDATE alembic_version SET version_num='t114_next'", database=database, role="twobrain_rec")
     capture(target, database, restored, dump=False)
     next_spec = importlib.util.spec_from_file_location("next_restore_verifier", verifier_path)
     next_verifier = importlib.util.module_from_spec(next_spec)
     next_spec.loader.exec_module(next_verifier)
     next_verifier.inventory(restored, database)  # Valid alone; only the source/restore mismatch fails.
     assert subprocess.run(next_command, capture_output=True).returncode != 0
-    psql(target, "UPDATE alembic_version SET version_num='0109_reconciliation_observations'", database=database, role="twobrain_rec")
+    psql(target, "UPDATE alembic_version SET version_num='0116_retention_scan_maintenance'", database=database, role="twobrain_rec")
     capture(target, database, restored, dump=False)
     assert subprocess.run(next_command, capture_output=True).returncode == 0
     # Broken checkout histories fail closed, without executing migration code.
     valid_migration = next_migration.read_text()
     for history in (
-        "revision='t113_next'\ndown_revision='missing'\n",
-        "revision='t113_next'\ndown_revision='t113_next'\n",
+        "revision='t114_next'\ndown_revision='missing'\n",
+        "revision='t114_next'\ndown_revision='t114_next'\n",
         "revision='0106_activation_milestones'\ndown_revision='0105_anonymous_aggregate_region'\n",
-        "revision='t113_next'\ndown_revision=('0106_activation_milestones','0105_anonymous_aggregate_region')\n",
+        "revision='t114_next'\ndown_revision=('0106_activation_milestones','0105_anonymous_aggregate_region')\n",
     ):
         next_migration.write_text(history)
         assert subprocess.run(preflight, capture_output=True, timeout=5).returncode != 0, history
@@ -371,7 +383,7 @@ def test_full_migrated_database_restore_comparison(
             elif defect == "missing-revision":
                 rows = [r for r in rows if r["kind"] != "revision"]
             elif defect == "multiple-revisions":
-                rows.append({"kind": "revision", "name": "t113_next"})
+                rows.append({"kind": "revision", "name": "t114_next"})
             elif defect == "pre-ledger-revision":
                 next(r for r in rows if r["kind"] == "revision")["name"] = "0105_anonymous_aggregate_region"
             elif defect == "missing-sequence-state":

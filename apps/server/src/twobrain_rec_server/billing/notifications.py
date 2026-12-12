@@ -11,10 +11,12 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from twobrain_rec_server.billing.catalog import classify_storage_threshold
 from twobrain_rec_server.db.models import BillingInvoice, BillingNotificationDelivery
 
 
 class BillingNotification(StrEnum):
+    TRIAL_STARTED = "trial_started"
     TRIAL_ENDING = "trial_ending"
     TRIAL_EXPIRED = "trial_expired"
     PAYMENT_SUCCEEDED = "payment_succeeded"
@@ -26,6 +28,9 @@ class BillingNotification(StrEnum):
     STORAGE_THRESHOLD = "storage_threshold"
     RECEIPT_AVAILABLE = "receipt_available"
     REFERRAL_CREDIT = "referral_credit"
+    REFERRAL_AVAILABLE = "referral_available"
+    REFERRAL_APPLIED = "referral_applied"
+    REFERRAL_REVERSED = "referral_reversed"
     RENEWAL_UNKNOWN = "renewal_unknown"
     RENEWAL_UPCOMING = "renewal_upcoming"
     RENEWAL_ATTEMPT_FAILED = "renewal_attempt_failed"
@@ -34,6 +39,13 @@ class BillingNotification(StrEnum):
     RENEWAL_MANUAL_RESUME = "renewal_manual_resume"
     FAIR_USE_REVIEW = "fair_use_review"
     ACCOUNT_CLOSE = "account_close"
+
+
+REFERRAL_NOTICE_KINDS = frozenset({
+    BillingNotification.REFERRAL_AVAILABLE,
+    BillingNotification.REFERRAL_APPLIED,
+    BillingNotification.REFERRAL_REVERSED,
+})
 
 
 MANDATORY_NOTIFICATION_KINDS = frozenset(
@@ -272,6 +284,36 @@ def notification_copy(
 ) -> tuple[str, str]:
     """Russian-first copy built only from allowlisted event fields."""
     payload = event.safe_payload
+    if event.kind == BillingNotification.ACCOUNT_CLOSE:
+        snapshot = build_notification(event_id=event.event_id, kind=event.kind, payload=payload).safe_payload
+        if not snapshot:
+            return "Закрытие аккаунта", "Проверьте текущий статус в настройках аккаунта."
+        dates = {
+            key: datetime.fromisoformat(value).astimezone(ZoneInfo("Europe/Moscow")).strftime("%d.%m.%Y %H:%M:%S МСК")
+            for key, value in snapshot.items() if key.endswith("_at")
+        }
+        requested, finalize = dates["account_close_requested_at"], dates["account_close_finalize_at"]
+        if snapshot["phase"] == "canceled":
+            return "Отмена закрытия аккаунта сохранена", (
+                f"Вы отменили закрытие аккаунта {dates['account_close_canceled_at']}. "
+                f"Планирование было сохранено {requested}, крайний срок отмены — {finalize}. "
+                "Проверьте текущий статус в настройках аккаунта."
+            )
+        return "Планирование закрытия аккаунта сохранено", (
+            f"Вы запланировали закрытие аккаунта {requested}. Крайний срок отмены: {finalize}. "
+            "Проверьте текущий статус и последствия в настройках аккаунта."
+        )
+    if event.kind == BillingNotification.STORAGE_THRESHOLD:
+        snapshot = build_notification(event_id=event.event_id, kind=event.kind, payload=payload).safe_payload
+        if not snapshot:
+            return "Использование хранилища", "Актуальное использование указано в кабинете."
+        return (
+            f"Хранилище: достигнут порог {snapshot['storage_level']}%",
+            f"По состоянию на {snapshot['storage_observed_at']} МСК было занято "
+            f"{snapshot['storage_used_bytes']} из {snapshot['storage_capacity_bytes']} байт. "
+            "Посмотрите актуальное использование и способы освободить или восстановить объём в кабинете. "
+            "Если пространств несколько, выберите нужное пространство штатным переключателем.",
+        )
     amount = payload.get("amount_minor")
     if amount and payload.get("currency") == "RUB":
         rubles, kopecks = divmod(int(amount), 100)
@@ -304,6 +346,19 @@ def notification_copy(
         "security_abuse": "подозрение на злоупотребление безопасностью",
     }.get(event.safe_payload.get("reason", ""), "доказуемая неперсональная эксплуатация")
     fair_use_deadline = event.safe_payload.get("review_by", "в течение 24 часов")
+    if event.kind == BillingNotification.FAIR_USE_REVIEW and payload.get("phase") in {"notice", "appealed", "cleared", "confirmed"}:
+        title, result = {
+            "notice": ("Проверка использования принята", "Сохранено начало проверки."),
+            "appealed": ("Апелляция принята", "Сохранена первая апелляция."),
+            "cleared": ("Результат проверки сохранён", "Основание не подтверждено или больше не применяется."),
+            "confirmed": ("Результат проверки сохранён", "Основание подтверждено по результатам рассмотрения."),
+        }[payload["phase"]]
+        return title, (
+            f"{result} Функция: {fair_use_capability}. Причина: {fair_use_reason}. "
+            f"Первоначальный срок рассмотрения: {fair_use_deadline} МСК. "
+            "Действующее состояние и доступные действия указаны в кабинете. "
+            "Сохранённый результат не подтверждает фактическое включение или снятие ограничения."
+        )
     renewal_access_until = event.safe_payload.get("access_until", "в конце оплаченного периода")
     ended_at = f" {event.safe_payload['access_until']} МСК" if "access_until" in event.safe_payload else ""
     support_instruction = (
@@ -311,15 +366,28 @@ def notification_copy(
         if support_email and "\n" not in support_email and "\r" not in support_email
         else " Обратитесь в поддержку через историю платежей."
     )
+    trial_title = {
+        BillingNotification.TRIAL_STARTED: "Пробный период начался",
+        BillingNotification.TRIAL_ENDING: "Пробный период скоро закончится",
+        BillingNotification.TRIAL_EXPIRED: "Пробный период закончился",
+    }.get(event.kind)
+    if trial_title:
+        start, end = payload.get("trial_starts_at"), payload.get("trial_ends_at")
+        if not start or not end:
+            return trial_title, "Даты и действующий тариф указаны в кабинете."
+        dates = f"Начало: {start} МСК. Окончание: {end} МСК."
+        terms = "Пробный период доступен один раз, без карты и автоматического списания."
+        free = (
+            " По окончании действует «Бесплатный» тариф."
+            if event.kind == BillingNotification.TRIAL_EXPIRED else ""
+        )
+        return trial_title, f"{dates} {terms}{free}"
+    referral_expiry = payload.get("referral_expiry")
+    referral_days = payload.get("referral_days")
+    referral_start = payload.get("referral_start")
+    referral_end = payload.get("referral_end")
+    referral_reversed = payload.get("referral_reversed")
     copy = {
-        BillingNotification.TRIAL_ENDING: (
-            "Пробный период скоро закончится",
-            "Выберите тариф, чтобы сохранить платную обработку.",
-        ),
-        BillingNotification.TRIAL_EXPIRED: (
-            "Пробный период закончился",
-            "Платный режим отключен. Выберите тариф, чтобы продолжить.",
-        ),
         BillingNotification.SERVICE_RECONCILIATION: (
             "Проверяем предоставление оплаченной услуги",
             f"Оплата подтверждена, но предоставление услуги требует проверки. Платёж передан на финансовую сверку. Подробности и помощь — в истории платежей.{suffix}",
@@ -344,6 +412,8 @@ def notification_copy(
             f"Оплата была подтверждена. Сумма: {price}. "
             + (f"Предоставленные периоды: {payload['service_periods']} МСК."
                if "service_periods" in payload else "Период указан в истории платежей.")
+            + (" В GRAF новый оплаченный период начался после окончания предыдущего периода."
+               if payload.get("renewal_timing") == "after_cutoff" else "")
             + f"{suffix} Чек и актуальный статус — в истории платежей.",
         ),
         BillingNotification.PAYMENT_FAILED: (
@@ -364,6 +434,22 @@ def notification_copy(
         BillingNotification.REFERRAL_CREDIT: (
             "Начислен реферальный бонус",
             "Дополнительные дни применены к вашему оплачиваемому периоду.",
+        ),
+        BillingNotification.REFERRAL_AVAILABLE: (
+            "Реферальный бонус доступен",
+            f"Бонус можно применить до {referral_expiry} МСК." if referral_expiry
+            else "Проверьте срок действия бонуса в кабинете.",
+        ),
+        BillingNotification.REFERRAL_APPLIED: (
+            "Реферальный бонус применен",
+            f"Добавлено дней: {referral_days}. Период бонуса: с {referral_start} до {referral_end} МСК."
+            if referral_days and referral_start and referral_end
+            else "Проверьте период бонуса в кабинете.",
+        ),
+        BillingNotification.REFERRAL_REVERSED: (
+            "Реферальный бонус отменен",
+            f"Отмена бонуса зафиксирована {referral_reversed} МСК." if referral_reversed
+            else "Подробности об изменении бонуса доступны в кабинете.",
         ),
         BillingNotification.RENEWAL_UNKNOWN: (
             "Статус продления на конец периода",
@@ -408,11 +494,57 @@ def notification_copy(
 def build_notification(
     *, event_id: str, kind: BillingNotification, payload: dict[str, object]
 ) -> NotificationEvent:
+    if kind == BillingNotification.ACCOUNT_CLOSE:
+        phase, request_id = payload.get("phase"), payload.get("account_close_request_id")
+        if phase not in ("scheduled", "canceled") or not isinstance(request_id, str) or not re.fullmatch(r"[0-9a-f]{32}", request_id):
+            return NotificationEvent(event_id, kind, {})
+        safe = {"phase": phase, "account_close_request_id": request_id}
+        keys = ["account_close_requested_at", "account_close_finalize_at"]
+        if phase == "canceled":
+            keys.append("account_close_canceled_at")
+        for key in keys:
+            value = payload.get(key)
+            if not isinstance(value, str) or len(value) > 32:
+                return NotificationEvent(event_id, kind, {})
+            try:
+                stamp = datetime.fromisoformat(value)
+                if stamp.tzinfo is None or stamp.astimezone(UTC).isoformat() != value:
+                    return NotificationEvent(event_id, kind, {})
+                stamp.astimezone(ZoneInfo("Europe/Moscow"))
+            except (ValueError, OverflowError):
+                return NotificationEvent(event_id, kind, {})
+            safe[key] = value
+        safe["action_path"] = "/settings/account"
+        return NotificationEvent(event_id, kind, safe)
+    if kind == BillingNotification.STORAGE_THRESHOLD:
+        safe = {}
+        for key in ("storage_used_bytes", "storage_capacity_bytes"):
+            value = payload.get(key)
+            if not isinstance(value, str) or not re.fullmatch(r"0|[1-9][0-9]{0,18}", value):
+                return NotificationEvent(event_id, kind, {})
+            if int(value) > 9223372036854775807 or (key == "storage_capacity_bytes" and int(value) == 0):
+                return NotificationEvent(event_id, kind, {})
+            safe[key] = value
+        observed = payload.get("storage_observed_at")
+        if not isinstance(observed, str) or not re.fullmatch(r"[0-9]{2}\.[0-9]{2}\.[0-9]{4} [0-9]{2}:[0-9]{2}", observed):
+            return NotificationEvent(event_id, kind, {})
+        try:
+            datetime.strptime(observed, "%d.%m.%Y %H:%M")
+        except ValueError:
+            return NotificationEvent(event_id, kind, {})
+        band = classify_storage_threshold(used_bytes=int(safe["storage_used_bytes"]), capacity_bytes=int(safe["storage_capacity_bytes"]))
+        level = {"80%": "80", "95%": "95", "full": "100"}.get(band)
+        if level is None or payload.get("storage_level") != level:
+            return NotificationEvent(event_id, kind, {})
+        safe.update(storage_level=level, storage_observed_at=observed, action_path="/billing/usage")
+        return NotificationEvent(event_id, kind, safe)
     allowed_keys = {
         BillingNotification.AUTORENEWAL_DISABLED: set(),
         BillingNotification.AUTORENEWAL_ENABLED: {"amount_minor", "currency", "next_attempt_label"},
         BillingNotification.STORAGE_SELECTION_CHANGED: set(),
-        BillingNotification.PAYMENT_SUCCEEDED: {"invoice", "amount_minor", "currency", "service_periods"},
+        BillingNotification.PAYMENT_SUCCEEDED: {
+            "invoice", "amount_minor", "currency", "service_periods", "renewal_timing",
+        },
         BillingNotification.SERVICE_RECONCILIATION: {"invoice"},
         BillingNotification.PAYMENT_FAILED: {"invoice", "access_until"},
         BillingNotification.RECEIPT_AVAILABLE: {"invoice"},
@@ -424,16 +556,30 @@ def build_notification(
         BillingNotification.RENEWAL_LATE_SUCCESS: {"invoice"},
         BillingNotification.RENEWAL_LATE_SUCCESS_REFUSED: {"invoice"},
         BillingNotification.RENEWAL_MANUAL_RESUME: {"invoice"},
-        BillingNotification.TRIAL_ENDING: set(),
-        BillingNotification.TRIAL_EXPIRED: set(),
+        BillingNotification.TRIAL_STARTED: {"trial_starts_at", "trial_ends_at"},
+        BillingNotification.TRIAL_ENDING: {"trial_starts_at", "trial_ends_at"},
+        BillingNotification.TRIAL_EXPIRED: {"trial_starts_at", "trial_ends_at"},
         BillingNotification.STORAGE_THRESHOLD: set(),
         BillingNotification.REFERRAL_CREDIT: set(),
-        BillingNotification.FAIR_USE_REVIEW: {"capability", "reason", "review_by"},
+        BillingNotification.REFERRAL_AVAILABLE: {"referral_expiry"},
+        BillingNotification.REFERRAL_APPLIED: {"referral_days", "referral_start", "referral_end"},
+        BillingNotification.REFERRAL_REVERSED: {"referral_reversed"},
+        BillingNotification.FAIR_USE_REVIEW: {"capability", "reason", "review_by", "phase", "fair_use_review_id"},
         BillingNotification.ACCOUNT_CLOSE: set(),
     }[kind]
     safe: dict[str, str] = {}
     for key in allowed_keys:
         value = payload.get(key)
+        if key in {"trial_starts_at", "trial_ends_at"} or (kind == BillingNotification.FAIR_USE_REVIEW and key == "review_by"):
+            if isinstance(value, str) and re.fullmatch(
+                r"[0-9]{2}\.[0-9]{2}\.[0-9]{4} [0-9]{2}:[0-9]{2}", value
+            ):
+                try:
+                    datetime.strptime(value, "%d.%m.%Y %H:%M")
+                except ValueError:
+                    continue
+                safe[key] = value
+            continue
         if key in {"service_periods", "next_attempt_label"}:
             if not isinstance(value, str) or len(value) > 4096:
                 continue
@@ -470,15 +616,24 @@ def build_notification(
             "currency": r"RUB",
             "cycle": r"month|year",
             "last4": r"[0-9]{4}",
+            "referral_days": r"[1-9][0-9]{0,2}",
+            "renewal_timing": r"after_cutoff",
+            "phase": r"notice|appealed|cleared|confirmed",
+            "fair_use_review_id": r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
         }.get(key) or (
             r"\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}"
-            if key in {"review_by", "access_until", "scheduled_at"}
+            if key in {"review_by", "access_until", "scheduled_at", "referral_expiry",
+                       "referral_start", "referral_end", "referral_reversed"}
             else r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}"
         )
         if isinstance(value, str) and re.fullmatch(pattern, value):
             safe[key] = value
     action_path = payload.get("action_path")
-    if isinstance(action_path, str) and re.fullmatch(
+    if kind == BillingNotification.FAIR_USE_REVIEW:
+        safe["action_path"] = "/account/fair-use"
+    elif kind in REFERRAL_NOTICE_KINDS:
+        safe["action_path"] = "/referrals"
+    elif isinstance(action_path, str) and re.fullmatch(
         r"/(?:account|settings|billing|meetings)(?:/[A-Za-z0-9_-]+){0,8}",
         action_path,
     ):

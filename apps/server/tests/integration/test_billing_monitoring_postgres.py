@@ -6,12 +6,16 @@ import signal
 import subprocess
 import sys
 from datetime import UTC, date, datetime, timedelta
+from importlib import import_module
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -28,11 +32,13 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from tests.fixtures.postgres_test_database import isolated_cluster_container_name
 from tests.integration.test_billing_registry import registry_database, settings  # noqa: F401
 from twobrain_rec_server.billing import monitoring
 from twobrain_rec_server.billing.database import BillingMaintenanceDatabaseError
 from twobrain_rec_server.billing.registry import canonical_hash
 from twobrain_rec_server.cli import billing_monitoring as cli
+from twobrain_rec_server.config import get_settings
 from twobrain_rec_server.db.models import (
     BillingAuditEvent,
     BillingEntitlementGrant,
@@ -49,6 +55,7 @@ from twobrain_rec_server.db.models import (
     MeetingDeletionRequest,
     ObservedProviderRefund,
     Organization,
+    PlaybackNormalizationJob,
     RegisteredDevice,
     StorageReservation,
     TimeCreditLedgerEntry,
@@ -72,7 +79,7 @@ TABLES = (BillingAuditEvent, BillingOperation, BillingInvoice, BillingWebhookEve
           BillingRegistryImport, BillingRegistryGap, TimeCreditLedgerEntry, ObservedProviderRefund, FairUseReviewRecord,
           MeetingDeletionRequest)
 STORAGE_TABLES = (Workspace, WorkspaceSubscription, StorageReservation, BillingEntitlementGrant,
-                  BillingStorageEntitlementGrant, TrackArtifact, UploadSession)
+                  BillingStorageEntitlementGrant, TrackArtifact, UploadSession, MediaRevision, Meeting, PlaybackNormalizationJob)
 
 
 def test_observation_source_probe_partial_counts_roles_and_no_writes(database, caplog):
@@ -86,9 +93,11 @@ def test_observation_source_probe_partial_counts_roles_and_no_writes(database, c
 
     async def probe():
         empty = await run(config())
-        assert empty == {"schema_version": 1, "source_profile": profile, "source_generation": generation,
+        assert empty == {"schema_version": 2, "source_profile": profile, "source_generation": generation,
                          "as_of": empty["as_of"], "coverage": "partial", "event_count": 0,
-                         "failed_event_count": 0, "conflicting_attempt_count": 0, "last_event_at": None}
+                         "failed_event_count": 0, "conflicting_attempt_count": 0, "last_event_at": None,
+                         "receipt_canceled_count": 0, "receipt_overdue_confirmed_count": 0,
+                         "receipt_overdue_unknown_count": 0}
         engine = create_async_engine(database)
         try:
             workflow = f"billing-reconciliation/{uuid4()}/v1"
@@ -135,6 +144,35 @@ def test_observation_source_probe_partial_counts_roles_and_no_writes(database, c
     assert "private-source" not in caplog.text and "postgresql" not in caplog.text
 
 
+def test_observation_source_refuses_hidden_nonempty_receipt_history(database):
+    from twobrain_rec_server.billing.observation_alerts import ObservationError
+    from twobrain_rec_server.billing.observation_probe import collect_probe
+
+    async def scenario():
+        engine = create_async_engine(database)
+        reader = create_async_engine(settings(database).database_url)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text("""
+                    INSERT INTO billing_receipt_observation_deltas
+                      (canceled_delta, overdue_confirmed_delta, overdue_unknown_delta) VALUES (1, 0, 0)
+                """))
+                await conn.execute(text("""
+                    ALTER POLICY receipt_observation_read ON billing_receipt_observation_deltas USING (false)
+                """))
+            async with create_sessionmaker(reader)() as db:
+                db.sync_session.info["tenant_context"] = maintenance_context_settings(MaintenanceTenantContext(
+                    operation_name="billing_reconciliation", actor_id="synthetic", reason_category="synthetic",
+                    feature_area="billing"))
+                with pytest.raises(ObservationError):
+                    await collect_probe(db, source_profile=str(uuid4()), source_generation=str(uuid4()))
+        finally:
+            await reader.dispose()
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
 def test_observation_source_rr_detects_old_late_commit_and_read_only_before_hooks(database):
     from twobrain_rec_server.billing.observation_probe import collect_probe
     from twobrain_rec_server.cli.billing_observation_probe import run
@@ -153,15 +191,31 @@ def test_observation_source_rr_detects_old_late_commit_and_read_only_before_hook
                     VALUES ('private-late',:workflow,:run,'private-late',1,'failed',:at)"""),
                     {"workflow": f"billing-reconciliation/{uuid4()}/v1", "run": str(uuid4()),
                      "at": datetime.now(UTC) - timedelta(days=30)})
+                await late.execute(text("""
+                    INSERT INTO billing_receipt_observation_deltas
+                      (canceled_delta, overdue_confirmed_delta, overdue_unknown_delta)
+                    VALUES (1, 0, 2)
+                """))
+                # This gets a later identity but commits first. Both must be included.
+                async with writer.begin() as early:
+                    await early.execute(text("""
+                        INSERT INTO billing_receipt_observation_deltas
+                          (canceled_delta, overdue_confirmed_delta, overdue_unknown_delta)
+                        VALUES (0, 3, 0)
+                    """))
                 async with create_sessionmaker(reader)() as db:
                     db.sync_session.info["tenant_context"] = maintenance_context_settings(MaintenanceTenantContext(
                         operation_name="billing_reconciliation", actor_id="synthetic", reason_category="synthetic",
                         feature_area="billing"))
                     first = await collect_probe(db, source_profile=profile, source_generation=generation)
                     assert first["event_count"] == 0
+                    assert [first[key] for key in ("receipt_canceled_count", "receipt_overdue_confirmed_count",
+                                                   "receipt_overdue_unknown_count")] == [0, 3, 0]
                     await late.commit()
                     same = await collect_probe(db, source_profile=profile, source_generation=generation)
                     assert same["event_count"] == 0 and same["last_event_at"] is None
+                    assert [same[key] for key in ("receipt_canceled_count", "receipt_overdue_confirmed_count",
+                                                  "receipt_overdue_unknown_count")] == [0, 3, 0]
             observed = []
 
             def before_sql(conn, _cursor, _statement, _parameters, _context, _many):
@@ -181,6 +235,8 @@ def test_observation_source_rr_detects_old_late_commit_and_read_only_before_hook
                 event.remove(__import__('sqlalchemy').engine.Engine, "before_cursor_execute", before_sql)
             assert result["event_count"] == result["failed_event_count"] == 1
             assert result["conflicting_attempt_count"] == 0
+            assert [result[key] for key in ("receipt_canceled_count", "receipt_overdue_confirmed_count",
+                                            "receipt_overdue_unknown_count")] == [1, 3, 2]
             assert datetime.fromisoformat(result["last_event_at"]) < datetime.fromisoformat(result["as_of"]) - timedelta(days=29)
             assert observed and all(tuple(row) == ("on", "repeatable read") for row in observed)
         finally:
@@ -190,6 +246,9 @@ def test_observation_source_rr_detects_old_late_commit_and_read_only_before_hook
     asyncio.run(probe())
 
 
+# Wall-clock cancellation bounds below require the serial lane even though the
+# test owns its cluster.
+@pytest.mark.serial_performance
 def test_observation_source_early_sql_timeout_cancel_and_no_backend_tail(database, monkeypatch):
     import time
 
@@ -300,6 +359,7 @@ def test_observation_source_negative_boundary_is_whole_safe_unavailable(database
             asyncio.run(alter(revert))
 
 
+@pytest.mark.serial_performance
 @pytest.mark.parametrize("stage", ["before", "during"])
 def test_observation_source_database_outage_does_not_leave_a_backend(database, monkeypatch, stage):
     import socket
@@ -349,6 +409,7 @@ def test_observation_source_database_outage_does_not_leave_a_backend(database, m
     asyncio.run(scenario())
 
 
+@pytest.mark.serial_performance
 @pytest.mark.parametrize("stage", ["connect", "close"])
 def test_observation_source_total_budget_includes_connect_and_close(database, monkeypatch, stage):
     import time
@@ -560,6 +621,7 @@ def test_reconciliation_journal_roles_constraints_and_immutable_history(database
     asyncio.run(probe())
 
 
+@pytest.mark.serial_performance
 def test_reconciliation_journal_faults_deadline_and_whole_cli_schema_failure(database, monkeypatch, caplog):
     from twobrain_rec_server.billing import reconciliation_observation as observation
 
@@ -610,6 +672,7 @@ def test_reconciliation_journal_faults_deadline_and_whole_cli_schema_failure(dat
         asyncio.run(rename("synthetic_missing_observations", "billing_reconciliation_observations"))
 
 
+@pytest.mark.serial_performance
 @pytest.mark.parametrize("stage", ["dialect", "tenant"])
 @pytest.mark.parametrize("cancellation", ["deadline", "external", "repeated"])
 def test_early_sql_cancellation_has_no_graceful_close_tail(database, monkeypatch, stage, cancellation):
@@ -697,9 +760,9 @@ def test_reconciliation_journal_migration_roundtrip_backup_restore_and_nonempty_
     dump = tmp_path / "synthetic-observations.dump"
     parsed = make_url(database)
     restored_name = f"test_observation_restore_{uuid4().hex}"
-    candidates = subprocess.check_output(["docker", "ps", "--filter", "name=graf-postgres-test-bootstrap-", "--format", "{{.Names}}"], text=True).split()
-    container = next(name for name in candidates if subprocess.check_output(
-        ["docker", "port", name, "5432/tcp"], text=True).strip() == f"127.0.0.1:{parsed.port}")
+    # Address the owned container by its database suffix: scanning every bootstrap
+    # container races with sibling workers that start and remove their own.
+    container = isolated_cluster_container_name(database)
 
     def docker(*args, **kwargs):
         result = subprocess.run(["docker", "exec", container, *args], capture_output=True, timeout=30, **kwargs)
@@ -818,12 +881,16 @@ def database(registry_database):  # noqa: F811 — imported pytest fixture
         engine = create_async_engine(registry_database)
         try:
             async with engine.begin() as conn:
-                names = ",".join(model.__tablename__ for model in TABLES)
+                names = ",".join(model.__tablename__ for model in TABLES if model is not FairUseReviewRecord)
                 for role in ("twobrain_rec_app", "twobrain_rec_maintenance", "registry_worker"):
                     await conn.execute(text(f"GRANT SELECT,INSERT,UPDATE,DELETE ON {names} TO {role}"))
+                    migration = import_module("twobrain_rec_server.db.migrations.versions.0113_fair_use_operator_history")
+                    for statement in migration.runtime_grants(role):
+                        await conn.execute(text(statement))
                 # Roles are created by registry_database after migrations; grant
                 # the same two privileges as0109, without any history mutation.
                 await conn.execute(text("GRANT SELECT,INSERT ON billing_reconciliation_observations TO twobrain_rec_maintenance"))
+                await conn.execute(text("GRANT SELECT ON billing_receipt_observation_deltas TO twobrain_rec_maintenance"))
                 for model in (*TABLES, *STORAGE_TABLES):
                     flags = (await conn.execute(text(
                         "select relrowsecurity, relforcerowsecurity from pg_class where relname=:table"
@@ -838,6 +905,44 @@ def database(registry_database):  # noqa: F811 — imported pytest fixture
             await engine.dispose()
     asyncio.run(setup())
     return registry_database
+
+
+@pytest.fixture
+def legacy_fair_use_rows(database, monkeypatch):
+    """Seed historical schedules before0113, then restore protection before reading."""
+    root = Path(__file__).resolve().parents[2]
+    config = Config(str(root / "alembic.ini"))
+    config.set_main_option("script_location", str(root / "src/twobrain_rec_server/db/migrations"))
+    monkeypatch.setenv("TWOBRAIN_DATABASE_URL", database)
+    get_settings.cache_clear()
+
+    def populate_legacy(populate):
+        command.downgrade(config, "0112_storage_notifications")
+        try:
+            asyncio.run(populate())
+            before = asyncio.run(fingerprint(database))
+        finally:
+            command.upgrade(config, "head")
+            get_settings.cache_clear()
+        assert asyncio.run(fingerprint(database)) == before
+
+        async def protected():
+            engine = create_async_engine(database)
+            try:
+                async with engine.connect() as conn:
+                    assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == "0116_retention_scan_maintenance"
+                    assert (await conn.execute(text("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid='public.fair_use_reviews'::regclass"))).one() == (True, True)
+                    assert (await conn.execute(text("SELECT tgname,tgenabled::text FROM pg_trigger WHERE tgrelid='public.fair_use_reviews'::regclass AND NOT tgisinternal ORDER BY tgname"))).all() == [
+                        ("fair_use_audit_append", "A"), ("fair_use_review_guard", "A"), ("fair_use_review_truncate_guard", "A"),
+                    ]
+            finally:
+                await engine.dispose()
+        asyncio.run(protected())
+
+    try:
+        yield populate_legacy
+    finally:
+        get_settings.cache_clear()
 
 
 def invoke(url, role="twobrain_rec_maintenance"):
@@ -2004,7 +2109,7 @@ def test_receipt_inventory_repeatable_snapshot_and_new_process(database):
     assert code == 0 and restarted["families"]["refunds_and_receipts"]["values"]["receipts"]["values"]["count"] == 1
 
 
-def test_fair_use_inventory_empty_constraints_and_schema_failure(database):
+def test_fair_use_inventory_empty_constraints_and_schema_failure(database, legacy_fair_use_rows):
     result, code = process(database)
     assert code == 0
     assert result["families"]["deletion_and_fair_use"] == {
@@ -2022,7 +2127,7 @@ def test_fair_use_inventory_empty_constraints_and_schema_failure(database):
     workspace = asyncio.run(seed(database))
     now = datetime(2026, 11, 1, tzinfo=UTC)
 
-    async def schema():
+    async def constraints():
         engine = create_async_engine(database)
         try:
             async with engine.begin() as conn:
@@ -2038,6 +2143,14 @@ def test_fair_use_inventory_empty_constraints_and_schema_failure(database):
                     with pytest.raises(IntegrityError):
                         async with conn.begin_nested():
                             await conn.execute(insert(FairUseReviewRecord).values(**row))
+        finally:
+            await engine.dispose()
+    legacy_fair_use_rows(constraints)
+
+    async def schema():
+        engine = create_async_engine(database)
+        try:
+            async with engine.begin() as conn:
                 await conn.execute(text("alter table fair_use_reviews rename column review_by to synthetic_missing_deadline"))
             try:
                 assert await asyncio.to_thread(process, database) == (cli.failure("report_unavailable"), 1)
@@ -2050,7 +2163,7 @@ def test_fair_use_inventory_empty_constraints_and_schema_failure(database):
     assert process(database)[0]["families"]["deletion_and_fair_use"]["values"]["count"] == 0
 
 
-def test_fair_use_inventory_boundaries_infinity_privacy_and_restart(database, monkeypatch):
+def test_fair_use_inventory_boundaries_infinity_privacy_and_restart(database, monkeypatch, legacy_fair_use_rows):
     workspace = asyncio.run(seed(database))
     now = datetime(2026, 11, 1, tzinfo=UTC)
     us, day = timedelta(microseconds=1), timedelta(days=1)
@@ -2079,7 +2192,7 @@ def test_fair_use_inventory_boundaries_infinity_privacy_and_restart(database, mo
                 } for i, (state, start, deadline) in enumerate(schedules)]))
         finally:
             await engine.dispose()
-    asyncio.run(populate())
+    legacy_fair_use_rows(populate)
     before = asyncio.run(fingerprint(database))
     actual, sql = cli.create_async_engine, []
 
@@ -2174,10 +2287,9 @@ def test_fair_use_inventory_synthetic_defenses_and_dst(database, monkeypatch):
 
 def test_fair_use_inventory_repeatable_snapshot_and_new_process(database):
     workspace = asyncio.run(seed(database))
-    as_of = datetime(2026, 11, 1, tzinfo=UTC)
 
     async def scenario():
-        writer = create_async_engine(database)
+        writer = create_async_engine(settings(database).database_url)
         reader = create_async_engine(settings(database).database_url, execution_options={
             "isolation_level": "REPEATABLE READ", "postgresql_readonly": True,
         })
@@ -2193,13 +2305,21 @@ def test_fair_use_inventory_repeatable_snapshot_and_new_process(database):
             return db
         try:
             async with session() as db:
-                old = await monitoring.collect_billing_report(db, scope=scope, as_of=as_of)
-                assert old["families"]["deletion_and_fair_use"]["values"]["count"] == 0
                 async with writer.begin() as conn:
+                    await apply_tenant_context_to_connection(conn, MaintenanceTenantContext(
+                        operation_name="billing_reconciliation", actor_id="synthetic-operator",
+                        reason_category="fair_use_review", feature_area="billing",
+                    ))
+                    assert (await conn.execute(text("SELECT session_user,current_user,rolsuper,rolbypassrls,rolinherit,current_setting('row_security') FROM pg_roles WHERE rolname=current_user"))).one() == ("twobrain_rec_maintenance", "twobrain_rec_maintenance", False, False, False, "on")
+                    await conn.execute(text("SELECT set_config('app.fair_use_operator_ref', :operator, true),set_config('app.fair_use_evidence_reviewed','true',true)"), {"operator": "op-" + "a" * 32})
+                    # One DB clock anchors both snapshots after the generated deadline.
+                    as_of = await conn.scalar(text("SELECT transaction_timestamp() + interval '25 hours'"))
+                    old = await monitoring.collect_billing_report(db, scope=scope, as_of=as_of)
+                    assert old["families"]["deletion_and_fair_use"]["values"]["count"] == 0
                     subject = (await conn.execute(text("select owner_user_id from workspaces where id=:id"),
                                                   {"id": workspace})).scalar_one()
                     await conn.execute(insert(FairUseReviewRecord).values(
-                        workspace_id=workspace, subject_user_id=subject, capability="private-capability",
+                        workspace_id=workspace, subject_user_id=subject, capability="server_processing",
                         reason_code="security_abuse", evidence_ref="private-new-review", state="notice",
                         starts_at=as_of, review_by=as_of,
                     ))
@@ -2273,7 +2393,7 @@ def test_deletion_inventory_empty_notnull_and_schema_failure(database):
     assert process(database)[0]["families"]["deletion_and_fair_use"]["values"]["deletion"]["values"]["count"] == 0
 
 
-def test_deletion_inventory_states_dates_defenses_privacy_and_restart(database, monkeypatch):
+def test_deletion_inventory_states_dates_defenses_privacy_and_restart(database, monkeypatch, legacy_fair_use_rows):
     workspace = asyncio.run(seed(database))
     states = ["requested", "deleting", "active_purge_complete", "retryable_failed",
               "complete", "terminal_failed", "none", "private-state"]
@@ -2297,7 +2417,7 @@ def test_deletion_inventory_states_dates_defenses_privacy_and_restart(database, 
                 ))
         finally:
             await engine.dispose()
-    asyncio.run(populate())
+    legacy_fair_use_rows(populate)
     before = asyncio.run(fingerprint(database))
     actual, sql = cli.create_async_engine, []
 

@@ -21,7 +21,7 @@ public struct RecordingPrerequisiteGate: Sendable {
         if !snapshot.systemAudioPermissionGranted {
             return blocked(snapshot, reason: .permissionDenied, action: "Grant Screen & System Audio permission in System Settings")
         }
-        if snapshot.storageRisk != .healthy {
+        if !snapshot.storageRisk.allowsRecordingStart {
             return blocked(snapshot, reason: .storageUnsafe, action: "Free local storage or reduce retention before recording")
         }
         if !snapshot.indicatorAvailable {
@@ -32,9 +32,6 @@ public struct RecordingPrerequisiteGate: Sendable {
         return updated
     }
 
-    public func canStartRecording(_ snapshot: RecordingPrerequisiteSnapshot) -> Bool {
-        evaluate(snapshot).allowsRecording
-    }
 
     private func blocked(
         _ snapshot: RecordingPrerequisiteSnapshot,

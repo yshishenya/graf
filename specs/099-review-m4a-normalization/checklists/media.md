@@ -48,3 +48,34 @@
   performance receipts in `validation/traceability.md`.
 - Items validate requirement writing, not implementation behavior.
 - The user’s must-have is represented as a formal guarantee for every supported valid retained source, with no user or workspace-administrator repair action.
+
+## Независимое ревью 2026-11-17 — F099/T014/#3361
+
+Проверяющий: `/root/f099_download_requirements_review`; исходный HEAD `c22500f994a0dc5f951341e3c5f202d5d21ac8a2`.
+Каждый исходный вопрос заново сопоставлен с текущими документами; `[x]` означает качество требований в области вопроса, без runtime-приёмки. Исторические итоги выше сохранены как история.
+Итог этого файла: checked **20**, unchecked **0**, всего **20**. Общий допуск T014: **STOP**, пока не закрыты H1–H3.
+Неподтверждённых исходных пунктов этого файла нет; его вопросы не заменяют отсутствующий контракт локального destination в requirements/lifecycle.
+Полная построчная карта и минимальные правки: внешний отчёт `f099-t014-independent-requirements-review-20261117.md` в каталоге доказательств текущей задачи.
+
+## Повторное независимое ревью 2026-11-17 — T014/#3361
+
+Проверяющий: `/root/f099_download_requirements_review`; тот же reviewer-диалог, HEAD `c22500f994a0dc5f951341e3c5f202d5d21ac8a2`.
+Текущая spec SHA-256 `338751c8f41d766d8b09ec97a5cfc2a5beeb372e484d3b6273a396d5feff2136`; plan/tasks/quickstart и чтения привязаны в новом отчёте.
+Итог этого файла: checked **20**, unchecked **0**, всего **20**. Все исходные вопросы заново оценены; вопросы и прежние STOP-заметки сохранены как история.
+Все 20 исходных вопросов повторно сопоставлены с Spec FR-001–044, contracts profile/matrix/selection/full gate и Plan/Quickstart. Медиа-профиль/лимиты/владение source не изменены. Для CHK012 новый Session 2026-11-17 согласует 4 MiB default/действующих consumers с явным chunk_size без изменения API. Старые dual-source описания не разрешают возвращать удалённую отправку вместо текущей F275.
+Общий reviewer-owned requirements gate: **PASS, 100/100**, только качество требований. Известный дефект кода и открытая T014 остаются; выполнение, analyze/issue sync, регрессии, code review/converge, exact-SHA PR/base и выпуск/развёртывание проверяются отдельно.
+Полная карта каждого исходного пункта и текущие ограничения: внешний отчёт `f099-t014-independent-requirements-rereview-20261117.md` в каталоге доказательств текущей задачи.
+
+## Независимое ревью нового real-transport scope — 2026-11-17
+
+Проверяющий `/root/f099_download_requirements_review`; HEAD `193e01b2963700aaff9ed8e3f2fcabcd2e72083d`, ветка `codex/099-real-transport-acceptance`. Все исходные вопросы заново оценены по текущим требованиям. Старые STOP/PASS выше сохранены как история guard; новый общий допуск **STOP, implementation_admission=false**.
+Итог файла: checked **20**, unchecked **0**, всего **20**. `[x]` означает только качество требований, не выполнение A/B/C и не закрытие T014.
+Полная карта всех 120 вопросов, исходники и H1/H2: внешний `f099-t014-real-transport-independent-requirements-review-20261117.md`. Неподтверждённые пункты блокируют реализацию; A/B/C остаются неисполненными независимо от отметок.
+
+
+## Повторное независимое ревью real-transport — H1/H2, 2026-11-17
+
+Проверяющий `/root/f099_download_requirements_review`; HEAD `193e01b2963700aaff9ed8e3f2fcabcd2e72083d`, ветка `codex/099-real-transport-acceptance`. Все исходные вопросы повторно сопоставлены с текущими оригиналами; прежние вопросы и заметки сохранены.
+Итог файла: проверено **20**, непроверено **0**, всего **20**. Общий результат качества требований — **PASS, 120/0**. Это не допуск реализации: `implementation_admission=false` сохраняется; A/B/C не исполнены и T014 открыта.
+Каждый вопрос проверен заново; изменённые требования не нарушают его исходные границы. Подробное основание каждого пункта приведено в новом отчёте.
+Полная карта 120 вопросов, контрольные суммы, собственные чтения и сохранность: новый внешний `f099-t014-real-transport-independent-requirements-rereview-20261117.md`. После этого назначения автоматического перехода к реализации нет.

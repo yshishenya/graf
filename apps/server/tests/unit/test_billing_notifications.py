@@ -257,3 +257,183 @@ def test_old_or_invalid_confirmation_payload_directs_to_cabinet(kind, payload):
     event = build_notification(event_id="diagnostic", kind=kind, payload=payload)
     _, body = notification_copy(event)
     assert "указана в кабинете" in body and "private" not in body and "₽" not in body
+
+
+@pytest.mark.parametrize(
+    "kind", [BillingNotification.TRIAL_STARTED, BillingNotification.TRIAL_ENDING,
+             BillingNotification.TRIAL_EXPIRED]
+)
+def test_trial_copy_uses_both_dates_and_no_private_fields(kind):
+    event = build_notification(
+        event_id="trial:synthetic",
+        kind=kind,
+        payload={
+            "trial_starts_at": "03.11.2026 12:00",
+            "trial_ends_at": "10.11.2026 12:00",
+            "action_path": "/billing",
+            "email": "private@example.test",
+        },
+    )
+    assert set(event.safe_payload) == {"trial_starts_at", "trial_ends_at", "action_path"}
+    _, body = notification_copy(event)
+    assert "03.11.2026 12:00 МСК" in body and "10.11.2026 12:00 МСК" in body
+    assert "один раз" in body and "без карты и автоматического списания" in body
+    assert ("«Бесплатный»" in body) is (kind == BillingNotification.TRIAL_EXPIRED)
+
+    invalid = build_notification(
+        event_id=event.event_id, kind=kind,
+        payload={"trial_starts_at": "31.11.2026 12:00", "trial_ends_at": "provider:secret"},
+    )
+    assert not invalid.safe_payload
+    assert "provider" not in notification_copy(invalid)[1]
+
+
+@pytest.mark.parametrize("level,used", [("80", "200000000"), ("95", "237500000"), ("100", "250000000")])
+def test_storage_notice_preserves_a_historical_exact_snapshot(level, used):
+    payload = {
+        "storage_level": level, "storage_used_bytes": used,
+        "storage_capacity_bytes": "250000000", "storage_observed_at": "11.11.2026 03:00",
+        "action_path": "/billing/usage",
+    }
+    event = build_notification(
+        event_id="storage:synthetic:1", kind=BillingNotification.STORAGE_THRESHOLD,
+        payload={**payload, "email": "private@example.test", "provider_id": "private-provider"},
+    )
+    assert event.safe_payload == payload
+    title, body = notification_copy(event)
+    assert level + "%" in title + body
+    assert f"По состоянию на 11.11.2026 03:00 МСК было занято {used} из 250000000 байт" in body
+    assert "выберите нужное пространство" in body.lower()
+    assert "private" not in body and "увеличьте" not in body.lower()
+    assert NotificationOutbox().enqueue(event, recipient_id="owner", marketing_allowed=False) is None
+    mandatory = build_notification(
+        event_id="storage:selection:1", kind=BillingNotification.STORAGE_SELECTION_CHANGED, payload={},
+    )
+    assert NotificationOutbox().enqueue(mandatory, recipient_id="owner", marketing_allowed=False)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("storage_used_bytes", v) for v in [None, True, -1, "-1", "1.5", "01", "9" * 20, "9223372036854775808", "200000000\n"]
+] + [
+    ("storage_capacity_bytes", v) for v in [None, True, "0", "-1", "250000000\n"]
+] + [
+    ("storage_level", v) for v in [None, 80, "normal", "95", "100", "80%"]
+] + [
+    ("storage_observed_at", v) for v in [None, "soon", "31.02.2026 12:00", "01.11.2026 25:00", "01.11.2026 12:00\n"]
+])
+def test_storage_snapshot_rejects_malformed_or_inconsistent_history(key, value):
+    payload = {"storage_used_bytes": "200000000", "storage_capacity_bytes": "250000000",
+               "storage_level": "80", "storage_observed_at": "01.11.2026 12:00"}
+    payload[key] = value
+    event = build_notification(event_id="storage:diagnostic", kind=BillingNotification.STORAGE_THRESHOLD, payload=payload)
+    assert event.safe_payload == {}
+
+
+@pytest.mark.parametrize("phase,title,result", [
+    ("notice", "Проверка использования принята", "Сохранено начало проверки."),
+    ("appealed", "Апелляция принята", "Сохранена первая апелляция."),
+    ("cleared", "Результат проверки сохранён", "Основание не подтверждено или больше не применяется."),
+    ("confirmed", "Результат проверки сохранён", "Основание подтверждено по результатам рассмотрения."),
+])
+def test_fair_use_phase_copy_keeps_source_link_private_and_deadline_historical(phase, title, result):
+    review_id = "01234567-89ab-cdef-0123-456789abcdef"
+    event = build_notification(
+        event_id=f"fair_use.review:synthetic:{phase}", kind=BillingNotification.FAIR_USE_REVIEW,
+        payload={"phase": phase, "fair_use_review_id": review_id,
+                 "capability": "server_processing", "reason": "resale",
+                 "review_by": "11.11.2026 12:00", "action_path": "/billing/unsafe",
+                 "evidence_ref": "incident:private", "operator_ref": "op-" + "a" * 32,
+                 "email": "private@example.test"},
+    )
+    assert event.safe_payload == {"phase": phase, "fair_use_review_id": review_id,
+                                  "capability": "server_processing", "reason": "resale",
+                                  "review_by": "11.11.2026 12:00", "action_path": "/account/fair-use"}
+    actual_title, body = notification_copy(event)
+    assert actual_title == title and result in body
+    assert "Первоначальный срок рассмотрения: 11.11.2026 12:00 МСК" in body
+    assert "Действующее состояние и доступные действия указаны в кабинете" in body
+    assert "не подтверждает фактическое включение или снятие ограничения" in body
+    assert review_id not in body and "incident:private" not in body and "op-" + "a" * 32 not in body
+    assert "private@example.test" not in body
+    assert NotificationOutbox().enqueue(event, recipient_id="synthetic", marketing_allowed=False)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("phase", value) for value in ["restricted", "NOTICE", "notice\n", True]
+] + [
+    ("fair_use_review_id", value) for value in ["0123456789abcdef0123456789abcdef",
+        "01234567-89AB-CDEF-0123-456789ABCDEF", "private@example.test", None]
+] + [
+    ("review_by", value) for value in ["31.02.2026 12:00", "11.11.2026 25:00",
+        "１１.１１.２０２６ １２:００", "11.11.2026 12:00\n", None]
+])
+def test_fair_use_payload_rejects_untrusted_phase_link_and_deadline(key, value):
+    event = build_notification(event_id="fair_use.review:synthetic", kind=BillingNotification.FAIR_USE_REVIEW,
+                               payload={key: value})
+    assert key not in event.safe_payload
+    assert event.safe_payload["action_path"] == "/account/fair-use"
+    assert "private" not in notification_copy(event)[1]
+
+
+def _account_close_payload(phase="scheduled"):
+    payload = {
+        "phase": phase,
+        "account_close_request_id": "abcdef0123456789abcdef0123456789",
+        "account_close_requested_at": "2026-11-12T09:10:11.123456+00:00",
+        "account_close_finalize_at": "2026-11-19T09:10:11.123456+00:00",
+        "action_path": "/untrusted?token=secret",
+        "email": "private@example.test", "invoice": "INV-SECRET",
+    }
+    if phase == "canceled":
+        payload["account_close_canceled_at"] = "2026-11-12T10:11:12.123456+00:00"
+    return payload
+
+
+@pytest.mark.parametrize("phase", ["scheduled", "canceled"])
+def test_account_close_notice_is_historical_mandatory_and_has_one_safe_action(phase):
+    payload = _account_close_payload(phase)
+    event = build_notification(event_id="account.close:synthetic", kind=BillingNotification.ACCOUNT_CLOSE, payload=payload)
+    expected = {key: value for key, value in payload.items() if key not in {"action_path", "email", "invoice"}}
+    assert event.safe_payload == expected | {"action_path": "/settings/account"}
+    title, body = notification_copy(event)
+    assert "12.11.2026 12:10:11 МСК" in body
+    assert "19.11.2026 12:10:11 МСК" in body
+    assert "Проверьте текущий статус" in body
+    if phase == "canceled":
+        assert "Вы отменили закрытие аккаунта 12.11.2026 13:11:12 МСК" in body
+    else:
+        assert "Вы запланировали закрытие аккаунта" in body
+    for private in (payload["account_close_request_id"], "private@example.test", "INV-SECRET", "token=", "списания", "удалены"):
+        assert private not in title + body
+    assert NotificationOutbox().enqueue(event, recipient_id="owner", marketing_allowed=False) is not None
+
+
+@pytest.mark.parametrize("key,value", [
+    ("phase", None), ("phase", "completed"), ("phase", []),
+    ("account_close_request_id", 1), ("account_close_request_id", "A" * 32),
+    ("account_close_request_id", "a" * 31), ("account_close_request_id", "a" * 32 + "\n"),
+    ("account_close_requested_at", None), ("account_close_requested_at", True),
+    ("account_close_requested_at", "2026-11-12"),
+    ("account_close_requested_at", "2026-11-12T09:10:11"),
+    ("account_close_requested_at", "2026-11-12T09:10:11Z"),
+    ("account_close_requested_at", "2026-11-12T12:10:11+03:00"),
+    ("account_close_requested_at", "2026-11-12T09:10:11.1+00:00"),
+    ("account_close_requested_at", "0001-01-01T00:00:00+01:00"),
+    ("account_close_finalize_at", "9999-12-31T23:59:59+00:00"),
+    ("account_close_finalize_at", "not-a-date"),
+    ("account_close_canceled_at", None),
+])
+def test_account_close_builder_rejects_incomplete_noncanonical_or_unrenderable_dates(key, value):
+    payload = _account_close_payload("canceled") | {key: value}
+    event = build_notification(event_id="account.close:synthetic", kind=BillingNotification.ACCOUNT_CLOSE, payload=payload)
+    assert event.safe_payload == {}
+    assert notification_copy(event) == ("Закрытие аккаунта", "Проверьте текущий статус в настройках аккаунта.")
+
+
+def test_account_close_scheduled_snapshot_discards_cancel_date_and_accepts_whole_seconds():
+    payload = _account_close_payload() | {"account_close_canceled_at": "invalid"}
+    for key in ("account_close_requested_at", "account_close_finalize_at"):
+        payload[key] = payload[key].replace(".123456", "")
+    event = build_notification(event_id="account.close:synthetic", kind=BillingNotification.ACCOUNT_CLOSE, payload=payload)
+    assert "account_close_canceled_at" not in event.safe_payload
+    assert "12.11.2026 12:10:11 МСК" in notification_copy(event)[1]

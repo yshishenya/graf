@@ -1,3 +1,32 @@
+## MRC: интерпретация существующих строк продления — 12.11.2026
+
+Новых сущностей/полей/миграций нет. `WorkspaceSubscription.renewal_resolution`
+остаётся существующей строкой: общий сбой проверки операции даёт `pending`,
+а operation/invoice сохраняют `manual_resolution`. Исторические строки
+`method_required` не переписываются массово: при чтении приоритет имеет
+операция периода; planner обновляет только проекцию текущей подписки.
+
+Область чтения: exact workspace, kind=renewal, JSON `paid_through_at`, равный
+UTC ISO8601 текущего subscription.paid_through по существующему формату.
+Другой срок/пространство/вид не влияет на это состояние. Без paid_through
+нет такой выборки. RLS и разрешения чтения сохраняются.
+
+| Сохранённое состояние operation | Незавершённый результат MRC |
+|---|---|
+| canceled или succeeded | нет; прежние правила разрешённых окон сохраняются |
+| scheduled, provider_id отсутствует | нет; подготовленная, ещё не отправленная попытка |
+| scheduled, provider_id сохранён | да; нельзя заявить отсутствие отправки |
+| manual_resolution, sent, processing, unknown, unknown_pending, иное неразрешённое состояние | да, независимо от наличия provider_id |
+
+Чтение UI не пишет ledger/authority. Planner читает под существующим
+workspace lock и FOR UPDATE перед изменяемыми предпосылками следующей
+попытки; ошибка SQL откатывает транзакцию и не означает пустой истории.
+Сумма/валюта/снимок покупки, срок, grants, method, idempotence key,
+authority/version и существующие audit rows неизменны. Допустимые изменения
+ошибочной операции ограничены прежними state/status/audit и resolution;
+нового аудита повторной отправки или второй операции быть не должно.
+Retention/псевдонимизация/очистка остаются прежними; решения SSN сюда не входят.
+
 ## T077/O16 J5/J6: журнал реакции вне PostgreSQL — 03.11.2026
 
 Дизайн для независимого ревью, не допуск к установке. Источник0109 принят
@@ -359,10 +388,11 @@ Append-only actual access entry: workspace, source payment/time-credit/manual
 correction reference, kind `paid|late_paid|time_credit|correction`, actual
 `starts_at/ends_at`, plan/capacity snapshot, source authority version,
 application version, optional `reversal_of_id` and bounded reason. Normal
-success uses the planned interval; late success without an earlier effective
-refusal starts a full term at `access_restored_at`. Late success after refusal
-creates no grant and leaves Free; any later correction is a separate explicit
-audited backoffice decision, not an inferred refund state.
+success uses the planned interval. Late confirmation of the original renewal
+creates one actual full term for the same authorized payer, even after recurring
+refusal (F278 FR-041). The grant does not restore recurring authority. Independent
+inability to provide service follows existing reconciliation. A later correction
+remains a separate explicit audited decision outside the product.
 
 ### `storage_capacity_addon`
 
@@ -611,9 +641,9 @@ object IDs, суммы и контакты здесь не сохраняютс�
    webhook body cannot grant access. Same operation/key resolves unknown; no
    silent new payment exists after provider-key expiry.
 3. Renewal planner creates one `(subscription, paid period)` operation.
-   Confirmed/unconfirmed cutoff → Free and no retry. Late success grants once
-   only when no earlier effective refusal; otherwise it creates an internal
-   financial incident and support-email notice, not a refund case.
+   Cutoff applies Free under the current F278 rules. A confirmed late renewal
+   grants the same payer one paid term even after refusal; refusal stays in force
+   for future sends. Independent service gaps remain subject to reconciliation.
 4. Trial uniqueness is identity-scoped; plan/subscription/usage/storage are
    workspace-scoped. Every mutation rechecks current membership/role/session.
 5. Free usage commits only deduplicated accepted ranges. Storage admission
@@ -639,3 +669,260 @@ minimized where lawful. No refund email or merchant decision evidence enters
 GRAF. Playback/source/transient artifacts follow existing lifecycle and the
 specification’s deletion precedence; backup expiry and YooKassa-controlled
 objects remain separately disclosed.
+
+## T068/T070: пробный срок и очередь уведомлений
+
+Существующая `TrialActivation` задаёт ID, пользователя, пространство и обе
+даты. Существующая подписка подтверждает текущий пробный срок и владельца.
+Идентификатор события очереди связывает ID активации и фазу. В полезных
+данных только даты и фиксированный путь кабинета; адрес определяется из
+действующей подтверждённой личности при отправке, отдельно от записи
+очереди. Подавленная запись остаётся свидетельством обработанной фазы.
+Новые таблицы, роли и поля не требуются.
+
+## T075/T077: часы и основания реакции на чек — 10.11.2026
+
+Использовать ограниченные метаданные уже существующего счёта: одна запись
+на чек оплаты, привязанная к проверенному родителю, и одна запись на каждый
+известный чек возврата в существующей ограниченной карте. Индивидуальная
+связь проверяется внутри БД; внутренние ID, сумма, контакты и ответ провайдера
+не выводятся наружу. Привязка: среда/магазин из проверенного снимка
+операции, workspace, счёт и исходная операция; для возврата — ещё прежний
+подтверждённый refund и неизменный ID чека. Отсутствующая или несовпадающая
+привязка не допускает GET. Первый ID чека оплаты прикрепляется к прежнему
+логическому чеку; другой ID, несколько записей одного чека оплаты,
+несовместимость старой карты с верхним полем или перепривязка известного ID
+считаются конфликтом. Прежнее подтверждение остаётся; сверка неполная.
+Лимит карты прежний: нехватка ёмкости не вытесняет запись или основание.
+
+`billing_receipt_identities` хранит только техническую связь для проверки
+уникальности: ключ (среда, магазин, ID чека) закреплён за workspace, счётом,
+видом и ID родителя. Карту счёта читают как прежде: таблица не хранит
+состояние, даты и основания. Новый ключ и карта записываются в одной
+транзакции. Повтор той же связи разрешён, другая связь даёт общий конфликт
+без раскрытия чужой записи. Составная связь со счётом удаляет ключ вместе со
+счётом; срок хранения и процедура удаления не меняются.
+
+Новые покупки сверяют сохранённые shop/environment и существующую
+авторитетную привязку операции. При старой операции без сохранённой привязки
+узкий опрос её не ищет в текущем магазине по догадке. Иной уже существующий
+авторитетный GET платежа может дать первое доказательство только если ответ
+явно подтверждает магазин и среду, а ID, сумма, валюта и связь счёта проходят
+прежнюю проверку. Такой GET сохраняет подтверждённые магазин и среду
+в закрытых метаданных чека как неизменную привязку к той же операции, не
+меняя исторический снимок операции. Узкий опрос и проверка 72ч принимают
+это доказательство при полном совпадении с текущим магазином и средой.
+Неполный legacy GET продолжает прежний платёжный путь, но не создаёт факта
+или привязки. Для отдельного GET чека проверяется запрошенный ID и
+неизменная связь: ответ под полномочиями исходного магазина, совпадающий
+parent ID, исходная операция с проверенной привязкой магазина (в снимке
+или подтверждённых метаданных чека оплаты), а для возврата — сохранённый
+возврат в той же среде и с тем же счётом.
+Отсутствие optional payment hint не ослабляет эту цепочку; присутствующий
+hint обязан совпасть. Несколько подтверждённых receipt ID одного refund
+различаются, уже известный ID не меняет parent.
+
+До первого нового наблюдения верхний статус оплаты и известные записи
+возврата используются только для обнаружения кандидатов и признака неполноты,
+не для синтеза даты. Старый `pending` после нового подтверждённого GET
+получает самостоятельную нижнюю границу 72ч; исторический пробел не стирается.
+В каждом результате прохода maintenance публикуются только агрегаты
+`legacy_pending_unknown`, `binding_unverified`, `receipt_state_conflict`,
+`receipt_source_invalid`, `receipt_capacity_reached` и
+`receipt_poll_incomplete`; это счётчики наблюдаемых случаев в ограниченном
+проходе, не полная инвентаризация. Ни provider ID, ни ID счёта, ни содержимое
+карты в результаты, письма, логи и клиентский API не добавляются.
+
+Для логического чека оплаты часы и основания лежат в закрытом поле
+`receipt_registration_timing` счёта. GET платежа и GET отдельного чека
+используют это поле до и после появления ID. Для чека возврата те же
+поля лежат в его записи карты. Поле времени не создаёт ID чека.
+
+В записи: подтверждённое состояние, nullable UTC
+`first_confirmed_pending_at`, признак исторически неизвестного возраста,
+nullable время последней резервированной попытки GET, закрытый результат
+чтения и неизменяемые отметки `canceled` / `pending_overdue` с временем
+обнаружения, исходным сроком и классом свежести. Время — UTC PostgreSQL
+`clock_timestamp()` после проверки GET и под блокировкой для срока/
+резервирования. При более раннем времени, чем сохранённое, просрочка не
+выводится. Снаружи только закрытые классы неполноты и агрегаты без ID.
+O13 Q4 остаётся `null` в старой проекции.
+Для `canceled` срок совпадает с подтверждением; для `pending_overdue` он
+равен первому подтверждению +72ч. Старый статус без новых полей читается
+прежним способом; отсутствие времени остаётся неизвестностью. Транзакция,
+откат, повтор и восстановление сохраняют единственность основания; права
+доступа, срок хранения счёта и режим удаления остаются прежними. Эти поля
+не подтверждают приём письма и не являются журналом действий владельца.
+
+## T077: анонимные приросты оснований для O16
+
+Внутренняя append-only таблица `billing_receipt_observation_deltas`: технический
+bigint PK и три неотрицательных целых приращения, хотя бы одно >0.
+Запись не содержит ID счёта/операции/чека/workspace, магазина, timestamp,
+контакта или связи с invoice. Хранится вместе с внутренним источником O16;
+удаление счёта не удаляет обезличенную статистику. Нельзя очищать счётчики
+с обычным обслуживанием или удалением счёта; несогласованный сброс — gap.
+Возможное свёртывание истории только отдельной проверенной процедурой,
+с сохраняемыми totals и совместимостью backup/restore.
+
+На INSERT/UPDATE снимка выборка из верхнего времени логического чека
+оплаты и отдельных валидных refund entries: только закрытые основания
+`canceled` (confirmed, due=detected) и `pending_overdue` (confirmed/unknown,
+due=first+72h, detected>=due) с UTC. Старое основание присутствует даже
+после смены статуса на терминальный. Сравнивается наличие валидного
+основания по локальной паре (логический чек, тип основания); изменение
+freshness/времени уже существующего валидного основания — конфликт, а
+не новый прирост. На UPDATE подмена или исчезновение валидного основания
+в сохраняемом счёте не допускается. DELETE счёта разрешён по старым
+правилам и прироста не даёт. В старых картах отсутствующие поля и неверные
+контейнеры не конвертируются в факт; некорректная форма присутствующего
+основания на начальном переносе останавливает миграцию без частичного
+переноса. Валидные существующие основания переносятся одним итоговым
+приростом под блокировкой записей. Snapshot из восстановления БД
+обрабатывается штатным режимом смены поколения O16; прямой reinsert
+сохранённого исторического счёта вне процедуры восстановления не является
+поддерживаемым способом работы.
+
+Начальное чтение выполняет только доверенная миграционная роль с правом
+полной выборки под FORCE RLS. Под блокировкой записи счетов включается
+`SET LOCAL row_security = off` как в 0110: если RLS могла бы скрыть строки,
+сам SELECT обязан завершиться ошибкой, а не успешным пустым переносом.
+RLS не выключается в схеме и право обхода не выдаётся runtime-ролям.
+Создание/заполнение таблицы, ACL и подключение триггера фиксируются одной
+транзакцией; проверка открывает другой tenant с ненулевой историей.
+
+Постоянная DB authority — выделенная кластерная роль
+`twobrain_rec_receipt_observation_writer`: NOLOGIN, NOINHERIT,
+NOSUPERUSER, NOBYPASSRLS, NOCREATEDB, NOCREATEROLE, NOREPLICATION. Доверенный
+владелец миграций создаёт её при отсутствии и проверяет эти свойства
+и отсутствие членств в обе стороны; неправильную роль не присваивает.
+Повторный bootstrap проверяет те же свойства, включая запрет SET ROLE
+для runtime. Не удалять кластерную роль при downgrade другой базы.
+После установки ей остаются только USAGE схемы, INSERT в новый источник,
+USAGE его sequence и отдельная INSERT-политика под FORCE RLS. Временные
+полномочия для установки/передачи ownership отсутствуют после commit.
+Функция SECURITY DEFINER принадлежит только этой роли; предел кода —
+OLD/NEW и INSERT чисел в именованную таблицу. Проверяются точная
+таблица/схема, событие и уровень триггера. Фиксированный search_path,
+полные имена, без dynamic SQL. Ни PUBLIC, ни runtime-роли не получают
+EXECUTE или возможность назначить функцию триггером на иной таблице.
+Проверяются эффективные права, включая наследование и default grants.
+App/media не имеют доступа к таблице, sequence или функции; точная
+maintenance-роль получает только SELECT по прежней политике. Bootstrap
+снимает широкие табличные/sequence grants; инвентарь отражается в F031.
+Перед destructive downgrade непустой источник блокирует удаление; рабочий
+откат сохраняет миграцию и использует совместимые image/reader. Суммы
+приростов считываются без cursor по ID или времени, с SQL timeout.
+
+
+## T070/T068: состояние наблюдения архива
+
+Нефинансовая рабочая проекция, не источник bytes/capacity и не реестр встреч.
+`storage_notification_states`: workspace_id PK/FK workspaces ON DELETE CASCADE;
+owner_user_id nullable UUID исходного наблюдаемого owner; band normal/80/95/100;
+generation bigint >=0; observed_at finite UTC. State существует только после
+достоверного снимка: error не создаёт строку и не стирает последний снимок.
+При смене owner band считается первым наблюдением, generation монотонно
+возрастает только при новом высоком событии и не сбрасывается (в том числе
+A→B→A). Отсутствие права/согласия не ставит очередь, но сохраняет достоверный
+band. State закрытого/объединённого владельца не воссоздаётся; существующий
+begin-finalization явно удаляет его по frozen content_workspace_ids в одном
+commit с identity=closed. Физическое удаление Workspace также даёт cascade.
+
+`storage_notification_scan`: единственная system-owned строка с постоянным
+ключом; cycle_started_at, upper_workspace_id, after_workspace_id nullable.
+Все null означают границу цикла. Активный цикл имеет finite cycle_started_at
+и upper UUID; after nullable до первого кандидата, далее <= upper.
+UUID здесь — положение обхода, не FK: удаление workspace не уничтожает курсор.
+Агрегаты attempted/observed/skipped/failed — неотрицательные bigint;
+attempted=observed+skipped+failed, last_error_code nullable из закрытого набора.
+last_finished_summary — nullable закрытый JSON-снимок последнего завершённого
+прохода: started_at/finished_at, четыре счётчика и incomplete (failed>0).
+Даты finite UTC, finished_at>=started_at, unknown keys не допускаются.
+Он сохраняется при начале нового цикла; нет идентификаторов кандидата/owner
+или текстов исключений. Новый сервис/история проходов не создаются.
+До 100 отдельных committed кандидатов/вызов; бюджет и fairness в Plan.
+
+Atomic successful observation под cursor/advisory/Workspace row locks: state
+owner/band/observed_at и при подъёме новый generation + outbox + cursor advance.
+Ошибка savepoint откатывает snapshot/state/outbox; во внешней транзакции
+фиксируются только cursor aggregates/error/advance. После освобождения
+Workspace lock не создавать даже error state. Общая ошибка DB/commit не
+считается продвижением. Unique event_id использует workspace, монотонный
+generation и уровень; recipient неизменен, channel=email.
+
+Allowlist payload: storage_level, storage_used_bytes, storage_capacity_bytes,
+storage_observed_at (безопасная дата/МСК), action_path=/billing/usage.
+Целые used>=0, capacity>0; уровень обязан соответствовать целочисленной
+классификации. Служебный retry deadline не показывается. Адрес берётся заново
+у того же recipient; сумма, email, provider refs и материалы встреч не хранятся.
+
+Обе таблицы относятся к точной maintenance identity с FORCE RLS; state имеет
+workspace parent и cleanup по account finalizer, scan — системная позиция.
+Права SELECT/INSERT/UPDATE только billing reconciliation/billing; state SELECT/DELETE
+также в account-close context billing_reconciliation/account. Нет request,
+worker или media доступа. Migration и повторный bootstrap сохраняют минимум.
+Непустое состояние запрещает downgrade; сброс поколений не является rollback.
+
+## T070/T068: сохранённое операторское рассмотрение fair-use
+
+FU1–FU8 используют существующую fair_use_reviews: первоначальные
+workspace/subject/capability/reason/evidence_ref/starts_at/review_by неизменны;
+appealed_at/appeal_ref сохраняют первый переход; resolved_at/resolution_code
+фиксируют единственное окончательное решение cleared или confirmed.
+Совпавший повтор не меняет даты/аудит/очередь; противоположное решение
+возвращает конфликт. Оператор не передаёт произвольную дату или urgent.
+
+Существующий billing_audit_events должен связывать внутренний review
+со временем, ограниченным operator-ref, переходом и закрытым result code.
+Broad audit не содержит evidence_ref, переписку, контакты, материалы встреч
+или финансовые поля. CLI выводит только закрытый result code/dry_run/status.
+Строка от прежнего helper сама не доказывает правоту классификации или SLA.
+
+В существующей очереди отдельная служебная связь review/phase нужна для
+проверки происхождения; она не попадает в отображаемые поля. Фазы
+notice/appealed/cleared/confirmed имеют разные логические event keys.
+Recipient неизменен после постановки; текущие права и подтверждённый адрес
+проверяются до claim. Прежний принцип unknown-before-POST сохраняется.
+Полей достаточно, но существующий audit не доказан append-only:0044/0074
+и bootstrap выдают более широкую DML-возможность. Проект требует узкую
+миграцию защиты переходов/истории в этих таблицах; новую сущность заранее
+не добавлять. Защищённые action created/appealed/resolved связываются с
+workspace/review, уникальны для перехода, не допускают подмены source/actor,
+UPDATE/DELETE или переноса в другое семейство. App сохраняет только
+разрешённую апелляцию, maintenance — create/resolve с реальной identity;
+права сохраняются после повторного bootstrap. Audit атомарно создаёт AFTER
+DEFINER trigger фактического review перехода; минимальная NOLOGIN роль имеет
+только INSERT нужных audit столбцов, без SELECT/UPDATE/DELETE или role memberships.
+BEFORE INVOKER guard review разрешает create/resolve только реальному
+maintenance, app — только прежнюю апелляцию; guard audit запрещает прямую
+подделку reserved namespace также maintenance, а OLD ИЛИ NEW проверка не даёт
+переименовать/стереть историю. UUID/server time/db_login/db_writer и закрытый
+versioned envelope задаёт DB; declared_operator не аутентифицирует человека.
+Единственный полный формат v1 — contracts/fair-use-operator.md, раздел
+«Точный формат operator-ref и audit v1»: operator-ref ровно35ASCIIсимволов
+`^op-[0-9a-f]{32}$`,10явных audit столбцов и ровно8обязательных JSON keys
+с указанными типами/NULL/enum, без unknown keys/coercion. Новых столбцов
+review/audit для этого не нужно; CLI и DB guard используют тот же договор.
+Python не пишет reserved audit. Ошибка trigger откатывает source/outbox.
+UPDATE USING сохраняет valid account_merge SELECT FOR UPDATE, но
+WITH CHECK/guard не дают мутировать review этим context. Это новая узкая
+миграция защиты, не новый журнал/table и не уже установленная гарантия.
+Старые строки не получают source/operator/time задним числом. Существующие
+метаданные закрытого аккаунта не стираются; destructive downgrade с новой
+историей запрещён. Smoke cleanup под прежним корневым lock делает preflight
+до любого изменения/удаления объектов; любая review/защищённый audit или
+ошибка чтения останавливает очистку с safe code, без DELETE review/bypass.
+Новое действие не создаёт commercial balance
+или storage ledger entry и не изменяет существующую merge state semantics.
+
+
+## T070/T068: account-close notification snapshot — 12.11.2026
+
+Новых таблиц/полей/миграций нет. AccountClosureRequest остаётся источником
+requested_by_user_id/workspace/policy/state/requested_at/finalize_at/canceled_at;
+семантика его состояний не меняется. В существующем delivery event_id равен
+`account.close:<request.id.hex>:scheduled|canceled`, исходный recipient неизменен.
+Safe snapshot и запреты — §ACN contracts/notifications-support.md. Обновление
+phase в исходной записи не переписывает прежний delivery. Retry использует
+прежний внутренний not-before ключ; он не часть текста или источника времени.

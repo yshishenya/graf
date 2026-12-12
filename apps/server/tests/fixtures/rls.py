@@ -98,6 +98,10 @@ RLS_OPERATOR_TABLES = {
     "billing_registry_imports",
     "billing_registry_gaps",
     "billing_reconciliation_observations",
+    "billing_receipt_identities",
+    "billing_receipt_observation_deltas",
+    "storage_notification_scan",
+    "storage_notification_states",
 }
 
 RLS_BILLING_TABLES = {
@@ -145,6 +149,7 @@ RLS_ALLOWED_MAINTENANCE_OPERATIONS = {
     "prompt_optimization",
     "outcome_dispatch_reconciliation",
     "deletion_purge_reconciliation",
+    "retention_scan",
     "outcome_initial_baseline_reconciliation",
     "billing_reconciliation",
     "account_merge",

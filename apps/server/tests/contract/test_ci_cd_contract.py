@@ -213,13 +213,20 @@ def behavior_repo(tmp_path: Path) -> Path:
         "unit/test_settings_view_models.py",
         "contract/test_calendar_auto_context_contract.py",
         "integration/test_calendar_auto_context_match.py",
+        "contract/test_openapi_contract_drift.py",
+        "contract/test_copy_convention_contract.py",
+        "contract/test_account_routes.py",
     ):
         target = tmp_path / "apps/server/tests" / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         name = ("test_cabinet_rail_node_harness_keeps_responsive_defaults_and_manual_state"
                 if "static_assets" in relative else
                 "test_sc017_one_hundred_warmed_atomic_consumptions_are_within_50ms_p95"
-                if "integration/test_calendar" in relative else "test_fixture")
+                if "integration/test_calendar" in relative else
+                "test_runtime_openapi_matches_committed_contract"
+                if "openapi_contract_drift" in relative else
+                "test_account_close_routes_have_browser_and_desktop_variants_with_csrf_dependency"
+                if "account_routes" in relative else "test_fixture")
         target.write_text(f"def {name}():\n    assert True\n")
     (tmp_path / ".gitignore").write_text(".venv/\n.pytest_cache/\n__pycache__/\n")
     for args in (("init", "-q"), ("config", "user.email", "ci-contract@example.test"),
@@ -246,10 +253,87 @@ def test_calendar_changes_select_existing_contract_and_integration(path: str) ->
     result = run_stubbed_ci("apps/server/" + path, "--plan")
     assert result.returncode == 0, result.stdout
     plan = json.loads(result.stdout)
-    assert plan["tests"] == CALENDAR_PROOFS
-    assert [group["name"] for group in plan["groups"]] == ["calendar-auto-context"]
+    api_contract = path == "src/twobrain_rec_server/api/calendar.py"
+    assert plan["tests"] == sorted(CALENDAR_PROOFS + (
+        ["tests/contract/test_openapi_contract_drift.py"] if api_contract else []
+    ))
+    assert [group["name"] for group in plan["groups"]] == (
+        ["calendar-auto-context", "openapi-contract"] if api_contract
+        else ["calendar-auto-context"]
+    )
     assert "PostgreSQL" in plan["environment"] and "Docker" in plan["environment"]
     assert plan["coverage"] == "partial"
+
+
+@pytest.mark.parametrize("path", [
+    "apps/server/src/twobrain_rec_server/api/schemas.py",
+    "apps/server/src/twobrain_rec_server/main.py",
+    "specs/012-server-ingest-foundation/contracts/openapi.yaml",
+])
+def test_api_changes_select_the_openapi_contract_proof(path: str) -> None:
+    result = run_stubbed_ci(path, "--plan")
+    assert result.returncode == 0, result.stdout
+    plan = json.loads(result.stdout)
+    assert plan["tests"] == ["tests/contract/test_openapi_contract_drift.py"]
+    assert [group["name"] for group in plan["groups"]] == ["openapi-contract"]
+    assert "PostgreSQL" in plan["environment"] and "Docker" in plan["environment"]
+    assert plan["coverage"] == "partial"
+
+
+@pytest.mark.parametrize("path", [
+    "apps/server/src/twobrain_rec_server/public/web.py",
+    "apps/server/src/twobrain_rec_server/public/consent.py",
+])
+def test_public_web_changes_select_the_public_contract_proofs(path: str) -> None:
+    """A redirect change reached only the release run, where its contract failed late."""
+    result = run_stubbed_ci(path, "--plan")
+    assert result.returncode == 0, result.stdout
+    plan = json.loads(result.stdout)
+    assert "public-web" in {group["name"] for group in plan["groups"]}
+    assert "tests/contract/test_public_traffic_measurement_contract.py" in plan["tests"]
+    assert "PostgreSQL" in plan["environment"]
+    assert plan["coverage"] == "partial"
+
+
+@pytest.mark.parametrize("fail_stage", ["", "related behavior tests"])
+def test_contract_only_fast_runs_drift_once_and_propagates_failure(fail_stage: str) -> None:
+    result = run_stubbed_ci("specs/012-server-ingest-foundation/contracts/openapi.yaml", "--fast", fail_stage=fail_stage)
+    assert result.returncode == (17 if fail_stage else 0), result.stdout
+    plans = [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{"')]
+    assert [plan["tests"] for plan in plans] == [["tests/contract/test_openapi_contract_drift.py"]]
+    assert result.stdout.count("ci_stage=related behavior tests ") == 1
+    assert "ci_stage=server tests " not in result.stdout
+
+
+def test_calendar_api_change_keeps_both_proof_owners() -> None:
+    result = run_stubbed_ci("apps/server/src/twobrain_rec_server/api/calendar.py", "--plan")
+    assert result.returncode == 0, result.stdout
+    plan = json.loads(result.stdout)
+    assert set(plan["tests"]) == set(CALENDAR_PROOFS) | {
+        "tests/contract/test_openapi_contract_drift.py",
+    }
+    assert [group["name"] for group in plan["groups"]] == [
+        "calendar-auto-context", "openapi-contract",
+    ]
+
+
+@pytest.mark.parametrize("path,group,target", [
+    ("apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/settings.html",
+     "copy-conventions", "tests/contract/test_copy_convention_contract.py"),
+    ("apps/server/src/twobrain_rec_server/cabinet/rendering.py",
+     "copy-conventions", "tests/contract/test_copy_convention_contract.py"),
+    ("apps/server/src/twobrain_rec_server/auth/account_merge.py",
+     "account-routes", "tests/contract/test_account_routes.py"),
+])
+def test_copy_and_account_changes_select_their_contract_proofs(
+    path: str, group: str, target: str,
+) -> None:
+    result = run_stubbed_ci(path, "--plan")
+    assert result.returncode == 0, result.stdout
+    plan = json.loads(result.stdout)
+    assert target in plan["tests"]
+    assert group in {item["name"] for item in plan["groups"]}
+    assert "no database or Docker" in plan["environment"]
 
 
 def test_mixed_calendar_behavior_files_have_one_owner_and_keep_unit_checks() -> None:
@@ -442,9 +526,11 @@ def test_plan_is_read_only_and_preserves_real_git_rename_and_special_paths(tmp_p
     assert result.returncode == 0, result.stdout
     plan = json.loads(result.stdout)
     assert plan["changed_paths"] == sorted([str(original.relative_to(tmp_path)), str(renamed.relative_to(tmp_path))])
-    assert [group["name"] for group in plan["groups"]] == ["cabinet-shell", "settings"]
+    assert [group["name"] for group in plan["groups"]] == [
+        "account-routes", "cabinet-shell", "copy-conventions", "settings",
+    ]
     assert plan["dirty_worktree"] is True
-    assert len(plan["tests"]) == 3
+    assert len(plan["tests"]) == 5
     assert set(tmp_path.rglob("*")) == before
     assert "ci_local_result" not in result.stdout and "ci_evidence_path" not in result.stdout
     invalid = renamed.with_name("line\nbreak.html")
@@ -795,6 +881,7 @@ def test_ci_contracts_have_one_owner(infra: bool, fail_stage: str) -> None:
 def test_infra_contract_command_fails_if_required_file_disappears(tmp_path: Path) -> None:
     script = LOCAL_CI.read_text()
     command = re.search(r'run_step "CI contracts" bash -c "(.*?)" \|\|', script, re.S).group(1)
+    assert "pytest -v --durations=15" in command
     server = tmp_path / "apps/server"
     (server / "tests/contract").mkdir(parents=True)
     (server / "tests/contract/test_ci_cd_contract.py").write_text("def test_present(): assert True\n")
@@ -802,8 +889,24 @@ def test_infra_contract_command_fails_if_required_file_disappears(tmp_path: Path
     command = command.replace("uv run --extra dev pytest", shlex.quote(sys.executable) + " -m pytest")
     result = run("bash", "-c", command, cwd=tmp_path)
     assert result.returncode != 0
-    assert "test_local_postgres_test_runner.py" in result.stdout
-    assert "file or directory not found" in result.stdout
+    # xdist collects inside workers, so a removed required file ends as "no
+    # tests ran" with a non-zero exit instead of the serial-mode error text.  The
+    # file that is still present must not be reported as passed in its place.
+    assert "passed" not in result.stdout
+    assert "no tests ran" in result.stdout or "file or directory not found" in result.stdout
+
+
+def test_parallel_governance_and_contract_suites_use_pinned_xdist() -> None:
+    fast_workflow = (ROOT / ".github/workflows/governance-fast.yml").read_text(encoding="utf-8")
+    assert '"pytest-xdist==3.8.0"' in fast_workflow
+    static = FULL_CI_WORKFLOW.read_text(encoding="utf-8")
+    assert "pytest -q -n 4 tests/governance" in static
+    local_ci = LOCAL_CI.read_text(encoding="utf-8")
+    assert "governance_pytest+=(-n 4)" in local_ci
+    command = re.search(
+        r'run_step "CI contracts" bash -c "(.*?)" \|\|', local_ci, re.S,
+    ).group(1)
+    assert "pytest -v --durations=15 -n 4" in command
 
 
 @pytest.mark.parametrize("failure", ["", "lint", "compile"])
@@ -856,6 +959,25 @@ git() { record git "$@"; }
         assert tests and lint[0] < compile_steps[0] < min(tests)
 
 
+def test_apt_jobs_use_supported_ubuntu() -> None:
+    """Задания с APT-помощником используют поддерживаемую им Ubuntu 24.04."""
+    import yaml
+
+    callers = set()
+    for name in ("governance-fast.yml", "release-full.yml"):
+        workflow = ROOT / ".github/workflows" / name
+        jobs = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        for job_id, job in jobs.items():
+            if any("infra/scripts/prepare-ci-apt.sh" in step.get("run", "") for step in job.get("steps", [])):
+                callers.add((name, job_id))
+                assert job["runs-on"] == "ubuntu-24.04", (name, job_id, job["runs-on"])
+    assert callers == {
+        ("governance-fast.yml", "governance-fast"),
+        ("release-full.yml", "server-phases"),
+        ("release-full.yml", "server-parallel"),
+    }
+
+
 def release_full_jobs() -> dict:
     import yaml
 
@@ -866,6 +988,29 @@ def release_full_step_run(jobs: dict, job: str, name: str) -> str:
     step = next(item for item in jobs[job]["steps"] if item.get("name") == name)
     # Fold shell line continuations so one command stays comparable as one string.
     return " ".join(str(step["run"]).replace("\\\n", " ").split())
+
+
+def test_release_full_keeps_history_for_the_jobs_whose_tests_need_it() -> None:
+    """Only the reservation job may skip history.
+
+    62 governance tests (`test_stopped_*`) run `git merge-base --is-ancestor` against
+    frozen commits hundreds of revisions back, so `server-static` must keep the full
+    history; `governance-fast` already does.  A shallow clone there would fail the
+    release run itself, not the pull request.  The reservation job only compares
+    SHAs and fetches `origin/master` explicitly, so it needs no history.
+    """
+    jobs = release_full_jobs()
+
+    def checkout_depth(job: str) -> str:
+        step = next(
+            item for item in jobs[job]["steps"]
+            if str(item.get("uses", "")).startswith("actions/checkout@")
+        )
+        return step["with"]["fetch-depth"]
+
+    assert checkout_depth("reserve") == "1"
+    for job in ("server-static", "server-phases", "server-parallel", "macos-full"):
+        assert checkout_depth(job) == "0", job
 
 
 def test_release_full_splits_postgres_work_across_parallel_jobs() -> None:
@@ -885,7 +1030,7 @@ def test_release_full_splits_postgres_work_across_parallel_jobs() -> None:
         "PYTHONPATH=src uv run --extra dev ruff check .",
         "python3 -m compileall -q apps/server/src apps/server/tests apps/server/scripts",
         "python3 scripts/check_spec_kit_governance.py",
-        "pytest -q tests/governance",
+        "pytest -q -n 4 tests/governance",
         "from dev_harness.validators import self_test",
         "sh apps/macos/Scripts/validate-no-legacy-audio-driver.sh",
         "docker compose -f infra/docker-compose.yml config",
@@ -897,6 +1042,11 @@ def test_release_full_splits_postgres_work_across_parallel_jobs() -> None:
         assert static.count(command) == 1, command
     assert "run_local_postgres_tests.sh" not in static
     assert "verify_rls_hardening.py" not in static
+    toolchain = next(
+        item for item in jobs["server-static"]["steps"]
+        if item.get("name") == "Install frozen test toolchain"
+    )
+    assert '"pytest-xdist==3.8.0"' in toolchain["run"]
 
     phases = release_full_step_run(jobs, "server-phases", "Run Ubuntu postgres strict and performance component")
     assert (

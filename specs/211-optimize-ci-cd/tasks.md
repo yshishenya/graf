@@ -183,7 +183,7 @@ FR-044–048 / SC-021; reviewer-owned image-reuse checklist and clean analyze be
 - [X] T068 Переставить слои `infra/server/Dockerfile`, сохранив два targets, пакетные ресурсы и pinned dependencies/FFmpeg; доказать реальную сборку и reuse дорогих слоёв. (Issue #6989)
 - [X] T069 Добавить минимальный `infra/scripts/release-images.py` с реальными previous IDs, двумя candidate builds, platform/source validation, сторонними refs, create-once attempts и Compose overrides; покрыть `tests/governance/test_release_images.py`. (Issue #6989)
 - [X] T070 Подключить проверенные candidate/decision/evidence identity и images в `infra/scripts/cd-remote.sh`, `infra/scripts/cd-remote-runtime.sh`, `infra/scripts/run-production-smoke.sh`, `infra/scripts/verify-rec-migration.sh`, `infra/scripts/backup-rec-stack.sh`, `infra/scripts/rehearse-rec-restore.sh`; сохранить gates и правильные candidate/previous rollback ветки без пересборки/pull. (Issue #6989)
-- [ ] T071 Проверить lifecycle/rollback/smoke отрицательные ветки и реальные образы; review/converge, quickstart, инструкции выкатки и `changes/unreleased/F211.yaml`, exact-SHA hosted проверки. (Issue #6989)
+- [X] T071 Проверить lifecycle/rollback/smoke отрицательные ветки и реальные образы; review/converge, quickstart, инструкции выкатки и `changes/unreleased/F211.yaml`, exact-SHA hosted проверки. (Issue #6989)
 
 ## Phase 19: Native-check convergence after A7
 
@@ -260,7 +260,7 @@ no stage marks public distribution complete from mocked command results.
 - [X] T096 Согласовать обе завершающие подсказки `scripts/prepare-release.sh` с действующим порядком `docs/agent-guidance/release-and-validation.md`: проверка и commit всей подготовки, затем релизные gates; убрать предложение преждевременного `git tag` и неполного `git add CHANGELOG.md`. Проверить Bash и существующие сценарии обычной/повторной подготовки. Изменяется только текст вывода, правила выпуска и новая проверка не добавляются. (FR-010) (Issue #6986)
 
 
-- [ ] T097 Сохранить уже опубликованный runtime graf.pkg при server CD в infra/scripts/cd-remote-runtime.sh::sync_public_download; прежняя initial-copy/rollback остаётся только для отсутствующего target. Отклонять пустой/необычный target, сохранить каталог/owner/symlink/write guards. Проверить реальные Bash/filesystem пути в apps/server/tests/integration/test_deployment_readiness_gates.py; согласовать docs/agent-guidance/macos-notarization.md, release guidance/quickstart/фрагмент. Обновить public_static_asset_url в apps/server/src/twobrain_rec_server/public/templates.py по файловой identity без потери lru_cache: новый hash после атомарной замены, old URL no-cache/new URL immutable, неизменный файл не перечитывается. Независимый review и новый exact-SHA CI/Full обязательны. Предыдущий изменённый tracked production PKG сохранять и сверять с published digest до восстановления. (FR-010/FR-048) (Issue #6989)
+- [X] T097 Сохранить уже опубликованный runtime graf.pkg при server CD в infra/scripts/cd-remote-runtime.sh::sync_public_download; прежняя initial-copy/rollback остаётся только для отсутствующего target. Отклонять пустой/необычный target, сохранить каталог/owner/symlink/write guards. Проверить реальные Bash/filesystem пути в apps/server/tests/integration/test_deployment_readiness_gates.py; согласовать docs/agent-guidance/macos-notarization.md, release guidance/quickstart/фрагмент. Обновить public_static_asset_url в apps/server/src/twobrain_rec_server/public/templates.py по файловой identity без потери lru_cache: новый hash после атомарной замены, old URL no-cache/new URL immutable, неизменный файл не перечитывается. Независимый review и новый exact-SHA CI/Full обязательны. Предыдущий изменённый tracked production PKG сохранять и сверять с published digest до восстановления. (FR-010/FR-048) (Issue #6989)
 
 
 ## Продолжение 2026-10-06 — точный набор PR выпуска
@@ -420,3 +420,9 @@ Full/выпуск/F273/T0 остаются отдельными открытым
 ## T116 — немедленный отказ отката БД
 
 - [X] T116 [US2] После независимого `checklists/database-rollback-error.md`, scoped analyze и sync существующей #6989 воспроизвести потерю ошибки настоящего `rollback_feature_database()` в `apps/server/tests/integration/test_deployment_readiness_gates.py`; явно вернуть ошибки downgrade/query/drop в `infra/scripts/cd-remote-runtime.sh` до следующих операций; проверить RED/GREEN, успешный путь трёх ролей, compatibility success/failure, весь readiness и связанные image/smoke/backup/RLS контракты без новых skips, Bash/Ruff/process/fragment, независимые review/converge и required exact PR gates. Full/CD/T0 не входят в локальную приёмку. (FR-008/FR-048/SC-021) (Issue #6989)
+
+## T119 — ограниченный повтор подготовки браузеров
+
+- [X] T119 [US2] Подключить один ограниченный повтор подтверждённого пакетного 404 Ubuntu в подготовке PR и обоих заданий release-full. Проверить поведение реальных команд workflow, отказ при неопределённости, новый кандидат и сохранение доказательства покрытия. (Issue #8206)
+
+Приёмка T119 (2026-12-10): защищённые проверки PR #8207 прошли на `718ac4e4d`/`ccd1cf911`, слияние дерева подтверждено; новый кандидат `e2243d9e` прошёл `release-full` без повторов, а браузеры подготовлены во всех трёх местах. Повтор срабатывает только при подтверждённом 404 `.deb`; локально 19 сценариев, 550 проверок governance зелёные.

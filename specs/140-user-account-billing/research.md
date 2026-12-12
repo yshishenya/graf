@@ -1,3 +1,32 @@
+## MRC: результат продления и ложный совет о карте — 12.11.2026
+
+- **Decision**: общая ветка `ValueError|TypeError` в `charge_renewal_operation`
+  сохраняет `manual_resolution` у operation/invoice и существующее `pending`
+  у subscription. Она не доказывает отсутствие карты или отсутствие отправки.
+  Диагностика от 12.11.2026 воспроизвела четыре причины при
+  active/default/verified методе, включая неверный ID после синтетического POST.
+- **Decision**: planner и кабинет используют один workspace/kind/paid_through
+  запрос и один предикат незавершённого результата. `canceled|succeeded`
+  завершены, `scheduled` без provider_id ещё не отправлена; остальные состояния,
+  включая `manual_resolution` и `scheduled` с provider_id, требуют проверки.
+  Отсутствие provider_id само по себе не доказывает отсутствие отправки.
+- **Rationale**: сначала читается фактическая операция периода, затем причины
+  запрета будущего платежа. Planner читает под прежним workspace lock и
+  FOR UPDATE до catalog/method/receipt; UI — без нового lock. Ошибка чтения
+  проходит прежним путём ошибки, не превращается в пустую историю.
+- **Alternatives considered**: заменить одну строку текста; считать любой
+  method_required отсутствием метода; скрыть баннер только на одной странице;
+  добавить отдельную классификацию каждому потребителю. Отвергнуты: остаются
+  ложный совет, старые строки или расхождение состояний. Новая таблица,
+  миграция, новое письмо и дублирование `saved_method_missing → attempt_failed`
+  не нужны. Источник нового письма method_required остаётся отдельным.
+
+Источники: FR-110/MRC1–MRC6 spec.md; F278 FR-007–014/028/041;
+`billing/renewal_charge.py`, `cabinet/web_routes/billing.py`, оба billing
+шаблона; внешнее исследование `f140-method-required-root-diagnosis-20261112.md`
+и семь диагностических случаев. Это не PostgreSQL/Dev/почтовая приёмка.
+Неизвестных продуктовых решений в MRC нет; SSN retention этим решением не выбран.
+
 ## T077/O16 J5/J6: Phase0 решения независимого контроля — 03.11.2026
 
 - **Уточнение после независимого ревью R1/R2:** стабильный basis по каждому
@@ -252,7 +281,11 @@
 
 Новая запись — исследование и принятый дизайн, не runtime/merchant evidence.
 Исторические решения ниже применяются с заменами F199/F272/F278/конституции,
-описанными в текущем `spec.md`.
+описанными в текущем `spec.md`. В R2 прежняя цена и вместимость относятся
+к историческому каталогу, действующий каталог задаёт F278 FR-019. В R3
+для продления применяется [договор трёх окон](contracts/operations-reconciliation.md#scheduled-operations).
+Для выключения оплаты действует [штатный порядок с сохранением наблюдения](contracts/operations-reconciliation.md#payment-shutdown-and-recovery).
+Порядок согласования запуска сохраняется по F199.
 
 **Дата проверки**: 2026-08-06
 
@@ -684,3 +717,225 @@ merchant entity, public offer/recurring/refund-email wording, 54-ФЗ/VAT/receip
 mapping, security/RLS/privacy/accessibility/brand review и закрытие глобального
 `pilot_blocked`. Это named approval/canary gates, а не разрешение браузеру или
 коду подставить placeholder.
+
+## T068/T070: источники уведомлений о пробном сроке
+
+POST активации сохраняет одну строку `TrialActivation` вместе с подпиской.
+`effective_plan_code` уже проецирует Free точно при окончании срока, а
+`trial_phase` только отображает подсказку в кабинете. Ни один из этих путей
+не создаёт письма. Поэтому начало привязывается к существующей транзакции
+POST, а события по времени — к существующему пяти­минутному обслуживанию
+биллинга. Чтение кабинета не используется как запуск; отдельный таймер,
+новая таблица и изменение платёжного планировщика не нужны.
+
+Изоляция источника: сопоставление текущего срока, владельца, роли и оплаты;
+отдельная транзакция после основного обслуживания. Изоляция отправки:
+повторное сопоставление и сохранённый захват до обращения к транспорту,
+без удержания блокировок в сети. В тесте используются штатные роли RLS,
+две сессии и подставная почта.
+
+## T075/T077: источник времени и идентичность чека — 10.11.2026
+
+- **Источник:** в текущем контракте нет проверенного времени начала
+  `pending`. GET указывает состояние на момент подтверждения; время
+  принятия вебхука и время регистрации не подходят. Нижнюю границу ведём
+  отдельно в UTC и сохраняем известный пробел исторических данных.
+- **Идентичность:** проверенная связка workspace/счёт/платёж достаточна для
+  чека оплаты, даже если GET платежа не вернул ID чека. Вебхук сверяет ID
+  запрошенного объекта с ответом и связывает чек с той же оплатой; отдельный
+  возвратный чек получает собственную запись. При расхождении сигнал
+  выделяется как конфликт, а не становится новым чеком оплаты.
+- **Опрос:** использовать существующие GET платежа и GET известного чека.
+  Не предполагать API списка чеков. Полнота обнаружения пропущенных событий
+  по возвратным чекам требует отдельной сверки. `24h` для мутации и `72h`
+  для ожидания регистрации — независимые часы.
+- **Отправка:** существующий независимый журнал O16 имеет отдельное владение
+  и модель отказов. Запись основания в счёте не заменяет его; расширение
+  источника журнала проверяется как отдельный шаг в T077.
+
+## T077: источник передачи в O16
+
+Сравнены текущие `observation_probe.py`, `observation_alerts.py`, миграции
+0109/0110 и четыре пути сохранения оснований. O16 читает 0109 под точной
+maintenance-ролью в одном RR/READ ONLY снимке и восстанавливает историю
+по накопительным счётчикам. Снимок самих invoice JSON не заменяет источник:
+появившееся и удалённое между чтениями основание было бы потеряно.
+MAX времени/ID не покрывает поздний commit. Вызов Postal из writer,
+асинхронный best-effort после commit и общее использование 0109 для
+чеков отклонены: соответственно нарушают независимость, теряют факт при
+сбое и смешивают попытки сверки с состоянием фискальной регистрации.
+
+Выбран узкий анонимный журнал приростов в той же PostgreSQL. Один append
+за изменение счёта с ненулевым приростом; нет общего изменяемого счётчика,
+который удерживает блокировку до конца платёжной транзакции. Атомарный
+перехватчик на записи снимка покрывает оба writer-источника и таймер без
+копий логики в каждом из них. Результат содержит только категориальные
+приросты, поэтому удаление счёта не требует сохранять его связь.
+Сравнение OLD/NEW по неизменному локальному ключу использует уже принятые
+границы одного логического чека оплаты и отдельного чека возврата.
+Недостаток: append-таблица растёт по числу фактических изменений с новым
+основанием. Запрос должен укладываться в существующий предел probe;
+превышение сигнализирует неполноту, не возвращает частичный count.
+
+
+## T070/T068: выбор производителя storage-писем — 10.11.2026
+
+- Decision: существующие projection/classifier/effective capacity, периодический
+  storage шаг в прежнем billing reconciliation; без producer из просмотра UI.
+  Rationale: публикация меняет bytes, но expiry/grants меняют capacity без неё;
+  Free может не иметь subscription. O15 missing-subscription unknown — правило
+  другого операторского отчёта, не правило клиентского Free.
+- Decision: одна state таблица и один singleton cursor полного обхода с
+  finite cycle cutoff/upper UUID. Rationale: независимое движение сохраняется
+  после ошибки snapshot; новые обычные workspace идут в следующий цикл.
+  Alternatives: первые100 subscription теряют Free/дальние UUID; order by
+  last_observed без last_attempt застревает на ошибке; last_attempt с fallback
+  created_at без фиксированного цикла усложняет доказательство новых вставок
+  и поздних commit. Стабильная когорта даёт измеримый предел вызовов; формула
+  five-minute delivery отвергнута как недоказанное продуктовое обещание.
+- Decision: исторический снимок без TTL/supersede по новому уровню.
+  Rationale: после commit подъём нельзя молча потерять. Alternatives:
+  latest-only/подавление старого поколения могут потерять единственное письмо.
+  Отсутствие fixed TTL не отменяет действующие privacy/account-close правила.
+- Decision: существующий account_closure finalizer очищает state явно по
+  frozen content_workspace_ids в begin-finalization. Rationale: он закрывает identity и memberships,
+  но физически Workspace не удаляет. FK CASCADE одного state не выполняет
+  требование удаления. Нового finalizer/движка удаления не создавать.
+- Decision: расширить guarded sender только storage и сохранить оригинальный
+  recipient. Missing verified address должен попасть в terminal suppression.
+  Alternatives: inner email join теряет строки; текущая неподтверждённая
+  переадресация/достройка старого payload нарушает историческую правду.
+
+- Decision: cursor lock до savepoint; ошибка сохраняет только cursor aggregates,
+  не пишет workspace-state после rollback. Rationale: rollback снимает
+  Workspace row lock и иначе может воскресить state после finalizer.
+  Успешный state/snapshot/outbox требуют Workspace row lock и свежий as_of;
+  account-close блокирует эту строку до identity=closed. Не добавлять
+  обратную блокировку closure request. Последний итог прохода сохраняется
+  в той же singleton строке, attempted не называется успешным охватом.
+
+Это проект до независимого checklist/analyze, не работающая реализация.
+Необходимые product questions: 0; технические проверки и измерения — Quickstart.
+
+## T070/T068: ручной источник fair-use — 11.11.2026
+
+Решение проекта: существующий непрозрачный operator evidence reference
+передаётся через защищённый внутренний CLI, как уже принятый импорт реестра.
+Не добавлять автоматический классификатор по объёму/IP/device: это не
+подтверждённые основания FR-107. Человек проверяет основание вне GRAF;
+продукт хранит закрытый класс, ссылку и оператора, а не материалы проверки.
+Это решение исполнителя, не новая цитата или ответ владельца.
+
+Альтернативы: публичная/admin HTTP форма расширяет auth/CSRF/UI без нужды;
+ручная SQL/прямой enqueue не образуют проверяемый рабочий источник;
+периодический автоматический detector без утверждённых сигналов вводит
+запрещённую скрытую квоту. Поэтому использовать существующий защищённый CLI
+образец с READ ONLY по умолчанию и отдельным execute, без новых зависимостей.
+
+В текущей схеме уже есть resolved_at/resolution_code, review unique по
+workspace/evidence_ref, BillingAuditEvent и сохраняемый outbox. Это позволяет
+спроектировать атомарный intake/decision без новых business columns.
+Это не доказывает неизменяемость:0074 содержит FOR ALL policy,0044 — обычный
+tenant audit, bootstrap возвращает SELECT/INSERT/UPDATE/DELETE app/maintenance.
+Гипотеза «миграция не нужна» отвергнута независимым исследованием.
+Решение проекта — узкая миграция SQL-защиты review/нового audit семейства
+и постоянное ограничение grants в bootstrap; не новая таблица/служба.
+Почему: Python guard проверяет программный вход, но не отвергает прямое
+SQL создание/подмену решения и UPDATE/DELETE истории. FR-079 нельзя ослабить
+до честного описания этого отсутствующего барьера.
+Альтернатива «только helper» поэтому недостаточна; глобальная переработка
+всех financial audit families выходит за этот срез. Конкретный SQL-механизм
+атомарной связи перехода/audit и совместимость smoke cleanup вынесены в
+дополнительное техническое исследование ниже. Полная защита остальных
+семейств не доказана этим проектом. Фактические права и конкурентный повтор требуется
+подтвердить в PostgreSQL; совпадение имён ролей в URL недостаточно.
+
+Независимое Phase0 исследование выявило активного потребителя: апелляция
+notice→appealed приводит к конфликту account merge через
+fair_use_restricted_for_lineage(include_confirmed=False). confirmed, наоборот,
+исключён этим конкретным потребителем. Существующая семантика сохраняется;
+новый intake не является полностью не влияющим на продукт. Нужна отдельная
+регрессия именно merge dependency, без мнимого доказательства полного
+server capability enforcement. Окончательные выводы Phase0 и reviewer gate
+остаются обязательными до кода.
+
+Дополнительные выводы того же исследования: shared maintenance login не
+аутентифицирует человека; operator-ref связывает заявление с существующим
+закрытым операционным журналом. Sender сейчас не перепроверяет fair-use
+recipient под claim и пропускает missing email на poll: это стык реализации,
+не готовая гарантия. Нужны защищённое чтение источника/прав/адреса,
+suppressed при подтверждённой утрате и bounded retry≤5/≥60сек при временном
+отказе; selector и claim оба соблюдают delay. Старое confirmed могло
+сопровождаться ограничением, поэтому новые copy/terminal deadline не должны
+переписывать историю. Отчёт Phase0 сохранён вне git как
+`f140-t070-fair-use-operator-research-20261111.md`; сам по себе это не PASS.
+
+### Phase0: выбранная SQL-граница после исследования
+
+- Decision: сохранить review и billing_audit_events; BEFORE SECURITY INVOKER
+  guard review проверяет реальные session/current identities, mutable fields
+  и переходы. AFTER SECURITY DEFINER trigger на review автоматически пишет
+  canonical created/appealed/resolved, по принципу0111, от отдельной NOLOGIN
+  роли с одним INSERT grant. BEFORE INVOKER guard audit резервирует namespace
+  fair_use./target_kind и запрещает прямой INSERT даже maintenance, а также
+  UPDATE/DELETE по OLD или NEW. UUID/time/db_login/db_writer задаёт DB;
+  operator-ref остаётся объявленной человеком меткой, не authenticated identity.
+- Rationale: обычный helper audit допускает подделку direct SQL; автоматическая
+  запись не оставляет review transition без audit при ошибке. Одна дополнительная
+  insert-only роль не требует нового секрета/таблицы/сервиса. Writer не читает
+  источники: переход передан OLD/NEW, полномочие проверил BEFORE INVOKER.
+  fixed search_path=pg_catalog,pg_temp, qualified public refs, row_security=on,
+  no PUBLIC/runtime EXECUTE/ownership/role membership и bootstrap catalog/ACL
+  verification закрывают способ подменить писателя. Runtime TRUNCATE/SET
+  session_replication_role/trigger alteration не разрешены.
+- Alternatives considered: новая типизированная event table всё равно требует
+  guards/writer/ACL/cleanup, а новых бизнес-полей не нужно. Только Python guard
+  не обеспечивает FR079, прямой audit INSERT maintenance допускает подделку,
+  pg_trigger_depth/GUC не являются полномочием. Старую permissive FOR ALL
+  нельзя сузить добавлением второй permissive policy.
+- Dependency: PG17 UPDATE policy действует на SELECT FOR UPDATE/FOR SHARE.
+  F178 `_lock_merge_domain_rows` блокирует review под AccountMergeTenantContext,
+  поэтому split UPDATE USING сохраняет exact validated merge lock scope;
+  WITH CHECK/INVOKER guard отвергают фактическую мутацию этим context.
+  rec_maintenance_allowed включает valid app merge, поэтому alone недостаточен
+  для operator create/resolve. SELECT legacy/Owner/subject/lineage сохраняется.
+- Cleanup decision: actual maintenance+cleanup context → Workspace root lock →
+  preflight exact synthetic scope на любые review/reserved audit до всех DML/
+  objects. При истории/ошибке safe protected_fair_use_history,0 изменений.
+  DELETE review удаляется из script, обычный smoke без истории сохраняется;
+  GUC/depth исключений нет. Closure retained metadata не удаляет, destructive
+  downgrade с новой историей не допускается; source/preflight race тестируется.
+- Limits: audit автоматически доказывает фактический DB transition, не личность
+  человека при полном захвате общей app роли, не подлинность внешнего основания,
+  не полноту outbox при произвольной ручной SQL мутации. Рабочие CLI/кабинет
+  ставят outbox атомарно, T068 доказывается только этим путём. Остальные audit
+  families и trusted schema/cluster owner вне новой runtime гарантии.
+
+Источник выбора: внешний `f140-t070-fair-use-db-design-20261111.md`,50373байта,
+SHA256 `5cac358eea8109081951b15eaf0b28277bf6f1ff3696519c4011015bdcfcbee4`.
+Root отдельно восстановил0111/receipt bootstrap, current maintenance helper,
+valid merge proof/lock и cleanup transaction originals. Это технический
+Phase1 проект, не checklist PASS/выполненная миграция/PostgreSQL приёмка.
+
+
+## T070/T068: account-close notice — 12.11.2026
+
+Decision: использовать сохраняемый AccountClosureRequest как единственный
+источник истории scheduled/canceled; один прежний ACCOUNT_CLOSE с phase,
+без нового статуса закрытия или migration. Rationale: реальные browser callers
+уже коммитят этот сервис; повтор планирования возвращает ту же запись,
+canceled_at доказывает отмену. Alternatives: письмо прямо из route потеряло бы
+service callers/атомарность; generic enum без source gate мог бы отправить
+чужую/устаревшую очередь. Ни один вариант не принимается.
+
+Decision: source locks shared NOWAIT до delivery lock; bounded retry вместо
+ожидания обратного порядка F178 identity→workspace→request и closure
+request→workspace→identity. Финализация закрывает identity перед fanout.
+Не следовать merged_into_user_id; новый владелец/плательщик не является
+получателем старой очереди. Источник без адреса не создаёт backfill, почта
+не становится условием сохранения права на отмену.
+
+Decision: только историческая формулировка с явной МСК и авторизованным
+/settings/account без параметров. Никаких recovery token, session bypass или
+нового письма completed. Неполный старый snapshot подавляется; значения
+не восстанавливаются из нынешней подписки. Postal/реальная почта не трогаются.

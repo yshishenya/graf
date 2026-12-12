@@ -355,6 +355,15 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
         try await checkSessionBoundary(method: "GET", status: "403 Forbidden", reselect: true, changesSession: true)
     }
 
+    func testHistoryFixtureWaitsForCompletePOSTBody() throws {
+        let header = "POST /desktop/settings/account HTTP/1.1\r\nContent-Length: 13\r\n\r\n"
+        XCTAssertNil(try Self.completeHistoryFixtureRequest(Data(header.dropLast().utf8)))
+        XCTAssertNil(try Self.completeHistoryFixtureRequest(Data(header.utf8)))
+        XCTAssertNil(try Self.completeHistoryFixtureRequest(Data((header + "synthetic=ye").utf8)))
+        XCTAssertEqual(try Self.completeHistoryFixtureRequest(Data((header + "synthetic=yes").utf8)),
+                       "POST /desktop/settings/account")
+    }
+
     @MainActor
     func testNewGetAfterPostRestoresHistoryWithoutReplayingOldPost() async throws {
         _ = NSApplication.shared
@@ -362,12 +371,15 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let listener = try NWListener(using: parameters)
         let listening = expectation(description: "history fixture listening")
+        let initialHeld = XCTestExpectation(description: "initial GET response held")
+        let pendingHeld = XCTestExpectation(description: "superseded GET response held")
         let requests = SessionBoundaryRequests()
         defer { requests.cancelHeldConnection() }
         listener.stateUpdateHandler = { if case .ready = $0 { listening.fulfill() } }
         listener.newConnectionHandler = { connection in
             connection.start(queue: .global())
-            Self.receiveHistoryFixtureRequest(connection, requests: requests)
+            Self.receiveHistoryFixtureRequest(connection, requests: requests,
+                                              initialHeld: initialHeld, pendingHeld: pendingHeld)
         }
         listener.start(queue: .global())
         defer { listener.cancel() }
@@ -388,127 +400,265 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
         defer { window.close() }
         let web = try XCTUnwrap(Self.sessionFixtureWebView(host))
-        func waitForDocument(_ marker: String, reloadFinished: Bool = false) async throws {
-            for _ in 0..<250 {
-                if !controller.isLoading, !web.isLoading, (!reloadFinished || controller.canReload),
-                   (try? await web.evaluateJavaScript("document.body.dataset.result")) as? String == marker { return }
-                try await Task.sleep(for: .milliseconds(20))
-            }
-            XCTFail("History fixture did not settle at \(marker)")
+        let coordinator = try XCTUnwrap(web.navigationDelegate as? EmbeddedCabinetWebView.Coordinator)
+        let probe = HistoryNavigationProbe(coordinator: coordinator)
+        web.navigationDelegate = probe
+        defer {
+            probe.navigationStarted = nil
+            probe.actionDecided = nil
+            probe.responseDecided = nil
+            web.navigationDelegate = coordinator
         }
-        try await waitForDocument("GET /desktop/settings/account")
+
+        func deadline() -> TimeInterval { ProcessInfo.processInfo.systemUptime + 5 }
+        func failure(_ step: String, _ reason: String) -> HistoryFixtureFailure {
+            HistoryFixtureFailure("\(step): \(reason); last event=\(probe.lastEvent), "
+                + "web loading=\(web.isLoading), controller loading=\(controller.isLoading), reload=\(controller.canReload)")
+        }
+        func wait(_ events: [XCTestExpectation], by limit: TimeInterval, step: String) async throws {
+            // Wait off the main actor so WebKit can deliver the very callbacks we need.
+            let completed: Bool = await withCheckedContinuation { continuation in
+                DispatchQueue.global().async {
+                    let remaining = limit - ProcessInfo.processInfo.systemUptime
+                    continuation.resume(returning: remaining > 0 && XCTWaiter.wait(for: events, timeout: remaining) == .completed)
+                }
+            }
+            guard completed else {
+                throw failure(step, "did not receive \(events.map(\.expectationDescription).joined(separator: ", ")) within 5 seconds")
+            }
+        }
+        func waitForWebKitIdle(by limit: TimeInterval, step: String) async throws {
+            guard web.isLoading else { return }
+            let idle = XCTestExpectation(description: "WebKit finished loading")
+            let observation = web.observe(\.isLoading, options: [.initial, .new]) { _, change in
+                if change.newValue == false { idle.fulfill() }
+            }
+            defer { observation.invalidate() }
+            try await wait([idle], by: limit, step: step)
+            guard !web.isLoading else { throw failure(step, "WebKit started loading again") }
+        }
+        func evaluate(_ script: String, by limit: TimeInterval, step: String) async throws -> Any? {
+            let evaluated = XCTestExpectation(description: "JavaScript result")
+            var result: Result<Any, Error>?
+            web.evaluateJavaScript(script, in: nil, in: .page) { value in
+                result = value
+                evaluated.fulfill()
+            }
+            try await wait([evaluated], by: limit, step: step)
+            switch result {
+            case let .success(value): return value
+            case let .failure(error):
+                let nsError = error as NSError
+                throw failure(step, "JavaScript failed (\(nsError.domain) \(nsError.code))")
+            case nil: throw failure(step, "missing JavaScript result")
+            }
+        }
+        func waitForDocument(_ marker: String, initial: Bool = false, reloadFinished: Bool = false,
+                             start: (TimeInterval) async throws -> Void) async throws {
+            let limit = deadline()
+            let completed = XCTestExpectation(description: "document navigation finished")
+            var navigationFailure: String?
+            probe.lastStartedNavigation = nil
+            probe.allowsUnobservedStart = initial
+            probe.documentEnded = { reason in
+                navigationFailure = reason
+                completed.fulfill()
+            }
+            defer {
+                probe.documentEnded = nil
+                probe.allowsUnobservedStart = false
+            }
+            try await start(limit)
+            try await wait([completed], by: limit, step: marker)
+            if let navigationFailure { throw failure(marker, navigationFailure) }
+            try await waitForWebKitIdle(by: limit, step: marker)
+            let result = try await evaluate("document.body.dataset.result", by: limit, step: marker)
+            guard result as? String == marker else { throw failure(marker, "unexpected document marker") }
+            guard !controller.isLoading, !web.isLoading, !reloadFinished || controller.canReload else {
+                throw failure(marker, "coordinator or WebKit did not settle on the expected document")
+            }
+        }
+        let getAccount = "GET \(sameURL.path)"
+        let getCalendar = "GET \(nextURL.path)"
+        let submitForm = "document.forms[0].submit(); true"
+        try await waitForDocument(getAccount, initial: true) { limit in
+            try await wait([initialHeld], by: limit, step: getAccount)
+            requests.releaseHeldResponse()
+        }
         XCTAssertTrue(controller.canReload)
-        _ = try await web.evaluateJavaScript("document.forms[0].submit(); true")
-        try await waitForDocument("POST /desktop/settings/account")
+        let postAccount = "POST \(sameURL.path)"
+        try await waitForDocument(postAccount) { limit in
+            _ = try await evaluate(submitForm, by: limit, step: postAccount)
+        }
         let postItem = try XCTUnwrap(web.backForwardList.currentItem)
         XCTAssertFalse(controller.canReload, "Synthetic finish GET cannot rehabilitate a POST entry")
-        _ = web.load(URLRequest(url: nextURL))
-        try await waitForDocument("GET /desktop/settings/integrations/calendar")
-        _ = web.load(URLRequest(url: sameURL))
-        try await waitForDocument("GET /desktop/settings/account")
+        try await waitForDocument(getCalendar) { _ in _ = web.load(URLRequest(url: nextURL)) }
+        try await waitForDocument(getAccount) { _ in _ = web.load(URLRequest(url: sameURL)) }
         let getItem = try XCTUnwrap(web.backForwardList.currentItem)
         XCTAssertFalse(getItem === postItem, "WebKit must retain distinct entries for POST and a new GET at one URL")
         XCTAssertTrue(controller.canReload, "A real new GET must restore Reload despite the old POST at this URL")
         guard controller.canReload else { return }
-        controller.reload()
-        try await waitForDocument("GET /desktop/settings/account", reloadFinished: true)
-        _ = web.load(URLRequest(url: nextURL))
-        try await waitForDocument("GET /desktop/settings/integrations/calendar")
+        try await waitForDocument(getAccount, reloadFinished: true) { _ in controller.reload() }
+        try await waitForDocument(getCalendar) { _ in _ = web.load(URLRequest(url: nextURL)) }
         XCTAssertTrue(controller.canGoBack, "Safe GET history remains useful")
-        controller.goBack()
-        try await waitForDocument("GET /desktop/settings/account")
+        try await waitForDocument(getAccount) { _ in controller.goBack() }
         XCTAssertTrue(controller.canReload)
         XCTAssertTrue(controller.canGoForward)
-        controller.goForward()
-        try await waitForDocument("GET /desktop/settings/integrations/calendar")
-        controller.goBack()
-        try await waitForDocument("GET /desktop/settings/account")
-        controller.goBack()
-        try await waitForDocument("GET /desktop/settings/integrations/calendar")
-        controller.goBack()
-        try await waitForDocument("GET /desktop/settings/account")
+        try await waitForDocument(getCalendar) { _ in controller.goForward() }
+        try await waitForDocument(getAccount) { _ in controller.goBack() }
+        try await waitForDocument(getCalendar) { _ in controller.goBack() }
+        try await waitForDocument(getAccount) { _ in controller.goBack() }
         XCTAssertFalse(web.backForwardList.currentItem === postItem, "Native Back skips the old POST entry, rather than selecting it and stalling")
-        controller.goForward()
-        try await waitForDocument("GET /desktop/settings/integrations/calendar")
-        controller.goForward()
-        try await waitForDocument("GET /desktop/settings/account")
-        controller.goForward()
-        try await waitForDocument("GET /desktop/settings/integrations/calendar")
+        try await waitForDocument(getCalendar) { _ in controller.goForward() }
+        try await waitForDocument(getAccount) { _ in controller.goForward() }
+        try await waitForDocument(getCalendar) { _ in controller.goForward() }
+
         // Exercise WebKit's own history path, including a POST entry whose URL
         // is identical to the later, explicitly loaded safe GET entry.
-        let coordinator = try XCTUnwrap(web.navigationDelegate as? EmbeddedCabinetWebView.Coordinator)
-        let historyDecision = expectation(description: "real coordinator rejects old POST history")
-        let probe = HistoryPolicyProbe(coordinator: coordinator, decision: historyDecision)
-        web.navigationDelegate = probe
-        _ = web.go(to: postItem)
-        await fulfillment(of: [historyDecision], timeout: 5)
-        web.navigationDelegate = coordinator
-        XCTAssertEqual(probe.policy, .cancel, "The actual coordinator must reject the old entry before dispatch")
-        XCTAssertEqual(probe.method, "POST")
-        for _ in 0..<250 {
-            if web.backForwardList.currentItem !== postItem, !web.isLoading { break }
-            try await Task.sleep(for: .milliseconds(20))
+        let historyDecision = XCTestExpectation(description: "real coordinator decision on old POST history")
+        var historyPolicy: WKNavigationActionPolicy?
+        var historyMethod: String?
+        probe.actionDecided = { action, policy in
+            guard action.targetFrame?.isMainFrame != false, action.request.url == postItem.url else { return }
+            historyPolicy = policy
+            historyMethod = action.request.httpMethod
+            historyDecision.fulfill()
         }
+        let historyLimit = deadline()
+        _ = web.go(to: postItem)
+        try await wait([historyDecision], by: historyLimit, step: "Old POST history")
+        probe.actionDecided = nil
+        XCTAssertEqual(historyPolicy, .cancel, "The actual coordinator must reject the old entry before dispatch")
+        XCTAssertEqual(historyMethod, "POST")
+        try await waitForWebKitIdle(by: historyLimit, step: "Old POST history")
         XCTAssertEqual(web.url, nextURL, "An old POST entry cannot become navigable because another entry used GET")
         XCTAssertFalse(web.backForwardList.currentItem === postItem)
-        XCTAssertEqual(requests.count("POST /desktop/settings/account"), 1, "Neither native navigation nor WebKit history may resubmit the form")
+        XCTAssertEqual(requests.count(postAccount), 1, "Neither native navigation nor WebKit history may resubmit the form")
         XCTAssertTrue(Self.sessionFixtureWebView(host) === web, "Ordinary requests preserve the live WebView")
 
         // A superseded safe request followed by a failed download does not
         // finish a new document or rehabilitate the preceding POST entry.
         let source = origin.appendingPathComponent("desktop/meetings/history-source")
-        _ = web.load(URLRequest(url: source))
-        try await waitForDocument("GET /desktop/meetings/history-source")
-        _ = try await web.evaluateJavaScript("document.forms[0].submit(); true")
-        try await waitForDocument("POST /desktop/meetings/history-source")
+        try await waitForDocument("GET \(source.path)") { _ in _ = web.load(URLRequest(url: source)) }
+        let postSource = "POST \(source.path)"
+        try await waitForDocument(postSource) { limit in
+            _ = try await evaluate(submitForm, by: limit, step: postSource)
+        }
         let sourcePost = try XCTUnwrap(web.backForwardList.currentItem)
         XCTAssertFalse(controller.canReload)
-        _ = web.load(URLRequest(url: origin.appendingPathComponent("desktop/meetings/history-pending")))
-        for _ in 0..<250 {
-            if requests.count("GET /desktop/meetings/history-pending") == 1 { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertEqual(requests.count("GET /desktop/meetings/history-pending"), 1)
+        let pendingURL = origin.appendingPathComponent("desktop/meetings/history-pending")
+        let pendingStarted = XCTestExpectation(description: "superseded GET provisional start")
+        probe.navigationStarted = { pendingStarted.fulfill() }
+        let pendingLimit = deadline()
+        let pending = try XCTUnwrap(web.load(URLRequest(url: pendingURL)))
+        try await wait([pendingHeld, pendingStarted], by: pendingLimit, step: "Held GET")
+        probe.navigationStarted = nil
+        XCTAssertTrue(probe.lastStartedNavigation === pending)
+        XCTAssertEqual(requests.count("GET \(pendingURL.path)"), 1)
         XCTAssertTrue(controller.isLoading)
-        _ = try await web.evaluateJavaScript("location.href='/api/v1/cabinet/meetings/history-source/downloads/summary'; true")
-        for _ in 0..<250 {
-            if requests.count("GET /api/v1/cabinet/meetings/history-source/downloads/summary") == 1,
-               !controller.isLoading, !web.isLoading { break }
-            try await Task.sleep(for: .milliseconds(20))
+
+        let download = origin.appendingPathComponent("api/v1/cabinet/meetings/history-source/downloads/summary")
+        let resourceDecision = XCTestExpectation(description: "failed download response decision")
+        var resourcePolicy: WKNavigationResponsePolicy?
+        var resourceStatus: Int?
+        probe.responseDecided = { response, policy in
+            guard response.isForMainFrame, response.response.url == download else { return }
+            resourcePolicy = policy
+            resourceStatus = (response.response as? HTTPURLResponse)?.statusCode
+            resourceDecision.fulfill()
         }
-        XCTAssertEqual(requests.count("GET /api/v1/cabinet/meetings/history-source/downloads/summary"), 1)
+        let resourceLimit = deadline()
+        _ = try await evaluate("location.href='\(download.path)'; true", by: resourceLimit, step: "Failed download")
+        try await wait([resourceDecision], by: resourceLimit, step: "Failed download")
+        probe.responseDecided = nil
+        try await waitForWebKitIdle(by: resourceLimit, step: "Failed download")
+        XCTAssertEqual(resourcePolicy, .cancel)
+        XCTAssertEqual(resourceStatus, 404)
+        XCTAssertEqual(requests.count("GET \(download.path)"), 1)
         XCTAssertFalse(controller.isLoading)
         XCTAssertTrue(web.backForwardList.currentItem === sourcePost, "A resource result leaves the POST document unchanged")
         XCTAssertFalse(controller.canReload, "An excluded resource cannot certify a document GET or make a POST replayable")
-        requests.cancelHeldConnection()
+    }
+
+    private nonisolated static func completeHistoryFixtureRequest(_ data: Data) throws -> String? {
+        guard data.count <= 32_768 else { throw HistoryFixtureFailure("Request exceeds fixture limit") }
+        guard let separator = data.range(of: Data("\r\n\r\n".utf8)) else { return nil }
+        let lines = String(decoding: data[..<separator.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
+        let requestLine = lines[0].split(separator: " ")
+        guard requestLine.count == 3 else { throw HistoryFixtureFailure("Invalid fixture request line") }
+        // A WebKit form's body can arrive in a later receive than its headers.
+        // The fixture only serves one Content-Length-framed request per connection.
+        var length: Int?
+        for line in lines.dropFirst() {
+            let field = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            switch field.first?.lowercased() {
+            case "transfer-encoding":
+                throw HistoryFixtureFailure("Unexpected transfer encoding in fixture request")
+            case "content-length":
+                guard field.count == 2, length == nil,
+                      let value = Int(field[1].trimmingCharacters(in: .whitespaces)),
+                      (0...(32_768 - separator.upperBound)).contains(value) else {
+                    throw HistoryFixtureFailure("Invalid fixture request length")
+                }
+                length = value
+            default:
+                break
+            }
+        }
+        if requestLine[0] == "POST", length == nil {
+            throw HistoryFixtureFailure("Missing fixture POST length")
+        }
+        let expected = length ?? 0
+        let received = data.endIndex - separator.upperBound
+        guard received <= expected else { throw HistoryFixtureFailure("Unexpected data after fixture request") }
+        return received == expected ? requestLine.prefix(2).joined(separator: " ") : nil
     }
 
     private nonisolated static func receiveHistoryFixtureRequest(
-        _ connection: NWConnection, buffered: Data = Data(), requests: SessionBoundaryRequests
+        _ connection: NWConnection, buffered: Data = Data(), requests: SessionBoundaryRequests,
+        initialHeld: XCTestExpectation, pendingHeld: XCTestExpectation
     ) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { data, _, complete, error in
             var received = buffered; received.append(data ?? Data())
             if received.isEmpty, complete || error != nil { connection.cancel(); return }
-            guard let request = String(data: received, encoding: .utf8), request.contains("\r\n\r\n") else {
-                guard !complete, error == nil, received.count < 32_768 else {
-                    XCTFail("Incomplete synthetic history request"); connection.cancel(); return
+            do {
+                guard error == nil else { throw HistoryFixtureFailure("Fixture request receive failed") }
+                guard let key = try completeHistoryFixtureRequest(received) else {
+                    guard !complete else { throw HistoryFixtureFailure("Incomplete synthetic history request") }
+                    receiveHistoryFixtureRequest(connection, buffered: received, requests: requests,
+                                                 initialHeld: initialHeld, pendingHeld: pendingHeld)
+                    return
                 }
-                receiveHistoryFixtureRequest(connection, buffered: received, requests: requests)
-                return
+                guard ["GET /desktop/settings/account", "POST /desktop/settings/account", "GET /desktop/settings/integrations/calendar",
+                       "GET /desktop/meetings/history-source", "POST /desktop/meetings/history-source",
+                       "GET /desktop/meetings/history-pending", "GET /api/v1/cabinet/meetings/history-source/downloads/summary"].contains(key) else {
+                    throw HistoryFixtureFailure("Unexpected synthetic history route")
+                }
+                let count = requests.record(key)
+                if key == "GET /desktop/meetings/history-pending" {
+                    guard count == 1 else { throw HistoryFixtureFailure("Duplicate held history request") }
+                    requests.hold(connection)
+                    pendingHeld.fulfill()
+                    return
+                }
+                let path = key.split(separator: " ").last!
+                let html = "<!doctype html><body data-result='\(key)'><form method='post' action='\(path)'><input name='synthetic' value='yes'></form></body>"
+                let status = key.contains("/downloads/") ? "404 Not Found" : "200 OK"
+                let response = Data("HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)".utf8)
+                if key == "GET /desktop/settings/account", count == 1 {
+                    // The first document cannot finish before the observer is installed.
+                    requests.hold(connection, response: response)
+                    initialHeld.fulfill()
+                    return
+                }
+                connection.send(content: response, contentContext: .finalMessage, completion: .contentProcessed { error in
+                    if let error { XCTFail("Synthetic history response failed: \(error)") }
+                    connection.cancel()
+                })
+            } catch {
+                XCTFail(error.localizedDescription)
+                connection.cancel()
             }
-            let key = request.components(separatedBy: "\r\n")[0].split(separator: " ").prefix(2).joined(separator: " ")
-            guard ["GET /desktop/settings/account", "POST /desktop/settings/account", "GET /desktop/settings/integrations/calendar",
-                   "GET /desktop/meetings/history-source", "POST /desktop/meetings/history-source",
-                   "GET /desktop/meetings/history-pending", "GET /api/v1/cabinet/meetings/history-source/downloads/summary"].contains(key) else {
-                XCTFail("Unexpected synthetic history route"); connection.cancel(); return
-            }
-            _ = requests.record(key)
-            if key == "GET /desktop/meetings/history-pending" { requests.hold(connection); return }
-            let path = key.split(separator: " ").last!
-            let html = "<!doctype html><body data-result='\(key)'><form method='post' action='\(path)'><input name='synthetic' value='yes'></form></body>"
-            let status = key.contains("/downloads/") ? "404 Not Found" : "200 OK"
-            let response = "HTTP/1.1 \(status)\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)"
-            connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
         }
     }
 
@@ -1416,20 +1566,23 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
         XCTAssertEqual(DesktopCabinetAccessibilityIdentifier.navigationHome, "desktop-cabinet-navigation-home")
     }
 
-    func testNativeNavigationHintsShowHumanReadableShortcutCombinations() throws {
-        XCTAssertEqual(DesktopCabinetNavigationShortcut.hint(for: KeyEquivalent("0")), "⌘0")
-        XCTAssertEqual(DesktopCabinetNavigationShortcut.hint(for: KeyEquivalent("[")), "⌘[")
-        XCTAssertEqual(DesktopCabinetNavigationShortcut.hint(for: KeyEquivalent("]")), "⌘]")
-        XCTAssertEqual(DesktopCabinetNavigationShortcut.hint(for: KeyEquivalent("r")), "⌘R")
-        XCTAssertFalse(DesktopCabinetNavigationShortcut.hint(for: KeyEquivalent("r")).contains("KeyEquivalent"))
-
-        let source = try String(
-            contentsOf: Self.repositoryRoot().appendingPathComponent(
-                "apps/macos/RecApp/Sources/Cabinet/DesktopCabinetWorkspaceView.swift"
-            ),
-            encoding: .utf8
+    func testNativeNavigationShortcutsAreHumanReadableAndUnique() {
+        XCTAssertEqual(
+            DesktopCabinetNavigationShortcut.allCases.map(\.hint),
+            ["⇧⌘H", "⌘[", "⌘]", "⌘R"]
         )
-        XCTAssertFalse(source.contains("String(describing: shortcut)"), "No service text in user-facing hints")
+        let combinations = DesktopCabinetNavigationShortcut.allCases.map {
+            "\($0.key.character)|\($0.modifiers.rawValue)"
+        }
+        XCTAssertEqual(Set(combinations).count, combinations.count)
+        for item in WorkspaceZoomMenu.items {
+            XCTAssertFalse(
+                DesktopCabinetNavigationShortcut.allCases.contains {
+                    $0.key.character == Character(item.keyEquivalent) && $0.modifiers == .command
+                },
+                "navigation shortcut conflicts with zoom shortcut \(item.title)"
+            )
+        }
     }
 
     func testSharedNavigationContractCoversEveryCabinetSection() throws {
@@ -2293,23 +2446,84 @@ private final class ProviderPolicyProbe: NSObject, @preconcurrency WKNavigationD
     }
 }
 
+private struct HistoryFixtureFailure: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
 @MainActor
-private final class HistoryPolicyProbe: NSObject, @preconcurrency WKNavigationDelegate {
+private final class HistoryNavigationProbe: NSObject, @preconcurrency WKNavigationDelegate {
     let coordinator: EmbeddedCabinetWebView.Coordinator
-    let decision: XCTestExpectation
-    var policy: WKNavigationActionPolicy?
-    var method: String?
-    init(coordinator: EmbeddedCabinetWebView.Coordinator, decision: XCTestExpectation) {
-        self.coordinator = coordinator; self.decision = decision
+    var lastStartedNavigation: WKNavigation?
+    var allowsUnobservedStart = false
+    private(set) var lastEvent = "waiting for initial document"
+    var navigationStarted: (() -> Void)?
+    var documentEnded: ((String?) -> Void)?
+    var actionDecided: ((WKNavigationAction, WKNavigationActionPolicy) -> Void)?
+    var responseDecided: ((WKNavigationResponse, WKNavigationResponsePolicy) -> Void)?
+
+    init(coordinator: EmbeddedCabinetWebView.Coordinator) { self.coordinator = coordinator }
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || coordinator.responds(to: selector)
     }
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+    override func forwardingTarget(for selector: Selector!) -> Any? { coordinator }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        coordinator.webView(webView, didStartProvisionalNavigation: navigation)
+        lastStartedNavigation = navigation
+        lastEvent = "provisional start"
+        navigationStarted?()
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        coordinator.webView(webView, didFinish: navigation)
+        lastEvent = "document finished"
+        if belongsToDocument(navigation) { endDocument() }
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        coordinator.webView(webView, didFail: navigation, withError: error)
+        recordFailure("committed", navigation: navigation, error: error)
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        coordinator.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
+        recordFailure("provisional", navigation: navigation, error: error)
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        coordinator.webViewWebContentProcessDidTerminate(webView)
+        lastEvent = "web content process terminated"
+        endDocument(lastEvent)
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping EmbeddedCabinetNavigationDecisionHandler) {
-        coordinator.webView(webView, decidePolicyFor: navigationAction) { policy in
-            self.method = navigationAction.request.httpMethod
-            self.policy = policy
+        coordinator.webView(webView, decidePolicyFor: action) { policy in
             decisionHandler(policy)
-            self.decision.fulfill()
+            self.lastEvent = "action policy \(policy.rawValue)"
+            self.actionDecided?(action, policy)
         }
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping EmbeddedCabinetNavigationResponseDecisionHandler) {
+        coordinator.webView(webView, decidePolicyFor: response) { policy in
+            decisionHandler(policy)
+            self.lastEvent = "response policy \(policy.rawValue)"
+            self.responseDecided?(response, policy)
+        }
+    }
+    private func recordFailure(_ phase: String, navigation: WKNavigation?, error: Error) {
+        let nsError = error as NSError
+        lastEvent = "\(phase) navigation failed (\(nsError.domain) \(nsError.code))"
+        if belongsToDocument(navigation) { endDocument(lastEvent) }
+    }
+    private func belongsToDocument(_ navigation: WKNavigation?) -> Bool {
+        // Only the first load can have started before the probe; its response was held.
+        guard let lastStartedNavigation else { return allowsUnobservedStart }
+        return lastStartedNavigation === navigation
+    }
+    private func endDocument(_ error: String? = nil) {
+        let observer = documentEnded
+        documentEnded = nil
+        observer?(error)
     }
 }
 

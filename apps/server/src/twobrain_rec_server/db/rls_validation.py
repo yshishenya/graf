@@ -124,6 +124,8 @@ RLS_OPERATOR_TABLES = frozenset(
 # remain in the same production RLS truth inventory as the original MVP tables.
 RLS_BILLING_TABLES = frozenset(
     {
+        "billing_receipt_identities",
+        "billing_receipt_observation_deltas",
         "billing_reconciliation_observations",
         "billing_registry_imports",
         "billing_registry_gaps",
@@ -141,6 +143,8 @@ RLS_BILLING_TABLES = frozenset(
         "usage_reservations",
         "usage_ledger_entries",
         "storage_reservations",
+        "storage_notification_states",
+        "storage_notification_scan",
         "time_credit_ledger_entries",
         "billing_audit_events",
         "billing_notification_deliveries",

@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -77,8 +80,51 @@ def test_cd_exposes_reuse_contract_for_authoritative_full_evidence() -> None:
 
 def test_ci_runs_governance_suite_for_process_contract_changes() -> None:
     script = (ROOT / "infra/scripts/ci-local.sh").read_text(encoding="utf-8")
-    assert 'run_step "governance tests" pytest -q tests/governance' in script
+    assert 'run_step "governance tests" "${governance_pytest[@]}" tests/governance' in script
+    assert 'governance_pytest=(pytest -q)' in script
+    assert 'governance_pytest+=(-n 4)' in script
+    assert "if pytest_supports_xdist; then" in script
+    assert "pytest --help 2>/dev/null | grep" not in script
     assert '[[ "$path" == tests/governance/* ]] && has_governance_tests=1' in script
+
+
+def _xdist_detector() -> str:
+    script = (ROOT / "infra/scripts/ci-local.sh").read_text(encoding="utf-8")
+    match = re.search(r"^pytest_supports_xdist\(\) \{\n.*?^\}\n", script, re.MULTILINE | re.DOTALL)
+    assert match, "pytest_supports_xdist() is missing from ci-local.sh"
+    return match.group(0)
+
+
+@pytest.mark.parametrize("has_xdist", [True, False])
+def test_xdist_detection_survives_pipefail_and_a_long_help_text(tmp_path: Path, has_xdist: bool) -> None:
+    """Run the real detector under `pipefail` against a help text longer than a pipe buffer.
+
+    `main` in ci-local.sh runs with `pipefail`.  A `pytest --help | grep -q` probe then
+    sees SIGPIPE as soon as grep exits on its first match and reports an installed
+    pytest-xdist as missing, which silently kept the hosted governance suite serial.
+    """
+    fake = tmp_path / "pytest"
+    option = '  echo "  -n numprocesses, --numprocesses=numprocesses"\n' if has_xdist else ""
+    fake.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "$1" == "--help" ]]; then\n'
+        "  echo usage\n"
+        f"{option}"
+        # Far more output than a pipe holds: the writer is still running after a
+        # `grep -q` would already have exited.
+        '  for i in $(seq 1 40000); do echo "filler option line $i"; done\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-c", f"set -uo pipefail\n{_xdist_detector()}\npytest_supports_xdist\nprintf 'rc=%s' $?"],
+        env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.stdout.strip() == ("rc=0" if has_xdist else "rc=1"), result.stdout + result.stderr
 
 
 def test_ci_checks_shell_syntax_for_macos_changes_and_full_runs() -> None:
@@ -166,3 +212,122 @@ def test_dev_installer_parses_and_validates_both_loopback_origins() -> None:
     assert "urlsplit" in script
     assert "GRAF_CABINET_BASE_URL" in script and "GRAF_UPLOAD_BASE_URL" in script
     assert "parsed.username" in script and "parsed.hostname" in script
+
+
+def _f301():
+    import importlib.util
+    from pathlib import Path as _Path
+
+    path = _Path(__file__).resolve().parents[2] / "scripts" / "ci_pr_selection.py"
+    spec = importlib.util.spec_from_file_location("ci_pr_selection", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_f301_known_areas_select_their_control_files():
+    selection = _f301().select(
+        [
+            "apps/server/src/twobrain_rec_server/db/migrations/versions/0113_x.py",
+            "apps/server/src/twobrain_rec_server/billing/renewal_charge.py",
+            "apps/server/src/twobrain_rec_server/public/consent.py",
+            "apps/server/src/twobrain_rec_server/cabinet/static/summary-sharing.js",
+            "apps/macos/RecApp/Sources/Buffering/LocalRecordingFootprint.swift",
+        ]
+    )
+    assert {group["name"] for group in selection["groups"]} == {"db", "billing", "analytics", "sharing", "macos"}
+    assert "tests/integration/test_postgres_migrations.py" in selection["tests"]
+    assert "tests/integration/test_billing_rls.py" in selection["tests"]
+    assert "tests/integration/test_meeting_comments_browser.py" in selection["tests"]
+    assert "tests/contract/test_account_routes.py" in selection["tests"]
+    assert selection["expanded_all"] is False
+
+
+def test_f301_unknown_shared_path_expands_to_all_control_files():
+    module = _f301()
+    selection = module.select(["apps/server/src/twobrain_rec_server/shared/new_helper.py"])
+    assert selection["expanded_all"] is True
+    assert set(module.CONTROL_FILES) <= set(selection["tests"])
+    assert selection["joint_scenarios"] == list(module.JOINT_SCENARIOS)
+
+
+def test_f301_rename_and_deletion_use_both_paths():
+    module = _f301()
+    renamed = module.select(
+        [
+            "apps/server/src/twobrain_rec_server/billing/old.py",
+            "apps/server/src/twobrain_rec_server/billing/new.py",
+        ]
+    )
+    assert "tests/integration/test_billing_rls.py" in renamed["tests"]
+    deleted = module.select(["apps/server/src/twobrain_rec_server/db/models/meeting.py"])
+    assert "tests/integration/test_postgres_migrations.py" in deleted["tests"]
+
+
+def test_f301_empty_and_docs_only_stay_empty_and_base_error_is_not_empty():
+    module = _f301()
+    for paths in ([], ["docs/agent-guidance/release-and-validation.md"], ["changes/unreleased/F301.yaml"]):
+        selection = module.select(paths)
+        assert selection["tests"] == [] and selection["expanded_all"] is False
+    try:
+        module.select(["apps/server/src/twobrain_rec_server/billing/x.py"], base_available=False)
+    except ValueError as exc:
+        assert str(exc) == "base_unavailable"
+    else:
+        raise AssertionError("unavailable base accepted as an empty selection")
+    try:
+        module.select(["../escape"])
+    except ValueError as exc:
+        assert str(exc) == "unsupported_changed_path"
+    else:
+        raise AssertionError("unsafe path accepted")
+
+
+def test_f301_selection_never_drops_existing_groups_or_joint_scenarios():
+    module = _f301()
+    selection = module.select(
+        ["apps/server/src/twobrain_rec_server/api/product_analytics.py"]
+    )
+    # The existing openapi group still owns the API contract; F301 only adds.
+    assert "tests/contract/test_product_analytics_measurement_contract.py" in selection["tests"]
+    expanded = module.select(["apps/server/src/twobrain_rec_server/shared/x.py"])
+    for target in module.JOINT_SCENARIOS:
+        assert target in expanded["tests"]
+    assert len(set(expanded["tests"])) == len(expanded["tests"])
+
+
+def test_f301_trial_is_off_by_default_and_only_adds_when_enabled(monkeypatch):
+    import importlib.util
+    from pathlib import Path as _Path
+
+    path = _Path(__file__).resolve().parents[2] / "scripts" / "ci-behavior-tests.py"
+    spec = importlib.util.spec_from_file_location("ci_behavior_tests", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    paths = ["apps/server/src/twobrain_rec_server/billing/renewal_charge.py"]
+    monkeypatch.delenv("GRAF_CI_F301_SELECTION", raising=False)
+    default = module.select_tests(paths, [])
+    assert default["joint_scenarios"] == []
+    assert all(not group["name"].startswith("f301-") for group in default["groups"])
+    monkeypatch.setenv("GRAF_CI_F301_SELECTION", "1")
+    trial = module.select_tests(paths, [])
+    assert any(group["name"] == "f301-billing" for group in trial["groups"])
+    assert "tests/integration/test_billing_rls.py" in trial["tests"]
+    assert trial["next_gate"] == "f301_trial_shadow"
+    assert trial["coverage"] == "partial"
+    # Trial never removes a default proof or its database requirement.
+    assert set(default["tests"]) <= set(trial["tests"])
+    assert "PostgreSQL" in trial["environment"]
+
+
+def test_f301_trial_database_requirement_is_shared_with_execution():
+    import importlib.util
+    from pathlib import Path as _Path
+
+    path = _Path(__file__).resolve().parents[2] / "scripts" / "ci-behavior-tests.py"
+    spec = importlib.util.spec_from_file_location("ci_behavior_tests_exec", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    billing = ["tests/integration/test_billing_rls.py"]
+    assert module.requires_database(billing) is True
+    assert module.requires_database(["tests/contract/test_copy_convention_contract.py"]) is False

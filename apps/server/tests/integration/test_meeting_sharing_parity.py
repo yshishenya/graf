@@ -3,6 +3,8 @@
 import asyncio
 import re
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from hashlib import sha256
 from html import unescape
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -11,7 +13,8 @@ import pytest
 from sqlalchemy import select
 
 from tests.contract.test_ingest_openapi_contract import auth_headers
-from tests.fakes.auth_contexts import WORKSPACE_ID
+from tests.fakes.auth_contexts import PERSONAL_WORKSPACE_ID, WORKSPACE_ID
+from tests.fixtures.artifacts import track_descriptor
 from tests.fixtures.cabinet import SAFE_TRANSCRIPT_TEXT
 from tests.fixtures.cabinet_access import (
     SHARED_USER_ID,
@@ -19,8 +22,26 @@ from tests.fixtures.cabinet_access import (
     add_workspace_user,
     set_artifact_policy,
 )
+from tests.fixtures.processing import apply_job_worker_scope
+from tests.integration.test_playback_normalization_media_matrix import _pipeline, _run_ffmpeg
 from tests.integration.test_summary_sharing import prepare
-from twobrain_rec_server.db.models import Meeting, MeetingShareGrant, ProcessingResult
+from twobrain_rec_server.db.models import (
+    DiarizationSegment,
+    MediaRevision,
+    MediaScribeJob,
+    Meeting,
+    MeetingOutcomeItem,
+    MeetingOutcomeSet,
+    MeetingShareGrant,
+    MeetingShareInvitation,
+    MeetingSummarySlot,
+    PlaybackNormalizationJob,
+    ProcessingResult,
+    ProcessingWorkflow,
+    TrackArtifact,
+    TranscriptSegment,
+)
+from twobrain_rec_server.normalization.service import run_normalization_job
 
 
 def publish(client, meeting, template, scope="full_meeting"):
@@ -86,6 +107,7 @@ def test_full_reader_and_explicit_scope_preserve_legacy(client, tmp_path):
         "speakers",
         "media_version",
         "playback_available",
+        "summary_source_stale",
     }
     full = response.json()
     keys = {speaker["speaker_key"] for speaker in full["speakers"]}
@@ -141,25 +163,319 @@ def test_public_playback_ranges_revoke_and_media_fence(client, tmp_path):
     assert client.get(path).status_code == 404
 
 
-def test_audience_transitions_preserve_addressed_grants(client, tmp_path):
+@pytest.mark.parametrize(("revision_duration", "expected"), [(None, 60), (0, 0), (24, 24), (90, 90)])
+def test_full_reader_uses_revision_duration_with_legacy_fallback(client, tmp_path, revision_duration, expected):
     meeting, template = prepare(client, tmp_path)
+    add_retained_playback_m4a(client, meeting, b"synthetic-duration")
+
+    async def set_duration():
+        async with client.app_state["sessionmaker"]() as db:
+            from twobrain_rec_server.cabinet.public_sharing import current_media
+            row = await db.get(Meeting, meeting)
+            row.duration_seconds = 60
+            revision, _, _ = await current_media(db, meeting=row)
+            assert revision is not None
+            revision.duration_seconds = revision_duration
+            await db.commit()
+
+    asyncio.run(set_duration())
+    _, path = publish(client, meeting, template)
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.json()["duration_seconds"] == expected
+
+
+@pytest.mark.parametrize("duration", [24, 90])
+def test_public_playback_uses_the_versioned_revision_before_outcomes(client, tmp_path, duration):
+    meeting, template = prepare(client, tmp_path)
+    async def align_fixture_duration():
+        async with client.app_state["sessionmaker"]() as db:
+            row = await db.get(Meeting, meeting)
+            row.duration_seconds = 60
+            await db.commit()
+
+    asyncio.run(align_fixture_duration())
+    original_bytes = add_retained_playback_m4a(client, meeting, b"synthetic-original")
+    _, path = publish(client, meeting, template)
+    original = client.get(path).json()
+    version_a = original["media_version"]
+    assert original["playback_available"] and original["transcript"]
+    assert original["summary_sections"] or original["protocol"]
+    playback = path.replace("?", "/playback?") + "&media_version="
+    assert client.get(playback + version_a).content == original_bytes
+
+    async def storage_used():
+        from twobrain_rec_server.billing.storage import project_active_playback_storage
+        async with client.app_state["sessionmaker"]() as db:
+            return (await project_active_playback_storage(
+                db, workspace_id=WORKSPACE_ID, capacity_bytes=250_000_000,
+            )).used_bytes
+
+    used_before = asyncio.run(storage_used())
+    owner_playback = f"/api/v1/cabinet/meetings/{meeting}/playback"
+
+    def assert_blocked(version, code):
+        for headers in ({}, {"Range": "bytes=0-7"}):
+            response = client.get(playback + version, headers=headers)
+            assert response.status_code == 409 and response.json()["code"] == code
+            assert "content-range" not in response.headers
+            assert response.headers["content-type"] != "audio/mp4"
+
+    def assert_playback(version, expected):
+        response = client.get(playback + version)
+        assert response.status_code == 200 and response.content == expected
+        response = client.get(playback + version, headers={"Range": "bytes=32-95"})
+        assert response.status_code == 206 and response.content == expected[32:96]
+        assert response.headers["content-range"] == f"bytes 32-95/{len(expected)}"
+
+    session = client.post(
+        f"/api/v1/meetings/{meeting}/media-revisions/upload-sessions",
+        headers=auth_headers(),
+        json={
+            "local_media_revision_id": "f292-t004-synthetic-b",
+            "source_kind": "reprocess",
+            "duration_seconds": duration,
+            "expected_tracks": ["manifest", "media"],
+        },
+    )
+    assert session.status_code == 202, (session.status_code, session.json().get("code"))
+    session_id = session.json()["upload_session"]["session_id"]
+    async def assert_revision_duration():
+        async with client.app_state["sessionmaker"]() as db:
+            row = await db.get(MediaRevision, session.json()["media_revision"]["media_revision_id"])
+            assert row.duration_seconds == duration
+            assert (await db.get(Meeting, meeting)).duration_seconds == 60
+
+    asyncio.run(assert_revision_duration())
+    replacement_audio = tmp_path / "replacement.wav"
+    _run_ffmpeg(["-f", "lavfi", "-i", f"sine=frequency=660:sample_rate=16000:duration={duration}",
+                 "-c:a", "pcm_s16le", str(replacement_audio)])
+    tracks = []
+    for role, data in {
+        "manifest": b"{}",
+        "media": replacement_audio.read_bytes(),
+    }.items():
+        upload = client.put(
+            f"/api/v1/upload-sessions/{session_id}/tracks/{role}/parts/0",
+            headers=auth_headers() | {"X-Byte-Offset": "0", "X-Content-SHA256": sha256(data).hexdigest()},
+            content=data,
+        )
+        assert upload.status_code == 200, (role, upload.status_code)
+        tracks.append(track_descriptor(role, data=data, duration_seconds=duration))
+    accepted = client.post(
+        f"/api/v1/upload-sessions/{session_id}/finalize",
+        headers=auth_headers(),
+        json={"manifest_sha256": tracks[0]["sha256"], "tracks": tracks, "archive_audio": True},
+    )
+    assert accepted.status_code == 200, (accepted.status_code, accepted.json().get("code"))
+    revision_b = accepted.json()["meeting"]["media_revision"]
+    assert revision_b["revision_number"] == 2 and revision_b["status"] == "accepted"
+
+    asyncio.run(assert_revision_duration())
+    pending = client.get(path).json()
+    assert pending["duration_seconds"] == duration
+    version_b = pending["media_version"]
+    assert version_b != version_a
+    assert_blocked(version_a, "shared_media_changed")
+    assert_blocked(version_b, "playback_unavailable")
+    assert not pending["playback_available"] and not pending["transcript"] and not pending["speakers"]
+    assert "data-playback-shell" not in client.get(path, headers={"Accept": "text/html"}).text
+
+    async def normalize_replacement():
+        async with client.app_state["sessionmaker"]() as db:
+            job = await db.scalar(
+                select(PlaybackNormalizationJob)
+                .join(MediaRevision, MediaRevision.id == PlaybackNormalizationJob.media_revision_id)
+                .where(MediaRevision.meeting_id == UUID(str(meeting)), MediaRevision.revision_number == 2)
+            )
+            assert job is not None and job.planned_action == "normalize_source"
+            await apply_job_worker_scope(db, job)
+            return await run_normalization_job(
+                db=db, storage=client.app_state["storage"], job_id=job.id,
+                work_directory=tmp_path, pipeline=_pipeline(),
+            )
+
+    execution = asyncio.run(normalize_replacement())
+    assert execution.derivation_kind == "single_source_transcode"
+
+    async def published_artifact():
+        async with client.app_state["sessionmaker"]() as db:
+            canonical = await db.get(TrackArtifact, execution.canonical_track_artifact_id)
+            revision = await db.get(MediaRevision, canonical.media_revision_id)
+            assert revision.revision_number == 2 and revision.status == "accepted"
+            assert canonical.status == "stored" and canonical.validated_at is not None
+            assert canonical.derivation_kind == "single_source_transcode"
+            assert canonical.duration_seconds == duration
+            assert revision.duration_seconds == duration
+            body = client.app_state["storage"].get_bytes(canonical.storage_object_key)
+            assert body[4:8] == b"ftyp" and body != original_bytes
+            assert sha256(body).hexdigest() == canonical.sha256
+            return body
+    replacement_bytes = asyncio.run(published_artifact())
+    ready = client.get(path).json()
+    assert ready["duration_seconds"] == duration
+    assert ready["media_version"] == version_b and ready["playback_available"]
+    assert not ready["transcript"] and not ready["speakers"]
+    assert_playback(version_b, replacement_bytes)
+    # Quota switches to B while the accepted outcome reader still needs A.
+    assert asyncio.run(storage_used()) == used_before - len(original_bytes) + len(replacement_bytes)
+    owner_audio = client.get(owner_playback, headers=auth_headers())
+    assert owner_audio.status_code == 200 and owner_audio.content == original_bytes
+
+    async def seed_result_and_outcomes():
+        # This fixture defines the state after publication; it does not test publication writers.
+        async with client.app_state["sessionmaker"]() as db:
+            canonical = await db.get(TrackArtifact, execution.canonical_track_artifact_id)
+            common = {"workspace_id": canonical.workspace_id, "meeting_id": meeting,
+                      "media_revision_id": canonical.media_revision_id}
+            input_media = await db.scalar(select(TrackArtifact).filter_by(**common, track_role="media"))
+            workflow = ProcessingWorkflow(**common, workflow_id="synthetic-published-replacement",
+                                          status="processed", attempt_ordinal=1)
+            db.add(workflow)
+            await db.flush()
+            job = MediaScribeJob(**common, processing_workflow_id=workflow.id,
+                                 external_job_id="fixture-replacement-job", status="ready",
+                                 request_mode="single_track", source_track_artifact_id=input_media.id)
+            db.add(job)
+            await db.flush()
+            result = ProcessingResult(**common, mediascribe_job_id=job.id, processing_workflow_id=workflow.id,
+                                      status="imported", transcript_status="available", diarization_status="available",
+                                      segment_count=1, diarization_segment_count=1, language="ru",
+                                      source_result_hash="synthetic-replacement-result", imported_at=datetime.now(UTC))
+            db.add(result)
+            await db.flush()
+            segment = {"workspace_id": canonical.workspace_id, "meeting_id": meeting, "processing_result_id": result.id,
+                       "sequence": 0, "start_seconds": Decimal(duration - 3), "end_seconds": Decimal(duration - 2),
+                       "text": "Проверка новой версии.", "source_role": "mixed"}
+            transcript = TranscriptSegment(**segment)
+            db.add_all([transcript, DiarizationSegment(**segment, speaker_label="Speaker 1")])
+            slot = await db.scalar(select(MeetingSummarySlot).filter_by(
+                workspace_id=canonical.workspace_id, meeting_id=meeting, is_meeting_default=True,
+            ))
+            assert slot is not None
+            outcome = MeetingOutcomeSet(**common, processing_result_id=result.id, status="available",
+                summary_state="available", generator_version="synthetic-replacement",
+                template_key=slot.template_key, template_version=1, revision_state="accepted",
+                source_result_hash=result.source_result_hash, accepted_at=datetime.now(UTC))
+            db.add(outcome)
+            await db.flush()
+            db.add(MeetingOutcomeItem(
+                workspace_id=canonical.workspace_id, meeting_id=meeting, outcome_set_id=outcome.id,
+                category="summary", sequence=0, state="available", text="Новый итог.",
+                source_refs_json=[{"transcript_segment_id": str(transcript.id)}],
+            ))
+            await db.commit()
+            return slot.id, outcome.id
+    slot_id, outcome_id = asyncio.run(seed_result_and_outcomes())
+    with_old_outcomes = client.get(path).json()
+    version_result_b = with_old_outcomes["media_version"]
+    assert version_result_b not in (version_a, version_b)
+    assert with_old_outcomes["transcript"][0]["start_ms"] == (duration - 3) * 1000
+    assert with_old_outcomes["transcript"][0]["text"] == "Проверка новой версии."
+    assert with_old_outcomes["summary_sections"] or with_old_outcomes["protocol"]
+    assert with_old_outcomes["summary_source_stale"] is True
+    old_outcomes_html = client.get(path, headers={"Accept": "text/html"}).text
+    assert "По предыдущей версии расшифровки" in old_outcomes_html
+    old_outcomes_panel = old_outcomes_html.split('id="outcomes"', 1)[1].split("</section>", 1)[0]
+    assert "Сохранённый итог." in old_outcomes_panel and "data-public-seek" not in old_outcomes_panel
+    assert "data-public-seek" in old_outcomes_html
+    assert_blocked(version_b, "shared_media_changed")
+    assert_playback(version_result_b, replacement_bytes)
+
+    async def publish_outcomes():
+        async with client.app_state["sessionmaker"]() as db:
+            slot = await db.get(MeetingSummarySlot, slot_id)
+            slot.current_outcome_set_id = outcome_id
+            await db.commit()
+
+    asyncio.run(publish_outcomes())
+    aligned = client.get(path).json()
+    assert aligned["media_version"] == version_result_b and aligned["summary_source_stale"] is False
+    assert aligned["summary_sections"] == [
+        {"category": "summary", "text": "Новый итог.", "sources": [{"start_ms": (duration - 3) * 1000, "time": f"{(duration - 3) // 60}:{(duration - 3) % 60:02d}"}]},
+    ]
+    assert "По предыдущей версии расшифровки" not in client.get(
+        path, headers={"Accept": "text/html"},
+    ).text
+    assert_playback(version_result_b, replacement_bytes)
+    owner_audio = client.get(owner_playback, headers=auth_headers())
+    assert owner_audio.status_code == 200 and owner_audio.content == replacement_bytes
+    assert asyncio.run(storage_used()) == used_before - len(original_bytes) + len(replacement_bytes)
+
+
+@pytest.mark.parametrize(("first", "second"), [("workspace", "link"), ("link", "workspace")])
+def test_audience_transitions_preserve_addressed_access(client, tmp_path, first, second):
+    meeting, template = prepare(client, tmp_path)
+    meeting_id = UUID(str(meeting))
     add_workspace_user(client)
     client.app.state.settings.share_workspace_audience_enabled = True
+    expires_at = datetime.now(UTC) + timedelta(days=2)
+    base = f"/api/v1/cabinet/meetings/{meeting_id}"
     addressed = client.post(
-        f"/api/v1/cabinet/meetings/{meeting}/shares",
+        base + "/shares",
         headers=auth_headers(),
         json={
             "audience_type": "user",
             "audience_id": str(SHARED_USER_ID),
             "content_scope": "full_meeting",
-            "can_download": False,
+            "can_comment": True,
+            "can_download": True,
             "can_export": False,
+            "expires_at": expires_at.isoformat(),
         },
     )
     assert addressed.status_code == 201, addressed.text
-    url = f"/api/v1/cabinet/meetings/{meeting}/sharing/general-access"
-    state = client.get(url, headers=auth_headers()).json()
-    for audience in ("workspace", "link", "invite_only"):
+    grant_id = UUID(addressed.json()["grant"]["grant_id"])
+
+    async def seed_invitation():
+        async with client.app_state["sessionmaker"]() as db:
+            owner = await db.get(Meeting, meeting_id)
+            invitation = MeetingShareInvitation(
+                workspace_id=WORKSPACE_ID,
+                meeting_id=meeting_id,
+                invited_by_user_id=owner.created_by_user_id,
+                normalized_address_hash="synthetic-f292-recipient",
+                encrypted_delivery_address="synthetic-ciphertext",
+                token_hash="synthetic-f292-invitation",
+                status="pending",
+                expires_at=expires_at,
+            )
+            db.add(invitation)
+            await db.flush()
+            invitation_id = invitation.id
+            await db.commit()
+            return invitation_id
+
+    invitation_id = client.portal.call(seed_invitation)
+
+    async def check(audience):
+        async with client.app_state["sessionmaker"]() as db:
+            grants = (await db.scalars(
+                select(MeetingShareGrant).where(
+                    MeetingShareGrant.meeting_id == meeting_id,
+                    MeetingShareGrant.status == "active",
+                )
+            )).all()
+            assert sorted(g.audience_type for g in grants) == (
+                ["user"] if audience == "invite_only" else sorted([audience, "user"])
+            )
+            grant = next(g for g in grants if g.audience_type == "user")
+            assert (grant.id, grant.audience_id) == (grant_id, SHARED_USER_ID)
+            assert (grant.content_scope, grant.expires_at) == ("full_meeting", expires_at)
+            assert (grant.can_comment, grant.can_edit, grant.can_download, grant.can_export) == (
+                True, False, True, False,
+            )
+            invitation = await db.get(MeetingShareInvitation, invitation_id)
+            assert invitation is not None and invitation.meeting_id == meeting_id
+            assert (invitation.status, invitation.expires_at) == ("pending", expires_at)
+
+    url = base + "/sharing/general-access"
+    initial = client.get(url, headers=auth_headers())
+    assert initial.status_code == 200
+    state = initial.json()
+    assert state["audience"] == "invite_only"
+    client.portal.call(check, "invite_only")
+    for audience in (first, second, "invite_only"):
         response = client.post(
             url,
             headers=auth_headers(),
@@ -171,30 +487,53 @@ def test_audience_transitions_preserve_addressed_grants(client, tmp_path):
             },
         )
         assert response.status_code == 200, response.text
-        state = response.json()
-        if audience == "workspace":
+        changed = response.json()
+        assert changed["fingerprint"] != state["fingerprint"]
+        state = changed
+        if audience == first:
             stale = state["fingerprint"]
         assert state["audience"] == audience
+        client.portal.call(check, audience)
+
     conflict = client.post(
         url,
         headers=auth_headers(),
-        json={"audience": "workspace", "expected_fingerprint": stale, "template_key": template},
+        json={"audience": first, "expected_fingerprint": stale, "template_key": template},
     )
     assert conflict.status_code == 409
+    client.portal.call(check, "invite_only")
 
-    async def check():
-        async with client.app_state["sessionmaker"]() as db:
-            grants = (
-                await db.scalars(
-                    select(MeetingShareGrant).where(
-                        MeetingShareGrant.meeting_id == UUID(str(meeting)),
-                        MeetingShareGrant.status == "active",
-                    )
-                )
-            ).all()
-            assert len(grants) == 1 and grants[0].audience_type == "user"
 
-    asyncio.run(check())
+def test_general_access_rejects_wrong_workspace_and_missing_cookie_csrf(client, tmp_path):
+    from tests.integration.test_web_owner_session_context import (
+        OWNER_REVIEW_TEST_TOKEN,
+        _seed_owner_review_session,
+    )
+    from twobrain_rec_server.auth.csrf import issue_csrf_token
+    from twobrain_rec_server.auth.dependencies import AUTH_SESSION_COOKIE_NAME
+
+    meeting, _ = prepare(client, tmp_path)
+    client.app.state.settings.share_workspace_audience_enabled = True
+    url = f"/api/v1/cabinet/meetings/{meeting}/sharing/general-access"
+    session = client.portal.call(_seed_owner_review_session, client)
+    client.cookies.set(AUTH_SESSION_COOKIE_NAME, OWNER_REVIEW_TEST_TOKEN)
+    owner_view = client.get(url)
+    assert owner_view.status_code == 200
+    before = owner_view.json()
+    assert before["audience"] == "invite_only"
+    payload = {"audience": "workspace", "expected_fingerprint": before["fingerprint"]}
+    assert client.post(url, json=payload).status_code == 403
+    assert client.get(url).json() == before
+    csrf = issue_csrf_token(session_id=session.id, secret=client.app.state.web_csrf_secret)
+    updated = client.post(url, headers={"X-CSRF-Token": csrf}, json=payload)
+    assert updated.status_code == 200 and updated.json()["audience"] == "workspace"
+    client.cookies.clear()
+
+    other_workspace = {**auth_headers(), "X-Workspace-Id": str(PERSONAL_WORKSPACE_ID)}
+    payload = {"audience": "invite_only", "expected_fingerprint": updated.json()["fingerprint"]}
+    assert client.get(url, headers=other_workspace).status_code in {403, 404}
+    assert client.post(url, headers=other_workspace, json=payload).status_code in {403, 404}
+    assert client.get(url, headers=auth_headers()).json() == updated.json()
 
 
 def test_login_continuation_never_copies_share_secret_into_login_url(client, tmp_path):
@@ -355,6 +694,47 @@ def test_continuation_tamper_expiry_and_invalid_context_are_safe(client, tmp_pat
             client.get("/shared-meeting/continue", follow_redirects=False).headers["location"]
             == "/meetings"
         )
+
+
+def test_continuation_preserves_position_only_with_media_version(client, tmp_path):
+    import pytest
+    from cryptography.fernet import Fernet
+
+    from twobrain_rec_server.cabinet.public_sharing import CONTINUATION_COOKIE
+
+    meeting, template = prepare(client, tmp_path)
+    _, path = publish(client, meeting, template)
+    origin = str(client.base_url.copy_with(scheme="https")).rstrip("/")
+    route = origin + path.replace("?", "/continue?")
+    resume = origin + "/shared-meeting/continue"
+    version = "b" * 24
+    for action, login in (("sign-in", "/login"), ("sign-up", "/sign-up")):
+        for media in ("", f"&media_version={version}"):
+            for position in (0, 14000):
+                begin = client.get(
+                    f"{route}&action={action}&tab=recording&position_ms={position}{media}",
+                    follow_redirects=False,
+                )
+                assert begin.status_code == 303
+                assert begin.headers["location"] == f"{login}?next=%2Fshared-meeting%2Fcontinue"
+                assert CONTINUATION_COOKIE in begin.cookies
+                assert "secure" in {
+                    flag.strip().lower() for flag in begin.headers["set-cookie"].split(";")[1:]
+                }
+                resumed = client.get(resume, follow_redirects=False)
+                assert resumed.status_code == 303
+                expected = f"{path}{media}#recording" + (f"?position_ms={position}" if media else "")
+                if resumed.headers["location"] != expected:
+                    pytest.fail("Continuation forwarded the wrong tab or recording position", pytrace=False)
+                assert CONTINUATION_COOKIE not in client.cookies
+
+    key = client.app.state.settings.credential_encryption_key_file.read_bytes()
+    legacy = Fernet(key).encrypt(f"{path}#recording?position_ms=0".encode()).decode()
+    client.cookies.set(CONTINUATION_COOKIE, legacy)
+    resumed = client.get(resume, follow_redirects=False)
+    assert resumed.status_code == 303
+    if resumed.headers["location"] != f"{path}#recording":
+        pytest.fail("Legacy cookie forwarded a recording position without a version", pytrace=False)
 
 
 def test_public_stream_is_bounded_and_closes_on_size_mismatch():
@@ -730,3 +1110,62 @@ def test_public_signup_returns_to_original_recording_with_personal_session(clien
                 assert await db.get(WorkspaceMembership, (foreign_workspace, identity.user_id)) is None
 
     client.portal.call(check_workspace)
+
+
+@pytest.mark.parametrize(("before", "after", "days", "status", "missing"), [
+    ("full_meeting", "full_meeting", 7, 200, None),
+    ("summary_only", "summary_only", 30, 200, None),
+    ("full_meeting", "summary_only", 90, 200, None),
+    ("summary_only", "full_meeting", 30, 409, None),
+    ("full_meeting", "summary_only", 8, 422, None),
+    ("full_meeting", "full_meeting", 30, 409, "token"),
+    ("summary_only", "summary_only", 30, 409, "snapshot"),
+])
+def test_general_access_resumes_expired_link_without_widening(client, tmp_path, before, after, days, status, missing):
+    meeting, template = prepare(client, tmp_path)
+    link, public_path = publish(client, meeting, template, before)
+    base = f"/api/v1/cabinet/meetings/{meeting}"
+    expired_at = datetime.now(UTC) - timedelta(days=1)
+
+    async def expire():
+        async with client.app.state.db_sessionmaker() as db:
+            grant = await db.get(MeetingShareGrant, UUID(link["grant_id"]))
+            grant.expires_at = expired_at
+            if missing == "token":
+                grant.share_token_ciphertext = None
+            elif missing == "snapshot":
+                grant.published_summary_id = None
+            await db.commit()
+
+    asyncio.run(expire())
+    state = client.get(base + "/sharing/general-access", headers=auth_headers()).json()
+    assert state["audience"] == "invite_only" and state["link"]["state"] == "expired"
+    repeated = client.post(base + "/summary-sharing/link", headers=auth_headers(),
+        json={"template_key": template, "content_scope": before}).json()
+    assert repeated["state"] == "expired" and repeated["share_url"] is None
+    assert repeated["expires_at"] == expired_at.isoformat()
+    assert client.get(public_path).status_code == 404
+    started = datetime.now(UTC)
+    response = client.post(base + "/sharing/general-access", headers=auth_headers(), json={
+        "audience": "link", "content_scope": after, "template_key": template,
+        "expected_fingerprint": state["fingerprint"], "expires_in_days": days,
+    })
+    assert response.status_code == status, response.text
+    current = client.get(base + "/sharing/general-access", headers=auth_headers()).json()
+    if status != 200:
+        assert current == state
+        assert client.get(public_path).status_code == 404
+        return
+    assert current["audience"] == "link" and current["link"]["state"] == "active"
+    assert current["link"]["share_url"] == link["share_url"]
+    assert current["content_scope"] == after
+    deadline = datetime.fromisoformat(current["link"]["expires_at"])
+    assert started + timedelta(days=days) <= deadline <= datetime.now(UTC) + timedelta(days=days)
+    projection = client.get(public_path)
+    assert projection.status_code == 200, projection.text
+    assert ("transcript" in projection.json()) == (after == "full_meeting")
+    stale = client.post(base + "/sharing/general-access", headers=auth_headers(), json={
+        "audience": "link", "expected_fingerprint": state["fingerprint"],
+    })
+    assert stale.status_code == 409
+    assert client.get(base + "/sharing/general-access", headers=auth_headers()).json() == current
