@@ -8,20 +8,27 @@ remains held through the caller's export. These steps never authorise admission.
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import grp
 import hashlib
+import ipaddress
 import json
 import os
+import pwd
 import re
 import runpy
+import shlex
 import shutil
 import stat
 import sys
 import tempfile
 import time
 import unicodedata
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, contextmanager, suppress
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .activation_fence import READY_FIELDS, ActivationHold, _object, _require, _timestamp
@@ -2327,9 +2334,12 @@ async def drain_product_database(fence, *, source, owner, name: str, oid: int, c
 # Actual configuration is private; only its aggregate digest leaves this process.
 RUNTIME_FORMAT = """{"id":{{json .Id}},"image":{{json .Image}},"config":{{json .Config}},"host":{{json .HostConfig}},"mounts":{{json .Mounts}},"state":{"status":{{json .State.Status}},"running":{{json .State.Running}},"restarting":{{json .State.Restarting}},"paused":{{json .State.Paused}},"pid":{{json .State.Pid}},"exit":{{json .State.ExitCode}},"started":{{json .State.StartedAt}},"health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}}},"restarts":{{json .RestartCount}}}"""
 # Docker can omit the default user and other optional fields from image Config.
-IMAGE_FORMAT = """{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}},"config":{"User":{{json (or (index .Config "User") "")}},"Env":{{json (index .Config "Env")}},"Labels":{{json (index .Config "Labels")}}}}"""
+IMAGE_FORMAT = """{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}},"config":{"User":{{json (or (index .Config "User") "")}},"Env":{{json (index .Config "Env")}},"Labels":{{json (index .Config "Labels")}},"Entrypoint":{{json (index .Config "Entrypoint")}},"Cmd":{{json (index .Config "Cmd")}},"WorkingDir":{{json (or (index .Config "WorkingDir") "")}},"Healthcheck":{{json (index .Config "Healthcheck")}}}}"""
 DOCKER_ENDPOINT = "unix:///var/run/docker.sock"
 GRAF_SERVICES = WRITERS | {"rec-migrate", "rec-db-runtime-bootstrap"}
+INSTALLATION_UID = 1001
+INSTALLATION_GID = 1002
+INSTALLED_GUARD = Path("/usr/local/libexec/graf-posthog-runtime-guard.sh")
 
 
 def _local_docker():
@@ -2347,7 +2357,7 @@ def _local_docker():
     return info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_mode
 
 
-def _process_identity(pid, *, proc_root=Path("/proc")):
+def _process_identity(pid, *, proc_root=Path("/proc"), uid=100, gid=101):
     """Host metadata only, for a PID from the fixed local Docker endpoint."""
     try:
         _require(type(pid) is int and pid > 0, "activation_operator_process_invalid")
@@ -2371,8 +2381,8 @@ def _process_identity(pid, *, proc_root=Path("/proc")):
             if ":" in line
         )
         _require(
-            [int(i) for i in status["Uid"].split()] == [100] * 4
-            and [int(i) for i in status["Gid"].split()] == [101] * 4,
+            [int(i) for i in status["Uid"].split()] == [uid] * 4
+            and [int(i) for i in status["Gid"].split()] == [gid] * 4,
             "activation_operator_process_owner",
         )
         for name in ("uid_map", "gid_map"):
@@ -2380,10 +2390,1335 @@ def _process_identity(pid, *, proc_root=Path("/proc")):
                 [int(i) for i in (directory / name).read_text().split()] == [0, 0, 4294967295],
                 "activation_operator_process_namespace",
             )
+        groups = tuple(sorted(int(i) for i in status["Groups"].split()))
+        _require(
+            len(set(groups)) == len(groups) and all(i >= 0 for i in groups),
+            "activation_operator_process_groups",
+        )
         _require(start() == before, "activation_operator_process_changed")
-        return pid, before
+        return pid, before, groups
     except (OSError, KeyError, TypeError, ValueError):
         raise ActivationHold("activation_operator_process_unverified") from None
+
+
+def _settings_file_identity(info):
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_uid,
+        info.st_gid,
+        info.st_mode,
+        info.st_nlink,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+
+
+def _settings_no_acl(fd):
+    _require(
+        not any("acl" in name.lower() for name in os.listxattr(fd)),
+        "activation_operator_secret_acl",
+    )
+
+
+def _settings_source_ancestors(path):
+    _require(
+        path.is_absolute() and str(path) == str(path.resolve(strict=True)),
+        "activation_operator_secret_path",
+    )
+    identities = []
+    for parent in path.parents:
+        info = parent.lstat()
+        fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            _require(
+                _settings_file_identity(os.fstat(fd)) == _settings_file_identity(info),
+                "activation_operator_secret_ancestry",
+            )
+            _settings_no_acl(fd)
+        finally:
+            os.close(fd)
+        _require(
+            stat.S_ISDIR(info.st_mode)
+            and info.st_uid in {0, INSTALLATION_UID}
+            and not info.st_mode & stat.S_IWOTH,
+            "activation_operator_secret_ancestry",
+        )
+        if info.st_mode & stat.S_IWGRP:
+            _require(info.st_gid == INSTALLATION_GID, "activation_operator_secret_ancestry")
+            members = set(grp.getgrgid(info.st_gid).gr_mem)
+            actual = {
+                p.pw_uid for p in pwd.getpwall() if p.pw_gid == info.st_gid or p.pw_name in members
+            }
+            _require(actual == {INSTALLATION_UID}, "activation_operator_secret_group_unconfirmed")
+        identities.append((info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_mode))
+    return identities
+
+
+@contextmanager
+def _settings_destination(root_fd, path, groups, *, uid=100):
+    """Walk only the already selected exact file bind, after the proc-root hop."""
+    with ExitStack() as owned:
+        directory = root_fd
+        for component in path.parts[1:-1]:
+            info = os.fstat(directory)
+            _settings_no_acl(directory)
+            shift = 6 if info.st_uid == uid else 3 if info.st_gid in groups else 0
+            _require(
+                stat.S_ISDIR(info.st_mode) and (info.st_mode >> shift) & 1,
+                "activation_operator_secret_traversal",
+            )
+            directory = os.open(
+                component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory
+            )
+            owned.callback(os.close, directory)
+        info = os.fstat(directory)
+        _settings_no_acl(directory)
+        shift = 6 if info.st_uid == uid else 3 if info.st_gid in groups else 0
+        _require(
+            stat.S_ISDIR(info.st_mode) and (info.st_mode >> shift) & 1,
+            "activation_operator_secret_traversal",
+        )
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        owned.callback(os.close, fd)
+        yield fd
+
+
+@contextmanager
+def _sealed_settings_file(raw):
+    """Linux RAM-only snapshot; ordinary Settings Path validators read these bytes."""
+    fd = os.memfd_create("graf-operator-secret", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    try:
+        remaining = memoryview(raw)
+        while remaining:
+            written = os.write(fd, remaining)
+            _require(written > 0, "activation_operator_secret_snapshot")
+            remaining = remaining[written:]
+        seals = fcntl.F_SEAL_SEAL | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_WRITE
+        fcntl.fcntl(fd, fcntl.F_ADD_SEALS, seals)
+        _require(
+            fcntl.fcntl(fd, fcntl.F_GET_SEALS) == seals and os.pread(fd, 65537, 0) == raw,
+            "activation_operator_secret_snapshot",
+        )
+        yield Path(f"/proc/self/fd/{fd}")
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _bound_runtime_file(
+    row,
+    value,
+    *,
+    root,
+    root_fd,
+    groups,
+    uid=100,
+    group_read=True,
+    optional=False,
+    directory_bind=False,
+):
+    """Hold the actual source and exact proc-root bind through byte/identity rechecks."""
+    with ExitStack() as owned:
+        path = Path(value)
+        _require(
+            path.is_absolute() and str(path) == value and ".." not in path.parts,
+            "activation_operator_secret_path",
+        )
+        mounts = [m for m in row["mounts"] if path.is_relative_to(m["Destination"])]
+        _require(
+            len(mounts) == 1 and mounts[0]["Type"] == "bind" and mounts[0]["RW"] is False,
+            "activation_operator_secret_mount",
+        )
+        mount = mounts[0]
+        source_root, destination_root = Path(mount["Source"]), Path(mount["Destination"])
+        _require(
+            str(source_root) == mount["Source"]
+            and ".." not in source_root.parts
+            and destination_root.is_absolute()
+            and str(destination_root) == mount["Destination"]
+            and ".." not in destination_root.parts,
+            "activation_operator_secret_path",
+        )
+        _require(
+            destination_root != path if directory_bind else destination_root == path,
+            "activation_operator_secret_mount",
+        )
+        source = source_root / path.relative_to(destination_root) if directory_bind else source_root
+        ancestors = _settings_source_ancestors(source)
+        if directory_bind:
+            source_directory = os.open(source_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            owned.callback(os.close, source_directory)
+            destination_directory = owned.enter_context(
+                _settings_destination(root_fd, destination_root, groups, uid=uid)
+            )
+            directory_identity = _settings_file_identity(os.fstat(source_directory))[:5]
+
+            def check_directory():
+                _require(
+                    stat.S_ISDIR(os.fstat(source_directory).st_mode)
+                    and _settings_file_identity(source_root.lstat())[:5] == directory_identity,
+                    "activation_operator_state_directory_changed",
+                )
+                for descriptor in (source_directory, destination_directory):
+                    _settings_no_acl(descriptor)
+                    _require(
+                        _settings_file_identity(os.fstat(descriptor))[:5] == directory_identity,
+                        "activation_operator_state_directory_changed",
+                    )
+                with _settings_destination(root_fd, destination_root, groups, uid=uid) as current:
+                    _require(
+                        _settings_file_identity(os.fstat(current))[:5] == directory_identity,
+                        "activation_operator_state_directory_changed",
+                    )
+
+            check_directory()
+        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        owned.callback(os.close, fd)
+        info = os.fstat(fd)
+        _settings_no_acl(fd)
+        _require(
+            stat.S_ISREG(info.st_mode)
+            and info.st_nlink == 1
+            and info.st_uid in {0, INSTALLATION_UID}
+            and info.st_size <= 65536,
+            "activation_operator_secret_file",
+        )
+        raw = os.pread(fd, 65537, 0)
+        placeholder = source == root / "infra/secret-placeholders/disabled_optional_provider_secret"
+        if placeholder and optional:
+            _require(
+                raw == b"" and stat.S_IMODE(info.st_mode) == 0o644,
+                "activation_operator_secret_placeholder",
+            )
+
+        else:
+            _require(
+                stat.S_IMODE(info.st_mode) in {0o600, 0o640}
+                and (not group_read or (info.st_gid in groups and info.st_mode & stat.S_IRGRP))
+                and raw.decode("utf-8").strip(),
+                "activation_operator_secret_private",
+            )
+        identity = _settings_file_identity(info)
+        _require(
+            len(raw) == info.st_size
+            and _settings_file_identity(source.lstat()) == identity
+            and _settings_file_identity(os.fstat(fd)) == identity,
+            "activation_operator_secret_changed",
+        )
+        destination = owned.enter_context(_settings_destination(root_fd, path, groups, uid=uid))
+        _settings_no_acl(destination)
+        _require(
+            _settings_file_identity(os.fstat(destination)) == identity
+            and os.pread(destination, 65537, 0) == raw,
+            "activation_operator_secret_bind_mismatch",
+        )
+        yield source, path, fd, destination, identity, raw, ancestors
+        _settings_no_acl(fd)
+        _settings_no_acl(destination)
+        _require(
+            _settings_source_ancestors(source) == ancestors
+            and _settings_file_identity(source.lstat()) == identity
+            and all(
+                _settings_file_identity(os.fstat(f)) == identity and os.pread(f, 65537, 0) == raw
+                for f in (fd, destination)
+            ),
+            "activation_operator_secret_changed",
+        )
+        with _settings_destination(root_fd, path, groups, uid=uid) as current:
+            _require(
+                _settings_file_identity(os.fstat(current)) == identity
+                and os.pread(current, 65537, 0) == raw,
+                "activation_operator_secret_changed",
+            )
+        if directory_bind:
+            check_directory()
+
+
+@contextmanager
+def _runtime_operations(row, *, settings, root, process, snapshot, proc_root=Path("/proc")):
+    """Read actual operational files, without granting lifecycle or full readiness."""
+    from .access_governance import (
+        access_governance_blockers,
+        access_governance_state_file_path,
+        read_access_governance_state,
+    )
+    from .legal_basis_lifecycle import (
+        ATTRIBUTION_PROFILES_LEVEL,
+        basis_withdrawal_state_file_path,
+        parse_disposition_cases,
+        read_basis_withdrawal_register,
+    )
+    from .provider_readiness import runtime_guard_blockers
+
+    try:
+        environment = _runtime_environment(row)
+        guard_dir = environment.get(
+            "GRAF_POSTHOG_GUARD_STATE_DIR", "/var/lib/graf-posthog-runtime-guard"
+        )
+        paths = dict(
+            legal=basis_withdrawal_state_file_path(environment),
+            access=access_governance_state_file_path(environment),
+            alert=environment.get(
+                "GRAF_ANALYTICS_GUARD_STATE_FILE", os.path.join(guard_dir, "alert-state")
+            ),
+            protection=os.path.join(guard_dir, "protection-state.json"),
+        )
+        with ExitStack() as owned:
+            _require(
+                _process_identity(process[0], proc_root=proc_root) == process,
+                "activation_operator_process_changed",
+            )
+            proc_path = proc_root / str(process[0]) / "root"
+            root_fd = os.open(proc_path, os.O_RDONLY | os.O_DIRECTORY)
+            owned.callback(os.close, root_fd)
+            root_identity = _settings_file_identity(os.fstat(root_fd))[:2]
+            files, pinned = {}, {}
+            for name, path in paths.items():
+                files[name] = owned.enter_context(
+                    _bound_runtime_file(
+                        row,
+                        path,
+                        root=root,
+                        root_fd=root_fd,
+                        groups={101, *process[2]},
+                        directory_bind=True,
+                    )
+                )
+                pinned[name] = str(owned.enter_context(_sealed_settings_file(files[name][5])))
+
+            ancestry = _settings_source_ancestors(INSTALLED_GUARD)
+            _require(
+                all(uid == 0 and not mode & 0o022 for _, _, uid, _, mode in ancestry),
+                "activation_operator_guard_ancestry",
+            )
+            guard_fd = os.open(INSTALLED_GUARD, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            owned.callback(os.close, guard_fd)
+            info = os.fstat(guard_fd)
+            _settings_no_acl(guard_fd)
+            _require(
+                stat.S_ISREG(info.st_mode)
+                and info.st_uid == 0
+                and info.st_nlink == 1
+                and stat.S_IMODE(info.st_mode) == 0o755
+                and 0 < info.st_size <= 65536,
+                "activation_operator_guard_file",
+            )
+            guard_identity = _settings_file_identity(info)
+            guard_bytes = os.pread(guard_fd, 65537, 0)
+            digest = "sha256:" + hashlib.sha256(guard_bytes).hexdigest()
+            _require(
+                len(guard_bytes) == info.st_size
+                and environment.get(
+                    "GRAF_PRODUCT_ANALYTICS_ACCESS_GOVERNANCE_EXPECTED_DIGEST", digest
+                )
+                == digest,
+                "activation_operator_guard_digest",
+            )
+            readers = dict(
+                environment,
+                GRAF_PRODUCT_ANALYTICS_LEGAL_BASIS_STATE_FILE=pinned["legal"],
+                GRAF_PRODUCT_ANALYTICS_ACCESS_GOVERNANCE_STATE_FILE=pinned["access"],
+                GRAF_PRODUCT_ANALYTICS_ACCESS_GOVERNANCE_EXPECTED_DIGEST=digest,
+                GRAF_ANALYTICS_GUARD_STATE_FILE=pinned["alert"],
+            )
+
+            def evaluate():
+                now = time.time()
+                moment = datetime.fromtimestamp(now, UTC)
+                _require(
+                    settings.product_analytics_local_only_configuration_valid()
+                    and settings.product_analytics_legal_approved
+                    and settings.product_analytics_disclosure_approved,
+                    "activation_operator_operations_settings",
+                )
+                register = read_basis_withdrawal_register(readers, today=moment.date())
+                _require(
+                    register.available
+                    and not register.file_errors
+                    and register.withdrawal(ATTRIBUTION_PROFILES_LEVEL) is None,
+                    "activation_operator_operations_register",
+                )
+                parse_disposition_cases(files["legal"][5].decode("utf-8"), now=moment)
+                _require(
+                    not access_governance_blockers(
+                        read_access_governance_state(readers), environ=readers, now=int(now)
+                    )
+                    and not runtime_guard_blockers(
+                        readers, now=now, protection_state_file=pinned["protection"]
+                    ),
+                    "activation_operator_operations_blocked",
+                )
+                _settings_no_acl(guard_fd)
+                _require(
+                    _settings_source_ancestors(INSTALLED_GUARD) == ancestry
+                    and _settings_file_identity(INSTALLED_GUARD.lstat()) == guard_identity
+                    and _settings_file_identity(os.fstat(guard_fd)) == guard_identity
+                    and os.pread(guard_fd, 65537, 0) == guard_bytes
+                    and (snapshot / "infra/scripts/posthog-runtime-guard.sh").read_bytes()
+                    == guard_bytes,
+                    "activation_operator_guard_changed",
+                )
+
+            evaluate()
+            yield _json_digest(
+                dict(
+                    files={
+                        name: dict(
+                            identity=values[4], content=hashlib.sha256(values[5]).hexdigest()
+                        )
+                        for name, values in files.items()
+                    },
+                    guard=digest,
+                )
+            )
+            evaluate()
+            _require(
+                _settings_file_identity(proc_path.stat())[:2] == root_identity
+                and _process_identity(process[0], proc_root=proc_root) == process,
+                "activation_operator_process_changed",
+            )
+    except Exception:
+        raise ActivationHold("activation_operator_operations_unverified") from None
+
+
+@contextmanager
+def _runtime_settings(row, *, root, process, proc_root=Path("/proc")):
+    """Private Settings live only while the verified source/mount/snapshot FDs do."""
+    from pydantic import AliasChoices
+    from pydantic_settings import EnvSettingsSource
+    from pydantic_settings.sources.utils import parse_env_vars
+
+    from twobrain_rec_server.config import Settings
+
+    try:
+        _require("FORWARDED_ALLOW_IPS" not in os.environ, "activation_operator_host_environment")
+        environment = _runtime_environment(row)
+        for address in environment.get("FORWARDED_ALLOW_IPS", "127.0.0.1").split(","):
+            ipaddress.ip_address(address.strip())
+        _require(
+            _process_identity(row["state"]["pid"], proc_root=proc_root) == process,
+            "activation_operator_process_changed",
+        )
+        groups = {101, *process[2]}
+        files, placeholders, logical_paths = {}, set(), {}
+        with ExitStack() as owned:
+            proc_path = proc_root / str(process[0]) / "root"
+            root_fd = os.open(proc_path, os.O_RDONLY | os.O_DIRECTORY)
+            owned.callback(os.close, root_fd)
+            root_identity = os.fstat(root_fd)
+
+            def mapped(field, value):
+                values = owned.enter_context(
+                    _bound_runtime_file(
+                        row, value, root=root, root_fd=root_fd, groups=groups, optional=True
+                    )
+                )
+                files[field] = values
+                if (
+                    values[0]
+                    == root / "infra/secret-placeholders/disabled_optional_provider_secret"
+                ):
+                    placeholders.add(field)
+                logical_paths[field] = value
+                return owned.enter_context(_sealed_settings_file(values[5]))
+
+            class ActualEnvironment(EnvSettingsSource):
+                def _load_env_vars(self):
+                    return parse_env_vars(
+                        environment,
+                        self.case_sensitive,
+                        self.env_ignore_empty,
+                        self.env_parse_none_str,
+                    )
+
+                def __call__(self):
+                    data = super().__call__()
+                    for url_field, password_field in (
+                        ("database_url", "postgres_password_file"),
+                        (
+                            "prompt_optimization_database_url",
+                            "prompt_optimization_postgres_password_file",
+                        ),
+                    ):
+                        value = data.get(url_field)
+                        if url_field == "database_url" or (
+                            isinstance(value, str) and value.strip()
+                        ):
+                            _require(
+                                isinstance(value, str)
+                                and urlsplit(value).password == "__POSTGRES_PASSWORD__"
+                                and bool(data.get(password_field)),
+                                "activation_operator_database_secret_binding",
+                            )
+                    for name, field in Settings.model_fields.items():
+                        if not name.endswith("_file"):
+                            continue
+                        alias = field.validation_alias
+                        keys = [
+                            name,
+                            *(
+                                alias.choices
+                                if isinstance(alias, AliasChoices)
+                                else [alias]
+                                if isinstance(alias, str)
+                                else []
+                            ),
+                        ]
+                        for key in keys:
+                            if key in data and data[key] is not None:
+                                data[key] = mapped(name, data[key])
+                    return data
+
+            class ActualSettings(Settings):
+                @classmethod
+                def settings_customise_sources(cls, settings_cls, **_sources):
+                    return (ActualEnvironment(settings_cls),)
+
+            settings = ActualSettings(_env_file=None)
+            _require(
+                settings.env == "production"
+                and all(
+                    name in files
+                    for name in (
+                        "postgres_password_file",
+                        "minio_access_key_file",
+                        "minio_secret_key_file",
+                    )
+                ),
+                "activation_operator_settings_incomplete",
+            )
+            allowed_empty = {
+                "billing_yookassa_secret_file": not (
+                    settings.billing_checkout_enabled
+                    or settings.billing_provider_observation_enabled
+                ),
+                "billing_yookassa_webhook_secret_file": not (
+                    settings.billing_checkout_enabled
+                    or settings.billing_provider_observation_enabled
+                ),
+                "billing_referral_secret_file": not settings.billing_checkout_enabled,
+                "google_calendar_client_secret_file": not settings.google_calendar_enabled,
+                "product_analytics_posthog_project_key_file": not settings.product_analytics_posthog_enabled,
+                "product_analytics_yandex_oauth_token_file": not settings.product_analytics_yandex_offline_enabled,
+                "litellm_api_key_file": not (
+                    settings.outcome_generation_enabled or settings.prompt_optimization_enabled
+                ),
+            }
+            _require(
+                all(allowed_empty.get(name) is True for name in placeholders),
+                "activation_operator_secret_placeholder",
+            )
+            semantics = settings.model_dump(mode="json")
+            semantics.update(
+                logical_paths
+            )  # Internal memfd numbers are not configuration identity.
+            proof = _json_digest(
+                dict(
+                    settings=semantics,
+                    files={
+                        name: dict(
+                            identity=values[4], content=hashlib.sha256(values[5]).hexdigest()
+                        )
+                        for name, values in files.items()
+                    },
+                )
+            )
+            yield settings, proof
+            current_root = proc_path.stat()
+            _require(
+                (current_root.st_dev, current_root.st_ino)
+                == (root_identity.st_dev, root_identity.st_ino)
+                and _process_identity(process[0], proc_root=proc_root) == process,
+                "activation_operator_process_changed",
+            )
+    except Exception:
+        raise ActivationHold("activation_operator_settings_unverified") from None
+
+
+def _runtime_environment(row):
+    environment = {}
+    for item in row["config"]["Env"]:
+        key, separator, value = item.partition("=")
+        _require(
+            separator
+            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key)
+            and key.lower() not in {k.lower() for k in environment},
+            "activation_operator_environment_invalid",
+        )
+        environment[key] = value
+    return environment
+
+
+@contextmanager
+def _runtime_owner_password(row, *, root, process, proc_root=Path("/proc")):
+    environment = _runtime_environment(row)
+    path = "/run/secrets/twobrain_postgres_password"
+    _require(
+        environment.get("POSTGRES_USER") == "twobrain_rec"
+        and environment.get("POSTGRES_DB") == "twobrain_rec"
+        and environment.get("POSTGRES_PASSWORD_FILE") == path
+        and not any(k in environment for k in ("POSTGRES_PASSWORD", "POSTGRES_HOST_AUTH_METHOD")),
+        "activation_operator_owner_environment",
+    )
+    _require(
+        _process_identity(process[0], proc_root=proc_root, uid=70, gid=70) == process,
+        "activation_operator_process_changed",
+    )
+    with ExitStack() as owned:
+        proc_path = proc_root / str(process[0]) / "root"
+        root_fd = os.open(proc_path, os.O_RDONLY | os.O_DIRECTORY)
+        owned.callback(os.close, root_fd)
+        identity = os.fstat(root_fd)
+        values = owned.enter_context(
+            _bound_runtime_file(
+                row,
+                path,
+                root=root,
+                root_fd=root_fd,
+                groups={70, *process[2]},
+                uid=70,
+                group_read=False,
+            )
+        )  # Root entrypoint reads this leaf before dropping to postgres.
+        yield (
+            values[5].decode("utf-8").strip(),
+            _json_digest(dict(identity=values[4], content=hashlib.sha256(values[5]).hexdigest())),
+        )
+        current = proc_path.stat()
+        _require(
+            (current.st_dev, current.st_ino) == (identity.st_dev, identity.st_ino)
+            and _process_identity(process[0], proc_root=proc_root, uid=70, gid=70) == process,
+            "activation_operator_process_changed",
+        )
+
+
+def _runtime_database_address(rows, networks):
+    try:
+        (pg,) = (r for r in rows if r["service"] == "rec-postgres")
+        (network,) = (n for n in networks if n["name"] == PRIVATE)
+        endpoint = pg["networks"][PRIVATE]
+        address = ipaddress.IPv4Address(endpoint["IPAddress"])
+        peer = ipaddress.IPv4Interface(network["containers"][pg["id"]]["IPv4Address"])
+        _require(
+            not (
+                address.is_loopback
+                or address.is_multicast
+                or address.is_unspecified
+                or address.is_link_local
+                or address.is_reserved
+            )
+            and address not in {peer.network.network_address, peer.network.broadcast_address}
+            and peer.ip == address
+            and peer.network.prefixlen == endpoint["IPPrefixLen"]
+            and endpoint["NetworkID"] == network["id"],
+            "activation_operator_database_endpoint",
+        )
+        return str(address)
+    except (KeyError, TypeError, ValueError):
+        raise ActivationHold("activation_operator_database_endpoint") from None
+
+
+def _runtime_database_urls(settings):
+    from sqlalchemy.engine import make_url
+
+    roles = {
+        "rec-api": "twobrain_rec_app",
+        "rec-processing-worker": "twobrain_rec_app",
+        "rec-media-worker": "twobrain_rec_media",
+        "rec-maintenance": "twobrain_rec_maintenance",
+        "rec-prompt-optimization-worker": "twobrain_rec_maintenance",
+    }
+    _require(REQUIRED_WRITERS <= set(settings) <= WRITERS, "activation_operator_database_settings")
+    urls = []
+    try:
+        for service, actual in sorted(settings.items()):
+            values = [actual.database_url]
+            if actual.prompt_optimization_database_url:
+                values.append(actual.prompt_optimization_database_url)
+            for value in values:
+                url = make_url(value)
+                _require(
+                    url.drivername == "postgresql+asyncpg"
+                    and url.host == "rec-postgres"
+                    and url.port == 5432
+                    and url.database == "twobrain_rec"
+                    and url.username == roles[service]
+                    and url.password
+                    and not url.query,
+                    "activation_operator_database_url",
+                )
+                urls.append(url)
+    except Exception:
+        raise ActivationHold("activation_operator_database_url") from None
+    return urls
+
+
+@asynccontextmanager
+async def _physical_connection(*, deadline, **kwargs):
+    import asyncpg
+
+    remaining = min(3, deadline - time.monotonic())
+    _require(remaining > 0, "activation_operator_database_timeout")
+    connection = None
+    task = asyncio.create_task(
+        asyncpg.connect(
+            **kwargs,
+            timeout=remaining,
+            command_timeout=remaining,
+            ssl=False,
+            server_settings={
+                "application_name": "graf-activation-preflight",
+                "row_security": "on",
+                "search_path": "pg_catalog, public",
+            },
+        )
+    )
+    try:
+        cancelled = False
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                cancelled = True
+            except Exception:
+                break
+        try:
+            connection = task.result()
+        except Exception:
+            if cancelled:
+                raise asyncio.CancelledError from None
+            raise
+        if cancelled:
+            raise asyncio.CancelledError
+        yield connection
+    finally:
+        if connection is not None:
+            try:
+                await _settled_sql(connection.close(timeout=3))
+                _require(connection.is_closed(), "activation_operator_database_close")
+            finally:
+                if not connection.is_closed():
+                    connection.terminate()
+
+
+@asynccontextmanager
+async def _runtime_databases(*, settings, password, host, snapshot, deadline):
+    from alembic.script import ScriptDirectory
+
+    urls = _runtime_database_urls(settings)
+    head = ScriptDirectory(
+        str(Path(__file__).resolve().parents[1] / "db/migrations")
+    ).get_current_head()
+    _require(head is not None, "activation_operator_schema_head")
+    verifier = runpy.run_path(
+        str(snapshot / "apps/server/scripts/bootstrap_runtime_database_roles.py")
+    )["_verify_runtime_roles"]
+    async with AsyncExitStack() as owned, asyncio.timeout_at(deadline):
+        owner = await owned.enter_async_context(
+            _physical_connection(
+                host=host,
+                port=5432,
+                user="twobrain_rec",
+                password=password,
+                database="postgres",
+                deadline=deadline,
+            )
+        )
+        source = await owned.enter_async_context(
+            _physical_connection(
+                host=host,
+                port=5432,
+                user="twobrain_rec",
+                password=password,
+                database="twobrain_rec",
+                deadline=deadline,
+            )
+        )
+        async with owner.transaction(readonly=True):
+            oid = await owner.fetchval(
+                "SELECT oid::bigint FROM pg_catalog.pg_database WHERE datname='twobrain_rec'"
+            )
+            cluster = await owner.fetchval(
+                "SELECT system_identifier::text FROM pg_catalog.pg_control_system()"
+            )
+        _require(type(oid) is int and oid > 0, "activation_operator_database_oid")
+        async with source.transaction(readonly=True):
+            await verifier(source, database_name="twobrain_rec")
+            revisions = await source.fetch("SELECT version_num FROM public.alembic_version")
+            _require(
+                [r[0] for r in revisions] == [head]
+                and 170000 <= int(await source.fetchval("SHOW server_version_num")) < 180000,
+                "activation_operator_schema_revision",
+            )
+        await source.execute("SET SESSION AUTHORIZATION twobrain_rec_maintenance")
+        await source.execute("SET row_security=on")
+        await _database_identity(source, owner, name="twobrain_rec", oid=oid, cluster_id=cluster)
+        proofs = []
+        for url in urls:
+            async with (
+                _physical_connection(
+                    host=host,
+                    port=5432,
+                    user=url.username,
+                    password=url.password,
+                    database="twobrain_rec",
+                    deadline=deadline,
+                ) as connection,
+                connection.transaction(readonly=True),
+            ):
+                row = await connection.fetchrow("""SELECT current_database(),d.oid::bigint,
+                    system_identifier::text,session_user::text,current_user::text,
+                    current_setting('row_security'),r.rolcanlogin,r.rolsuper,r.rolbypassrls,
+                    r.rolcreatedb,r.rolcreaterole,r.rolinherit,r.rolreplication,
+                    EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m
+                           WHERE m.member=r.oid OR m.roleid=r.oid)
+                    FROM pg_catalog.pg_database d CROSS JOIN pg_catalog.pg_control_system()
+                    CROSS JOIN pg_catalog.pg_roles r
+                    WHERE d.datname=current_database() AND r.rolname=session_user""")
+                _require(
+                    row is not None
+                    and tuple(row)
+                    == (
+                        "twobrain_rec",
+                        oid,
+                        cluster,
+                        url.username,
+                        url.username,
+                        "on",
+                        True,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                    ),
+                    "activation_operator_database_role",
+                )
+                revisions = await connection.fetch("SELECT version_num FROM public.alembic_version")
+                _require([r[0] for r in revisions] == [head], "activation_operator_schema_revision")
+                proofs.append(tuple(row))
+        yield (
+            owner,
+            source,
+            dict(
+                cluster_id=cluster,
+                db_name="twobrain_rec",
+                db_oid=oid,
+                schema_revision=head,
+                roles_sha256=_json_digest(proofs),
+            ),
+        )
+        await _database_identity(source, owner, name="twobrain_rec", oid=oid, cluster_id=cluster)
+
+
+def _policy_static(value):
+    _require(
+        isinstance(value, str) and "$" not in value.replace("$$", ""),
+        "activation_operator_policy_interpolation",
+    )
+    return value.replace("$$", "$")
+
+
+def _policy_quantity(value, *, duration=False):
+    """Exact bytes/nanoseconds only; Compose's existing units, no float rounding."""
+    units = (
+        {"ns": 1, "ms": 10**6, "s": 10**9, "m": 60 * 10**9, "h": 3600 * 10**9}
+        if duration
+        else {
+            "": 1,
+            "b": 1,
+            "k": 1024,
+            "kb": 1024,
+            "m": 1024**2,
+            "mb": 1024**2,
+            "g": 1024**3,
+            "gb": 1024**3,
+        }
+    )
+    parts = re.findall(r"([0-9]+(?:\.[0-9]+)?)([a-z]*)", str(value).lower())
+    _require(
+        parts
+        and "".join(n + u for n, u in parts) == str(value).lower()
+        and (duration or len(parts) == 1)
+        and all(u in units for _, u in parts),
+        "activation_operator_policy_quantity",
+    )
+    result = sum(Decimal(n) * units[u] for n, u in parts)
+    _require(
+        result.is_finite() and result >= 0 and result == int(result),
+        "activation_operator_policy_quantity",
+    )
+    return int(result)
+
+
+def _runtime_policy(rows, images, model, *, ids, root, postal_network, volumes=None):
+    """Compare actual Engine config with trusted Compose/image, without host env."""
+    try:
+        _require(
+            model["name"] == "twobrain-rec"
+            and set(model["services"]) == set(SERVICE_NETWORKS)
+            and len(ids) == len(rows)
+            and len(set(ids.values())) == len(ids)
+            and {r["id"] for r in rows} == set(ids.values()),
+            "activation_operator_policy_inventory",
+        )
+        registry, mounts_proof, secret_group = {}, {}, None
+        volumes = volumes or {}
+        by_id = {v: k for k, v in ids.items()}
+
+        def argv(value):
+            if value is None:
+                return None
+            if isinstance(value, str):
+                return shlex.split(_policy_static(value))
+            _require(isinstance(value, list), "activation_operator_policy_command")
+            return [_policy_static(v) for v in value]
+
+        def environment(values):
+            result = {}
+            for item in values or []:
+                key, sep, value = item.partition("=")
+                _require(sep and key not in result, "activation_operator_policy_environment")
+                result[key] = value
+            return result
+
+        def source_path(value):
+            value = _policy_static(value)
+            path = Path(value)
+            return path if path.is_absolute() else root / "infra" / path
+
+        def protected(path, *, secret, volume=False):
+            _require(str(path) == str(path.resolve(strict=True)), "activation_operator_policy_path")
+            ancestors = _settings_source_ancestors(path)
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                info = os.fstat(fd)
+                _settings_no_acl(fd)
+                _require(
+                    (volume or info.st_uid in {0, INSTALLATION_UID})
+                    and (
+                        stat.S_ISDIR(info.st_mode)
+                        if volume
+                        else stat.S_ISREG(info.st_mode)
+                        or (not secret and stat.S_ISDIR(info.st_mode))
+                    )
+                    and not info.st_mode & 0o022,
+                    "activation_operator_policy_file",
+                )
+                if secret:
+                    placeholder = (
+                        path == root / "infra/secret-placeholders/disabled_optional_provider_secret"
+                    )
+                    _require(
+                        stat.S_ISREG(info.st_mode)
+                        and info.st_nlink == 1
+                        and info.st_size <= 65536
+                        and (
+                            info.st_size == 0 and stat.S_IMODE(info.st_mode) == 0o644
+                            if placeholder
+                            else stat.S_IMODE(info.st_mode) in {0o600, 0o640}
+                        ),
+                        "activation_operator_policy_secret",
+                    )
+                identity = _settings_file_identity(info)
+                _require(
+                    _settings_file_identity(path.lstat()) == identity,
+                    "activation_operator_policy_file_changed",
+                )
+                return dict(path=str(path), identity=identity, ancestors=ancestors)
+            finally:
+                os.close(fd)
+
+        for row in rows:
+            name = by_id[row["id"]]
+            spec, actual, host = model["services"][name], row["config"], row["host"]
+            image = images[row["image"]]["config"]
+            entrypoint, command = argv(spec.get("entrypoint")), argv(spec.get("command")) or []
+            # Engine merge: empty command inherits image Cmd only with empty entrypoint.
+            if not entrypoint:
+                command = command or image.get("Cmd") or []
+                if entrypoint is None:
+                    entrypoint = image.get("Entrypoint")
+            _require(
+                actual.get("User", "") == _policy_static(spec.get("user", image.get("User", "")))
+                and (actual.get("Entrypoint") or []) == (entrypoint or [])
+                and (actual.get("Cmd") or []) == command
+                and actual.get("WorkingDir", "")
+                == _policy_static(spec.get("working_dir", image.get("WorkingDir", ""))),
+                "activation_operator_policy_command",
+            )
+            default_env, actual_env = environment(image.get("Env")), environment(actual.get("Env"))
+            overrides = spec.get("environment") or {}
+            for key in (
+                "PATH",
+                "PYTHONPATH",
+                "PYTHONHOME",
+                "PYTHONSTARTUP",
+                "PYTHONINSPECT",
+                "LD_PRELOAD",
+                "LD_LIBRARY_PATH",
+                "LD_AUDIT",
+                "BASH_ENV",
+                "ENV",
+            ):
+                expected = (
+                    _policy_static(overrides[key]) if key in overrides else default_env.get(key)
+                )
+                _require(actual_env.get(key) == expected, "activation_operator_policy_loader")
+
+            restart = _policy_static(spec.get("restart", "no"))
+            match = re.fullmatch(
+                r"(no|always|unless-stopped|on-failure)(?::([1-9][0-9]*))?", restart
+            )
+            _require(
+                match
+                and (match[2] is None or match[1] == "on-failure")
+                and host.get("AutoRemove") is False
+                and host["RestartPolicy"]
+                == dict(Name=match[1], MaximumRetryCount=int(match[2] or 0)),
+                "activation_operator_policy_restart",
+            )
+            for key in (
+                "Privileged",
+                "CapAdd",
+                "Devices",
+                "DeviceRequests",
+                "DeviceCgroupRules",
+                "VolumesFrom",
+                "Links",
+                "ExtraHosts",
+                "Dns",
+                "DnsOptions",
+                "DnsSearch",
+                "Sysctls",
+                "PublishAllPorts",
+            ):
+                _require(not host.get(key), "activation_operator_policy_privilege")
+            _require(
+                all(not host.get(k) for k in ("PidMode", "UTSMode", "UsernsMode"))
+                and host.get("IpcMode") == "private"
+                and host.get("CgroupnsMode", "private") == "private"
+                and host["NetworkMode"]
+                in {postal_network if n == "postal-network" else n for n in SERVICE_NETWORKS[name]},
+                "activation_operator_policy_namespace",
+            )
+            for source_key, actual_key, default in (
+                ("read_only", "ReadonlyRootfs", False),
+                ("init", "Init", None),
+            ):
+                expected = spec.get(source_key, default)
+                _require(
+                    expected in (True, False, None) and host.get(actual_key, default) is expected,
+                    "activation_operator_policy_restriction",
+                )
+            for source_key, actual_key in (
+                ("cap_drop", "CapDrop"),
+                ("security_opt", "SecurityOpt"),
+            ):
+                expected, observed = spec.get(source_key) or [], host.get(actual_key) or []
+                _require(
+                    len(set(expected)) == len(expected)
+                    and len(set(observed)) == len(observed)
+                    and set(expected) == set(observed),
+                    "activation_operator_policy_restriction",
+                )
+            declared_groups, groups = spec.get("group_add") or [], host.get("GroupAdd") or []
+            if declared_groups:
+                _require(
+                    declared_groups == ["${TWOBRAIN_RUNTIME_SECRET_GID:-1001}"]
+                    and len(groups) == 1
+                    and re.fullmatch(r"[1-9][0-9]*", groups[0]),
+                    "activation_operator_policy_group",
+                )
+                _require(
+                    secret_group is None or secret_group == groups[0],
+                    "activation_operator_policy_group",
+                )
+                secret_group = groups[0]
+            else:
+                _require(not groups, "activation_operator_policy_group")
+            limits = spec.get("deploy", {}).get("resources", {}).get("limits", {})
+            for top, deploy, engine in (
+                ("mem_limit", "memory", "Memory"),
+                ("cpus", "cpus", "NanoCpus"),
+                ("pids_limit", "pids", "PidsLimit"),
+            ):
+
+                def quantity(value, top=top):
+                    if top == "mem_limit":
+                        return _policy_quantity(value)
+                    number = Decimal(str(value)) * (10**9 if top == "cpus" else 1)
+                    _require(
+                        number.is_finite() and number >= 0 and number == int(number),
+                        "activation_operator_policy_quantity",
+                    )
+                    return int(number)
+
+                values = [quantity(v) for v in (spec.get(top), limits.get(deploy)) if v is not None]
+                observed = host.get(engine)
+                _require(
+                    (
+                        values
+                        and len(set(values)) == 1
+                        and type(observed) is int
+                        and observed == values[0]
+                    )
+                    or (not values and observed in (None, 0, -1)),
+                    "activation_operator_policy_limit",
+                )
+
+            ports = {}
+            for port in spec.get("ports") or []:
+                _require(
+                    set(port) <= {"host_ip", "published", "target", "protocol", "mode"}
+                    and port.get("mode", "ingress") == "ingress"
+                    and port["host_ip"] == "127.0.0.1"
+                    and str(port["published"]).isdigit()
+                    and 0 < int(port["published"]) < 65536
+                    and 0 < int(port["target"]) < 65536
+                    and port.get("protocol", "tcp") == "tcp",
+                    "activation_operator_policy_port",
+                )
+                key = str(port["target"]) + "/tcp"
+                ports.setdefault(key, []).append(
+                    dict(HostIp=port["host_ip"], HostPort=str(port["published"]))
+                )
+            _require((host.get("PortBindings") or {}) == ports, "activation_operator_policy_port")
+            logging = spec["logging"]
+            _require(
+                logging == dict(driver="json-file", options={"max-size": "10m", "max-file": "5"})
+                and host["LogConfig"] == dict(Type=logging["driver"], Config=logging["options"]),
+                "activation_operator_policy_logging",
+            )
+
+            health = dict(image.get("Healthcheck") or {})
+            declared = spec.get("healthcheck") or {}
+            _require(
+                set(declared)
+                <= {
+                    "test",
+                    "disable",
+                    "interval",
+                    "timeout",
+                    "start_period",
+                    "start_interval",
+                    "retries",
+                },
+                "activation_operator_policy_health",
+            )
+            for key, target in (
+                ("test", "Test"),
+                ("interval", "Interval"),
+                ("timeout", "Timeout"),
+                ("start_period", "StartPeriod"),
+                ("start_interval", "StartInterval"),
+                ("retries", "Retries"),
+            ):
+                if key in declared:
+                    value = declared[key]
+                    if key == "test":
+                        value = argv(value)
+                    elif key == "retries":
+                        _require(
+                            type(value) is int and value >= 0, "activation_operator_policy_health"
+                        )
+                    else:
+                        value = _policy_quantity(value, duration=True)
+                    if value:
+                        health[target] = value
+            if declared.get("disable") is True:
+                health = {"Test": ["NONE"]}
+            observed_health = actual.get("Healthcheck") or {}
+            fields = {"Test", "Interval", "Timeout", "StartPeriod", "StartInterval", "Retries"}
+            _require(
+                set(health) <= fields
+                and set(observed_health) <= fields
+                and all(
+                    health.get(k, [] if k == "Test" else 0)
+                    == observed_health.get(k, [] if k == "Test" else 0)
+                    for k in fields
+                ),
+                "activation_operator_policy_health",
+            )
+
+            tmpfs = {}
+            for value in spec.get("tmpfs") or []:
+                target, sep, options = _policy_static(value).partition(":")
+                _require(
+                    target.startswith("/") and target not in tmpfs,
+                    "activation_operator_policy_tmpfs",
+                )
+                tmpfs[target] = options if sep else ""
+            _require((host.get("Tmpfs") or {}) == tmpfs, "activation_operator_policy_tmpfs")
+            expected_mounts = {}
+            for volume in spec.get("volumes") or []:
+                _require(
+                    set(volume) <= {"type", "source", "target", "read_only", "bind", "volume"},
+                    "activation_operator_policy_mount",
+                )
+                kind, target = volume["type"], _policy_static(volume["target"])
+                _require(
+                    target.startswith("/") and target not in expected_mounts,
+                    "activation_operator_policy_mount",
+                )
+                options = volume.get(kind) or {}
+                _require(
+                    (
+                        kind == "bind"
+                        and set(options) <= {"create_host_path", "propagation"}
+                        and options.get("create_host_path", True) in (True, False)
+                        and options.get("propagation", "rprivate") == "rprivate"
+                    )
+                    or (kind == "volume" and not options),
+                    "activation_operator_policy_mount_options",
+                )
+                source = volume["source"]
+                if kind == "bind":
+                    source = str(source_path(source))
+                    mounts_proof[source] = protected(Path(source), secret=False)
+                else:
+                    _require(kind == "volume", "activation_operator_policy_mount")
+                    declaration = model["volumes"][source]
+                    _require(set(declaration) == {"name"}, "activation_operator_policy_volume")
+                    source = _policy_static(declaration["name"])
+                expected_mounts[target] = (kind, source, not volume.get("read_only", False))
+            for secret in spec.get("secrets") or []:
+                _require(
+                    set(secret) <= {"source", "target", "uid", "gid", "mode"},
+                    "activation_operator_policy_secret",
+                )
+                logical = secret["source"]
+                target = "/run/secrets/" + secret.get("target", logical)
+                _require(
+                    target not in expected_mounts and Path(target).parent == Path("/run/secrets"),
+                    "activation_operator_policy_secret",
+                )
+                matched = [m for m in row["mounts"] if m["Destination"] == target]
+                _require(len(matched) == 1, "activation_operator_policy_secret")
+                source = matched[0]["Source"]
+                declaration = model["secrets"][logical]
+                _require(
+                    set(declaration) <= {"file", "name"}
+                    and declaration.get("name", "twobrain-rec_" + logical)
+                    == "twobrain-rec_" + logical,
+                    "activation_operator_policy_secret",
+                )
+                template = declaration["file"]
+                if "$" in template:
+                    _require(
+                        re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*:-[^${}]+\}", template),
+                        "activation_operator_policy_secret_template",
+                    )
+                else:
+                    _require(
+                        source == str(source_path(template)),
+                        "activation_operator_policy_secret_source",
+                    )
+                proof = protected(Path(source), secret=True)
+                _require(
+                    logical not in registry or registry[logical] == proof,
+                    "activation_operator_policy_secret_source",
+                )
+                registry[logical] = proof
+                expected_mounts[target] = ("bind", source, False)
+            _require(not (set(expected_mounts) & set(tmpfs)), "activation_operator_policy_mount")
+            seen = set()
+            for mount in row["mounts"]:
+                target, kind = mount["Destination"], mount["Type"]
+                _require(
+                    target not in seen
+                    and set(mount)
+                    <= {
+                        "Type",
+                        "Name",
+                        "Source",
+                        "Destination",
+                        "Driver",
+                        "Mode",
+                        "RW",
+                        "Propagation",
+                    },
+                    "activation_operator_policy_mount",
+                )
+                seen.add(target)
+                if kind == "tmpfs":
+                    _require(
+                        target in tmpfs
+                        and not mount.get("Source")
+                        and not mount.get("Name")
+                        and mount.get("Mode", "") in {"", tmpfs[target]},
+                        "activation_operator_policy_tmpfs",
+                    )
+                    continue
+                _require(target in expected_mounts, "activation_operator_policy_mount")
+                expected_kind, source, writable = expected_mounts[target]
+                _require(
+                    kind == expected_kind
+                    and mount["RW"] is writable
+                    and mount.get("Mode", "") in {"", "rw" if writable else "ro"}
+                    and mount.get("Propagation", "")
+                    in ({"", "rprivate"} if kind == "bind" else {""}),
+                    "activation_operator_policy_mount",
+                )
+                _require(
+                    mount["Source"] == source
+                    if kind == "bind"
+                    else mount["Name"] == source and mount.get("Driver") == "local",
+                    "activation_operator_policy_mount_source",
+                )
+                if kind == "volume":
+                    metadata = volumes[source]
+                    _require(
+                        set(metadata) == {"name", "driver", "scope", "options", "mountpoint"}
+                        and metadata["name"] == source
+                        and metadata["driver"] == "local"
+                        and metadata["scope"] == "local"
+                        and not metadata["options"]
+                        and metadata["mountpoint"] == mount["Source"],
+                        "activation_operator_policy_volume",
+                    )
+                    mounts_proof[mount["Source"]] = protected(
+                        Path(mount["Source"]), secret=False, volume=True
+                    )
+            _require(set(expected_mounts) <= seen, "activation_operator_policy_mount")
+            # Engine Mounts omits volume subpath/driver options: check their request too.
+            for request in host.get("Mounts") or []:
+                _require(
+                    set(request)
+                    <= {
+                        "Type",
+                        "Source",
+                        "Target",
+                        "ReadOnly",
+                        "Consistency",
+                        "BindOptions",
+                        "VolumeOptions",
+                    }
+                    and request["Target"] in expected_mounts
+                    and not request.get("Consistency")
+                    and not request.get("VolumeOptions")
+                    and set(request.get("BindOptions") or {}) <= {"CreateMountpoint", "Propagation"}
+                    and (request.get("BindOptions") or {}).get("Propagation", "rprivate")
+                    == "rprivate"
+                    and (request.get("BindOptions") or {}).get("CreateMountpoint", True)
+                    in (True, False),
+                    "activation_operator_policy_mount_options",
+                )
+        return _json_digest(
+            dict(
+                model=model,
+                secrets=registry,
+                paths=mounts_proof,
+                group=secret_group,
+                volumes=volumes,
+            )
+        )
+    except Exception:
+        raise ActivationHold("activation_operator_policy_unverified") from None
 
 
 async def _runtime_preflight(*, root, snapshot, source, deadline):
@@ -2444,7 +3779,32 @@ async def _runtime_preflight(*, root, snapshot, source, deadline):
         )
         _require(actual.decode().strip() == source, "activation_operator_source_changed")
 
+    async def compose_model():
+        raw = await _command(
+            [
+                "docker",
+                "compose",
+                "--env-file",
+                "/dev/null",
+                "--profile",
+                "operations",
+                "-f",
+                str(snapshot / "infra/docker-compose.yml"),
+                "config",
+                "--no-interpolate",
+                "--no-env-resolution",
+                "--no-path-resolution",
+                "--format",
+                "json",
+            ],
+            deadline=deadline,
+            cwd=snapshot / "infra",
+        )
+        _require(len(raw) <= 2 * 1024**2, "activation_operator_policy_size")
+        return _object(raw)
+
     await head()
+    model = await compose_model()
     pinned_path, pinned_bytes, pinned = await release()
     daemon = json.loads(
         await _command(
@@ -2578,37 +3938,137 @@ async def _runtime_preflight(*, root, snapshot, source, deadline):
                 )
             if state["running"] and service in WRITERS:
                 processes[row["id"]] = _process_identity(state["pid"])
+        elif service == "rec-postgres":
+            processes[row["id"]] = _process_identity(state["pid"], uid=70, gid=70)
         elif service == "rec-minio-init":
             _require(
                 config["User"] == image["config"]["User"], "activation_operator_initializer_user"
             )
-    _require(await inspect() == actual, "activation_operator_runtime_changed")
-    for row in actual:
-        if row["id"] in processes:
+
+    async def volume_metadata():
+        names = sorted(
+            {m["Name"] for row in actual for m in row["mounts"] if m["Type"] == "volume"}
+        )
+        if not names:
+            return {}
+        raw = await _command(
+            [
+                "docker",
+                "volume",
+                "inspect",
+                "--format",
+                '{"name":{{json .Name}},"driver":{{json .Driver}},"scope":{{json .Scope}},'
+                '"options":{{json .Options}},"mountpoint":{{json .Mountpoint}}}',
+                *names,
+            ],
+            deadline=deadline,
+        )
+        records = [json.loads(line) for line in raw.splitlines()]
+        _require(
+            len(records) == len(names) and {r["name"] for r in records} == set(names),
+            "activation_operator_volume_incomplete",
+        )
+        return {r["name"]: r for r in records}
+
+    policy = _runtime_policy(
+        actual,
+        images,
+        model,
+        ids=ids,
+        root=root,
+        postal_network=postal,
+        volumes=await volume_metadata(),
+    )
+    with ExitStack() as actual_settings:
+        settings_proofs, writer_settings, operations_proofs = {}, {}, {}
+        for row in actual:
+            if by_id[row["id"]] in WRITERS and row["id"] in processes:
+                settings, proof = actual_settings.enter_context(
+                    _runtime_settings(row, root=root, process=processes[row["id"]])
+                )
+                settings_proofs[row["id"]] = proof
+                writer_settings[by_id[row["id"]]] = settings
+                operations_proofs[row["id"]] = actual_settings.enter_context(
+                    _runtime_operations(
+                        row,
+                        settings=settings,
+                        root=root,
+                        process=processes[row["id"]],
+                        snapshot=snapshot,
+                    )
+                )
+        _require(
+            len(set(operations_proofs.values())) == 1, "activation_operator_operations_mismatch"
+        )
+        pg = next(row for row in actual if row["id"] == ids["rec-postgres"])
+        password, password_proof = actual_settings.enter_context(
+            _runtime_owner_password(pg, root=root, process=processes[pg["id"]])
+        )
+        async with _runtime_databases(
+            settings=writer_settings,
+            password=password,
+            host=_runtime_database_address(rows, networks),
+            snapshot=snapshot,
+            deadline=deadline,
+        ) as (_, _, database_proof):
+            _require(await inspect() == actual, "activation_operator_runtime_changed")
+            for row in actual:
+                if row["id"] in processes:
+                    _require(
+                        _process_identity(
+                            row["state"]["pid"],
+                            **(dict(uid=70, gid=70) if by_id[row["id"]] == "rec-postgres" else {}),
+                        )
+                        == processes[row["id"]],
+                        "activation_operator_process_changed",
+                    )
             _require(
-                _process_identity(row["state"]["pid"]) == processes[row["id"]],
-                "activation_operator_process_changed",
+                await _inventory("twobrain-rec", deadline) == (rows, networks)
+                and await postal_identity() == postal_info,
+                "activation_operator_runtime_changed",
             )
-    _require(
-        await _inventory("twobrain-rec", deadline) == (rows, networks)
-        and await postal_identity() == postal_info,
-        "activation_operator_runtime_changed",
-    )
-    path, data, _ = await release()
-    _require(path == pinned_path and data == pinned_bytes, "activation_operator_release_changed")
-    await head()
-    _require(
-        _local_docker() == socket and time.monotonic() < deadline,
-        "activation_operator_runtime_changed",
-    )
-    return dict(
-        runtime="verified",
-        source_sha=source,
-        container_count=len(ids),
-        runtime_sha256=_json_digest(
-            dict(containers=actual, networks=networks, postal=postal_info, processes=processes)
-        ),
-    )
+            path, data, _ = await release()
+            _require(
+                path == pinned_path and data == pinned_bytes, "activation_operator_release_changed"
+            )
+            await head()
+            _require(
+                _runtime_policy(
+                    actual,
+                    images,
+                    await compose_model(),
+                    ids=ids,
+                    root=root,
+                    postal_network=postal,
+                    volumes=await volume_metadata(),
+                )
+                == policy,
+                "activation_operator_policy_changed",
+            )
+            _require(
+                _local_docker() == socket and time.monotonic() < deadline,
+                "activation_operator_runtime_changed",
+            )
+            result = dict(
+                runtime="verified",
+                source_sha=source,
+                container_count=len(ids),
+                runtime_sha256=_json_digest(
+                    dict(
+                        containers=actual,
+                        networks=networks,
+                        postal=postal_info,
+                        processes=processes,
+                        settings=settings_proofs,
+                        operations=operations_proofs,
+                        policy=policy,
+                        owner_secret=password_proof,
+                        database=database_proof,
+                    )
+                ),
+            )
+    _require(time.monotonic() < deadline, "activation_operator_runtime_timeout")
+    return result
 
 
 def _runtime_main(argv=None):
