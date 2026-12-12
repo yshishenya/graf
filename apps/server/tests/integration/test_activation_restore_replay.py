@@ -2,11 +2,14 @@
 
 import asyncio
 import importlib.util
+import ipaddress
 import json
 import os
 import shutil
 import subprocess
 import sys
+import time
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -29,6 +32,604 @@ def closed(path, value):
 
 
 @pytest.fixture
+def rehearsal_objects(tmp_path):
+    import urllib3
+    from minio import Minio
+
+    token = uuid4().hex
+    network = "graf-rehearsal-" + token
+    container = "graf-rehearsal-minio-" + token
+    user, password = uuid4().hex, uuid4().hex
+    user_file = closed(tmp_path / "minio-user", user)
+    password_file = closed(tmp_path / "minio-password", password)
+    owned_network = owned_container = False
+
+    def docker(*args):
+        return subprocess.run(
+            ["docker", *args], capture_output=True, text=True, check=True, timeout=45
+        ).stdout.strip()
+
+    try:
+        ids = docker("network", "ls", "--quiet").split()
+        existing = json.loads(docker("network", "inspect", *ids)) if ids else []
+        occupied = [
+            ipaddress.ip_network(c["Subnet"])
+            for n in existing
+            for c in n["IPAM"]["Config"] or []
+            if c.get("Subnet") and ":" not in c["Subnet"]
+        ]
+        subnet = next(
+            n
+            for n in ipaddress.ip_network("198.19.0.0/16").subnets(new_prefix=28)
+            if not any(n.overlaps(c) for c in occupied)
+        )
+        network_id = docker(
+            "network",
+            "create",
+            "--subnet",
+            str(subnet),
+            "--label",
+            "org.2brain.graf.test-owner=" + token,
+            network,
+        )
+        owned_network = True
+        image = docker(
+            "image", "inspect", "--format", "{{.Id}}", "minio/minio:RELEASE.2025-05-24T17-08-30Z"
+        )
+        mc_image = docker(
+            "image", "inspect", "--format", "{{.Id}}", "minio/mc:RELEASE.2025-05-21T01-59-54Z"
+        )
+        docker(
+            "run",
+            "--detach",
+            "--rm",
+            "--pull=never",
+            "--name",
+            container,
+            "--label",
+            "org.2brain.graf.test-owner=" + token,
+            "--network",
+            network_id,
+            "--network-alias",
+            "rec-minio",
+            "--publish",
+            "127.0.0.1::9000",
+            "--mount",
+            f"type=bind,src={user_file},dst=/run/user-secret,readonly",
+            "--mount",
+            f"type=bind,src={password_file},dst=/run/password-secret,readonly",
+            "--env",
+            "MINIO_ROOT_USER_FILE=/run/user-secret",
+            "--env",
+            "MINIO_ROOT_PASSWORD_FILE=/run/password-secret",
+            "--tmpfs",
+            "/data:rw",
+            image,
+            "server",
+            "/data",
+        )
+        owned_container = True
+        port = docker("port", container, "9000/tcp").rsplit(":", 1)[1]
+        client = Minio(
+            f"127.0.0.1:{port}",
+            access_key=user,
+            secret_key=password,
+            secure=False,
+            http_client=urllib3.PoolManager(
+                timeout=urllib3.Timeout(connect=2, read=5), retries=False
+            ),
+        )
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                client.list_buckets()
+                break
+            except Exception:
+                assert time.monotonic() < deadline, "owned_minio_start_timeout"
+                time.sleep(0.1)
+        yield dict(
+            client=client,
+            network=network_id,
+            mc_image=mc_image,
+            user_file=user_file,
+            password_file=password_file,
+        )
+    finally:
+        if owned_container:
+            labels = json.loads(docker("inspect", "--format", "{{json .Config.Labels}}", container))
+            assert labels["org.2brain.graf.test-owner"] == token
+            docker("rm", "--force", "--volumes", container)
+        if owned_network:
+            docker("network", "rm", network)
+
+
+def test_staged_native_restore_replays_before_cleanup(replay_world, rehearsal_objects):
+    import asyncpg
+    from sqlalchemy import event, text
+
+    from twobrain_rec_server.product_analytics import activation_operator as operator
+    from twobrain_rec_server.product_analytics import restore_replay as replay
+
+    world, objects = replay_world, rehearsal_objects
+    reference = world["root"] / "reference"
+    files = reference / "minio-objects"
+    files.mkdir(mode=0o700)
+    (files / "nested").mkdir(mode=0o700)
+    closed(files / "nested/中文.txt", "Synthetic meeting only")
+    closed(files / "empty.bin", "")
+
+    async def run():
+        url = world["url"]
+        owner = await asyncpg.connect(
+            host=url.host,
+            port=url.port,
+            user=url.username,
+            password=url.password,
+            database="postgres",
+        )
+        pg_container = (
+            (
+                await operator._command(
+                    ["docker", "inspect", "--format", "{{.Id}}", world["container"]],
+                    deadline=time.monotonic() + 5,
+                )
+            )
+            .decode()
+            .strip()
+        )
+        cluster_id = await owner.fetchval("SELECT system_identifier::text FROM pg_control_system()")
+        resources = None
+        engines = []
+        try:
+            async with operator._rehearsal_resources(
+                root=REPO,
+                reference=reference,
+                owner=owner,
+                pg_container=pg_container,
+                cluster_id=cluster_id,
+                deadline=time.monotonic() + 90,
+                **objects,
+            ) as resources:
+                name, oid = resources["target"], resources["target_oid"]
+                assert tuple(
+                    await owner.fetchrow(
+                        "SELECT datallowconn,datconnlimit FROM pg_database WHERE oid=$1", oid
+                    )
+                ) == (True, 0)
+                with pytest.raises(asyncpg.TooManyConnectionsError):
+                    await asyncpg.connect(
+                        host=url.host,
+                        port=url.port,
+                        user="twobrain_rec_maintenance",
+                        password=world["password"].read_text(),
+                        database=name,
+                    )
+                sessions = []
+                for database in (world["source"], name):
+                    engine = create_async_engine(url.set(database=database), poolclass=NullPool)
+                    engines.append(engine)
+
+                    @event.listens_for(engine.sync_engine, "connect")
+                    def reduce(dbapi_connection, _):
+                        async def setup(connection):
+                            await connection.execute(
+                                "SET SESSION AUTHORIZATION twobrain_rec_maintenance"
+                            )
+                            await connection.execute("SET row_security=on")
+
+                        dbapi_connection.run_async(setup)
+
+                    sessions.append(async_sessionmaker(engine))
+                now = datetime.now(UTC)
+                cases = replay.parse_disposition_cases(world["operator"].read_text(), now=now)
+                source_oid = world["binding"]["source_oid"]
+                async with sessions[0]() as source:
+                    await source.execute(
+                        text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                    )
+                    await replay.database_context(source, name=world["source"], oid=source_oid)
+                    source_choices = await replay.public_choices(source)
+                    source_ledger = await replay.ledger(source)
+                    accounts, categories = replay.replay_accounts(
+                        await replay.closure_snapshot(source), cases, withdrawn=False, now=now
+                    )
+                    assert not categories
+                    async with sessions[1]() as target:
+                        await replay.database_context(target, name=name, oid=oid)
+                        before = await replay.ledger(target)
+                        assert len(before) == 9
+                        expected = replay.expected_ledger(before, accounts, category=False)
+                        assert len(expected) == 8
+                        restored_choices = await replay.public_choices(target)
+                        assert len(restored_choices) == 2
+                        assert restored_choices == source_choices
+                        quarantined = await replay.quarantine_public_choices(target)
+                        assert quarantined.keys() == restored_choices.keys()
+                        for key, choice in quarantined.items():
+                            assert choice["epoch"] != restored_choices[key]["epoch"]
+                            assert choice["categories"] == ["necessary"]
+                            assert choice["copy_version"] is None
+                        assert (
+                            await replay.quarantine_milestone_deliveries(target, after_restore=True)
+                            == 8
+                        )
+                        for account in accounts:
+                            assert (
+                                await replay.delete_account_activation_decisions(
+                                    target, account_id=account
+                                )
+                                == 1
+                            )
+                        await replay.verify_ledger(target, expected)
+                        await target.commit()
+                    async with sessions[1]() as readback:
+                        await replay.database_context(readback, name=name, oid=oid)
+                        await replay.verify_ledger(readback, expected)
+                        await replay.verify_public_choices(readback, quarantined)
+                async with sessions[0]() as source_readback:
+                    await replay.database_context(
+                        source_readback, name=world["source"], oid=source_oid
+                    )
+                    await replay.verify_ledger(source_readback, source_ledger)
+                    await replay.verify_public_choices(source_readback, source_choices)
+                for engine in engines:
+                    await engine.dispose()
+                assert resources["staging"].exists()
+                assert (
+                    len(
+                        operator._object_manifest(
+                            objects["client"], resources["bucket"], deadline=time.monotonic() + 5
+                        )
+                    )
+                    == 2
+                )
+            assert not resources["staging"].exists()
+            assert not objects["client"].bucket_exists(resources["bucket"])
+            assert (
+                await owner.fetchval(
+                    "SELECT count(*) FROM pg_database WHERE datname=ANY($1)",
+                    [resources["target"], resources["schema"]],
+                )
+                == 0
+            )
+            assert b"absent" in await operator._command(
+                [
+                    "docker",
+                    "exec",
+                    pg_container,
+                    "sh",
+                    "-c",
+                    'test ! -e "$1" && echo absent',
+                    "sh",
+                    resources["pg_staging"],
+                ],
+                deadline=time.monotonic() + 5,
+            )
+        finally:
+            for engine in engines:
+                await engine.dispose()
+            await owner.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "body_error",
+        "cancel_create",
+        "cancel_cleanup",
+        "unknown_create",
+        "cleanup_failure",
+        "schema_mismatch",
+        "byte_corruption",
+        "cancel_native",
+        "unknown_native",
+        "native_unresolved",
+        "unknown_mirror",
+        "cleanup_identity_timeout",
+    ],
+)
+def test_staged_native_failures_preserve_ownership(
+    replay_world, rehearsal_objects, monkeypatch, mode
+):
+    import hashlib
+    import io
+    from types import SimpleNamespace
+
+    import asyncpg
+
+    from twobrain_rec_server.product_analytics import activation_operator as operator
+
+    world, objects = replay_world, rehearsal_objects
+    reference = world["root"] / "reference"
+    files = reference / "minio-objects"
+    files.mkdir(mode=0o700)
+    closed(files / "synthetic.bin", "synthetic")
+    if mode == "schema_mismatch":
+        path = reference / "schema.sql"
+        suffix = "--\n-- PostgreSQL database dump complete\n--\n\n"
+        assert suffix in path.read_text()
+        path.write_text(
+            path.read_text().replace(
+                suffix, "CREATE TABLE public.synthetic_extra(id int);\n\n" + suffix
+            )
+        )
+        closed(
+            reference / "checksums.sha256",
+            "".join(
+                hashlib.sha256((reference / name).read_bytes()).hexdigest() + "  " + name + "\n"
+                for name in ("postgres.dump", "schema.sql", "inventory.jsonl")
+            ),
+        )
+    if mode == "byte_corruption":
+        original = operator._object_manifest
+
+        def corrupt(client, bucket, *, deadline):
+            client.put_object(bucket, "synthetic.bin", io.BytesIO(b"corrupted"), 9)
+            return original(client, bucket, deadline=deadline)
+
+        monkeypatch.setattr(operator, "_object_manifest", corrupt)
+
+    async def run():
+        url = world["url"]
+        owner = await asyncpg.connect(
+            host=url.host,
+            port=url.port,
+            user=url.username,
+            password=url.password,
+            database="postgres",
+        )
+        observed, release = asyncio.Event(), asyncio.Event()
+        created, dropped, stage_paths, tool_ids, gates = [], [], [], [], []
+        resources = None
+        cleanup_started = None
+        identity_calls = 0
+        command = operator._command
+        guarded_bucket_removal = []
+        remove_bucket = objects["client"].remove_bucket
+
+        def guarded_remove(bucket):
+            for cid in tool_ids:
+                result = subprocess.run(
+                    ["docker", "ps", "--all", "--quiet", "--no-trunc", "--filter", "id=" + cid],
+                    capture_output=True,
+                    check=True,
+                    timeout=5,
+                )
+                assert not result.stdout, "native_mirror_still_owned_the_bucket"
+            guarded_bucket_removal.append(True)
+            return remove_bucket(bucket)
+
+        monkeypatch.setattr(objects["client"], "remove_bucket", guarded_remove)
+
+        async def track(argv, **kwargs):
+            native_restore = argv[:3] == ["docker", "exec", "--detach"] and "pg_restore" in argv
+            if native_restore and mode in {"cancel_native", "unknown_native"}:
+                gate = argv[9] + ".gate"
+                gates.append(gate)
+                argv = [
+                    *argv[:11],
+                    "sh",
+                    "-c",
+                    'while [ ! -f "$1" ]; do sleep 0.02; done; shift; exec "$@"',
+                    "sh",
+                    gate,
+                    *argv[11:],
+                ]
+            if native_restore and mode == "native_unresolved":
+                raise TimeoutError("synthetic_unknown_spawn")
+            if mode == "native_unresolved" and argv[:3] == ["docker", "exec", "--user=0"]:
+                return b"invalid_completion\n"  # Neither a successful nor a failed native result.
+            if (
+                mode == "unknown_mirror"
+                and argv[:2] == ["docker", "create"]
+                and "mc mirror" in argv[-1]
+            ):
+                argv = [*argv[:-1], "while [ ! -f /tmp/proceed ]; do sleep 0.02; done; " + argv[-1]]
+            if (
+                mode == "unknown_mirror"
+                and argv[:3] == ["docker", "start", "--attach"]
+                and len(tool_ids) == 2
+            ):
+                await command(["docker", "start", tool_ids[-1]], **kwargs)
+                raise TimeoutError("synthetic_lost_mirror_response")
+            result = await command(argv, **kwargs)
+            if native_restore and mode in {"cancel_native", "unknown_native"}:
+                observed.set()
+                if mode == "unknown_native":
+                    raise TimeoutError("synthetic_lost_spawn_response")
+            if argv[:2] == ["docker", "exec"] and argv[3:6] == ["mkdir", "-m", "700"]:
+                stage_paths.append(argv[6])
+            if argv[:2] == ["docker", "create"]:
+                tool_ids.append(result.decode().strip())
+            return result
+
+        monkeypatch.setattr(operator, "_command", track)
+
+        class TrackedOwner:
+            def __getattr__(self, name):
+                return getattr(owner, name)
+
+            async def fetchrow(self, sql, *args):
+                nonlocal identity_calls
+                if "pg_control_system()" in sql:
+                    identity_calls += 1
+                    if mode == "cleanup_identity_timeout" and identity_calls >= 3:
+                        # Release eventually even on the old unbounded implementation.
+                        await asyncio.sleep(2)
+                return await owner.fetchrow(sql, *args)
+
+            async def execute(self, sql):
+                creating, dropping = (
+                    sql.startswith("CREATE DATABASE"),
+                    sql.startswith("DROP DATABASE"),
+                )
+                if dropping:
+                    dropped.append(sql.split('"')[1])
+                    if mode == "cleanup_failure" and len(dropped) == 1:
+                        raise OSError("synthetic_drop_failure")
+                result = await owner.execute(sql)
+                if creating:
+                    created.append(sql.split('"')[1])
+                    if mode == "unknown_create" and len(created) == 1:
+                        raise TimeoutError("synthetic_lost_create_response")
+                if (mode == "cancel_create" and creating and len(created) == 1) or (
+                    mode == "cancel_cleanup" and dropping and len(dropped) == 1
+                ):
+                    observed.set()
+                    await release.wait()
+                return result
+
+        task = None
+        try:
+            pg_container = (
+                (
+                    await command(
+                        ["docker", "inspect", "--format", "{{.Id}}", world["container"]],
+                        deadline=time.monotonic() + 5,
+                    )
+                )
+                .decode()
+                .strip()
+            )
+            cluster_id = await owner.fetchval(
+                "SELECT system_identifier::text FROM pg_control_system()"
+            )
+
+            async def attempt():
+                nonlocal resources, cleanup_started
+                async with operator._rehearsal_resources(
+                    root=REPO,
+                    reference=reference,
+                    owner=TrackedOwner(),
+                    pg_container=pg_container,
+                    cluster_id=cluster_id,
+                    deadline=time.monotonic() + 90,
+                    **objects,
+                ) as resources:
+                    if mode == "body_error":
+                        raise RuntimeError("synthetic_body_failure")
+                    if mode == "cleanup_identity_timeout":
+                        cleanup_started = time.monotonic()
+                        # Compress the existing 30s cleanup window to 100ms, no new retry budget.
+                        monkeypatch.setattr(
+                            operator,
+                            "time",
+                            SimpleNamespace(monotonic=lambda: time.monotonic() - 29.9),
+                        )
+
+            task = asyncio.create_task(attempt())
+            if mode.startswith("cancel_") or mode == "unknown_native":
+                await asyncio.wait_for(observed.wait(), 30)
+                if mode.startswith("cancel_"):
+                    task.cancel()
+                    await asyncio.sleep(0.02)
+                    task.cancel()
+                await asyncio.sleep(0.02)
+                assert not task.done()
+                if gates:
+                    # The live native process has not connected yet: no-PID alone permits no DROP.
+                    assert (
+                        await owner.fetchval(
+                            "SELECT count(*) FROM pg_database WHERE datname=$1", created[0]
+                        )
+                        == 1
+                    )
+                    assert not dropped
+                    await command(
+                        ["docker", "exec", pg_container, "touch", gates[0]],
+                        deadline=time.monotonic() + 5,
+                    )
+                release.set()
+            expected = (
+                asyncio.CancelledError
+                if mode.startswith("cancel_")
+                else RuntimeError
+                if mode == "body_error"
+                else operator.ActivationHold
+            )
+            with pytest.raises(expected):
+                await task
+            remaining = await owner.fetch(
+                "SELECT datname FROM pg_database WHERE datname=ANY($1)", created
+            )
+            expected_remaining = (
+                created
+                if mode == "cleanup_identity_timeout"
+                else created[:1]
+                if mode in {"unknown_create", "cleanup_failure", "native_unresolved"}
+                else []
+            )
+            assert sorted(r[0] for r in remaining) == sorted(expected_remaining)
+            if mode == "cleanup_identity_timeout":
+                assert time.monotonic() - cleanup_started < 1.5
+                assert not dropped
+            if mode == "unknown_create":
+                assert not dropped  # An unknown CREATE response never grants deletion by name.
+            if mode == "native_unresolved":
+                assert not dropped  # The native process may still own the DB and dump file.
+            if mode == "schema_mismatch":
+                assert len(created) == 2  # Fail the native schema comparison, after both parses.
+            if mode != "cleanup_identity_timeout":
+                assert not list(objects["client"].list_buckets())
+            if mode == "unknown_mirror":
+                assert guarded_bucket_removal == [True]
+            assert resources is None or not resources["staging"].exists()
+            for path in stage_paths:
+                await command(
+                    [
+                        "docker",
+                        "exec",
+                        pg_container,
+                        "sh",
+                        "-c",
+                        'test -d "$1"'
+                        if mode in {"native_unresolved", "cleanup_identity_timeout"}
+                        else 'test ! -e "$1"',
+                        "sh",
+                        path,
+                    ],
+                    deadline=time.monotonic() + 5,
+                )
+            if tool_ids and mode != "cleanup_identity_timeout":
+                assert not (
+                    await command(
+                        [
+                            "docker",
+                            "ps",
+                            "--all",
+                            "--quiet",
+                            "--no-trunc",
+                            *[value for cid in tool_ids for value in ("--filter", "id=" + cid)],
+                        ],
+                        deadline=time.monotonic() + 5,
+                    )
+                ).strip()
+        finally:
+            release.set()
+            if task is not None and not task.done():
+                task.cancel()
+                with suppress(BaseException):
+                    await task
+            # These names are known creations of this test, independent of operator knowledge.
+            for name in created:
+                if await owner.fetchval("SELECT count(*) FROM pg_database WHERE datname=$1", name):
+                    await owner.execute(f'DROP DATABASE "{name}"')
+            if mode == "cleanup_identity_timeout":
+                for cid in tool_ids:
+                    # Confirmed test-owned IDs only, even if the operator deadline expired.
+                    subprocess.run(
+                        ["docker", "rm", "--force", "--volumes", cid],
+                        capture_output=True,
+                        timeout=5,
+                    )
+            await owner.close()
+
+    asyncio.run(run())
+
+
+@pytest.fixture
 def replay_world(postgres_isolated_cluster_database_url, tmp_path, monkeypatch, request):
     from twobrain_rec_server.product_analytics.restore_replay import digest
 
@@ -41,41 +642,60 @@ def replay_world(postgres_isolated_cluster_database_url, tmp_path, monkeypatch, 
     assert len(suffix) == 32 and all(c in "0123456789abcdef" for c in suffix)
     container = "graf-postgres-test-bootstrap-" + suffix
     spec = importlib.util.spec_from_file_location(
-        "replay_bootstrap", REPO / "apps/server/scripts/bootstrap_runtime_database_roles.py")
+        "replay_bootstrap", REPO / "apps/server/scripts/bootstrap_runtime_database_roles.py"
+    )
     bootstrap = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bootstrap)
     for key, value in (("HOST", url.host), ("PORT", str(url.port)), ("NAME", source_name)):
         monkeypatch.setenv("TWOBRAIN_DB_" + key, value)
     for role in ("OWNER", "APP", "MAINTENANCE", "MEDIA"):
-        secret = closed(tmp_path / (role + "-password"),
-                        url.password if role == "OWNER" else uuid4().hex)
+        secret = closed(
+            tmp_path / (role + "-password"), url.password if role == "OWNER" else uuid4().hex
+        )
         monkeypatch.setenv("TWOBRAIN_DB_" + role + "_PASSWORD_FILE", str(secret))
     asyncio.run(bootstrap._bootstrap())
+
     def owner(sql, db=source_name):
         return psql(container, sql, database=db, role="twobrain_rec")
+
     owner(f'ALTER DATABASE "{source_name}" RENAME TO twobrain_rec', "postgres")
-    states = ["pending", "pre_send_retry", "dispatching", "submitted", "ambiguous",
-              "confirmed", "cancelled", "rejected", "not_requested"]
+    states = [
+        "pending",
+        "pre_send_retry",
+        "dispatching",
+        "submitted",
+        "ambiguous",
+        "confirmed",
+        "cancelled",
+        "rejected",
+        "not_requested",
+    ]
     accounts = [uuid4() for _ in states]
     organization, workspace, closure = uuid4(), uuid4(), uuid4()
     now = datetime.now(UTC)
-    owner(f"INSERT INTO organizations(id,slug,name) VALUES('{organization}','synthetic','Synthetic')",
-          "twobrain_rec")
+    owner(
+        f"INSERT INTO organizations(id,slug,name) VALUES('{organization}','synthetic','Synthetic')",
+        "twobrain_rec",
+    )
     for index, (account, state) in enumerate(zip(accounts, states, strict=True)):
-        owner(f"""INSERT INTO user_identities(id,organization_id,external_subject,locale,theme,status)
+        owner(
+            f"""INSERT INTO user_identities(id,organization_id,external_subject,locale,theme,status)
             VALUES('{account}','{organization}','synthetic-{index}','ru-RU','system','active');
             INSERT INTO product_activation_milestones
               (id,account_id,event_name,event_id,occurred_at,accepted_at,safe_payload,source_kind,
                posthog_state,yandex_state) VALUES('{uuid4()}','{account}','first_result_viewed',
-               '{uuid4()}',now(),now(),'{{}}','browser','{state}','{states[-index-1]}')""", "twobrain_rec")
-    owner(f"""INSERT INTO workspaces(id,organization_id,slug,name,kind,owner_user_id,
+               '{uuid4()}',now(),now(),'{{}}','browser','{state}','{states[-index - 1]}')""",
+            "twobrain_rec",
+        )
+    owner(
+        f"""INSERT INTO workspaces(id,organization_id,slug,name,kind,owner_user_id,
                 default_summary_template_key,default_summary_template_version)
           VALUES('{workspace}','{organization}','synthetic','Synthetic','personal','{accounts[0]}',
                  'graf-auto-v1',1);
         INSERT INTO account_closure_requests(id,workspace_id,requested_by_user_id,request_key,
                 state,policy_version,requested_at,finalize_at,metadata_json)
           VALUES('{closure}','{workspace}','{accounts[0]}','synthetic-close','scheduled',
-                 'account-close-v1','{now-timedelta(days=8)}','{now-timedelta(days=1)}','{{}}');
+                 'account-close-v1','{now - timedelta(days=8)}','{now - timedelta(days=1)}','{{}}');
         INSERT INTO account_closure_requests(id,workspace_id,requested_by_user_id,request_key,
                 state,policy_version,requested_at,finalize_at,metadata_json)
           SELECT md5('synthetic-request-'||g)::uuid,'{workspace}','{accounts[0]}',
@@ -84,20 +704,28 @@ def replay_world(postgres_isolated_cluster_database_url, tmp_path, monkeypatch, 
         INSERT INTO account_closure_requests(id,workspace_id,requested_by_user_id,request_key,
                 state,policy_version,requested_at,finalize_at,canceled_at,metadata_json)
           VALUES('{uuid4()}','{workspace}','{accounts[0]}','synthetic-canceled','canceled',
-                 'account-close-v1',now(),now()+interval '7 days',now(),'{{}}')""", "twobrain_rec")
+                 'account-close-v1',now(),now()+interval '7 days',now(),'{{}}')""",
+        "twobrain_rec",
+    )
     # Both negative and positive decisions must lose their restored epoch.
     from twobrain_rec_server.public.consent import choice_digest
+
     choices = [(str(uuid4()), str(uuid4())), (str(uuid4()), str(uuid4()))]
     for index, (consent_id, epoch) in enumerate(choices):
         categories = '["necessary"]' if index == 0 else '["necessary","analytics"]'
-        copy = 'NULL' if index == 0 else "'2026-10-22.1'"
-        owner(f"""INSERT INTO public_analytics_choices(consent_digest,epoch,categories,copy_version)
-              VALUES('{choice_digest(consent_id)}','{epoch}','{categories}',{copy})""", "twobrain_rec")
+        copy = "NULL" if index == 0 else "'2026-10-22.1'"
+        owner(
+            f"""INSERT INTO public_analytics_choices(consent_digest,epoch,categories,copy_version)
+              VALUES('{choice_digest(consent_id)}','{epoch}','{categories}',{copy})""",
+            "twobrain_rec",
+        )
     reference = tmp_path / "reference"
     capture(container, "twobrain_rec", reference, dump=True)
     oid = int(owner("SELECT oid FROM pg_database WHERE datname='twobrain_rec'", "postgres"))
     owner(f'ALTER DATABASE twobrain_rec RENAME TO "{source_name}"', "postgres")
-    assert oid == int(owner(f"SELECT oid FROM pg_database WHERE datname='{source_name}'", "postgres"))
+    assert oid == int(
+        owner(f"SELECT oid FROM pg_database WHERE datname='{source_name}'", "postgres")
+    )
 
     async def finalize():
         from twobrain_rec_server.auth.account_closure import finalize_account_close
@@ -111,9 +739,11 @@ def replay_world(postgres_isolated_cluster_database_url, tmp_path, monkeypatch, 
             await engine.dispose()
 
     asyncio.run(finalize())
-    case = (f"disposition_case case_ref=case_synthetic decision_ref=decision_synthetic "
-            f"scope=account_closure selector_ref={closure} owner_role=operator reason=account_closed "
-            f"decided_at={now.isoformat()} due_at={(now+timedelta(days=1)).isoformat()} stage=accepted")
+    case = (
+        f"disposition_case case_ref=case_synthetic decision_ref=decision_synthetic "
+        f"scope=account_closure selector_ref={closure} owner_role=operator reason=account_closed "
+        f"decided_at={now.isoformat()} due_at={(now + timedelta(days=1)).isoformat()} stage=accepted"
+    )
     operator = closed(tmp_path / "register", "legal_basis_state_version=2\n" + case + "\n")
     staging = tmp_path / "staging"
     staging.mkdir(mode=0o700)
@@ -121,8 +751,23 @@ def replay_world(postgres_isolated_cluster_database_url, tmp_path, monkeypatch, 
     target = "rec_restore_rehearsal_" + token
     owner(f'CREATE DATABASE "{target}"', "postgres")
     with (reference / "postgres.dump").open("rb") as stream:
-        subprocess.run(["docker", "exec", "-i", container, "pg_restore", "--exit-on-error", "-U",
-                        "twobrain_rec", "-d", target], stdin=stream, capture_output=True, check=True)
+        subprocess.run(
+            [
+                "docker",
+                "exec",
+                "-i",
+                container,
+                "pg_restore",
+                "--exit-on-error",
+                "-U",
+                "twobrain_rec",
+                "-d",
+                target,
+            ],
+            stdin=stream,
+            capture_output=True,
+            check=True,
+        )
     restored = tmp_path / "restored"
     capture(container, target, restored, dump=False)
     canonical_db = "rec_restore_schema_" + token
@@ -130,62 +775,134 @@ def replay_world(postgres_isolated_cluster_database_url, tmp_path, monkeypatch, 
     owner((reference / "schema.sql").read_text(), canonical_db)
     canonical = tmp_path / "canonical"
     capture(container, canonical_db, canonical, dump=False)
-    subprocess.run([sys.executable, str(REPO / "infra/scripts/rec-db-verify.py"), str(reference),
-                    str(restored), target, str(canonical), canonical_db],
-                   check=True, capture_output=True)
-    binding = {"version": 1, "token": token, "source_database": source_name, "source_oid": oid,
-               "target_database": target,
-               "target_oid": int(owner(f"SELECT oid FROM pg_database WHERE datname='{target}'", "postgres")),
-               "backup_sha256": digest((reference / "postgres.dump").read_bytes())}
+    subprocess.run(
+        [
+            sys.executable,
+            str(REPO / "infra/scripts/rec-db-verify.py"),
+            str(reference),
+            str(restored),
+            target,
+            str(canonical),
+            canonical_db,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    binding = {
+        "version": 1,
+        "token": token,
+        "source_database": source_name,
+        "source_oid": oid,
+        "target_database": target,
+        "target_oid": int(
+            owner(f"SELECT oid FROM pg_database WHERE datname='{target}'", "postgres")
+        ),
+        "backup_sha256": digest((reference / "postgres.dump").read_bytes()),
+    }
     ownership = closed(tmp_path / "ownership", json.dumps(binding))
     image = os.environ.get("GRAF_REPLAY_TEST_IMAGE")
     if image:
         assert image.startswith("sha256:") and len(image) == 71
-    yield {"url": url, "container": container, "source": source_name, "target": target,
-           "owner": owner, "binding": binding, "ownership": ownership, "operator": operator,
-           "staging": staging, "root": tmp_path, "accounts": accounts, "case": case,
-           "password": tmp_path / "MAINTENANCE-password", "closure": closure,
-           "image": image, "choices": choices}
+    yield {
+        "url": url,
+        "container": container,
+        "source": source_name,
+        "target": target,
+        "owner": owner,
+        "binding": binding,
+        "ownership": ownership,
+        "operator": operator,
+        "staging": staging,
+        "root": tmp_path,
+        "accounts": accounts,
+        "case": case,
+        "password": tmp_path / "MAINTENANCE-password",
+        "closure": closure,
+        "image": image,
+        "choices": choices,
+    }
     # The existing owning cluster fixture removes all synthetic DBs and volumes.
     assert not list(staging.iterdir())
 
 
 def launch(world):
-    command = [sys.executable, "-m", MODULE, "--host", world["url"].host,
-               "--port", str(world["url"].port)]
-    options = (("password-file", "password"), ("operator-file", "operator"),
-               ("ownership-file", "ownership"), ("staging", "staging"))
+    command = [
+        sys.executable,
+        "-m",
+        MODULE,
+        "--host",
+        world["url"].host,
+        "--port",
+        str(world["url"].port),
+    ]
+    options = (
+        ("password-file", "password"),
+        ("operator-file", "operator"),
+        ("ownership-file", "ownership"),
+        ("staging", "staging"),
+    )
     if world["image"]:
         # The same executable proof can be repeated in an immutable server image.
         # Mount only the one DB password and closed case/binding files, never env-file.
         uid, gid = os.getuid(), os.getgid()
         docker = shutil.which("docker")
         assert docker is not None
-        command = [docker, "run", "--rm", "--pull=never", "--read-only", "--cap-drop=ALL",
-                   "--security-opt=no-new-privileges", "--user", f"{uid}:{gid}",
-                   "--network", "container:" + world["container"],
-                   "--tmpfs", f"/run/replay:rw,noexec,nosuid,mode=0700,uid={uid},gid={gid}",
-                   "--tmpfs", f"/staging:rw,noexec,nosuid,size=16m,mode=0700,uid={uid},gid={gid}"]
+        command = [
+            docker,
+            "run",
+            "--rm",
+            "--pull=never",
+            "--read-only",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--user",
+            f"{uid}:{gid}",
+            "--network",
+            "container:" + world["container"],
+            "--tmpfs",
+            f"/run/replay:rw,noexec,nosuid,mode=0700,uid={uid},gid={gid}",
+            "--tmpfs",
+            f"/staging:rw,noexec,nosuid,size=16m,mode=0700,uid={uid},gid={gid}",
+        ]
         for _name, key in options[:-1]:
             command += ["--mount", f"type=bind,src={world[key]},dst=/run/replay/{key},readonly"]
         # Same network namespace as the owned DB; it is not declared egress-free.
         # The audit hook permits DB sockets only and fails any attempted receiver call.
-        audit = ("import runpy,sys\ndenied=[]\ndef guard(event,args):\n"
-                 " if event=='socket.connect' and args[1]!=('127.0.0.1',5432):\n"
-                 "  denied.append(True)\n  raise RuntimeError('non_database_socket')\n"
-                 "sys.addaudithook(guard)\n"
-                 f"runpy.run_module('{MODULE}',run_name='__main__')\n"
-                 "assert not denied, 'receiver_call_attempted'\n")
-        command += ["--entrypoint", "python", world["image"], "-c", audit,
-                    "--host", "127.0.0.1", "--port", "5432"]
+        audit = (
+            "import runpy,sys\ndenied=[]\ndef guard(event,args):\n"
+            " if event=='socket.connect' and args[1]!=('127.0.0.1',5432):\n"
+            "  denied.append(True)\n  raise RuntimeError('non_database_socket')\n"
+            "sys.addaudithook(guard)\n"
+            f"runpy.run_module('{MODULE}',run_name='__main__')\n"
+            "assert not denied, 'receiver_call_attempted'\n"
+        )
+        command += [
+            "--entrypoint",
+            "python",
+            world["image"],
+            "-c",
+            audit,
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "5432",
+        ]
         for name, key in options:
             command += ["--" + name, "/staging" if key == "staging" else "/run/replay/" + key]
     else:
         for name, key in options:
             command += ["--" + name, str(world[key])]
-    return subprocess.run(command, capture_output=True, text=True, timeout=45,
-                          env={"PATH": os.defpath, "PYTHONPATH": str(REPO / "apps/server/src"),
-                               "PYTHONDONTWRITEBYTECODE": "1"})
+    return subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        timeout=45,
+        env={
+            "PATH": os.defpath,
+            "PYTHONPATH": str(REPO / "apps/server/src"),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        },
+    )
 
 
 def test_old_copy_replays_only_exact_account_and_quarantines_both(replay_world):
@@ -198,7 +915,10 @@ def test_old_copy_replays_only_exact_account_and_quarantines_both(replay_world):
     receipt = json.loads(result.stdout)
     assert receipt["replay_result"] == "verified" and receipt["readiness"] == "hold"
     assert receipt["quarantined_intents"] == 8 and receipt["deleted_rows"] == 1
-    assert int(world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"])) == 8
+    assert (
+        int(world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"]))
+        == 8
+    )
     assert world["owner"]("SELECT count(*) FROM product_activation_milestones") == source_before
     again = launch(world)
     assert again.returncode == 0, again.stderr + again.stdout
@@ -211,22 +931,34 @@ def test_incomplete_cases_and_wrong_targets_refuse_before_any_mutation(replay_wo
     world = replay_world
     before = world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"])
     original = world["operator"].read_text()
-    for broken in (original.replace("version=2", "version=1"), "legal_basis_state_version=2\n",
-                   original.replace("stage=accepted", "stage=failed")):
+    for broken in (
+        original.replace("version=2", "version=1"),
+        "legal_basis_state_version=2\n",
+        original.replace("stage=accepted", "stage=failed"),
+    ):
         closed(world["operator"], broken)
         result = launch(world)
         assert result.returncode != 0 and json.loads(result.stdout)["readiness"] == "hold"
-        assert world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"]) == before
+        assert (
+            world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"])
+            == before
+        )
     closed(world["operator"], original)
-    for key, value in (("target_database", "twobrain_rec"), ("target_oid", 1),
-                       ("source_database", "twobrain_rec")):
+    for key, value in (
+        ("target_database", "twobrain_rec"),
+        ("target_oid", 1),
+        ("source_database", "twobrain_rec"),
+    ):
         closed(world["ownership"], json.dumps({**world["binding"], key: value}))
         assert launch(world).returncode != 0
     closed(world["ownership"], json.dumps(world["binding"]))
     world["operator"].chmod(0o644)
     assert launch(world).returncode != 0
     world["operator"].chmod(0o600)
-    assert world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"]) == before
+    assert (
+        world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"])
+        == before
+    )
 
 
 def test_category_case_erases_ledger_and_preserves_other_relations(replay_world):
@@ -237,10 +969,12 @@ def test_category_case_erases_ledger_and_preserves_other_relations(replay_world)
 
     world = replay_world
     now = datetime.now(UTC)
-    category = ("disposition_case case_ref=case_category decision_ref=decision_category "
-                "scope=activation_milestone_decisions selector_ref=all owner_role=operator "
-                f"reason=purpose_ended decided_at={now.isoformat()} "
-                f"due_at={(now+timedelta(days=1)).isoformat()} stage=accepted")
+    category = (
+        "disposition_case case_ref=case_category decision_ref=decision_category "
+        "scope=activation_milestone_decisions selector_ref=all owner_role=operator "
+        f"reason=purpose_ended decided_at={now.isoformat()} "
+        f"due_at={(now + timedelta(days=1)).isoformat()} stage=accepted"
+    )
     closed(world["operator"], world["operator"].read_text() + category + "\n")
 
     async def erase_source():
@@ -248,58 +982,92 @@ def test_category_case_erases_ledger_and_preserves_other_relations(replay_world)
         try:
             async with async_sessionmaker(engine)() as db:
                 plan = plan_processing_stop(
-                    level_key="attribution_profiles", basis_lost_at=now, reason="purpose_ended",
+                    level_key="attribution_profiles",
+                    basis_lost_at=now,
+                    reason="purpose_ended",
                     affected_categories=("activation_milestone_decisions",),
-                    deletion_deadlines={"activation_milestone_decisions": now+timedelta(days=1)},
+                    deletion_deadlines={"activation_milestone_decisions": now + timedelta(days=1)},
                 )
                 assert (await apply_basis_loss_disposition(db, plan))[0].rows_affected == 8
         finally:
             await engine.dispose()
 
     asyncio.run(erase_source())
-    outside = world["owner"]("SELECT md5(jsonb_agg(to_jsonb(t) ORDER BY id)::text) FROM user_identities t",
-                             world["target"])
+    outside = world["owner"](
+        "SELECT md5(jsonb_agg(to_jsonb(t) ORDER BY id)::text) FROM user_identities t",
+        world["target"],
+    )
     result = launch(world)
     assert result.returncode == 0, result.stderr + result.stdout
     receipt = json.loads(result.stdout)
     assert receipt["cases"] == 2 and receipt["deleted_rows"] == 9
-    assert world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"]).strip() == "0"
-    assert world["owner"]("SELECT md5(jsonb_agg(to_jsonb(t) ORDER BY id)::text) FROM user_identities t",
-                           world["target"]) == outside
+    assert (
+        world["owner"](
+            "SELECT count(*) FROM product_activation_milestones", world["target"]
+        ).strip()
+        == "0"
+    )
+    assert (
+        world["owner"](
+            "SELECT md5(jsonb_agg(to_jsonb(t) ORDER BY id)::text) FROM user_identities t",
+            world["target"],
+        )
+        == outside
+    )
     assert launch(world).returncode == 0
 
 
 def test_unresolved_history_and_restrictive_policy_do_not_hide_cases(replay_world):
     world = replay_world
-    scheduled = world["owner"]("SELECT id FROM account_closure_requests WHERE state='scheduled' LIMIT 1").strip()
+    scheduled = world["owner"](
+        "SELECT id FROM account_closure_requests WHERE state='scheduled' LIMIT 1"
+    ).strip()
     for state in ("finalizing", "blocked", "unknown"):
-        world["owner"](f"UPDATE account_closure_requests SET state='{state}' WHERE id='{scheduled}'")
+        world["owner"](
+            f"UPDATE account_closure_requests SET state='{state}' WHERE id='{scheduled}'"
+        )
         assert launch(world).returncode != 0
     world["owner"](f"UPDATE account_closure_requests SET state='scheduled' WHERE id='{scheduled}'")
     original = world["operator"].read_text()
     for state in ("scheduled", "canceled"):
-        selector = world["owner"](f"SELECT id FROM account_closure_requests WHERE state='{state}' LIMIT 1").strip()
+        selector = world["owner"](
+            f"SELECT id FROM account_closure_requests WHERE state='{state}' LIMIT 1"
+        ).strip()
         extra = world["case"].replace(str(world["closure"]), selector)
-        extra = extra.replace("case_synthetic", "case_other").replace("decision_synthetic", "decision_other")
+        extra = extra.replace("case_synthetic", "case_other").replace(
+            "decision_synthetic", "decision_other"
+        )
         closed(world["operator"], original + extra + "\n")
         assert launch(world).returncode != 0
     closed(world["operator"], original)
-    world["owner"]("CREATE POLICY synthetic_hide ON account_closure_requests AS RESTRICTIVE USING(false)")
+    world["owner"](
+        "CREATE POLICY synthetic_hide ON account_closure_requests AS RESTRICTIVE USING(false)"
+    )
     assert launch(world).returncode != 0
     world["owner"]("DROP POLICY synthetic_hide ON account_closure_requests")
-    assert int(world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"])) == 9
+    assert (
+        int(world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"]))
+        == 9
+    )
 
 
 def test_transaction_rollback_and_unknown_after_commit(replay_world, monkeypatch):
     from twobrain_rec_server.product_analytics import restore_replay as replay
 
     world = replay_world
-    kwargs = {"host": world["url"].host, "port": world["url"].port,
-              "password_file": world["password"], "operator_file": world["operator"],
-              "ownership_file": world["ownership"], "staging": world["staging"]}
+    kwargs = {
+        "host": world["url"].host,
+        "port": world["url"].port,
+        "password_file": world["password"],
+        "operator_file": world["operator"],
+        "ownership_file": world["ownership"],
+        "staging": world["staging"],
+    }
     original = replay.verify_ledger
-    before = world["owner"]("SELECT md5(jsonb_agg(to_jsonb(t) ORDER BY id)::text) "
-                              "FROM product_activation_milestones t", world["target"])
+    before = world["owner"](
+        "SELECT md5(jsonb_agg(to_jsonb(t) ORDER BY id)::text) FROM product_activation_milestones t",
+        world["target"],
+    )
     for fail_at in (1, 2):
         calls = 0
 
@@ -315,20 +1083,38 @@ def test_transaction_rollback_and_unknown_after_commit(replay_world, monkeypatch
             asyncio.run(replay.reconcile(**kwargs))
         if fail_at == 1:
             assert error.value.args == ("replay_ledger_mismatch",)
-            assert world["owner"]("SELECT md5(jsonb_agg(to_jsonb(t) ORDER BY id)::text) "
-                                   "FROM product_activation_milestones t", world["target"]) == before
+            assert (
+                world["owner"](
+                    "SELECT md5(jsonb_agg(to_jsonb(t) ORDER BY id)::text) "
+                    "FROM product_activation_milestones t",
+                    world["target"],
+                )
+                == before
+            )
         else:
             assert error.value.args == ("replay_result_unknown",)
-            assert int(world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"])) == 8
+            assert (
+                int(
+                    world["owner"](
+                        "SELECT count(*) FROM product_activation_milestones", world["target"]
+                    )
+                )
+                == 8
+            )
     monkeypatch.setattr(replay, "verify_ledger", original)
     receipt = asyncio.run(replay.reconcile(**kwargs))
     assert receipt["quarantined_intents"] == receipt["deleted_rows"] == 0
 
 
 def replay_kwargs(world):
-    return {"host": world["url"].host, "port": world["url"].port,
-            "password_file": world["password"], "operator_file": world["operator"],
-            "ownership_file": world["ownership"], "staging": world["staging"]}
+    return {
+        "host": world["url"].host,
+        "port": world["url"].port,
+        "password_file": world["password"],
+        "operator_file": world["operator"],
+        "ownership_file": world["ownership"],
+        "staging": world["staging"],
+    }
 
 
 def test_lost_commit_response_is_unknown_even_when_database_applied(replay_world, monkeypatch):
@@ -347,7 +1133,10 @@ def test_lost_commit_response_is_unknown_even_when_database_applied(replay_world
         patch.setattr(AsyncSession, "commit", commit_then_lose_response)
         with pytest.raises(replay.ReplayHold, match="replay_result_unknown"):
             asyncio.run(replay.reconcile(**replay_kwargs(world)))
-    assert int(world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"])) == 8
+    assert (
+        int(world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"]))
+        == 8
+    )
     receipt = asyncio.run(replay.reconcile(**replay_kwargs(world)))
     assert receipt["quarantined_intents"] == receipt["deleted_rows"] == 0
 
@@ -387,11 +1176,18 @@ def test_changed_operator_rolls_back_and_cleanup_failure_never_passes(replay_wor
         with pytest.raises(replay.ReplayHold, match="replay_inputs_changed"):
             asyncio.run(replay.reconcile(**replay_kwargs(world)))
     closed(world["operator"], operator)
-    assert int(world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"])) == 9
+    assert (
+        int(world["owner"]("SELECT count(*) FROM product_activation_milestones", world["target"]))
+        == 9
+    )
     original_exists = Path.exists
 
     def uncertain_cleanup(path):
-        return True if path.parent == world["staging"] and path.name.startswith("replay-") else original_exists(path)
+        return (
+            True
+            if path.parent == world["staging"] and path.name.startswith("replay-")
+            else original_exists(path)
+        )
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "exists", uncertain_cleanup)
@@ -400,35 +1196,65 @@ def test_changed_operator_rolls_back_and_cleanup_failure_never_passes(replay_wor
     assert not list(world["staging"].iterdir())
 
 
-def test_negative_copy_epoch_cannot_replay_grant_and_all_choices_are_quarantined(replay_world, monkeypatch):
+def test_negative_copy_epoch_cannot_replay_grant_and_all_choices_are_quarantined(
+    replay_world, monkeypatch
+):
     from twobrain_rec_server.config import Settings
     from twobrain_rec_server.public.consent import ChoiceRejected, control_choice
 
     world = replay_world
     closed(world["root"] / "basis", "legal_basis_state_version=1\n")
-    monkeypatch.setenv("GRAF_PRODUCT_ANALYTICS_LEGAL_BASIS_STATE_FILE", str(world["root"] / "basis"))
-    settings = Settings(public_analytics_enabled=True, public_analytics_validation_mode="render_only",
-                        public_analytics_yandex_metrica_id="12345678")
+    monkeypatch.setenv(
+        "GRAF_PRODUCT_ANALYTICS_LEGAL_BASIS_STATE_FILE", str(world["root"] / "basis")
+    )
+    settings = Settings(
+        public_analytics_enabled=True,
+        public_analytics_validation_mode="render_only",
+        public_analytics_yandex_metrica_id="12345678",
+    )
     consent_id, copied_epoch = world["choices"][0]
-    payload = {"action": "grant", "consent_id": consent_id, "expected_epoch": copied_epoch,
-               "categories": ["necessary", "analytics"], "copy_version": "2026-10-22.1"}
+    payload = {
+        "action": "grant",
+        "consent_id": consent_id,
+        "expected_epoch": copied_epoch,
+        "categories": ["necessary", "analytics"],
+        "copy_version": "2026-10-22.1",
+    }
 
     async def source_transitions():
         engine = create_async_engine(world["url"], poolclass=NullPool)
         try:
             sessions = async_sessionmaker(engine)
             assert (await control_choice(sessions, settings, payload))["state"] == "granted"
-            assert (await control_choice(sessions, settings, {"action": "revoke", "consent_id": consent_id}))["state"] == "revoked"
+            assert (
+                await control_choice(
+                    sessions, settings, {"action": "revoke", "consent_id": consent_id}
+                )
+            )["state"] == "revoked"
         finally:
             await engine.dispose()
+
     asyncio.run(source_transitions())
-    before = world["owner"]("SELECT md5(jsonb_agg(to_jsonb(t) ORDER BY consent_digest)::text) FROM public_analytics_choices t")
+    before = world["owner"](
+        "SELECT md5(jsonb_agg(to_jsonb(t) ORDER BY consent_digest)::text) FROM public_analytics_choices t"
+    )
     result = launch(world)
     assert result.returncode == 0, result.stdout + result.stderr
     receipt = json.loads(result.stdout)
     assert receipt["quarantined_choices"] == 2
-    assert world["owner"]("SELECT md5(jsonb_agg(to_jsonb(t) ORDER BY consent_digest)::text) FROM public_analytics_choices t") == before
-    assert world["owner"]("SELECT count(*) FROM public_analytics_choices WHERE categories=jsonb_build_array('necessary') AND copy_version IS NULL", world["target"]).strip() == "2"
+    assert (
+        world["owner"](
+            "SELECT md5(jsonb_agg(to_jsonb(t) ORDER BY consent_digest)::text) FROM public_analytics_choices t"
+        )
+        == before
+    )
+    assert (
+        world["owner"](
+            "SELECT count(*) FROM public_analytics_choices WHERE categories=jsonb_build_array('necessary') AND copy_version IS NULL",
+            world["target"],
+        ).strip()
+        == "2"
+    )
 
     async def replay_old_grant():
         engine = create_async_engine(world["url"].set(database=world["target"]), poolclass=NullPool)
@@ -438,6 +1264,7 @@ def test_negative_copy_epoch_cannot_replay_grant_and_all_choices_are_quarantined
             assert rejected.value.status == 409
         finally:
             await engine.dispose()
+
     asyncio.run(replay_old_grant())
     assert all(reference not in result.stdout for pair in world["choices"] for reference in pair)
 
@@ -455,26 +1282,39 @@ def test_public_control_requires_named_case_and_closed_grants_then_replays_delet
     world = replay_world
     now = datetime.now(UTC)
     due = now + timedelta(days=1)
-    category = ("disposition_case case_ref=case_control decision_ref=decision_control "
-                "scope=public_consent_control selector_ref=all owner_role=operator "
-                f"reason=purpose_ended decided_at={now.isoformat()} due_at={due.isoformat()} stage=accepted")
+    category = (
+        "disposition_case case_ref=case_control decision_ref=decision_control "
+        "scope=public_consent_control selector_ref=all owner_role=operator "
+        f"reason=purpose_ended decided_at={now.isoformat()} due_at={due.isoformat()} stage=accepted"
+    )
     original = world["operator"].read_text()
     closed(world["operator"], original + category + "\n")
     assert launch(world).returncode != 0, "a case without closed grants must not erase control"
-    withdrawal = ("basis_withdrawal level=provider_analytics state=withdrawn "
-                  f"withdrawn_at={now.date().isoformat()} reason=purpose_ended\n")
-    plan = plan_processing_stop(level_key="provider_analytics", basis_lost_at=now,
-                               reason="purpose_ended", affected_categories=("public_consent_control",),
-                               deletion_deadlines={"public_consent_control": due})
+    withdrawal = (
+        "basis_withdrawal level=provider_analytics state=withdrawn "
+        f"withdrawn_at={now.date().isoformat()} reason=purpose_ended\n"
+    )
+    plan = plan_processing_stop(
+        level_key="provider_analytics",
+        basis_lost_at=now,
+        reason="purpose_ended",
+        affected_categories=("public_consent_control",),
+        deletion_deadlines={"public_consent_control": due},
+    )
 
     async def delete_source():
-        url = world["url"].set(username="twobrain_rec_maintenance", password=world["password"].read_text())
+        url = world["url"].set(
+            username="twobrain_rec_maintenance", password=world["password"].read_text()
+        )
         engine = create_async_engine(url, poolclass=NullPool)
         try:
             async with async_sessionmaker(engine)() as db:
                 await apply_tenant_context(db, CHOICE_CONTEXT)
                 return await apply_basis_loss_disposition(
-                    db, plan, basis_environ={BASIS_WITHDRAWAL_STATE_FILE_ENV: str(world["operator"])})
+                    db,
+                    plan,
+                    basis_environ={BASIS_WITHDRAWAL_STATE_FILE_ENV: str(world["operator"])},
+                )
         finally:
             await engine.dispose()
 
@@ -488,5 +1328,8 @@ def test_public_control_requires_named_case_and_closed_grants_then_replays_delet
     assert result.returncode == 0, result.stdout + result.stderr
     receipt = json.loads(result.stdout)
     assert receipt["cases"] == 2 and receipt["deleted_rows"] == 3
-    assert world["owner"]("SELECT count(*) FROM public_analytics_choices", world["target"]).strip() == "0"
+    assert (
+        world["owner"]("SELECT count(*) FROM public_analytics_choices", world["target"]).strip()
+        == "0"
+    )
     assert launch(world).returncode == 0
