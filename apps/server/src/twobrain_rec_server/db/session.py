@@ -89,15 +89,3 @@ async def verify_prompt_optimization_database_identity(
         ).one()
     if row[0] != "twobrain_rec_maintenance" or row[1] != "on":
         raise RuntimeError("prompt optimization database identity verification failed")
-
-
-_engine: AsyncEngine | None = None
-_sessionmaker: async_sessionmaker[AsyncSession] | None = None
-
-
-def get_settings_sessionmaker() -> async_sessionmaker[AsyncSession]:
-    global _engine, _sessionmaker
-    if _sessionmaker is None:
-        _engine = create_engine()
-        _sessionmaker = create_sessionmaker(_engine)
-    return _sessionmaker

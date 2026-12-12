@@ -65,43 +65,6 @@ public struct BrowserTargetEvidence: Codable, Equatable, Sendable {
     }
 }
 
-public struct StreamHealthEvidence: Codable, Equatable, Sendable {
-    public var track: AudioTrackRole
-    public var checkedAt: Date
-    public var healthIntervalMs: Int
-    public var capturabilityStatus: CapturabilityStatus
-    public var validFrameCount: UInt64
-    public var emptyBufferCount: UInt64
-    public var droppedFrameCount: UInt64
-    public var lastValidFrameAt: Date?
-    public var hardFailure: Bool
-    public var warningWindowMs: Int
-
-    public init(
-        track: AudioTrackRole,
-        checkedAt: Date,
-        healthIntervalMs: Int = 3000,
-        capturabilityStatus: CapturabilityStatus,
-        validFrameCount: UInt64,
-        emptyBufferCount: UInt64,
-        droppedFrameCount: UInt64,
-        lastValidFrameAt: Date?,
-        hardFailure: Bool,
-        warningWindowMs: Int = 30000
-    ) {
-        self.track = track
-        self.checkedAt = checkedAt
-        self.healthIntervalMs = healthIntervalMs
-        self.capturabilityStatus = capturabilityStatus
-        self.validFrameCount = validFrameCount
-        self.emptyBufferCount = emptyBufferCount
-        self.droppedFrameCount = droppedFrameCount
-        self.lastValidFrameAt = lastValidFrameAt
-        self.hardFailure = hardFailure
-        self.warningWindowMs = warningWindowMs
-    }
-}
-
 public struct CaptureSession: Codable, Equatable, Sendable {
     public var id: String
     public var mode: CaptureMode
@@ -216,12 +179,6 @@ public struct CaptureIndicatorSnapshot: Codable, Equatable, Sendable {
         self.lastVerifiedAt = lastVerifiedAt
     }
 
-    public var satisfiesActiveRecordingRequirement: Bool {
-        visible &&
-            state != .hidden &&
-            stopActionAvailable &&
-            !accessibilityLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
 }
 
 public struct RecordingEvidenceEvent: Codable, Equatable, Sendable {

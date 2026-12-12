@@ -142,6 +142,23 @@ final class DesktopUploadQueueTests: XCTestCase {
         }
     }
 
+    func testScanSkipsAnUnreadableRecordingFolderAndStillQueuesTheOthers() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let good = try makeV5RecordingPackage(root: root, directoryId: "good", sessionId: "good-session")
+        let broken = try makeV5RecordingPackage(root: root, directoryId: "broken", sessionId: "broken-session")
+        // The folder's manifest names another file, so building its queue item fails.
+        var brokenManifest = try LocalRecordingManifestService().read(from: broken.manifestURL)
+        brokenManifest.manifestFileName = "missing-manifest.json"
+        try LocalRecordingManifestService().write(brokenManifest, to: broken.manifestURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: good.manifestURL.path))
+
+        let service = DesktopUploadQueueService(queueURL: root.appendingPathComponent("queue.json"), recordingsRootURL: root, client: nil)
+        let scanned = try service.scanAndEnqueueCompletedRecordings()
+
+        XCTAssertEqual(scanned.map(\.sessionId), ["good-session"])
+    }
+
     func testShortRecordingCleanupAndRestartLeaveHistoricalPackageAlone() throws {
         for savingState in ["absent", "current", "previous-v5-paths"] {
             let root = temporaryRoot()

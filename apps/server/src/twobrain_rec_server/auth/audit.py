@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from hashlib import sha256
 from uuid import UUID
 
@@ -38,18 +37,6 @@ DENIED_AUTH_ACCESS_METADATA_KEYS = frozenset(
 ONBOARDING_AUDIT_METADATA_KEYS = frozenset(
     {"offer_id", "invitation_id", "workspace_kind", "status", "action"}
 )
-
-
-@dataclass(frozen=True, slots=True)
-class AuthAuditEventRecord:
-    workspace_id: UUID
-    event_type: str
-    actor_user_id: UUID | None = None
-    actor_ip: str | None = None
-    user_id: UUID | None = None
-    provider: str | None = None
-    outcome: str = "success"
-    metadata: dict[str, object] | None = None
 
 
 def _hash_value(value: str | None) -> str | None:
