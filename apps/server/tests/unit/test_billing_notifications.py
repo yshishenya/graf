@@ -584,3 +584,65 @@ def test_method_required_is_mandatory_even_when_optional_mail_is_off() -> None:
     outbox = NotificationOutbox()
 
     assert outbox.enqueue(event, recipient_id="user-1", marketing_allowed=False) is not None
+
+def test_transient_purge_incident_event_is_allowlisted() -> None:
+    from twobrain_rec_server.billing.events import notification_kind_for
+
+    assert (
+        notification_kind_for("transient_purge.incident")
+        is BillingNotification.TRANSIENT_PURGE_INCIDENT
+    )
+
+
+def test_transient_purge_incident_copy_is_bounded_and_private() -> None:
+    event = build_notification(
+        event_id="transient_purge:" + "a" * 32 + ":overdue",
+        kind=BillingNotification.TRANSIENT_PURGE_INCIDENT,
+        payload={
+            "due_at": "30.12.2026 15:00",
+            "action_path": "/meetings",
+            "meeting_title": "Секретная встреча",
+            "storage_key": "organizations/x/workspaces/y/meetings/z",
+            "email": "private@example.test",
+        },
+    )
+
+    assert event.safe_payload == {"due_at": "30.12.2026 15:00"}
+    title, body = notification_copy(event, support_email="support@example.test")
+    assert title == "Временное аудио не удалено вовремя"
+    assert "до 30.12.2026 15:00 МСК" in body
+    assert "не был удалён вовремя" in body
+    assert "Задержка зафиксирована для проверки" in body
+    assert "транскрипт и заметки" in body
+    assert "support@example.test" in body
+    for forbidden in (
+        "Секретная", "organizations/", "private@example.test", "автоматически", "продолжается",
+    ):
+        assert forbidden not in body
+
+
+@pytest.mark.parametrize("due_at", ["31.02.2026 10:00", "скоро", "30.12.2026", None, 7])
+def test_transient_purge_incident_invalid_date_uses_a_truthful_fallback(due_at) -> None:
+    event = build_notification(
+        event_id="transient_purge:synthetic:overdue",
+        kind=BillingNotification.TRANSIENT_PURGE_INCIDENT,
+        payload={"due_at": due_at},
+    )
+
+    assert event.safe_payload == {}
+    _, body = notification_copy(event)
+    assert "в установленный срок" in body
+    assert "МСК" not in body
+    assert "до до" not in body
+
+
+def test_transient_purge_incident_is_mandatory_even_when_optional_mail_is_off() -> None:
+    event = build_notification(
+        event_id="transient_purge:synthetic:overdue",
+        kind=BillingNotification.TRANSIENT_PURGE_INCIDENT,
+        payload={"due_at": "30.12.2026 15:00"},
+    )
+
+    assert NotificationOutbox().enqueue(
+        event, recipient_id="user-1", marketing_allowed=False,
+    ) is not None

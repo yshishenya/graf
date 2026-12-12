@@ -38,6 +38,7 @@ class BillingNotification(StrEnum):
     RENEWAL_LATE_SUCCESS_REFUSED = "renewal_late_success_refused"
     RENEWAL_MANUAL_RESUME = "renewal_manual_resume"
     RENEWAL_METHOD_REQUIRED = "renewal_method_required"
+    TRANSIENT_PURGE_INCIDENT = "transient_purge_incident"
     FAIR_USE_REVIEW = "fair_use_review"
     ACCOUNT_CLOSE = "account_close"
 
@@ -66,6 +67,7 @@ MANDATORY_NOTIFICATION_KINDS = frozenset(
         BillingNotification.RENEWAL_LATE_SUCCESS_REFUSED,
         BillingNotification.RENEWAL_MANUAL_RESUME,
         BillingNotification.RENEWAL_METHOD_REQUIRED,
+        BillingNotification.TRANSIENT_PURGE_INCIDENT,
         BillingNotification.FAIR_USE_REVIEW,
         BillingNotification.ACCOUNT_CLOSE,
     }
@@ -399,6 +401,11 @@ def notification_copy(
         if support_email and "\n" not in support_email and "\r" not in support_email
         else " Обратитесь в поддержку через историю платежей."
     )
+    purge_support = (
+        f" За подробностями напишите в поддержку: {support_email}."
+        if support_email and "\n" not in support_email and "\r" not in support_email
+        else " За подробностями обратитесь в поддержку GRAF."
+    )
     trial_title = {
         BillingNotification.TRIAL_STARTED: "Пробный период начался",
         BillingNotification.TRIAL_ENDING: "Пробный период скоро закончится",
@@ -518,6 +525,15 @@ def notification_copy(
                if "access_until" in event.safe_payload
                else "Срок оплаченного периода указан в кабинете.")
             + " Добавьте способ оплаты в разделе «Способ оплаты» кабинета.",
+        ),
+        BillingNotification.TRANSIENT_PURGE_INCIDENT: (
+            "Временное аудио не удалено вовремя",
+            "Временный файл записи, обработанной без сохранения аудио, должен был быть удалён "
+            + (f"до {event.safe_payload['due_at']} МСК" if "due_at" in event.safe_payload
+               else "в установленный срок")
+            + ", но не был удалён вовремя. Задержка зафиксирована для проверки. "
+            "Готовый результат (транскрипт и заметки) не затронут."
+            + purge_support,
         ),
         BillingNotification.FAIR_USE_REVIEW: (
             "Проверяем использование",
@@ -645,6 +661,7 @@ def build_notification(
         BillingNotification.RENEWAL_LATE_SUCCESS_REFUSED: {"invoice"},
         BillingNotification.RENEWAL_MANUAL_RESUME: {"invoice"},
         BillingNotification.RENEWAL_METHOD_REQUIRED: {"access_until"},
+        BillingNotification.TRANSIENT_PURGE_INCIDENT: {"due_at"},
         BillingNotification.TRIAL_STARTED: {"trial_starts_at", "trial_ends_at"},
         BillingNotification.TRIAL_ENDING: {"trial_starts_at", "trial_ends_at"},
         BillingNotification.TRIAL_EXPIRED: {"trial_starts_at", "trial_ends_at"},
@@ -663,6 +680,7 @@ def build_notification(
             key in {"trial_starts_at", "trial_ends_at"}
             or (kind == BillingNotification.FAIR_USE_REVIEW and key == "review_by")
             or (kind == BillingNotification.RENEWAL_METHOD_REQUIRED and key == "access_until")
+            or (kind == BillingNotification.TRANSIENT_PURGE_INCIDENT and key == "due_at")
         ):
             if isinstance(value, str) and re.fullmatch(
                 r"[0-9]{2}\.[0-9]{2}\.[0-9]{4} [0-9]{2}:[0-9]{2}", value
@@ -726,6 +744,8 @@ def build_notification(
         safe["action_path"] = "/account/fair-use"
     elif kind in REFERRAL_NOTICE_KINDS:
         safe["action_path"] = "/referrals"
+    elif kind == BillingNotification.TRANSIENT_PURGE_INCIDENT:
+        pass  # No cabinet page exists for this incident; the letter carries no link.
     elif isinstance(action_path, str) and re.fullmatch(
         r"/(?:account|settings|billing|meetings)(?:/[A-Za-z0-9_-]+){0,8}",
         action_path,

@@ -1734,3 +1734,28 @@ workspace lock сохранены; payload metadata-only; новых табли�
    отрицательные случаи), сквозной T068
    (`test_billing_notification_flow.py` — planner → commit → sender).
 Новых миграций нет: `template_key` не ограничен CHECK; подтвердить тестом.
+
+## T068/T070: письмо о просроченной очистке — MPN, 12.12.2026
+
+Lane **high-risk-product**, F140 T068/T070, US9/P2, FR-070/071/072/106,
+MPN1–MPN6 ([spec](spec.md#t068t070-письмо-о-просроченной-очистке-временного-аудио--mpn-12122026),
+[contract](contracts/notifications-support.md#mpn-письмо-о-просроченной-очистке)).
+Constitution Check до и после проекта PASS: capture/Record/Stop, деньги и
+права не затронуты; payload metadata-only; новых таблиц, миграций, служб,
+зависимостей и egress нет (RLS-политика доставок уже допускает роль
+обслуживания). Legacy Impact: уже просроченные к моменту выкладки процессы
+получат по одному письму (они действительно просрочены); массовой
+рассылки вне просроченных нет.
+
+1. `billing/notifications.py`: вид `TRANSIENT_PURGE_INCIDENT`
+   (`transient_purge_incident`), обязательный; поле `due_at`; текст.
+2. `billing/events.py`: событие `transient_purge.incident`.
+3. Новый `billing/purge_incident_notifications.py`:
+   `enqueue_overdue_transient_purge_notices(db, now, grace=15 мин,
+   max_age=7 дней, limit=50)`; анти-соединение по существующим доставкам.
+4. `workflows/worker.py`: вызвать после блока очистки, вне его `try`, в
+   **отдельной сессии** с собственным `try` и commit: ошибка не влияет на
+   очистку, а сбой очистки не гасит письма. Окно возраста — 15 минут … 7 дней.
+   Идентификатор события передаётся прямым вызовом
+   `enqueue_billing_notification`; владелец — `Workspace.owner_user_id`.
+5. Тесты: unit; PostgreSQL в `test_billing_notification_flow.py` (T068).

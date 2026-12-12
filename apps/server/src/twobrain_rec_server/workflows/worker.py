@@ -40,6 +40,9 @@ from twobrain_rec_server.billing.notifications import (
 )
 from twobrain_rec_server.billing.operations import provider_key_is_expired
 from twobrain_rec_server.billing.purchases import settle_acceptance_budget
+from twobrain_rec_server.billing.purge_incident_notifications import (
+    enqueue_overdue_transient_purge_notices,
+)
 from twobrain_rec_server.billing.receipt_poll import reconcile_pending_receipts
 from twobrain_rec_server.billing.reconciliation import ProviderScope, validate_purchase_payment
 from twobrain_rec_server.billing.reconciliation_observation import (
@@ -1646,6 +1649,17 @@ async def run_deletion_purge_reconciler(settings: Any, temporal_client: object) 
                 raise
             except Exception:
                 logger.exception("deletion purge reconciliation cycle failed")
+            # Owner letters about an overdue temporary-audio purge run in their
+            # own session, so neither side can roll back or silence the other.
+            try:
+                async with sessionmaker() as db:
+                    await apply_tenant_context(db, context)
+                    await enqueue_overdue_transient_purge_notices(db)
+                    await db.commit()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("transient purge notice cycle failed")
             await asyncio.sleep(15)
     finally:
         close_storage = getattr(storage, "close", None)
