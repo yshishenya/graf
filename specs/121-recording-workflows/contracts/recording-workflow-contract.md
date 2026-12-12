@@ -168,7 +168,10 @@ Rules:
 Returns content only to an authorized owner and only after the candidate is
 stored. Processing states return metadata-only status and bounded reason.
 
-### Accept Or Reject
+### Accept Or Reject (removed)
+
+The accept/reject and preview routes were removed from the server and now
+return 404; the text below is kept as history only.
 
 - `POST /api/v1/cabinet/meetings/{meeting_id}/summary-candidates/{candidate_id}/accept`
 - `POST /api/v1/cabinet/meetings/{meeting_id}/summary-candidates/{candidate_id}/reject`
@@ -709,7 +712,8 @@ evidence.
 
 ### Recipient Search
 
-`GET /api/v1/cabinet/share-recipients?query={text}`
+`GET /api/v1/cabinet/meetings/{meeting_id}/share-recipients?query={text}`
+(the old workspace-wide `/cabinet/share-recipients` route was removed)
 
 Returns only active users visible within the current workspace. Empty, short,
 or cross-workspace queries return no private identity data. The response is

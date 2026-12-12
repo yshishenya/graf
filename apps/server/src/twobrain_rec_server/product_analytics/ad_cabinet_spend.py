@@ -351,12 +351,6 @@ class AdCabinetSpendExport:
                 totals[row.campaign] += row.spend_rub
         return dict(totals)
 
-    def spend_by_ad(self) -> dict[str | None, float]:
-        totals: dict[str | None, float] = defaultdict(float)
-        for row in self.rows:
-            totals[row.ad] += row.spend_rub
-        return dict(totals)
-
     def ambiguous_ad_labels(self) -> tuple[str, ...]:
         """Метки объявлений, которым соответствует больше одной кампании.
 
