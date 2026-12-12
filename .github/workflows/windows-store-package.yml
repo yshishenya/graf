@@ -1,0 +1,231 @@
+name: windows-store-package
+
+# Manual build of the package that is uploaded to Microsoft Partner Center
+# (product GRAF.REC, Store ID 9PLTQD4KRC8L). It is not signed here: Microsoft
+# signs the package after certification. The package carries the identity that
+# Partner Center issued, so it is a different package family from the tester
+# build (com.graf.desktop, CN=GRAF). Nothing in this workflow uploads to the
+# Store or publishes anything; the owner submits the artifact in Partner Center.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Package version as four numbers, for example 2026.12.12.1"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build Store MSIX
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      PACKAGE_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate inputs
+        shell: pwsh
+        run: |
+          # The MSIX identity schema is (0|[1-9][0-9]{0,3}|...): a leading zero
+          # is rejected by MakeAppx, not by the numeric range check.
+          if ($env:PACKAGE_VERSION -notmatch '^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$') {
+            throw 'version must have four numeric parts without leading zeros'
+          }
+          foreach ($part in $env:PACKAGE_VERSION.Split('.')) { if ([int]$part -gt 65535) { throw 'version part above 65535' } }
+          "PACKAGE_VERSION=$env:PACKAGE_VERSION" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Resolve pinned toolchain
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or !$vs) { throw 'Visual Studio 2022 with C++ tools is missing.' }
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64 -vcvars_ver=14.44.35207 -winsdk=10.0.26100.0' | Out-Null
+          "VSINSTALL=$vs" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Prepare Python tools for AEC3
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check "meson==1.5.1" "ninja==1.11.1.1"
+
+      - name: Check out pinned AEC3 sources
+        shell: pwsh
+        run: |
+          $lock = @{}
+          Get-Content apps/windows/Native/GrafAEC3/upstream.lock | Where-Object { $_ -match '^(?<key>[^=]+)=(?<value>.*)$' } |
+            ForEach-Object { $lock[$Matches.key] = $Matches.value }
+          $target = Join-Path $env:RUNNER_TEMP 'webrtc-audio-processing'
+          git clone --quiet $lock.webrtc_audio_processing_mirror $target
+          if ($LASTEXITCODE -ne 0) { throw 'AEC3 mirror clone failed' }
+          git -C $target checkout --quiet $lock.webrtc_audio_processing_commit
+          if ($LASTEXITCODE -ne 0) { throw 'AEC3 pinned commit is unavailable' }
+          "AEC3_SOURCE=$target" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build AEC3
+        shell: pwsh
+        run: |
+          Import-Module "$env:VSINSTALL\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $env:VSINSTALL -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64 -vcvars_ver=14.44.35207 -winsdk=10.0.26100.0' | Out-Null
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File apps/windows/scripts/build-graf-aec3.ps1 `
+            -Configuration Release -Architecture x64 -SourceDirectory $env:AEC3_SOURCE `
+            -BuildDirectory "$env:RUNNER_TEMP/graf-aec3"
+          if ($LASTEXITCODE -ne 0) { throw 'AEC3 build failed' }
+
+      - name: Build FFmpeg dependency
+        shell: pwsh
+        run: |
+          Import-Module "$env:VSINSTALL\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $env:VSINSTALL -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64 -vcvars_ver=14.44.35207 -winsdk=10.0.26100.0' | Out-Null
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File apps/windows/scripts/build-graf-ffmpeg.ps1 `
+            -InstallDirectory "$env:RUNNER_TEMP/graf-ffmpeg-x64" -BuildDirectory "$env:RUNNER_TEMP/graf-ffmpeg-work"
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg dependency build failed' }
+
+      - name: Stamp Store identity and version
+        shell: pwsh
+        run: |
+          # Values issued by Microsoft in Partner Center; they must not be derived
+          # from any other name. The committed manifest keeps the tester identity.
+          $manifest = 'apps/windows/Installer/Package.appxmanifest'
+          $text = Get-Content -LiteralPath $manifest -Raw
+          $identity = '<Identity Name="2brain.pro.GRAF.REC" Publisher="CN=BE57B037-6793-4CC8-A7C2-83C839A8B8EA" Version="' + $env:PACKAGE_VERSION + '" ProcessorArchitecture="x64" />'
+          $updated = [regex]::Replace($text, '<Identity\s[^>]*?/>', $identity, 1)
+          $updated = [regex]::Replace($updated, '<PublisherDisplayName>[^<]*</PublisherDisplayName>', '<PublisherDisplayName>2brain.pro</PublisherDisplayName>', 1)
+          if ($updated -notmatch [regex]::Escape($identity)) { throw 'identity stamp failed' }
+          if ($updated -notmatch '<PublisherDisplayName>2brain\.pro</PublisherDisplayName>') { throw 'publisher display name stamp failed' }
+          [IO.File]::WriteAllText((Resolve-Path $manifest).Path, $updated)
+
+      - name: Build MSIX
+        shell: pwsh
+        run: |
+          Import-Module "$env:VSINSTALL\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $env:VSINSTALL -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64 -vcvars_ver=14.44.35207 -winsdk=10.0.26100.0' | Out-Null
+          # The packaging project owns MSIX generation: it sets
+          # GenerateAppxPackageOnBuild for itself and disables it for the
+          # referenced application project. Passing it on this command line
+          # would make the application project build its own, incomplete package.
+          msbuild apps/windows/Installer/GrafWindows.Package.wapproj /restore /m /p:Configuration=Release /p:Platform=x64 `
+            /p:GrafFFmpegRoot="$env:RUNNER_TEMP/graf-ffmpeg-x64" `
+            /p:GrafAEC3Root="$env:AEC3_SOURCE" /p:GrafAEC3BuildRoot="$env:RUNNER_TEMP/graf-aec3"
+          if ($LASTEXITCODE -ne 0) { throw 'MSBuild failed' }
+          # The same test layout also stages dependency packages under
+          # Dependencies\<arch>; only the package itself is the build output.
+          $packages = @(Get-ChildItem 'apps/windows/Installer/out' -Recurse -File -Filter *.msix -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notmatch '\\Dependencies\\' })
+          if ($packages.Count -ne 1) {
+            $found = if ($packages.Count -eq 0) { 'none' } else { ($packages.FullName -join '; ') }
+            throw "Expected exactly one MSIX from the packaging project, found $($packages.Count): $found"
+          }
+          "MSIX_PATH=$($packages[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Verify package contents
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File apps/windows/scripts/validate-package-smoke.ps1 -Package $env:MSIX_PATH -Channel Store
+          if ($LASTEXITCODE -ne 0) { throw 'Store package smoke failed' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead($env:MSIX_PATH)
+          try {
+            $names = @($archive.Entries | ForEach-Object { $_.FullName })
+            "MSIX entries: $($names.Count)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            ($names | Sort-Object | ForEach-Object { "- $_" }) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            # Launch and recording payload. A package without these installs but
+            # cannot run or cannot play a recording back.
+            $required = @(
+              'AppxManifest.xml', 'GrafWindowsApp.exe',
+              'vcruntime140.dll', 'msvcp140.dll', 'WebView2Loader.dll',
+              'avcodec-61.dll', 'avformat-61.dll', 'avutil-59.dll'
+            )
+            # A native package must not redistribute managed reference assemblies.
+            # Microsoft.Common.targets resolves an implicit System.Core for the
+            # packaging project; the deny-list keeps the layout honest.
+            $managed = @($names | Where-Object {
+              $_ -match '(?i)^(System\.Core|System|mscorlib|System\.Runtime|System\.Private\.CoreLib)\.dll$'
+            })
+            $missing = @($required | Where-Object { $names -notcontains $_ })
+            if ($missing.Count -gt 0) { throw "MSIX is missing required payload files: $($missing -join ', ')" }
+            if ($managed.Count -gt 0) { throw "MSIX contains managed assemblies: $($managed -join ', ')" }
+            $manifestEntry = $archive.GetEntry('AppxManifest.xml')
+            $reader = New-Object IO.StreamReader($manifestEntry.Open())
+            try { $manifestText = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            $manifest = [xml]$manifestText
+            $ns = New-Object System.Xml.XmlNamespaceManager($manifest.NameTable)
+            $ns.AddNamespace('a', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
+            $identity = $manifest.SelectSingleNode('/a:Package/a:Identity', $ns)
+            $architecture = $identity.GetAttribute('ProcessorArchitecture')
+            if ($architecture -and $architecture -ne 'x64') { throw "Unexpected package architecture: $architecture" }
+            $dependencies = @($manifest.SelectNodes('/a:Package/a:Dependencies/a:PackageDependency', $ns) |
+              ForEach-Object { $_.GetAttribute('Name') })
+            "Framework dependencies declared by the package:" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            ($dependencies | ForEach-Object { "- $_" }) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            "PACKAGE_DEPENDENCIES=$($dependencies -join ',')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            "PACKAGE_ENTRY_COUNT=$($names.Count)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          } finally { $archive.Dispose() }
+
+      - name: Assemble Store upload artifacts
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'graf-store'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          $msix = Join-Path $out 'GRAF-Windows-Store.msix'
+          Copy-Item $env:MSIX_PATH $msix
+          $hash = (Get-FileHash $msix -Algorithm SHA256).Hash.ToLowerInvariant()
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead($msix)
+          try {
+            $entry = $zip.GetEntry('GrafWindowsApp.exe')
+            if (-not $entry) { throw 'GrafWindowsApp.exe is missing from the package' }
+            $stream = $entry.Open()
+            try { $exeHash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.ToLowerInvariant() } finally { $stream.Dispose() }
+          } finally { $zip.Dispose() }
+          $fromMaster = ($env:GITHUB_REF -eq 'refs/heads/master')
+          $receipt = [ordered]@{
+            channel = 'microsoft_store'
+            store_id = '9PLTQD4KRC8L'
+            package_name = '2brain.pro.GRAF.REC'
+            publisher = 'CN=BE57B037-6793-4CC8-A7C2-83C839A8B8EA'
+            architecture = 'x64'
+            version = $env:PACKAGE_VERSION
+            source_sha = $env:GITHUB_SHA
+            source_ref = $env:GITHUB_REF
+            from_master = $fromMaster
+            package_sha256 = $hash
+            executable_sha256 = $exeHash
+            workflow_run = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+            public_release_ready = $false
+          }
+          $receipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'GRAF-Windows-Store.receipt.json') -Encoding utf8
+          $hash | Out-File -LiteralPath (Join-Path $out 'GRAF-Windows-Store.msix.sha256') -Encoding ascii
+          "msix_sha256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "exe_sha256=$exeHash" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "FROM_MASTER=$fromMaster" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: true
+          name: graf-windows-store-${{ inputs.version }}
+          path: ${{ runner.temp }}/graf-store
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Summary
+        shell: pwsh
+        run: |
+          $lines = @(
+            "Store package $env:PACKAGE_VERSION"
+            "MSIX SHA-256: $env:msix_sha256"
+            "GrafWindowsApp.exe SHA-256: $env:exe_sha256"
+            "Source: $env:GITHUB_SHA ($env:GITHUB_REF)"
+            "Not signed here: Microsoft signs the package after certification."
+            "Upload it in Partner Center yourself; this workflow publishes nothing."
+          )
+          if ($env:FROM_MASTER -ne 'True') { $lines += "WARNING: not built from master. Do not upload this package for a public release." }
+          $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
