@@ -71,3 +71,13 @@ def test_function_literal_must_be_unambiguous(monkeypatch, case):
     monkeypatch.setattr(module.Path, "read_text", changed)
     with pytest.raises(ActivationHold, match="retention_catalog"):
         module._expected_bodies()
+
+
+def test_pins_follow_the_packaged_migration_head():
+    from pathlib import Path
+
+    from twobrain_rec_server.product_analytics import local_retention
+
+    versions = Path(local_retention.__file__).resolve().parents[1] / "db/migrations/versions"
+    head = sorted(path.stem for path in versions.glob("[0-9][0-9][0-9][0-9]_*.py"))[-1]
+    assert head == local_retention.PINNED_MIGRATION_HEAD
