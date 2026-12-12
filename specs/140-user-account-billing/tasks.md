@@ -1294,3 +1294,25 @@ Reviewer-owned `checklists/method-required-email.md` ждёт независим
 
 Зависимости: checklist→Analyze→existing issues→RED1→вид и событие2→источник3
 →сквозная4→review/converge5. Не принимает T068/T070 целиком.
+
+## Детализация T068/T070: письмо о просроченной очистке MPN1–MPN6 — 12.12.2026
+
+Шаги существующих T070/#4926 и T068/#4922 (US9/P2). Lane **high-risk-product**.
+Исходные строки и отметки сохраняются; T068/T070 остаются `[ ]` как
+зонтичные до готовности условий FR-107. Reviewer-owned
+`checklists/transient-purge-notice.md` независимо проверен: 10/10. Новых
+миграций, таблиц, зависимостей и служб нет; существующие #4922/#4926.
+
+1. **T068, причинный RED.** Unit-тесты вида, обязательности, фильтра и текста
+   в `apps/server/tests/unit/test_billing_notifications.py`; PostgreSQL-тесты
+   в `apps/server/tests/integration/test_billing_notification_flow.py`.
+2. **T070, вид и событие.** `billing/notifications.py`, `billing/events.py`.
+3. **T070, источник.** Новый `billing/purge_incident_notifications.py` и вызов
+   в `workflows/worker.py` после очистки, в отдельном `try`.
+4. **T068, сквозная проверка.** Просроченный процесс → письмо владельцу →
+   одна доставка подставным транспортом; отрицательные случаи.
+5. Профильные проверки через `run_local_postgres_tests.sh`, независимое code
+   review, `changes/unreleased/F140.yaml`, PR с Refs #4922/#4926.
+
+Зависимости: checklist→Analyze→existing issues→RED1→вид и событие2→источник3
+→сквозная4→review5. Не принимает T068/T070 целиком.

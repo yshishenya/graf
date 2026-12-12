@@ -43,7 +43,8 @@ def test_every_allowlisted_lifecycle_event_has_bounded_russian_copy(event_type: 
     assert "synthetic" not in title.lower()
     assert "provider" not in body.lower()
     if kind in {BillingNotification.STORAGE_THRESHOLD, BillingNotification.ACCOUNT_CLOSE,
-                BillingNotification.STORAGE_SELECTION_CHANGED}:
+                BillingNotification.STORAGE_SELECTION_CHANGED,
+                BillingNotification.TRANSIENT_PURGE_INCIDENT}:
         assert event.safe_payload == {}  # Incomplete historical snapshots are suppressed by the sender.
     elif kind == BillingNotification.FAIR_USE_REVIEW:
         assert event.safe_payload.get("action_path") == "/account/fair-use"
@@ -3968,3 +3969,287 @@ async def test_missing_method_letter_reaches_one_delivery_after_planner_commit(
         assert (sent.state, sent.attempts, sent.last_error_code) == ("delivered", 1, None)
         assert sent.delivered_at is not None
         assert sent.safe_payload == letter.safe_payload
+
+
+# --- T068/T070 MPN: letter about an overdue transient (no-archive) purge -----------
+
+def _purge_now():
+    from datetime import UTC, datetime
+
+    return datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+
+
+async def _arrange_transient(
+    case, *, purge_due_ago=None, hard_ago=None, state="terminal", archive=False, number=1,
+    status="failed_terminal",
+):
+    """Turn synthetic workflow rows of the probe workspace into transient candidates."""
+    from uuid import uuid4
+
+    from twobrain_rec_server.db.models import MediaRevision, Meeting, ProcessingWorkflow
+
+    now = _purge_now()
+    async with planner._session(case.factory) as db:
+        meeting_id = await db.scalar(
+            select(Meeting.id).where(Meeting.workspace_id == case.workspace).limit(1)
+        )
+        assert meeting_id is not None
+        revision = MediaRevision(
+            id=uuid4(), workspace_id=case.workspace, meeting_id=meeting_id,
+            local_media_revision_id=f"mpn-{uuid4().hex}", revision_number=number,
+            source_kind="initial_recording", status="accepted", immutable=True, accepted_at=now,
+        )
+        db.add(revision)
+        await db.flush()
+        workflow = ProcessingWorkflow(
+            id=uuid4(), meeting_id=meeting_id, workspace_id=case.workspace,
+            workflow_id=f"mpn-workflow-{uuid4().hex}", attempt_count=1,
+        )
+        db.add(workflow)
+        workflow.media_revision_id = revision.id
+        workflow.status = status
+        workflow.archive_audio = archive
+        workflow.transient_state = "not_applicable" if archive else state
+        workflow.transient_admitted_at = now - timedelta(days=30)
+        workflow.transient_purge_due_at = None if purge_due_ago is None else now - purge_due_ago
+        workflow.transient_hard_deadline = None if hard_ago is None else now - hard_ago
+        workflow.attempt_ordinal = 1
+        await db.commit()
+        return workflow.id, revision.id, meeting_id
+
+
+async def _run_purge_notices(case, **kwargs):
+    from twobrain_rec_server.billing.purge_incident_notifications import (
+        enqueue_overdue_transient_purge_notices,
+    )
+
+    async with planner._session(case.factory) as db:
+        created = await enqueue_overdue_transient_purge_notices(db, now=_purge_now(), **kwargs)
+        await db.commit()
+    return created
+
+
+async def _purge_letters(case):
+    async with planner._session(case.factory) as db:
+        return list(await db.scalars(
+            select(BillingNotificationDelivery).where(
+                BillingNotificationDelivery.workspace_id == case.workspace,
+                BillingNotificationDelivery.template_key == "transient_purge_incident",
+            ).order_by(BillingNotificationDelivery.event_id)
+        ))
+
+
+@pytest.mark.parametrize("deadline", ["purge_due", "hard", "exactly_grace"])
+@pytest.mark.strict_rls
+@pytest.mark.asyncio
+async def test_overdue_transient_purge_queues_one_letter_to_the_owner(paid_workspace, deadline):
+    case = paid_workspace
+    ago = timedelta(minutes=15) if deadline == "exactly_grace" else timedelta(hours=2)
+    _, revision_id, _ = await _arrange_transient(
+        case,
+        purge_due_ago=ago if deadline != "hard" else None,
+        hard_ago=ago if deadline == "hard" else None,
+        state="purge_due" if deadline != "hard" else "processing",
+    )
+
+    assert await _run_purge_notices(case) == 1
+    assert await _run_purge_notices(case) == 0  # repeated cycle: no duplicate
+
+    letters = await _purge_letters(case)
+    assert [row.event_id for row in letters] == [f"transient_purge:{revision_id.hex}:overdue"]
+    letter = letters[0]
+    assert (letter.recipient_id, letter.channel, letter.state, letter.attempts) == (
+        case.owner, "email", "pending", 0,
+    )
+    due = _purge_now() - ago
+    assert letter.safe_payload == {
+        "due_at": (due + timedelta(hours=3)).strftime("%d.%m.%Y %H:%M"),
+    }
+
+
+@pytest.mark.parametrize("case_name", [
+    "younger_than_grace", "older_than_week", "purged", "archive_audio", "not_latest_attempt",
+    "meeting_deleted", "meeting_deleting", "owner_inactive", "owner_merged",
+    "membership_inactive", "purged_at_set",
+])
+@pytest.mark.strict_rls
+@pytest.mark.asyncio
+async def test_transient_purge_letter_is_not_queued_for_other_states(paid_workspace, case_name):
+    from twobrain_rec_server.db.models import (
+        Meeting,
+        ProcessingWorkflow,
+        UserIdentity,
+        WorkspaceMembership,
+    )
+
+    case = paid_workspace
+    ago = {
+        "younger_than_grace": timedelta(minutes=14, seconds=59),
+        "older_than_week": timedelta(days=7, seconds=1),
+    }.get(case_name, timedelta(hours=2))
+    workflow_id, revision_id, meeting_id = await _arrange_transient(
+        case, purge_due_ago=ago, state="purged" if case_name == "purged" else "terminal",
+        archive=case_name == "archive_audio",
+    )
+    async with planner._session(case.factory) as db:
+        if case_name == "not_latest_attempt":
+            seed = await db.get(ProcessingWorkflow, workflow_id)
+            from uuid import uuid4
+
+            db.add(ProcessingWorkflow(
+                id=uuid4(), meeting_id=meeting_id, workspace_id=case.workspace,
+                workflow_id=f"mpn-newer-{uuid4().hex}", attempt_count=2, attempt_ordinal=2,
+                media_revision_id=revision_id, purpose=seed.purpose, status="failed_terminal",
+                archive_audio=False, transient_state="purged",
+            ))
+        elif case_name == "meeting_deleted":
+            (await db.get(Meeting, meeting_id)).deleted_at = _purge_now()
+        elif case_name == "meeting_deleting":
+            (await db.get(Meeting, meeting_id)).deletion_state = "requested"
+        elif case_name == "owner_inactive":
+            (await db.get(UserIdentity, case.owner)).status = "disabled"
+        elif case_name == "owner_merged":
+            other = await db.scalar(select(UserIdentity.id).where(UserIdentity.id != case.owner))
+            (await db.get(UserIdentity, case.owner)).merged_into_user_id = other
+        elif case_name == "membership_inactive":
+            (await db.get(WorkspaceMembership, (case.workspace, case.owner))).status = "removed"
+        elif case_name == "purged_at_set":
+            (await db.get(ProcessingWorkflow, workflow_id)).transient_purged_at = _purge_now()
+        await db.commit()
+
+    assert await _run_purge_notices(case) == 0
+    assert await _purge_letters(case) == []
+
+
+@pytest.mark.strict_rls
+@pytest.mark.asyncio
+async def test_transient_purge_letters_are_bounded_per_cycle_without_duplicates(paid_workspace):
+    case = paid_workspace
+    revisions = []
+    for number in (1, 2, 3):
+        _, revision_id, _ = await _arrange_transient(
+            case, purge_due_ago=timedelta(hours=number), number=number,
+        )
+        revisions.append(revision_id)
+
+    assert await _run_purge_notices(case, limit=2) == 2
+    assert await _run_purge_notices(case, limit=2) == 1
+    assert await _run_purge_notices(case, limit=2) == 0
+
+    assert sorted(row.event_id for row in await _purge_letters(case)) == sorted(
+        f"transient_purge:{revision.hex}:overdue" for revision in revisions
+    )
+
+
+@pytest.mark.strict_rls
+@pytest.mark.asyncio
+async def test_transient_purge_letter_reaches_one_delivery_without_private_data(
+    paid_workspace, monkeypatch,
+):
+    case = paid_workspace
+    async with planner._session(case.factory) as db:
+        db.add(BillingNotificationPreference(user_id=case.owner, optional_email_enabled=False))
+        await db.commit()
+    await _arrange_transient(case, purge_due_ago=timedelta(hours=2))
+    assert await _run_purge_notices(case) == 1
+    (letter,) = await _purge_letters(case)
+    calls = []
+
+    async def stop_after_poll(seconds):
+        assert seconds == 60
+        raise asyncio.CancelledError
+
+    async def synthetic_transport(*, delivery_key, recipient_email, subject, plain_body, **_):
+        if delivery_key == f"billing:{letter.id}":
+            calls.append((recipient_email, subject, plain_body))
+
+    monkeypatch.setattr(worker, "send_billing_notification", synthetic_transport)
+    monkeypatch.setattr(worker, "asyncio", SimpleNamespace(
+        CancelledError=asyncio.CancelledError, sleep=stop_after_poll,
+    ))
+    for _ in range(2):
+        with pytest.raises(asyncio.CancelledError):
+            await worker.run_billing_notification_reconciler(case.settings)
+        assert len(calls) == 1
+
+    recipient, subject, body = calls[0]
+    assert recipient == "planner@example.invalid"
+    assert subject == "Временное аудио не удалено вовремя"
+    assert "не был удалён вовремя" in body and "транскрипт и заметки" in body
+    for private in ("organizations/", "planner@example.invalid", "meeting", "автоматически"):
+        assert private not in body
+    async with planner._session(case.factory) as db:
+        sent = await db.get(BillingNotificationDelivery, letter.id)
+        assert (sent.state, sent.attempts) == ("delivered", 1)
+
+
+@pytest.mark.parametrize("failing", ["purge", "notices"])
+@pytest.mark.strict_rls
+@pytest.mark.asyncio
+async def test_purge_cycle_and_letters_do_not_silence_each_other(
+    paid_workspace, monkeypatch, failing,
+):
+    case = paid_workspace
+    await _arrange_transient(case, purge_due_ago=timedelta(hours=2))
+    monkeypatch.setattr(
+        "twobrain_rec_server.billing.purge_incident_notifications.datetime",
+        SimpleNamespace(now=lambda tz=None: _purge_now()),
+    )
+    ran = []
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("synthetic failure")
+
+    async def record_purge(*args, **kwargs):
+        ran.append("purge")
+        return 0
+
+    async def stop_after_cycle(seconds):
+        raise asyncio.CancelledError
+
+    original_notices = worker.enqueue_overdue_transient_purge_notices
+
+    async def record_notices(db, **kwargs):
+        ran.append("notices")
+        return await original_notices(db, **kwargs)
+
+    monkeypatch.setattr(worker, "get_storage", lambda settings: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(worker, "reconcile_expired_local_purge_tasks", boom if failing == "purge" else record_purge)
+    monkeypatch.setattr(worker, "reconcile_deletion_purges", record_purge)
+    monkeypatch.setattr(worker, "reconcile_transient_media_purges", record_purge)
+    monkeypatch.setattr(
+        worker, "enqueue_overdue_transient_purge_notices",
+        boom if failing == "notices" else record_notices,
+    )
+    monkeypatch.setattr(worker, "asyncio", SimpleNamespace(
+        CancelledError=asyncio.CancelledError, sleep=stop_after_cycle,
+    ))
+
+    with pytest.raises(asyncio.CancelledError):
+        await worker.run_deletion_purge_reconciler(case.settings, object())
+
+    if failing == "purge":
+        assert ran == ["notices"]
+        assert len(await _purge_letters(case)) == 1  # a broken purge never hides the incident
+    else:
+        assert "purge" in ran  # the letters step failed after, and did not undo, the purge steps
+        assert await _purge_letters(case) == []
+
+
+@pytest.mark.strict_rls
+@pytest.mark.asyncio
+async def test_transient_purge_letter_boundaries_and_owner_without_verified_email(paid_workspace):
+    from twobrain_rec_server.db.models import ExternalIdentity
+
+    case = paid_workspace
+    await _arrange_transient(case, purge_due_ago=timedelta(days=7))  # exactly the oldest allowed
+    async with planner._session(case.factory) as db:
+        for identity in await db.scalars(
+            select(ExternalIdentity).where(ExternalIdentity.user_id == case.owner)
+        ):
+            identity.is_verified = False
+        await db.commit()
+
+    assert await _run_purge_notices(case) == 1  # the record exists; the sender decides on delivery
+    (letter,) = await _purge_letters(case)
+    assert letter.state == "pending"
