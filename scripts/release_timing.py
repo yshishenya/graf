@@ -13,12 +13,17 @@ import sys
 import time
 
 
-STEPS = {"prep", "train", "ci", "decide", "deploy", "publish"}
+STEPS = {"prep", "train", "ci", "decide", "images", "app-attach", "ready", "deploy", "publish"}
 COMPLETIONS = STEPS | {
     "prep:sync",
     "prep:merge",
+    "images:prepare",
+    "app-attach:draft",
+    "ready:record",
+    "deploy:ready",
     "deploy:dry-run",
     "deploy:execute",
+    "publish:draft-check",
     "publish:app-attach",
     "publish:appcast",
 }
@@ -30,8 +35,23 @@ ARITY = {
     "ci-end": 1,
     "ci-job": 3,
     "ci-decision": 2,
+    "deploy-source": 1,
+    "deploy-step": 2,
     "finish": 2,
 }
+# Closed list of typed deployment substeps. The journal never stores raw
+# deployment output, only these names and integer seconds.
+DEPLOY_STEPS = {
+    "release_images_prepare",
+    "backup",
+    "migration",
+    "runtime_up",
+    "production_smoke",
+    "public_health",
+    "final_temporal_readiness",
+    "deploy_total",
+}
+DEPLOY_MAX_SECONDS = 86400
 
 
 def require(condition):
@@ -135,6 +155,24 @@ def apply(data, key, event, args, now):
             ]
         return [f"release_ci_rerun=declined reason={reason}"]
 
+    if event in ("deploy-source", "deploy-step"):
+        # Optional per-invocation collection; older journals simply lack it.
+        deploy = inv.get("deploy")
+        if deploy is None:
+            deploy = {"source": None, "steps": []}
+            inv["deploy"] = deploy
+        if event == "deploy-source":
+            (source,) = args
+            require(source in {"build", "cache"} and deploy["source"] is None)
+            deploy["source"] = source
+            return [f"release_image_source={source}"]
+        name, seconds = args
+        require(name in DEPLOY_STEPS)
+        require(not any(row["name"] == name for row in deploy["steps"]))
+        seconds = uint(seconds, maximum=DEPLOY_MAX_SECONDS)
+        deploy["steps"].append({"name": name, "seconds": seconds})
+        return [f"release_deploy_step={name} duration_seconds={seconds}"]
+
     # finish: the driver's original exit code is authoritative. An interrupted
     # watch has no watch_exit; don't invent one or overwrite an earlier ci-end.
     code, outcome = uint(args[0], maximum=255), args[1]
@@ -173,9 +211,23 @@ def directory(name, parent=None):
         os.close(fd)
 
 
+def open_in(folder, name, flags):
+    # On macOS, concurrent openat(O_CREAT) of one new name can fail with a
+    # spurious ENOENT while another writer is creating it. The directory is
+    # already open, so retry a few times; a creating open that still fails is
+    # a real error. Symlink and ownership checks stay unchanged.
+    attempts = 16 if flags & os.O_CREAT else 1
+    for attempt in range(1, attempts + 1):
+        try:
+            return os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
+        except FileNotFoundError:
+            if attempt == attempts:
+                raise
+
+
 @contextmanager
 def regular(folder, name, flags):
-    fd = os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
+    fd = open_in(folder, name, flags)
     try:
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid())
@@ -210,8 +262,9 @@ def validate_history(data, version):
     require(set(data) == {"version", "invocations"} and data["version"] == version)
     require(isinstance(data["invocations"], list))
     seen = set()
+    base = {"id", "started_at", "finished_at", "outcome", "exit_code", "steps", "ci"}
     for inv in data["invocations"]:
-        require(set(inv) == {"id", "started_at", "finished_at", "outcome", "exit_code", "steps", "ci"})
+        require(set(inv) in (base, base | {"deploy"}))
         require(re.fullmatch(r"[0-9]+-[0-9]+", inv["id"]) and inv["id"] not in seen)
         seen.add(inv["id"])
         require(natural(inv["started_at"]) and isinstance(inv["steps"], list))
@@ -223,6 +276,20 @@ def validate_history(data, version):
                 inv["outcome"] in {"pass", "stopped", "failed"}
                 and (not inv["exit_code"] or inv["outcome"] == "failed")
             )
+        if "deploy" in inv:
+            deploy = inv["deploy"]
+            require(set(deploy) == {"source", "steps"} and isinstance(deploy["steps"], list))
+            require(deploy["source"] in {None, "build", "cache"})
+            names = set()
+            for row in deploy["steps"]:
+                require(set(row) == {"name", "seconds"})
+                require(
+                    row["name"] in DEPLOY_STEPS
+                    and row["name"] not in names
+                    and natural(row["seconds"])
+                    and row["seconds"] <= DEPLOY_MAX_SECONDS
+                )
+                names.add(row["name"])
         fields = {"started_at", "finished_at", "duration_seconds", "status"}
         for step in inv["steps"]:
             require(set(step) == fields | {"name"} and step["name"] in COMPLETIONS)

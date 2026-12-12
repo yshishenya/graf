@@ -1,6 +1,7 @@
+/* Keep font URLs aligned with the fingerprints in the HTML preload hints. */
 @font-face {
   font-family: 'Onest';
-  src: url('fonts/onest-cyrillic.woff2') format('woff2');
+  src: url('fonts/onest-cyrillic.woff2?v=b9789c755abc') format('woff2');
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;
@@ -9,7 +10,7 @@
 
 @font-face {
   font-family: 'Onest';
-  src: url('fonts/onest-latin.woff2') format('woff2');
+  src: url('fonts/onest-latin.woff2?v=3b422208ffa2') format('woff2');
   font-style: normal;
   font-weight: 100 900;
   font-display: swap;

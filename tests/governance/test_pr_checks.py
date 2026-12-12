@@ -927,3 +927,29 @@ def test_full_consumer_of_advanced_replay_keeps_source_identity(github, mutation
         result = checks.verify("owner/repo", 7)
         assert result["base_sha"] == base
         assert result["merge_commit_sha"] == history["merge_commit_sha"]
+
+
+def test_transient_github_read_failure_is_retried_but_final_failure_is_not_hidden(monkeypatch):
+    monkeypatch.setattr(checks, 'GH_RETRY_SECONDS', 0)
+    calls = []
+
+    def flaky(args, **kwargs):
+        calls.append(args)
+        if len(calls) < 3:
+            raise subprocess.CalledProcessError(1, args)
+        return b'{"ok": true}'
+
+    monkeypatch.setattr(checks.subprocess, 'check_output', flaky)
+    assert checks.api('owner/repo', 'actions/runs/1') == {'ok': True}
+    assert len(calls) == 3
+
+    calls.clear()
+
+    def broken(args, **kwargs):
+        calls.append(args)
+        raise subprocess.CalledProcessError(1, args)
+
+    monkeypatch.setattr(checks.subprocess, 'check_output', broken)
+    with pytest.raises(subprocess.CalledProcessError):
+        checks.api('owner/repo', 'actions/runs/1')
+    assert len(calls) == checks.GH_ATTEMPTS

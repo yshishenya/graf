@@ -79,13 +79,35 @@ def test_native_scope_fails_conservatively_for_shared_and_unknown_paths():
     scope = load_scope()
     for path in ("apps/macos/foo.swift", "apps/server/src/twobrain_rec_server/api/v1/users.py",
                  "apps/server/src/twobrain_rec_server/outcomes/meeting_minutes.md", "apps/macos/Resources/prompt.md",
-                 "apps/server/src/twobrain_rec_server/cabinet/routes.py", "scripts/tool.py", "new-system/config",
+                 "apps/server/src/twobrain_rec_server/cabinet/routes.py", "scripts/check_notification_retirement.py",
+                 "infra/scripts/dev-harness.sh", "scripts/../apps/macos/x.swift", "scripts-new/tool.py", "new-system/config",
                  ".github/workflows/governance-fast.yml", "docs/fake.md\napps/macos/source.swift"):
         assert scope.native_required([path]), path
     for path in ("docs/release.md", "specs/211-example/tasks.md", "changes/unreleased/F211.yaml",
-                 "apps/server/tests/unit/test_billing.py", "apps/server/src/twobrain_rec_server/billing/usage.py"):
+                 "apps/server/tests/unit/test_billing.py", "apps/server/src/twobrain_rec_server/billing/usage.py",
+                 "scripts/ship.py", "infra/scripts/cd-remote.sh", "tests/governance/test_release_sha_proof.py"):
         assert not scope.native_required([path]), path
     assert scope.native_required([])
+    # one native path among tooling paths still runs the native job
+    assert scope.native_required(["scripts/ship.py", "apps/macos/Package.swift"])
+
+
+def test_tooling_that_the_native_build_reads_is_never_called_independent():
+    """The desktop sources and scripts may read only the tooling files that keep the native job on."""
+    import re
+
+    scope = load_scope()
+    reference = re.compile(r"(?<![A-Za-z0-9_/.-])((?:infra/scripts|scripts|tests/governance)/[A-Za-z0-9_./-]*[A-Za-z0-9_])")
+    found = set()
+    for path in (ROOT / "apps/macos").rglob("*"):
+        if not path.is_file() or path.suffix not in {".swift", ".sh", ".json", ".md"} or "/.build/" in str(path):
+            continue
+        for match in reference.findall(path.read_text(encoding="utf-8", errors="ignore")):
+            found.add(match)
+    assert scope.TOOLING_READ_BY_NATIVE <= found, "the exception list names files the native sources no longer read"
+    for name in sorted(found):
+        if (ROOT / name).is_file():
+            assert scope.native_required([name]), f"{name} is read by the native sources but would skip the native job"
 
 
 @pytest.mark.parametrize(("scope_result", "required", "native_result", "code"), [

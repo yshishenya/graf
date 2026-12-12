@@ -3,7 +3,8 @@ name: macos-pr
 on:
   pull_request:
     branches: [master]
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    # Title/body edits start nothing here; see governance-fast (F304).
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read

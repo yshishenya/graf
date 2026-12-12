@@ -34,12 +34,6 @@ void observeProtectedInspectionPhase(unsigned stage) noexcept;
 std::uint64_t playbackContainerDurationForTest(std::uint64_t observed) noexcept;
 #endif
 namespace {
-// Internal diagnostics only: the public result stays "invalid content", but the
-// exact rejected invariant is visible as a stable HRESULT.
-constexpr HRESULT playbackInvariant(std::uint32_t code) noexcept {
-    return MAKE_HRESULT(SEVERITY_ERROR, FACILITY_ITF, static_cast<WORD>(code));
-}
-
 bool confinedFile(const std::filesystem::path& directory, const std::filesystem::path& path) {
     std::error_code error;
     const auto status = std::filesystem::symlink_status(path, error);
@@ -82,6 +76,12 @@ bool canonicalWav(const std::filesystem::path& path, std::uint64_t bytes, std::u
 }
 
 #ifdef _WIN32
+// Internal diagnostics only: the public result stays "invalid content", but the
+// exact rejected invariant is visible as a stable HRESULT. Windows-only: the
+// portable lane compiles this file without the Windows types.
+constexpr HRESULT playbackInvariant(std::uint32_t code) noexcept {
+    return MAKE_HRESULT(SEVERITY_ERROR, FACILITY_ITF, static_cast<WORD>(code));
+}
 struct PlaybackRuntime {
     HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     bool started = false;

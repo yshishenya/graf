@@ -323,8 +323,11 @@ def test_native_proxy_boundary_preserves_external_visits_and_excludes_operator(
             for path in ("/transcription/", "/guides/rasshifrovka-zapisi-zoom/"):
                 response = boundary_client.get(path, follow_redirects=False)
                 assert response.status_code == 307, label
-                expected_scheme = "https" if peer == "192.0.2.10" else "http"
-                assert response.headers["location"].startswith(expected_scheme + "://"), label
+                # A relative Location never names a scheme, so the browser keeps the one it
+                # used, before and after TLS termination: it cannot downgrade to http.
+                location = response.headers["location"]
+                assert location.startswith("/") and not location.startswith("//"), label
+                assert location.rstrip("/") == path.rstrip("/"), label
         finally:
             boundary_client.close()
     counts = {row["traffic_class"]: row["visits"] for row in _stored_rows(postgres_seeded_database_url)}

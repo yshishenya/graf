@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -176,3 +177,63 @@ def test_deletion_failure_returns_three(tmp_path: Path) -> None:
     assert "prune_result=partial_failure" in result.stdout
     assert old.is_dir()
     assert newest.is_dir()
+
+
+def test_keep_last_keeps_the_newest_verified_backups_whatever_their_age(tmp_path: Path) -> None:
+    # Backups made hours apart: age alone would keep all of them (15 GB each).
+    names = [f"2026110{day}T120000Z" for day in range(1, 7)]
+    paths = [dated(tmp_path, name) for name in names]
+
+    result = run("--execute", "--backup-root", str(tmp_path), "--keep-last", "3")
+
+    assert result.returncode == 0, result.stderr
+    assert "deleted_count=3" in result.stdout
+    assert [p.exists() for p in paths] == [False, False, False, True, True, True]
+
+
+def test_keep_last_never_counts_a_failed_backup_as_a_kept_one(tmp_path: Path) -> None:
+    good = [dated(tmp_path, f"2026110{day}T120000Z") for day in range(1, 4)]
+    failed = partial_backup(tmp_path, "20261109T120000Z")
+
+    result = run("--execute", "--backup-root", str(tmp_path), "--keep-last", "2")
+
+    assert result.returncode == 0, result.stderr
+    assert failed.exists()  # without the marker it is never ours to delete
+    assert [p.exists() for p in good] == [False, True, True]
+
+
+def test_keep_last_never_touches_foreign_directories_or_symlinks(tmp_path: Path) -> None:
+    dated(tmp_path, "20261211T120000Z")
+    newest = dated(tmp_path, "20261212T120000Z")
+    foreign = unowned_dated(tmp_path, "20261201T120000Z")
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    link = tmp_path / "20261202T120000Z"
+    link.symlink_to(outside)
+
+    result = run("--execute", "--backup-root", str(tmp_path), "--keep-last", "1")
+
+    assert result.returncode == 0, result.stderr
+    assert newest.exists() and foreign.exists() and outside.exists() and link.is_symlink()
+
+
+def test_keep_last_must_be_a_positive_number(tmp_path: Path) -> None:
+    dated(tmp_path, "20261211T120000Z")
+
+    result = run("--execute", "--backup-root", str(tmp_path), "--keep-last", "0")
+
+    assert result.returncode == 2
+    assert "invalid_keep_last" in result.stderr
+
+
+def test_age_rule_is_still_the_default_without_keep_last(tmp_path: Path) -> None:
+    stamp = "%Y%m%dT%H%M%SZ"
+    now = datetime.now(timezone.utc)
+    young = dated(tmp_path, now.strftime(stamp))
+    recent = dated(tmp_path, (now - timedelta(days=10)).strftime(stamp))
+    old = dated(tmp_path, (now - timedelta(days=40)).strftime(stamp))
+
+    result = run("--execute", "--backup-root", str(tmp_path))
+
+    assert result.returncode == 0, result.stderr
+    assert young.exists() and recent.exists() and not old.exists()

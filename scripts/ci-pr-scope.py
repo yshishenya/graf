@@ -25,10 +25,20 @@ def text_only(event: dict) -> bool:
     )
 
 
+# Release, CI and deploy tooling that the desktop build and its tests never read. The two
+# files below are read by them, so a change there still runs the native job. A test
+# (tests/governance/test_pr_scope.py) scans the Swift sources and fails when they start to
+# read anything else from these directories, so this list cannot silently go stale.
+TOOLING_DIRECTORIES = ("scripts/", "infra/scripts/", "tests/governance/")
+TOOLING_READ_BY_NATIVE = frozenset({"scripts/check_notification_retirement.py", "infra/scripts/dev-harness.sh"})
+
+
 def native_required(paths: list[str]) -> bool:
     def independent(path: str) -> bool:
         if any(ord(char) < 32 for char in path):
             return False
+        if path.startswith(TOOLING_DIRECTORIES) and ".." not in path.split("/") and path not in TOOLING_READ_BY_NATIVE:
+            return True
         if (path in {"README.md", "CONTRIBUTING.md", "AGENTS.md", "CHANGELOG.md"}
                 or (path.startswith(("docs/", "specs/")) and path.endswith(".md"))
                 or re.fullmatch(r"changes/(?:unreleased|releases/v[^/]+)/F\d+\.yaml", path)):
