@@ -14,7 +14,11 @@
 | Все 18 файлов, запускающих `.cjs`-тесты, без фильтра | 330 passed, 84 skipped, 0 failed (причины пропусков не разбирались) |
 | macOS `swift build` и полный `swift test` | сборка OK; 1590 тестов, 0 падений, 2 пропущено; один тест (`testFocusedKeyboardEventsToggleActAndCloseWithoutGlobalEscape`) требует фокус окна и на загруженной машине может моргнуть |
 
-## Два известных падения (не от Feature 305)
+## После слияния master (head 85204ec1c)
+
+Сервер на временном Postgres: 7250 passed, 124 skipped, 3 failed, 19 errors (ошибки — только отсутствие Playwright в этом запуске). Падения: `test_summary_type_slot_contract` (как ниже) и два теста раннера с сигналом 130. С Playwright 1.62 те же браузерные файлы и `test_local_postgres_test_runner.py`: 470 passed, 84 skipped, 0 failed. `test_openapi_contract_drift` после слияния проходит (исправлен в master).
+
+## Два известных падения до слияния (не от Feature 305)
 
 Оба воспроизведены на чистом HEAD (временный worktree без наших правок):
 
