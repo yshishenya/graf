@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -72,6 +73,14 @@ class _AccountAdmissionContext:
     started_at: datetime | None = None
     recheck: Callable[[], None] | None = None
     owner: ResultInspectionSession | None = None
+
+
+@lru_cache(maxsize=1)
+def _packaged_schema_head() -> str | None:
+    # Reading every migration file is slow; the packaged head cannot change at runtime.
+    return ScriptDirectory(str(
+        Path(__file__).resolve().parents[1] / "db" / "migrations"
+    )).get_current_head()
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,9 +209,7 @@ class ProductAnalyticsIngestService:
                     if (re.fullmatch(r"[0-9a-f]{40}", source_sha) is None
                             or re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is None):
                         return refused("admission_blocked")
-                    schema_head = ScriptDirectory(str(
-                        Path(__file__).resolve().parents[1] / "db" / "migrations"
-                    )).get_current_head()
+                    schema_head = _packaged_schema_head()
                     if schema_head is None:
                         return refused("admission_blocked")
                     fence = stack.enter_context(activation_fence(
@@ -433,6 +440,9 @@ class ProductAnalyticsIngestService:
                 "source_sha": binding.source_sha, "image_id": binding.image_id,
                 **{key: actual[key] for key in ("cluster_id", "db_name", "db_oid", "schema_revision")},
             })
+            if ready.get("mode", validation_mode) != validation_mode:
+                # A local_only receipt must never admit another runtime mode.
+                raise PermissionError("activation_mode_mismatch")
             if validation_mode == "local_only":
                 created = actual["account_created_at"]
                 if (created is None or created.tzinfo is None
