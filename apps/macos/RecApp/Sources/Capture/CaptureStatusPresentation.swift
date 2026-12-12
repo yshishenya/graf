@@ -61,7 +61,7 @@ public struct CaptureStatusPresentation: Equatable, Sendable {
         case .stopped:
             return SystemAudioStatusLabels.recordingStopped
         case .failed:
-            return "Нужна помощь"
+            return "Запись остановилась с ошибкой"
         }
     }
 

@@ -1,98 +1,112 @@
 {% extends "admin/base.html" %}
 
 {% block subtitle %}
-  <p class="admin-subtitle">{{ view.workspace_name }} · роль: {{ view.actor_role }}</p>
+  <p class="admin-subtitle">{{ view.workspace_name }} · роль: {{ role_labels.get(view.actor_role, view.actor_role) }}</p>
 {% endblock %}
 
 {% block content %}
-  <section class="admin-grid" aria-label="ВКС-детектор">
+  <section class="admin-grid" aria-label="Программы для видеосвязи: кандидаты, состояние и версии списка">
     <article class="admin-panel">
       <h2>Кандидаты ВКС</h2>
       <dl class="admin-metrics">
         <div><dt>Кандидаты</dt><dd>{{ view.meeting_detection.counts.candidate_count or 0 }}</dd></div>
-        <div><dt>Health rows</dt><dd>{{ view.meeting_detection.counts.target_health_count or 0 }}</dd></div>
-        <div><dt>Registry versions</dt><dd>{{ view.meeting_detection.counts.registry_version_count or 0 }}</dd></div>
+        <div><dt>Записи о состоянии</dt><dd>{{ view.meeting_detection.counts.target_health_count or 0 }}</dd></div>
+        <div><dt>Версии списка программ</dt><dd>{{ view.meeting_detection.counts.registry_version_count or 0 }}</dd></div>
       </dl>
     </article>
     <article class="admin-panel admin-panel--wide">
-      <h2>Очередь review</h2>
+      <h2>Очередь на проверку</h2>
       {% if view.meeting_detection.candidates %}
+        <p class="admin-hint">Кнопка «Это не программа для встреч» исключает программу для всей рабочей области, отменить это в данном разделе нельзя. «Запросить проверку» ничего не исключает.</p>
         <table class="admin-table">
+          <caption class="sr-only">Программы, которые могут быть сервисами видеосвязи</caption>
           <thead>
             <tr>
-              <th>Приложение</th>
-              <th>Bundle</th>
-              <th>Состояние</th>
-              <th>Score</th>
-              <th>Сигналы</th>
-              <th>Действия</th>
+              <th scope="col">Приложение</th>
+              <th scope="col">Идентификатор приложения</th>
+              <th scope="col">Состояние</th>
+              <th scope="col">Оценка</th>
+              <th scope="col">Признаки</th>
+              <th scope="col">Действия</th>
             </tr>
           </thead>
           <tbody>
             {% for candidate in view.meeting_detection.candidates %}
+              {% set app_name = candidate.display_name or "Без названия" %}
               <tr>
-                <td>{{ candidate.display_name or "Unknown" }}</td>
-                <td>{{ candidate.bundle_id or "n/a" }}</td>
-                <td>{{ candidate.state }}</td>
+                <td>{{ app_name }}</td>
+                <td>{{ candidate.bundle_id or "—" }}</td>
+                <td>{{ admin_label("candidate_state", candidate.state) }}</td>
                 <td>{{ candidate.candidate_score }}</td>
-                <td>{{ candidate.candidate_reasons | join(", ") }}</td>
+                <td>{% for reason in candidate.candidate_reasons %}{{ admin_label("candidate_reason", reason) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
                 <td>
-                  <form method="post" action="/admin/meeting-detection/candidates/{{ candidate.candidate_id }}/mark-non-target">
-                    <input type="hidden" name="reason_code" value="admin_marked_non_target">
-                    <button type="submit">Не ВКС</button>
-                  </form>
-                  <form method="post" action="/admin/meeting-detection/candidates/{{ candidate.candidate_id }}/request-validation">
-                    <input type="hidden" name="validation_kind" value="runtime">
-                    <input type="hidden" name="reason_code" value="runtime_validation_needed">
-                    <button type="submit">Проверить</button>
-                  </form>
+                  <div class="admin-row-actions">
+                    <form class="admin-stacked-form" method="post" action="/admin/meeting-detection/candidates/{{ candidate.candidate_id }}/mark-non-target">
+                      <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
+                      <input type="hidden" name="reason_code" value="admin_marked_non_target">
+                      <label class="admin-checkbox admin-checkbox--inline">
+                        <input type="checkbox" name="confirm" value="true" required>
+                        Понимаю: правило для всей рабочей области
+                      </label>
+                      <button type="submit" class="admin-button--danger" aria-label="Это не программа для встреч: {{ app_name }}">Это не программа для встреч</button>
+                    </form>
+                    <form class="admin-stacked-form" method="post" action="/admin/meeting-detection/candidates/{{ candidate.candidate_id }}/request-validation">
+                      <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
+                      <input type="hidden" name="validation_kind" value="runtime">
+                      <input type="hidden" name="reason_code" value="runtime_validation_needed">
+                      <button type="submit" aria-label="Запросить проверку: {{ app_name }}">Запросить проверку</button>
+                    </form>
+                  </div>
                 </td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
+        <p class="admin-count">Показано {{ view.meeting_detection.candidates | length }} кандидатов с самой высокой оценкой.</p>
       {% else %}
         <p class="admin-empty">Пока нет кандидатов ВКС.</p>
       {% endif %}
     </article>
     <article class="admin-panel admin-panel--wide">
-      <h2>Health известных целей</h2>
+      <h2>Состояние известных программ</h2>
       {% if view.meeting_detection.target_health %}
         <table class="admin-table">
-          <thead><tr><th>Target</th><th>Режим</th><th>Дата</th><th>Outcomes</th></tr></thead>
+          <caption class="sr-only">Сводки по известным программам видеосвязи по дням</caption>
+          <thead><tr><th scope="col">Программа</th><th scope="col">Режим</th><th scope="col">Дата</th><th scope="col">Что происходило</th></tr></thead>
           <tbody>
             {% for row in view.meeting_detection.target_health %}
               <tr>
                 <td>{{ row.target_id }}</td>
-                <td>{{ row.support_mode }}</td>
+                <td>{{ admin_label("support_mode", row.support_mode) }}</td>
                 <td>{{ format_user_datetime(row.rollup_date, date_only=True) }}</td>
-                <td>{{ row.outcomes }}</td>
+                <td>{{ outcome_counts_text(row.outcomes) }}</td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
       {% else %}
-        <p class="admin-empty">Пока нет health-агрегатов.</p>
+        <p class="admin-empty">Пока нет сводок о состоянии.</p>
       {% endif %}
     </article>
     <article class="admin-panel admin-panel--wide">
-      <h2>Registry drafts</h2>
+      <h2>Версии списка программ</h2>
       {% if view.meeting_detection.registry_versions %}
         <table class="admin-table">
-          <thead><tr><th>Версия</th><th>Статус</th><th>Источник</th><th>Targets</th></tr></thead>
+          <caption class="sr-only">Версии списка известных программ видеосвязи</caption>
+          <thead><tr><th scope="col">Версия</th><th scope="col">Статус</th><th scope="col">Источник</th><th scope="col">Программ</th></tr></thead>
           <tbody>
             {% for row in view.meeting_detection.registry_versions %}
               <tr>
                 <td>{{ row.registry_version }}</td>
-                <td>{{ row.status }}</td>
-                <td>{{ row.source }}</td>
+                <td>{{ admin_label("registry_status", row.status) }}</td>
+                <td>{{ admin_label("registry_source", row.source) }}</td>
                 <td>{{ row.target_count }}</td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
       {% else %}
-        <p class="admin-empty">Пока нет draft/published registry versions.</p>
+        <p class="admin-empty">Пока нет черновиков и опубликованных версий списка.</p>
       {% endif %}
     </article>
   </section>

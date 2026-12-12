@@ -6,6 +6,8 @@ public enum DesktopCabinetState: String, CaseIterable, Equatable, Sendable {
     case ready
     case offline
     case timeout
+    /// Сервер ответил ошибкой 5xx: интернет у человека работает.
+    case serverUnavailable
     case expiredSession
     case workspaceReselectionRequired
     case accessDenied
@@ -27,6 +29,8 @@ public enum DesktopCabinetState: String, CaseIterable, Equatable, Sendable {
             return "Не удалось загрузить встречи. Проверьте интернет-соединение. \(Self.localRecordingBoundary)"
         case .timeout:
             return "Загрузка встреч заняла слишком много времени. Проверьте интернет-соединение и повторите попытку. \(Self.localRecordingBoundary)"
+        case .serverUnavailable:
+            return "Сервер GRAF сейчас не отвечает. Дело не в вашем интернете. Повторите попытку чуть позже. \(Self.localRecordingBoundary)"
         case .expiredSession:
             return "Войдите снова, чтобы видеть встречи. \(Self.localRecordingBoundary)"
         case .workspaceReselectionRequired:
@@ -34,7 +38,7 @@ public enum DesktopCabinetState: String, CaseIterable, Equatable, Sendable {
         case .accessDenied:
             return "Не удалось подтвердить доступ к встречам. Обратитесь к владельцу рабочего пространства. \(Self.localRecordingBoundary)"
         case .notFound:
-            return "Не удалось подтвердить доступ к этой встрече. Вернитесь к списку встреч. \(Self.localRecordingBoundary)"
+            return "Эта встреча не найдена или недоступна вам. Вернитесь к списку встреч. \(Self.localRecordingBoundary)"
         case .malformedResponse:
             return "Не удалось загрузить встречи. Повторите попытку. \(Self.localRecordingBoundary)"
         case .blockedRoute:
@@ -54,6 +58,8 @@ public enum DesktopCabinetState: String, CaseIterable, Equatable, Sendable {
             return "Встреча недоступна"
         case .offline, .timeout:
             return "Встречи временно недоступны"
+        case .serverUnavailable:
+            return "Сервер временно недоступен"
         case .notConfigured:
             return "Встречи не подключены"
         case .blockedRoute:
@@ -77,6 +83,8 @@ public enum DesktopCabinetState: String, CaseIterable, Equatable, Sendable {
             return "questionmark.folder"
         case .offline, .timeout, .notConfigured:
             return "wifi.slash"
+        case .serverUnavailable:
+            return "exclamationmark.icloud"
         case .blockedRoute:
             return "hand.raised"
         case .malformedResponse:
@@ -92,7 +100,7 @@ public enum DesktopCabinetState: String, CaseIterable, Equatable, Sendable {
             return "Войти в кабинет"
         case .workspaceReselectionRequired:
             return "Войти и выбрать пространство"
-        case .offline, .timeout, .malformedResponse:
+        case .offline, .timeout, .serverUnavailable, .malformedResponse:
             return "Повторить"
         case .accessDenied, .notFound, .blockedRoute:
             return "К списку встреч"
@@ -107,7 +115,7 @@ public enum DesktopCabinetState: String, CaseIterable, Equatable, Sendable {
             return "person.crop.circle"
         case .workspaceReselectionRequired:
             return "person.crop.circle"
-        case .offline, .timeout, .malformedResponse:
+        case .offline, .timeout, .serverUnavailable, .malformedResponse:
             return "arrow.clockwise"
         case .accessDenied, .notFound, .blockedRoute:
             return "arrow.left"
@@ -120,7 +128,7 @@ public enum DesktopCabinetState: String, CaseIterable, Equatable, Sendable {
         switch self {
         case .loading, .ready:
             return true
-        case .notConfigured, .offline, .timeout, .expiredSession, .workspaceReselectionRequired, .accessDenied, .notFound, .malformedResponse, .blockedRoute:
+        case .notConfigured, .offline, .timeout, .serverUnavailable, .expiredSession, .workspaceReselectionRequired, .accessDenied, .notFound, .malformedResponse, .blockedRoute:
             return false
         }
     }
@@ -138,7 +146,7 @@ public enum DesktopCabinetState: String, CaseIterable, Equatable, Sendable {
         case 408, 504:
             return .timeout
         case 500..<600:
-            return .offline
+            return .serverUnavailable
         default:
             return .malformedResponse
         }
@@ -295,7 +303,7 @@ public enum DesktopCabinetWorkspace {
                 configuration: configuration
             )
             return .embedded(sharedLoginContinuation(nextRoute) ?? loginRoute(configuration: configuration, next: firstPartyPath(nextRoute)))
-        case .offline, .timeout, .malformedResponse, .blockedRoute:
+        case .offline, .timeout, .serverUnavailable, .malformedResponse, .blockedRoute:
             return .embedded(
                 retryableDocumentRoute(
                     currentRoute: currentRoute,
@@ -337,7 +345,7 @@ public enum DesktopCabinetWorkspace {
         configuration: DesktopCabinetConfiguration
     ) -> Bool {
         configuration.isLocalDevelopment &&
-            [.offline, .timeout, .expiredSession, .malformedResponse].contains(state)
+            [.offline, .timeout, .serverUnavailable, .expiredSession, .malformedResponse].contains(state)
     }
 
     private static func retryableDocumentRoute(
@@ -364,11 +372,20 @@ public enum DesktopCabinetWorkspace {
         switch state {
         case .expiredSession:
             return .embedded(loginRoute(configuration: configuration, next: "/desktop/settings/integrations/calendar"))
-        case .offline, .timeout, .malformedResponse:
+        case .offline, .timeout, .serverUnavailable, .malformedResponse:
             return .embedded(configuration.calendarSettingsURL())
         default:
             return recoveryTarget(for: state, configuration: configuration)
         }
+    }
+
+    /// Нативная подпись «Загружаем встречи…» нужна только при первом открытии кабинета.
+    /// Дальше переходы между страницами не закрываются заставкой.
+    public static func showsLoadingPlaceholder(
+        state: DesktopCabinetState,
+        hasFinishedFirstLoad: Bool
+    ) -> Bool {
+        state == .loading && !hasFinishedFirstLoad
     }
 
     public static func shouldShowEmbeddedSurface(

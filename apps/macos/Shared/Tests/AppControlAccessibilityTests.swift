@@ -23,7 +23,7 @@ final class AppControlAccessibilityTests: XCTestCase {
     }
 
     func testDesktopCabinetWorkspaceUsesProductLabelsNotImplementationLabels() {
-        XCTAssertEqual(DesktopCabinetWorkspaceView.workspaceTitle, "Встречи")
+        XCTAssertEqual(DesktopCabinetWorkspaceView.loadingTitle, "Загружаем встречи…")
         XCTAssertEqual(
             DesktopCabinetWorkspaceView.workspaceAccessibilityLabel,
             "Встречи и обзор записей"
@@ -37,7 +37,6 @@ final class AppControlAccessibilityTests: XCTestCase {
             DesktopCabinetLayoutPolicy.defaultSectionOrder,
             [.meetings, .capture, .localAudioReadiness]
         )
-        XCTAssertEqual(DesktopCabinetWorkspaceView.embeddedSurfaceHeight, 420)
         XCTAssertGreaterThanOrEqual(DesktopCabinetWorkspaceView.shellEmbeddedSurfaceMinHeight, 520)
         XCTAssertEqual(DesktopMeetingShellChrome.collapsedInspectorWidth, 52)
         XCTAssertEqual(DesktopMeetingShellChrome.expandedInspectorWidth, 308)
@@ -284,7 +283,7 @@ final class AppControlAccessibilityTests: XCTestCase {
 
     func testDesktopCabinetCopyStaysCleanRoomAndProductFacing() {
         let copy = [
-            DesktopCabinetWorkspaceView.workspaceTitle,
+            DesktopCabinetWorkspaceView.loadingTitle,
             DesktopCabinetWorkspaceView.workspaceAccessibilityLabel,
             DesktopCabinetState.offline.unavailableTitle,
             DesktopCabinetState.offline.userMessage,
@@ -311,7 +310,7 @@ final class AppControlAccessibilityTests: XCTestCase {
 
         XCTAssertTrue(source.contains("VStack(alignment: .center"))
         XCTAssertTrue(source.contains(".multilineTextAlignment(.center)"))
-        XCTAssertTrue(source.contains("maxHeight: presentation == .shell ? .infinity : nil"))
+        XCTAssertTrue(source.contains("maxHeight: .infinity,\n            alignment: .center"))
         XCTAssertTrue(source.contains("DesktopMeetingShellChrome.minimumInteractiveTarget"))
         XCTAssertTrue(source.contains("activeCabinetState.recoverySystemImage"))
         XCTAssertTrue(source.contains("accessibilityElement(children: recoveryTarget == nil ? .combine : .contain)"))
@@ -504,7 +503,13 @@ final class AppControlAccessibilityTests: XCTestCase {
         XCTAssertTrue(source.contains("autoRecordSectionTitle = \"Автозапись для приложений\""))
         XCTAssertTrue(source.contains("Для всех приложений"))
         XCTAssertFalse(source.contains("Не удалось прочитать сохраненные правила."))
-        XCTAssertTrue(source.contains("через 8 секунд, если не отказаться"))
+        let askText = try XCTUnwrap(MeetingDetectionSettingsView.ruleExplanation(for: .ask))
+        XCTAssertTrue(askText.contains("8 секунд"))
+        XCTAssertTrue(askText.contains("запись начнётся сама"), "Подпись не должна скрывать, что запись начнётся без ответа")
+        XCTAssertTrue(try XCTUnwrap(MeetingDetectionSettingsView.ruleExplanation(for: .always)).contains("без карточки и отсчёта"))
+        XCTAssertNotNil(MeetingDetectionSettingsView.ruleExplanation(for: .never))
+        XCTAssertNil(MeetingDetectionSettingsView.ruleExplanation(for: nil))
+        XCTAssertEqual(LocalSettingsSection.billing.title, "Оплата")
         XCTAssertFalse(source.contains("Изменения сохраняются автоматически"))
         XCTAssertTrue(source.contains("Для приложений выбраны разные правила"))
         XCTAssertFalse(source.contains("после загрузки реестра"))

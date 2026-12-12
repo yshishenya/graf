@@ -60,7 +60,7 @@ public struct LocalRecordingPresentation: Equatable, Sendable {
                 title: "Сохранено с ограничением",
                 detail: partialContinuity
                     ? "Запись сохранена частично: был разрыв аудио или смена устройства."
-                    : "Есть ограничения проверки",
+                    : "Запись сохранена, но часть проверок звука не прошла. Прослушайте её перед отправкой.",
                 systemImage: "exclamationmark.triangle.fill",
                 tone: .warning,
                 requiresAttention: true
@@ -68,8 +68,8 @@ public struct LocalRecordingPresentation: Equatable, Sendable {
         case .blocked:
             return .init(
                 status: .blocked,
-                title: "Нужна помощь",
-                detail: "Локальная запись заблокирована",
+                title: "Запись остановилась",
+                detail: "Сбой при обработке звука. Прослушайте запись и проверьте, сохранилась ли нужная часть.",
                 systemImage: "lock.trianglebadge.exclamationmark",
                 tone: .warning,
                 requiresAttention: true
@@ -77,8 +77,8 @@ public struct LocalRecordingPresentation: Equatable, Sendable {
         case .failed:
             return .init(
                 status: .failed,
-                title: "Нужна помощь",
-                detail: "Запись завершилась с ошибкой",
+                title: "Запись завершилась с ошибкой",
+                detail: "Откройте запись и проверьте, что сохранилось. Если звука нет, запишите заново.",
                 systemImage: "exclamationmark.triangle.fill",
                 tone: .danger,
                 requiresAttention: true

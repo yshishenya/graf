@@ -20,7 +20,7 @@
   {% if navigation.active == "settings" %}
   <nav class="cabinet-sidebar-nav cabinet-sidebar-nav--settings" aria-label="Навигация кабинета" data-settings-primary-nav>
     <a class="cabinet-sidebar-nav__item cabinet-sidebar-nav__item--back" href="{{ '/desktop/meetings' if embedded else '/meetings' }}" aria-label="К встречам" title="К встречам" data-settings-primary-nav-item="meetings" data-analytics-action="nav_recordings" data-analytics-target="recordings">
-      {{ icons.icon("calendar-days") }}
+      {{ icons.icon("chevron-left") }}
       <span class="cabinet-sidebar-nav__label">К встречам</span>
     </a>
     {% for item in settings_navigation %}
@@ -45,12 +45,12 @@
     {% set profile_email = profile.primary_email if profile and profile.primary_email else none %}
     <div class="sidebar-profile" data-profile-menu-root>
       <button class="sidebar-profile__trigger" type="button" data-profile-menu-trigger aria-label="Открыть меню профиля" aria-controls="cabinet-profile-menu" aria-expanded="false" title="Открыть меню профиля">
-        <span class="sidebar-profile__icon" aria-hidden="true">{{ icons.icon("users-round") }}</span>
+        <span class="sidebar-profile__icon" aria-hidden="true">{{ icons.icon("user") }}</span>
         <span class="sidebar-profile__copy"><strong class="sidebar-profile__name" title="{{ profile_name }}">{{ profile_name }}</strong>{% if profile_email %}<span class="sidebar-profile__email" title="{{ profile_email }}">{{ profile_email }}</span>{% endif %}</span>
       </button>
       <div class="sidebar-profile-menu" id="cabinet-profile-menu" data-profile-menu popover="manual" hidden>
         <a class="sidebar-profile-menu__account" href="{{ '/desktop/settings/account' if embedded else '/settings/account' }}" data-profile-menu-item="account">
-          <span class="sidebar-profile-menu__account-icon" aria-hidden="true">{{ icons.icon("users-round") }}</span>
+          <span class="sidebar-profile-menu__account-icon" aria-hidden="true">{{ icons.icon("user") }}</span>
           <span class="sidebar-profile-menu__account-copy"><strong title="{{ profile_name }}">{{ profile_name }}</strong>{% if profile_email %}<span title="{{ profile_email }}">{{ profile_email }}</span>{% endif %}</span>
         </a>
         <div class="sidebar-profile-menu__separator" role="separator"></div>
@@ -66,20 +66,6 @@
           </div>
         </details>{% endif %}
         <a class="sidebar-profile-menu__item" href="{{ '/desktop/settings' if embedded else '/settings' }}" data-profile-menu-item="settings" data-analytics-action="settings_opened" data-analytics-target="settings">{{ icons.icon("settings") }}<span>Настройки</span></a>
-        <div class="sidebar-profile-menu__separator" role="separator"></div>
-        <details class="sidebar-profile-menu__disclosure">
-          <summary class="sidebar-profile-menu__item">{{ icons.icon("info") }}<span>Решение проблем</span></summary>
-          <div class="sidebar-profile-menu__submenu" data-profile-menu-submenu>
-            {% for label in ("Сообщить о проблеме", "Записать сетевой журнал", "Диагностика сети") %}<button class="sidebar-profile-menu__item sidebar-profile-menu__item--disabled" type="button" disabled aria-disabled="true">{{ icons.icon("info") }}<span>{{ label }}</span></button>{% endfor %}
-          </div>
-        </details>
-        <details class="sidebar-profile-menu__disclosure">
-          <summary class="sidebar-profile-menu__item">{{ icons.icon("transcript") }}<span>Документация</span></summary>
-          <div class="sidebar-profile-menu__submenu" data-profile-menu-submenu>
-            {% for label in ("Начало работы", "Что нового", "Центр помощи", "Конфиденциальность и обмен данными") %}<button class="sidebar-profile-menu__item sidebar-profile-menu__item--disabled" type="button" disabled aria-disabled="true">{{ icons.icon("transcript") }}<span>{{ label }}</span></button>{% endfor %}
-          </div>
-        </details>
-        {% for label, icon_name in (("Техническая поддержка", "users-round"), ("Обратная связь", "info"), ("Присоединиться к ТГ-каналу", "users-round")) %}<button class="sidebar-profile-menu__item sidebar-profile-menu__item--disabled" type="button" disabled aria-disabled="true">{{ icons.icon(icon_name) }}<span>{{ label }}</span></button>{% endfor %}
         <div class="sidebar-profile-menu__separator" role="separator"></div>
         <form class="sidebar-logout" method="post" action="{{ '/desktop/meetings' if embedded else '/logout' }}">
           {{ csrf_field(csrf_token) }}
@@ -104,7 +90,7 @@
     {% endif %}
   </nav></noscript>{% endif %}
   {% if not embedded %}<nav class="cabinet-mobile-nav" aria-label="Основная навигация кабинета">
-    <a class="cabinet-mobile-nav__brand" href="/meetings" aria-label="GRAF — мои встречи"><span aria-hidden="true">Г</span></a>
+    <a class="cabinet-mobile-nav__brand" href="/meetings" aria-label="GRAF — мои встречи"><img class="cabinet-mobile-nav__logo" src="{{ static_url }}/graf-icon.png" width="28" height="28" alt=""></a>
     <span class="cabinet-mobile-nav__divider" aria-hidden="true"></span>
     {% for item in navigation.items %}<a class="cabinet-mobile-nav__item{% if item.id == navigation.active %} is-selected{% endif %}" href="{{ item.href }}" aria-label="{% if item.id == navigation.active %}Текущий раздел: {% endif %}{{ item.label }}" title="{{ item.label }}" data-state="{{ 'selected' if item.id == navigation.active else 'normal' }}"{% if item.id == "meetings" %} data-analytics-action="nav_recordings" data-analytics-target="recordings"{% elif item.id == "settings" %} data-analytics-action="settings_opened" data-analytics-target="settings"{% endif %}>{{ icons.icon(item.icon) }}<span>{{ item.label }}</span></a>{% endfor %}
   </nav>{% endif %}
@@ -115,14 +101,14 @@
 </div>
 {%- endmacro %}
 
-{% macro workspace_header(name, subtitle, initials="2B", mark_src=None, wordmark_src=None, wordmark_srcset=None) -%}
+{% macro workspace_header(name, subtitle, initials="", mark_src=None, wordmark_src=None, wordmark_srcset=None) -%}
 <header class="cabinet-workspace-header{% if wordmark_src and mark_src %} cabinet-workspace-header--brand{% elif wordmark_src %} cabinet-workspace-header--wordmark-only{% endif %}">
   {%- if mark_src or not wordmark_src -%}
   <span class="cabinet-workspace-header__avatar" aria-hidden="true">
     {%- if mark_src -%}
     <img class="brand-logo" src="{{ mark_src }}" width="34" height="34" alt="">
     {%- else -%}
-    {{ initials }}
+    {{ initials or name[:1] }}
     {%- endif -%}
   </span>
   {%- endif -%}
@@ -167,7 +153,7 @@
 <details class="billing-trial-confirmation" data-trial-confirmation>
   <summary class="button quiet"{% if primary %} data-billing-primary{% endif %}>Начать 7 дней бесплатно</summary>
   <p><strong>Карта не нужна. Автосписания не будет.</strong></p>
-  <p>Пробный период доступен один раз. После семи дней автоматически включится Free.</p>
+  <p>Пробный период доступен один раз. После семи дней автоматически включится бесплатный тариф Free.</p>
   {% if starts_at and ends_at %}<p>На момент открытия страницы предварительный период: с {{ starts_at }} до {{ ends_at }}.</p>{% endif %}
   <p>Семь дней начнутся после подтверждения. Точные даты появятся после запуска.</p>
   <form action="/billing/trial/activate" method="post">

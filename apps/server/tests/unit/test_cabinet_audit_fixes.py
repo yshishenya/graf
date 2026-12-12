@@ -162,7 +162,7 @@ async def test_billing_routes_render_real_profile_and_persisted_trial_dates(
         assert "Пробный период: с " in html
         assert billing._billing_datetime_label(trial.starts_at) in html
         assert billing._billing_datetime_label(trial.ends_at) in html
-        assert "1,5 MB" in html
+        assert "1,5 МБ" in html
     else:
         assert "Контакт поддержки пока не настроен" in html
 
@@ -357,12 +357,12 @@ def test_empty_history_has_real_help_or_honest_unavailable(email):
     [
         (0, "0 байт"),
         (999, "999 байт"),
-        (1000, "1 KB"),
-        (1_500_000, "1,5 MB"),
-        (123_456_789, "123,46 MB"),
-        (250_000_000, "250 MB"),
-        (999_999_999, "1 GB"),
-        (1_500_000_000_000, "1,5 TB"),
+        (1000, "1 КБ"),
+        (1_500_000, "1,5 МБ"),
+        (123_456_789, "123,46 МБ"),
+        (250_000_000, "250 МБ"),
+        (999_999_999, "1 ГБ"),
+        (1_500_000_000_000, "1,5 ТБ"),
     ],
 )
 def test_capacity_labels_are_readable_without_changing_exact_bytes(value, expected):

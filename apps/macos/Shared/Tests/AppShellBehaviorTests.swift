@@ -79,7 +79,50 @@ final class AppShellBehaviorTests: XCTestCase {
             .failed
         )
         XCTAssertEqual(GrafTrayRecordingState.degraded.label, "Запись с ограничением")
-        XCTAssertEqual(GrafTrayRecordingState.failed.label, "Нужна помощь")
+        XCTAssertEqual(GrafTrayRecordingState.failed.label, "Запись остановилась с ошибкой")
+    }
+
+    func testTrayElapsedLineNamesTheRealRecordingState() {
+        XCTAssertEqual(GrafTrayRecordingState.recording.elapsedLine(elapsed: "12:34"), "Идет запись · 12:34")
+        XCTAssertEqual(
+            GrafTrayRecordingState.degraded.elapsedLine(elapsed: "12:34"),
+            "Запись с ограничением · 12:34",
+            "Ограничение должно быть видно в меню-баре"
+        )
+        XCTAssertEqual(
+            GrafTrayRecordingState.paused.elapsedLine(elapsed: "12:34"),
+            "Идет запись · микрофон выключен · 12:34"
+        )
+        for state in [GrafTrayRecordingState.idle, .starting, .failed, .stopping] {
+            XCTAssertNil(state.elapsedLine(elapsed: "0:01"), "\(state)")
+        }
+    }
+
+    func testTrayFailedHintSaysWhatHappenedAndWhatToDo() {
+        let hint = GrafTrayRecordingState.failedHint
+        XCTAssertFalse(hint.contains("Нужна помощь"))
+        XCTAssertTrue(hint.contains("Откройте GRAF"))
+    }
+
+    func testRecordingElapsedFormatShowsHoursWithoutClipping() {
+        XCTAssertEqual(RecordingElapsedFormat.text(seconds: -5), "0:00")
+        XCTAssertEqual(RecordingElapsedFormat.text(seconds: 59), "0:59")
+        XCTAssertEqual(RecordingElapsedFormat.text(seconds: 125 * 60 + 10), "2:05:10")
+        XCTAssertEqual(RecordingElapsedFormat.text(seconds: 10 * 3600), "10:00:00")
+    }
+
+    func testDesktopControlModelElapsedUsesHoursAfterOneHour() {
+        let model = DesktopControlModel()
+        var snapshot = DesktopControlSnapshot()
+        let start = Date(timeIntervalSince1970: 1_000)
+        snapshot.session = CaptureSession(
+            id: "elapsed", mode: .audioRecording, state: .active, sourceAppEligibility: .eligible,
+            policySnapshotRef: nil, triggerEvidence: [:], visibleIndicatorState: .active,
+            stopActionAvailable: true, bufferSummaryId: nil, startedAt: start, stoppedAt: nil
+        )
+        model.update(snapshot)
+        XCTAssertEqual(model.elapsed(now: start.addingTimeInterval(125 * 60 + 10)), "2:05:10")
+        XCTAssertEqual(model.elapsed(now: start.addingTimeInterval(65)), "1:05")
     }
 
     func testWindowFrameClampsOffscreenAndSmallFrames() {

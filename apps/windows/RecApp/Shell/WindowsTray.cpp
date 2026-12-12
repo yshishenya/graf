@@ -511,7 +511,7 @@ struct WindowsTray::Impl {
         SetMenuDefaultItem(menu, kOpenCommand, FALSE);
         addItem(menu, L"Начать запись", kStartCommand, false, !actions.start || !startHandler);
         if (pauseResumeHandler && (snapshot.state == SessionState::recording || snapshot.state == SessionState::paused)) {
-            addItem(menu, snapshot.state == SessionState::paused ? L"Продолжить запись микрофона" : L"Пауза микрофона",
+            addItem(menu, snapshot.state == SessionState::paused ? L"Включить микрофон" : L"Выключить микрофон",
                     kPauseResumeCommand, false, !actions.pauseResume);
         }
         addItem(menu, L"Остановить запись", kStopCommand, false, !actions.stop || !stopHandler);
@@ -580,7 +580,7 @@ struct WindowsTray::Impl {
         data.uCallbackMessage = kTrayMessage;
         data.hIcon = icon;
         if (snapshot.state == SessionState::paused) {
-            wcsncpy_s(data.szTip, L"GRAF — Микрофон на паузе; системный звук записывается", _TRUNCATE);
+            wcsncpy_s(data.szTip, L"GRAF — микрофон выключен, системный звук записывается", _TRUNCATE);
         } else if (snapshot.statusText.empty()) {
             wcsncpy_s(data.szTip, L"GRAF", _TRUNCATE);
         } else {

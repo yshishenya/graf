@@ -27,7 +27,7 @@ def test_cabinet_web_detail_renders_access_artifacts_and_activity_without_privat
     assert "Поделиться" in response.text
     assert "Еще" in response.text
     assert "Расшифровка" in response.text
-    assert "Экспортировать…" in response.text
+    assert "Экспорт и файлы…" in response.text
     assert "Файлы" in response.text
     assert "Спикеры" in response.text
     assert "Активность" in response.text

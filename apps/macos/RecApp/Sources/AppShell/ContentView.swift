@@ -251,7 +251,6 @@ struct ContentView: View {
                 initialRoute: selectedCabinetRoute,
                 currentRoute: $selectedCabinetRoute,
                 cabinetState: $desktopCabinetState,
-                presentation: .shell,
                 reloadToken: cabinetReloadToken,
                 workspaceZoom: workspaceZoom,
                 navigationEventLogger: { event, detail in
@@ -893,7 +892,7 @@ struct ContentView: View {
         _ = await microphoneCaptureService.requestPermissionAndPreflight(
             sessionId: "startup-permission-onboarding",
             inputDeviceId: selection.inputDeviceId,
-            inputDisplayName: selection.inputDisplayName ?? "Default Microphone"
+            inputDisplayName: selection.inputDisplayName ?? SystemAudioStatusLabels.defaultMicrophoneName
         )
         microphoneCaptureService.invalidateAvailableRecordingMicrophoneInputs()
         await refreshRecordingMicrophoneInputs()
@@ -2257,7 +2256,7 @@ struct ContentView: View {
         let microphoneSession = microphoneCaptureService.preflight(
             sessionId: "pending",
             inputDeviceId: resolvedMicrophoneSelection.inputDeviceId,
-            inputDisplayName: resolvedMicrophoneSelection.inputDisplayName ?? "Default Microphone"
+            inputDisplayName: resolvedMicrophoneSelection.inputDisplayName ?? SystemAudioStatusLabels.defaultMicrophoneName
         )
         let observedSystemAudioPermissionState = systemAudioPermissionAuthorizer.currentPermissionState()
         let systemAudioPermissionState = effectiveSystemAudioPermissionState(
@@ -2279,7 +2278,7 @@ struct ContentView: View {
                     reason: permissionGate.allowsAcceptedRecording ? prerequisite.blockedReason : .permissionDenied,
                     recoveryAction: permissionGate.presentation?.message ??
                         prerequisite.recoveryAction ??
-                        "Resolve recording blocker"
+                        "Проверьте настройки записи"
                 )
                 captureSession = blocked
                 recordingEvidenceEvents.append(
@@ -2648,7 +2647,7 @@ struct ContentView: View {
             case .directoryUnavailable:
                 return "локальное хранилище недоступно."
             case .echoProcessorUnavailable:
-                return "обязательное удаление эха недоступно; перезапустите GRAF."
+                return "не удалось включить подавление эха; перезапустите GRAF."
             case .notRecording:
                 return "активной записи нет."
             }
@@ -2676,9 +2675,9 @@ struct ContentView: View {
             case .selectionNotAccepted:
                 return "выбранный микрофон записи не принят."
             case .runtimeUnavailable:
-                return "macOS не дала доступ к потоку микрофона."
+                return "macOS не дала доступ к звуку микрофона."
             case .runtimeStartFailed:
-                return "macOS не запустила поток микрофона."
+                return "macOS не запустила запись с микрофона."
             }
         }
         return "нужна повторная попытка."
@@ -3353,9 +3352,9 @@ struct ContentView: View {
         case "refresh_local_audio_status":
             return "Обновите состояние звука"
         case "select_physical_microphone":
-            return "Выберите физический микрофон"
+            return "Выберите микрофон Mac или подключённый микрофон"
         case "select_physical_speaker":
-            return "Выберите физические динамики"
+            return "Выберите динамики или наушники Mac"
         case "grant_microphone":
             return "Разрешите доступ к микрофону"
         case "grant_system_audio":

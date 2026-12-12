@@ -50,9 +50,9 @@ async function crossSubmenuGap(page, row, side) {
           const {root} = await ax.send('DOM.getDocument');
           ({nodeIds: axIds} = await ax.send('DOM.querySelectorAll', {nodeId: root.nodeId,
             selector: '[data-profile-menu] .sidebar-profile-menu__disclosure > summary'}));
-          assert.equal(axIds.length, 3);
+          assert.equal(axIds.length, 1);
         }
-        for (const [index, title] of ['Вид', 'Решение проблем', 'Документация'].entries()) {
+        for (const [index, title] of ['Вид'].entries()) {
           const details = menu.locator('.sidebar-profile-menu__disclosure').filter({hasText: title});
           const summary = details.locator('summary');
           const checkDisclosure = async expanded => {
@@ -67,8 +67,7 @@ async function crossSubmenuGap(page, row, side) {
           };
           await checkDisclosure(false);
           await summary.click();
-          const inline = width <= 480 || (width === 500 && title !== 'Вид')
-            || (width === 560 && title === 'Документация');
+          const inline = width <= 480 || width === 500 && title !== 'Вид';
           await page.waitForFunction(({title, inline}) => {
             const d = [...document.querySelectorAll('.sidebar-profile-menu__disclosure')]
               .find(el => el.querySelector('summary').textContent.trim() === title);
@@ -233,28 +232,6 @@ async function crossSubmenuGap(page, row, side) {
           checks++;
         }
       }
-      // Scrolling the owner row away must not leave a detached floating panel.
-      await page.setViewportSize({width: 744, height: 300});
-      await page.goto(`${origin}/desktop/meetings?theme=light`);
-      await page.getByRole('button', {name: 'Открыть меню профиля', exact: true}).click();
-      await page.getByText('Вид', {exact: true}).click();
-      await page.locator('[data-profile-menu]').evaluate(el => { el.scrollTop = el.scrollHeight; });
-      await page.waitForFunction(() => !document.querySelector('.sidebar-profile-menu__disclosure').open
-        && !document.querySelector('[data-profile-menu-submenu]:popover-open'));
-      assert.equal(await page.locator('[data-profile-menu-submenu]:popover-open').count(), 0);
-      assert(await page.getByRole('button', {name: 'Закрыть GRAF', exact: true}).isVisible());
-      await page.setViewportSize({width: 560, height: 300});
-      await page.getByText('Документация', {exact: true}).click();
-      const documentation = page.locator('.sidebar-profile-menu__disclosure').filter({hasText: 'Документация'});
-      await page.waitForFunction(() => document.querySelector('.sidebar-profile-menu__disclosure.is-inline[open]'));
-      const scrollTop = await page.locator('[data-profile-menu]').evaluate(el => {
-        el.scrollTop = el.scrollHeight;
-        return el.scrollTop;
-      });
-      // Wait two frames for the scroll handler, not an arbitrary timing delay.
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      assert(await documentation.evaluate(el => el.open && el.classList.contains('is-inline')));
-      assert.equal(await page.locator('[data-profile-menu]').evaluate(el => el.scrollTop), scrollTop);
       // The synthetic harness deliberately redirects saves; verify recoverable failure,
       // not production persistence. The taller error must also remain inside the viewport.
       await page.keyboard.press('Escape');

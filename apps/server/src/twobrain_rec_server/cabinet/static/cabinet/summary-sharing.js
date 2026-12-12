@@ -57,6 +57,7 @@
     const element = document.createElement(tag); if(text)element.textContent=text;if(className)element.className=className;return element;
   }
   const date = value => value ? new Intl.DateTimeFormat('ru',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(value)) : '';
+  const xIcon = '<svg class="ui-icon" data-icon="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>';
   const emailValid = value => /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(value) && value.length <= 254;
   let dialogEvents=null;
   function initDialog(dialog) {
@@ -72,7 +73,7 @@
     const status=find('[data-share-status]'), title=find('[data-summary-share-title]'), input=find('[data-share-recipient-input]');
     const results=find('[data-share-recipient-results]'), recipients=find('[data-summary-share-recipients]');
     const copy=find('[data-summary-share-copy]'), send=find('[data-summary-share-send]');
-    const editor=find('[data-summary-share-editor]'), options=find('[data-sharing-options]'), outcome=find('[data-summary-share-result]');
+    const editor=find('[data-summary-share-editor]'), sendBlock=find('[data-sharing-send]'), outcome=find('[data-summary-share-result]');
     const formatControls=document.querySelector('[data-summary-format-controls]');
     const templateKey=()=>formatControls?.dataset.currentTemplateKey || formatControls?.dataset.currentSummaryFormatKey || 'meeting_minutes';
     find('[data-summary-share-format]').textContent=formatControls?.dataset.currentTemplateName || 'Выбранные итоги';
@@ -84,20 +85,8 @@
     const setStatus=(text,error=false)=>{status.textContent=text;status.dataset.tone=error?'error':'neutral';};
     const rememberKey=value=>{sendKey=value;if(!value)frozenPayload=null;try{value?sessionStorage.setItem(storageKey,value):sessionStorage.removeItem(storageKey);}catch(_){}};
     function close() {
-      restoreExport();dismissPeople();closed=true;clearTimeout(pollTimer);dialog.close();opener?.setAttribute('aria-expanded','false');opener?.focus({preventScroll:true});
+      dismissPeople();closed=true;clearTimeout(pollTimer);dialog.close();opener?.setAttribute('aria-expanded','false');opener?.focus({preventScroll:true});
     }
-    function tab(mode,focus=false) {
-      dialog.querySelectorAll('[data-summary-share-tab]').forEach(button=>{
-        const active=button.dataset.summaryShareTab===mode;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;
-        if(active&&focus)button.focus();
-      });
-      dialog.querySelectorAll('[data-summary-share-panel]').forEach(panel=>{panel.hidden=panel.dataset.summarySharePanel!==mode;});
-      setStatus('');
-    }
-    dialog.querySelectorAll('[data-summary-share-tab]').forEach(button=>{
-      button.addEventListener('click',()=>tab(button.dataset.summaryShareTab));
-      button.addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();tab(event.key==='Home'?'link':event.key==='End'?'email':button.dataset.summaryShareTab==='link'?'email':'link',true);}});
-    });
     find('[data-summary-share-close]').addEventListener('click',close);find('[data-summary-share-done]').addEventListener('click',close);
     dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
     dialog.addEventListener('click',event=>{if(event.target===dialog)close();});
@@ -160,11 +149,11 @@
       const confirmation={rotate:'Заменить ссылку? Прежняя ссылка перестанет работать.',revoke:'Отключить ссылку? Итоги по ней станут недоступны.',update:'Обновить итоги по ссылке? Получатели увидят выбранную редакцию.'};
       if(confirmation[operation]&&!window.confirm(confirmation[operation]))return;
       const data=await api(operation==='revoke'?'/link':`/link/${operation}`,{method:operation==='revoke'?'DELETE':'POST',body:{grant_id:link.grant_id,expected_version:link.version,template_key:templateKey(),expires_in_days:Number(find('[data-summary-share-expiry]').value)}});
-      renderLink(data);await loadGeneral();setStatus(operation==='revoke'?'Ссылка отключена':operation==='update'?'Итоги обновлены':'Настройки ссылки сохранены');
+      renderLink(data);await loadGeneral();setStatus(operation==='revoke'?'Ссылка отключена':operation==='update'?'Итоги по ссылке обновлены':'Настройки ссылки сохранены');
     })));
     find('[data-summary-share-preview]').addEventListener('click',()=>action(async()=>{
       const preview=find('[data-summary-share-preview-content]');if(!preview.hidden){preview.hidden=true;return;}
-      const data=(link?.summary&&find('[data-summary-share-panel="link"]').hidden===false)?link.summary:await api(`/preview?template_key=${encodeURIComponent(templateKey())}`);
+      const data=(link?.summary&&!sendBlock.open)?link.summary:await api(`/preview?template_key=${encodeURIComponent(templateKey())}`);
       preview.replaceChildren();
       const summary=data.summary?.projection||data.summary||data.projection||data;preview.append(node('h3',summary.meeting_label||'Итоги'));
       for(const section of summary.summary_sections||[]){preview.append(node('h4',section.label||({summary:'Кратко',decisions:'Решения',action_items:'Задачи',key_points:'Ключевое',followups:'Следующие шаги'}[section.category])||'Итоги'));if(section.text)preview.append(node('p',section.text));for(const item of section.items||[])preview.append(node('p',item.text||''));}
@@ -173,7 +162,7 @@
     }));
     function showSelected() {
       input.disabled=!!sendKey&&!!frozenPayload;find('[data-summary-share-add]').disabled=input.disabled;
-      recipients.replaceChildren();for(const email of selected){const row=node('li');row.append(node('span',email));const remove=node('button','×','icon-button');remove.type='button';remove.setAttribute('aria-label',`Убрать ${email}`);remove.disabled=!!sendKey&&(!retryUnconfirmed||!!frozenPayload);remove.addEventListener('click',()=>{selected=selected.filter(value=>value!==email);showSelected();input.focus();});row.append(remove);recipients.append(row);}
+      recipients.replaceChildren();for(const email of selected){const row=node('li');row.append(node('span',email));const remove=node('button',null,'icon-button');remove.type='button';remove.innerHTML=xIcon;remove.setAttribute('aria-label',`Убрать ${email}`);remove.disabled=!!sendKey&&(!retryUnconfirmed||!!frozenPayload);remove.addEventListener('click',()=>{selected=selected.filter(value=>value!==email);showSelected();input.focus();});row.append(remove);recipients.append(row);}
     }
     function add(email) {
       if(sendKey&&(!retryUnconfirmed||frozenPayload)){setStatus('Сначала проверьте текущую отправку.',true);return;}
@@ -231,7 +220,7 @@
       frozenPayload=frozenPayload||{template_key:templateKey(),recipients:[...selected],idempotency_key:sendKey};
       retryUnconfirmed=false;showSelected();send.textContent='Отправляем…';
       try{renderBatch(await api('/batches',{method:'POST',body:frozenPayload}));schedulePoll();}
-      catch(error){send.textContent='Проверить отправку';if(error.status&&error.status<500&&error.status!==409){rememberKey(null);frozenPayload=null;showSelected();send.textContent='Отправить';}throw error;}
+      catch(error){send.textContent='Проверить отправку';if(error.status&&error.status<500&&error.status!==409){rememberKey(null);frozenPayload=null;showSelected();send.textContent='Отправить итоги';}throw error;}
     });});
     const autoStatusText={waiting_summary:'Отправим после готовности итогов.',scheduled:'Отправка запланирована',requires_review:'Состав участников нужно проверить. Отправьте итоги вручную.',paused:'Автоотправка приостановлена в настройках.',off:'Автоотправка выключена.',cancelled:'Отправка отменена.',sending:'Отправляем…',sent:'Итоги отправлены.',completed:'Отправка завершена.',partial:'Отправлено не всем.',unknown:'Проверьте отправку.',expired:'Срок автоотправки истёк. Отправьте итоги вручную.'};
     function renderAuto(data) {
@@ -344,15 +333,11 @@
       else {try{await meetingAPI('/share-invitations',{method:'POST',body:{...body,address:person.value.trim()}});setStatus('Приглашение отправлено');}catch(error){await loadAccess();throw error;}}
       chosen=null;person.value='';await loadAccess();
     });});
-    let exportForm=null,exportParent=null,exportNext=null;
-    function restoreExport(){if(exportForm&&exportParent){exportParent.insertBefore(exportForm,exportNext);exportForm.querySelectorAll('[data-sharing-export-hidden]').forEach(el=>{el.hidden=false;delete el.dataset.sharingExportHidden;});exportForm=null;}}
-    function mainTab(mode,focus=false){
-      if(mode!=='export')restoreExport();
-      dialog.querySelectorAll('[data-meeting-sharing-tab]').forEach(button=>{const active=button.dataset.meetingSharingTab===mode;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;if(active&&focus)button.focus();});
-      dialog.querySelectorAll('[data-meeting-sharing-panel]').forEach(panel=>panel.hidden=panel.dataset.meetingSharingPanel!==mode);
-      if(mode==='export'&&!exportForm){exportForm=document.querySelector('[data-content-export-dialog] [data-content-export-form]');if(exportForm){exportParent=exportForm.parentNode;exportNext=exportForm.nextSibling;exportForm.querySelectorAll('.content-export-header,[data-export-dialog-cancel]').forEach(el=>{el.hidden=true;el.dataset.sharingExportHidden='true';});find('[data-sharing-export-host]').append(exportForm);find('[data-sharing-export-empty]').hidden=true;}}
-    }
-    dialog.querySelectorAll('[data-meeting-sharing-tab]').forEach(button=>{button.addEventListener('click',()=>mainTab(button.dataset.meetingSharingTab));button.addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();mainTab(event.key==='Home'?'share':event.key==='End'?'export':button.dataset.meetingSharingTab==='share'?'export':'share',true);}});});
+    // Export and files live in one place: the export dialog opened from the meeting menu.
+    const exportLink=find('[data-sharing-open-export]');
+    const exportOpener=()=>document.querySelector('[data-export-dialog-open]');
+    const syncExportLink=()=>{exportLink.hidden=!exportOpener();};
+    exportLink.addEventListener('click',()=>{const target=exportOpener();if(!target)return;close();target.click();});
     const placementMain=opener?.closest('main'),heading=find('.sharing-dialog-heading'),footer=find('.sharing-dialog-actions'),control=find('[data-sharing-audience]');
     function place(){
       const rect=opener?.getBoundingClientRect();if(!rect)return;
@@ -375,7 +360,7 @@
     dialog.addEventListener('close',()=>placement.disconnect(),{once:true});
     eventSignal.addEventListener('abort',()=>placement.disconnect(),{once:true});
     async function open(mode='link') {
-      closed=false;find('[data-sharing-access-details]').open=false;accessSummary.textContent='Загрузка…';options.open=mode==='email';tab(mode);setBusy(true);if(!dialog.open)dialog.show();place();title.focus({preventScroll:true});try{await loadGeneral();await loadAccess();}catch(error){if(accessSummary.textContent==='Загрузка…')accessSummary.textContent='Не удалось загрузить';setStatus(errorText(error),true);}finally{setBusy(false);}await loadAuto();place();
+      closed=false;find('[data-sharing-access-details]').open=false;accessSummary.textContent='Загрузка…';sendBlock.open=mode==='email';setStatus('');syncExportLink();setBusy(true);if(!dialog.open)dialog.show();place();title.focus({preventScroll:true});try{await loadGeneral();await loadAccess();}catch(error){if(accessSummary.textContent==='Загрузка…')accessSummary.textContent='Не удалось загрузить';setStatus(errorText(error),true);}finally{setBusy(false);}await loadAuto();place();
       if(sendKey)try{await checkBatch();}catch(error){setStatus(errorText(error),true);}
     }
     const requestedMode=opener?.dataset.summaryShareMode||'link';

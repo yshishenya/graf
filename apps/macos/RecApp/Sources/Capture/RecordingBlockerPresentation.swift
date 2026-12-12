@@ -25,19 +25,19 @@ public struct RecordingBlockerPresentation: Equatable, Sendable {
         case .permission:
             return "Нужно разрешение"
         case .storage:
-            return "Нужна помощь"
+            return "Проблема с локальной копией"
         case .capture:
             return "Запись не началась"
         case .policy:
             return "Запись недоступна"
         case .indicator:
-            return "Нужна помощь"
+            return "Индикатор записи недоступен"
         case .source:
             return "Проверьте источник"
         case .alreadyRecording:
             return "Запись уже идёт"
         case .unknown:
-            return "Нужна помощь"
+            return "Что-то пошло не так"
         }
     }
 

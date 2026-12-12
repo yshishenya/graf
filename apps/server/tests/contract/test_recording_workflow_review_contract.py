@@ -62,7 +62,7 @@ def test_meeting_player_is_outside_switchable_content_and_truth_stays_contextual
     assert 'class="meeting-actions-menu"' in html
     assert 'data-meeting-context-panel="more"' in html
     assert 'id="meeting-details-dialog"' in html
-    assert "Медиа-ревизия" in html
+    assert "Версия записи" in html
     assert "Файлы" in html
     assert 'role="menu" aria-label="Действия со встречей"' in html
     assert "data-export-dialog-open" in html

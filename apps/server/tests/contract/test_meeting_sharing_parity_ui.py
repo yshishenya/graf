@@ -5,12 +5,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from jinja2 import Template
 
 from twobrain_rec_server.cabinet.rendering import render_public_meeting_reader
+from twobrain_rec_server.cabinet.templates import render_template
 
 ROOT = Path(__file__).resolve().parents[2]
-FRAGMENT = ROOT / "src/twobrain_rec_server/cabinet/templates/cabinet/fragments/meeting_share.html"
 
 
 def reader(*, embedded=False):
@@ -62,8 +61,9 @@ def test_sharing_user_journeys_in_browser(tmp_path, script):
         if script == "public-sharing"
         else (
             '<button data-share-dialog-open aria-controls="meeting-share-dialog">Поделиться</button>'
-            + Template(FRAGMENT.read_text()).render(
-                meeting_id="synthetic-meeting", share_workspace_id=None
+            + render_template(
+                "cabinet/fragments/meeting_share.html",
+                meeting_id="synthetic-meeting", share_workspace_id=None,
             )
         )
     )

@@ -1,3 +1,4 @@
+{% import "cabinet/auth/_providers.html" as providers_ui %}
 <main class="auth-page">
   <section class="auth-panel" aria-label="Регистрация">
     <div class="auth-brand-lockup">
@@ -14,23 +15,8 @@
     <div class="email-mode">
       {% if email_mode %}
       <a class="email-mode-trigger" href="{{ signup_href }}">Продолжить другим способом</a>
-      {% if error_message and workspace_configured and providers %}
-      <div class="auth-actions auth-provider-grid">
-        {% for provider in providers %}
-        {% if provider.active %}
-        <a class="auth-provider" href="{{ provider.href }}">
-          <span class="provider-mark">{{ provider.mark }}</span>
-          <span>{{ provider.label }}</span>
-        </a>
-        {% else %}
-        <span class="auth-provider" aria-disabled="true">
-          <span class="provider-mark">{{ provider.mark }}</span>
-          <span>{{ provider.label }}</span>
-          <span class="provider-pill">скоро</span>
-        </span>
-        {% endif %}
-        {% endfor %}
-      </div>
+      {% if error_message and workspace_configured and active_providers %}
+      {{ providers_ui.active_list(active_providers) }}
       {% endif %}
       <div class="auth-divider">или</div>
       <form class="auth-form signup-email-form" action="/sign-up/email/start" method="post">
@@ -42,29 +28,12 @@
         <button class="primary" type="submit">Зарегистрироваться</button>
       </form>
       {% else %}
-      <div class="auth-actions{% if providers %} auth-provider-grid{% endif %}">
-        {% if not workspace_configured %}
-        <div class="truth-copy">Кабинет регистрации не настроен. Проверьте серверные настройки.</div>
-        {% elif providers %}
-        {% for provider in providers %}
-        {% if provider.active %}
-        <a class="auth-provider" href="{{ provider.href }}">
-          <span class="provider-mark">{{ provider.mark }}</span>
-          <span>{{ provider.label }}</span>
-        </a>
-        {% else %}
-        <span class="auth-provider" aria-disabled="true">
-          <span class="provider-mark">{{ provider.mark }}</span>
-          <span>{{ provider.label }}</span>
-          <span class="provider-pill">скоро</span>
-        </span>
-        {% endif %}
-        {% endfor %}
-        {% else %}
-        <span class="chip disabled">OAuth позже</span>
-        {% endif %}
-      </div>
-      <span class="mini-link auth-help is-disabled" aria-disabled="true">Зачем GRAF доступ к календарю?</span>
+      {% if not workspace_configured %}
+      <div class="truth-copy">Регистрация временно недоступна. Попробуйте позже.</div>
+      {% else %}
+      {% if active_providers %}{{ providers_ui.active_list(active_providers) }}{% endif %}
+      {{ providers_ui.planned_list(planned_providers) }}
+      {% endif %}
       <div class="auth-divider">или</div>
       <a class="email-mode-trigger" href="{{ signup_email_href }}">
         <span class="provider-mark">@</span><span>Рабочая почта</span>

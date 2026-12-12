@@ -1,3 +1,4 @@
+{% import "cabinet/components/icons.html" as icons %}
 <div class="notification-entry" data-notification-inbox>
   <a class="notification-bell cabinet-sidebar-nav__item" href="{{ '/desktop/notifications' if embedded else '/notifications' }}" aria-label="Уведомления" title="Уведомления"{% if navigation is defined and navigation.active == "notifications" %} aria-current="page"{% endif %} data-notification-bell>
     <span class="notification-icon">
@@ -7,7 +8,7 @@
     <span class="cabinet-sidebar-nav__label">Уведомления</span>
   </a>
   <section class="notification-panel" id="notification-panel" aria-labelledby="notification-heading" data-notification-panel hidden>
-    <header><h2 id="notification-heading" tabindex="-1">Уведомления</h2><button type="button" aria-label="Закрыть уведомления" data-notification-close>×</button></header>
+    <header><h2 id="notification-heading" tabindex="-1">Уведомления</h2><button type="button" class="icon-button" aria-label="Закрыть уведомления" data-notification-close>{{ icons.icon("x") }}</button></header>
     <nav aria-label="Раздел уведомлений"><button type="button" data-notification-filter="important" aria-pressed="true">Важное</button><button type="button" data-notification-filter="history" aria-pressed="false">История</button></nav>
     <div data-notification-items></div>
     <p role="status" aria-live="polite" data-notification-status></p>

@@ -1,7 +1,7 @@
 {% extends "admin/base.html" %}
 
 {% block subtitle %}
-  <p class="admin-subtitle">{{ view.workspace_name }} · роль: {{ view.actor_role }}</p>
+  <p class="admin-subtitle">{{ view.workspace_name }} · роль: {{ role_labels.get(view.actor_role, view.actor_role) }}</p>
 {% endblock %}
 
 {% block content %}
@@ -13,14 +13,16 @@
         <div><dt>Ожидают приглашения</dt><dd>{{ view.overview.user_counts.pending }}</dd></div>
         <div><dt>Ограничены</dt><dd>{{ view.overview.user_counts.blocked + view.overview.user_counts.revoked }}</dd></div>
       </dl>
+      <p class="admin-panel__more"><a href="/admin/users">Все пользователи</a></p>
     </article>
     <article class="admin-panel">
       <h2>Баланс и лимиты</h2>
       <dl class="admin-metrics">
-        <div><dt>Минуты записи</dt><dd>{{ view.overview.usage_summary.recording_minutes }}</dd></div>
+        <div><dt>Минуты записи</dt><dd>{{ format_minutes(view.overview.usage_summary.recording_minutes) }}</dd></div>
         <div><dt>Задачи обработки</dt><dd>{{ view.overview.usage_summary.processing_jobs }}</dd></div>
-        <div><dt>Риск лимита</dt><dd>{{ view.overview.usage_summary.quota_risk }}</dd></div>
+        <div><dt>Риск лимита</dt><dd>{{ admin_label("quota_risk", view.overview.usage_summary.quota_risk) }}</dd></div>
       </dl>
+      <p class="admin-panel__more"><a href="/admin/balance">Использование и лимиты</a></p>
     </article>
     <article class="admin-panel">
       <h2>Файлы</h2>
@@ -29,19 +31,22 @@
         <div><dt>Удаляются</dt><dd>{{ view.overview.file_summary.deleting }}</dd></div>
         <div><dt>Проблемы</dt><dd>{{ view.overview.file_summary.problem }}</dd></div>
       </dl>
+      <p class="admin-panel__more"><a href="/admin/files">Все файлы</a></p>
     </article>
     <article class="admin-panel">
       <h2>Метрики</h2>
-      <p class="admin-empty">Источник: {{ view.overview.metrics_summary.freshness }}</p>
+      <p class="admin-empty">Показатели по подключению, использованию, надежности и контролю собраны в отдельном разделе.</p>
+      <p class="admin-panel__more"><a href="/admin/metrics">Открыть метрики</a></p>
     </article>
     <article class="admin-panel admin-panel--wide">
       <h2>Аудит</h2>
       {% if view.overview.recent_audit %}
         <ul class="admin-list">
           {% for event in view.overview.recent_audit %}
-            <li>{{ event.action }} · {{ event.outcome }}</li>
+            <li>{{ admin_label("audit_action", event.action) }} · {{ admin_label("audit_outcome", event.outcome) }}</li>
           {% endfor %}
         </ul>
+        <p class="admin-panel__more"><a href="/admin/audit">Весь журнал аудита</a></p>
       {% else %}
         <p class="admin-empty">Пока нет событий аудита.</p>
       {% endif %}

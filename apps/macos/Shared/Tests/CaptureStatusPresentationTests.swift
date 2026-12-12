@@ -16,8 +16,25 @@ final class CaptureStatusPresentationTests: XCTestCase {
         XCTAssertEqual(paused.title, "Идет запись · микрофон выключен")
 
         let failed = CaptureStatusPresentation.resolve(session: makeSession(state: .failed))
-        XCTAssertEqual(failed.title, "Нужна помощь")
+        XCTAssertEqual(failed.title, "Запись остановилась с ошибкой")
         XCTAssertEqual(failed.tone, .danger)
+    }
+
+    func testProblemSituationsNoLongerShareOneGenericHelpTitle() {
+        let titles = [
+            RecordingBlockerPresentation(kind: .storage, message: "x").title,
+            RecordingBlockerPresentation(kind: .indicator, message: "x").title,
+            RecordingBlockerPresentation(kind: .unknown, message: "x").title,
+            CaptureStatusPresentation.title(for: .failed),
+            LocalRecordingPresentation.from(.blocked).title,
+            LocalRecordingPresentation.from(.failed).title
+        ]
+        XCTAssertFalse(titles.contains("Нужна помощь"))
+        XCTAssertEqual(Set(titles).count, titles.count, "Каждая ситуация называется по-своему: \(titles)")
+        for presentation in [LocalRecordingPresentation.from(.degraded), .from(.blocked), .from(.failed)] {
+            XCTAssertNotNil(presentation.detail)
+            XCTAssertGreaterThan(presentation.detail?.count ?? 0, 30, "Нужно сказать, что случилось и что делать")
+        }
     }
 
     func testLocalRecordingStatusMatrixHasAttentionAndActions() {

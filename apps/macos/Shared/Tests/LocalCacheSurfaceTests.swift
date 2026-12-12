@@ -18,7 +18,7 @@ final class LocalCacheSurfaceTests: XCTestCase {
             "останутся на Mac. Встреча на сервере не удалится."
         )
         XCTAssertEqual(LocalCacheCleanupCopy.spaceLine(size: "1,2 ГБ"), "Освободится: 1,2 ГБ.")
-        XCTAssertEqual(LocalCacheCleanupCopy.confirmButtonTitle(size: "1,2 ГБ"), "Освободить 1,2 ГБ")
+        XCTAssertEqual(LocalCacheCleanupCopy.confirmButtonTitle(size: "1,2 ГБ"), "Удалить текст, освободить 1,2 ГБ")
         XCTAssertEqual(LocalCacheCleanupCopy.cancelTitle, "Отмена")
         XCTAssertEqual(
             LocalCacheCleanupCopy.success,
@@ -41,7 +41,7 @@ final class LocalCacheSurfaceTests: XCTestCase {
     }
 
     func testAutomaticEvictionCopyMatchesTheContract() {
-        XCTAssertEqual(LocalCacheCleanupCopy.cacheTitle, "Локальный кэш")
+        XCTAssertEqual(LocalCacheCleanupCopy.cacheTitle, "Локальные копии")
         XCTAssertEqual(
             LocalCacheCleanupCopy.cacheExplanation,
             "GRAF может автоматически удалять только локальные файлы транскрипции подтверждённых записей. " +
@@ -69,7 +69,7 @@ final class LocalCacheSurfaceTests: XCTestCase {
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.cacheWarning,
-            "Локальный кэш заполняется. Старые подтверждённые файлы транскрипции будут очищены автоматически."
+            "Локальные копии занимают много места. Старые подтверждённые файлы транскрипции будут удалены автоматически."
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.statusLine(used: "4,1 ГБ", budget: "5 ГБ"),
@@ -77,7 +77,7 @@ final class LocalCacheSurfaceTests: XCTestCase {
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.accessibilityStatus(used: "4,1 ГБ", budget: "5 ГБ"),
-            "Локальный кэш: занято 4,1 ГБ из 5 ГБ."
+            "Локальные копии: занято 4,1 ГБ из 5 ГБ."
         )
     }
 

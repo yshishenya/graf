@@ -39,14 +39,6 @@ enum AppMenuBuilder {
         )
         addItem(
             to: appMenu,
-            title: "Остановить запись",
-            action: #selector(AppLifecycleDelegate.stopRecordingFromMenu(_:)),
-            target: zoomTarget,
-            keyEquivalent: "s",
-            modifiers: [.command, .shift]
-        )
-        addItem(
-            to: appMenu,
             title: "Меню GRAF",
             action: #selector(AppLifecycleDelegate.openGrafMenu(_:)),
             target: zoomTarget
@@ -81,9 +73,39 @@ enum AppMenuBuilder {
         appMenu.addItem(.separator())
         addItem(
             to: appMenu,
-            title: "Завершить \(displayName)",
+            title: "Выйти из \(displayName)",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
+        )
+
+        let recordingMenuItem = NSMenuItem()
+        mainMenu.addItem(recordingMenuItem)
+        let recordingMenu = NSMenu(title: "Запись")
+        recordingMenuItem.submenu = recordingMenu
+        addItem(
+            to: recordingMenu,
+            title: RecordingMenuState.startTitle,
+            action: #selector(AppLifecycleDelegate.startRecordingFromMenu(_:)),
+            target: zoomTarget,
+            keyEquivalent: "r",
+            modifiers: [.command, .shift]
+        )
+        addItem(
+            to: recordingMenu,
+            title: RecordingMenuState.stopTitle,
+            action: #selector(AppLifecycleDelegate.stopRecordingFromMenu(_:)),
+            target: zoomTarget,
+            keyEquivalent: "s",
+            modifiers: [.command, .shift]
+        )
+        recordingMenu.addItem(.separator())
+        addItem(
+            to: recordingMenu,
+            title: RecordingMenuState.muteTitle,
+            action: #selector(AppLifecycleDelegate.toggleMicrophoneFromMenu(_:)),
+            target: zoomTarget,
+            keyEquivalent: "m",
+            modifiers: [.command, .shift]
         )
 
         let editMenuItem = NSMenuItem()
@@ -131,6 +153,12 @@ enum AppMenuBuilder {
         mainMenu.addItem(windowMenuItem)
         let windowMenu = NSMenu(title: "Окно")
         windowMenuItem.submenu = windowMenu
+        // Закрывает только окно: запись и приложение продолжают работать.
+        windowMenu.addItem(
+            withTitle: "Закрыть",
+            action: #selector(NSWindow.performClose(_:)),
+            keyEquivalent: "w"
+        )
         windowMenu.addItem(
             withTitle: "Свернуть",
             action: #selector(NSWindow.miniaturize(_:)),

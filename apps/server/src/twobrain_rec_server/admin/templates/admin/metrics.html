@@ -1,7 +1,8 @@
 {% extends "admin/base.html" %}
+{% from "admin/_macros.html" import date_order_warning %}
 
 {% block subtitle %}
-  <p class="admin-subtitle">{{ view.workspace_name }} · роль: {{ view.actor_role }}</p>
+  <p class="admin-subtitle">{{ view.workspace_name }} · роль: {{ role_labels.get(view.actor_role, view.actor_role) }}</p>
 {% endblock %}
 
 {% block content %}
@@ -11,8 +12,8 @@
       <label>Группа
         <select name="family">
           <option value="">Все</option>
-          {% for family in ["adoption", "usage", "funnel", "reliability", "governance"] %}
-            <option value="{{ family }}"{% if view.filters.family == family %} selected{% endif %}>{{ family }}</option>
+          {% for family in metric_family_codes %}
+            <option value="{{ family }}"{% if view.filters.family == family %} selected{% endif %}>{{ admin_label("metric_family", family) }}</option>
           {% endfor %}
         </select>
       </label>
@@ -23,22 +24,34 @@
         <input name="date_to" type="date" value="{{ view.filters.date_to or '' }}">
       </label>
       <button type="submit">Применить</button>
+      <a class="admin-reset-link" href="/admin/metrics">Сбросить</a>
     </form>
+    {{ date_order_warning(view.filters.date_from, view.filters.date_to) }}
   </section>
-  <section class="admin-grid" aria-label="Метрики продукта">
-    {% for metric in view.metrics.metrics %}
-      <article class="admin-panel">
-        <h2>{{ metric.label }}</h2>
-        <p class="admin-empty">{{ metric.definition }}</p>
-        <dl class="admin-metrics">
-          <div><dt>Значение</dt><dd>{{ metric.value }}</dd></div>
-          <div><dt>Знаменатель</dt><dd>{{ metric.denominator }}</dd></div>
-          <div><dt>Источник</dt><dd>{{ metric.source_category }}</dd></div>
-          <div><dt>Свежесть</dt><dd>{{ metric.freshness }}</dd></div>
-          <div><dt>Окно</dt><dd>{{ format_user_datetime(metric.date_window['from'], date_only=True) if metric.date_window['from'] else "нет данных" }} - {{ format_user_datetime(metric.date_window['to'], date_only=True) if metric.date_window['to'] else "нет данных" }}</dd></div>
-          <div><dt>Детали</dt><dd><a href="{{ metric.drill_down_path }}">Открыть</a></dd></div>
-        </dl>
-      </article>
-    {% endfor %}
-  </section>
+  {% if view.metrics.metrics %}
+    <section class="admin-grid" aria-label="Метрики продукта">
+      {% for metric in view.metrics.metrics %}
+        <article class="admin-panel">
+          <h2>{{ metric.label }}</h2>
+          <p class="admin-empty">{{ admin_label("metric_definition", metric.metric_id, metric.definition) }}</p>
+          <dl class="admin-metrics">
+            <div><dt>Значение</dt><dd>
+              {%- if metric.metric_id == "recording_minutes" %}{{ format_minutes(metric.value) }}
+              {%- elif metric.metric_id == "billing_storage_reserved_bytes" %}{{ format_bytes(metric.value) }}
+              {%- else %}{{ metric.value }}{% endif -%}
+            </dd></div>
+            <div><dt>Считается по</dt><dd>{{ admin_label("metric_denominator", metric.denominator) }}</dd></div>
+            <div><dt>Источник данных</dt><dd>{{ admin_label("metric_source", metric.source_category) }}</dd></div>
+            <div><dt>Актуальность</dt><dd>{{ admin_label("freshness", metric.freshness) }}</dd></div>
+            <div><dt>Период</dt><dd>{{ format_user_datetime(metric.date_window['from'], date_only=True) if metric.date_window['from'] else "нет данных" }} - {{ format_user_datetime(metric.date_window['to'], date_only=True) if metric.date_window['to'] else "нет данных" }}</dd></div>
+            <div><dt>Подробности</dt><dd><a href="{{ metric.drill_down_path }}" aria-label="Открыть подробности: {{ metric.label }}">Открыть</a></dd></div>
+          </dl>
+        </article>
+      {% endfor %}
+    </section>
+  {% else %}
+    <section class="admin-panel">
+      <p class="admin-empty">Для выбранных условий метрик нет.{% if view.filters.family or view.filters.date_from or view.filters.date_to %} Попробуйте расширить период или нажмите «Сбросить».{% endif %}</p>
+    </section>
+  {% endif %}
 {% endblock %}
