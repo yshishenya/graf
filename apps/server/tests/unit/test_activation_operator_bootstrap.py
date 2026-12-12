@@ -551,8 +551,11 @@ def test_release_helper_git_trusts_only_the_fixed_installation(
     root, _ = repository
     monkeypatch.setattr(bootstrap, "ROOT", root)
     environment = dict(bootstrap._environment(), GIT_TEST_ASSUME_DIFFERENT_OWNER="1")
+    # Drop only the trust entries; a runner image may ship a system-wide safe.directory.
     without_trust = {
-        key: value for key, value in environment.items() if not key.startswith("GIT_CONFIG_")
+        key: value
+        for key, value in environment.items()
+        if not key.startswith(("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
     }
     refused = subprocess.run(
         ["git", "-C", str(root), "rev-parse", "HEAD"], env=without_trust, capture_output=True
