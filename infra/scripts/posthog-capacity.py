@@ -3,22 +3,25 @@
 from __future__ import annotations
 
 import argparse
-from datetime import UTC, datetime
-import json
 import hashlib
+import json
 import math
 import os
-from pathlib import Path
 import re
 import runpy
 import time
 import uuid
+from datetime import UTC, datetime
+from fractions import Fraction
+from pathlib import Path
 
 CLASSES = {
     "relational", "events", "object_storage", "queue_cache", "broker",
     "coordination", "runtime_auxiliary", "graf_analytics_tables", "backup_artifacts",
 }
 INITIAL_CEILING = 128 * 1024**3
+MAX_DAILY_GROWTH_BYTES = 536870912
+FORECAST_DAYS = 90
 REVIEW_DEADLINE = int(datetime(2026, 11, 21, tzinfo=UTC).timestamp())
 DISABLED_ENV = dict.fromkeys((
     "TWOBRAIN_PRODUCT_ANALYTICS_ENABLED",
@@ -140,8 +143,8 @@ def restore(path: Path, receipt: object, sample: object, budget: object, runtime
             or any(type(rate) not in (int, float) or not math.isfinite(rate) or rate < 0 for rate in rates.values())
             or type(growth.get("interval_seconds")) is not int or growth["interval_seconds"] < 86400
             or type(growth.get("end_epoch")) is not int or not 0 < growth["end_epoch"] <= now
-            or sum(rates.values()) > 536870912
-            or sample["analytics_storage_bytes"] + sum(rates.values()) * 90 >= budget["analytics_budget_bytes"]):
+            or sum(rates.values()) > MAX_DAILY_GROWTH_BYTES
+            or sample["analytics_storage_bytes"] + sum(rates.values()) * FORECAST_DAYS >= budget["analytics_budget_bytes"]):
         raise ValueError("restoration_unverified")
     if not isinstance(runtime_env, list) or not all(isinstance(v, str) for v in runtime_env):
         raise ValueError("restoration_readback_unverified")
@@ -268,6 +271,67 @@ def evaluate(sample: object, budget: object, *, now: int, config_version: str,
     }
 
 
+def review_growth(baseline: object, latest: object, *, now: int, expected_scope: str,
+                  budget_bytes: int) -> dict:
+    """Compare two complete collector snapshots without accepting a budget."""
+    unknown = {"growth_review": "unknown"}
+    if not nonnegative(budget_bytes) or not 0 < budget_bytes <= INITIAL_CEILING:
+        return unknown | {"reason": "budget_limit_unverified"}
+    decisions = []
+    for sample in (baseline, latest):
+        epoch = sample.get("recorded_at_epoch") if isinstance(sample, dict) else None
+        if not nonnegative(epoch) or not 0 < epoch <= now:
+            return unknown | {"reason": "sample_time_unverified"}
+        # Inspect completeness at the recorded time. Historical samples do not satisfy the live guard.
+        decision = evaluate(sample, {}, now=epoch, config_version="", expected_scope=expected_scope)
+        if not decision["input_verified"]:
+            return unknown | {"reason": "sample_incomplete"}
+        decisions.append(decision)
+
+    first, last = decisions
+    first_resources = {fs["identity"]: set(fs["roles"]) for fs in first["filesystems"]}
+    last_resources = {fs["identity"]: set(fs["roles"]) for fs in last["filesystems"]}
+    if first["inventory_version"] != last["inventory_version"] or first_resources != last_resources:
+        return unknown | {"reason": "samples_not_comparable"}
+    interval = last["sample_epoch"] - first["sample_epoch"]
+    if interval < 86400:
+        return unknown | {"reason": "interval_under_24h"}
+
+    deltas = {name: latest["classes"][name] - baseline["classes"][name] for name in sorted(CLASSES)}
+    result = {
+        "measurement_scope": expected_scope,
+        "inventory_version": last["inventory_version"],
+        "start_epoch": first["sample_epoch"],
+        "end_epoch": last["sample_epoch"],
+        "interval_seconds": interval,
+        # A passing review is not a budget acceptance; the operator judges the sample age.
+        "latest_age_seconds": now - last["sample_epoch"],
+        "budget_acceptance": "not_evaluated",
+        "class_delta_bytes": deltas,
+        "last_storage_bytes": last["analytics_storage_bytes"],
+        "budget_limit_bytes": budget_bytes,
+    }
+    if any(delta < 0 for delta in deltas.values()):
+        return result | unknown | {"reason": "decrease_requires_review"}
+
+    growth = Fraction(sum(deltas.values()) * 86400, interval)
+    projected = last["analytics_storage_bytes"] + growth * FORECAST_DAYS
+    reasons = []
+    if growth > MAX_DAILY_GROWTH_BYTES:
+        reasons.append("daily_growth")
+    if projected >= budget_bytes:
+        reasons.append("headroom_90_days")
+    if "analytics_storage" in last["disable_reasons"]:
+        reasons.append("analytics_storage")
+    return result | {
+        "growth_review": "outside_limits" if reasons else "within_limits",
+        "daily_growth_bytes": {"numerator": growth.numerator, "denominator": growth.denominator},
+        "projected_90_day_bytes": {"numerator": projected.numerator, "denominator": projected.denominator},
+        "host_alerts": last["host_reasons"],
+        "reasons": reasons,
+    }
+
+
 def read_json(path: Path) -> object:
     try:
         return json.loads(path.read_text())
@@ -280,12 +344,32 @@ def main() -> int:
     parser.add_argument("--scope", choices=("posthog", "graf-local"), default="posthog")
     parser.add_argument("--sample", type=Path)
     parser.add_argument("--budget", type=Path)
+    parser.add_argument("--growth-baseline", type=Path)
+    parser.add_argument("--growth-budget-bytes", type=int)
     parser.add_argument("--shell", action="store_true")
     parser.add_argument("--protection-state", type=Path)
     parser.add_argument("--protection-action", default="status")
     parser.add_argument("--reasons", default="")
     parser.add_argument("--restore-receipt", type=Path)
     args = parser.parse_args()
+    if args.growth_baseline is not None or args.growth_budget_bytes is not None:
+        if (args.growth_baseline is None or args.growth_budget_bytes is None or args.sample is None
+                or args.budget is not None or args.shell or args.protection_state is not None
+                or args.restore_receipt is not None or args.reasons or args.protection_action != "status"):
+            parser.error("growth review requires --growth-baseline, --sample and --growth-budget-bytes")
+        try:
+            first_bytes = args.growth_baseline.read_bytes()
+            last_bytes = args.sample.read_bytes()
+            first, last = json.loads(first_bytes), json.loads(last_bytes)
+        except (OSError, ValueError, RecursionError):
+            report = {"growth_review": "unknown", "reason": "samples_unreadable"}
+        else:
+            report = review_growth(first, last, now=int(time.time()), expected_scope=args.scope,
+                                   budget_bytes=args.growth_budget_bytes)
+            report["baseline_sha256"] = hashlib.sha256(first_bytes).hexdigest()
+            report["latest_sha256"] = hashlib.sha256(last_bytes).hexdigest()
+        print(json.dumps(report, sort_keys=True))
+        return 0 if report["growth_review"] == "within_limits" else 2
     if args.protection_state is not None:
         import sys
         try:
