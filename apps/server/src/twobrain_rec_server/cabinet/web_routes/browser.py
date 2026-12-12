@@ -100,10 +100,6 @@ MAGIC_LINK_CSRF_TTL_SECONDS = 15 * 60
 logger = logging.getLogger(__name__)
 
 
-def _shared_meeting_url(*, workspace_id: UUID, meeting_id: UUID) -> str:
-    return f"/shared-meetings/{meeting_id}?{urlencode({'workspace_id': str(workspace_id)})}"
-
-
 def _meeting_unavailable_response(
     request: Request,
     *,

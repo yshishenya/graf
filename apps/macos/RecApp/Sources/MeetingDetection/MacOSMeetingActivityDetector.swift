@@ -199,18 +199,6 @@ public final class MacOSMeetingActivityDetector: @unchecked Sendable {
         trackedEvents.removeAll(keepingCapacity: true)
     }
 
-    public func purgeStaleInactive(now: Date? = nil) {
-        let value = now ?? clock()
-        for tracked in trackedEvents.values {
-            guard let inactiveAt = tracked.inactiveAt,
-                  value.timeIntervalSince(inactiveAt) >= endGraceSeconds
-            else {
-                continue
-            }
-            trackedEvents.removeValue(forKey: tracked.bundleID)
-        }
-    }
-
     public func isActive(bundleID: String) -> Bool {
         guard let tracked = trackedEvents[bundleID] else { return false }
         return !tracked.activeSources.isEmpty

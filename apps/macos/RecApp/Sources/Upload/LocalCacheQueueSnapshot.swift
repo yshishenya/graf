@@ -9,10 +9,6 @@ struct LocalCacheRawQueueItem: Sendable {
     let rawDirectoryId: String?
     let rawId: String?
 
-    var fingerprintIdentity: String? {
-        rawDirectoryId ?? rawId
-    }
-
     func decodeItem() -> DesktopUploadQueueItem? {
         guard !rawData.isEmpty else { return nil }
         return try? Self.decoder.decode(DesktopUploadQueueItem.self, from: rawData)

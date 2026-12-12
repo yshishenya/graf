@@ -422,9 +422,6 @@ public:
     [[nodiscard]] bool applyUploadResult(std::string_view localRecordingId,
         const BasicDesktopTransportResult<std::string>&);
     [[nodiscard]] bool markRetry(std::string_view localRecordingId, std::string reason);
-    // Retry later without spending an attempt: the server answered 429 and asked
-    // for a pause. The pause itself is held by the scheduler that drives retries.
-    [[nodiscard]] bool markDeferred(std::string_view localRecordingId, std::string reason);
     // UI owner only, with no upload in flight and after current-account checks.
     // Explicit retry rearms only this owned row; accepted bytes/identity stay put.
     [[nodiscard]] bool requestRetry(std::string_view localRecordingId);

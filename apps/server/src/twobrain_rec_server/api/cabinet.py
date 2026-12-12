@@ -4310,20 +4310,6 @@ async def _summary_slot_current_outcome_set_id(
     )
 
 
-async def _summary_candidate_template_name(
-    db: AsyncSession,
-    attempt: MeetingOutcomeGenerationAttempt,
-) -> str | None:
-    if attempt.template_id is None:
-        return None
-    return await db.scalar(
-        select(SummaryTemplate.name).where(
-            SummaryTemplate.id == attempt.template_id,
-            SummaryTemplate.workspace_id == attempt.workspace_id,
-        )
-    )
-
-
 async def _summary_candidate_template_names(
     db: AsyncSession,
     attempts: list[MeetingOutcomeGenerationAttempt],

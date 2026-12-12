@@ -737,11 +737,16 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
                     continue
                 }
                 guard manifest.status != .active else { continue }
-                let item = try makeItem(
+                // One unreadable recording folder must not stop the scan of the
+                // others: a repeating failure here would block every upload.
+                guard let item = try? makeItem(
                     manifest: manifest,
                     directoryURL: directory,
                     now: clock()
-                )
+                ) else {
+                    NSLog("local_recording_scan_item_skipped")
+                    continue
+                }
                 if let existingIndex = document.items.firstIndex(where: { $0.id == item.id }) {
                     guard !document.items[existingIndex].state.isTerminal,
                           !document.items[existingIndex].lifecycleBlocksContent else {

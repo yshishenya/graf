@@ -379,33 +379,6 @@ def persist_root_bundle(storage: Any, bundle: ResolvedPromptBundle) -> str:
     return key
 
 
-def load_last_known_good_root_bundle(storage: Any) -> ResolvedPromptBundle:
-    pointer_key = f"{ROOT_BUNDLE_OBJECT_PREFIX}/last-known-good.json"
-    try:
-        pointer = json.loads(storage.get_bytes(pointer_key))
-        if not isinstance(pointer, Mapping) or set(pointer) != {
-            "export_hash",
-            "export_key",
-            "schema_version",
-        }:
-            raise PromptBundleError("root_bundle_pointer_invalid")
-        if pointer["schema_version"] != ROOT_BUNDLE_EXPORT_SCHEMA_VERSION:
-            raise PromptBundleError("root_bundle_pointer_invalid")
-        export_key = pointer["export_key"]
-        if not isinstance(export_key, str) or not export_key.startswith(
-            f"{ROOT_BUNDLE_OBJECT_PREFIX}/"
-        ):
-            raise PromptBundleError("root_bundle_pointer_invalid")
-        raw = storage.get_bytes(export_key)
-        if sha256(raw).hexdigest() != pointer["export_hash"]:
-            raise PromptBundleError("root_bundle_export_hash_mismatch")
-    except PromptBundleError:
-        raise
-    except Exception as exc:
-        raise PromptBundleError("root_bundle_lkg_unavailable") from exc
-    return _load_export(storage, export_key, source="verified_promoted_snapshot")
-
-
 def _load_export(
     storage: Any,
     key: str,

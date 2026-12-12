@@ -917,18 +917,6 @@ enum SystemAudioSampleExtractor {
         )
     }
 
-    static func extractMonoFloatSamples(from sampleBuffer: CMSampleBuffer) -> [Float] {
-        guard CMSampleBufferDataIsReady(sampleBuffer),
-              let format = CMSampleBufferGetFormatDescription(sampleBuffer),
-              let streamDescription = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee
-        else {
-            return []
-        }
-
-        let samples = extractFloatSamples(from: sampleBuffer)
-        return downmixInterleavedSamples(samples, channelCount: Int(streamDescription.mChannelsPerFrame))
-    }
-
     static func extractFloatSamples(from sampleBuffer: CMSampleBuffer) -> [Float] {
         guard CMSampleBufferDataIsReady(sampleBuffer),
               let format = CMSampleBufferGetFormatDescription(sampleBuffer),

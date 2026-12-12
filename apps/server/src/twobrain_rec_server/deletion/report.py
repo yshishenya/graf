@@ -176,10 +176,6 @@ def assemble_verification_report(
     )
 
 
-def local_purge_tasks_for_report(tasks: list[LocalPurgeTask]) -> list[LocalPurgeTask]:
-    return tasks
-
-
 def _first_artifact_row(rows: list[ArtifactDeletionState], artifact_class: str) -> ArtifactDeletionState | None:
     return next((row for row in rows if row.artifact_class == artifact_class), None)
 

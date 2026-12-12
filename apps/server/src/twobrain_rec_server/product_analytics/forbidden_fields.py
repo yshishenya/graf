@@ -405,13 +405,6 @@ def assert_safe_client_acquisition_attribute(payload: Mapping[str, Any] | Sequen
         raise ForbiddenFieldViolation(findings)
 
 
-def find_identifier_value_fields(payload: Mapping[str, Any] | Sequence[Any] | Any) -> tuple[str, ...]:
-    """Return paths whose value looks like a device address, user agent or pseudonym."""
-    findings: list[str] = []
-    _walk_values(payload, "$", findings, value_predicate=_is_anonymous_identifier_value)
-    return tuple(dict.fromkeys(findings))
-
-
 def _walk_allowlisted(
     value: Any,
     path: str,

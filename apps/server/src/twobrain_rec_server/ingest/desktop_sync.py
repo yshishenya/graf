@@ -140,10 +140,6 @@ def _deletion_state_for_model(model: MeetingModel | None) -> DeletionState:
     return _safe_deletion_state(model.deletion_state)
 
 
-async def _load_deletion_state(db: AsyncSession | None, meeting_id: object) -> DeletionState:
-    return _deletion_state_for_model(await _load_meeting_model(db, meeting_id))
-
-
 def _sync_access_decision(access_state: str) -> AccessDecision:
     return AccessDecision(
         state=access_state,

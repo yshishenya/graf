@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from hashlib import sha256
 from typing import Any
 from uuid import UUID
 
@@ -136,19 +135,6 @@ def result_lineage_is_current(
         and getattr(result, "media_revision_id", None) == media_revision_id
         and getattr(result, "processing_workflow_id", None) is not None
     )
-
-
-def result_source_hash_is_attested(result: object | None) -> bool:
-    """Reject hashes synthesized by the historical outcome-lineage migration."""
-
-    if result is None:
-        return False
-    result_id = getattr(result, "id", None)
-    source_hash = getattr(result, "source_result_hash", None)
-    if result_id is None or not source_hash:
-        return False
-    legacy_hash = sha256(f"legacy-processing-result:{result_id}".encode()).hexdigest()
-    return source_hash != legacy_hash
 
 
 def result_is_terminal_input(result: object | None) -> bool:

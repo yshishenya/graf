@@ -171,12 +171,6 @@ class CalendarContextReasonCode(StrEnum):
     MEETING_DELETED = "meeting_deleted"
 
 
-class CalendarContextTitleState(StrEnum):
-    AVAILABLE = "available"
-    POLICY_HIDDEN = "policy_hidden"
-    UNAVAILABLE = "unavailable"
-
-
 class CalendarContextRosterState(StrEnum):
     AVAILABLE = "available"
     NOT_AVAILABLE = "not_available"
@@ -1923,27 +1917,6 @@ class SummaryCandidateResponse(BaseModel):
 
 class SummaryCandidateListResponse(BaseModel):
     candidates: list[SummaryCandidateResponse] = Field(default_factory=list, max_length=8)
-
-
-class CreateScopedShareGrantRequest(BaseModel):
-    can_comment: bool = False
-    can_edit: bool = False
-    model_config = ConfigDict(extra="forbid")
-
-    audience_type: ShareAudienceType = "user"
-    audience_id: UUID | None = None
-    content_scope: ShareContentScope = "summary_only"
-    can_download: bool = False
-    can_export: bool = False
-    expires_at: datetime | None = None
-
-    @model_validator(mode="after")
-    def require_matching_audience_identity(self) -> Self:
-        if self.audience_type == "link" and self.audience_id is not None:
-            raise ValueError("link audience must not include audience_id")
-        if self.audience_type != "link" and self.audience_id is None:
-            raise ValueError("non-link audience requires audience_id")
-        return self
 
 
 class CreateMeetingShareInvitationRequest(BaseModel):
