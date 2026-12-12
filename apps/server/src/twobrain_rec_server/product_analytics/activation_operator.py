@@ -860,12 +860,25 @@ def _json_digest(value):
 
 
 async def _backup_lifecycle(source, register, *, root):
+    from .restore_replay import private_bytes
+
+    raw = private_bytes(register)
+    digest = await _local_lifecycle(source, raw, root=root)
+    _require(private_bytes(register) == raw, "activation_operator_register_changed")
+    return digest, raw
+
+
+async def _local_lifecycle(source, raw, *, root):
+    """Same actual four-category reads for backup and runtime; no readiness writer."""
     from twobrain_rec_server.db.tenant_context import maintenance_context_settings
 
     from . import restore_replay as replay
-    from .local_retention import local_retention_database_catalog
+    from .local_retention import local_retention_database_access, local_retention_database_catalog
 
-    raw = replay.private_bytes(register)
+    _require(
+        type(raw) is bytes and 0 < len(raw) <= 10 * 1024 * 1024,
+        "activation_operator_lifecycle_register",
+    )
     ledger_policy = runpy.run_path(str(root / "infra/scripts/rec-db-verify.py"))["POLICY"]
     async with source.transaction(isolation="repeatable_read", readonly=True):
         for key, value in maintenance_context_settings(replay.CONTEXT).items():
@@ -894,6 +907,7 @@ async def _backup_lifecycle(source, register, *, root):
             "activation_operator_lifecycle_policy",
         )
         catalog = await local_retention_database_catalog(source)
+        retention_access = await local_retention_database_access(source)
         policy = [
             tuple(row)
             for row in await source.fetch("""
@@ -934,12 +948,12 @@ async def _backup_lifecycle(source, register, *, root):
             else:
                 continue
             _require(remains is False, "activation_operator_lifecycle_remnants")
-        _require(replay.private_bytes(register) == raw, "activation_operator_register_changed")
         digest = _json_digest(
             dict(
                 rows=rows,
                 register_sha256=hashlib.sha256(raw).hexdigest(),
                 retention_catalog_sha256=catalog,
+                retention_access_sha256=retention_access,
                 ledger_policy=policy,
                 category_coverage=sorted(scopes),
                 local_access=[tuple(row) for row in access],
@@ -950,7 +964,7 @@ async def _backup_lifecycle(source, register, *, root):
         )
     # The caller must be able to run identity/quiet queries outside this transaction.
     _require(not source.is_in_transaction(), "activation_operator_transaction_active")
-    return digest, raw
+    return digest
 
 
 def _backup_metadata(root, reference):
@@ -2810,16 +2824,19 @@ def _runtime_operations(row, *, settings, root, process, snapshot, proc_root=Pat
                 )
 
             evaluate()
-            yield _json_digest(
-                dict(
-                    files={
-                        name: dict(
-                            identity=values[4], content=hashlib.sha256(values[5]).hexdigest()
-                        )
-                        for name, values in files.items()
-                    },
-                    guard=digest,
-                )
+            yield (
+                _json_digest(
+                    dict(
+                        files={
+                            name: dict(
+                                identity=values[4], content=hashlib.sha256(values[5]).hexdigest()
+                            )
+                            for name, values in files.items()
+                        },
+                        guard=digest,
+                    )
+                ),
+                files["legal"][5],
             )
             evaluate()
             _require(
@@ -3119,7 +3136,7 @@ async def _physical_connection(*, deadline, **kwargs):
             server_settings={
                 "application_name": "graf-activation-preflight",
                 "row_security": "on",
-                "search_path": "pg_catalog, public",
+                "search_path": '"$user", public',
             },
         )
     )
@@ -3152,10 +3169,10 @@ async def _physical_connection(*, deadline, **kwargs):
 
 
 @asynccontextmanager
-async def _runtime_databases(*, settings, password, host, snapshot, deadline):
+async def _runtime_databases(*, settings, password, host, snapshot, deadline, register_raw):
     from alembic.script import ScriptDirectory
 
-    from .local_retention import local_retention_database_catalog
+    from .local_retention import local_retention_database_access, local_retention_database_catalog
 
     urls = _runtime_database_urls(settings)
     head = ScriptDirectory(
@@ -3203,6 +3220,7 @@ async def _runtime_databases(*, settings, password, host, snapshot, deadline):
                 "activation_operator_schema_revision",
             )
             retention_catalog = await local_retention_database_catalog(source)
+            retention_access = await local_retention_database_access(source)
         await source.execute("SET SESSION AUTHORIZATION twobrain_rec_maintenance")
         await source.execute("SET row_security=on")
         await _database_identity(source, owner, name="twobrain_rec", oid=oid, cluster_id=cluster)
@@ -3252,6 +3270,7 @@ async def _runtime_databases(*, settings, password, host, snapshot, deadline):
                 revisions = await connection.fetch("SELECT version_num FROM public.alembic_version")
                 _require([r[0] for r in revisions] == [head], "activation_operator_schema_revision")
                 proofs.append(tuple(row))
+        lifecycle = await _local_lifecycle(source, register_raw, root=snapshot)
         yield (
             owner,
             source,
@@ -3262,6 +3281,8 @@ async def _runtime_databases(*, settings, password, host, snapshot, deadline):
                 schema_revision=head,
                 roles_sha256=_json_digest(proofs),
                 retention_catalog_sha256=retention_catalog,
+                retention_access_sha256=retention_access,
+                lifecycle_sha256=lifecycle,
             ),
         )
         await _database_identity(source, owner, name="twobrain_rec", oid=oid, cluster_id=cluster)
@@ -3270,6 +3291,14 @@ async def _runtime_databases(*, settings, password, host, snapshot, deadline):
                 await local_retention_database_catalog(source) == retention_catalog,
                 "activation_operator_retention_catalog_changed",
             )
+            _require(
+                await local_retention_database_access(source) == retention_access,
+                "activation_operator_retention_access_changed",
+            )
+        _require(
+            await _local_lifecycle(source, register_raw, root=snapshot) == lifecycle,
+            "activation_operator_lifecycle_changed",
+        )
 
 
 def _policy_static(value):
@@ -3778,6 +3807,251 @@ def _runtime_policy(rows, images, model, *, ids, root, postal_network, volumes=N
         raise ActivationHold("activation_operator_policy_unverified") from None
 
 
+SYSTEMD_UNIT_DIR = Path("/etc/systemd/system")
+
+
+@asynccontextmanager
+async def _runtime_guard_units(*, snapshot, deadline):
+    """Pin the two installed guard units and their loaded critical configuration."""
+    service, timer = ("graf-posthog-runtime-guard." + suffix for suffix in ("service", "timer"))
+    held = []
+
+    def files():
+        _require(
+            time.monotonic() < deadline and not os.environ.get("DBUS_SYSTEM_BUS_ADDRESS"),
+            "activation_operator_guard_units_environment",
+        )
+        for path, source_path, fd, identity, ancestors, content in held:
+            _require(
+                _settings_source_ancestors(path) == ancestors,
+                "activation_operator_guard_units_ancestry",
+            )
+            for parent in path.parents:
+                info = parent.lstat()
+                _require(
+                    info.st_uid == 0 and not info.st_mode & 0o022,
+                    "activation_operator_guard_units_ancestry",
+                )
+            _settings_no_acl(fd)
+            _require(
+                _settings_file_identity(os.fstat(fd)) == identity
+                and _settings_file_identity(path.lstat()) == identity
+                and os.pread(fd, 65537, 0) == content == source_path.read_bytes(),
+                "activation_operator_guard_units_changed",
+            )
+
+    async def property_value(name, interface, key, signature):
+        files()
+        unit_path = name.replace("-", "_2d").replace(".", "_2e")
+        raw = await _command(
+            [
+                "/usr/bin/busctl",
+                "--json=short",
+                "--system",
+                "get-property",
+                "org.freedesktop.systemd1",
+                "/org/freedesktop/systemd1/unit/" + unit_path,
+                "org.freedesktop.systemd1." + interface,
+                key,
+            ],
+            deadline=deadline,
+        )
+        files()
+        _require(len(raw) <= 65536, "activation_operator_guard_units_response")
+        parsed = _object(raw)
+        _require(
+            set(parsed) == {"type", "data"} and parsed["type"] == signature,
+            "activation_operator_guard_units_response",
+        )
+        return parsed["data"]
+
+    async def effective():
+        stable = {}
+
+        async def expected(name, interface, key, signature, value):
+            actual = await property_value(name, interface, key, signature)
+            # Equality alone accepts integer 1 as True, including inside arrays.
+            _require(
+                _json_digest(actual) == _json_digest(value),
+                "activation_operator_guard_units_property",
+            )
+            stable[name + "." + key] = actual
+
+        for name in (service, timer):
+            for key, (signature, value) in {
+                "Id": ("s", name),
+                "Names": ("as", [name]),
+                "FragmentPath": ("s", str(SYSTEMD_UNIT_DIR / name)),
+                "SourcePath": ("s", ""),
+                "DropInPaths": ("as", []),
+                "LoadState": ("s", "loaded"),
+                "NeedDaemonReload": ("b", False),
+                "Transient": ("b", False),
+                "UnitFileState": ("s", "enabled" if name == timer else "static"),
+            }.items():
+                await expected(name, "Unit", key, signature, value)
+            active = await property_value(name, "Unit", "ActiveState", "s")
+            sub = await property_value(name, "Unit", "SubState", "s")
+            # The oneshot can start or finish between the two D-Bus reads.
+            if name == service and (active, sub) in (("activating", "dead"), ("inactive", "start")):
+                active = await property_value(name, "Unit", "ActiveState", "s")
+                sub = await property_value(name, "Unit", "SubState", "s")
+            allowed = (
+                {("active", "waiting"), ("active", "running")}
+                if name == timer
+                else {("inactive", "dead"), ("activating", "start")}
+            )
+            _require(
+                isinstance(active, str) and isinstance(sub, str) and (active, sub) in allowed,
+                "activation_operator_guard_units_state",
+            )
+
+        intervals = await property_value(timer, "Timer", "TimersMonotonic", "a(stt)")
+        _require(
+            isinstance(intervals, list) and len(intervals) == 2,
+            "activation_operator_guard_units_intervals",
+        )
+        normalized = []
+        for row in intervals:
+            _require(
+                isinstance(row, list)
+                and len(row) == 3
+                and isinstance(row[0], str)
+                and all(type(v) is int and v >= 0 for v in row[1:]),
+                "activation_operator_guard_units_intervals",
+            )
+            normalized.append(row[:2])
+        _require(
+            sorted(normalized) == [["OnBootUSec", 120000000], ["OnUnitActiveUSec", 60000000]],
+            "activation_operator_guard_units_intervals",
+        )
+        stable[timer + ".TimersMonotonic"] = sorted(normalized)
+        for key, (signature, value) in {
+            "Unit": ("s", service),
+            "TimersCalendar": ("a(sst)", []),
+            "AccuracyUSec": ("t", 1000000),
+            "RandomizedDelayUSec": ("t", 0),
+            "Persistent": ("b", True),
+            "WakeSystem": ("b", False),
+            "RemainAfterElapse": ("b", True),
+            "OnClockChange": ("b", False),
+            "OnTimezoneChange": ("b", False),
+        }.items():
+            await expected(timer, "Timer", key, signature, value)
+
+        argv = [
+            "/usr/bin/env",
+            "GRAF_POSTHOG_STORAGE_STATE_DIR=/var/lib/graf-posthog-storage",
+            "GRAF_POSTHOG_STORAGE_STATE_FILE=/var/lib/graf-posthog-storage/storage-growth-state",
+            "/usr/local/libexec/graf-posthog-runtime-guard.sh",
+        ]
+        for key, signature, flags in (
+            ("ExecStart", "a(sasbttttuii)", False),
+            ("ExecStartEx", "a(sasasttttuii)", []),
+        ):
+            commands = await property_value(service, "Service", key, signature)
+            _require(
+                isinstance(commands, list)
+                and len(commands) == 1
+                and isinstance(commands[0], list)
+                and len(commands[0]) == 10,
+                "activation_operator_guard_units_command",
+            )
+            command = commands[0]
+            _require(
+                _json_digest(command[:3]) == _json_digest(["/usr/bin/env", argv, flags])
+                and all(type(v) is int for v in command[3:]),
+                "activation_operator_guard_units_command",
+            )
+            stable[service + "." + key] = command[:3]
+        for key, (signature, value) in {
+            "Type": ("s", "oneshot"),
+            "User": ("s", "root"),
+            "Group": ("s", ""),
+            "DynamicUser": ("b", False),
+            "RemainAfterExit": ("b", False),
+            **{
+                key: ("a(sasbttttuii)", [])
+                for key in (
+                    "ExecCondition",
+                    "ExecStartPre",
+                    "ExecStartPost",
+                    "ExecReload",
+                    "ExecStop",
+                    "ExecStopPost",
+                )
+            },
+            **{key: ("as", []) for key in ("Environment", "PassEnvironment", "UnsetEnvironment")},
+            "EnvironmentFiles": ("a(sb)", [["/etc/graf-posthog-runtime-guard.env", True]]),
+            "ProtectSystem": ("s", "strict"),
+            "ProtectHome": ("s", "yes"),
+            "PrivateTmp": ("b", True),
+            "NoNewPrivileges": ("b", True),
+            "RootDirectory": ("s", ""),
+            "RootImage": ("s", ""),
+            "BindPaths": ("a(ssbt)", []),
+            "BindReadOnlyPaths": ("a(ssbt)", []),
+            "TemporaryFileSystem": ("a(ss)", []),
+        }.items():
+            await expected(service, "Service", key, signature, value)
+        paths = await property_value(service, "Service", "ReadWritePaths", "as")
+        _require(
+            isinstance(paths, list)
+            and all(isinstance(p, str) for p in paths)
+            and sorted(paths)
+            == sorted(
+                [
+                    "/var/lib/graf-posthog-runtime-guard",
+                    "/var/lib/graf-posthog-storage",
+                    "/opt/projects/2brain-rec",
+                ]
+            ),
+            "activation_operator_guard_units_write_paths",
+        )
+        stable[service + ".ReadWritePaths"] = sorted(paths)
+        return _json_digest(
+            dict(properties=stable, files=[hashlib.sha256(h[-1]).hexdigest() for h in held])
+        )
+
+    try:
+        with ExitStack() as owned:
+            files()
+            for name in (service, timer):
+                path, source_path = SYSTEMD_UNIT_DIR / name, snapshot / "infra/posthog" / name
+                ancestors = _settings_source_ancestors(path)
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                owned.callback(os.close, fd)
+                info = os.fstat(fd)
+                _require(
+                    stat.S_ISREG(info.st_mode)
+                    and info.st_uid == info.st_gid == 0
+                    and stat.S_IMODE(info.st_mode) == 0o644
+                    and info.st_nlink == 1
+                    and 0 < info.st_size <= 65536,
+                    "activation_operator_guard_units_file",
+                )
+                held.append(
+                    (
+                        path,
+                        source_path,
+                        fd,
+                        _settings_file_identity(info),
+                        ancestors,
+                        os.pread(fd, 65537, 0),
+                    )
+                )
+            files()
+            proof = await effective()
+            files()
+            yield proof
+            _require(await effective() == proof, "activation_operator_guard_units_changed")
+            files()
+    except ActivationHold:
+        raise
+    except (OSError, KeyError, TypeError, ValueError, UnicodeError):
+        raise ActivationHold("activation_operator_guard_units_unverified") from None
+
+
 async def _runtime_preflight(*, root, snapshot, source, deadline):
     """Bind actual runtime before further gates; never write ready or stop product."""
     _require(
@@ -4038,6 +4312,7 @@ async def _runtime_preflight(*, root, snapshot, source, deadline):
     )
     with ExitStack() as actual_settings:
         settings_proofs, writer_settings, operations_proofs = {}, {}, {}
+        register_raw = None
         for row in actual:
             if by_id[row["id"]] in WRITERS and row["id"] in processes:
                 settings, proof = actual_settings.enter_context(
@@ -4045,7 +4320,7 @@ async def _runtime_preflight(*, root, snapshot, source, deadline):
                 )
                 settings_proofs[row["id"]] = proof
                 writer_settings[by_id[row["id"]]] = settings
-                operations_proofs[row["id"]] = actual_settings.enter_context(
+                operations_proofs[row["id"]], raw = actual_settings.enter_context(
                     _runtime_operations(
                         row,
                         settings=settings,
@@ -4054,6 +4329,11 @@ async def _runtime_preflight(*, root, snapshot, source, deadline):
                         snapshot=snapshot,
                     )
                 )
+                _require(
+                    register_raw is None or raw == register_raw,
+                    "activation_operator_register_mismatch",
+                )
+                register_raw = raw
         _require(
             len(set(operations_proofs.values())) == 1, "activation_operator_operations_mismatch"
         )
@@ -4061,13 +4341,17 @@ async def _runtime_preflight(*, root, snapshot, source, deadline):
         password, password_proof = actual_settings.enter_context(
             _runtime_owner_password(pg, root=root, process=processes[pg["id"]])
         )
-        async with _runtime_databases(
-            settings=writer_settings,
-            password=password,
-            host=_runtime_database_address(rows, networks),
-            snapshot=snapshot,
-            deadline=deadline,
-        ) as (_, _, database_proof):
+        async with (
+            _runtime_guard_units(snapshot=snapshot, deadline=deadline) as guard_units_proof,
+            _runtime_databases(
+                settings=writer_settings,
+                password=password,
+                host=_runtime_database_address(rows, networks),
+                snapshot=snapshot,
+                deadline=deadline,
+                register_raw=register_raw,
+            ) as (_, _, database_proof),
+        ):
             _require(await inspect() == actual, "activation_operator_runtime_changed")
             for row in actual:
                 if row["id"] in processes:
@@ -4121,6 +4405,7 @@ async def _runtime_preflight(*, root, snapshot, source, deadline):
                         policy=policy,
                         owner_secret=password_proof,
                         database=database_proof,
+                        guard_units_sha256=guard_units_proof,
                     )
                 ),
             )

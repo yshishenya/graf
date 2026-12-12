@@ -4,10 +4,16 @@ param(
     [switch]$UiMatrix,
     [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedPackageSha256,
     [switch]$VerifyInstalled,
-    [switch]$RequireRunning
+    [switch]$RequireRunning,
+    # Tester: the internal self-signed channel (CN=GRAF). Store: the package that is
+    # uploaded to Partner Center; Microsoft signs it, so it must carry the identity
+    # Partner Center issued and no tester signature.
+    [ValidateSet('Tester', 'Store')][string]$Channel = 'Tester'
 )
 
 $ErrorActionPreference = 'Stop'
+# Issued by Microsoft in Partner Center for product GRAF.REC (Store ID 9PLTQD4KRC8L).
+$StoreIdentity = @{ Name = '2brain.pro.GRAF.REC'; Publisher = 'CN=BE57B037-6793-4CC8-A7C2-83C839A8B8EA' }
 if ($env:OS -ne 'Windows_NT') { throw 'Feature 200 package validation requires a Windows host.' }
 if ($RequireRunning -and -not $VerifyInstalled) { throw '-RequireRunning requires -VerifyInstalled.' }
 if ($VerifyInstalled -and -not $ExpectedPackageSha256) { throw '-VerifyInstalled requires an independently recorded -ExpectedPackageSha256.' }
@@ -36,7 +42,13 @@ function Read-Package([IO.Compression.ZipArchive]$Archive, [switch]$ReadExecutab
     if (-not $identity -or -not $application) { throw 'MSIX manifest has no Identity or Application.' }
     $packageName = $identity.GetAttribute('Name')
     $entryPoint = $application.GetAttribute('Executable')
-    if ($packageName -ne 'com.graf.desktop') { throw "Unexpected package identity: $packageName" }
+    if ($Channel -eq 'Store') {
+        if ($packageName -cne $StoreIdentity.Name) { throw "Unexpected package identity: $packageName" }
+        $declaredPublisher = $identity.GetAttribute('Publisher')
+        if ($declaredPublisher -cne $StoreIdentity.Publisher) { throw "Unexpected package publisher: $declaredPublisher" }
+        $declaredArchitecture = $identity.GetAttribute('ProcessorArchitecture')
+        if ($declaredArchitecture -cne 'x64') { throw "Store package must declare x64: '$declaredArchitecture'" }
+    } elseif ($packageName -ne 'com.graf.desktop') { throw "Unexpected package identity: $packageName" }
     if ($entryPoint -ne 'GrafWindowsApp.exe') { throw "Unexpected entry point: $entryPoint" }
 
     $capabilities = @($manifest.SelectNodes('/a:Package/a:Capabilities/*/@Name', $ns) | ForEach-Object Value)
@@ -106,15 +118,23 @@ try {
     try { $facts = Read-Package -Archive $archive -ReadExecutable:([bool]$ExpectedPackageSha256) }
     finally { $archive.Dispose() }
     $signature = Get-AuthenticodeSignature -LiteralPath $packagePath
-    if (-not $signature.SignerCertificate) { throw 'MSIX has no embedded signing certificate.' }
-    if ($signature.Status -ne 'Valid') { throw "MSIX signature is not valid on this host: $($signature.Status)" }
+    if ($Channel -eq 'Store') {
+        # The Store signs the delivered package itself, so no signature is required here.
+        # The tester signature must never travel with a package meant for the Store.
+        if ($signature.SignerCertificate -and $signature.SignerCertificate.Subject -ieq 'CN=GRAF') {
+            throw 'Store package must not carry the tester signature.'
+        }
+    } else {
+        if (-not $signature.SignerCertificate) { throw 'MSIX has no embedded signing certificate.' }
+        if ($signature.Status -ne 'Valid') { throw "MSIX signature is not valid on this host: $($signature.Status)" }
+    }
     if ($ExpectedPackageSha256 -and (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash -ine $packageSha) {
         throw 'MSIX path changed during signature verification.'
     }
 } finally {
     $packageFile.Dispose()
 }
-Write-Output ("MSIX static smoke passed: identity={0}, entryPoint={1}, signatureStatus={2}" -f $facts.Name, $facts.EntryPoint, $signature.Status)
+Write-Output ("MSIX static smoke passed: channel={3}, identity={0}, entryPoint={1}, signatureStatus={2}" -f $facts.Name, $facts.EntryPoint, $signature.Status, $Channel)
 if ($VerifyInstalled) {
     $registrations = @(Get-AppxPackage -Name $facts.Name -PackageTypeFilter Main)
     if ($registrations.Count -ne 1) { throw 'Expected exactly one GRAF registration for the current user.' }

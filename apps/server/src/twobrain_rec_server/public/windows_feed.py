@@ -121,3 +121,46 @@ def load_windows_release(directory: Path | None = None) -> WindowsRelease | None
         package_sha256=digest,
         publisher=publisher.strip(),
     )
+
+
+# --- Microsoft Store channel (F200/T143) -----------------------------------
+#
+# The Store is the main public Windows channel (owner decision 2026-12-12). The
+# package itself is delivered by Microsoft, so the site only links to the Store
+# card. The card is switched on by the owner after the Store publication is
+# confirmed: the operator writes ``store.json`` next to the other feed files.
+# Only the GRAF product id is accepted, so no other address can be offered.
+
+STORE_MANIFEST = "store.json"
+STORE_PRODUCT_ID = "9PLTQD4KRC8L"
+STORE_MANIFEST_KEYS = frozenset({"store_id", "published"})
+
+
+@dataclass(frozen=True)
+class WindowsStoreRelease:
+    """The confirmed Store listing the public page may link to."""
+
+    store_id: str
+
+    @property
+    def store_url(self) -> str:
+        return f"https://apps.microsoft.com/detail/{self.store_id}"
+
+
+def load_windows_store_release(directory: Path | None = None) -> WindowsStoreRelease | None:
+    """Return the confirmed Store listing, or ``None`` when the card must not show."""
+
+    directory = windows_feed_directory() if directory is None else directory
+    manifest = directory / STORE_MANIFEST
+    try:
+        info = os.lstat(manifest)
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_MANIFEST_BYTES:
+            return None
+        payload = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict) or set(payload) != STORE_MANIFEST_KEYS:
+        return None
+    if payload["published"] is not True or payload["store_id"] != STORE_PRODUCT_ID:
+        return None
+    return WindowsStoreRelease(store_id=STORE_PRODUCT_ID)

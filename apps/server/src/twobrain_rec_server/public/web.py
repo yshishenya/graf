@@ -56,7 +56,7 @@ from twobrain_rec_server.public.templates import (
     public_template_response,
     record_public_page_response,
 )
-from twobrain_rec_server.public.windows_feed import load_windows_release
+from twobrain_rec_server.public.windows_feed import load_windows_release, load_windows_store_release
 
 router = APIRouter(tags=["public-web"])
 logger = logging.getLogger(__name__)
@@ -210,14 +210,17 @@ async def public_download_page(
     # The card appears only for a manifest published next to the signed package;
     # see public/windows_feed.py for the fail-closed rules.
     windows_release = load_windows_release()
+    # The Store card is switched on only by a confirmed publication (store.json).
+    windows_store = load_windows_store_release()
     return await public_page_response(
         request,
         "public/download.html",
         db=db,
-        page_title="Скачать ГРАФ" if windows_release else "Скачать ГРАФ для macOS",
+        page_title="Скачать ГРАФ" if (windows_release or windows_store) else "Скачать ГРАФ для macOS",
         analytics_path="/download",
         start_url="/login?next=/meetings",
         windows_release=windows_release,
+        windows_store=windows_store,
     )
 
 
