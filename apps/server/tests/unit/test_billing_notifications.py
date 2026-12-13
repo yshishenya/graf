@@ -671,3 +671,55 @@ def test_fair_use_overdue_phase_is_a_bounded_fact_not_a_confirmation() -> None:
     assert "13.12.2026 12:00 МСК" in body
     for forbidden in ("incident:secret", "подтверждено по результатам", "возмещ"):
         assert forbidden not in body
+
+
+def test_payment_success_payload_keeps_planned_and_actual_periods_separate() -> None:
+    invoice = BillingInvoice(
+        safe_number="INV-FR105",
+        amount_minor=1200,
+        currency="RUB",
+        plan_snapshot={
+            "purchased_duration": "month",
+            "planned_service_starts_at": "2026-12-01T00:00:00+00:00",
+            "planned_service_ends_at": "2027-01-01T00:00:00+00:00",
+        },
+    )
+
+    payload = payment_success_payload(
+        invoice,
+        periods=[(
+            datetime(2026, 12, 3, tzinfo=UTC),
+            datetime(2027, 1, 3, tzinfo=UTC),
+        )],
+        action_path="/billing",
+    )
+
+    event = build_notification(
+        event_id="payment:fr105:succeeded",
+        kind=BillingNotification.PAYMENT_SUCCEEDED,
+        payload=payload,
+    )
+    assert event.safe_payload["planned_service_periods"] == "01.12.2026 03:00 — 01.01.2027 03:00"
+    assert event.safe_payload["service_periods"] == "03.12.2026 03:00 — 03.01.2027 03:00"
+    assert "Запланированный период" in notification_copy(event)[1]
+
+
+def test_payment_success_payload_omits_invalid_planned_period() -> None:
+    invoice = BillingInvoice(
+        safe_number="INV-FR105-INVALID",
+        amount_minor=1200,
+        currency="RUB",
+        plan_snapshot={
+            "planned_service_starts_at": "not-a-date",
+            "planned_service_ends_at": "2027-01-01T00:00:00+00:00",
+        },
+    )
+    payload = payment_success_payload(
+        invoice,
+        periods=[(
+            datetime(2026, 12, 3, tzinfo=UTC),
+            datetime(2027, 1, 3, tzinfo=UTC),
+        )],
+        action_path="/billing",
+    )
+    assert "planned_service_periods" not in payload

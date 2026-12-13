@@ -16,6 +16,7 @@ from sqlalchemy import event, func, select, text, update
 from tests.integration.test_rls_postgres_policies import _seed_probe_rows
 from twobrain_rec_server.billing import renewal_charge
 from twobrain_rec_server.billing.catalog import validate_plan_version
+from twobrain_rec_server.billing.entitlements import _add_paid_interval
 from twobrain_rec_server.billing.purchases import accept_base_price
 from twobrain_rec_server.billing.reconciliation import ProviderScope
 from twobrain_rec_server.billing.renewal_charge import (
@@ -139,6 +140,9 @@ def _assert_linked_renewal(rows, case, operation_id):
     assert invoice.plan_snapshot == operation.request_snapshot
     assert operation.request_snapshot["catalog_snapshot"] == case.catalog
     assert operation.request_snapshot["renewal_attempt"] == 1
+    cutoff = case.original["subscription"]["paid_through"]
+    assert operation.request_snapshot["planned_service_starts_at"] == cutoff.isoformat()
+    assert operation.request_snapshot["planned_service_ends_at"] == _add_paid_interval(cutoff, "month").isoformat()
     assert audit.target_kind == "billing_operation" and audit.target_ref == invoice.safe_number
     assert audit.outcome == "scheduled" and audit.actor_user_id == case.owner
 
