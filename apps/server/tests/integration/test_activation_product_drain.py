@@ -629,6 +629,9 @@ def test_native_compose_stop_on_owned_networks(fence, tmp_path, monkeypatch):
             ).strip()
 
 
+OPERATION_CEILING_SECONDS = 60
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -696,10 +699,14 @@ def test_native_runtime_database_preflight_full_schema(
     original = operator._physical_connection
 
     directory_reads = []
+    command_limits = []
 
     @asynccontextmanager
     async def local_transport(**kwargs):
         assert kwargs.pop("host") == "172.19.0.2" and kwargs.pop("port") == 5432
+        command_limits.append(
+            (kwargs["user"], kwargs["database"], kwargs.get("command_limit"))
+        )
         if case == "role" and kwargs["user"] == "twobrain_rec_app":
             kwargs["user"] = "twobrain_rec"  # Simulate credentials reaching a stronger actual role.
         async with original(host=url.host, port=url.port, **kwargs) as connection:
@@ -864,7 +871,9 @@ def test_native_runtime_database_preflight_full_schema(
                     password=url.password,
                     host="172.19.0.2",
                     snapshot=root,
-                    deadline=time.monotonic() + 15,
+                    # Ceiling for a slow runner: the catalog and access reads alone take
+                    # 1-4 s each. No case here relies on this deadline expiring.
+                    deadline=time.monotonic() + OPERATION_CEILING_SECONDS,
                     register_raw=register_raw,
                 ) as (owner, source, proof):
                     assert await owner.fetchval("SELECT current_database()") == "postgres"
@@ -959,7 +968,14 @@ def test_native_runtime_database_preflight_full_schema(
 
                     await asyncio.wait_for(wait_for_actual_lifecycle_query(), 10)
                 else:
-                    await asyncio.wait_for(entered.wait(), 10)
+                    entered_wait = asyncio.create_task(entered.wait())
+                    await asyncio.wait({entered_wait, task}, timeout=OPERATION_CEILING_SECONDS,
+                                       return_when=asyncio.FIRST_COMPLETED)
+                    if not entered.is_set():
+                        entered_wait.cancel()
+                        if task.done():
+                            await task  # Show the real early failure, not a bare timeout.
+                        raise AssertionError("operation did not enter")
                 await asyncio.sleep(0.03)
                 task.cancel()
                 await asyncio.sleep(0)
@@ -968,6 +984,13 @@ def test_native_runtime_database_preflight_full_schema(
                     await task
             elif case in ("good", "catalog_always", "lifecycle_applied"):
                 await operation()
+                if case == "good":
+                    # Only the one GRAF database connection of the operator gets the wide limit.
+                    assert sorted(command_limits[:2], key=str) == [
+                        ("twobrain_rec", "postgres", None),
+                        ("twobrain_rec", "twobrain_rec", operator.RETENTION_READ_COMMAND_SECONDS),
+                    ]
+                    assert all(limit is None for *_, limit in command_limits[2:])
             elif case in ("data_directory_initial", "data_directory_changed"):
                 with pytest.raises(operator.ActivationHold, match="staging_directory"):
                     await operation()

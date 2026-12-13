@@ -2555,6 +2555,72 @@ def test_runtime_database_urls_are_closed_before_connect(case):
 
 
 @pytest.mark.parametrize(
+    ("limit", "seconds", "expected"),
+    [
+        (None, 100, 3),
+        (30, 100, 30),
+        (30, 5, 5),
+    ],
+)
+def test_physical_connection_command_limit_never_outlives_deadline(
+    monkeypatch, limit, seconds, expected
+):
+    import asyncpg
+
+    seen = {}
+
+    class Connection:
+        async def close(self, *, timeout):
+            seen["closed"] = True
+
+        def is_closed(self):
+            return seen.get("closed", False)
+
+    async def connect(**kwargs):
+        seen.update(kwargs)
+        return Connection()
+
+    monkeypatch.setattr(asyncpg, "connect", connect)
+
+    async def run():
+        extra = {} if limit is None else {"command_limit": limit}
+        async with operator._physical_connection(
+            host="172.19.0.2",
+            user="synthetic",
+            password="synthetic",
+            database="postgres",
+            deadline=time.monotonic() + seconds,
+            **extra,
+        ):
+            pass
+
+    asyncio.run(run())
+    assert seen["timeout"] <= 3  # connecting is never widened
+    assert expected - 0.5 < seen["command_timeout"] <= expected
+
+
+def test_retention_read_limit_is_the_only_wider_command_limit():
+    assert operator.RETENTION_READ_COMMAND_SECONDS == 30
+
+
+@pytest.mark.parametrize("limit", [0, -1, None, "30"])
+def test_physical_connection_rejects_unusable_command_limit(limit):
+    async def run():
+        async with operator._physical_connection(
+            host="172.19.0.2",
+            user="synthetic",
+            password="synthetic",
+            database="postgres",
+            deadline=time.monotonic() + 10,
+            command_limit=limit,
+        ):
+            raise AssertionError("must not connect")
+
+    with pytest.raises(ActivationHold):
+        asyncio.run(run())
+
+
+@pytest.mark.parametrize(
     "stage", ["connect", "connect_error", "connect_race", "body", "close", "close_error"]
 )
 def test_physical_connection_waits_through_repeated_cancellation(monkeypatch, stage):
