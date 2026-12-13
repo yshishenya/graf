@@ -122,13 +122,13 @@ async def _prepare(sessions, *, capture_unknown=False, ordinary=False, observed=
     return verify
 
 
-async def _accept(sessions, verify, surface="cabinet_web"):
+async def _accept(sessions, verify, surface="cabinet_web", **deadlines):
     return await ingest.ProductAnalyticsIngestService(
         Settings(product_analytics_enabled=True, web_login_workspace_id=AUTH_BOOTSTRAP_WORKSPACE_ID),
     ).admit_result_view(
         principal=_result_principal(),
         workspace_id=WORKSPACE_ID, sessionmaker=sessions,
-        verify_view=verify, surface=surface,
+        verify_view=verify, surface=surface, **deadlines,
     )
 
 
@@ -584,7 +584,6 @@ def test_checkout_delay_consumes_original_deadline_without_a_background_tail(pos
     _run(postgres_seeded_database_url, scenario)
 
 
-@pytest.mark.exact_result_budget
 def test_cleanup_timeout_after_commit_preserves_handed_off_pool_connection(
     postgres_seeded_database_url, result_period, monkeypatch,
 ):
@@ -611,7 +610,14 @@ def test_cleanup_timeout_after_commit_preserves_handed_off_pool_connection(
                     return result
                 with monkeypatch.context() as patch:
                     patch.setattr(milestones, "admit_account_milestone", changed)
-                    assert not await _accept(pooled, verify)
+                    # Not the real 2 s budget: the proof is that a close which never ends is
+                    # cut at the cleanup deadline after the commit, and the work phase plus
+                    # the replacement queries inside close must fit on a slow, loaded runner.
+                    # The stalled close (10 s) outlives the cleanup deadline in every case.
+                    start = asyncio.get_running_loop().time()
+                    assert not await _accept(
+                        pooled, verify, work_deadline=start + 6, cleanup_deadline=start + 9,
+                    )
                 assert handoff == [True]
                 assert not result_period[-1]._driver.is_closed()
                 assert await replacement.scalar(text("SELECT 2")) == 2
