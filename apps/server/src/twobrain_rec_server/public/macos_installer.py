@@ -158,6 +158,12 @@ def _inflate(data: bytes, limit: int) -> bytes | None:
 
 
 def _parse_xml(content: bytes) -> ElementTree.Element | None:
+    # The marker search below is byte-wise, so it would not see a DOCTYPE written
+    # in UTF-16 or UTF-32, which the XML parser still reads. Real installer
+    # scripts are UTF-8 or ASCII: a NUL byte or a wide-character mark means the
+    # file is not one, and nothing is taken from it.
+    if b"\x00" in content or content.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return None
     upper = content.upper()
     if any(marker in upper for marker in FORBIDDEN_XML_MARKERS):
         return None
