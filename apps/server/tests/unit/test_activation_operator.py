@@ -512,7 +512,9 @@ def test_real_cli_child_is_reaped_before_cancel_or_timeout_returns(tmp_path, mod
 
             async def delayed(*args, **kwargs):
                 child = await original(*args, **kwargs)
-                await asyncio.sleep(0.2)
+                # Longer than the shortest deadline below, so spawning consumes it, but long
+                # enough for a slow runner's interpreter to write its pid first.
+                await asyncio.sleep(1.0)
                 return child
 
             monkeypatch.setattr(asyncio, "create_subprocess_exec", delayed)
@@ -527,11 +529,12 @@ def test_real_cli_child_is_reaped_before_cancel_or_timeout_returns(tmp_path, mod
             operator._command(
                 [sys.executable, "-c", script],
                 deadline=time.monotonic()
-                + (0.1 if mode == "spawn_timeout" else 0.3 if mode == "timeout" else 5),
+                + (0.5 if mode == "spawn_timeout" else 1.5 if mode == "timeout" else 5),
             )
         )
-        async with asyncio.timeout(3):
-            while not pidfile.exists():
+        # The child creates the file before it writes the pid, so wait for a complete value.
+        async with asyncio.timeout(10):
+            while not (pidfile.exists() and pidfile.read_text().strip().isdigit()):
                 await asyncio.sleep(0.005)
         pid = int(pidfile.read_text())
         if mode in {"cancel_twice", "spawn_cancel"}:

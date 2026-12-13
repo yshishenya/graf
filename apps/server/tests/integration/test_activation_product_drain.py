@@ -1007,13 +1007,19 @@ def test_native_runtime_database_preflight_full_schema(
                     (operator.ActivationHold, ReplayHold, LegalBasisLifecycleError, RuntimeError)
                 ):
                     await operation()
-            assert (
-                await admin.fetchval(
+            # The server finishes a cancelled or closed session asynchronously, so wait
+            # for the condition itself (bounded) instead of reading it once.
+            remaining_sessions = None
+            settle_until = time.monotonic() + 10
+            while True:
+                remaining_sessions = await admin.fetchval(
                     "SELECT count(*) FROM pg_stat_activity "
                     "WHERE application_name='graf-activation-preflight'"
                 )
-                == 0
-            )
+                if remaining_sessions == 0 or time.monotonic() >= settle_until:
+                    break
+                await asyncio.sleep(0.05)
+            assert remaining_sessions == 0
         finally:
             if locker is not None:
                 try:
