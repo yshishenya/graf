@@ -273,9 +273,9 @@ def payment_success_payload(
     periods: Iterable[tuple[datetime, datetime]],
     action_path: str,
 ) -> dict[str, object]:
-    """Snapshot only confirmed money and the actual granted service intervals."""
+    """Snapshot confirmed actual periods plus the immutable planned interval."""
     zone = ZoneInfo("Europe/Moscow")
-    return {
+    payload: dict[str, object] = {
         "invoice": invoice.safe_number,
         "amount_minor": str(invoice.amount_minor),
         "currency": invoice.currency,
@@ -285,6 +285,25 @@ def payment_success_payload(
         ),
         "action_path": action_path,
     }
+    snapshot = invoice.plan_snapshot if isinstance(invoice.plan_snapshot, dict) else {}
+    planned_start = snapshot.get("planned_service_starts_at")
+    planned_end = snapshot.get("planned_service_ends_at")
+    if isinstance(planned_start, str) and isinstance(planned_end, str):
+        try:
+            start = datetime.fromisoformat(planned_start)
+            end = datetime.fromisoformat(planned_end)
+        except ValueError:
+            pass
+        else:
+            if start.tzinfo is not None and end.tzinfo is not None and start < end:
+                payload["planned_service_periods"] = (
+                    f"{start.astimezone(zone):%d.%m.%Y %H:%M} — "
+                    f"{end.astimezone(zone):%d.%m.%Y %H:%M}"
+                )
+    purchased_duration = snapshot.get("purchased_duration")
+    if isinstance(purchased_duration, str):
+        payload["purchased_duration"] = purchased_duration
+    return payload
 
 
 def notification_copy(
@@ -461,6 +480,10 @@ def notification_copy(
             f"Оплата была подтверждена. Сумма: {price}. "
             + (f"Предоставленные периоды: {payload['service_periods']} МСК."
                if "service_periods" in payload else "Период указан в истории платежей.")
+            + (f" Запланированный период: {payload['planned_service_periods']} МСК."
+               if payload.get("planned_service_periods")
+               and payload.get("planned_service_periods") != payload.get("service_periods")
+               else "")
             + (" В GRAF новый оплаченный период начался после окончания предыдущего периода."
                if payload.get("renewal_timing") == "after_cutoff" else "")
             + f"{suffix} Чек и актуальный статус — в истории платежей.",
@@ -656,7 +679,8 @@ def build_notification(
         BillingNotification.AUTORENEWAL_ENABLED: {"amount_minor", "currency", "next_attempt_label"},
         BillingNotification.STORAGE_SELECTION_CHANGED: set(),
         BillingNotification.PAYMENT_SUCCEEDED: {
-            "invoice", "amount_minor", "currency", "service_periods", "renewal_timing",
+            "invoice", "amount_minor", "currency", "service_periods",
+            "planned_service_periods", "purchased_duration", "renewal_timing",
         },
         BillingNotification.SERVICE_RECONCILIATION: {"invoice"},
         BillingNotification.PAYMENT_FAILED: {"invoice", "access_until"},
@@ -700,11 +724,11 @@ def build_notification(
                     continue
                 safe[key] = value
             continue
-        if key in {"service_periods", "next_attempt_label"}:
+        if key in {"service_periods", "planned_service_periods", "next_attempt_label"}:
             if not isinstance(value, str) or len(value) > 4096:
                 continue
             stamp = r"[0-9]{2}\.[0-9]{2}\.[0-9]{4} [0-9]{2}:[0-9]{2}"
-            if key == "service_periods":
+            if key in {"service_periods", "planned_service_periods"}:
                 if not re.fullmatch(rf"{stamp} — {stamp}(?:; {stamp} — {stamp})*", value):
                     continue
                 try:
