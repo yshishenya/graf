@@ -336,3 +336,29 @@ def test_store_card_takes_precedence_over_the_direct_channel() -> None:
     assert html.count('data-platform="windows"') == 1
     assert "apps.microsoft.com/detail/9PLTQD4KRC8L" in html
     assert "GRAF-Windows.appinstaller" not in html
+
+
+def test_download_page_first_run_text_names_both_platforms_and_has_no_stale_signing_claim() -> None:
+    html = _render_download(windows_store=WindowsStoreRelease(store_id=STORE_PRODUCT_ID))
+
+    assert "на Windows — страницу в Microsoft Store" in html
+    assert "первом запуске на Mac" in html
+    # SignPath отказал, Windows подписывает Microsoft: старая формулировка вводила бы в заблуждение.
+    assert "SignPath" not in html
+    assert 'id="code-signing-policy"' in html
+
+
+def test_platform_rows_keep_explicit_column_widths() -> None:
+    """Регрессия: колонки строки платформы не должны сжиматься до букв.
+
+    Из-за `overflow-wrap: anywhere` у main колонки `1fr` схлопывались, а длинная
+    подсказка забирала всю ширину строки.
+    """
+    css = (
+        Path(__file__).resolve().parents[2]
+        / "src/twobrain_rec_server/public/static/public/landing.css"
+    ).read_text(encoding="utf-8")
+
+    assert "grid-template-columns: 1fr 1fr minmax(210px, auto)" not in css
+    assert "minmax(180px, .8fr) minmax(0, 1.2fr) minmax(240px, 320px)" in css
+    assert ".platform-download > * { min-width: 0; }" in css
