@@ -105,7 +105,7 @@
                 data-graf-attribution-id="{{ bridge.graf_attribution_id }}"
                 data-graf-attribution-reliability="{{ bridge.attribution_reliability }}"
               >Открыть приложение</a>
-              <p class="platform-action-note">Уже установили ГРАФ? Эта кнопка откроет приложение на этом Mac. Если ГРАФ еще не установлен, macOS ничего не откроет: сначала скачайте установщик.</p>
+              <p class="platform-action-note">Уже установили ГРАФ на Mac? Эта кнопка откроет приложение. Если его ещё нет, ничего не произойдёт: сначала скачайте установщик.</p>
               {% endif %}
             </div>
           </article>
@@ -179,12 +179,12 @@
           </div>
           <div>
             <ol>
-              <li><span>01</span><strong>Установите</strong><small>Откройте скачанный пакет.</small></li>
+              <li><span>01</span><strong>Установите</strong><small>{% if windows_store %}На Mac откройте скачанный пакет, на Windows — страницу в Microsoft Store.{% elif windows_release %}На Mac откройте скачанный пакет, на Windows — файл App Installer.{% else %}Откройте скачанный пакет.{% endif %}</small></li>
               <li><span>02</span><strong>Войдите</strong><small>Используйте аккаунт ГРАФ.</small></li>
               <li><span>03</span><strong>Начните запись</strong><small>Ручной старт всегда доступен.</small></li>
             </ol>
             <div class="first-run">
-              <h3>Что произойдет при первом запуске</h3>
+              <h3>Что произойдёт при первом запуске на Mac</h3>
               <p>macOS попросит два разрешения, чтобы ГРАФ сохранил обе стороны разговора без бота в звонке:</p>
               <ul>
                 <li>запись системного звука — голоса собеседников из звонка;</li>
@@ -201,19 +201,24 @@
             <h2 id="code-signing-title">Политика подписи кода</h2>
           </div>
           <div>
+            {% if windows_store %}
             <p>
-              Free code signing provided by
-              <a href="https://about.signpath.io" rel="noopener">SignPath.io</a>,
-              certificate by
-              <a href="https://signpath.org" rel="noopener">SignPath Foundation</a>.
+              Windows-версию ГРАФ распространяет Microsoft Store: Microsoft
+              проверяет пакет при публикации и подписывает его своим
+              сертификатом. Обновления приходят через тот же магазин.
             </p>
+            {% elif windows_release %}
             <p>
-              Подпись будущей Windows-сборки ГРАФ выпускает SignPath Foundation.
-              Подписывается только пакет MSIX, собранный автоматически из этого
-              публичного репозитория и прошедший проверки CI. Тестовые сборки
-              подписываются отдельным самоподписанным сертификатом и публично не
-              распространяются.
+              Windows-пакет, который скачивается с этой страницы, подписан
+              издателем {{ windows_release.publisher }}. Windows показывает
+              издателя перед установкой.
             </p>
+            {% else %}
+            <p>
+              Версии для Windows пока нет. Когда она появится, здесь будет
+              описано, кто и как её подписывает.
+            </p>
+            {% endif %}
             <p>
               macOS-сборка подписывается сертификатом Apple Developer ID и
               нотаризуется Apple; это отдельная цепочка доверия.
@@ -221,9 +226,8 @@
             <p>
               Роли команды: автор и ревьюер изменений — владелец репозитория
               <a href="https://github.com/yshishenya" rel="noopener">yshishenya</a>;
-              каждое изменение проходит через pull request с обязательными
-              проверками. Утверждающий подпись — владелец репозитория; каждая
-              подпись подтверждается вручную.
+              каждое изменение проходит через pull request. Выпуск каждой
+              сборки подтверждает владелец репозитория вручную.
             </p>
             <p>
               Политика конфиденциальности:
