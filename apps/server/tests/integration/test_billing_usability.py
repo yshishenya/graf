@@ -175,9 +175,9 @@ def test_referral_history_localizes_paid_lifecycle_state() -> None:
     assert '"paid": "Оплата подтверждена, бонус ожидает 14 дней"' in source
 
 
-def test_referrals_use_account_settings_context_instead_of_billing_active_state() -> None:
+def test_referrals_use_own_settings_context_instead_of_billing_active_state() -> None:
     source = (ROOT / "apps/server/src/twobrain_rec_server/cabinet/web_routes/referrals.py").read_text(
         encoding="utf-8"
     )
-    assert 'settings_active="account"' in source
+    assert 'settings_active="referrals"' in source
     assert 'settings_active="billing"' not in source
