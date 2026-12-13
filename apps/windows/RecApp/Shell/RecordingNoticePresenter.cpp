@@ -90,7 +90,7 @@ bool RecordingNoticePresenter::requireInteraction() {
 
 std::wstring_view RecordingNoticePresenter::historyMessage(NoticeKind kind) noexcept {
     if (kind == NoticeKind::shortRecording) return message();
-    if (kind == NoticeKind::problem) return L"Возникла проблема с записью. Проверьте её состояние в GRAF.";
+    if (kind == NoticeKind::problem) return L"Возникла проблема с записью. Проверьте ее состояние в GRAF.";
     return {};
 }
 

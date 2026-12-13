@@ -47,9 +47,9 @@ std::wstring wide(std::string_view value) {
 std::wstring startText(double instant) {
     const auto time = static_cast<std::time_t>(instant); std::tm local{};
 #ifdef _WIN32
-    if (localtime_s(&local, &time) != 0) return L"Встреча скоро начнётся";
+    if (localtime_s(&local, &time) != 0) return L"Встреча скоро начнется";
 #else
-    if (!localtime_r(&time, &local)) return L"Встреча скоро начнётся";
+    if (!localtime_r(&time, &local)) return L"Встреча скоро начнется";
 #endif
     wchar_t formatted[32]{};
     std::wcsftime(formatted, 32, L"Начало в %H:%M", &local);
@@ -291,7 +291,7 @@ void MeetingReminderPresenter::failAction(const ReminderActionTarget& target, No
     pendingAction_.reset();
     const auto until = std::min(presentedSteadyDeadline_, RecordingNoticePresenter::Clock::now() + std::chrono::minutes(5));
     failedJoinUntil_ = failedJoinUntil_ ? std::min(*failedJoinUntil_, until) : until;
-    joinFailure_ = reason == CalendarJoinReason::busy ? L"Подключение ещё завершается. Повторите после завершения." :
+    joinFailure_ = reason == CalendarJoinReason::busy ? L"Подключение еще завершается. Повторите после завершения." :
         L"Не удалось подключиться. Повторите подключение или откройте календарь GRAF.";
     reconcile(now, RecordingNoticePresenter::Clock::now(), recording);
 }

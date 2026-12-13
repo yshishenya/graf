@@ -95,7 +95,7 @@ void closedCalls(NativeCapture& capture) {
     assert(capture.deletionLedger().items().empty());
     assert(capture.deletionLedger().deletionOperations().empty());
     assert(capture.deletionLedger().localPurgeAcknowledgements().empty());
-    const std::wstring unavailable = L"Защищённое локальное хранилище недоступно. Записи не изменены.";
+    const std::wstring unavailable = L"Защищенное локальное хранилище недоступно. Записи не изменены.";
     assert(capture.custodySummary() == unavailable && capture.readinessSummary() == unavailable);
     const auto session = capture.sessionId();
     const auto manual = capture.record();

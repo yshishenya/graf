@@ -601,7 +601,7 @@ void testCloseSourceWiring() {
     const auto staleSend = section(sendPoll, "if (!request || !playbackDocumentCurrent(", "        const auto ticket =");
     expectBefore(staleSend, "localActionNotice_ ==", "localActionNotice_.clear()");
     expectBefore(staleSend, "localActionNotice_.clear()", "pendingManualSend_.reset()");
-    assert(staleSend.find("Сохраняем запрос отправки… Запись остаётся на этом компьютере.") != std::string::npos);
+    assert(staleSend.find("Сохраняем запрос отправки… Запись остается на этом компьютере.") != std::string::npos);
     for (const auto signature : {"    [[nodiscard]] std::optional<QueueMutationTicket> requestProtectedManualSend(",
                                 "    [[nodiscard]] std::optional<QueueMutationTicket> requestProtectedDeletionSelection("}) {
         const auto start = capture.find(signature);
@@ -1160,6 +1160,12 @@ int main() {
     assert(!unsupported.available()); // A portable stub never claims a real tray.
 #endif
     RecordingIndicator indicator;
+    // Выключенный микрофон не называется паузой записи: системный звук идет дальше. Букву «ё» не пишем.
+    indicator.publish(SessionState::recording, ReasonCode::none);
+    assert(indicator.snapshot().statusText == "Идет запись");
+    indicator.publish(SessionState::paused, ReasonCode::none);
+    assert(indicator.snapshot().statusText == "Идет запись · микрофон выключен");
+    assert(indicator.snapshot().stopAvailable);
     indicator.publish(SessionState::degraded, ReasonCode::clockDiscontinuity);
     assert(indicator.snapshot().visible && indicator.snapshot().stopAvailable);
     assert(indicator.snapshot().statusText == "Запись ограничена");

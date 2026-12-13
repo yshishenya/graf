@@ -117,3 +117,19 @@
 
 - Реализация выполнена до спецификации (по прямой просьбе владельца). Спецификация, план и задачи записаны ретроспективно.
 - Объём в одном PR большой (около 140 файлов); срезы описаны в plan.md.
+
+## Windows: тексты и правило «е вместо ё» (2026-12-13, задача T040)
+
+Сборка и запуск приложения Windows здесь невозможны. Но CMake-проект переносим: на macOS собираются и запускаются 54 теста, которые не требуют Windows (`cmake -S apps/windows -B /tmp/graf-win-build`, `cmake --build`, `ctest`). Среди них тесты текстов (`RecordingOutcomeTextTests`, `WindowsAppUpdateTests`, `RecordingIndicatorTests`) и тест `RecordingIndicatorTests`, который читает исходники `AppMain.cpp` и `WindowsTray.cpp` как текст и проверяет порядок вызовов.
+
+| Проверка | Результат |
+|----------|-----------|
+| `ctest` по всей переносимой сборке `apps/windows` на macOS | 100% tests passed, 0 tests failed out of 54 |
+| `WindowsAppUpdateTests` с новой проверкой `testUpdateDetailIsPlainLanguage` (все сочетания состояния и причины, без «ё», без слов «утвержд», «поставщик», «зарегистрирован», «канал»); проверка намеренно ломалась и падала, затем была возвращена | Passed |
+| `RecordingIndicatorTests` (добавлены «Идет запись» и «Идет запись · микрофон выключен») | Passed |
+| `apps/server/tests/contract/test_windows_ui_text_contract.py` (в видимых строках `apps/windows/RecApp` нет «ё»; нет сырых ID в подтверждении «Назначить и отправить»; нет языка приемки в окне обновлений); запуск `pytest --noconftest`, без базы | 5 passed; при возвращенной «ё» в `RecordingIndicator.cpp` падал (2 failed) |
+| `scripts/validate-changelog-fragments.py` | changelog-fragments: OK |
+
+Не проверено и не могло быть проверено здесь: компиляция `AppMain.cpp`, `WindowsTray.cpp`, `WebView2Host.cpp`, `ExportSavePanel.cpp`, `NativeCapture.h` с настоящими Windows-заголовками (в них менялись только строки и одно подтверждение в `AppMain.cpp`), тесты `Native*`, `AppMain*UiLaunch.inc` (их текстовые ожидания обновлены, но запуск возможен только на Windows), вид окон, помещается ли шаговый текст в окно доступа к микрофону, чтение строк экранным диктором.
+
+Оставлено без изменений: тестовые данные «Моё тестовое пространство» в `DesktopUploadRecoveryTests.cpp` (это ответ сервера в тесте, а не строка интерфейса), комментарии для разработчиков с «ё», `README` в `apps/windows`. Слов, где «ё» меняет смысл («всё»/«все», «чём»/«чем»), в видимых строках Windows нет. Строка «Микрофон на паузе. Системный звук продолжает записываться.» (`AppMain.cpp:3747`) не менялась: на неё опирается `AppMainStorageWarningUiLaunch.inc`, который запускается только на Windows.
