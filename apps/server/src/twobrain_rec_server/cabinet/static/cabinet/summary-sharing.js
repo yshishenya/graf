@@ -10,6 +10,7 @@
     return {title:'Проверьте отправку',complete:true};
   }
   window.GRAFSummarySharing = {batchResult};
+  const confirmAction = options => window.GRAFConfirm ? window.GRAFConfirm.ask(options) : Promise.resolve(window.confirm([options.title, options.message].filter(Boolean).join(' ')));
   const meta = name => document.querySelector(`meta[name="${name}"]`)?.content || '';
   const actor = meta('graf-time-user'), currentWorkspace = meta('graf-workspace');
   const sameActor = () => meta('graf-time-user') === actor && meta('graf-workspace') === currentWorkspace;
@@ -136,8 +137,8 @@
         find('[data-sharing-link-label]').textContent='Ссылка с проверкой доступа';
         await copyURL(shareURL.href);return;
       }
-      if(link?.state==='replacement_required'&&!window.confirm('Заменить ссылку? Прежняя ссылка перестанет работать.'))return;
-      if(link?.state==='expired'&&!window.confirm('Продлить срок ссылки? Итоги снова станут доступны по прежнему адресу.'))return;
+      if(link?.state==='replacement_required'&&!await confirmAction({title:'Заменить ссылку?',message:'Прежняя ссылка перестанет работать.',confirmLabel:'Заменить',tone:'danger'}))return;
+      if(link?.state==='expired'&&!await confirmAction({title:'Продлить срок ссылки?',message:'Итоги снова станут доступны по прежнему адресу.',confirmLabel:'Продлить'}))return;
       const options={template_key:templateKey(),content_scope:find('[data-sharing-scope]').value,expires_in_days:Number(find('[data-summary-share-expiry]').value)};
       const data=link&&link.state!=='active'?await api(link.state==='expired'?'/link/expiry':'/link/rotate',{method:'POST',body:{grant_id:link.grant_id,expected_version:link.version,...options}}):await api('/link',{method:'POST',body:options});
       renderLink(data);await loadGeneral();
@@ -146,8 +147,8 @@
     }));
     dialog.querySelectorAll('[data-summary-link-action]').forEach(button=>button.addEventListener('click',()=>action(async()=>{
       if(!link)return;const operation=button.dataset.summaryLinkAction;
-      const confirmation={rotate:'Заменить ссылку? Прежняя ссылка перестанет работать.',revoke:'Отключить ссылку? Итоги по ней станут недоступны.',update:'Обновить итоги по ссылке? Получатели увидят выбранную редакцию.'};
-      if(confirmation[operation]&&!window.confirm(confirmation[operation]))return;
+      const confirmation={rotate:{title:'Заменить ссылку?',message:'Прежняя ссылка перестанет работать.',confirmLabel:'Заменить',tone:'danger'},revoke:{title:'Отключить ссылку?',message:'Итоги по ней станут недоступны.',confirmLabel:'Отключить',tone:'danger'},update:{title:'Обновить итоги по ссылке?',message:'Получатели увидят выбранную редакцию.',confirmLabel:'Обновить'}};
+      if(confirmation[operation]&&!await confirmAction(confirmation[operation]))return;
       const data=await api(operation==='revoke'?'/link':`/link/${operation}`,{method:operation==='revoke'?'DELETE':'POST',body:{grant_id:link.grant_id,expected_version:link.version,template_key:templateKey(),expires_in_days:Number(find('[data-summary-share-expiry]').value)}});
       renderLink(data);await loadGeneral();setStatus(operation==='revoke'?'Ссылка отключена':operation==='update'?'Итоги по ссылке обновлены':'Настройки ссылки сохранены');
     })));
@@ -272,14 +273,14 @@
       const value=audience.value;
       if(!general)return;
       const renewal=value==='link'&&general.link?.state==='expired'?' Ссылка снова будет действовать '+find('[data-summary-share-expiry]').value+' дней.':'';
-      if(value!==general.audience&&!window.confirm(describeAudience(value)+' Материалы: '+scope.selectedOptions[0].textContent+'.'+renewal+' Сохранить общий доступ?')){audience.value=general.audience;return;}
+      if(value!==general.audience&&!await confirmAction({title:'Изменить общий доступ?',message:describeAudience(value)+' Материалы: '+scope.selectedOptions[0].textContent+'.'+renewal,confirmLabel:'Сохранить',tone:value==='invite_only'?'default':'danger'})){audience.value=general.audience;return;}
       renderGeneral(await meetingAPI('/sharing/general-access',{method:'POST',body:{audience:value,expected_fingerprint:general.fingerprint,content_scope:scope.value,template_key:templateKey(),expires_in_days:Number(find('[data-summary-share-expiry]').value)}}));
       setStatus('Общий доступ сохранён');
     }));
     scope.addEventListener('change',()=>action(async()=>{
       const value=scope.value;
       if(general?.audience==='invite_only'){setStatus('Этот состав будет опубликован после включения общего доступа.');return;}
-      if(!window.confirm(value==='full_meeting'?'Открыть получателям также расшифровку и запись?':'Оставить получателям только итоги?')){scope.value=general.content_scope;return;}
+      if(!await confirmAction(value==='full_meeting'?{title:'Открыть получателям также расшифровку и запись?',message:'Получатели смогут читать расшифровку и слушать запись.',confirmLabel:'Открыть',tone:'danger'}:{title:'Оставить получателям только итоги?',message:'Расшифровка и запись перестанут быть им доступны.',confirmLabel:'Оставить'})){scope.value=general.content_scope;return;}
       if(general?.audience==='link'&&link){renderLink(await api('/link/scope',{method:'POST',body:{grant_id:link.grant_id,expected_version:link.version,content_scope:value,template_key:templateKey()}}));await loadGeneral();}
       else {renderGeneral(await meetingAPI('/sharing/general-access',{method:'POST',body:{audience:general.audience,expected_fingerprint:general.fingerprint,content_scope:value,template_key:templateKey()}}));}
       setStatus('Состав материалов изменён');

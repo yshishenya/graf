@@ -146,6 +146,16 @@
         <span>Здесь появится расшифровка.</span>
       </div>
       {% endif %}
+      <form class="transcript-search" role="search" data-transcript-search aria-label="Поиск по расшифровке"{% if not transcript_available %} hidden{% endif %} novalidate>
+        <label class="transcript-search__field" for="transcript-search-input">
+          <span class="transcript-search__icon">{{ icons.icon("search") }}</span>
+          <span class="sr-only">Найти в расшифровке</span>
+          <input type="search" id="transcript-search-input" name="q" placeholder="Найти в расшифровке" autocomplete="off" spellcheck="false" data-transcript-search-input aria-describedby="transcript-search-count">
+        </label>
+        <span class="transcript-search__count" id="transcript-search-count" data-transcript-search-count role="status" aria-live="polite"></span>
+        <button type="button" class="icon-button" data-transcript-search-prev aria-label="Предыдущее совпадение" title="Предыдущее совпадение (Shift+Enter)" disabled>{{ icons.icon("chevron-up") }}</button>
+        <button type="button" class="icon-button" data-transcript-search-next aria-label="Следующее совпадение" title="Следующее совпадение (Enter)" disabled>{{ icons.icon("chevron-down") }}</button>
+      </form>
       <div class="transcript" data-playback-transcript{% if media_revision_id and not transcript_available %} hidden aria-hidden="true"{% endif %}>{{ transcript }}</div>
     </section>
   </section>
