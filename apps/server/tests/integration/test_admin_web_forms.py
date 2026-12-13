@@ -227,6 +227,20 @@ def test_pages_share_role_label_current_page_and_cabinet_link(client) -> None:
         assert 'href="/meetings">В кабинет</a>' in response.text, path
 
 
+# A way out of the admin: the same protected sign-out form as in the cabinet.
+def test_every_admin_page_has_a_protected_sign_out_form(client) -> None:
+    _session_csrf(client)
+
+    for path in ("/admin", "/admin/users", "/admin/files", "/admin/balance", "/admin/audit"):
+        page = client.get(path)
+        assert page.status_code == 200, path
+        logout = re.search(r'<form class="admin-nav__logout"([^>]*)>(.*?)</form>', page.text, re.S)
+        assert logout is not None, path
+        assert 'method="post"' in logout.group(1) and 'action="/logout"' in logout.group(1), path
+        assert re.search(r'name="csrf_token" value="[^"]+"', logout.group(2)), path
+        assert ">Выйти</button>" in logout.group(2), path
+
+
 def test_error_pages_use_their_own_title_and_offer_a_way_back(client) -> None:
     seeds = seed_cabinet_meetings(client)
 

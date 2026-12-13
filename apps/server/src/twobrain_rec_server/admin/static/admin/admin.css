@@ -139,6 +139,18 @@
   font-weight: 650;
 }
 
+.admin-nav__logout {
+  margin: 0;
+}
+
+.admin-nav__logout-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+
 .admin-flash {
   max-width: 980px;
   margin: 0 0 14px;
