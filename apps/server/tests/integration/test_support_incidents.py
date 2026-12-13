@@ -387,6 +387,7 @@ def test_cookie_authenticated_support_incident_requires_csrf_and_accepts_bound_t
 
 def test_production_support_incident_rejects_legacy_headers_without_session(client) -> None:
     client.app.state.settings.env = "production"
+    client.app.state.settings.legacy_header_auth_enabled = False
     client.app.state.support_incident_github_client = FakeGitHubIssueClient()
 
     response = client.post(

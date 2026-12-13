@@ -1117,6 +1117,7 @@ def test_clean_database_migrates_and_accepts_seeded_identity_request(
         minio_secret_key="test",
         minio_bucket="test-bucket",
         web_login_workspace_id=UUID("20000000-0000-0000-0000-000000000000"),
+        legacy_header_auth_enabled=True,
     )
     import asyncio
 
