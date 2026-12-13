@@ -40,6 +40,8 @@ def test_live_adapter_build_is_explicit_and_uses_only_dev_environment(monkeypatc
     env = adapter._env(manifest(tmp_path, sha))
 
     assert env["TWOBRAIN_ENV"] == "development"
+    # GRAF Dev talks to the local backend with X-User-Id headers; they are off unless enabled.
+    assert env["TWOBRAIN_LEGACY_HEADER_AUTH_ENABLED"] == "true"
     assert env["TWOBRAIN_DATABASE_URL"].startswith("postgresql+asyncpg://twobrain_rec")
     assert "TWOBRAIN_API_KEY" not in env
     assert env["GRAF_DEV_ORIGIN"] == "http://127.0.0.1:8081"
