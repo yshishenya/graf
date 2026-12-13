@@ -658,11 +658,11 @@ def test_subscription_page_names_the_real_charge_day(client, monkeypatch, tmp_pa
             return PAID_AT.astimezone(tz or UTC)
 
     monkeypatch.setattr(billing_routes, "datetime", BillingClock)
-    page = client.get("/billing/subscription", headers=opened.headers)
+    page = client.get("/billing", headers=opened.headers)
     assert page.status_code == 200, page.text
     first_attempt = format_user_datetime(PAID_THROUGH - timedelta(hours=72), show_zone=True)
     period_end = format_user_datetime(PAID_THROUGH, show_zone=True)
-    next_charge = re.search(r"<dt>Следующее списание</dt><dd>(.*?)</dd>", page.text, re.S)
+    next_charge = re.search(r"Автопродление включено\. Следующее списание: (.*?)</p>", page.text, re.S)
     assert next_charge is not None
     assert first_attempt in next_charge.group(1)
     assert period_end not in next_charge.group(1)
