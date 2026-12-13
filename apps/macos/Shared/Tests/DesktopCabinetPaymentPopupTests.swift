@@ -30,7 +30,7 @@ final class DesktopCabinetPaymentPopupTests: XCTestCase {
             windowFeatures: WKWindowFeatures()
         )
 
-        XCTAssertNil(created, "отдельное окно кабинет не создаёт")
+        XCTAssertNil(created, "отдельное окно кабинет не создает")
         let loaded = await waitUntil { view.url == self.provider }
         XCTAssertTrue(loaded, "страница провайдера должна загрузиться в текущем представлении")
         XCTAssertTrue(view.navigationDelegate === coordinator)

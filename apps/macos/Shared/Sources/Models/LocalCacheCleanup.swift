@@ -186,7 +186,7 @@ public enum LocalCacheCleanupCopy {
     public static let actionTitle = "Освободить место"
     public static let confirmationTitle = "Удалить локальную копию транскрипции?"
     public static let confirmationBody =
-        "Будет удалён только файл транскрипции этой записи. Аудио для прослушивания и описание записи " +
+        "Будет удален только файл транскрипции этой записи. Аудио для прослушивания и описание записи " +
         "останутся на Mac. Встреча на сервере не удалится."
     public static let cancelTitle = "Отмена"
     public static let success =
@@ -202,13 +202,13 @@ public enum LocalCacheCleanupCopy {
         "Очистка сейчас недоступна. Запись оставлена на Mac."
 
     public static let accessibilityAction =
-        "Освободить место. Будет удалён только локальный файл транскрипции. Аудио и описание записи останутся."
+        "Освободить место. Будет удален только локальный файл транскрипции. Аудио и описание записи останутся."
     public static let accessibilityConfirmation =
         "Подтвердите удаление локальной копии транскрипции. Серверная встреча не удаляется."
 
     public static let cacheTitle = "Локальные копии"
     public static let cacheExplanation =
-        "GRAF может автоматически удалять только локальные файлы транскрипции подтверждённых записей. " +
+        "GRAF может автоматически удалять только локальные файлы транскрипции подтвержденных записей. " +
         "Аудио для прослушивания и описание записи остаются."
     public static let autoEvictionToggle = "Автоматически освобождать место"
     public static let autoEvictionToggleDetail =
@@ -218,7 +218,7 @@ public enum LocalCacheCleanupCopy {
     public static let autoEvictionOperatorOverride =
         "Автоматическая очистка временно отключена администратором."
     public static let cacheWarning =
-        "Локальные копии занимают много места. Старые подтверждённые файлы транскрипции будут удалены автоматически."
+        "Локальные копии занимают много места. Старые подтвержденные файлы транскрипции будут удалены автоматически."
 
     public static func spaceLine(size: String) -> String {
         "Освободится: \(size)."
@@ -247,7 +247,7 @@ public enum LocalCacheCleanupCopy {
     public static func reason(_ code: LocalCacheEligibilityReason) -> String {
         switch code {
         case .proofMissing:
-            return "Серверная копия ещё не подтверждена. Запись оставлена на Mac."
+            return "Серверная копия еще не подтверждена. Запись оставлена на Mac."
         case .proofStale:
             return "Данные о серверной копии устарели. Повторите проверку позже."
         case .revisionMismatch:
@@ -259,7 +259,7 @@ public enum LocalCacheCleanupCopy {
         case .archiveAudioFalse, .archiveAudioUnknown:
             return "Сервер не сохранил аудио для этой записи. Запись оставлена на Mac."
         case .retentionUnsafe, .retentionUnknown, .retentionExpired, .retentionTooClose:
-            return "Срок хранения на сервере скоро истечёт. Запись оставлена на Mac."
+            return "Срок хранения на сервере скоро истечет. Запись оставлена на Mac."
         case .deletionOperationOpen:
             return "Встреча удаляется. Дождитесь завершения удаления."
         case .confirmedDeletion:

@@ -50,7 +50,7 @@ final class DesktopNotificationPromptLifecycleTests: XCTestCase {
             XCTAssertEqual(presenter.deadline, initialDeadline.addingTimeInterval(30))
             fixture.now.addTimeInterval(duration - 3)
             presenter.refresh()
-            XCTAssertEqual(expired, 0, "После hold остаётся исходный остаток, не новый полный срок")
+            XCTAssertEqual(expired, 0, "После hold остается исходный остаток, не новый полный срок")
             fixture.now.addTimeInterval(1)
             presenter.refresh()
             presenter.refresh()
@@ -125,7 +125,7 @@ final class DesktopNotificationPromptLifecycleTests: XCTestCase {
         XCTAssertTrue(presenter.present(F277CardTestSupport.prompt(), dismissAfter: nil,
             onAction: { _ in XCTFail("Пауза не выполняет действие") }, onExpire: { expired += 1 }))
         let visibleAt = fixture.now
-        XCTAssertEqual(presenter.deadline, visibleAt.addingTimeInterval(8), "Срок остаётся 8 секунд")
+        XCTAssertEqual(presenter.deadline, visibleAt.addingTimeInterval(8), "Срок остается 8 секунд")
         // Три секунды идёт отсчёт, потом курсор заходит на карточку.
         for second in 1...3 { fixture.now = visibleAt.addingTimeInterval(Double(second)); presenter.refresh() }
         presenter.setHovered(true)
@@ -192,7 +192,7 @@ final class DesktopNotificationPromptLifecycleTests: XCTestCase {
     func testPromptTextTellsThatCountdownStandsWhileOnCard() {
         XCTAssertEqual(
             F277CardTestSupport.prompt(seconds: 5).accessibilitySummary,
-            "Встреча в Zoom. Запись начнётся через 5 секунд. Отсчёт стоит, пока вы на карточке."
+            "Встреча в Zoom. Запись начнется через 5 секунд. Отсчет стоит, пока вы на карточке."
         )
     }
 
@@ -446,7 +446,7 @@ final class DesktopNotificationPromptLifecycleTests: XCTestCase {
         defer { presenter.dismiss() }
         var expired = 0
         presenter.present(F277CardTestSupport.prompt(), dismissAfter: fixture.now.addingTimeInterval(8),
-                          onAction: { _ in XCTFail("Отменённый вопрос не выполняет действие") },
+                          onAction: { _ in XCTFail("Отмененный вопрос не выполняет действие") },
                           onExpire: { expired += 1 })
         presenter.dismiss()
         fixture.now.addTimeInterval(9)

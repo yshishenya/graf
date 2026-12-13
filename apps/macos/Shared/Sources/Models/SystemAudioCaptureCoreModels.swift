@@ -795,7 +795,7 @@ public enum SystemAudioStatusLabels {
         }
         let result = hasPlayableFragment
             ? "Доступная часть сохранена локально."
-            : "Сохранённого фрагмента нет."
+            : "Сохраненного фрагмента нет."
         return "Запись остановлена: \(reason). \(result)"
     }
 
@@ -913,6 +913,7 @@ public enum SystemAudioAccessibilityIdentifier {
     public static let stopButton = "systemAudio.stop.button"
     public static let statusSurface = "systemAudio.status.surface"
     public static let recordingSource = "systemAudio.status.source"
+    public static let shortRecordingHint = "systemAudio.status.shortRecordingHint"
     public static let blockerBanner = "systemAudio.blocker.banner"
     public static let localRecordingStatus = "systemAudio.localRecording.status"
     public static let recordingMicrophoneMenu = "systemAudio.recordingMicrophone.menu"

@@ -1160,7 +1160,13 @@
           } else if (action === "archive") {
             await request(`${endpoint}/${template.template_id}/archive`, "POST");
           } else if (action === "delete") {
-            if (!window.confirm(`Удалить формат «${template.name}»? Старые итоги встреч сохранятся.`)) return;
+            const confirmed = await askToConfirm({
+              title: "Удалить формат?",
+              message: `Формат «${template.name}» будет удален. Старые итоги встреч сохранятся.`,
+              confirmLabel: "Удалить",
+              tone: "danger"
+            });
+            if (!confirmed) { setStatus(""); return; }
             await request(`${endpoint}/${template.template_id}`, "DELETE");
           }
           await loadTemplates();

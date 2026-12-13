@@ -212,10 +212,11 @@
   document.addEventListener('compositionend', event=>{if(event.target===composingInput)composingInput=null;},true);
   const pending=()=>!!composingInput || Array.from(queues.values()).some(q=>q.pending());
   const flushAll=async()=> (await Promise.all(Array.from(queues.values(),q=>q.flush()))).every(Boolean);
+  const confirmAction=options=>window.GRAFConfirm?window.GRAFConfirm.ask(options):Promise.resolve(window.confirm(options.message));
   const prepareToLeave=async()=>{
     if(composingInput){composingInput.blur();if(composingInput)return false;}
     if(!pending()||await flushAll())return true;
-    if(!window.confirm('Изменения не сохранены. Выйти без сохранения?'))return false;
+    if(!await confirmAction({title:'Выйти без сохранения?',message:'Изменения не сохранены.',confirmLabel:'Выйти',cancelLabel:'Остаться',tone:'danger'}))return false;
     await Promise.all(Array.from(queues.values(),q=>q.discard()));return true;
   };
   window.GRAFSettings={init,create,request,headers,write,offerRemote,pending,flushAll,prepareToLeave};

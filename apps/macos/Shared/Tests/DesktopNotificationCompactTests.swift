@@ -21,7 +21,7 @@ enum F277CardTestSupport {
         // AppKit here rather than depending on another suite's WebKit/windows.
         // Never activate here: only the production focus() command may do that.
         if app.activationPolicy() == .prohibited {
-            XCTAssertTrue(app.setActivationPolicy(.regular), "Тестовому GUI-host нужна разрешённая активация")
+            XCTAssertTrue(app.setActivationPolicy(.regular), "Тестовому GUI-host нужна разрешенная активация")
         }
         if !preparedApplication {
             if !NSRunningApplication.current.isFinishedLaunching { app.finishLaunching() }
@@ -298,7 +298,7 @@ final class DesktopNotificationCompactTests: XCTestCase {
         }
         let labels = F277CardTestSupport.labels(view).map(\.stringValue)
         XCTAssertTrue(labels.contains("Встреча в Zoom"))
-        XCTAssertTrue(labels.contains("Запись начнётся через 7 секунд. Отсчёт стоит, пока вы на карточке."))
+        XCTAssertTrue(labels.contains("Запись начнется через 7 секунд. Отсчет стоит, пока вы на карточке."))
         XCTAssertFalse(labels.joined().contains("%"))
     }
 
@@ -313,7 +313,7 @@ final class DesktopNotificationCompactTests: XCTestCase {
             let label = try XCTUnwrap(F277CardTestSupport.labels(view).first {
                 $0.identifier?.rawValue == "graf.notification.message"
             })
-            XCTAssertEqual(label.stringValue, "Запись начнётся через 7 секунд. Отсчёт стоит, пока вы на карточке.")
+            XCTAssertEqual(label.stringValue, "Запись начнется через 7 секунд. Отсчет стоит, пока вы на карточке.")
             let font = try XCTUnwrap(label.font)
             XCTAssertGreaterThanOrEqual(font.pointSize, 22.4)
             let cell = try XCTUnwrap(label.cell)
@@ -321,7 +321,7 @@ final class DesktopNotificationCompactTests: XCTestCase {
             let required = ceil(cell.cellSize(forBounds: NSRect(x: 0, y: 0,
                 width: label.bounds.width, height: .greatestFiniteMagnitude)).height)
             let oneLine = ceil(font.ascender - font.descender + font.leading)
-            XCTAssertGreaterThan(required, oneLine, "При 380pt и large счётчик должен занимать две строки")
+            XCTAssertGreaterThan(required, oneLine, "При 380pt и large счетчик должен занимать две строки")
             XCTAssertGreaterThanOrEqual(label.bounds.height, required)
             XCTAssertGreaterThanOrEqual(label.visibleRect.height + 0.5, required,
                 "Наличие полного stringValue не доказывает видимость хвоста «7 секунд»")
