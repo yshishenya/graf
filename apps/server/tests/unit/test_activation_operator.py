@@ -535,6 +535,9 @@ def test_real_cli_child_is_reaped_before_cancel_or_timeout_returns(tmp_path, mod
         # The child creates the file before it writes the pid, so wait for a complete value.
         async with asyncio.timeout(10):
             while not (pidfile.exists() and pidfile.read_text().strip().isdigit()):
+                if task.done():
+                    await task  # An early failure of the command shows its real error.
+                    raise AssertionError("command ended before the child wrote its pid")
                 await asyncio.sleep(0.005)
         pid = int(pidfile.read_text())
         if mode in {"cancel_twice", "spawn_cancel"}:
