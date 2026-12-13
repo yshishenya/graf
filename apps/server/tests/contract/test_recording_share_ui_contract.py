@@ -51,7 +51,9 @@ def test_only_one_sharing_handler_owns_dialog() -> None:
     assert "data-summary-share-url" in script
     assert "idempotency_key:sendKey" in script
     assert "recipient.can_retry" in script
-    assert "window.confirm" in script
+    # Вопросы идут через общее окно; системный запрос остался только запасным путём.
+    assert "GRAFConfirm.ask" in script and "confirmAction(" in script
+    assert "!window.confirm(" not in script
     assert "expected_fingerprint:general.fingerprint" in script
     assert "expected_version:link.version" in script
     assert "summary-sharing.js" in (TEMPLATES / "base.html").read_text()

@@ -19,17 +19,20 @@ Feature: 305. Lane: high-risk. Source: [spec.md](spec.md), [plan.md](plan.md). U
 
 - [X] T005 [US3] Шрифты и контраст, тексты про пробный период и автопродление, «Оплата временно недоступна», скачивание без Linux. Файлы: `apps/server/src/twobrain_rec_server/public/**`. FR-009. (Issue #8314)
 
+- [X] T020 [US3] Находка Д17: иллюстрация продукта в первом экране лендинга (рисунок в HTML/CSS/SVG, вымышленные данные, текстовое описание и подпись). Файлы: `public/templates/public/landing.html`, `public/static/public/landing.css`, тесты `tests/contract/test_public_landing_contract.py`, `tests/unit/test_public_landing.py`. FR-019. (Umbrella #8309)
+- [X] T021 [US3] Находка Д20: версия и размер установщика macOS на странице скачивания из самого `graf.pkg` (`public/macos_installer.py`), честный текст про Windows. Файлы: `public/templates/public/download.html`, `public/web.py`, тесты `tests/unit/test_public_macos_installer.py`, `tests/unit/test_public_windows_feed.py`. FR-020. (Umbrella #8309)
+
 ## Phase 4: macOS
 
 - [X] T006 [US4] Русская локализация, меню «Запись», ⌘W, переписанные тексты, состояние «сервер недоступен». FR-010. (Issue #8315)
 - [X] T007 [US4] Подтверждение выхода во время записи (`QuitConfirmationPolicy`), пауза отсчёта автозаписи при наведении и фокусе. FR-011/012. (Issue #8316)
 
-- [X] T012 [US4] Д1: единый цвет индикатора записи (красный запись и сбой, желтый ограничение и микрофон выключен, зеленый только «готово»), один источник `CaptureStatusItem.indicatorColor` для плашки, рейки и заголовка окна. Файлы: `Capture/CaptureStatusPresentation.swift`, `CaptureStatusItem.swift`, `CaptureControlViewCore.swift`, `Cabinet/DesktopMeetingShellView.swift`, тест `Shared/Tests/RecordingIndicatorColorTests.swift`. FR-015.
-- [X] T013 [US4] Д4: подсказка «Запись короче 30 секунд не сохраняется» рядом с таймером и в плашке, пока запись короткая; правило хранения и остановка не менялись (порог вынесен в `LocalRecordingManifest.shortRecordingThresholdSeconds`). Файлы: `Capture/ShortRecordingHint.swift`, `Shared/Sources/Models/AudioModelCore.swift`, тест `Shared/Tests/ShortRecordingHintTests.swift`. FR-016.
-- [X] T014 [US4] У1: значок и цвет состояния записи в рейке, плашке и заголовке окна берутся из одного описания `CaptureStatusPresentation`; подписи меню-бара уже брались оттуда. Тесты `RecordingIndicatorColorTests`. FR-015.
-- [X] T015 [US4] У5: `NativeSettingsComboBox.swift` (579 строк) разделен на четыре файла без смены поведения: ядро, поле и обертка, части выпадающего списка, координатор. Проверка: существующие `NativeSettingsComboBoxTests`. FR-017.
-- [X] T016 [US4] Н2: меню «Справка» (две существующие страницы сайта `/help`), меню значка в Dock («Начать запись», «Остановить запись», микрофон) и пометка «Запись» на значке, пока запись идет. Файлы: `AppShell/HelpLinks.swift`, `DockRecordingIndicator.swift`, `AppMenuBuilder.swift`, `AppLifecycleDelegate.swift`, тесты `AppMenuBuilderTests`. FR-018.
-- [X] T017 [US4] Решение владельца про «ё»: в видимых русских строках macOS везде «е» (в том числе F305: «Идет запись. Завершить и сохранить?»). Тесты, закреплявшие старые строки, обновлены. FR-019.
+- [X] T012 [US4] Д1: единый цвет индикатора записи (красный запись и сбой, желтый ограничение и микрофон выключен, зеленый только «готово»), один источник `CaptureStatusItem.indicatorColor` для плашки, рейки и заголовка окна. Файлы: `Capture/CaptureStatusPresentation.swift`, `CaptureStatusItem.swift`, `CaptureControlViewCore.swift`, `Cabinet/DesktopMeetingShellView.swift`, тест `Shared/Tests/RecordingIndicatorColorTests.swift`. FR-021.
+- [X] T013 [US4] Д4: подсказка «Запись короче 30 секунд не сохраняется» рядом с таймером и в плашке, пока запись короткая; правило хранения и остановка не менялись (порог вынесен в `LocalRecordingManifest.shortRecordingThresholdSeconds`). Файлы: `Capture/ShortRecordingHint.swift`, `Shared/Sources/Models/AudioModelCore.swift`, тест `Shared/Tests/ShortRecordingHintTests.swift`. FR-022.
+- [X] T014 [US4] У1: значок и цвет состояния записи в рейке, плашке и заголовке окна берутся из одного описания `CaptureStatusPresentation`; подписи меню-бара уже брались оттуда. Тесты `RecordingIndicatorColorTests`. FR-021.
+- [X] T015 [US4] У5: `NativeSettingsComboBox.swift` (579 строк) разделен на четыре файла без смены поведения: ядро, поле и обертка, части выпадающего списка, координатор. Проверка: существующие `NativeSettingsComboBoxTests`. FR-023.
+- [X] T016 [US4] Н2: меню «Справка» (две существующие страницы сайта `/help`), меню значка в Dock («Начать запись», «Остановить запись», микрофон) и пометка «Запись» на значке, пока запись идет. Файлы: `AppShell/HelpLinks.swift`, `DockRecordingIndicator.swift`, `AppMenuBuilder.swift`, `AppLifecycleDelegate.swift`, тесты `AppMenuBuilderTests`. FR-024.
+- [X] T017 [US4] Решение владельца про «ё»: в видимых русских строках macOS везде «е» (в том числе F305: «Идет запись. Завершить и сохранить?»). Тесты, закреплявшие старые строки, обновлены. FR-025.
 
 ## Phase 5: Windows
 
@@ -41,9 +44,18 @@ Feature: 305. Lane: high-risk. Source: [spec.md](spec.md), [plan.md](plan.md). U
 - [ ] T010 Живая проверка GRAF Dev: меню, ⌘Q и микрофон во время записи выполнены 2026-12-13; карточка отсчёта, 5xx и Windows не выполнены, см. validation.md. (Issue #8318)
 - [ ] T011 Required GitHub-проверки на точном SHA PR (governance-fast, macos-pr, pr-metadata); убедиться по `scripts/validate-pr-checks.py`.
 
+## Phase 7: Продолжение по кабинету (находки Д16, Н3, Н4)
+
+Добавлено после первых слайсов, когда обнаружилось, что часть находок ревью осталась без исправления. Основание: `docs/ui-review-2026-12-12/README.md`, раздел 10.
+
+- [X] T030 [US2] Единое окно подтверждения на `<dialog>` вместо `window.confirm` (находки Д16 и Н4): новый `apps/server/src/twobrain_rec_server/cabinet/static/cabinet/confirm-dialog.js` (роль `alertdialog`, подписи, фокус на безопасной кнопке, Escape, возврат фокуса, очередь вопросов), подключение в `cabinet/templates/cabinet/base.html`, замена вызовов в `summary-sharing.js`, `settings-autosave.js`, `js/60-summary-formats.js`, `js/90-settings.js` (пересобран `cabinet.js`), подтверждение отключения способа входа через `data-confirm`. Тесты: `tests/browser/confirm-dialog.test.cjs`, `tests/browser/sharing-owner.test.cjs` (тёмные прогоны идут через новое окно), `tests/contract/test_cabinet_confirm_dialog_contract.py`. Запасной путь на системное окно оставлен только на случай, если сам скрипт не загрузился. Issue: umbrella #8309.
+- [X] T031 [US2] Поиск по тексту расшифровки на странице встречи (находка Н3, поиск без серверного маршрута): `static/cabinet/transcript-search.js`, форма в `cabinet/templates/cabinet/pages/meeting_detail_content.html`, стили в `cabinet.css`. Ищет по уже показанному тексту, разметку не меняет, подсвечивает через CSS Custom Highlight API. Тесты: `tests/browser/transcript-search.test.cjs`, `tests/unit/test_cabinet_web_shell.py`. Переименование спикера прямо в тексте НЕ сделано (отдельный срез). Issue: umbrella #8309.
+- [X] T032 [US2] Подсказка по горячим клавишам плеера записи (находка Н4): кнопка и окно в `cabinet/rendering.py` (`_render_available_playback`), открытие в `js/70-meeting-detail-ui.js`, значки Lucide `keyboard`, `chevron-up`, `chevron-down` в `cabinet/templates/cabinet/components/icons.html` и `docs/third-party-notices.md`. Тест: `tests/unit/test_cabinet_web_shell.py`. Issue: umbrella #8309.
+- [X] T033 [US2] Список встреч без мигания при поиске и смене фильтра (находка Д13, вторая половина): `js/20-meeting-list-core.js` (`showMeetingListLoading` оставляет прежние строки), правило в `cabinet.css` (строки тускнеют, заставка сворачивается в подпись для чтения с экрана). Редкий опрос списка (1, 3, 10 с) уже был: добавлен тест смены интервала. Тесты: `tests/browser/meeting-list-search-loading.test.cjs`, `tests/unit/test_cabinet_web_shell.py::test_meeting_list_polling_slows_down_the_longer_it_waits`. Issue: umbrella #8309.
+
 ## Dependencies
 
-T001–T008 и T012–T017 независимы по файлам. T009 после T001–T008. T010 после T009 и разрешённого обновления стенда. T011 после push.
+T001–T008, T012–T017, T020, T021 независимы по файлам. T009 после T001–T008. T010 после T009 и разрешённого обновления стенда. T011 после push.
 
 ## GitHub owners
 
@@ -56,6 +68,7 @@ T001–T008 и T012–T017 независимы по файлам. T009 посл
 - T007: https://github.com/yshishenya/graf/issues/8316
 - T008: https://github.com/yshishenya/graf/issues/8317
 - T010: https://github.com/yshishenya/graf/issues/8318
+- T020 и T021 отдельных issues не имеют: учитываются под umbrella #8309.
 - Umbrella: https://github.com/yshishenya/graf/issues/8309
 - T009 и T011 отдельных issues не имеют: закрываются через umbrella #8309 и PR.
 - T012–T017 добавлены после основной работы; отдельные issues для них не создавались (работа идет под umbrella #8309, `Refs #8309`).

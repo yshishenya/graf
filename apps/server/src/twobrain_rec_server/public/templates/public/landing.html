@@ -155,7 +155,58 @@
             </div>
           </div>
 
-          <aside class="hero-benefit-panel reveal reveal-delay" aria-label="Ключевые преимущества ГРАФ">
+          {# Иллюстрация, а не снимок экрана: вымышленная встреча, ничего из реальных
+             данных. Структура повторяет настоящий экран встречи ГРАФ: вкладки
+             «Итоги» и «Расшифровка», задачи со ссылкой на источник. #}
+          <figure class="hero-product reveal reveal-delay" data-hero-product>
+            <div
+              class="product-illustration"
+              role="img"
+              aria-label="Иллюстрация окна ГРАФ с готовой встречей «Планирование запуска». Вверху вкладки «Итоги» и «Расшифровка», открыты итоги: короткий вывод и три следующих действия, у каждого есть время реплики-источника. Ниже реплики трех спикеров с таймкодами. Все названия, реплики и задачи вымышлены."
+            >
+              <div class="illustration-window">
+                <div class="illustration-bar">
+                  <span class="illustration-dots"><i></i><i></i><i></i></span>
+                  <span class="illustration-bar-title">ГРАФ</span>
+                </div>
+                <div class="illustration-body">
+                  <p class="illustration-kicker">Мои встречи</p>
+                  <p class="illustration-title">Планирование запуска</p>
+                  <p class="illustration-meta">18 мин · 3 спикера · Готово</p>
+                  <div class="illustration-tabs">
+                    <span class="illustration-tab illustration-tab-active">Итоги</span>
+                    <span class="illustration-tab">Расшифровка</span>
+                  </div>
+                  <p class="illustration-heading">Кратко</p>
+                  <p class="illustration-text">Команда согласовала порядок запуска и распределила задачи на неделю.</p>
+                  <p class="illustration-heading">Следующие действия</p>
+                  <ul class="illustration-actions">
+                    <li><span class="illustration-speaker illustration-speaker-one">Спикер 1</span><span class="illustration-task">подготовить план запуска</span><span class="illustration-source">Источник: 02:10</span></li>
+                    <li><span class="illustration-speaker illustration-speaker-two">Спикер 2</span><span class="illustration-task">проверить список участников</span><span class="illustration-source">Источник: 07:45</span></li>
+                    <li><span class="illustration-speaker illustration-speaker-three">Спикер 3</span><span class="illustration-task">отправить итоги команде</span><span class="illustration-source">Источник: 14:30</span></li>
+                  </ul>
+                  <p class="illustration-heading">Расшифровка</p>
+                  <ul class="illustration-lines">
+                    <li><span class="illustration-time">02:10</span><span class="illustration-speaker illustration-speaker-one">Спикер 1</span><span class="illustration-line">Давайте начнем с порядка запуска.</span></li>
+                    <li><span class="illustration-time">07:45</span><span class="illustration-speaker illustration-speaker-two">Спикер 2</span><span class="illustration-line">Список участников нужно проверить заранее.</span></li>
+                  </ul>
+                  <svg class="illustration-timeline" viewBox="0 0 300 26" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+                    <rect class="timeline-one" x="0" y="0" width="70" height="6" rx="3" />
+                    <rect class="timeline-one" x="118" y="0" width="52" height="6" rx="3" />
+                    <rect class="timeline-two" x="74" y="10" width="40" height="6" rx="3" />
+                    <rect class="timeline-two" x="196" y="10" width="64" height="6" rx="3" />
+                    <rect class="timeline-three" x="172" y="20" width="22" height="6" rx="3" />
+                    <rect class="timeline-three" x="262" y="20" width="38" height="6" rx="3" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+            <figcaption>Иллюстрация, а не снимок экрана. Встреча, реплики и задачи вымышлены.</figcaption>
+          </figure>
+        </div>
+
+        <div class="shell hero-benefits-row">
+          <aside class="hero-benefit-panel reveal" aria-label="Ключевые преимущества ГРАФ">
             <ol class="hero-benefits">
               <li><span>01</span><p><b>Без ботов</b><br />и приглашений</p></li>
               <li><span>02</span><p><b>Без VPN</b><br />оплата в рублях</p></li>

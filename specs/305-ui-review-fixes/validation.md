@@ -68,6 +68,39 @@
 - `ruff format --check`: часть изменённых файлов не отформатирована ещё до этих правок; массовое переформатирование не делалось.
 - Required GitHub-проверки (governance-fast, macos-pr, pr-metadata) на точном SHA PR.
 
+## Срез «окно подтверждения, поиск по расшифровке, список» (T030–T033, 2026-12-13)
+
+Ветка `claude/305-cabinet-confirm-dialog`, изменения только в кабинете (сервер, без API и данных).
+
+| Проверка | Итоговая строка |
+|----------|-----------------|
+| `bash scripts/run_local_postgres_tests.sh --focused` по 15 файлам (cabinet web shell, confirm dialog, sharing, settings, static assets, js parts, accessibility, ui text, theme, detail reference, meeting detail, focus indicators, meeting progress) с Playwright 1.62 | `356 passed, 2 warnings in 111.00s (0:01:51)`, `postgres_test_phase=focused status=pass` |
+| `python3 -m ruff check src tests` (apps/server) | `All checks passed!` |
+| `python3 -m ruff format --check` по новому `tests/contract/test_cabinet_confirm_dialog_contract.py` | `1 file already formatted` (остальные изменённые файлы не были отформатированы и на master) |
+| `python3 apps/server/scripts/build_cabinet_js.py --check` | без вывода, код 0 |
+| `node --check` для `confirm-dialog.js`, `transcript-search.js`, `summary-sharing.js`, `settings-autosave.js`, `cabinet.js` и четырёх `.cjs` тестов | ok |
+| `confirm-dialog.test.cjs`, chromium и webkit | `confirm dialog: labels, focus trap, Escape, backdrop, queue, data-confirm passed` |
+| `transcript-search.test.cjs`, chromium и webkit | `transcript search: case, yo-folding, navigation, no markup change, refresh passed` |
+| `meeting-list-search-loading.test.cjs`, chromium | `meeting list search loading: rows stay, dimmed, no skeleton, no height jump passed` |
+| `local-recording-handoff.test.cjs`, chromium | `local recording handoff: one-shot refresh, placeholder, filters, selection, focus, retry and no resurrection PASS` |
+| `sharing-owner.test.cjs` (через `test_meeting_sharing_parity_ui.py`) | входит в 356 passed; светлые прогоны идут через системный запрос (запасной путь), тёмные через новое окно |
+| `python3 scripts/validate-changelog-fragments.py` | `changelog-fragments: OK` |
+
+Не проверено:
+
+- Живой кабинет в браузере и скриншоты: не делались.
+- Подсветка совпадений поиска проверена в chromium и webkit; в Firefox не запускалась.
+- Окно подсказки по клавишам плеера проверено разметкой (`tests/unit/test_cabinet_web_shell.py`); открытие кнопкой в реальном браузере отдельным тестом не закрыто.
+- Переименование спикера прямо в тексте расшифровки не сделано.
+- GitHub `governance-fast`, `macos-pr`, `pr-metadata` на точном SHA PR: ожидаются.
+
+## Публичный сайт: Д17 и Д20 (2026-12-13)
+
+- Набор `bash scripts/run_local_postgres_tests.sh --focused` на 9 файлах (`test_public_macos_installer.py`, `test_public_windows_feed.py`, `test_public_landing.py`, `test_public_landing_contract.py`, четыре файла аналитики скачивания и `test_referral_landing.py`): 204 passed, итог `postgres_test_phase=focused status=pass`.
+- `ruff check src tests`: All checks passed. `ruff format --check` на двух новых файлах (`macos_installer.py`, `test_public_macos_installer.py`): чисто; остальные затронутые файлы были не отформатированы и до правки, не переформатировались.
+- Вид иллюстрации и страницы скачивания измерен в браузере (Playwright, без снимков экрана) на ширинах 1440, 1024, 768, 390 и 320 px: нет горизонтальной прокрутки, текст иллюстрации не мельче 12 px, блоки не выходят за рамки. Глазами вид не смотрели.
+- На странице скачивания версия и размер читаются из самого `graf.pkg`; на закоммиченной копии установщика страница показала версию из пакета и размер 6,3 МБ. Боевой файл на сервере не проверялся.
+
 ## Доработка macOS: цвета, 30 секунд, Справка, Dock, «ё» (2026-12-13, T012–T017)
 
 Автоматические проверки: `swift test --package-path apps/macos` — `Executed 1599 tests, with 10 tests skipped and 0 failures` (до правок на чистом master было 1587 тестов, 10 пропущено, 0 сбоев; добавлено 12 тестов).

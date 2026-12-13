@@ -25,6 +25,12 @@
     });
   };
 
+  // One confirmation dialog for every risky action (static/cabinet/confirm-dialog.js).
+  // Without that script the native prompt keeps the action behind an explicit answer.
+  const askToConfirm = (options) => window.GRAFConfirm
+    ? window.GRAFConfirm.ask(options)
+    : Promise.resolve(window.confirm([options.title, options.message].filter(Boolean).join(" ")));
+
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
   let pendingDeleteRows = [];
   let deleteReturnFocus = null;

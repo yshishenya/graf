@@ -222,3 +222,88 @@ def test_public_price_condition_text_is_readable() -> None:
     card = tuple(255 * 0.82 + c * 0.18 for c in _hex_to_rgb("#eee7ff"))
     assert int(size.group(1)) >= 13
     assert _contrast(color.group(1), card) >= 4.5
+
+
+def _blend(foreground: str, alpha: float, background: str) -> tuple[float, float, float]:
+    fg, bg = _hex_to_rgb(foreground), _hex_to_rgb(background)
+    return tuple(fg[i] * alpha + bg[i] * (1 - alpha) for i in range(3))  # type: ignore[return-value]
+
+
+def _hero_figure() -> str:
+    template = (PUBLIC_TEMPLATE_DIR / "landing.html").read_text(encoding="utf-8")
+    match = re.search(r"<figure[^>]*data-hero-product.*?</figure>", template, re.S)
+    assert match, "the hero has no product illustration"
+    return match.group(0)
+
+
+def test_hero_product_illustration_is_an_honest_accessible_drawing() -> None:
+    figure = _hero_figure()
+
+    # A drawing in HTML/SVG: no screenshot, no outside resource, no inline style.
+    for forbidden in (
+        "<img",
+        "<picture",
+        "<video",
+        "<iframe",
+        "http://",
+        "https://",
+        "url(",
+        "style=",
+    ):
+        assert forbidden not in figure
+    assert "krisp" not in figure.lower()
+
+    # One text alternative on the drawing, in Russian, saying that it is made up.
+    labels = re.findall(r'role="img"\s+aria-label="([^"]+)"', figure)
+    assert len(labels) == 1
+    assert re.search(r"[А-Яа-я]{4}", labels[0]) and "вымышлен" in labels[0]
+    assert 'aria-hidden="true"' in figure  # the decorative timeline is hidden
+
+    # The caption tells a visitor that this is not a screenshot of real data.
+    caption = re.search(r"<figcaption>(.*?)</figcaption>", figure, re.S)
+    assert caption and "не снимок экрана" in caption.group(1) and "вымышлены" in caption.group(1)
+
+    # Fictional neutral speakers only: no personal names in the example.
+    speakers = set(re.findall(r">(Спикер \d)<", figure))
+    assert speakers == {"Спикер 1", "Спикер 2", "Спикер 3"}
+
+
+def test_hero_product_illustration_keeps_the_public_spelling() -> None:
+    # The public pages are written without the letter yo; the drawing follows.
+    assert "ё" not in _hero_figure().lower()
+
+
+def test_hero_product_illustration_text_is_readable() -> None:
+    css = (PUBLIC_STATIC_DIR / "landing.css").read_text(encoding="utf-8")
+    backgrounds = ("#14182a", "#181d33", "#0f1322")  # window, list rows, title bar
+
+    rules = re.findall(r"(\.illustration-[\w-]+|\.timeline-[\w-]+)[^{,]*\{([^}]*)\}", css)
+    assert rules
+    colors = []
+    for _selector, body in rules:
+        colors += re.findall(r"(?<![-\w])color:\s*(#[0-9a-fA-F]{6})", body)
+    assert len(colors) >= 8
+    for color in colors:
+        for background in backgrounds:
+            assert _contrast(color, _hex_to_rgb(background)) >= 4.5, (color, background)
+
+    # The caption and the download facts sit on the page background.
+    night = "#090b12"
+    for selector in (r"\.hero-product figcaption", r"\.platform-description \.platform-file-facts"):
+        rule = re.search(selector + r"\s*\{([^}]*)\}", css)
+        assert rule, selector
+        alpha = re.search(r"color:\s*rgba\(255,\s*255,\s*255,\s*([\d.]+)\)", rule.group(1))
+        size = re.search(r"font-size:\s*(\d+)px", rule.group(1))
+        assert alpha and size and int(size.group(1)) >= 12
+        text = _blend("#ffffff", float(alpha.group(1)), night)
+        lighter = _luminance(text)
+        darker = _luminance(_hex_to_rgb(night))
+        assert (lighter + 0.05) / (darker + 0.05) >= 4.5, selector
+
+
+def test_hero_keeps_three_benefits_next_to_the_product_illustration() -> None:
+    template = (PUBLIC_TEMPLATE_DIR / "landing.html").read_text(encoding="utf-8")
+    hero = template[template.index('id="top"') : template.index('id="for-whom"')]
+
+    assert hero.index("data-hero-product") < hero.index('class="hero-benefits"')
+    assert hero.count("<li><span>0") == 3
