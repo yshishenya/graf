@@ -27,7 +27,10 @@ def fakes(monkeypatch, tmp_path):
         calls.append(("material", sha, version, run_url))
         return notes, 2, "v2026.12.11.2"
 
-    monkeypatch.setattr(publisher.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0})())
+    monkeypatch.setattr(
+        publisher.subprocess, "run",
+        lambda *a, **k: type("R", (), {"returncode": 0, "stdout": "Первое изменение (#1)\nВторое изменение (#2)\n"})(),
+    )
     monkeypatch.setattr(publisher.proof, "repository_from_origin", lambda: "owner/repo")
     monkeypatch.setattr(ship, "next_version", lambda repository: "v2026.12.12.1")
     monkeypatch.setattr(ship, "require_version_free", lambda *a: calls.append(("free", *a)))
@@ -46,6 +49,17 @@ def test_a_deployed_commit_gets_a_tag_and_a_release_with_a_true_verification_lin
     text = notes.read_text(encoding="utf-8")
     assert "Полный CI" not in text and publisher.MANUAL_LINE in text
     assert "publish_result=pass version=v2026.12.12.1" in capsys.readouterr().out
+
+
+def test_every_commit_since_the_previous_release_is_listed_even_without_a_fragment(fakes):
+    _, notes = fakes
+
+    assert publisher.main([SHA]) == 0
+
+    text = notes.read_text(encoding="utf-8")
+    assert "## Все изменения выпуска" in text
+    assert "- Первое изменение (#1)" in text and "- Второе изменение (#2)" in text
+    assert text.index("## Все изменения выпуска") < text.index("## Проверка")
 
 
 @pytest.mark.parametrize("argument", ["abc", "g" * 40, "A" * 40])
