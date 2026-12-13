@@ -362,7 +362,10 @@ def _create_initial(fence, *, started_at: datetime, history_proof_sha256: str) -
 
 
 READY_BINDING = ("source_sha", "image_id", "cluster_id", "db_name", "db_oid", "schema_revision")
-READY_EVIDENCE_DIGESTS = frozenset(DIGEST_FIELDS) - {"history_proof_sha256", "initial_receipt_sha256"}
+READY_EVIDENCE_DIGESTS = frozenset(DIGEST_FIELDS) - {
+    "history_proof_sha256",
+    "initial_receipt_sha256",
+}
 READY_EVIDENCE_TIMES = frozenset(TIME_LIMITS)
 
 
@@ -397,12 +400,15 @@ def _ready_record(*, initial_raw: bytes, lock, binding, evidence, now: datetime)
     initial receipt.
     """
     _require(
-        isinstance(now, datetime) and now.tzinfo is not None and now.utcoffset() == UTC.utcoffset(now),
+        isinstance(now, datetime)
+        and now.tzinfo is not None
+        and now.utcoffset() == UTC.utcoffset(now),
         "activation_ready_arguments_invalid",
     )
     binding = _ready_binding(binding)
     _require(
-        isinstance(evidence, dict) and set(evidence) == READY_EVIDENCE_DIGESTS | READY_EVIDENCE_TIMES,
+        isinstance(evidence, dict)
+        and set(evidence) == READY_EVIDENCE_DIGESTS | READY_EVIDENCE_TIMES,
         "activation_ready_evidence_invalid",
     )
     initial = _object(initial_raw)
@@ -452,6 +458,159 @@ def _ready_record(*, initial_raw: bytes, lock, binding, evidence, now: datetime)
         record[key] = value.isoformat()
     _require(started <= now, "activation_timestamp_invalid")
     return record
+
+
+def _step_result(value, fields, reason):
+    """One verified step result: exactly the named fields, nothing extra."""
+    _require(isinstance(value, dict) and set(value) == set(fields), reason)
+    return value
+
+
+def _digest_value(value, reason) -> str:
+    _require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None, reason)
+    return value
+
+
+def _ready_inputs(*, backup_set, restore, retention, resources, runtime, now: datetime):
+    """Pure assembly of the ready arguments from real step results; writes nothing.
+
+    ``backup_set`` is the result of ``_verified_backup_set`` (two different copies).
+    ``restore``, ``retention`` and ``resources`` are the results of the restore
+    rehearsal with replay, the deletion check and the resource check, each with the
+    digest of its verified receipt and the moment it was verified. ``runtime`` is the
+    binding read from the actual runtime and database. Every part is checked against
+    the others here, so a copy taken from another cluster, database, build or schema,
+    or a restore of some other copy, never reaches ``_write_ready``. The result still
+    has to pass ``_ready_record`` and the application reader; this only refuses early
+    and names the part that does not fit.
+
+    The newest copy and the restored copy must match the whole runtime binding. The
+    other copy is an older historical point and may come from an older build or
+    schema, but it must be this cluster and this database.
+    """
+    _require(
+        isinstance(now, datetime)
+        and now.tzinfo is not None
+        and now.utcoffset() == UTC.utcoffset(now),
+        "activation_ready_arguments_invalid",
+    )
+    runtime = _step_result(runtime, READY_BINDING, "activation_ready_binding_invalid")
+    binding = _ready_binding(runtime)
+    _step_result(backup_set, {"latest", "companion"}, "activation_ready_backup_invalid")
+    copies = []
+    for key in ("latest", "companion"):
+        copy = backup_set[key]
+        _require(
+            isinstance(copy, dict)
+            and {"manifest_sha256", "manifest", "destination", "identity"} <= set(copy)
+            and isinstance(copy["manifest"], dict)
+            and isinstance(copy["destination"], str)
+            and isinstance(copy["identity"], (tuple, list))
+            and len(copy["identity"]) == 2,
+            "activation_ready_backup_invalid",
+        )
+        _digest_value(copy["manifest_sha256"], "activation_ready_backup_invalid")
+        try:
+            copy_finished = _timestamp(copy["manifest"].get("finished_at"))
+        except ActivationHold:
+            raise ActivationHold("activation_ready_backup_invalid") from None
+        copies.append((copy, copy_finished))
+    (latest, latest_finished), (companion, companion_finished) = copies
+    manifest = latest["manifest"]
+    _require(
+        latest["manifest_sha256"] != companion["manifest_sha256"]
+        and companion_finished < latest_finished
+        and latest["destination"] != companion["destination"]
+        and tuple(latest["identity"]) != tuple(companion["identity"]),
+        "activation_ready_backup_not_distinct",
+    )
+
+    def same(value, expected):
+        return type(value) is type(expected) and value == expected
+
+    def bound(copy, *, whole):
+        shown = copy["manifest"].get("binding")
+        keys = BACKUP_BINDING if whole else {"cluster_id", "db_name", "db_oid"}
+        return (
+            isinstance(shown, dict)
+            and set(shown) == BACKUP_BINDING
+            and all(same(shown[key], binding[key]) for key in keys)
+            and (
+                not whole
+                or same(copy["manifest"].get("schema_revision"), binding["schema_revision"])
+            )
+        )
+
+    # The newest copy is what the receipt attests: the same build, image and schema.
+    _require(bound(latest, whole=True), "activation_ready_backup_binding_mismatch")
+    _require(bound(companion, whole=False), "activation_ready_backup_binding_mismatch")
+    for step, name in ((restore, "restore"), (retention, "retention"), (resources, "resource")):
+        _step_result(
+            step,
+            {"receipt_sha256", "verified_at"}
+            | ({"backup_manifest_sha256"} if name == "restore" else set()),
+            f"activation_ready_{name}_invalid",
+        )
+        _digest_value(step["receipt_sha256"], f"activation_ready_{name}_invalid")
+        _require(
+            isinstance(step["verified_at"], datetime)
+            and step["verified_at"].tzinfo is not None
+            and step["verified_at"].utcoffset() == UTC.utcoffset(step["verified_at"])
+            and step["verified_at"] <= now,
+            f"activation_ready_{name}_invalid",
+        )
+    # A restore counts only for one of the two verified copies, never for another one,
+    # and only after that copy was finished. The restored copy matches the whole binding.
+    restored = _digest_value(restore["backup_manifest_sha256"], "activation_ready_restore_invalid")
+    by_digest = {
+        latest["manifest_sha256"]: (latest, latest_finished),
+        companion["manifest_sha256"]: (companion, companion_finished),
+    }
+    _require(restored in by_digest, "activation_ready_restore_copy_mismatch")
+    restored_copy, restored_finished = by_digest[restored]
+    _require(
+        bound(restored_copy, whole=True) and restore["verified_at"] >= restored_finished,
+        "activation_ready_restore_copy_mismatch",
+    )
+    evidence = dict(
+        backup_manifest_sha256=latest["manifest_sha256"],
+        backup_finished_at=latest_finished,
+        disposition_coverage_sha256=_digest_value(
+            manifest.get("disposition_coverage_sha256"), "activation_ready_backup_invalid"
+        ),
+        roles_sha256=_digest_value(manifest.get("roles_sha256"), "activation_ready_backup_invalid"),
+        ledger_invariants_sha256=_digest_value(
+            manifest.get("ledger_invariants_sha256"), "activation_ready_backup_invalid"
+        ),
+        restore_receipt_sha256=restore["receipt_sha256"],
+        restore_verified_at=restore["verified_at"],
+        retention_receipt_sha256=retention["receipt_sha256"],
+        retention_verified_at=retention["verified_at"],
+        resource_guard_sha256=resources["receipt_sha256"],
+        resource_verified_at=resources["verified_at"],
+    )
+    _require(
+        set(evidence) == READY_EVIDENCE_DIGESTS | READY_EVIDENCE_TIMES,
+        "activation_ready_evidence_invalid",
+    )
+    # Receipts of independent steps are never one and the same digest.
+    receipts = [
+        evidence[key]
+        for key in (
+            "backup_manifest_sha256",
+            "restore_receipt_sha256",
+            "retention_receipt_sha256",
+            "resource_guard_sha256",
+        )
+    ]
+    _require(len(set(receipts)) == len(receipts), "activation_ready_evidence_invalid")
+    for key, maximum in TIME_LIMITS.items():
+        age = (now - evidence[key]).total_seconds()
+        _require(
+            0 <= age < maximum or (key == "restore_verified_at" and age == maximum),
+            "activation_evidence_stale",
+        )
+    return binding, evidence
 
 
 def _withdraw_ready(fence) -> None:
