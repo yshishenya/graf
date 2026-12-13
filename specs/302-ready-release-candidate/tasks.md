@@ -1,6 +1,6 @@
 # F302 — задачи
 
-- [X] T001 [US1] Зафиксировать снимок готового кандидата и политику свежести в `scripts/release_candidate_state.py`; тесты `tests/governance/test_release_ready_candidate.py` покрывают отсутствие, истечение, подмену SHA/кандидата/доказательства/digest. (FR-001, FR-003, SC-002)
+- [X] T001 [US1] Зафиксировать снимок готового кандидата и политику свежести в `scripts/release_candidate_state.py`; тесты `tests/governance/test_release_ready_candidate.py` покрывают отсутствие, истечение, подмену SHA/кандидата/доказательства/digest. (FR-001, FR-003, SC-002) (Issue #8238)
 - [X] T002 [US1] Разделить `scripts/release.sh` на `prepare` и `deploy` с общими функциями; старый путь `--deploy` остаётся композицией. (FR-002, FR-004, FR-007, SC-001, SC-004)
 - [X] T003 [P] [US2] Подтверждение кеша серверных образов по точному SHA в `infra/scripts/release-images.py` и приём снимка в `infra/scripts/cd-remote.sh` без пересборки. (FR-002, FR-004)
 - [X] T004 [US2] Раздельные метки времени подготовки и выкладки в `scripts/release_timing.py` и отчёте `scripts/release_metrics.py`. (FR-005)
