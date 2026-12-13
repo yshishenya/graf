@@ -42,7 +42,7 @@ def test_deadlines_past_the_horizon_are_refused_and_the_ceiling_only_moves_the_h
     asyncio.run(run(20.0))
 
 
-def test_a_spent_budget_refuses_and_names_the_reason_class_without_data(caplog):
+def test_a_spent_budget_refuses_and_names_the_reason_class_without_data(caplog, monkeypatch):
     workspace = uuid4()
     principal = SimpleNamespace(
         auth_via_session=True, session_id=uuid4(), workspace_ids={workspace},
@@ -65,7 +65,12 @@ def test_a_spent_budget_refuses_and_names_the_reason_class_without_data(caplog):
         )
         assert accepted is False and called == []
 
-    with caplog.at_level(logging.INFO, logger="twobrain_rec_server.product_analytics.ingest"):
+    # An earlier test in the same process may have run Alembic's migration environment,
+    # whose logging setup switches every already created logger off. Turn this logger
+    # back on for the test (monkeypatch restores it) so the proof does not depend on order.
+    logger = logging.getLogger("twobrain_rec_server.product_analytics.ingest")
+    monkeypatch.setattr(logger, "disabled", False)
+    with caplog.at_level(logging.INFO, logger=logger.name):
         asyncio.run(run())
     messages = [record.getMessage() for record in caplog.records]
     assert "result_view_admission_refused reason=ProjectionBudgetExceeded" in messages
