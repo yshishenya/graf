@@ -5,6 +5,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy import select
 
 from tests.contract.test_ingest_openapi_contract import auth_headers
@@ -329,6 +330,30 @@ def test_membership_form_requires_confirmation_and_shows_result_messages(client)
     assert "notice=membership_unchanged" in unchanged.headers["location"]
 
 
+@pytest.mark.parametrize(
+    "form",
+    [
+        {"status": "revoked"},
+        {"status": "inactive"},
+        {"role": "admin"},
+        {"role": "member", "status": "blocked"},
+    ],
+)
+def test_every_dangerous_membership_change_needs_server_side_confirmation(client, form) -> None:
+    asyncio.run(_seed_roles(client))
+    before = asyncio.run(_membership_status(client, DEFAULT_MEMBER_USER_ID))
+
+    response = client.post(
+        MEMBERSHIP_URL.format(DEFAULT_MEMBER_USER_ID),
+        headers=auth_headers(),
+        data=form,
+        follow_redirects=False,
+    )
+
+    assert "error=confirm_required" in response.headers["location"]
+    assert asyncio.run(_membership_status(client, DEFAULT_MEMBER_USER_ID)) == before
+
+
 def test_last_owner_error_is_a_russian_message_not_json(client) -> None:
     response = client.post(
         MEMBERSHIP_URL.format(USER_ID),
@@ -456,7 +481,10 @@ def test_file_card_has_danger_zone_russian_labels_and_readable_numbers(client) -
     assert page.status_code == 200
     assert "admin-panel--danger" in page.text
     assert "будет удалена без возможности восстановления" in page.text
-    assert "Проектный синк" in page.text.split("admin-panel--danger", 1)[1]
+    danger_zone = page.text.split("admin-panel--danger", 1)[1]
+    assert "Проектный синк" in danger_zone
+    assert "владелец: Test User" in danger_zone
+    assert "размер: " in danger_zone
     assert "Test User" in page.text
     assert "Удалить встречу" in page.text
     assert "Запросить удаление" not in page.text

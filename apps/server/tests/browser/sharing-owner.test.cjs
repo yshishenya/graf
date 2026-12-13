@@ -19,7 +19,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       page.on('dialog',dialog=>dialog.accept());
       await page.route('**/*',async route=>{
         const request=route.request(), url=new URL(request.url());
-        if(url.pathname==='/share')return route.fulfill({contentType:'text/html',body:'<meta charset="utf-8"><meta name="graf-time-user" content="owner"><meta name="graf-workspace" content="workspace"><link rel="stylesheet" href="/cabinet.css">'+'<div class="app-shell desktop-embedded"><main class="main detail-page-main"><div class="meeting-detail-header">'+fs.readFileSync(process.argv[2],'utf8')+'</div></main><section class="playback-bar" style="height:180px">Проигрыватель</section></div><button hidden data-export-dialog-open onclick="window.exportOpened=true">Экспорт</button><dialog data-content-export-dialog><form data-content-export-form><label>Формат<select><option>TXT</option></select></label></form></dialog>'});
+        if(url.pathname==='/share')return route.fulfill({contentType:'text/html',body:'<meta charset="utf-8"><meta name="graf-time-user" content="owner"><meta name="graf-workspace" content="workspace"><link rel="stylesheet" href="/cabinet.css">'+'<div class="app-shell desktop-embedded"><main class="main detail-page-main"><div class="meeting-detail-header">'+fs.readFileSync(process.argv[2],'utf8')+'</div></main><section class="playback-bar" style="height:180px">Проигрыватель</section></div><button hidden data-export-dialog-open onclick="window.exportOpened=true;window.exportReturnsToShare=this.exportReturnFocus?.hasAttribute(\'data-share-dialog-open\')===true">Экспорт</button><dialog data-content-export-dialog><form data-content-export-form><label>Формат<select><option>TXT</option></select></label></form></dialog>'});
         if(url.pathname==='/cabinet.css')return route.fulfill({contentType:'text/css',body:fs.readFileSync(path.join(assets,'cabinet.css'),'utf8')});
         const base='/api/v1/cabinet/meetings/synthetic-meeting';
         if(request.method()!=='GET')mutations.push({path:url.pathname,method:request.method(),body:request.postDataJSON()});
@@ -188,6 +188,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       await exportEntry.click();
       assert.equal(await page.locator('[data-summary-share-dialog]').isVisible(),false,'The sharing dialog hands over to the export dialog');
       assert.equal(await page.evaluate(()=>window.exportOpened===true),true);
+      assert.equal(await page.evaluate(()=>window.exportReturnsToShare===true),true,'Closing export returns focus to the sharing control, not to the hidden menu item');
       assert.equal(mutations.length,beforeWorkspaceCopy,'Opening export must not change access');
       assert.equal(await page.locator('[data-content-export-dialog] [data-content-export-form]').count(),1);
       assert.equal(await page.evaluate(()=>document.activeElement?.hasAttribute('data-share-dialog-open')),true);

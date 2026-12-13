@@ -8772,7 +8772,12 @@
       title?.focus({ preventScroll: true });
     };
     document.querySelectorAll("[data-export-dialog-open]").forEach((button) => {
-      button.addEventListener("click", () => open(button));
+      button.addEventListener("click", () => {
+        // Opened from the sharing dialog: focus returns to the control the person came from.
+        const origin = button.exportReturnFocus;
+        button.exportReturnFocus = null;
+        open(origin instanceof HTMLElement ? origin : button);
+      });
     });
     dialog.querySelectorAll("[data-export-dialog-close], [data-export-dialog-cancel]").forEach(
       (button) => button.addEventListener("click", (event) => {
