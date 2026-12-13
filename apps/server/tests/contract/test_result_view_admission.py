@@ -43,7 +43,10 @@ from twobrain_rec_server.db.models import (
 from twobrain_rec_server.ingest.media_revisions import source_fingerprint_for_revision
 from twobrain_rec_server.product_analytics import ingest, milestones
 
-pytestmark = [pytest.mark.usefixtures("isolated_admission"), pytest.mark.serial_performance]
+pytestmark = [
+    pytest.mark.usefixtures("isolated_admission", "result_budget_ceiling"),
+    pytest.mark.serial_performance,
+]
 
 SECRET = "synthetic-result-view-admission-secret"
 SESSION_ID = UUID("50000000-0000-0000-0000-000000000001")
@@ -394,12 +397,15 @@ def test_invalid_deadlines_refuse_before_period_or_verifier(postgres_seeded_data
         async def verify(*args):
             called.append("verify")
         monkeypatch.setattr(ingest.ProductAnalyticsIngestService, "_result_period_context", period)
+        from twobrain_rec_server.cabinet import result_projection_session
+
+        horizon = result_projection_session.RESULT_CLEANUP_SECONDS
         now = asyncio.get_running_loop().time()
         work, end = now + 1, now + 1.5
         work, end = {
             "partial": (work, None), "nan": (float("nan"), end), "infinite": (work, float("inf")),
             "string": ("invalid", end), "bool": (True, end), "expired": (now - 1, end),
-            "extended": (now + 2, now + 2.5), "reserve": (work, work + 0.1), "inverse": (end, work),
+            "extended": (now + horizon, now + horizon + 0.5), "reserve": (work, work + 0.1), "inverse": (end, work),
         }[broken]
         service = ingest.ProductAnalyticsIngestService(Settings(product_analytics_enabled=True))
         assert not await service.admit_result_view(
@@ -578,6 +584,7 @@ def test_checkout_delay_consumes_original_deadline_without_a_background_tail(pos
     _run(postgres_seeded_database_url, scenario)
 
 
+@pytest.mark.exact_result_budget
 def test_cleanup_timeout_after_commit_preserves_handed_off_pool_connection(
     postgres_seeded_database_url, result_period, monkeypatch,
 ):
@@ -903,6 +910,7 @@ def test_two_independent_sessions_reconcile_one_pair(
     _run(postgres_seeded_database_url, scenario)
 
 
+@pytest.mark.exact_result_budget
 def test_missing_fact_and_timeout_leave_no_rows_or_running_verifier(
     postgres_seeded_database_url, result_period,
 ):

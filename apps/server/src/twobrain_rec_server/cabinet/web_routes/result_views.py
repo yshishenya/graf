@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.api.product_analytics_guard import _run_result_view_operation
 from twobrain_rec_server.auth.context import AuthenticatedPrincipal, TenantScope
+from twobrain_rec_server.cabinet.result_projection_session import default_result_deadlines
 from twobrain_rec_server.cabinet.result_visibility import (
     find_result_view_proof_binding,
     load_fresh_result_view_bindings,
@@ -49,8 +50,7 @@ async def optional_result_view_proofs(
     embedded=False, source_result_id=None,
 ):
     loop = asyncio.get_running_loop()
-    cleanup_deadline = loop.time() + 2
-    work_deadline = cleanup_deadline - 0.5
+    work_deadline, cleanup_deadline = default_result_deadlines(loop.time())
     try:
         async with asyncio.timeout_at(cleanup_deadline):
             async with asyncio.timeout_at(work_deadline):
