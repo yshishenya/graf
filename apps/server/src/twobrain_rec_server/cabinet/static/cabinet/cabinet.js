@@ -25,6 +25,12 @@
     });
   };
 
+  // One confirmation dialog for every risky action (static/cabinet/confirm-dialog.js).
+  // Without that script the native prompt keeps the action behind an explicit answer.
+  const askToConfirm = (options) => window.GRAFConfirm
+    ? window.GRAFConfirm.ask(options)
+    : Promise.resolve(window.confirm([options.title, options.message].filter(Boolean).join(" ")));
+
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
   let pendingDeleteRows = [];
   let deleteReturnFocus = null;
@@ -1068,7 +1074,10 @@
       .map(item => item.id));
     const hasVisiblePendingHandoff = [...current.querySelectorAll("[data-graf-local-recording-row]")]
       .some(row => pendingLocalIds.has(row.dataset.grafLocalRecordingId));
-    current.hidden = !hasVisiblePendingHandoff;
+    // A new search or filter keeps the current rows on screen (dimmed by CSS) instead of
+    // swapping them for a skeleton: the list no longer flashes and its height does not jump.
+    const hasCurrentRows = current.querySelectorAll("[data-meeting-row]").length > 0;
+    current.hidden = !(hasVisiblePendingHandoff || hasCurrentRows);
     const toolbar = document.querySelector("[data-selection-toolbar]");
     if (toolbar) toolbar.hidden = true;
   };
@@ -5334,7 +5343,13 @@
           } else if (action === "archive") {
             await request(`${endpoint}/${template.template_id}/archive`, "POST");
           } else if (action === "delete") {
-            if (!window.confirm(`Удалить формат «${template.name}»? Старые итоги встреч сохранятся.`)) return;
+            const confirmed = await askToConfirm({
+              title: "Удалить формат?",
+              message: `Формат «${template.name}» будет удален. Старые итоги встреч сохранятся.`,
+              confirmLabel: "Удалить",
+              tone: "danger"
+            });
+            if (!confirmed) { setStatus(""); return; }
             await request(`${endpoint}/${template.template_id}`, "DELETE");
           }
           await loadTemplates();
@@ -6254,6 +6269,11 @@
         const rect = track.getBoundingClientRect();
         if (rect.width) seekTo(playbackDuration() * Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)));
       });
+      const shortcutsDialog = shell.querySelector("[data-playback-shortcuts-dialog]");
+      if (shortcutsDialog) closeOnBackdropClick(shortcutsDialog, () => shortcutsDialog.close());
+      shell.querySelector("[data-playback-shortcuts-open]")?.addEventListener("click", () => {
+        if (shortcutsDialog && typeof shortcutsDialog.showModal === "function" && !shortcutsDialog.open) shortcutsDialog.showModal();
+      });
       shell.addEventListener("keydown", (event) => {
         if (!event.target.matches("[data-timeline-track]") || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
         event.preventDefault(); event.stopPropagation();
@@ -7090,10 +7110,26 @@
     document.querySelectorAll("[data-confirm]").forEach((button) => {
       if (button.dataset.confirmReady === "true") return;
       button.dataset.confirmReady = "true";
-      button.addEventListener("click", (event) => {
-        if (!window.confirm(button.dataset.confirm || "Подтвердить действие?")) {
-          event.preventDefault();
+      button.addEventListener("click", async (event) => {
+        // The re-dispatched click below already has the answer.
+        if (button.dataset.confirmAnswered === "true") {
+          delete button.dataset.confirmAnswered;
+          return;
         }
+        event.preventDefault();
+        const confirmed = await askToConfirm({
+          title: button.dataset.confirm || "Подтвердить действие?",
+          message: button.dataset.confirmDetail || "",
+          confirmLabel: button.dataset.confirmLabel || "Подтвердить",
+          tone: button.dataset.confirmTone || "default"
+        });
+        if (!confirmed || !button.isConnected) return;
+        if (button.form && button.type === "submit") {
+          button.form.requestSubmit(button);
+          return;
+        }
+        button.dataset.confirmAnswered = "true";
+        button.click();
       });
     });
   };
