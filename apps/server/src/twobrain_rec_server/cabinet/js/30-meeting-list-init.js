@@ -1,0 +1,300 @@
+  const initMeetingList = () => {
+    if (!currentList() || document.body.dataset.cabinetMeetingListReady === "true") {
+      updateSelection();
+      return;
+    }
+    document.body.dataset.cabinetMeetingListReady = "true";
+    const deleteDialog = document.querySelector("[data-delete-dialog]");
+    deleteDialog?.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      closeDeleteDialog();
+    });
+    document.body.addEventListener("htmx:beforeRequest", (event) => {
+      const isProgressPoll = requestIsMeetingListProgressPoll(event);
+      if (isProgressPoll) {
+        if (activeMeetingListRequests > 0 || listInteractionIsActive()) {
+          event.preventDefault();
+          return;
+        }
+        observeDetachedMeetingListRequest(event);
+        rememberProgressPollGeneration(event);
+        rememberMeetingListRequestFocus(event);
+        return;
+      }
+      if (requestTargetsMeetingList(event)) {
+        beginAuthoritativeMeetingListRequest(event);
+        observeDetachedMeetingListRequest(event);
+        rememberMeetingListRequestFocus(event);
+        const triggeringEvent = event.detail?.requestConfig?.triggeringEvent;
+        const triggeringTarget = triggeringEvent?.target;
+        const refinementSelector = "#meeting-search, #meeting-status, #meeting-access, [data-filter-reset]";
+        const requestShouldAnnounce = (
+          triggeringTarget instanceof Element
+          && Boolean(triggeringTarget.closest(refinementSelector))
+        ) || (
+          triggeringEvent?.type === "submit"
+          && document.activeElement instanceof Element
+          && Boolean(document.activeElement.closest(refinementSelector))
+        );
+        if (requestShouldAnnounce) {
+          meetingResultCountShouldAnnounce = true;
+          meetingResultCountHadRefinement ||= Boolean(
+            document.querySelector("[data-meeting-result-count]"),
+          );
+        }
+        showMeetingListLoading();
+      }
+    });
+    document.body.addEventListener("htmx:beforeSwap", (event) => {
+      if (!requestTargetsMeetingList(event)) return;
+      if (meetingListAuthorizationRecoveryKind(event)) return;
+      const staleProgressPoll = requestIsMeetingListProgressPoll(event)
+        && (progressPollIsStale(event) || listInteractionIsActive());
+      const staleAuthoritativeRequest = !requestIsMeetingListProgressPoll(event)
+        && authoritativeMeetingListRequestIsStale(event);
+      if (staleProgressPoll || staleAuthoritativeRequest) {
+        event.preventDefault();
+        if (event.detail) event.detail.shouldSwap = false;
+        return;
+      }
+      meetingListRequestGeneration += 1;
+      resetProcessingListProjectionState({
+        preserveSnapshots: requestIsMeetingListProgressPoll(event),
+      });
+      rememberMeetingListRequestFocus(event);
+    });
+    document.body.addEventListener("htmx:afterRequest", finishAuthoritativeMeetingListRequest);
+    document.body.addEventListener("htmx:sendError", handleMeetingListRequestError);
+    document.body.addEventListener("htmx:timeout", handleMeetingListRequestError);
+    document.body.addEventListener("htmx:responseError", handleMeetingListRequestError);
+    document.body.addEventListener("change", (event) => {
+      if (event.target.closest("[data-meeting-select]")) updateSelection();
+    });
+    document.body.addEventListener("click", async (event) => {
+      const reset = event.target.closest("[data-filter-reset]");
+      if (reset) {
+        event.preventDefault();
+        const form = reset.closest("form") || document.querySelector(".cabinet-list-controls");
+        if (!(form instanceof HTMLFormElement)) return;
+        const search = form.querySelector("#meeting-search");
+        const status = form.querySelector("#meeting-status");
+        const access = form.querySelector("#meeting-access");
+        if (search) search.value = "";
+        if (status) status.value = "";
+        if (access) access.value = "";
+        syncMeetingListRefinementState(form);
+        requestMeetingListRefresh({ restoreFocus: true });
+        return;
+      }
+      if (event.target.closest("[data-list-retry]")) {
+        const form = document.querySelector(".cabinet-list-controls");
+        if (form instanceof HTMLFormElement) {
+          form.requestSubmit();
+        }
+        return;
+      }
+      const deleteButton = event.target.closest("[data-row-delete]");
+      if (deleteButton) {
+        openDeleteDialog([deleteButton.closest("[data-meeting-row]")]);
+        return;
+      }
+      if (event.target.closest("[data-selection-delete]")) {
+        openDeleteDialog(selectedRows());
+        return;
+      }
+      if (event.target.closest("[data-clear-selection]")) {
+        const returnRow = selectedRows()[0];
+        allRows().forEach((row) => {
+          const checkbox = row.querySelector("[data-meeting-select]");
+          if (checkbox) checkbox.checked = false;
+        });
+        updateSelection();
+        ((returnRow?.isConnected ? rowPrimaryFocusTarget(returnRow) : null)
+          || document.querySelector("[data-list-title]"))?.focus({ preventScroll: true });
+        return;
+      }
+      if (event.target.closest("[data-delete-cancel]")) {
+        closeDeleteDialog();
+        return;
+      }
+      const selectionToggle = event.target.closest("[data-selection-toggle]");
+      if (selectionToggle) {
+        const rows = selectableRows();
+        const shouldSelectAll = selectedRows().length !== rows.length;
+        rows.forEach((row) => {
+          const checkbox = row.querySelector("[data-meeting-select]");
+          if (checkbox) checkbox.checked = shouldSelectAll;
+        });
+        updateSelection();
+        if (!shouldSelectAll) {
+          (rowPrimaryFocusTarget(rows[0]) || document.querySelector("[data-list-title]"))
+            ?.focus({ preventScroll: true });
+        }
+        return;
+      }
+      const confirm = event.target.closest("[data-delete-confirm]");
+      if (confirm) {
+        if (!pendingDeleteRows.length) return;
+        const dialog = document.querySelector("[data-delete-dialog]");
+        const error = dialog?.querySelector("[data-delete-error]");
+        if (error) error.hidden = true;
+        document.querySelector("#delete-feedback-region")?.replaceChildren();
+        confirm.disabled = true;
+        confirm.textContent = "Удаляем…";
+        if (pendingDeleteRows.some(row => row.hasAttribute("data-graf-local-recording-row")) &&
+            !(window.GRAFRecordingDeletionBridgeVersion === 1 && window.webkit?.messageHandlers?.grafLocalRecording)) {
+          confirm.disabled = false;
+          confirm.textContent = "Удалить";
+          if (error) { error.textContent = "Для удаления локальных записей обновите приложение GRAF."; error.hidden = false; }
+          return;
+        }
+        if (window.GRAFRecordingDeletionBridgeVersion === 1 && window.webkit?.messageHandlers?.grafLocalRecording) {
+          const selection = [...pendingDeleteRows];
+          if (selection.length > 100) {
+            confirm.disabled = false;
+            confirm.textContent = "Удалить";
+            if (error) { error.textContent = "Выберите не более 100 записей."; error.hidden = false; }
+            return;
+          }
+          const result = await requestNativeDeletion(selection);
+          confirm.disabled = false;
+          confirm.textContent = "Удалить";
+          closeDeleteDialog();
+          if (result.saved) {
+            const message = `Удалено из списка: ${result.accepted}. Ожидают подтверждения: ${result.pending}. Отклонено: ${result.rejected}.`;
+            announceDeletionResult(message);
+            if (result.pending || result.rejected) publishDeletionFeedback(message + " Состояние очистки доступно в разделе «Удаления».", "warning");
+            if (result.accepted === selection.length) {
+              selection.forEach(row => { selectedMeetingIds.delete(recordingRowIdentity(row)); row.remove(); });
+            }
+            updateMixedResultCount();
+            if (!document.activeElement || document.activeElement === document.body) {
+              (rowPrimaryFocusTarget(allRows()[0]) || document.querySelector("[data-list-title]"))?.focus({preventScroll: true});
+            }
+            requestMeetingListRefresh({ restoreFocus: true });
+          } else {
+            publishDeletionFeedback(result.unknown
+              ? "Ответ приложения пока не получен. Проверьте раздел «Удаления» перед повторной попыткой."
+              : "Не удалось сохранить запрос удаления. Повторите попытку.", "error");
+          }
+          updateSelection();
+          return;
+        }
+        const failedRows = [];
+        let deletedCount = 0;
+        let missingCount = 0;
+        for (const row of pendingDeleteRows) {
+          const form = row.querySelector("[data-row-delete-form]");
+          if (!form) {
+            failedRows.push(row);
+            continue;
+          }
+          try {
+            const deletionResult = await submitDeletionForm(form);
+            if (deletionResult === "missing") {
+              selectedMeetingIds.delete(row.dataset.meetingId);
+              revokeManualUploadMeeting(row.dataset.meetingId);
+              row.replaceChildren();
+              row.removeAttribute("data-meeting-id");
+              row.remove();
+              missingCount += 1;
+              continue;
+            }
+            if (deletionResult) {
+              closeDeleteDialog({ restoreFocus: false });
+              renderMeetingListRecovery(deletionResult);
+              return;
+            }
+            const checkbox = row.querySelector("[data-meeting-select]");
+            if (checkbox) checkbox.checked = false;
+            revokeManualUploadMeeting(row.dataset.meetingId);
+            row.remove();
+            deletedCount += 1;
+          } catch (_err) {
+            failedRows.push(row);
+          }
+        }
+        confirm.disabled = false;
+        confirm.textContent = "Удалить";
+        updateSelection();
+        if (failedRows.length && error) {
+          const failures = failedRows.length;
+          const failureMessage = `Не удалось удалить ${failures} ${plural(failures, "запись", "записи", "записей")}. Попробуйте еще раз.`;
+          error.textContent = failureMessage;
+          error.hidden = false;
+          pendingDeleteRows = failedRows;
+          confirm.textContent = "Повторить";
+          publishDeletionFeedback(failureMessage, "error");
+          if (deletedCount + missingCount > 0) requestMeetingListRefresh();
+          return;
+        }
+        if (deletedCount > 0) {
+          const message = deletedCount === 1
+            ? "Запись удалена из списка."
+            : `Удалено ${deletedCount} ${plural(deletedCount, "запись", "записи", "записей")} из списка.`;
+          announceDeletionResult(message);
+        } else if (missingCount > 0) {
+          announceDeletionResult("Встреча больше недоступна. Список обновлен.");
+        }
+        const refreshFocusMeetingIds = [...deleteFocusFallbackIds];
+        closeDeleteDialog({ restoreFocus: false });
+        if (deletedCount + missingCount > 0 && requestMeetingListRefresh({
+          focusMeetingIds: refreshFocusMeetingIds,
+          restoreFocus: true,
+        })) return;
+        document.querySelector("[data-list-title]")?.focus({ preventScroll: true });
+        return;
+      }
+      const row = event.target.closest("[data-meeting-row]");
+      if (!row || event.target.closest("a,button,input,.row-select-hit")) return;
+      const primaryLink = row.querySelector("[data-meeting-open]");
+      primaryLink?.click();
+    });
+    reconcileMeetingSelection();
+  };
+
+  const initListDisclosures = () => {
+    const form = document.querySelector(".cabinet-list-controls");
+    if (form && form.dataset.refinementReady !== "true") {
+      form.dataset.refinementReady = "true";
+      const syncRefinementState = () => syncMeetingListRefinementState(form);
+      form.addEventListener("input", syncRefinementState);
+      form.addEventListener("change", syncRefinementState);
+      syncRefinementState();
+    }
+    document.querySelectorAll("[data-filter-disclosure], [data-sort-disclosure]").forEach((details) => {
+      if (details.dataset.disclosureReady === "true") return;
+      details.dataset.disclosureReady = "true";
+      details.addEventListener("toggle", () => {
+        if (!details.open) return;
+        document.querySelectorAll("[data-filter-disclosure], [data-sort-disclosure]").forEach((peer) => {
+          if (peer !== details) peer.open = false;
+        });
+      });
+    });
+    if (document.body.dataset.listDisclosureDismissReady !== "true") {
+      document.body.dataset.listDisclosureDismissReady = "true";
+      document.body.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+        const details = event.target instanceof Element
+          ? event.target.closest("[data-filter-disclosure], [data-sort-disclosure]")
+          : null;
+        const openDisclosure = details?.open
+          ? details
+          : document.querySelector("[data-filter-disclosure][open], [data-sort-disclosure][open]");
+        if (!openDisclosure) return;
+        // Mark the key as handled so the sidebar does not fold on the same press.
+        event.preventDefault();
+        openDisclosure.open = false;
+        openDisclosure.querySelector("summary")?.focus({ preventScroll: true });
+      });
+      document.body.addEventListener("click", (event) => {
+        if (!(event.target instanceof Element)) return;
+        if (event.target.closest("[data-filter-disclosure], [data-sort-disclosure]")) return;
+        document.querySelectorAll("[data-filter-disclosure][open], [data-sort-disclosure][open]").forEach((details) => {
+          details.open = false;
+        });
+      });
+    }
+  };
+
