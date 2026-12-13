@@ -25,6 +25,8 @@ RUNTIME = dict(BINDING, schema_revision="0117_example")
 
 def _copy(digit, finished):
     return dict(
+        destination="backup-" + digit * 32,
+        identity=(1, int(digit)),
         manifest_sha256=digit * 64,
         manifest=dict(
             binding=dict(BINDING),
@@ -88,6 +90,12 @@ def test_a_restore_of_the_older_verified_copy_is_accepted():
     arguments["restore"].update(
         backup_manifest_sha256="5" * 64, verified_at=NOW - timedelta(hours=5)
     )
+    operator._ready_inputs(**arguments)
+
+
+def test_a_restore_exactly_when_its_copy_finished_is_accepted():
+    arguments = _arguments()
+    arguments["restore"]["verified_at"] = NOW - timedelta(hours=2)
     operator._ready_inputs(**arguments)
 
 
@@ -273,6 +281,15 @@ def test_restore_boundaries_and_other_offsets_are_exact():
             ),
             "backup_not_distinct",
         ),
+        (
+            lambda a: a["backup_set"]["companion"].update(
+                identity=list(a["backup_set"]["latest"]["identity"])
+            ),
+            "backup_not_distinct",
+        ),
+        (lambda a: a["backup_set"]["latest"].pop("destination"), "backup_invalid"),
+        (lambda a: a["backup_set"]["companion"].pop("identity"), "backup_invalid"),
+        (lambda a: a["backup_set"]["latest"].update(identity=(1,)), "backup_invalid"),
         (lambda a: a["retention"].update(receipt_sha256="6" * 64), "evidence_invalid"),
         (lambda a: a["resources"].update(receipt_sha256="4" * 64), "evidence_invalid"),
     ],

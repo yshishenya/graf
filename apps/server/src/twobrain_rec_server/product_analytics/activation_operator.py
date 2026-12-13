@@ -362,7 +362,10 @@ def _create_initial(fence, *, started_at: datetime, history_proof_sha256: str) -
 
 
 READY_BINDING = ("source_sha", "image_id", "cluster_id", "db_name", "db_oid", "schema_revision")
-READY_EVIDENCE_DIGESTS = frozenset(DIGEST_FIELDS) - {"history_proof_sha256", "initial_receipt_sha256"}
+READY_EVIDENCE_DIGESTS = frozenset(DIGEST_FIELDS) - {
+    "history_proof_sha256",
+    "initial_receipt_sha256",
+}
 READY_EVIDENCE_TIMES = frozenset(TIME_LIMITS)
 
 
@@ -397,12 +400,15 @@ def _ready_record(*, initial_raw: bytes, lock, binding, evidence, now: datetime)
     initial receipt.
     """
     _require(
-        isinstance(now, datetime) and now.tzinfo is not None and now.utcoffset() == UTC.utcoffset(now),
+        isinstance(now, datetime)
+        and now.tzinfo is not None
+        and now.utcoffset() == UTC.utcoffset(now),
         "activation_ready_arguments_invalid",
     )
     binding = _ready_binding(binding)
     _require(
-        isinstance(evidence, dict) and set(evidence) == READY_EVIDENCE_DIGESTS | READY_EVIDENCE_TIMES,
+        isinstance(evidence, dict)
+        and set(evidence) == READY_EVIDENCE_DIGESTS | READY_EVIDENCE_TIMES,
         "activation_ready_evidence_invalid",
     )
     initial = _object(initial_raw)
@@ -496,8 +502,11 @@ def _ready_inputs(*, backup_set, restore, retention, resources, runtime, now: da
         copy = backup_set[key]
         _require(
             isinstance(copy, dict)
-            and {"manifest_sha256", "manifest"} <= set(copy)
-            and isinstance(copy["manifest"], dict),
+            and {"manifest_sha256", "manifest", "destination", "identity"} <= set(copy)
+            and isinstance(copy["manifest"], dict)
+            and isinstance(copy["destination"], str)
+            and isinstance(copy["identity"], (tuple, list))
+            and len(copy["identity"]) == 2,
             "activation_ready_backup_invalid",
         )
         _digest_value(copy["manifest_sha256"], "activation_ready_backup_invalid")
@@ -511,11 +520,8 @@ def _ready_inputs(*, backup_set, restore, retention, resources, runtime, now: da
     _require(
         latest["manifest_sha256"] != companion["manifest_sha256"]
         and companion_finished < latest_finished
-        and all(
-            latest.get(key) != companion.get(key)
-            for key in ("destination", "identity")
-            if key in latest and key in companion
-        ),
+        and latest["destination"] != companion["destination"]
+        and tuple(latest["identity"]) != tuple(companion["identity"]),
         "activation_ready_backup_not_distinct",
     )
 
