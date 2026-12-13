@@ -29,8 +29,24 @@ def notes_for_manual_release(repository: str, sha: str, version: str) -> tuple[P
     path, count, previous = ship.release_material(repository, sha, version, "")
     lines = path.read_text(encoding="utf-8").splitlines()
     replaced = [MANUAL_LINE if line.startswith("- Полный CI") else line for line in lines]
+    merged = merged_changes(previous, sha)
+    if merged:
+        section = ["## Все изменения выпуска", "", *(f"- {subject}" for subject in merged), ""]
+        at = next((i for i, line in enumerate(replaced) if line.startswith("## Проверка")), len(replaced))
+        replaced[at:at] = section
     path.write_text("\n".join(replaced) + "\n", encoding="utf-8")
     return path, count, previous
+
+
+def merged_changes(previous: str, sha: str) -> list[str]:
+    """Titles of every commit since the previous release, so a change without a fragment is still listed."""
+    result = subprocess.run(
+        ["git", "log", "--no-merges", "--pretty=%s", f"{previous}..{sha}"],
+        cwd=ship.ROOT, capture_output=True, text=True, check=False,
+    )
+    if result.returncode != 0:
+        return []
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
 def main(argv: list[str] | None = None) -> int:
