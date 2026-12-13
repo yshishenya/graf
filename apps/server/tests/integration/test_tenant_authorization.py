@@ -372,8 +372,10 @@ def test_auth_fails_closed_without_persistent_context(client) -> None:
 
 
 def test_production_rejects_legacy_header_auth_without_session(client) -> None:
-    original_env = client.app.state.settings.env
-    client.app.state.settings.env = "production"
+    settings = client.app.state.settings
+    original = (settings.env, settings.legacy_header_auth_enabled)
+    settings.env = "production"
+    settings.legacy_header_auth_enabled = False
     try:
         response = client.post(
             "/api/v1/meetings",
@@ -381,7 +383,7 @@ def test_production_rejects_legacy_header_auth_without_session(client) -> None:
             json={"local_recording_id": "production-legacy-auth", "duration_seconds": 60},
         )
     finally:
-        client.app.state.settings.env = original_env
+        settings.env, settings.legacy_header_auth_enabled = original
 
     assert response.status_code == 401
     assert response.json()["code"] == "legacy_header_auth_disabled"

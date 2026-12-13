@@ -126,11 +126,13 @@ def _extract_session_token(
 
 
 def _legacy_header_auth_allowed(request: Request) -> bool:
+    # Header identity is accepted only when it is switched on explicitly
+    # (TWOBRAIN_LEGACY_HEADER_AUTH_ENABLED). The environment name is not a
+    # safe default: a server started without TWOBRAIN_ENV must not trust
+    # X-User-Id headers.
     settings = getattr(request.app.state, "settings", None)
     if settings is None:
-        return True
-    if getattr(settings, "env", "development").lower() != "production":
-        return True
+        return False
     return bool(getattr(settings, "legacy_header_auth_enabled", False))
 
 

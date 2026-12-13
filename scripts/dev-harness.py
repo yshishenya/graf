@@ -1464,6 +1464,7 @@ class GrafLocalAdapter:
                 "GRAF_DEV_SOURCE_SHA": str(manifest["source_sha"]),
                 "GRAF_DEV_MANIFEST_ID": str(manifest["manifest_id"]),
                 "TWOBRAIN_ENV": "development",
+                "TWOBRAIN_LEGACY_HEADER_AUTH_ENABLED": "true",
                 "TWOBRAIN_PUBLIC_BASE_URL": backend,
                 "TWOBRAIN_DATABASE_URL": "postgresql+asyncpg://twobrain_rec:twobrain_rec@127.0.0.1:54329/twobrain_rec",
                 "TWOBRAIN_MINIO_ENDPOINT": "127.0.0.1:9002",

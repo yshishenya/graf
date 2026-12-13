@@ -238,6 +238,7 @@ def test_settings(postgres_seeded_database_url: str) -> Settings:
         minio_secret_key="test",
         minio_bucket="test-bucket",
         web_login_workspace_id=AUTH_BOOTSTRAP_WORKSPACE_ID,
+        legacy_header_auth_enabled=True,
     )
 
 
@@ -365,6 +366,7 @@ def _session_application(
         minio_secret_key="test",
         minio_bucket="test-bucket",
         web_login_workspace_id=AUTH_BOOTSTRAP_WORKSPACE_ID,
+        legacy_header_auth_enabled=True,
     )
     application = _SessionScopedApplication(settings, postgres_media_database_url)
     try:

@@ -965,6 +965,7 @@ async def _run_acceptance(
                 playback_normalization_ffprobe_path=Path(ffprobe),
                 processing_enabled=False,
                 web_login_workspace_id=AUTH_BOOTSTRAP_WORKSPACE_ID,
+                legacy_header_auth_enabled=True,
             )
             app = create_app(settings)
             app.state.temporal_client = environment.client

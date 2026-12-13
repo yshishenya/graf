@@ -12,6 +12,7 @@ x-server-build: &server-build
 
 x-server-env: &server-env
   TWOBRAIN_ENV: development
+  TWOBRAIN_LEGACY_HEADER_AUTH_ENABLED: "true"
   TWOBRAIN_API_HOST: 0.0.0.0
   TWOBRAIN_API_PORT: "8080"
   TWOBRAIN_PUBLIC_BASE_URL: "${TWOBRAIN_PUBLIC_BASE_URL:?TWOBRAIN_PUBLIC_BASE_URL is required}"

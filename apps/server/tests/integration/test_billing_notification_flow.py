@@ -1392,7 +1392,8 @@ def storage_publication_client(postgres_isolated_cluster_database_url, monkeypat
     settings = Settings(_env_file=None, env="test", database_url=url,
                         minio_endpoint="localhost:9000", minio_access_key="test", minio_secret_key="test",
                         minio_bucket="test-bucket", web_login_workspace_id=AUTH_BOOTSTRAP_WORKSPACE_ID,
-                        billing_checkout_enabled=False, billing_provider_observation_enabled=False)
+                        billing_checkout_enabled=False, billing_provider_observation_enabled=False,
+                        legacy_header_auth_enabled=True)
     application = _SessionScopedApplication(settings, media_url)
     try:
         yield application.client(), maintenance_url, app_url
