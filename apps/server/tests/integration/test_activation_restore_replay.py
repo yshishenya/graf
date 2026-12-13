@@ -1504,6 +1504,12 @@ def test_native_local_access_catalog(replay_world, monkeypatch):
                     "REVOKE SELECT(account_id) ON client_acquisition_attributes FROM twobrain_rec_media",
                 ),
                 (
+                    # Real column options stay in the digest; only the server's own pg_attver is ignored.
+                    "column_option",
+                    "ALTER TABLE client_acquisition_attributes ALTER COLUMN account_id SET (n_distinct=5)",
+                    "ALTER TABLE client_acquisition_attributes ALTER COLUMN account_id RESET (n_distinct)",
+                ),
+                (
                     "function_option",
                     "GRANT EXECUTE ON FUNCTION rec_maintenance_allowed() TO twobrain_rec_app WITH GRANT OPTION",
                     "REVOKE EXECUTE ON FUNCTION rec_maintenance_allowed() FROM twobrain_rec_app",
