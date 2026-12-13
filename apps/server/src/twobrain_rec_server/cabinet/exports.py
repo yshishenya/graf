@@ -801,7 +801,7 @@ def human_display_groups(
 def _summary_lines(snapshot: ExportSnapshot, *, markdown: bool) -> list[str]:
     summary = snapshot.summary
     if summary is None:
-        return ["Сохранённые итоги недоступны."]
+        return ["Сохраненные итоги недоступны."]
     if summary.protocol is not None:
         return list(protocol_lines(
             summary.protocol, markdown=markdown, include_evidence=snapshot.selection.include_evidence,

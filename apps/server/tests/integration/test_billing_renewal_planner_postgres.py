@@ -1165,7 +1165,7 @@ async def test_real_pages_prioritize_persisted_post_dispatch_manual_result(
         assert response.status_code == 200
         assert len(period_reads) == 1
         html = response.body.decode()
-        assert "Проверяем результат предыдущего списания. Новый платёж не будет создан до завершения проверки" in html
+        assert "Проверяем результат предыдущего списания. Новый платеж не будет создан до завершения проверки" in html
         assert 'href="/billing/history#billing-help"' in html and "Проверить результат" in html
         assert 'role="status"' in html
         for false_advice in (
@@ -1178,7 +1178,7 @@ async def test_real_pages_prioritize_persisted_post_dispatch_manual_result(
         if recurring_allowed:
             assert 'action="/billing/subscription/cancel"' in html
         else:
-            assert "Новые автоматические попытки запрещены; прежний платёж продолжает проверяться" in html
+            assert "Новые автоматические попытки запрещены; прежний платеж продолжает проверяться" in html
         assert await _financial_rows(db, case) == before
         await db.commit()
     async with _session(case.factory) as db:
