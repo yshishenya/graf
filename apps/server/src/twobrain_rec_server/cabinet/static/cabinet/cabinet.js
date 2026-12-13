@@ -8396,7 +8396,18 @@
       };
       const playbackUnchanged = recoverySignature(currentPlayback) === recoverySignature(nextPlayback);
       const playbackChanged = !playbackUnchanged;
-      const transcriptChanged = currentTranscript.innerHTML !== nextTranscript.innerHTML;
+      // Открытое у реплики окно имени спикера не считаем изменением расшифровки.
+      const transcriptMarkup = (node) => {
+        const copy = node.cloneNode(true);
+        copy.querySelectorAll("[data-speaker-inline-form]").forEach((inlineForm) => inlineForm.remove());
+        copy.querySelectorAll("[data-speaker-rename-open]").forEach((opener) => {
+          opener.removeAttribute("aria-controls");
+          opener.removeAttribute("data-speaker-rename-ready");
+          opener.setAttribute("aria-expanded", "false");
+        });
+        return copy.innerHTML;
+      };
+      const transcriptChanged = transcriptMarkup(currentTranscript) !== transcriptMarkup(nextTranscript);
       currentPlayback.dataset.playbackReason = nextPlayback.dataset.playbackReason || "";
       if (currentLiveStatus && nextLiveStatus && currentLiveStatus.textContent !== nextLiveStatus.textContent) {
         currentLiveStatus.textContent = nextLiveStatus.textContent || "";
@@ -8574,6 +8585,11 @@
         form.querySelector("input[name='display_name']")?.focus({ preventScroll: true });
       });
     });
+    document.querySelectorAll("[data-speaker-rename-open]").forEach((button) => {
+      if (button.dataset.speakerRenameReady === "true") return;
+      button.dataset.speakerRenameReady = "true";
+      button.addEventListener("click", () => openInlineSpeakerRename(button));
+    });
     document.querySelectorAll("[data-speaker-name-cancel]").forEach((button) => {
       if (button.dataset.speakerNameCancelReady === "true") return;
       button.dataset.speakerNameCancelReady = "true";
@@ -8584,6 +8600,7 @@
         const opener = document.querySelector(`[aria-controls="${form.id}"]`);
         opener?.setAttribute("aria-expanded", "false");
         opener?.focus({ preventScroll: true });
+        closeInlineSpeakerForm(form, opener);
       });
     });
     document.querySelectorAll("[data-speaker-name-form]").forEach((form) => {
@@ -8601,7 +8618,9 @@
         const submit = form.querySelector("button[type='submit']");
         const input = form.querySelector("input[name='display_name']");
         if (error) error.hidden = true;
+        input?.removeAttribute("aria-invalid");
         if (submit) submit.disabled = true;
+        let failureStatus = 0;
         try {
           const response = await fetch(form.action, {
             method: "POST",
@@ -8610,7 +8629,10 @@
             headers: csrfToken ? { "X-CSRF-Token": csrfToken } : {}
           });
           if (await recoverMeetingDetailFromResponse(response)) return;
-          if (!response.ok) throw new Error("speaker_name_save_failed");
+          if (!response.ok) {
+            failureStatus = response.status;
+            throw new Error("speaker_name_save_failed");
+          }
           let responseText = "";
           if (typeof response.text === "function") {
             try {
@@ -8631,16 +8653,105 @@
             form.hidden = true;
             opener.setAttribute("aria-expanded", "false");
             opener.focus({ preventScroll: true });
+            closeInlineSpeakerForm(form, opener);
           } else {
             submit?.focus({ preventScroll: true });
           }
         } catch {
-          if (error) error.hidden = false;
+          if (error) {
+            error.textContent = speakerNameErrorText(failureStatus);
+            error.hidden = false;
+            if (error.id) input?.setAttribute("aria-describedby", error.id);
+          }
+          input?.setAttribute("aria-invalid", "true");
           if (submit) submit.disabled = false;
           input?.focus({ preventScroll: true });
         }
       });
     });
+  };
+
+  const speakerNameErrorText = (status) => {
+    if (status === 422) return "Имя не подошло: не больше 80 знаков, без символов < и >. Исправьте имя и попробуйте еще раз.";
+    if (status === 409) return "Встреча удаляется, поэтому имя сохранить нельзя.";
+    return "Не удалось сохранить имя. Проверьте имя и попробуйте еще раз.";
+  };
+
+  let inlineSpeakerFormCounter = 0;
+
+  // Окно имени прямо у реплики. Отправка идет тем же маршрутом, что и у формы
+  // в списке спикеров: адрес и CSRF-защита те же, права проверяет сервер.
+  const openInlineSpeakerRename = (button) => {
+    const turn = button.closest("[data-transcript-turn]");
+    const action = button.dataset.speakerRenameAction || "";
+    if (!turn || !action) return;
+    const existing = turn.querySelector("[data-speaker-inline-form]");
+    if (existing) {
+      existing.querySelector("input[name='display_name']")?.focus({ preventScroll: true });
+      return;
+    }
+    document.querySelectorAll("[data-speaker-inline-form]").forEach((other) => {
+      other.querySelector("[data-speaker-name-cancel]")?.click();
+    });
+    inlineSpeakerFormCounter += 1;
+    const formId = `speaker-inline-form-${inlineSpeakerFormCounter}`;
+    const labelText = button.querySelector(".speaker-label")?.textContent?.trim() || "";
+    const form = document.createElement("form");
+    form.id = formId;
+    form.className = "speaker-name-form speaker-inline-form";
+    form.method = "post";
+    form.action = action;
+    form.setAttribute("data-speaker-name-form", "");
+    form.setAttribute("data-speaker-inline-form", "");
+    form.dataset.speakerKey = turn.dataset.speakerKey || "";
+    if (csrfToken) {
+      const token = document.createElement("input");
+      token.type = "hidden";
+      token.name = "csrf_token";
+      token.value = csrfToken;
+      form.append(token);
+    }
+    const label = document.createElement("label");
+    label.className = "sr-only";
+    label.htmlFor = `${formId}-name`;
+    label.textContent = `Имя для ${labelText}`;
+    const input = document.createElement("input");
+    input.id = `${formId}-name`;
+    input.name = "display_name";
+    input.value = button.dataset.speakerNameValue || "";
+    input.placeholder = "Имя спикера";
+    input.maxLength = 80;
+    input.autocomplete = "off";
+    const save = document.createElement("button");
+    save.type = "submit";
+    save.className = "quiet";
+    save.textContent = "Сохранить";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "quiet";
+    cancel.setAttribute("data-speaker-name-cancel", "");
+    cancel.textContent = "Отмена";
+    const error = document.createElement("span");
+    error.className = "speaker-name-error";
+    error.id = `${formId}-error`;
+    error.setAttribute("data-speaker-name-error", "");
+    error.setAttribute("role", "status");
+    error.setAttribute("aria-live", "polite");
+    error.hidden = true;
+    form.append(label, input, save, cancel, error);
+    turn.append(form);
+    button.setAttribute("aria-controls", formId);
+    button.setAttribute("aria-expanded", "true");
+    initSpeakerNameForms();
+    input.focus({ preventScroll: true });
+    input.select();
+  };
+
+  // Окно у реплики после закрытия убираем: разметка расшифровки остается прежней.
+  const closeInlineSpeakerForm = (form, opener) => {
+    if (!form.hasAttribute("data-speaker-inline-form")) return;
+    opener?.removeAttribute("aria-controls");
+    form.remove();
   };
 
   const speakerLabelFromResponse = (responseText, speakerKey, fallback) => {
@@ -8694,6 +8805,7 @@
         segment.title = label;
         segment.setAttribute("aria-label", label);
       });
+      node.querySelectorAll?.("[data-speaker-rename-open]").forEach((opener) => { opener.dataset.speakerNameValue = confirmedValue; });
       const nameInput = node.querySelector?.("input[name='display_name']");
       if (nameInput) nameInput.value = confirmedValue;
       const label = node.querySelector?.("label[for]");

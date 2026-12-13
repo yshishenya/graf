@@ -50,6 +50,10 @@ def test_owner_can_set_reload_and_clear_meeting_speaker_name(client) -> None:
     assert 'value="Мария"' in browser.text
     assert f'data-speaker-key="{stable_key}"' in browser.text
     assert 'value="Мария"' in embedded.text
+    # Из расшифровки имя меняется через тот же маршрут, что и в отдельной форме.
+    assert f'data-speaker-rename-action="{path}"' in browser.text
+    assert f'data-speaker-rename-action="/desktop{path}"' in embedded.text
+    assert 'data-speaker-name-value="Мария"' in browser.text
 
     row, audits = asyncio.run(_speaker_name_state(client, meeting_id))
     assert row is not None
@@ -179,6 +183,7 @@ def test_viewer_cannot_rename_and_invalid_names_fail_closed(client) -> None:
 
     assert viewer_page.status_code == 200
     assert "data-speaker-name-form" not in viewer_page.text
+    assert "data-speaker-rename-open" not in viewer_page.text
     assert denied.status_code == 404
     assert invalid.status_code == 422
     row, _audits = asyncio.run(_speaker_name_state(client, meeting_id))

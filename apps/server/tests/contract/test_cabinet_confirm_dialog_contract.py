@@ -79,6 +79,10 @@ def test_unlinking_a_sign_in_method_asks_in_the_shared_dialog() -> None:
             "transcript search: case, yo-folding, navigation, no markup change, refresh passed",
         ),
         (
+            "speaker-inline-rename",
+            "speaker inline rename: keyboard, cancel, errors, save, all turns, search passed",
+        ),
+        (
             "meeting-list-search-loading",
             "meeting list search loading: rows stay, dimmed, no skeleton, no height jump passed",
         ),

@@ -253,7 +253,18 @@
       };
       const playbackUnchanged = recoverySignature(currentPlayback) === recoverySignature(nextPlayback);
       const playbackChanged = !playbackUnchanged;
-      const transcriptChanged = currentTranscript.innerHTML !== nextTranscript.innerHTML;
+      // Открытое у реплики окно имени спикера не считаем изменением расшифровки.
+      const transcriptMarkup = (node) => {
+        const copy = node.cloneNode(true);
+        copy.querySelectorAll("[data-speaker-inline-form]").forEach((inlineForm) => inlineForm.remove());
+        copy.querySelectorAll("[data-speaker-rename-open]").forEach((opener) => {
+          opener.removeAttribute("aria-controls");
+          opener.removeAttribute("data-speaker-rename-ready");
+          opener.setAttribute("aria-expanded", "false");
+        });
+        return copy.innerHTML;
+      };
+      const transcriptChanged = transcriptMarkup(currentTranscript) !== transcriptMarkup(nextTranscript);
       currentPlayback.dataset.playbackReason = nextPlayback.dataset.playbackReason || "";
       if (currentLiveStatus && nextLiveStatus && currentLiveStatus.textContent !== nextLiveStatus.textContent) {
         currentLiveStatus.textContent = nextLiveStatus.textContent || "";

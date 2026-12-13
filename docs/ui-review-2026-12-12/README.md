@@ -260,10 +260,10 @@ Windows-среде.
 
 | Статус | Число |
 |---|---|
-| исправлено | 37 |
+| исправлено | 38 |
 | отложено по решению владельца | 2 |
 | ждёт проверки владельцем | 6 |
-| не сделано, решения владельца нет | 7 |
+| не сделано, решения владельца нет | 6 |
 | **Всего находок** | **52** |
 
 ### б) По каждой находке
@@ -319,7 +319,7 @@ Windows-среде.
 | Х5 | Постоянное «всё готово» и дубль совета про микрофон | исправлено | `apps/macos/RecApp/Sources/Capture/CaptureControlViewCore.swift:126,316-330`; тесты `Shared/Tests/InterfaceCopyReviewTests.swift` (`testReadinessLineIsShownOnlyWhenSomethingNeedsFixing`, `testMicrophoneAdviceIsNotRepeatedWhenTheErrorBannerAlreadyHasIt`) |
 | Н1 | «Показать ещё» и подпись «Показаны последние 50» | исправлено | `cabinet/rendering.py:980-1005`; тесты `tests/unit/test_cabinet_web_shell.py:924`, `tests/contract/test_notifications_ui_contract.py:87` |
 | Н2 | macOS: меню «Запись», ⌘W, «Справка», ⌘Q при записи, значок в Dock | исправлено | Меню «Справка» (две существующие страницы сайта): `apps/macos/RecApp/Sources/AppShell/AppMenuBuilder.swift:13,205`, `AppShell/HelpLinks.swift`; меню значка в Dock и значок во время записи: `AppShell/AppLifecycleDelegate.swift:41,469`; тесты `Shared/Tests/AppMenuBuilderTests.swift` (`testHelpMenuIsLastAndLeadsToExistingHelpPages`, `testDockMenuMirrorsRecordingMenuStateAndNeverEnablesStopWithoutRecording`, `testDockBadgeShowsOnlyWhileRecordingIsRunning`). Меню «Запись», ⌘W и подтверждение ⌘Q — как раньше |
-| Н3 | Поиск по расшифровке; переименование спикера прямо в тексте | не сделано, решения владельца нет | Частично. Поиск по тексту расшифровки на странице встречи есть: `cabinet/static/cabinet/transcript-search.js`; тест `tests/browser/transcript-search.test.cjs`. Переименования спикера прямо в тексте нет, только отдельная форма (`cabinet/web_routes/speakers.py`) |
+| Н3 | Поиск по расшифровке; переименование спикера прямо в тексте | исправлено | Поиск по тексту: `cabinet/static/cabinet/transcript-search.js`; тест `tests/browser/transcript-search.test.cjs`. Переименование прямо в расшифровке: метка спикера в реплике — кнопка с подписью для чтения с экрана (`cabinet/rendering.py:2540-2580`, `_transcript_rename_targets`, `_render_transcript_speaker_label`), небольшое поле у реплики открывается в `cabinet/js/d0-detail-actions.js:134` (`openInlineSpeakerRename`: Enter сохраняет, Escape отменяет, фокус возвращается на метку), тексты ошибок — `d0-detail-actions.js:124`. Сохранение идёт тем же маршрутом `cabinet/web_routes/speakers.py`, с теми же правами, защитой CSRF и проверкой имени; новых маршрутов и миграций нет. Тесты: `tests/browser/speaker-inline-rename.test.cjs` (запуск из `tests/contract/test_cabinet_confirm_dialog_contract.py`), `tests/unit/test_cabinet_web_shell.py:2528`, `tests/integration/test_speaker_names.py:54`. Живой вид в браузере не проверялся |
 | Н4 | Единый диалог подтверждения; справка по горячим клавишам плеера | исправлено | Единый диалог подтверждения — как Д16; справка по горячим клавишам плеера: кнопка и окно в `cabinet/rendering.py` (`_render_available_playback`), открытие в `cabinet/js/70-meeting-detail-ui.js:735-738` (`data-playback-shortcuts-open`); иконки Lucide занесены в `docs/third-party-notices.md`. Тесты в `tests/browser/confirm-dialog.test.cjs` и `tests/contract/test_cabinet_confirm_dialog_contract.py` |
 | Н5 | Windows: защита от выключения, запуск при входе, кнопка микрофона в компактной панели | не сделано, решения владельца нет | Поиск по `apps/windows` и `apps/macos` на `WM_QUERYENDSESSION`, `ShutdownBlockReasonCreate`, `startupTask`, `SMAppService` пуст; компактная панель без микрофона: `apps/windows/RecApp/AppMain.cpp:1292-1295`. Задача T043 открыта |
 | Н6 | Админка: сообщения, пустые состояния, «Показано N из M», «Сбросить», «В кабинет», «Выйти» | исправлено | `admin/templates/admin/base.html` (форма «Выйти» с CSRF-токеном рядом с «В кабинет»), `admin/static/admin/admin.css`; `files.html:87-91`, `audit.html:96`; тесты `tests/integration/test_admin_web_forms.py` (`test_every_admin_page_has_a_protected_sign_out_form`, `:211,491,512`) |

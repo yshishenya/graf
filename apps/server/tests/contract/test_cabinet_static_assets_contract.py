@@ -2135,6 +2135,7 @@ class FakeElement {
   }
   querySelectorAll() { return []; }
   setAttribute(name, value) { this[name] = String(value); }
+  removeAttribute(name) { delete this[name]; }
 }
 const detail = new FakeElement("main");
 const player = new FakeElement("audio");

@@ -1270,7 +1270,14 @@ def _render_meeting_detail_content(
     speaker_palette = _speaker_palette(review.speakers)
     attribution_notice = _speaker_attribution_notice(review)
     transcript = trusted_component_html(
-        _render_transcript(transcript_rows, speaker_palette, result_view_proofs=result_view_proofs),
+        _render_transcript(
+            transcript_rows,
+            speaker_palette,
+            result_view_proofs=result_view_proofs,
+            rename_targets=_transcript_rename_targets(
+                review, embedded=embedded, shared_workspace_id=shared_workspace_id
+            ),
+        ),
         source="meeting_detail.transcript",
     )
     if "source_result_id" in parse_qs(urlsplit(poll_url or "").query):
@@ -2514,17 +2521,59 @@ def _render_transcript(
     speaker_palette: dict[str, int],
     *, public: bool = False,
     result_view_proofs: Mapping[str, str] | None = None,
+    rename_targets: Mapping[str, tuple[str, str]] | None = None,
 ) -> str:
     proofs = result_view_proofs or {}
+    targets = {} if public else (rename_targets or {})
     return "\n".join(
         f"""
           <article class="segment speaker-color-{speaker_palette.get(segment.speaker_key, 0)}" data-transcript-turn {"data-public-turn" if public else ""} data-source-segments="{escape(_transcript_source_segment_ids(segment))}" data-speaker-key="{escape(segment.speaker_key)}" data-start-seconds="{escape(str(segment.start_seconds))}" data-end-seconds="{escape(str(segment.end_seconds))}" tabindex="-1">
             {_render_timestamp(segment, public=public)}
-            <div class="speaker"><span class="dot" aria-hidden="true"></span><span class="speaker-label">{escape(_speaker_display_label(segment.speaker_label))}</span></div>
+            <div class="speaker"><span class="dot" aria-hidden="true"></span>{_render_transcript_speaker_label(segment, targets.get(segment.speaker_key))}</div>
             <div class="text"{_result_view_proof_attribute(proofs.get(f'transcript:{index}') if segment.text.strip() else None)}>{escape(segment.text)}</div>
           </article>
         """
         for index, segment in enumerate(segments)
+    )
+
+
+def _transcript_rename_targets(
+    review: MeetingReviewResponse,
+    *,
+    embedded: bool,
+    shared_workspace_id: UUID | None = None,
+) -> dict[str, tuple[str, str]]:
+    """Спикеры, которых можно переименовать прямо в расшифровке.
+
+    Адрес и права те же, что у отдельной формы имени спикера.
+    """
+    if not review.speakers.available or not review.speakers.can_rename:
+        return {}
+    shared_query = f"?workspace_id={shared_workspace_id}" if shared_workspace_id else ""
+    return {
+        speaker.speaker_key: (
+            f"{_base_path(embedded)}/{review.meeting.meeting_id}/speakers/{speaker.speaker_key}{shared_query}",
+            speaker.display_name or "",
+        )
+        for speaker in review.speakers.speakers
+        if speaker.can_rename
+    }
+
+
+def _render_transcript_speaker_label(
+    segment: TranscriptSegmentView | TranscriptSpeakerTurnView,
+    target: tuple[str, str] | None,
+) -> str:
+    label = escape(_speaker_display_label(segment.speaker_label))
+    if target is None:
+        return f'<span class="speaker-label">{label}</span>'
+    action, display_name = target
+    return (
+        f'<button type="button" class="speaker-rename" data-speaker-rename-open '
+        f'data-speaker-rename-action="{escape(action)}" data-speaker-name-value="{escape(display_name)}" '
+        f'aria-expanded="false" title="Переименовать спикера">'
+        f'<span class="speaker-label">{label}</span>'
+        f'<span class="sr-only"> — переименовать спикера</span></button>'
     )
 
 
