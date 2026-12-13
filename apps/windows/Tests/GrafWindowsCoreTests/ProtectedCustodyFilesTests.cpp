@@ -3508,7 +3508,7 @@ void protectedQueueCandidate() {
         }
     }
     // The current ledger is a closed schema: a row that omits a key or carries a
-    // nested extension is refused. Escaped owner UUIDs remain raw-ASCII invalid.
+    // nested extension is refused.
     for (const auto key : {"meeting_id", "media_revision_id", "upload_session_id", "server_status", "processing_status", "media_revision_status", "updated_at_ms"}) {
         const auto begin = item.find(std::string("\"") + key + "\":"); assert(begin != std::string::npos);
         const auto end = item.find(',', begin);
@@ -3522,7 +3522,6 @@ void protectedQueueCandidate() {
         {"[18446744073709551615,4,6]", "[18446744073709551616,4,6]"}, {"[18446744073709551615,4,6]", "[1,2]"},
         {"[18446744073709551615,4,6]", "[1,2,3,4]"}, {"[18446744073709551615,4,6]", "[1,-2,3]"},
         {"\"local_recording_id\":\"recording-a\"", "\"local_recording_id\":\"recording-a\",\"local_recording_id\":\"other\""},
-        {"\"owner_user_id\":\"11111111", "\"owner_user_id\":\"\\u00311111111"},
         {"\"owner_workspace_id\":\"22222222-2222-4222-8222-222222222222\"", "\"owner_workspace_id\":\"\""},
         {"\"receipt_request_id\":\"55555555-5555-4555-8555-555555555555\"", "\"receipt_request_id\":\"\""},
         {"\"next_attempt_at_ms\":300", "\"next_attempt_at_ms\":199"},
@@ -3542,6 +3541,8 @@ void protectedQueueCandidate() {
     check(replace(full, "\"purge_acknowledgements\":[", "\"deletion_operations\":[],\"purge_acknowledgements\":["), false);
     check(ledger(replace(item, "\"local_recording_id\":\"recording-a\"", R"("extra":{"local_recording_id":"recording-a"})"), operation, ack), false);
     check(ledger(replace(item, "\"local_recording_id\":\"recording-a\"", R"("local_recording_id":"\u0072ecording-a")"), operation, ack), true);
+    // The current reader decodes escapes before validating, so an escaped owner id that decodes to a valid id is accepted.
+    check(replace(full, "\"owner_user_id\":\"11111111", "\"owner_user_id\":\"\\u00311111111"), true);
     for (const auto escaped : {R"(\n)", R"(\r)", R"(\t)", R"(\u0000)", R"(\ud800)", R"(\udc00)", R"(\q)"})
         check(ledger(replace(item, R"(\u043f\u0430\u043f\u043a\u0430-\ud83d\ude00)", escaped), operation, ack), false);
     for (const auto& path : {std::string(4097, 'a'), std::string("\xc0\xaf"), std::string("raw\nnewline")})

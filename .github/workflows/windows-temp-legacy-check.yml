@@ -47,3 +47,35 @@ jobs:
           $testExit = $LASTEXITCODE
           if ($buildExit -ne 0) { throw 'Windows test build failed.' }
           if ($testExit -ne 0) { throw 'CTest failed.' }
+
+  baseline:
+    name: Temporary Windows baseline on master
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Build and run
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64 -vcvars_ver=14.44.35207 -winsdk=10.0.26100.0' | Out-Null
+          $compiler = Get-Command cl.exe -CommandType Application
+          $ffmpeg = "$env:RUNNER_TEMP/graf-ffmpeg-7.1.5-x64"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File apps/windows/scripts/build-graf-ffmpeg.ps1 `
+            -InstallDirectory $ffmpeg -BuildDirectory "$env:RUNNER_TEMP/graf-ffmpeg-7.1.5-work"
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg preparation failed.' }
+          $build = "$env:RUNNER_TEMP/graf-windows-build"
+          cmake -S apps/windows -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$($compiler.Source)" "-DGRAF_FFMPEG_ROOT=$ffmpeg"
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed.' }
+          $targets = @('NativeCaptureStorageIntegrationTests')
+          cmake --build $build --target @targets --parallel 2 -- -k 0
+          $buildExit = $LASTEXITCODE
+          ctest --test-dir $build -R '^(NativeProtectedDeletionApplication|NativeProtectedStartOwnerUnfinishedRestart|NativeProtectedRecoveryLivePlayback|NativeProtectedPendingStart|NativeProtectedMediaEngine|NativeProtectedShortMediaEngine|NativeProtectedPlaybackConsumer)$' --output-on-failure --timeout 300 -j2
+          $testExit = $LASTEXITCODE
+          if ($buildExit -ne 0) { throw 'Windows test build failed.' }
+          if ($testExit -ne 0) { throw 'CTest failed.' }
