@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 from twobrain_rec_server.config import Settings
 from twobrain_rec_server.db.models import BillingPlanVersion
 from twobrain_rec_server.main import create_app
+from twobrain_rec_server.public.macos_installer import MacosInstaller
 from twobrain_rec_server.public.offers import (
     PUBLIC_APPROVED_OFFER_VERSION,
     PublicOfferView,
@@ -443,6 +445,43 @@ def test_public_download_handoff_is_available(client) -> None:
     assert cards.statuses == {"macos": None, "windows": "planned"}
     assert sum(link.startswith("/static/public/downloads/graf.pkg?v=") for link in cards.links["macos"]) == 1
     assert cards.links["windows"] == []
+
+
+def test_public_download_page_shows_the_installer_version_and_size_it_can_prove(
+    client, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        "twobrain_rec_server.public.web.load_macos_installer",
+        lambda: MacosInstaller(version="2026.12.13.1", size_bytes=10_661_944),
+    )
+
+    response = client.get("/download")
+
+    assert response.status_code == 200
+    assert "Версия <span data-installer-version>2026.12.13.1</span>" in response.text
+    assert "<span data-installer-size>10,7 МБ</span>" in response.text
+
+
+def test_public_download_page_names_no_numbers_without_proof(client, monkeypatch) -> None:
+    monkeypatch.setattr("twobrain_rec_server.public.web.load_macos_installer", lambda: None)
+
+    response = client.get("/download")
+
+    assert response.status_code == 200
+    assert ">Скачать для macOS</a>" in response.text
+    assert "data-installer-facts" not in response.text
+    assert "МБ" not in response.text and "КБ" not in response.text
+
+
+def test_public_landing_hero_shows_a_product_illustration(client) -> None:
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert response.text.count("data-hero-product") == 1
+    assert re.search(r'role="img"\s+aria-label="Иллюстрация окна ГРАФ', response.text)
+    assert "Иллюстрация, а не снимок экрана" in response.text
+    for copy in ("Итоги", "Расшифровка", "Следующие действия", "Источник: 02:10"):
+        assert copy in response.text
 
 
 def test_public_legal_and_discovery_routes_are_available(client) -> None:

@@ -2,6 +2,9 @@
    template rendered without that context keeps the planned state. #}
 {% set windows_release = windows_release|default(none) %}
 {% set windows_store = windows_store|default(none) %}
+{# Версия и размер показываются только когда сервер прочитал их из самого
+   установщика; без этого страница не называет цифр. #}
+{% set macos_installer = macos_installer|default(none) %}
 <!doctype html>
 <html lang="ru">
   <head>
@@ -17,7 +20,7 @@
     {% else %}
     <meta
       name="description"
-      content="Скачайте ГРАФ для macOS. Версия для Windows появится позже."
+      content="Скачайте ГРАФ для macOS. Версии для Windows пока нет."
     >
     {% endif %}
     <meta name="theme-color" content="#0a0810">
@@ -57,7 +60,7 @@
             {% if windows_release or windows_store %}
             Сейчас доступны версии для macOS и Windows.
             {% else %}
-            Сейчас доступна версия для macOS. Windows — скоро.
+            Сейчас доступна версия для macOS. Версии для Windows пока нет.
             {% endif %}
           </p>
         </section>
@@ -73,9 +76,15 @@
                 <h3>macOS</h3>
               </div>
             </div>
-            <p class="platform-description">
-              Для Mac с Apple Silicon или Intel и macOS 14.5 или новее.
-            </p>
+            <div class="platform-description">
+              <p>Для Mac с Apple Silicon или Intel и macOS 14.5 или новее.</p>
+              {% if macos_installer %}
+              <p class="platform-file-facts" data-installer-facts>
+                Версия <span data-installer-version>{{ macos_installer.version }}</span>
+                · <span data-installer-size>{{ macos_installer.size_label }}</span>
+              </p>
+              {% endif %}
+            </div>
             <div class="platform-download-actions">
               <a
                 class="primary-cta platform-download-action"
@@ -151,12 +160,14 @@
             <div class="platform-name">
               <span class="platform-index" aria-hidden="true">02</span>
               <div>
-                <p class="eyebrow">Скоро</p>
+                <p class="eyebrow">Пока недоступно</p>
                 <h3>Windows</h3>
               </div>
             </div>
-            <p class="platform-description">Готовим версию для Windows.</p>
-            <span class="planned-status" aria-label="Windows: скоро">Скоро</span>
+            <p class="platform-description">
+              Версию для Windows мы готовим к выпуску через Microsoft Store.
+              Сейчас скачать ее нельзя. Когда она станет доступна, здесь появится ссылка.
+            </p>
           </article>
           {% endif %}
         </section>
