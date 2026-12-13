@@ -51,6 +51,10 @@ WRITERS = REQUIRED_WRITERS | OPTIONAL_WRITERS
 INITIALIZERS = frozenset({"rec-migrate", "rec-db-runtime-bootstrap", "rec-minio-init"})
 OPTIONAL_INITIALIZERS = frozenset({"rec-db-runtime-bootstrap"})
 INFRASTRUCTURE = frozenset({"rec-postgres", "rec-minio", "rec-temporal"})
+# Per-command ceiling of the one connection to the GRAF database used by the preflight
+# (it runs the retention catalog and access reads). Measured: the access read alone
+# takes 1-4 s depending on the machine. The whole-operation deadline still applies.
+RETENTION_READ_COMMAND_SECONDS = 30
 PRIVATE = "twobrain-rec-private"
 MEDIA = "twobrain-rec-media-private"
 SERVICE_NETWORKS = {
@@ -3515,17 +3519,27 @@ def _runtime_database_urls(settings):
 
 
 @asynccontextmanager
-async def _physical_connection(*, deadline, **kwargs):
+async def _physical_connection(*, deadline, command_limit=3, **kwargs):
+    """Open one bounded connection.
+
+    Connecting is limited to 3 seconds. Each command is limited by ``command_limit``
+    and never outlives the whole-operation ``deadline``.
+    """
     import asyncpg
 
-    remaining = min(3, deadline - time.monotonic())
+    _require(
+        isinstance(command_limit, (int, float)) and command_limit > 0,
+        "activation_operator_database_timeout",
+    )
+    left = deadline - time.monotonic()
+    remaining = min(3, left)
     _require(remaining > 0, "activation_operator_database_timeout")
     connection = None
     task = asyncio.create_task(
         asyncpg.connect(
             **kwargs,
             timeout=remaining,
-            command_timeout=remaining,
+            command_timeout=min(command_limit, left),
             ssl=False,
             server_settings={
                 "application_name": "graf-activation-preflight",
@@ -3595,6 +3609,9 @@ async def _runtime_databases(*, settings, password, host, snapshot, deadline, re
                 password=password,
                 database="twobrain_rec",
                 deadline=deadline,
+                # Only this connection runs the whole-catalog retention reads (1-4 s);
+                # the owner and role connections keep the 3 s command limit.
+                command_limit=RETENTION_READ_COMMAND_SECONDS,
             )
         )
         async with owner.transaction(readonly=True):
