@@ -454,6 +454,116 @@ def _ready_record(*, initial_raw: bytes, lock, binding, evidence, now: datetime)
     return record
 
 
+def _step_result(value, fields, reason):
+    """One verified step result: exactly the named fields, nothing extra."""
+    _require(isinstance(value, dict) and set(value) == set(fields), reason)
+    return value
+
+
+def _digest_value(value, reason) -> str:
+    _require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None, reason)
+    return value
+
+
+def _ready_inputs(*, backup_set, restore, retention, resources, runtime, now: datetime):
+    """Pure assembly of the ready arguments from real step results; writes nothing.
+
+    ``backup_set`` is the result of ``_verified_backup_set`` (two different copies).
+    ``restore``, ``retention`` and ``resources`` are the results of the restore
+    rehearsal with replay, the deletion check and the resource check, each with the
+    digest of its verified receipt and the moment it was verified. ``runtime`` is the
+    binding read from the actual runtime and database. Every part is checked against
+    the others here, so a copy taken from another build, database or schema, or a
+    restore of some other copy, never reaches ``_write_ready``. The result still has
+    to pass ``_ready_record`` and the application reader; this only refuses early and
+    names the part that does not fit.
+    """
+    _require(
+        isinstance(now, datetime)
+        and now.tzinfo is not None
+        and now.utcoffset() == UTC.utcoffset(now),
+        "activation_ready_arguments_invalid",
+    )
+    runtime = _step_result(runtime, READY_BINDING, "activation_ready_binding_invalid")
+    binding = _ready_binding(runtime)
+    _step_result(backup_set, {"latest", "companion"}, "activation_ready_backup_invalid")
+    copies = []
+    for key in ("latest", "companion"):
+        copy = backup_set[key]
+        _require(
+            isinstance(copy, dict)
+            and {"manifest_sha256", "manifest"} <= set(copy)
+            and isinstance(copy["manifest"], dict),
+            "activation_ready_backup_invalid",
+        )
+        _digest_value(copy["manifest_sha256"], "activation_ready_backup_invalid")
+        copies.append(copy)
+    latest, companion = copies
+    manifest = latest["manifest"]
+    _require(
+        latest["manifest_sha256"] != companion["manifest_sha256"]
+        and _timestamp(companion["manifest"].get("finished_at"))
+        < _timestamp(manifest.get("finished_at")),
+        "activation_ready_backup_not_distinct",
+    )
+    # The copy must come from this very build, cluster, database and schema.
+    _require(
+        isinstance(manifest.get("binding"), dict)
+        and all(manifest["binding"].get(key) == binding[key] for key in BACKUP_BINDING)
+        and set(manifest["binding"]) == BACKUP_BINDING
+        and manifest.get("schema_revision") == binding["schema_revision"],
+        "activation_ready_backup_binding_mismatch",
+    )
+    for step, name in ((restore, "restore"), (retention, "retention"), (resources, "resource")):
+        _step_result(
+            step,
+            {"receipt_sha256", "verified_at"}
+            | ({"backup_manifest_sha256"} if name == "restore" else set()),
+            f"activation_ready_{name}_invalid",
+        )
+        _digest_value(step["receipt_sha256"], f"activation_ready_{name}_invalid")
+        _require(
+            isinstance(step["verified_at"], datetime)
+            and step["verified_at"].tzinfo is not None
+            and step["verified_at"].utcoffset() == UTC.utcoffset(step["verified_at"])
+            and step["verified_at"] <= now,
+            f"activation_ready_{name}_invalid",
+        )
+    # A restore counts only for one of the two verified copies, never for another one.
+    _require(
+        restore["backup_manifest_sha256"] in {latest["manifest_sha256"], companion["manifest_sha256"]},
+        "activation_ready_restore_copy_mismatch",
+    )
+    evidence = dict(
+        backup_manifest_sha256=latest["manifest_sha256"],
+        backup_finished_at=_timestamp(manifest["finished_at"]),
+        disposition_coverage_sha256=_digest_value(
+            manifest.get("disposition_coverage_sha256"), "activation_ready_backup_invalid"
+        ),
+        roles_sha256=_digest_value(manifest.get("roles_sha256"), "activation_ready_backup_invalid"),
+        ledger_invariants_sha256=_digest_value(
+            manifest.get("ledger_invariants_sha256"), "activation_ready_backup_invalid"
+        ),
+        restore_receipt_sha256=restore["receipt_sha256"],
+        restore_verified_at=restore["verified_at"],
+        retention_receipt_sha256=retention["receipt_sha256"],
+        retention_verified_at=retention["verified_at"],
+        resource_guard_sha256=resources["receipt_sha256"],
+        resource_verified_at=resources["verified_at"],
+    )
+    _require(
+        set(evidence) == READY_EVIDENCE_DIGESTS | READY_EVIDENCE_TIMES,
+        "activation_ready_evidence_invalid",
+    )
+    for key, maximum in TIME_LIMITS.items():
+        age = (now - evidence[key]).total_seconds()
+        _require(
+            0 <= age < maximum or (key == "restore_verified_at" and age == maximum),
+            "activation_evidence_stale",
+        )
+    return binding, evidence
+
+
 def _withdraw_ready(fence) -> None:
     """Close admission after a published record could not be proven.
 
