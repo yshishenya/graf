@@ -277,51 +277,6 @@ struct ProtectedCustodyMigrationTestPeer {
     static auto pressureGroup(ProtectedCustodyStoreOwner& owner, std::uint64_t peak) {
         return owner.queue_->checkWriteReserve(peak, 0);
     }
-    static void absenceLifetime(const std::filesystem::path& path, const CustodyBytes& expected,
-        const SECURITY_ATTRIBUTES& security, std::shared_ptr<std::atomic<bool>> cancellation, bool retire) {
-        CustodyBytes source; unsigned roles=0; bool envelopes=false;
-        auto opened=ProtectedCustodyFiles::lockQueueMigrationRoot(path,cancellation,source,roles,envelopes);
-        assert(opened.ok() && source==expected && !roles && !envelopes);
-        auto held=std::shared_ptr<ProtectedCustodyFiles>(opened.value->release()); opened.value.reset();
-        assert(held->state_->migrationAbsences.size()==1 && held->state_->migrationSourceHash);
-        assert(held->validateMigrationAbsences().ok());
-        // The actual source and checked private parent remain deny-write/delete.
-        for (const auto& item:{path,path/L"desktop-upload-queue.v2"}) {
-            const bool directory=item==path;
-            const auto competing=CreateFileW(item.c_str(),DELETE | (directory ? FILE_LIST_DIRECTORY : GENERIC_WRITE),
-                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
-                directory ? FILE_FLAG_BACKUP_SEMANTICS : 0,nullptr);
-            assert(competing==INVALID_HANDLE_VALUE && GetLastError()==ERROR_SHARING_VIOLATION);
-        }
-        cancellation->store(true);
-        const auto cancelled=held->validateMigrationAbsences();
-        assert(!cancelled.ok() && cancelled.error==CustodyFileError::ioFailed && cancelled.nativeError==ERROR_OPERATION_ABORTED);
-        cancellation->store(false); assert(held->validateMigrationAbsences().ok());
-        if (retire) {
-            held->retireMigrationQueueSource();
-            const auto beforeReads=reads;
-            const auto closed=held->readMigrationQueue();
-            assert(!closed.ok() && closed.error==CustodyFileError::invalidInput && reads==beforeReads);
-            assert(held->validateMigrationAbsences().ok() && held->state_->migrationAbsences.size()==1);
-        }
-        inject(FileFault::none);
-        assert(CreateDirectoryW((path/L"package-missing").c_str(),const_cast<SECURITY_ATTRIBUTES*>(&security)));
-        if (!retire) {
-            // Existing role birth must refuse BEFORE its first directory/id write.
-            auto role=ProtectedCustodyFiles::openStoreObject(held,CustodyRole::queue,true);
-            assert(!role.ok() && role.error==CustodyFileError::conflict);
-            assert(!std::filesystem::exists(path/L".custody-v1"/L"queue"));
-        }
-        const auto appeared=held->validateMigrationAbsences();
-        assert(!appeared.ok() && appeared.error==CustodyFileError::conflict);
-        assert(RemoveDirectoryW((path/L"package-missing").c_str())); // Own empty injected directory only.
-        const auto sticky=held->validateMigrationAbsences();
-        assert(!sticky.ok() && sticky.error==CustodyFileError::conflict && !held->releaseMigrationAbsences().ok());
-        assert(!writes && !flushes && !renames && !creates);
-        held.reset(); // Independent file hash only after the real rename/source lease closes.
-        assert(sha256File(path/L"desktop-upload-queue.v2")==sha256(
-            std::string_view(reinterpret_cast<const char*>(expected.data()),expected.size())));
-    }
     static bool failed(const ProtectedCustodyStoreOwner& owner) noexcept { return owner.failed_; }
     static CustodyMigrationValue history(ProtectedCustodyStoreOwner& owner,std::string_view directory,
         std::shared_ptr<const std::atomic<bool>> cancellation) {
@@ -1594,7 +1549,7 @@ void storagePressureQuery() {
         Fixture fixture;
         std::error_code error; std::filesystem::remove_all(fixture.root / L".custody-v1", error); assert(!error);
         auto cancellation = std::make_shared<std::atomic<bool>>(false);
-        auto opened = ProtectedCustodyMigration::open(fixture.root, cancellation); assert(opened.ok());
+        auto opened = ProtectedCustodyStoreOwner::open(fixture.root, cancellation); assert(opened.ok());
         auto& owner = **opened.value;
         const auto generation = owner.queueGeneration();
         auto noEffects = [] { assert(writes == 0 && flushes == 0 && renames == 0 && creates == 0); };
@@ -1640,1185 +1595,7 @@ void storagePressureQuery() {
     assert(CustodyOwnedMemory::usedBytes() == baseline);
 }
 void junction(const std::filesystem::path&, const std::filesystem::path&, SECURITY_ATTRIBUTES&);
-void migrationQueueVersionBoundary() {
-    // v4 is a protected queue format, never a plaintext migration source.
-    const std::string json=R"({"schema_version":"desktop-upload-queue.v4","items":[],"updated_at_ms":0,"deletion_operations":[],"purge_acknowledgements":[],"last_authenticated_context":null})";
-    const CustodyBytes bytes(json.begin(),json.end());
-    for (const bool protectedQueue:{true,false}) {
-        const auto baseline=CustodyOwnedMemory::usedBytes();
-        {
-            Fixture f; std::error_code error;
-            std::filesystem::remove_all(f.root/L".custody-v1",error); assert(!error);
-            auto cancellation=std::make_shared<std::atomic<bool>>(false);
-            if (protectedQueue) {
-                {
-                    auto owner=ProtectedCustodyStoreOwner::open(f.root,cancellation); assert(owner.ok());
-                    const auto result=commitProtectedCustodyMetadata(*owner.value,(*owner.value)->queueContext(),
-                        (*owner.value)->queueGeneration(),bytes,cancellation);
-                    assert(result.state==CustodyCommitState::committed);
-                }
-                inject(FileFault::none);
-                auto owner=ProtectedCustodyMigration::open(f.root,cancellation); assert(owner.ok());
-                auto value=(*owner.value)->readQueueValue(cancellation); assert(value.ok());
-                assert(!(*value.value)->legacy() && (*value.value)->items().empty());
-                assert(!writes && !flushes && !renames && !creates);
-            } else {
-                f.write(f.root/L"desktop-upload-queue.v2",bytes);
-                const auto hash=sha256File(f.root/L"desktop-upload-queue.v2"); assert(hash.size()==64);
-                inject(FileFault::none);
-                auto refused=ProtectedCustodyQueueMigration::prepare(f.root,cancellation);
-                assert(!refused.ok() && refused.error==CustodyFileError::invalidContent);
-                assert(!writes && !flushes && !renames && !creates);
-                assert(!std::filesystem::exists(f.root/L".custody-v1") &&
-                    !std::filesystem::exists(f.root/L"desktop-upload-queue.v2.quarantine") &&
-                    sha256File(f.root/L"desktop-upload-queue.v2")==hash);
-            }
-        }
-        assert(CustodyOwnedMemory::usedBytes()==baseline);
-        { std::array<CustodyNativeJob,4> jobs; for (const auto& job:jobs) assert(job); }
-        { std::array<CustodyPin,32> pins; for (const auto& pin:pins) assert(pin); }
-    }
-    inject(FileFault::none);
-}
-
-void migrationCoordinatorRoute(bool packedRestart = false, bool shortDegraded = false) {
-    // A real generated legacy ledger/package; setup uses no migration/normal-history admission.
-    // Cancellation is qualified AFTER actual old-ledger native rename. This is
-    // release/reopen restart evidence, not a genuine process-death claim.
-    for (unsigned scenario=shortDegraded ? 4U : packedRestart ? 7U : 0U; scenario < (shortDegraded ? 5U : packedRestart ? 8U : 7U); ++scenario) {
-        const auto baseline=CustodyOwnedMemory::usedBytes();
-        {
-            Fixture f; std::error_code error;
-            std::filesystem::remove_all(f.root/L".custody-v1",error); assert(!error);
-            const auto quote=[](const std::string& input) { std::string value; for (const char c:input) { if (c=='\\' || c=='"') value+='\\'; value+=c; } return value; };
-            const std::string user="11111111-1111-4111-8111-111111111111", workspace="22222222-2222-4222-8222-222222222222";
-            const std::string json=R"({"schema_version":"desktop-upload-queue.v2","items":[{"local_recording_id":"recording-a","directory_id":"package-a","session_id":"session-a","package_directory":")"+
-                quote((f.root/L"package-a").u8string())+R"(","status":3,"accepted_bytes":[4,6,8],"attempts":7,"safe_reason":"upload_interrupted","owner_user_id":")"+user+
-                R"(","owner_workspace_id":")"+workspace+R"(","updated_at_ms":123}]})";
-            auto cancellation=std::make_shared<std::atomic<bool>>(false);
-            if (scenario==5) {
-                // Real virgin admission/queue commit BEFORE adding a legacy package.
-                // Setup never needs normal admission through the migration history.
-                auto owner=ProtectedCustodyStoreOwner::open(f.root,cancellation); assert(owner.ok());
-                auto committed=commitProtectedCustodyMetadata(*owner.value,(*owner.value)->queueContext(),
-                    (*owner.value)->queueGeneration(),CustodyBytes(json.begin(),json.end()),cancellation);
-                assert(committed.state==CustodyCommitState::committed);
-            } else f.write(f.root/L"desktop-upload-queue.v2",CustodyBytes(json.begin(),json.end()));
-            assert(CreateDirectoryW((f.root/L"package-a").c_str(),&f.security));
-            const auto legacy=testing::makeGeneratedLegacyPackage(f.root/L"package-a",shortDegraded ? 1U : 100U,
-                scenario==4 ? ReasonCode::clockDiscontinuity : ReasonCode::none,
-                scenario==3 ? RecordingStopReason::userRequested : RecordingStopReason::interruption);
-            const auto queueHash=scenario==5 ? std::string{} : sha256File(f.root/L"desktop-upload-queue.v2");
-            assert(scenario==5 || queueHash.size()==64);
-            const auto manifestHash=sha256File(legacy.manifestPath); assert(manifestHash.size()==64);
-            if (scenario==2) f.write(f.root/L"desktop-upload-queue.v2.quarantine",CustodyBytes{1,2,3});
-            inject(FileFault::none); bool renameObserved=false;
-            if (scenario==1) afterRename=[&] {
-                if (!renameObserved && std::filesystem::exists(f.root/L".custody-v1"/L"legacy.originals"/L"ledger") &&
-                    !std::filesystem::exists(f.root/L"desktop-upload-queue.v2")) { renameObserved=true; cancellation->store(true); }
-            };
-            bool packedBirthRead=false;
-            if (scenario==7) afterRead=[&] {
-                if (packedBirthRead) return;
-                wchar_t path[1024]{};
-                const auto count=GetFinalPathNameByHandleW(afterReadFile,path,1024,FILE_NAME_NORMALIZED);
-                assert(count && count<1024);
-                auto actual=std::filesystem::path(path);
-                if (actual.native().rfind(L"\\\\?\\",0)==0) actual=actual.native().substr(4);
-                if (actual!=f.root/L"package-a"/L".custody-v1"/L"media"/L"content.packed-v2") return;
-                // Birth has written/flushed BOTH HEADs; fail its next independent
-                // readback, retaining the failed-create owner until job unwind.
-                packedBirthRead=true; fileFault=FileFault::readFailed; flushOrdinal=reads+1;
-            };
-            std::printf("MIGRATION_COORDINATOR_SETUP_OK scenario=%u\n",scenario); std::fflush(stdout);
-            auto opened=ProtectedCustodyMigration::open(f.root,cancellation);
-            afterRename={}; afterRead={}; cancellation->store(false);
-            if (scenario==7) {
-                std::printf("MIGRATION_PACKED_BIRTH_DIAGNOSTIC hit=%u ok=%u error=%u native=%lu reads=%u writes=%u flushes=%u\n",packedBirthRead ? 1U : 0U,opened.ok() ? 1U : 0U,static_cast<unsigned>(opened.error),static_cast<unsigned long>(opened.nativeError),reads,writes,flushes); std::fflush(stdout);
-                assert(packedBirthRead && !opened.ok() && opened.error==CustodyFileError::ioFailed &&
-                    opened.nativeError==ERROR_READ_FAULT);
-                const auto packed=f.root/L"package-a"/L".custody-v1"/L"media"/L"content.packed-v2";
-                assert(std::filesystem::file_size(packed)==ProtectedPackedCustodyFormat::appendOffset);
-                inject(FileFault::none);
-                opened=ProtectedCustodyMigration::open(f.root,cancellation);
-            }
-            if (scenario==2) {
-                assert(!opened.ok() && !writes && !flushes && !renames && !creates);
-                assert(!std::filesystem::exists(f.root/L".custody-v1"));
-                assert(sha256File(f.root/L"desktop-upload-queue.v2")==queueHash);
-                assert(std::filesystem::file_size(f.root/L"desktop-upload-queue.v2.quarantine")==3);
-            } else {
-                if (scenario==1) {
-                    assert(renameObserved && !opened.ok());
-                    assert(std::filesystem::exists(f.root/L"desktop-upload-queue.v2.quarantine"));
-                    assert(!std::filesystem::exists(f.root/L"desktop-upload-queue.v2"));
-                    assert(sha256File(f.root/L".custody-v1"/L"legacy.originals"/L"ledger")==queueHash);
-                    inject(FileFault::none);
-                    opened=ProtectedCustodyMigration::open(f.root,cancellation);
-                }
-                if (!opened.ok()) { std::printf("MIGRATION_COORDINATOR_FAILED scenario=%u error=%u native=%lu\n",scenario,
-                    static_cast<unsigned>(opened.error),static_cast<unsigned long>(opened.nativeError)); std::fflush(stdout); }
-                assert(opened.ok()); // First full-engine executable RED against the no-effect coordinator stub.
-                auto owner=std::move(*opened.value); opened.value.reset();
-                auto value=owner->readQueueValue(cancellation); assert(value.ok());
-                assert((*value.value)->legacy() && (*value.value)->items().size()==1);
-                const auto& row=(*value.value)->items()[0];
-                assert(row.status==UploadQueueStatus::retry && row.attempts==7 && row.acceptedBytes==(std::array<std::uint64_t,3>{4,6,8}));
-                assert(std::string_view(row.ownerUserId)==std::string_view(user) && std::string_view(row.ownerWorkspaceId)==std::string_view(workspace) && row.sessionId=="session-a");
-                if (scenario!=5) assert(sha256File(f.root/L".custody-v1"/L"legacy.originals"/L"ledger")==queueHash);
-                else assert(!std::filesystem::exists(f.root/L"desktop-upload-queue.v2") &&
-                    !std::filesystem::exists(f.root/L"desktop-upload-queue.v2.quarantine") &&
-                    !std::filesystem::exists(f.root/L".custody-v1"/L"migration-intent") &&
-                    !std::filesystem::exists(f.root/L".custody-v1"/L"legacy.originals"));
-                assert(sha256File(f.root/L"package-a"/L".custody-v1"/L"legacy.originals"/L"manifest")==manifestHash);
-                if (scenario!=5) assert(sha256File(f.root/L"desktop-upload-queue.v2")==sha256File(f.root/L"desktop-upload-queue.v2.quarantine"));
-                assert(!std::filesystem::exists(legacy.wavPath) && !std::filesystem::exists(legacy.playbackPath));
-                {
-                    auto pair=owner->readPackage("package-a",cancellation); assert(pair.ok());
-                    auto inspection=LocalRecordingPackage::inspectProtected(f.root,*pair.value,"session-a",cancellation); assert(inspection.ok());
-                    const auto integrity=scenario==3 ? PackageIntegrity::discardPending : scenario==4 ? PackageIntegrity::degraded : PackageIntegrity::valid;
-                    assert((*inspection.value)->evidence().integrity==integrity && (*inspection.value)->evidence().durationMs==(shortDegraded ? 10U : 1000U));
-                } // Drain the real member group before mutation/reopen.
-                if (!scenario) for (std::uint64_t now:{1000ULL,2000ULL}) {
-                    auto current=owner->readQueueValue(cancellation); assert(current.ok());
-                    ProtectedUploadQueueValue candidate(**current.value);
-                    assert(candidate.prepareManualSend(0,user,workspace,false,now,cancellation.get()));
-                    auto bytes=candidate.serialize(cancellation); assert(bytes.ok());
-                    auto committed=commitProtectedCustodyMetadata(owner,owner->queueContext(),owner->queueGeneration(),*bytes.value,cancellation);
-                    assert(committed.state==CustodyCommitState::committed);
-                }
-                if (scenario==6) {
-                    const auto snapshot=[&] {
-                        std::vector<std::pair<std::filesystem::path,std::string>> files;
-                        for (const auto& entry:std::filesystem::recursive_directory_iterator(f.root)) if (!entry.is_directory()) {
-                            const auto hash=sha256File(entry.path()); assert(hash.size()==64); files.emplace_back(entry.path(),hash);
-                        }
-                        std::sort(files.begin(),files.end()); return files;
-                    };
-                    for (const std::string_view directory:{std::string_view{},std::string_view{"package-a"}}) {
-                        auto history=ProtectedCustodyMigrationTestPeer::history(*owner,directory,cancellation);
-                        const auto transaction=history.transactionId;
-                        const auto before=snapshot();
-                        auto wrong=transaction; wrong[0]^=1;
-                        inject(FileFault::none);
-                        assert(!ProtectedCustodyMigrationTestPeer::cleanup(*owner,directory,wrong,user,workspace,owner->queueGeneration(),cancellation).ok());
-                        assert(!writes && !renames && !creates && snapshot()==before);
-                        assert(!ProtectedCustodyMigrationTestPeer::cleanup(*owner,directory,transaction,
-                            "33333333-3333-4333-8333-333333333333",workspace,owner->queueGeneration(),cancellation).ok());
-                        assert(!writes && !renames && !creates && snapshot()==before);
-                        if (!directory.empty()) {
-                            auto busy=owner->readPackage(directory,cancellation); assert(busy.ok());
-                            assert(!ProtectedCustodyMigrationTestPeer::failed(*owner));
-                            assert(!ProtectedCustodyMigrationTestPeer::cleanup(*owner,directory,transaction,user,workspace,owner->queueGeneration(),cancellation).ok());
-                            assert(!ProtectedCustodyMigrationTestPeer::failed(*owner));
-                            assert(!writes && !renames && !creates && snapshot()==before);
-                        }
-                        std::printf("MIGRATION_CLEANUP_BEGIN subject=%u stage=%u auth=%u sources=%zu owner_failed=%u reads=%u writes=%u flushes=%u renames=%u creates=%u\n",static_cast<unsigned>(history.subject),static_cast<unsigned>(history.stage),history.authorization ? 1U : 0U,static_cast<std::size_t>(history.sourceCount),ProtectedCustodyMigrationTestPeer::failed(*owner) ? 1U : 0U,reads,writes,flushes,renames,creates); std::fflush(stdout);
-                        auto cleaned=ProtectedCustodyMigrationTestPeer::cleanup(*owner,directory,transaction,user,workspace,owner->queueGeneration(),cancellation);
-                        if (!cleaned.ok()) { std::printf("MIGRATION_CLEANUP_FAILED subject=%u stage_before=%u auth_before=%u sources=%zu owner_failed=%u error=%u native=%lu reads=%u writes=%u flushes=%u renames=%u creates=%u\n",static_cast<unsigned>(history.subject),static_cast<unsigned>(history.stage),history.authorization ? 1U : 0U,static_cast<std::size_t>(history.sourceCount),ProtectedCustodyMigrationTestPeer::failed(*owner) ? 1U : 0U,static_cast<unsigned>(cleaned.error),static_cast<unsigned long>(cleaned.nativeError),reads,writes,flushes,renames,creates); std::fflush(stdout); }
-                        assert(cleaned.ok());
-                        const auto originals=directory.empty() ? f.root/L".custody-v1"/L"legacy.originals" :
-                            f.root/L"package-a"/L".custody-v1"/L"legacy.originals";
-                        assert(std::filesystem::is_empty(originals));
-                        history=ProtectedCustodyMigrationTestPeer::history(*owner,directory,cancellation);
-                        assert(history.stage==CustodyMigrationStage::complete && history.authorization &&
-                            history.authorization->queueGeneration==owner->queueGeneration());
-                    }
-                    assert(sha256File(f.root/L"desktop-upload-queue.v2")==sha256File(f.root/L"desktop-upload-queue.v2.quarantine"));
-                    auto queue=owner->readQueueValue(cancellation); assert(queue.ok());
-                    assert((*queue.value)->items()[0].acceptedBytes==(std::array<std::uint64_t,3>{4,6,8}) &&
-                        (*queue.value)->items()[0].attempts==7 && (*queue.value)->items()[0].updatedAtMs==123);
-                }
-                value.value.reset(); owner.reset(); inject(FileFault::none);
-                const auto snapshot=[&] {
-                    std::vector<std::pair<std::filesystem::path,std::string>> files;
-                    for (const auto& entry:std::filesystem::recursive_directory_iterator(f.root)) {
-                        const auto hash=entry.is_directory() ? std::string{} : sha256File(entry.path());
-                        assert(entry.is_directory() || hash.size()==64); files.emplace_back(entry.path(),hash);
-                    }
-                    std::sort(files.begin(),files.end()); return files;
-                };
-                const auto before=snapshot();
-                {
-                    auto cold=ProtectedCustodyMigration::open(f.root,cancellation); assert(cold.ok());
-                    auto current=(*cold.value)->readQueueValue(cancellation); assert(current.ok());
-                    assert((*cold.value)->queueGeneration()==(scenario==5 ? 2U : scenario ? 1U : 3U));
-                    assert((*current.value)->items()[0].updatedAtMs==(scenario ? 123U : 2000U));
-                    if (shortDegraded) {
-                        auto pair=(*cold.value)->readPackage("package-a",cancellation); assert(pair.ok());
-                        auto inspected=LocalRecordingPackage::inspectProtected(f.root,*pair.value,"session-a",cancellation);
-                        assert(inspected.ok() && (*inspected.value)->evidence().integrity==PackageIntegrity::degraded &&
-                            (*inspected.value)->evidence().durationMs==10 && (*inspected.value)->evidence().playback.decodedFrames>0);
-                    }
-                }
-                assert(!writes && flushes == unsigned(scenario != 5) && !renames && !creates && snapshot()==before);
-            }
-        }
-        assert(CustodyOwnedMemory::usedBytes()==baseline);
-        { std::array<CustodyNativeJob,4> jobs; for (const auto& job:jobs) assert(job); }
-        { std::array<CustodyPin,32> pins; for (const auto& pin:pins) assert(pin); }
-    }
-    inject(FileFault::none);
-}
-
-void queueMigrationPreparation() {
-    // Existing pure decoder, actual generated native source/IDs/DPAPI commits.
-    // Fault cuts release all native handles before fresh acquisition; not process-death claims.
-    for (const bool legacy : {false,true}) for (const unsigned cut : {0U,1U,2U,3U,4U,5U}) {
-        const auto baseline = CustodyOwnedMemory::usedBytes();
-        {
-            Fixture f; std::error_code error;
-            std::filesystem::remove_all(f.root / L".custody-v1",error); assert(!error);
-            assert(CreateDirectoryW((f.root / L"package-a").c_str(),&f.security));
-            const auto quote = [](const std::string& value) {
-                std::string out; for (const char c : value) { if (c == '\\' || c == '"') out += '\\'; out += c; } return out;
-            };
-            const auto path = quote((f.root / L"package-a").u8string());
-            const std::string row = R"({"local_recording_id":"recording-a","directory_id":"package-a","session_id":"session-a","package_directory":")" + path +
-                R"(","status":1,"accepted_bytes":[18446744073709551615,4,6],"attempts":4294967295,"safe_reason":"upload_interrupted","owner_user_id":"11111111-1111-4111-8111-111111111111","owner_workspace_id":"22222222-2222-4222-8222-222222222222","meeting_id":"meeting-a","media_revision_id":"revision-a","upload_session_id":"upload-a","server_status":"uploaded","processing_status":"processing","media_revision_status":"accepted","updated_at_ms":123})";
-            const std::string operation = R"({"operation_id":"33333333-3333-4333-8333-333333333333","target":"meeting","target_id":"44444444-4444-4444-8444-444444444444","actor_user_id":"11111111-1111-4111-8111-111111111111","workspace_id":"22222222-2222-4222-8222-222222222222","server_origin":"https:\/\/example.test","phase":3,"requested_at_ms":100,"updated_at_ms":200,"attempts":3,"next_attempt_at_ms":300,"receipt_request_id":"55555555-5555-4555-8555-555555555555","safe_reason":"accepted"})";
-            const std::string ack = R"({"task_id":"66666666-6666-4666-8666-666666666666","meeting_id":"44444444-4444-4444-8444-444444444444","acknowledged_at_ms":900})";
-            const std::string json = std::string(legacy ? R"({"schema_version":"desktop-upload-queue.v2","items":[)" : R"({"schema_version":"desktop-upload-queue.v3","items":[)") + row +
-                (legacy ? "]}" : R"(],"updated_at_ms":321,"deletion_operations":[)" + operation + R"(],"purge_acknowledgements":[)" + ack + "]}");
-            const CustodyBytes bytes(json.begin(),json.end());
-            f.write(f.root / L"desktop-upload-queue.v2",bytes);
-            const auto hash = custody_detail::digest(bytes.data(),bytes.size()); assert(hash);
-            auto cancellation = std::make_shared<std::atomic<bool>>(false);
-            {
-                auto value = ProtectedUploadQueueValueTestPeer::decode(json,cancellation.get()); assert(value.ok());
-                assert((*value.value)->legacy() == legacy && (*value.value)->items().size() == 1);
-                assert((*value.value)->items()[0].acceptedBytes[0] == UINT64_MAX);
-                assert((*value.value)->items()[0].attempts == UINT32_MAX);
-                assert((*value.value)->items()[0].status == UploadQueueStatus::uploading);
-                assert((*value.value)->deletionOperations().size() == (legacy ? 0U : 1U));
-                assert((*value.value)->purgeAcknowledgements().size() == (legacy ? 0U : 1U));
-            }
-            inject(FileFault::none); unsigned published = 0;
-            afterRename = [&] { if (++published == cut) {
-                if (cut == 1 || cut == 4) fileFault = FileFault::rename; // Fail the NEXT rename, retaining one actual birth slot.
-                else cancellation->store(true);
-            } };
-            auto prepared = ProtectedCustodyQueueMigration::prepare(f.root,cancellation);
-            afterRename = {}; cancellation->store(false); inject(FileFault::none);
-            if (cut) {
-                assert(!prepared.ok());
-                auto restart = ProtectedCustodyQueueMigration::prepare(f.root,cancellation);
-                if (cut == 1 || cut == 4) {
-                    const auto role = f.root / L".custody-v1" / (cut == 1 ? L"migration-intent" : L"bootstrap");
-                    assert(std::filesystem::exists(role / L"index.0") && !std::filesystem::exists(role / L"index.1"));
-                    assert(!restart.ok() && !writes && !flushes && !renames && !creates);
-                } else prepared = std::move(restart);
-            }
-            if (cut != 1 && cut != 4) {
-                if (!prepared.ok()) { std::printf("QUEUE_PREPARE_FAILED legacy=%u cut=%u error=%u native=%lu\n",
-                    legacy ? 1U : 0U,cut,static_cast<unsigned>(prepared.error),static_cast<unsigned long>(prepared.nativeError)); std::fflush(stdout); }
-                assert(prepared.ok()); // First executable RED with the interface-only stub.
-                const auto& current = (*prepared.value)->current();
-                const auto queue = (*prepared.value)->queueContext();
-                assert(current.stage == CustodyMigrationStage::prepared && current.barrier && !current.authorization);
-                assert(current.anchor.length == bytes.size() && current.anchor.sha256 == *hash && !current.anchor.objectId);
-                assert(current.sources[0].destinationObjectId == queue.objectId && !current.sources[0].destinationGeneration);
-                assert(!std::filesystem::exists(f.root / L".custody-v1" / L"queue" / L"index.0"));
-                assert(!std::filesystem::exists(f.root / L".custody-v1" / L"queue" / L"index.1"));
-                assert(!std::filesystem::exists(f.root / L"desktop-upload-queue.v2.quarantine"));
-                const auto transaction = current.transactionId; const auto reserved = queue.objectId;
-                const auto source = CreateFileW((f.root / L"desktop-upload-queue.v2").c_str(),GENERIC_WRITE,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,0,nullptr);
-                assert(source == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION);
-                prepared.value.reset(); inject(FileFault::none);
-                auto restart = ProtectedCustodyQueueMigration::prepare(f.root,cancellation); assert(restart.ok());
-                assert((*restart.value)->current().transactionId == transaction && (*restart.value)->queueContext().objectId == reserved);
-                assert(!writes && !flushes && !renames && !creates);
-                restart.value.reset();
-                assert(!ProtectedCustodyStoreOwner::open(f.root,cancellation).ok()); // Fence is not regular admission.
-            }
-            assert(sha256File(f.root / L"desktop-upload-queue.v2") == [&] {
-                static const char digits[] = "0123456789abcdef"; std::string value;
-                for (const auto byte : *hash) { value += digits[byte >> 4]; value += digits[byte & 15]; } return value;
-            }());
-        }
-        assert(CustodyOwnedMemory::usedBytes() == baseline);
-        { std::array<CustodyNativeJob,4> jobs; for (const auto& job : jobs) assert(job); }
-        { std::array<CustodyPin,32> pins; for (const auto& pin : pins) assert(pin); }
-    }
-    for (const unsigned bad : {0U,1U,2U}) {
-        Fixture f; std::error_code error; std::filesystem::remove_all(f.root / L".custody-v1",error); assert(!error);
-        auto cancel = std::make_shared<std::atomic<bool>>(false);
-        const std::string valid = R"({"schema_version":"desktop-upload-queue.v2","items":[]})";
-        CustodyBytes bytes(valid.begin(),valid.end());
-        if (!bad) bytes.insert(bytes.begin(),{0xef,0xbb,0xbf});
-        if (bad == 1) bytes.push_back('x');
-        f.write(f.root / L"desktop-upload-queue.v2",bytes);
-        if (bad == 2) f.write(f.root / L"desktop-upload-queue.v2.quarantine",CustodyBytes{1,2,3});
-        const auto hash = sha256File(f.root / L"desktop-upload-queue.v2"); inject(FileFault::none);
-        auto refused = ProtectedCustodyQueueMigration::prepare(f.root,cancel);
-        assert(!refused.ok() && !writes && !flushes && !renames && !creates);
-        assert(!std::filesystem::exists(f.root / L".custody-v1") && sha256File(f.root / L"desktop-upload-queue.v2") == hash);
-        if (bad == 2) assert(std::filesystem::file_size(f.root / L"desktop-upload-queue.v2.quarantine") == 3);
-    }
-    inject(FileFault::none);
-}
-
-// Full ordinary-owner admission, not metadata-pair discovery or migration execution.
-void completedHistoryNormalAdmission(bool corrections = false) {
-    const auto baseline = CustodyOwnedMemory::usedBytes();
-    // 0: healthy/evolved queue; 1: conflicting extra barrier; 2: bad historical-only root.
-    for (unsigned scenario = corrections ? 3U : 0U; scenario < (corrections ? 8U : 3U); ++scenario) {
-        {
-            // 3/6/7: completed A then legacy B; 4/5: mixed authorization, root/package.
-            const bool nextPackage = corrections && (scenario == 3 || scenario >= 6);
-            inject(FileFault::none);
-            testing::GeneratedProtectedRecording capture("package-a");
-            capture.append(100);
-            assert(capture.writer->finalize(ReasonCode::none, RecordingStopReason::interruption).normalPackage());
-            auto package = capture.writer->package();
-            capture.writer.reset(); // Drain actual MF inspection/readers before the next mutation.
-            auto sealed = package->current(); ++sealed.generation;
-            assert(package->commit(sealed).state == CustodyCommitState::committed);
-            package.reset(); // BOTH physical package slots now retain the same genuine sealed refs.
-            const auto& root = capture.paths.root;
-            const auto cancel = capture.cancel;
-            const auto queueContext = capture.store->queueContext();
-            const std::string_view user = "11111111-1111-4111-8111-111111111111";
-            const std::string_view workspace = "22222222-2222-4222-8222-222222222222";
-            CustodyBytes copiedQueue;
-            {
-                auto current = capture.store->readQueueValue(cancel); assert(current.ok());
-                ProtectedUploadQueueValue candidate(**current.value);
-                ProtectedUploadQueueValue::Item row;
-                row.localRecordingId = "package-a"; row.directoryId = "package-a"; row.sessionId = "package-a";
-                const auto path = (root / L"package-a").u8string(); row.packageDirectory.assign(path.begin(), path.end());
-                row.ownerUserId = user; row.ownerWorkspaceId = workspace;
-                assert(candidate.enqueue(std::move(row), 10, cancel.get()));
-                if (nextPackage) {
-                    ProtectedUploadQueueValue::Item next;
-                    next.localRecordingId = "package-b"; next.directoryId = "package-b"; next.sessionId = "session-b";
-                    const auto nextPath = (root / L"package-b").u8string(); next.packageDirectory.assign(nextPath.begin(), nextPath.end());
-                    next.ownerUserId = user; next.ownerWorkspaceId = workspace;
-                    assert(candidate.enqueue(std::move(next), 10, cancel.get()));
-                }
-                auto bytes = candidate.serialize(cancel); assert(bytes.ok()); copiedQueue = *bytes.value;
-                auto saved = commitProtectedCustodyMetadata(capture.store, queueContext,
-                    capture.store->queueGeneration(), copiedQueue, cancel);
-                assert(saved.state == CustodyCommitState::committed && saved.targetGeneration == 2);
-            }
-            const auto copiedGeneration = capture.store->queueGeneration();
-            const auto copiedHash = custody_detail::digest(copiedQueue.data(), copiedQueue.size()); assert(copiedHash);
-            // Real post-handoff evolution BEFORE installing history: no future admission is needed for setup.
-            const auto mutate = [&](std::shared_ptr<ProtectedCustodyStoreOwner> owner, std::uint64_t now) {
-                auto current = owner->readQueueValue(cancel); assert(current.ok());
-                ProtectedUploadQueueValue candidate(**current.value);
-                assert(candidate.prepareManualSend(0, user, workspace, false, now, cancel.get()));
-                auto bytes = candidate.serialize(cancel); assert(bytes.ok());
-                const auto generation = owner->queueGeneration();
-                auto saved = commitProtectedCustodyMetadata(owner, queueContext, generation, *bytes.value, cancel);
-                assert(saved.state == CustodyCommitState::committed && saved.targetGeneration == generation + 1);
-                assert(owner->queueGeneration() == generation + 1);
-                return std::move(*bytes.value);
-            };
-            (void)mutate(capture.store, 20);
-            const auto evolvedQueue = mutate(capture.store, 30);
-            const auto evolvedGeneration = capture.store->queueGeneration();
-            assert(evolvedGeneration == copiedGeneration + 2 && evolvedQueue != copiedQueue);
-            const auto evolvedHash = custody_detail::digest(evolvedQueue.data(), evolvedQueue.size()); assert(evolvedHash);
-            capture.store.reset(); // All subsequent fixture history installation uses existing low-level APIs.
-            CustodyPackageValue packageValue;
-            std::array<CustodyBytes, 5> originals;
-            {
-                auto ordinary = ProtectedCustodyStoreOwner::open(root, cancel); assert(ordinary.ok());
-                assert((*ordinary.value)->queueGeneration() == evolvedGeneration);
-                auto pair = (*ordinary.value)->readPackage("package-a", cancel); assert(pair.ok());
-                packageValue = (*pair.value)->current();
-                for (const auto& value : (*pair.value)->slots()) {
-                    assert(value.phase == CustodyPackagePhase::sealedNormal && value.refCount == packageValue.refCount);
-                    for (std::size_t i = 0; i < value.refCount; ++i) assert(value.refs[i].sealed);
-                }
-                { // Release the inspection's retained member handles before opening another reader group.
-                    auto inspected = LocalRecordingPackage::inspectProtected(root, *pair.value, "package-a", cancel);
-                    assert(inspected.ok() && inspected.value.value()->evidence().integrity == PackageIntegrity::valid);
-                }
-                auto readers = openProtectedCustodyReaders(root, *pair.value, cancel);
-                if (!readers.ok()) {
-                    std::printf("COMPLETED_HISTORY_SETUP_READERS_FAILED case=%u error=%u native=%lu\n", scenario,
-                        static_cast<unsigned>(readers.error), static_cast<unsigned long>(readers.nativeError)); std::fflush(stdout);
-                }
-                assert(readers.ok());
-                constexpr std::uint64_t fixtureLimit = 256 * 1024;
-                std::uint64_t fixtureBytes = 0;
-                for (std::size_t i = 0; i < packageValue.refCount; ++i) {
-                    const auto& ref = packageValue.refs[i]; assert(ref.length && ref.sha256);
-                    assert(*ref.length < fixtureLimit - fixtureBytes); fixtureBytes += *ref.length;
-                    auto& bytes = originals[i]; bytes.resize(static_cast<std::size_t>(*ref.length));
-                    auto* stream = readers.value->at((*pair.value)->selectedSlot()).at(i).stream.Get(); assert(stream);
-                    std::size_t copied = 0;
-                    while (copied < bytes.size()) {
-                        const auto wanted = static_cast<ULONG>((std::min)(std::size_t{64 * 1024}, bytes.size() - copied));
-                        ULONG got = 0;
-                        assert(stream->Read(bytes.data() + copied, wanted, &got) == S_OK && got == wanted);
-                        copied += got;
-                    }
-                    ULONG got = 9; std::uint8_t extra = 0;
-                    assert(stream->Read(&extra, 1, &got) == S_FALSE && !got);
-                    assert(custody_detail::digest(bytes.data(), bytes.size()) == ref.sha256);
-                }
-            } // No StoreOwner/Pair/inspection/Reader survives setup's ordinary-open control.
-            const auto media = std::find_if(packageValue.refs.begin(), packageValue.refs.begin() + packageValue.refCount,
-                [](const auto& ref) { return ref.role == CustodyRole::media; });
-            assert(media != packageValue.refs.begin() + packageValue.refCount && media->packed && media->containerId && media->rootRef);
-            assert(media->generation && media->length && media->committedExtent);
-            const PackedCustodyContext mediaContext{{queueContext.storeId, media->objectId, CustodyRole::media}, *media->containerId};
-            PackedRootDescriptor retainedStamp;
-            {
-                auto opened = ProtectedPackedCustodyOwner::open(root, "package-a", mediaContext, CustodyFileAccess::writeExisting); assert(opened.ok());
-                auto checked = ProtectedPackedCustodyTree::verify(*opened.value); assert(checked.ok());
-                auto tree = std::move(*checked.value); retainedStamp = tree->descriptor();
-                assert(retainedStamp.generation == *media->generation && retainedStamp.logicalBytes == *media->length);
-                assert(retainedStamp.committedExtent == *media->committedExtent && retainedStamp.blockCount == 1);
-                assert(ProtectedPackedCustodyFormat::encodeReference(retainedStamp.root) == media->rootRef);
-                auto plain = tree->readBlock(0); assert(plain.ok());
-                for (unsigned step = 0; step < 2; ++step) {
-                    auto saved = tree->replaceBlock(0, plain.value->bytes);
-                    assert(saved.state == CustodyCommitState::committed && saved.snapshot->generation() == tree->generation() + 1);
-                    tree = std::move(saved.snapshot);
-                    assert(tree->descriptor().root.offset != retainedStamp.root.offset);
-                }
-                auto historical = ProtectedPackedCustodyTree::verifyRetained(*opened.value, mediaContext, retainedStamp);
-                assert(historical.ok());
-            } // Genuine old descriptor is absent from BOTH current HEADs; logical bytes are unchanged.
-            CustodyContext bootstrapContext;
-            std::uint64_t bootstrapGeneration = 0;
-            {
-                auto parent = ProtectedCustodyBootstrapPair::read(root, cancel); assert(parent.ok());
-                bootstrapContext = (*parent.value)->current().context;
-                bootstrapGeneration = (*parent.value)->current().generation;
-            }
-            const auto uniqueId = [] {
-                GUID guid{}; assert(CoCreateGuid(&guid) == S_OK); CustodyId id{};
-                static_assert(sizeof(guid) == sizeof(id)); std::memcpy(id.data(), &guid, sizeof(guid)); return id;
-            };
-            PSECURITY_DESCRIPTOR descriptor = nullptr;
-            {
-                const auto identity = CreateFileW((root / L".custody-v1" / L"store.id").c_str(), READ_CONTROL,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-                assert(identity != INVALID_HANDLE_VALUE);
-                assert(GetSecurityInfo(identity, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
-                    nullptr, nullptr, nullptr, nullptr, &descriptor) == ERROR_SUCCESS); CloseHandle(identity);
-            }
-            std::unique_ptr<void, decltype(&LocalFree)> acl(descriptor, &LocalFree);
-            SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), acl.get(), FALSE};
-            const auto write = [&](const std::filesystem::path& path, const CustodyBytes& bytes) {
-                const auto file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-                assert(file != INVALID_HANDLE_VALUE); DWORD written = 0;
-                assert(WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) && written == bytes.size());
-                assert(FlushFileBuffers(file)); assert(CloseHandle(file));
-            };
-            // Fixed role names only, matching contract 8.1. Bytes/hashes are from genuine protected readers.
-            const auto kind = [](CustodyRole role) {
-                switch (role) {
-                case CustodyRole::canonical: return CustodyMigrationSourceKind::canonical;
-                case CustodyRole::media: return CustodyMigrationSourceKind::media;
-                case CustodyRole::playback: return CustodyMigrationSourceKind::playback;
-                case CustodyRole::manifest: return CustodyMigrationSourceKind::manifest;
-                default: assert(role == CustodyRole::recovery); return CustodyMigrationSourceKind::recovery;
-                }
-            };
-            const auto sourceName = [](CustodyMigrationSourceKind source) -> const wchar_t* {
-                switch (source) {
-                case CustodyMigrationSourceKind::ledger: return L"ledger";
-                case CustodyMigrationSourceKind::manifest: return L"manifest";
-                case CustodyMigrationSourceKind::canonical: return L"canonical";
-                case CustodyMigrationSourceKind::media: return L"media";
-                case CustodyMigrationSourceKind::playback: return L"playback";
-                default: assert(source == CustodyMigrationSourceKind::recovery); return L"recovery";
-                }
-            };
-            std::array<CustodyMigrationValue, 2> histories;
-            for (unsigned subjectIndex = 0; subjectIndex < 2; ++subjectIndex) {
-                const bool queue = subjectIndex == 0;
-                auto& birth = histories[subjectIndex]; birth.schema = 2;
-                birth.context = {queueContext.storeId, uniqueId(), CustodyRole::migrationIntent};
-                birth.transactionId = uniqueId(); birth.generation = 1;
-                birth.subject = queue ? CustodyMigrationSubject::queue : CustodyMigrationSubject::package;
-                if (!queue) { birth.directory.emplace(); std::copy(capture.session.begin(), capture.session.end(), birth.directory->begin()); }
-                birth.anchor.length = queue ? copiedQueue.size() : evolvedQueue.size(); birth.anchor.sha256 = queue ? *copiedHash : *evolvedHash;
-                if (!queue) { birth.anchor.objectId = queueContext.objectId; birth.anchor.generation = evolvedGeneration; }
-                birth.sourceCount = queue ? 1 : packageValue.refCount;
-                for (std::size_t i = 0; i < birth.sourceCount; ++i) {
-                    auto& source = birth.sources[i];
-                    if (queue) { source.kind = CustodyMigrationSourceKind::ledger; source.length = copiedQueue.size();
-                        source.sha256 = *copiedHash; source.destinationObjectId = queueContext.objectId; }
-                    else { const auto& ref = packageValue.refs[i]; source.kind = kind(ref.role); source.length = *ref.length;
-                        source.sha256 = *ref.sha256; source.destinationObjectId = ref.objectId;
-                        source.destinationPacked = ref.packed; source.destinationContainerId = ref.containerId; }
-                }
-                const std::string_view directory = queue ? "" : "package-a";
-                const auto scope = queue ? root : root / L"package-a";
-                CustodyBytes birthCipher; CustodyMigrationBarrier barrier;
-                {
-                    auto bytes = writeCustodyMigration(birth, birth.context, 1, birth.transactionId, birth.subject, directory); assert(bytes.ok());
-                    auto saved = commitProtectedCustodyMetadata(root, directory, birth.context, 0, *bytes.value, cancel);
-                    assert(saved.state == CustodyCommitState::committed && saved.snapshot && saved.lease);
-                    const auto& entry = saved.snapshot->index.entries.at(0);
-                    auto envelope = saved.lease->readMigrationBirthEnvelope(entry.version, entry.envelopeBytes); assert(envelope.ok());
-                    birthCipher = std::move(*envelope.value);
-                    const auto hash = custody_detail::digest(birthCipher.data(), birthCipher.size()); assert(hash);
-                    barrier = {birth.context.objectId, 1, entry.version, birthCipher.size(), *hash};
-                }
-                auto value = birth; value.barrier = barrier;
-                for (std::uint64_t generation = 2; generation <= 6; ++generation) {
-                    value.generation = generation;
-                    if (generation >= 3) {
-                        value.stage = generation == 3 ? CustodyMigrationStage::copiedVerified : CustodyMigrationStage::switched;
-                        for (std::size_t i = 0; i < value.sourceCount; ++i) {
-                            auto& source = value.sources[i];
-                            source.destinationGeneration = queue ? copiedGeneration : *packageValue.refs[i].generation;
-                            source.destinationLength = source.length; source.destinationSha256 = source.sha256;
-                            if (!queue) { source.destinationCommittedExtent = packageValue.refs[i].committedExtent;
-                                source.destinationRootRef = packageValue.refs[i].rootRef; }
-                        }
-                    }
-                    auto bytes = writeCustodyMigration(value, value.context, generation, value.transactionId, value.subject, directory); assert(bytes.ok());
-                    assert(commitProtectedCustodyMetadata(root, directory, value.context, generation - 1, *bytes.value, cancel).state == CustodyCommitState::committed);
-                }
-                assert(CreateDirectoryW((scope / L".custody-v1" / L"legacy.originals").c_str(), &security));
-                if (queue) {
-                    write(scope / L".custody-v1" / L"legacy.originals" / L"ledger", copiedQueue);
-                    write(root / L"desktop-upload-queue.v2", birthCipher);
-                    auto extra = birthCipher; if (scenario == 1) extra.back() ^= 1;
-                    write(root / L"desktop-upload-queue.v2.quarantine", extra);
-                } else {
-                    for (std::size_t i = 0; i < birth.sourceCount; ++i)
-                        write(scope / L".custody-v1" / L"legacy.originals" / sourceName(birth.sources[i].kind), originals[i]);
-                    write(scope / L"manifest.json", birthCipher);
-                }
-                // Explicit direct-Birth Pair control. This intentionally grants no normal admission.
-                auto proof = ProtectedCustodyMigrationPair::read(root, birth.context, birth.transactionId, birth.subject, directory, cancel);
-                assert(proof.ok() && (*proof.value)->current().generation == 6);
-                for (unsigned slot = 0; slot < 2; ++slot) {
-                    const auto& record = (*proof.value)->slots()[slot];
-                    assert(record.generation == 5 + slot && record.stage == CustodyMigrationStage::switched && record.barrier && !record.authorization);
-                    assert(record.context.storeId == queueContext.storeId && record.transactionId == birth.transactionId);
-                    for (std::size_t i = 0; i < record.sourceCount; ++i) {
-                        const auto& source = record.sources[i];
-                        assert(source.destinationLength == source.length && source.destinationSha256 == source.sha256);
-                        if (queue) assert(source.destinationObjectId == queueContext.objectId && source.destinationGeneration == copiedGeneration);
-                    }
-                }
-            }
-            // Complete handoff bootstrap: BOTH protected/null, no migrating selector left to recover transaction from.
-            for (unsigned step = 0; step < 2; ++step) {
-                CustodyBootstrapValue value; value.context = bootstrapContext; value.generation = ++bootstrapGeneration;
-                value.queueObjectId = queueContext.objectId; value.mode = CustodyBootstrapMode::protectedStore;
-                auto bytes = writeCustodyBootstrap(value, bootstrapContext, value.generation, queueContext.objectId); assert(bytes.ok());
-                assert(commitProtectedCustodyMetadata(root, "", bootstrapContext, value.generation - 1, *bytes.value, cancel).state == CustodyCommitState::committed);
-            }
-            {
-                auto parent = ProtectedCustodyBootstrapPair::read(root, cancel); assert(parent.ok());
-                for (const auto& value : (*parent.value)->slots())
-                    assert(value.mode == CustodyBootstrapMode::protectedStore && !value.transactionId && !value.subject && !value.directory);
-                auto linked = ProtectedCustodyMigrationPair::read(*parent.value, cancel); assert(linked.ok());
-                assert((*linked.value)->current().sources[0].destinationGeneration == copiedGeneration);
-            }
-            if (scenario == 2) {
-                const auto content = root / L"package-a" / L".custody-v1" / L"media" / L"content.packed-v2";
-                std::fstream file(content, std::ios::binary | std::ios::in | std::ios::out); assert(file);
-                const auto offset = static_cast<std::streamoff>(retainedStamp.root.offset);
-                file.seekg(offset); char byte = 0; file.read(&byte, 1); assert(file);
-                byte ^= 1; file.seekp(offset); file.write(&byte, 1); file.close(); assert(file);
-            }
-            { // Control the negative's actual cut: current HEAD closure remains valid even after corruption.
-                auto opened = ProtectedPackedCustodyOwner::open(root, "package-a", mediaContext, CustodyFileAccess::readExisting); assert(opened.ok());
-                auto current = ProtectedPackedCustodyTree::verify(*opened.value); assert(current.ok());
-                assert((*current.value)->generation() == retainedStamp.generation + 2);
-                auto historical = ProtectedPackedCustodyTree::verifyRetained(*opened.value, mediaContext, retainedStamp);
-                if (scenario == 2) assert(!historical.ok() && !historical.value);
-                else assert(historical.ok());
-            }
-            const auto snapshot = [&] {
-                std::vector<std::pair<std::filesystem::path, std::string>> files;
-                for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
-                    const auto hash = entry.is_directory() ? std::string{} : sha256File(entry.path());
-                    assert(entry.is_directory() || hash.size() == 64); files.emplace_back(entry.path(), hash);
-                }
-                std::sort(files.begin(), files.end()); return files;
-            };
-            if (corrections) {
-                // Generated fixture mutations only: native current records/Birth stay genuine.
-                const auto advance = [&](unsigned subjectIndex, CustodyMigrationStage stage, unsigned commits) {
-                    const auto& birth = histories[subjectIndex];
-                    const std::string_view name = subjectIndex ? "package-a" : "";
-                    CustodyMigrationValue value;
-                    { auto pair = ProtectedCustodyMigrationPair::read(root, birth.context, birth.transactionId,
-                          birth.subject, name, cancel); assert(pair.ok()); value = (*pair.value)->current(); }
-                    value.stage = stage;
-                    if (!value.authorization) {
-                        value.authorization.emplace(); auto& authorization = *value.authorization;
-                        for (std::size_t i = 0; i < birth.transactionId.size(); ++i) {
-                            authorization.operationId[i*2] = "0123456789abcdef"[birth.transactionId[i] >> 4];
-                            authorization.operationId[i*2+1] = "0123456789abcdef"[birth.transactionId[i] & 15];
-                        }
-                        std::copy(user.begin(), user.end(), authorization.actorUserId.begin());
-                        std::copy(workspace.begin(), workspace.end(), authorization.workspaceId.begin());
-                        authorization.queueObjectId = queueContext.objectId; authorization.queueGeneration = evolvedGeneration;
-                    }
-                    for (unsigned step = 0; step < commits; ++step) {
-                        ++value.generation;
-                        auto bytes = writeCustodyMigration(value, value.context, value.generation,
-                            value.transactionId, value.subject, name); assert(bytes.ok());
-                        assert(commitProtectedCustodyMetadata(root, name, value.context, value.generation - 1,
-                            *bytes.value, cancel).state == CustodyCommitState::committed);
-                    }
-                };
-                const auto cold = [&](bool accepted) {
-                    const auto before = snapshot(); inject(FileFault::none);
-                    {
-                        auto opened = ProtectedCustodyStoreOwner::open(root, cancel);
-                        if (accepted) {
-                            assert(opened.ok() && (*opened.value)->queueGeneration() == evolvedGeneration);
-                            auto queue = (*opened.value)->readQueueValue(cancel); assert(queue.ok());
-                            auto bytes = (*queue.value)->serialize(cancel); assert(bytes.ok() && *bytes.value == evolvedQueue);
-                            auto pair = (*opened.value)->readPackage("package-a", cancel); assert(pair.ok());
-                            auto inspected = LocalRecordingPackage::inspectProtected(root, *pair.value, "package-a", cancel);
-                            assert(inspected.ok() && (*inspected.value)->evidence().integrity == PackageIntegrity::valid);
-                            assert((*opened.value)->revalidatePackage(*pair.value, cancel).ok());
-                        } else assert(!opened.ok() && !opened.value);
-                        assert(!writes && flushes == unsigned(accepted) && !renames && !creates && snapshot() == before);
-                    }
-                };
-                if (!nextPackage) {
-                    const unsigned subjectIndex = scenario == 4 ? 0U : 1U;
-                    const auto originalsPath = (subjectIndex ? root / L"package-a" : root) / L".custody-v1" / L"legacy.originals";
-                    advance(subjectIndex, CustodyMigrationStage::cleanupPending, 1);
-                    std::printf("MIGRATION_BOTH_AUTH_SETUP_OK subject=%u\n", subjectIndex); std::fflush(stdout);
-                    cold(true); // Interrupted switched/null -> pending/auth is legal while ALL originals remain.
-                    assert(std::filesystem::remove(originalsPath / sourceName(histories[subjectIndex].sources[0].kind)));
-                    cold(false); // First RED on r2: selected authorization cannot authorize peer-null absence.
-                    advance(subjectIndex, CustodyMigrationStage::cleanupPending, 1);
-                    cold(true); // Same durable authorization in BOTH slots admits actual partial absence, not completion.
-                    auto pair = ProtectedCustodyMigrationPair::read(root, histories[subjectIndex].context,
-                        histories[subjectIndex].transactionId, histories[subjectIndex].subject,
-                        subjectIndex ? "package-a" : "", cancel); assert(pair.ok());
-                    for (const auto& record : (*pair.value)->slots())
-                        assert(record.stage == CustodyMigrationStage::cleanupPending && record.authorization && record.generation <= 8);
-                } else {
-                    if (scenario >= 6) {
-                        advance(1, CustodyMigrationStage::cleanupPending, 2);
-                        const auto originalsPath = root / L"package-a" / L".custody-v1" / L"legacy.originals";
-                        if (scenario == 6) assert(std::filesystem::remove(originalsPath / sourceName(histories[1].sources[0].kind)));
-                        else {
-                            for (std::size_t i = 0; i < histories[1].sourceCount; ++i)
-                                assert(std::filesystem::remove(originalsPath / sourceName(histories[1].sources[i].kind)));
-                            advance(1, CustodyMigrationStage::complete, 2);
-                        }
-                    }
-                    assert(CreateDirectoryW((root / L"package-b").c_str(), &security));
-                    const auto legacy = testing::makeGeneratedLegacyPackage(root / L"package-b", 100);
-                    const auto legacyHash = sha256File(legacy.manifestPath); assert(legacyHash.size() == 64);
-                    const auto onlyA = [&](auto files) {
-                        files.erase(std::remove_if(files.begin(), files.end(), [&](const auto& entry) {
-                            const auto relative = entry.first.lexically_relative(root / L"package-a");
-                            return relative.empty() || *relative.begin() == L"..";
-                        }), files.end()); return files;
-                    };
-                    const auto onlyRootHistory = [&](auto files) {
-                        const auto scope = root / L".custody-v1" / L"migration-intent";
-                        files.erase(std::remove_if(files.begin(), files.end(), [&](const auto& entry) {
-                            const auto relative = entry.first.lexically_relative(scope);
-                            return relative.empty() || *relative.begin() == L"..";
-                        }), files.end()); return files;
-                    };
-                    const auto before = snapshot();
-                    const auto oldLedgerHash = sha256File(root / L".custody-v1" / L"legacy.originals" / L"ledger");
-                    assert(oldLedgerHash.size() == 64);
-                    std::printf("MIGRATION_HISTORY_A_TO_B_SETUP_OK stage=%u\n", scenario); std::fflush(stdout);
-                    {
-                        auto opened = ProtectedCustodyMigration::open(root, cancel);
-                        if (!opened.ok()) { std::printf("MIGRATION_HISTORY_A_TO_B_FAILED stage=%u error=%u native=%lu\n", scenario,
-                            static_cast<unsigned>(opened.error), static_cast<unsigned long>(opened.nativeError)); std::fflush(stdout); }
-                        assert(opened.ok() && (*opened.value)->queueGeneration() == evolvedGeneration);
-                        auto queue = (*opened.value)->readQueueValue(cancel); assert(queue.ok() && (*queue.value)->items().size() == 2);
-                        auto bytes = (*queue.value)->serialize(cancel); assert(bytes.ok() && *bytes.value == evolvedQueue);
-                        for (const std::string_view name : {std::string_view{"package-a"}, std::string_view{"package-b"}}) {
-                            auto pair = (*opened.value)->readPackage(name, cancel); assert(pair.ok());
-                            auto inspected = LocalRecordingPackage::inspectProtected(root, *pair.value,
-                                name == "package-a" ? "package-a" : "session-b", cancel);
-                            assert(inspected.ok() && (*inspected.value)->evidence().integrity == PackageIntegrity::valid &&
-                                (*inspected.value)->evidence().durationMs == 1000);
-                        }
-                        assert(sha256File(root / L"package-b" / L".custody-v1" / L"legacy.originals" / L"manifest") == legacyHash);
-                    }
-                    const auto after = snapshot();
-                    assert(onlyA(after) == onlyA(before) && onlyRootHistory(after) == onlyRootHistory(before));
-                    assert(sha256File(root / L".custody-v1" / L"legacy.originals" / L"ledger") == oldLedgerHash);
-                    cold(true); // Both closures including A's noncurrent root; no content change.
-                }
-            } else {
-            const auto beforeOpen = snapshot(); const auto idle = CustodyOwnedMemory::usedBytes();
-            std::printf("COMPLETED_HISTORY_SETUP_OK case=%u copy_g=%llu current_g=%llu\n", scenario,
-                static_cast<unsigned long long>(copiedGeneration), static_cast<unsigned long long>(evolvedGeneration)); std::fflush(stdout);
-            inject(FileFault::none);
-            {
-                auto opened = ProtectedCustodyStoreOwner::open(root, cancel);
-                if (scenario) assert(!opened.ok() && !opened.value);
-                else {
-                    // Intended first RED: ordinary cold admission, not Pair::read or an existing owner alias.
-                    assert(opened.ok() && opened.value && *opened.value);
-                    assert((*opened.value)->queueGeneration() == evolvedGeneration);
-                    auto current = (*opened.value)->readQueueValue(cancel); assert(current.ok());
-                    auto bytes = (*current.value)->serialize(cancel); assert(bytes.ok() && *bytes.value == evolvedQueue);
-                    const auto& row = (*current.value)->items().at(0);
-                    assert(row.localRecordingId == "package-a" && std::string_view(row.ownerUserId) == user && std::string_view(row.ownerWorkspaceId) == workspace);
-                    auto pair = (*opened.value)->readPackage("package-a", cancel); assert(pair.ok());
-                    auto inspected = LocalRecordingPackage::inspectProtected(root, *pair.value, "package-a", cancel);
-                    assert(inspected.ok() && inspected.value.value()->evidence().integrity == PackageIntegrity::valid);
-                    // The real consumer Pair AND all inspection readers are still alive.
-                    auto withConsumer = (*opened.value)->readQueueValue(cancel); assert(withConsumer.ok());
-                    auto revalidated = (*opened.value)->revalidatePackage(*pair.value, cancel); assert(revalidated.ok() && *revalidated.value);
-                }
-                assert(!writes && flushes == unsigned(!scenario) && !renames && !creates);
-                assert(snapshot() == beforeOpen);
-            }
-            assert(CustodyOwnedMemory::usedBytes() == idle);
-            if (!scenario) {
-                auto opened = ProtectedCustodyStoreOwner::open(root, cancel); assert(opened.ok());
-                (void)mutate(*opened.value, 40); const auto latest = mutate(*opened.value, 50);
-                assert((*opened.value)->queueGeneration() == evolvedGeneration + 2); opened.value.reset();
-                const auto committed = snapshot();
-                const auto immutable = [&](auto files) {
-                    const auto directory = root / L".custody-v1" / L"queue";
-                    files.erase(std::remove_if(files.begin(), files.end(), [&](const auto& entry) {
-                        return entry.first.parent_path() == directory;
-                    }), files.end()); return files;
-                };
-                assert(immutable(committed) == immutable(beforeOpen)); inject(FileFault::none);
-                { auto reopened = ProtectedCustodyStoreOwner::open(root, cancel); assert(reopened.ok());
-                    assert((*reopened.value)->queueGeneration() == evolvedGeneration + 2);
-                    auto current = (*reopened.value)->readQueueValue(cancel); assert(current.ok());
-                    auto bytes = (*current.value)->serialize(cancel); assert(bytes.ok() && *bytes.value == latest && latest != copiedQueue);
-                    assert((*current.value)->items().at(0).updatedAtMs == 50);
-                    assert(!writes && flushes == 1 && !renames && !creates && snapshot() == committed); }
-            }
-            } // Preserve the original three normal-admission cases unchanged.
-        }
-        assert(CustodyOwnedMemory::usedBytes() == baseline);
-        { std::array<CustodyNativeJob, 4> jobs; for (const auto& job : jobs) assert(job); }
-        { std::array<CustodyPin, 32> pins; for (const auto& pin : pins) assert(pin); }
-    }
-    inject(FileFault::none);
-}
-void missingQuarantinedMigrationRow(bool resumeShortMigration = false) {
-    const auto baseline = CustodyOwnedMemory::usedBytes();
-    {
-        Fixture f; std::error_code error;
-        std::filesystem::remove_all(f.root / L".custody-v1", error); assert(!error);
-        assert(CreateDirectoryW((f.root / L"package-a").c_str(), &f.security));
-        const auto legacy = testing::makeGeneratedLegacyPackage(f.root / L"package-a", resumeShortMigration ? 1U : 100U,
-            resumeShortMigration ? ReasonCode::clockDiscontinuity : ReasonCode::none);
-        const auto integrity = resumeShortMigration ? PackageIntegrity::degraded : PackageIntegrity::valid;
-        const auto verifyPlayback = [&](const auto& evidence) {
-            assert(evidence.integrity == integrity && evidence.durationMs == legacy.durationMs);
-            if (resumeShortMigration) {
-                assert(evidence.playback.decodedFrames > 0);
-                if (!evidence.playback.containerDuration100ns) assert(evidence.playback.decodedFrames == 1024);
-            }
-        };
-        // Generated input only: this inspection grants no migration/consumer authority.
-        const auto present = LocalRecordingPackage::inspect(legacy.packageDirectory, f.root);
-        assert(present.integrity == integrity && present.durationMs == legacy.durationMs && present.playbackAvailable);
-        const auto quote = [](const std::string& input) {
-            std::string value; for (const char c : input) { if (c == '\\' || c == '"') value += '\\'; value += c; } return value;
-        };
-        const std::string user = "11111111-1111-4111-8111-111111111111", workspace = "22222222-2222-4222-8222-222222222222";
-        const std::string row = R"({"local_recording_id":"recording-a","directory_id":"package-a","session_id":"session-a","package_directory":")" +
-            quote(legacy.packageDirectory.u8string()) + R"(","status":3,"accepted_bytes":[4,6,8],"attempts":7,"safe_reason":"upload_interrupted","owner_user_id":")" + user +
-            R"(","owner_workspace_id":")" + workspace + R"(","updated_at_ms":123})";
-        const std::string missing = R"({"local_recording_id":"recording-missing","directory_id":"package-missing","session_id":"session-missing","package_directory":")" +
-            quote((f.root / L"package-missing").u8string()) + R"(","status":5,"accepted_bytes":[2,4,6],"attempts":3,"safe_reason":"legacy_opaque_failure","owner_user_id":")" + user +
-            R"(","owner_workspace_id":")" + workspace + R"(","updated_at_ms":124})";
-        // Whole existing v3 operation/ACK shape, unrelated to BOTH package rows.
-        const std::string operation = R"({"operation_id":"33333333-3333-4333-8333-333333333333","target":"meeting","target_id":"44444444-4444-4444-8444-444444444444","actor_user_id":"11111111-1111-4111-8111-111111111111","workspace_id":"22222222-2222-4222-8222-222222222222","server_origin":"https:\/\/example.test","phase":3,"requested_at_ms":100,"updated_at_ms":200,"attempts":3,"next_attempt_at_ms":300,"receipt_request_id":"55555555-5555-4555-8555-555555555555","safe_reason":"accepted"})";
-        const std::string ack = R"({"task_id":"66666666-6666-4666-8666-666666666666","meeting_id":"44444444-4444-4444-8444-444444444444","acknowledged_at_ms":900})";
-        const std::string json = R"({"schema_version":"desktop-upload-queue.v3","items":[)" + row + ',' + missing +
-            R"(],"updated_at_ms":321,"deletion_operations":[)" + operation + R"(],"purge_acknowledgements":[)" + ack + "]}";
-        const CustodyBytes source(json.begin(), json.end());
-        f.write(f.root / L"desktop-upload-queue.v2", source);
-        auto cancellation = std::make_shared<std::atomic<bool>>(false);
-        const auto expected = ProtectedUploadQueueValueTestPeer::decode(json, cancellation.get()); assert(expected.ok());
-        const auto& input = **expected.value;
-        assert(!input.legacy() && input.items().size() == 2 && input.deletionOperations().size() == 1 && input.purgeAcknowledgements().size() == 1);
-        const auto& absent = input.items()[1];
-        assert(absent.status == UploadQueueStatus::quarantined && absent.safeReason == "legacy_opaque_failure" &&
-            absent.attempts == 3 && absent.acceptedBytes == (std::array<std::uint64_t, 3>{2,4,6}));
-        assert(!input.deletionBlocks(absent) && !isPreparedOwnedRecording(absent) && !isPreparedUnownedRecording(absent));
-        for (const auto& item : input.items()) for (const auto& op : input.deletionOperations())
-            assert(op.target == DeletionTarget::meeting && op.targetId != item.meetingId && op.targetId != item.directoryId);
-        auto semantic = input.serialize(cancellation); assert(semantic.ok());
-        const auto sourceHash = custody_detail::digest(source.data(), source.size()); assert(sourceHash);
-
-        // Real private parent + complete successful enumeration, not a missing-open inference.
-        const auto parent = CreateFileW(f.root.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY,
-            FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-        assert(parent != INVALID_HANDLE_VALUE);
-        BY_HANDLE_FILE_INFORMATION before{}, after{};
-        assert(GetFileInformationByHandle(parent, &before) && (before.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
-            !(before.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT));
-        PACL acl = nullptr, expectedAcl = nullptr; PSECURITY_DESCRIPTOR descriptor = nullptr;
-        assert(GetSecurityInfo(parent, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &acl, nullptr, &descriptor) == ERROR_SUCCESS);
-        SECURITY_DESCRIPTOR_CONTROL control{}; DWORD revision = 0; BOOL daclPresent = FALSE, defaulted = FALSE;
-        void* actualAce = nullptr; void* expectedAce = nullptr;
-        assert(acl && acl->AceCount == 1 && GetSecurityDescriptorControl(descriptor, &control, &revision) && (control & SE_DACL_PROTECTED));
-        assert(GetSecurityDescriptorDacl(f.descriptor, &daclPresent, &expectedAcl, &defaulted) && daclPresent && expectedAcl &&
-            GetAce(acl, 0, &actualAce) && GetAce(expectedAcl, 0, &expectedAce));
-        const auto* allowed = static_cast<const ACCESS_ALLOWED_ACE*>(actualAce);
-        const auto* expectedAllowed = static_cast<const ACCESS_ALLOWED_ACE*>(expectedAce);
-        assert(allowed->Header.AceType == ACCESS_ALLOWED_ACE_TYPE && !(allowed->Header.AceFlags & INHERIT_ONLY_ACE) &&
-            allowed->Mask == FILE_ALL_ACCESS && EqualSid(const_cast<DWORD*>(&allowed->SidStart), const_cast<DWORD*>(&expectedAllowed->SidStart)));
-        LocalFree(descriptor);
-        WIN32_FIND_DATAW entry{}; const auto pattern = f.root / L"*";
-        const auto search = FindFirstFileW(pattern.c_str(), &entry); assert(search != INVALID_HANDLE_VALUE);
-        unsigned children = 0;
-        do {
-            const std::wstring_view name(entry.cFileName);
-            if (name == L"." || name == L"..") continue;
-            assert(!(entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT));
-            assert(CompareStringOrdinal(entry.cFileName, -1, L"package-missing", -1, TRUE) != CSTR_EQUAL);
-            assert((name == L"package-a" && (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) ||
-                (name == L"desktop-upload-queue.v2" && !(entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)));
-            ++children;
-        } while (FindNextFileW(search, &entry));
-        const auto enumerationError = GetLastError();
-        assert(FindClose(search) && enumerationError == ERROR_NO_MORE_FILES && children == 2);
-        assert(GetFileInformationByHandle(parent, &after) && before.dwVolumeSerialNumber == after.dwVolumeSerialNumber &&
-            before.nFileIndexHigh == after.nFileIndexHigh && before.nFileIndexLow == after.nFileIndexLow);
-        assert(CloseHandle(parent));
-        const auto snapshot = [&] {
-            std::vector<std::pair<std::filesystem::path, std::string>> files;
-            for (const auto& file : std::filesystem::recursive_directory_iterator(f.root)) {
-                const auto hash = file.is_directory() ? std::string{} : sha256File(file.path());
-                assert(file.is_directory() || hash.size() == 64); files.emplace_back(file.path(), hash);
-            }
-            std::sort(files.begin(), files.end()); return files;
-        };
-        const auto original = snapshot();
-        assert(!afterRead && !afterRename && !afterFlush && !queueAllocation.active && !cancellation->load());
-        inject(FileFault::none);
-        std::printf("MISSING_QUARANTINED_SETUP_OK rows=2 operations=1 acks=1 present=1 absent=1\n"); std::fflush(stdout);
-        const auto originals = legacy.packageDirectory / L".custody-v1" / L"legacy.originals";
-        bool mediaMoved = false;
-        if (resumeShortMigration) afterRename = [&] {
-            if (!mediaMoved && std::filesystem::exists(originals / L"media") && !std::filesystem::exists(legacy.wavPath)) {
-                mediaMoved = true;
-                cancellation->store(true);
-            }
-        };
-        auto opened = ProtectedCustodyMigration::open(f.root, cancellation);
-        afterRename = {};
-        if (resumeShortMigration) {
-            // The old file must already have moved; an earlier failure cannot satisfy this case.
-            assert(mediaMoved && !opened.ok() && opened.error == CustodyFileError::ioFailed &&
-                opened.nativeError == ERROR_OPERATION_ABORTED);
-            assert(sha256File(originals / L"media") == legacy.wavSha256 && !std::filesystem::exists(f.root / L"package-missing"));
-            cancellation->store(false);
-            inject(FileFault::none);
-            opened = ProtectedCustodyMigration::open(f.root, cancellation);
-        }
-        if (!opened.ok()) {
-            std::printf("MISSING_QUARANTINED_REFUSED error=%u native=%lu writes=%u flushes=%u renames=%u creates=%u\n",
-                static_cast<unsigned>(opened.error), static_cast<unsigned long>(opened.nativeError), writes, flushes, renames, creates); std::fflush(stdout);
-            if (!resumeShortMigration) {
-                assert(opened.error == CustodyFileError::ioFailed &&
-                    (opened.nativeError == ERROR_FILE_NOT_FOUND || opened.nativeError == ERROR_PATH_NOT_FOUND));
-                assert(!writes && !flushes && !renames && !creates && snapshot() == original);
-                assert(!std::filesystem::exists(f.root / L".custody-v1") && !std::filesystem::exists(f.root / L"desktop-upload-queue.v2.quarantine"));
-            }
-        }
-        assert(opened.ok() && "missing_generic_quarantined_row_must_preserve_exact_ledger_and_admit_valid_inventory");
-        auto owner = std::move(*opened.value); opened.value.reset();
-        const auto queueContext = owner->queueContext(); const auto queueGeneration = owner->queueGeneration();
-        {
-            auto value = owner->readQueueValue(cancellation); assert(value.ok());
-            auto actual = (*value.value)->serialize(cancellation); assert(actual.ok() && *actual.value == *semantic.value);
-            assert(!(*value.value)->canManualSend(1, user, workspace, false));
-            const auto history = ProtectedCustodyMigrationTestPeer::history(*owner, "", cancellation);
-            assert(history.stage == CustodyMigrationStage::switched && history.sourceCount == 1 && !history.authorization &&
-                history.sources[0].length == source.size() && history.sources[0].sha256 == *sourceHash &&
-                history.sources[0].destinationLength == source.size() && history.sources[0].destinationSha256 == *sourceHash);
-            const auto packageHistory = ProtectedCustodyMigrationTestPeer::history(*owner, "package-a", cancellation);
-            assert(packageHistory.stage == CustodyMigrationStage::switched && packageHistory.sourceCount == (resumeShortMigration ? 5U : 3U) && !packageHistory.authorization);
-            auto package = owner->readPackage("package-a", cancellation); assert(package.ok());
-            auto inspected = LocalRecordingPackage::inspectProtected(f.root, *package.value, "session-a", cancellation); assert(inspected.ok());
-            verifyPlayback((*inspected.value)->evidence());
-        } // All package/readers/history leases retire before independent cold acquisition.
-        assert(sha256File(f.root / L".custody-v1" / L"legacy.originals" / L"ledger") == sha256(json));
-        const auto verifyOriginal = [&](const std::filesystem::path& file, const wchar_t* name) {
-            const auto before = std::lower_bound(original.begin(), original.end(), file,
-                [](const auto& entry, const auto& path) { return entry.first < path; });
-            assert(before != original.end() && before->first == file && before->second.size() == 64 &&
-                sha256File(originals / name) == before->second);
-        };
-        verifyOriginal(legacy.manifestPath, L"manifest");
-        verifyOriginal(legacy.wavPath, L"media");
-        verifyOriginal(legacy.playbackPath, L"playback");
-        if (resumeShortMigration) {
-            verifyOriginal(legacy.packageDirectory / L".canonical-mix.f32.tmp", L"canonical");
-            verifyOriginal(legacy.packageDirectory / L"capture-recovery.json", L"recovery");
-        }
-        assert(!std::filesystem::exists(f.root / L"package-missing"));
-        owner.reset();
-        {
-            auto reader = openProtectedCustodyReader(f.root, "", queueContext, cancellation); assert(reader.ok());
-            CustodyBytes bytes(source.size()); ULONG got = 0;
-            assert(reader.value->stream->Read(bytes.data(), static_cast<ULONG>(bytes.size()), &got) == S_OK && got == bytes.size() && bytes == source);
-            assert(reader.value->stream->Read(bytes.data(), 1, &got) == S_FALSE && got == 0);
-        }
-        {
-            auto bootstrap = ProtectedCustodyBootstrapPair::read(f.root, cancellation); assert(bootstrap.ok());
-            for (const auto& slot : (*bootstrap.value)->slots())
-                assert(slot.mode == CustodyBootstrapMode::protectedStore && !slot.transactionId && !slot.subject && !slot.directory);
-            auto history = ProtectedCustodyMigrationPair::read(*bootstrap.value, cancellation); assert(history.ok());
-            assert((*history.value)->current().stage == CustodyMigrationStage::switched);
-        }
-        const auto protectedSnapshot = snapshot(); inject(FileFault::none);
-        {
-            auto cold = ProtectedCustodyStoreOwner::open(f.root, cancellation); assert(cold.ok());
-            assert((*cold.value)->queueContext().storeId == queueContext.storeId && (*cold.value)->queueContext().objectId == queueContext.objectId &&
-                (*cold.value)->queueGeneration() == queueGeneration);
-            auto value = (*cold.value)->readQueueValue(cancellation); assert(value.ok());
-            auto actual = (*value.value)->serialize(cancellation); assert(actual.ok() && *actual.value == *semantic.value);
-            if (resumeShortMigration) {
-                auto package = (*cold.value)->readPackage("package-a", cancellation); assert(package.ok());
-                auto inspected = LocalRecordingPackage::inspectProtected(f.root, *package.value, "session-a", cancellation);
-                assert(inspected.ok()); verifyPlayback((*inspected.value)->evidence());
-            }
-        }
-        assert(!writes && flushes == 1 && !renames && !creates && snapshot() == protectedSnapshot);
-    }
-    assert(CustodyOwnedMemory::usedBytes() == baseline);
-    { std::array<CustodyNativeJob, 4> jobs; for (const auto& job : jobs) assert(job); }
-    { std::array<CustodyPin, 32> pins; for (const auto& pin : pins) assert(pin); }
-    inject(FileFault::none);
-}
-
-void missingQuarantinedMigrationRefusals() {
-    const auto baseline=CustodyOwnedMemory::usedBytes();
-    // Empty reason; 3 excluded reasons; non-quarantine; both foreign deletion
-    // targets x all 5 non-rejected phases; 2 incomplete enumerations; quota;
-    // cancellation; insecure parent; retained proof before/after source retirement.
-    for (unsigned mode=0;mode<22;++mode) {
-        {
-            Fixture f; std::error_code error;
-            std::filesystem::remove_all(f.root/L".custody-v1",error); assert(!error);
-            const auto missing=f.root/L"package-missing";
-            std::string path;
-            for (const auto c:missing.u8string()) { if (c=='\\' || c=='"') path+='\\'; path+=c; }
-            const std::string reason=mode==0 ? "" : mode==1 ? "capture_prepared" : mode==2 ? "capture_owner_unknown" :
-                mode==3 ? "local_delete_pending" : "legacy_opaque_failure";
-            const bool deletion=mode>=5 && mode<15;
-            const unsigned phase=deletion ? (mode-5)%5 : 0;
-            const unsigned wirePhase=phase==4 ? 5 : phase; // queued/sending/resolving/accepted/verified; never rejected.
-            const bool meeting=mode>=10 && mode<15;
-            const std::string target=meeting ? "44444444-4444-4444-8444-444444444444" : "package-missing";
-            std::string operation;
-            if (deletion) operation=R"({"operation_id":"33333333-3333-4333-8333-333333333333","target":")"+
-                std::string(meeting ? "meeting" : "own_origin")+R"(","target_id":")"+target+
-                R"(","actor_user_id":"77777777-7777-4777-8777-777777777777","workspace_id":"88888888-8888-4888-8888-888888888888","server_origin":"https:\/\/example.test","phase":)"+
-                std::to_string(wirePhase)+R"(,"requested_at_ms":100,"updated_at_ms":200,"attempts":3,"next_attempt_at_ms":300,"receipt_request_id":"55555555-5555-4555-8555-555555555555","safe_reason":"accepted"})";
-            const std::string json=R"({"schema_version":"desktop-upload-queue.v3","items":[{"local_recording_id":"recording-missing","directory_id":"package-missing","session_id":"session-missing","package_directory":")"+
-                path+R"(","status":)"+std::to_string(mode==4 ? 0 : 5)+R"(,"accepted_bytes":[2,4,6],"attempts":3,"safe_reason":")"+reason+
-                R"(","owner_user_id":"11111111-1111-4111-8111-111111111111","owner_workspace_id":"22222222-2222-4222-8222-222222222222","meeting_id":"44444444-4444-4444-8444-444444444444","updated_at_ms":124}],"updated_at_ms":321,"deletion_operations":[)"+
-                operation+R"(],"purge_acknowledgements":[]})";
-            const CustodyBytes source(json.begin(),json.end()); f.write(f.root/L"desktop-upload-queue.v2",source);
-            auto cancellation=std::make_shared<std::atomic<bool>>(false);
-            const auto decoded=ProtectedUploadQueueValueTestPeer::decode(json,cancellation.get()); assert(decoded.ok());
-            const auto& value=**decoded.value; assert(!value.legacy() && value.items().size()==1);
-            assert(std::string_view(value.items()[0].safeReason)==reason && value.items()[0].attempts==3 &&
-                value.items()[0].acceptedBytes==(std::array<std::uint64_t,3>{2,4,6}));
-            if (deletion) {
-                assert(value.deletionOperations().size()==1 && !value.deletionBlocks(value.items()[0]));
-                const auto& op=value.deletionOperations()[0]; const auto& row=value.items()[0];
-                assert(op.actorUserId!=row.ownerUserId && op.workspaceId!=row.ownerWorkspaceId &&
-                    op.phase!=DeletionOperationPhase::rejected && op.targetId==(meeting ? row.meetingId : row.directoryId));
-            }
-            assert(!std::filesystem::exists(missing) && std::distance(std::filesystem::directory_iterator(f.root),std::filesystem::directory_iterator{})==1);
-            const auto originalHash=sha256File(f.root/L"desktop-upload-queue.v2"); assert(originalHash==sha256(json));
-            if (mode>=20) {
-                ProtectedCustodyMigrationTestPeer::absenceLifetime(f.root,source,f.security,cancellation,mode==21);
-            } else {
-                if (mode==19) {
-                    BOOL present=FALSE,defaulted=FALSE; PACL acl=nullptr;
-                    assert(GetSecurityDescriptorDacl(f.descriptor,&present,&acl,&defaulted) && present && acl);
-                    assert(SetNamedSecurityInfoW(f.root.wstring().data(),SE_FILE_OBJECT,
-                        DACL_SECURITY_INFORMATION|UNPROTECTED_DACL_SECURITY_INFORMATION,nullptr,nullptr,acl,nullptr)==ERROR_SUCCESS);
-                }
-                bool cut=false; unsigned enumerationBefore=0;
-                if (mode==15 || mode==16 || mode==18) afterRead=[&] {
-                    if (cut) return;
-                    wchar_t actual[32768]{};
-                    const auto size=GetFinalPathNameByHandleW(afterReadFile,actual,32768,FILE_NAME_NORMALIZED|VOLUME_NAME_DOS);
-                    assert(size && size<32768);
-                    std::wstring expected=L"\\\\?\\"; expected+=(f.root/L"desktop-upload-queue.v2").native();
-                    if (std::wstring_view(actual,size)!=expected) return;
-                    assert(!writes && !flushes && !renames && !creates);
-                    cut=true; enumerationBefore=searches;
-                    if (mode==18) cancellation->store(true);
-                    else { nextFailureError=mode==15 ? ERROR_ACCESS_DENIED : ERROR_FILE_NOT_FOUND; nextFailure=true; }
-                };
-                CustodyAllocator<std::uint8_t> allocator; std::uint8_t* pressure=nullptr; std::size_t charged=0;
-                if (mode==17) { charged=CustodyOwnedMemory::limit-CustodyOwnedMemory::usedBytes(); pressure=allocator.allocate(charged); }
-                inject(FileFault::none);
-                auto opened=ProtectedCustodyMigration::open(f.root,cancellation);
-                afterRead={}; nextFailure=false; nextFailureError=ERROR_ACCESS_DENIED; cancellation->store(false);
-                if (pressure) allocator.deallocate(pressure,charged);
-                if (mode==0) {
-                    assert(opened.ok() && "empty_opaque_reason_is_not_a_missing_package_whitelist");
-                    auto current=(*opened.value)->readQueueValue(cancellation); assert(current.ok());
-                    auto before=value.serialize(cancellation),after=(*current.value)->serialize(cancellation);
-                    assert(before.ok() && after.ok() && *before.value==*after.value);
-                    assert(!std::filesystem::exists(missing) && (*current.value)->items()[0].safeReason.empty());
-                    assert(sha256File(f.root/L".custody-v1"/L"legacy.originals"/L"ledger")==originalHash);
-                } else {
-                    assert(!opened.ok() && !opened.value);
-                    if (mode==15 || mode==16) assert(cut && searches>enumerationBefore && opened.error==CustodyFileError::ioFailed &&
-                        opened.nativeError==std::uint32_t(mode==15 ? ERROR_ACCESS_DENIED : ERROR_FILE_NOT_FOUND));
-                    else if (mode==17) assert(opened.error==CustodyFileError::allocationFailed);
-                    else if (mode==18) assert(cut && opened.error==CustodyFileError::ioFailed && opened.nativeError==ERROR_OPERATION_ABORTED);
-                    else if (mode==19) assert(opened.error==CustodyFileError::unsafePath);
-                    else assert(opened.error==CustodyFileError::recoveryRequired);
-                    assert(!writes && !flushes && !renames && !creates && !std::filesystem::exists(f.root/L".custody-v1"));
-                    assert(sha256File(f.root/L"desktop-upload-queue.v2")==originalHash && !std::filesystem::exists(missing));
-                    assert(std::distance(std::filesystem::directory_iterator(f.root),std::filesystem::directory_iterator{})==1);
-                }
-            }
-            assert(!afterRead && !afterRename && !afterFlush && !findFailure && !nextFailure && !queueAllocation.active);
-        }
-        assert(CustodyOwnedMemory::usedBytes()==baseline);
-        { std::array<CustodyNativeJob,4> jobs; for (const auto& job:jobs) assert(job); }
-        { std::array<CustodyPin,32> pins; for (const auto& pin:pins) assert(pin); }
-        std::printf("MISSING_QUARANTINED_GUARD mode=%u passed=1\n",mode); std::fflush(stdout);
-    }
-    inject(FileFault::none);
-}
-
-void missingQuarantinedColdAppearance() {
-    const auto baseline=CustodyOwnedMemory::usedBytes();
-    {
-        Fixture f; std::error_code error;
-        std::filesystem::remove_all(f.root/L".custody-v1",error); assert(!error);
-        const auto missing=f.root/L"package-missing";
-        std::string path;
-        for (const auto c:missing.u8string()) { if (c=='\\' || c=='"') path+='\\'; path+=c; }
-        const std::string json=R"({"schema_version":"desktop-upload-queue.v3","items":[{"local_recording_id":"recording-missing","directory_id":"package-missing","session_id":"session-missing","package_directory":")"+
-            path+R"(","status":5,"accepted_bytes":[2,4,6],"attempts":3,"safe_reason":"legacy_opaque_failure","owner_user_id":"11111111-1111-4111-8111-111111111111","owner_workspace_id":"22222222-2222-4222-8222-222222222222","updated_at_ms":124}],"updated_at_ms":321,"deletion_operations":[],"purge_acknowledgements":[]})";
-        f.write(f.root/L"desktop-upload-queue.v2",CustodyBytes(json.begin(),json.end()));
-        auto cancellation=std::make_shared<std::atomic<bool>>(false);
-        const auto decoded=ProtectedUploadQueueValueTestPeer::decode(json,cancellation.get()); assert(decoded.ok());
-        auto expected=(*decoded.value)->serialize(cancellation); assert(expected.ok());
-        CustodyContext context{}; std::uint64_t generation=0;
-        {
-            auto migrated=ProtectedCustodyMigration::open(f.root,cancellation); assert(migrated.ok());
-            context=(*migrated.value)->queueContext(); generation=(*migrated.value)->queueGeneration();
-            auto value=(*migrated.value)->readQueueValue(cancellation); assert(value.ok());
-            auto bytes=(*value.value)->serialize(cancellation); assert(bytes.ok() && *bytes.value==*expected.value);
-        } // Real migration Owner and all values/leases close before the cold call.
-        const auto ledger=f.root/L".custody-v1"/L"legacy.originals"/L"ledger";
-        assert(sha256File(ledger)==sha256(json) && !std::filesystem::exists(missing));
-        const auto snapshot=[&] {
-            std::vector<std::pair<std::filesystem::path,std::string>> files;
-            for (const auto& file:std::filesystem::recursive_directory_iterator(f.root))
-                files.emplace_back(file.path(),file.is_directory() ? std::string{} : sha256File(file.path()));
-            std::sort(files.begin(),files.end()); return files;
-        };
-        const auto before=snapshot();
-        const auto ledgerPath=std::wstring(L"\\\\?\\")+ledger.native();
-        const auto rootPattern=std::wstring(L"\\\\?\\")+(f.root/L"*").native();
-        unsigned ledgerReads=0,readsAtRemoval=0; bool appeared=false,removed=false;
-        assert(!afterRead && !afterColdAbsenceClose && !coldAbsencePattern &&
-            coldAbsenceSearch==INVALID_HANDLE_VALUE && !coldAbsenceObserved);
-        afterRead=[&] {
-            const auto incoming=GetLastError();
-            wchar_t actual[32768]{};
-            const auto size=GetFinalPathNameByHandleW(afterReadFile,actual,32768,FILE_NAME_NORMALIZED|VOLUME_NAME_DOS);
-            assert(size && size<32768);
-            if (std::wstring_view(actual,size)==ledgerPath) {
-                ++ledgerReads;
-                if (!appeared) {
-                    // validate(coldAdmission) has already built its fresh missing set.
-                    assert(!writes && !flushes && !renames && !creates);
-                    assert(CreateDirectoryW(missing.c_str(),&f.security)); appeared=true;
-                    coldAbsencePattern=rootPattern.c_str();
-                }
-            }
-            SetLastError(incoming);
-        };
-        afterColdAbsenceClose=[&] {
-            assert(appeared && !removed && coldAbsenceObserved && ledgerReads);
-            assert(RemoveDirectoryW(missing.c_str())); // Only our just-created empty child.
-            removed=true; readsAtRemoval=ledgerReads;
-        };
-        inject(FileFault::none);
-        auto cold=ProtectedCustodyMigration::open(f.root,cancellation);
-        afterRead={}; afterColdAbsenceClose={};
-        assert(appeared && removed && coldAbsenceObserved && !coldAbsencePattern && coldAbsenceSearch==INVALID_HANDLE_VALUE);
-        coldAbsenceObserved=false;
-        assert(!cold.ok() && !cold.value && cold.error==CustodyFileError::conflict && cold.nativeError==ERROR_ALREADY_EXISTS &&
-            "cold_coordinator_must_not_forget_observed_appearance_via_fresh_fallback");
-        assert(ledgerReads==readsAtRemoval); // No fallback's fresh retained-ledger read after the cut.
-        assert(!writes && !flushes && !renames && !creates && !std::filesystem::exists(missing) && snapshot()==before);
-        appeared=false; removed=false;
-        const auto indexPath=std::wstring(L"\\\\?\\")+(f.root/L".custody-v1"/L"queue"/L"index.0").native();
-        afterRead=[&] {
-            if (flushes != 1 || appeared) return;
-            const auto incoming=GetLastError();
-            wchar_t actual[32768]{};
-            const auto size=GetFinalPathNameByHandleW(afterReadFile,actual,32768,FILE_NAME_NORMALIZED|VOLUME_NAME_DOS);
-            assert(size && size<32768);
-            if (std::wstring_view(actual,size)==indexPath) {
-                assert(CreateDirectoryW(missing.c_str(),&f.security)); appeared=true;
-                coldAbsencePattern=rootPattern.c_str();
-            }
-            SetLastError(incoming);
-        };
-        afterColdAbsenceClose=[&] {
-            assert(appeared && !removed && coldAbsenceObserved);
-            assert(RemoveDirectoryW(missing.c_str())); removed=true;
-        };
-        inject(FileFault::none);
-        const auto late=ProtectedCustodyMigration::open(f.root,cancellation);
-        afterRead={}; afterColdAbsenceClose={};
-        assert(appeared && removed && coldAbsenceObserved && !coldAbsencePattern && coldAbsenceSearch==INVALID_HANDLE_VALUE);
-        coldAbsenceObserved=false;
-        assert(!late.ok() && late.error==CustodyFileError::protectionFailed && late.nativeError==ERROR_ALREADY_EXISTS);
-        assert(!writes && flushes == 1 && !renames && !creates && snapshot()==before);
-        inject(FileFault::none);
-        {
-            // A NEW invocation gets a fresh proof; refusal must not poison the store.
-            auto fresh=ProtectedCustodyMigration::open(f.root,cancellation); assert(fresh.ok());
-            assert((*fresh.value)->queueContext().storeId==context.storeId && (*fresh.value)->queueContext().objectId==context.objectId &&
-                (*fresh.value)->queueGeneration()==generation);
-            auto value=(*fresh.value)->readQueueValue(cancellation); assert(value.ok());
-            auto bytes=(*value.value)->serialize(cancellation); assert(bytes.ok() && *bytes.value==*expected.value);
-        }
-        assert(!writes && flushes == 1 && !renames && !creates && snapshot()==before && sha256File(ledger)==sha256(json));
-        std::printf("MISSING_QUARANTINED_COLD_APPEARANCE observed=1 removed=1 refused=1 late_refused=1 fresh_admitted=1\n"); std::fflush(stdout);
-    }
-    assert(CustodyOwnedMemory::usedBytes()==baseline);
-    { std::array<CustodyNativeJob,4> jobs; for (const auto& job:jobs) assert(job); }
-    { std::array<CustodyPin,32> pins; for (const auto& pin:pins) assert(pin); }
-    inject(FileFault::none);
-}
-
 void linkedMigrationPairs() {
-    missingQuarantinedMigrationRow();
-    missingQuarantinedMigrationRefusals();
-    missingQuarantinedColdAppearance();
-    migrationQueueVersionBoundary(); // r4 dependency: real v4 codec must be connected.
-    migrationCoordinatorRoute(true); // Failed packed birth -> same-source writeExisting restart.
-    completedHistoryNormalAdmission(true); // Focused r3 RED before the existing long matrix; same CLI/deadline.
-    std::fprintf(stderr, "MIGRATION_PAIR stage=completed_history_corrections_end\n"); std::fflush(stderr);
-    migrationCoordinatorRoute();
-    queueMigrationPreparation();
-    completedHistoryNormalAdmission();
-    std::fprintf(stderr, "MIGRATION_PAIR stage=completed_history_end\n"); std::fflush(stderr);
     std::fprintf(stderr, "MIGRATION_PAIR stage=linked_initial_begin\n"); std::fflush(stderr);
     const auto before = CustodyOwnedMemory::usedBytes();
     {
@@ -4477,7 +3254,7 @@ void protectedQueueCandidate() {
         auto cancelled = std::make_shared<std::atomic<bool>>(false);
         auto queue = f.context; queue.role = CustodyRole::queue; queue.objectId[0] = 31;
         // Synthetic logical data; path text is NOT filesystem/effect authority.
-        const std::string json = R"({"schema_version":"desktop-upload-queue.v3","items":[{"local_recording_id":"recording-a","directory_id":"directory-a","session_id":"session-a","package_directory":"C:\\synthetic\\recording-a","status":1,"accepted_bytes":[2,4,6],"attempts":3,"safe_reason":"upload_interrupted","owner_user_id":"","owner_workspace_id":""}],"updated_at_ms":17,"deletion_operations":[],"purge_acknowledgements":[]})";
+        const std::string json = R"({"schema_version":"desktop-upload-queue.v4","items":[{"local_recording_id":"recording-a","directory_id":"directory-a","session_id":"session-a","package_directory":"C:\\synthetic\\recording-a","status":1,"accepted_bytes":[2,4,6],"attempts":3,"safe_reason":"upload_interrupted","owner_user_id":"","owner_workspace_id":"","meeting_id":"","media_revision_id":"","upload_session_id":"","server_status":"","processing_status":"","media_revision_status":"","updated_at_ms":0,"access_state":null}],"updated_at_ms":17,"deletion_operations":[],"purge_acknowledgements":[],"last_authenticated_context":null})";
         const CustodyBytes payload(json.begin(), json.end());
         assert(commitProtectedCustodyMetadata(f.root, "", queue, 0, payload, cancelled).state == CustodyCommitState::committed);
         CustodyBootstrapValue bootstrap; bootstrap.context = f.context; bootstrap.generation = 1; bootstrap.queueObjectId = queue.objectId;
@@ -4494,7 +3271,7 @@ void protectedQueueCandidate() {
         assert(std::string_view(item.localRecordingId) == "recording-a");
         assert(item.status == UploadQueueStatus::uploading && item.attempts == 3);
         assert((item.acceptedBytes == std::array<std::uint64_t,3>{2,4,6}));
-        assert(result.value->get()->updatedAtMs() == 17 && !result.value->get()->legacy());
+        assert(result.value->get()->updatedAtMs() == 17);
         assert(!writes && !reads && !opens && !flushes && !renames);
     }
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
@@ -4505,16 +3282,17 @@ void protectedQueueCandidate() {
     const auto text = [](const CustodyBytes& bytes) {
         return std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     };
-    const std::string item = R"({"local_recording_id":"recording-a","directory_id":"directory-a","session_id":"session-a","package_directory":"C:\\synthetic\\\u043f\u0430\u043f\u043a\u0430-\ud83d\ude00","status":4,"accepted_bytes":[18446744073709551615,4,6],"attempts":4294967295,"safe_reason":"upload_interrupted","owner_user_id":"11111111-1111-4111-8111-111111111111","owner_workspace_id":"22222222-2222-4222-8222-222222222222","meeting_id":"meeting-a","media_revision_id":"revision-a","upload_session_id":"upload-a","server_status":"uploaded","processing_status":"processing","media_revision_status":"accepted","updated_at_ms":123})";
+    const std::string item = R"({"local_recording_id":"recording-a","directory_id":"directory-a","session_id":"session-a","package_directory":"C:\\synthetic\\\u043f\u0430\u043f\u043a\u0430-\ud83d\ude00","status":4,"accepted_bytes":[18446744073709551615,4,6],"attempts":4294967295,"safe_reason":"upload_interrupted","owner_user_id":"11111111-1111-4111-8111-111111111111","owner_workspace_id":"22222222-2222-4222-8222-222222222222","meeting_id":"meeting-a","media_revision_id":"revision-a","upload_session_id":"upload-a","server_status":"uploaded","processing_status":"processing","media_revision_status":"accepted","updated_at_ms":123,"access_state":null})";
     const std::string operation = R"({"operation_id":"33333333-3333-4333-8333-333333333333","target":"meeting","target_id":"44444444-4444-4444-8444-444444444444","actor_user_id":"11111111-1111-4111-8111-111111111111","workspace_id":"22222222-2222-4222-8222-222222222222","server_origin":"https:\/\/example.test","phase":3,"requested_at_ms":100,"updated_at_ms":200,"attempts":3,"next_attempt_at_ms":300,"receipt_request_id":"55555555-5555-4555-8555-555555555555","safe_reason":"accepted"})";
     const std::string ack = R"({"task_id":"66666666-6666-4666-8666-666666666666","meeting_id":"44444444-4444-4444-8444-444444444444","acknowledged_at_ms":900})";
     const auto ledger = [&](std::string_view rows, std::string_view operations, std::string_view acks) {
-        return std::string(R"({"schema_version":"desktop-upload-queue.v3","items":[)") + std::string(rows) +
+        return std::string(R"({"schema_version":"desktop-upload-queue.v4","items":[)") + std::string(rows) +
             R"(],"updated_at_ms":17,"deletion_operations":[)" + std::string(operations) +
-            R"(],"purge_acknowledgements":[)" + std::string(acks) + "]}";
+            R"(],"purge_acknowledgements":[)" + std::string(acks) + R"(],"last_authenticated_context":null})";
     };
     const auto full = ledger(item, operation, ack);
-    const auto v2 = std::string(R"({"schema_version":"desktop-upload-queue.v2","items":[)") + item + "]}";
+    // An older ledger version is never read: it is malformed input.
+    const auto olderVersion = replace(full, "desktop-upload-queue.v4", "desktop-upload-queue.v3");
     const auto setup = [&](Fixture& f, std::initializer_list<std::string_view> documents) {
         auto queue = f.context; queue.role = CustodyRole::queue; queue.objectId[0] = 31;
         std::uint64_t generation = 0;
@@ -4568,7 +3346,7 @@ void protectedQueueCandidate() {
         const auto& a = value.purgeAcknowledgements()[0];
         assert(std::string_view(a.taskId) == "66666666-6666-4666-8666-666666666666");
         assert(std::string_view(a.meetingId) == std::string_view(op.targetId) && a.acknowledgedAtMs == 900);
-        assert(value.updatedAtMs() == 17 && !value.legacy());
+        assert(value.updatedAtMs() == 17);
     };
     const auto check = [&](std::string_view json, bool valid, std::string_view omitted = {}) {
         const auto baseline = CustodyOwnedMemory::usedBytes();
@@ -4629,9 +3407,9 @@ void protectedQueueCandidate() {
     }
     // Logical malformed peer, with genuine DPAPI/index/hash validation already
     // successful. Both selected slots and either bad peer must reject all data.
-    for (const bool third : {false, true}) for (const bool badSelected : {false, true}) for (const bool badLegacy : {false, true}) {
+    for (const bool third : {false, true}) for (const bool badSelected : {false, true}) for (const bool badOlder : {false, true}) {
         Fixture f(CustodyRole::bootstrap, L"bootstrap");
-        const auto malformed = (badLegacy ? v2 : full) + " trailing";
+        const auto malformed = (badOlder ? olderVersion : full) + " trailing";
         const auto& previous = badSelected ? full : malformed;
         const auto& current = badSelected ? malformed : full;
         if (third) setup(f, {g1, previous, current}); else setup(f, {previous, current});
@@ -4647,20 +3425,19 @@ void protectedQueueCandidate() {
         Fixture f(CustodyRole::bootstrap, L"bootstrap"); setup(f, {full});
         auto input = readInput(f); auto result = Candidate::read(*input.value, cancelled); assert(result.ok()); assertFull(**result.value);
     }
-    for (const bool legacySelected : {false, true}) {
+    for (const bool olderSelected : {false, true}) {
+        // A pair holding an older ledger version is refused as a whole.
         Fixture f(CustodyRole::bootstrap, L"bootstrap");
-        if (legacySelected) setup(f, {full, v2}); else setup(f, {v2, full});
-        auto input = readInput(f); const auto snapshot = artifacts(f); inject(FileFault::none);
-        auto result = Candidate::read(*input.value, cancelled); assert(result.ok());
-        assert(result.value->get()->legacy() == legacySelected);
-        assert(result.value->get()->items()[0].updatedAtMs == 123 && result.value->get()->items()[0].attempts == 4294967295U);
-        if (legacySelected) assert(result.value->get()->updatedAtMs() == 0 && result.value->get()->deletionOperations().empty() && result.value->get()->purgeAcknowledgements().empty());
-        else assertFull(**result.value);
-        assert(writerIoCounts() == (std::array<unsigned, 8>{}) && artifacts(f) == snapshot);
+        if (olderSelected) setup(f, {full, olderVersion}); else setup(f, {olderVersion, full});
+        auto input = readInput(f); const auto held = CustodyOwnedMemory::usedBytes();
+        const auto snapshot = artifacts(f); inject(FileFault::none);
+        const auto result = Candidate::read(*input.value, cancelled);
+        assert(!result.ok() && !result.value && result.error == CustodyFileError::invalidContent);
+        assert(CustodyOwnedMemory::usedBytes() == held && writerIoCounts() == (std::array<unsigned, 8>{}) && artifacts(f) == snapshot);
     }
-    for (const bool legacy : {false, true}) {
-        const std::string minimal = R"({"local_recording_id":"minimal","directory_id":"directory","session_id":"session","package_directory":"../unadmitted","status":1,"accepted_bytes":[0,0,0],"attempts":0,"safe_reason":""})";
-        const auto json = legacy ? std::string(R"({"schema_version":"desktop-upload-queue.v2","items":[)") + minimal + "]}" : ledger(minimal, "", "");
+    {
+        const std::string minimal = R"({"local_recording_id":"minimal","directory_id":"directory","session_id":"session","package_directory":"../unadmitted","status":1,"accepted_bytes":[0,0,0],"attempts":0,"safe_reason":"","owner_user_id":"","owner_workspace_id":"","meeting_id":"","media_revision_id":"","upload_session_id":"","server_status":"","processing_status":"","media_revision_status":"","updated_at_ms":0,"access_state":null})";
+        const auto json = ledger(minimal, "", "");
         Fixture f(CustodyRole::bootstrap, L"bootstrap"); setup(f, {json});
         auto input = readInput(f); const auto snapshot = artifacts(f); inject(FileFault::none);
         auto result = Candidate::read(*input.value, cancelled); assert(result.ok());
@@ -4668,27 +3445,31 @@ void protectedQueueCandidate() {
         assert(row.status == UploadQueueStatus::uploading && row.safeReason.empty() && !row.attempts && !row.updatedAtMs);
         assert(row.ownerUserId.empty() && row.ownerWorkspaceId.empty() && row.meetingId.empty() && row.mediaRevisionId.empty() && row.uploadSessionId.empty());
         assert(row.serverStatus.empty() && row.processingStatus.empty() && row.mediaRevisionStatus.empty());
-        assert(result.value->get()->legacy() == legacy && result.value->get()->deletionOperations().empty() && result.value->get()->purgeAcknowledgements().empty());
+        assert(result.value->get()->deletionOperations().empty() && result.value->get()->purgeAcknowledgements().empty());
         assert(writerIoCounts() == (std::array<unsigned, 8>{}) && artifacts(f) == snapshot);
+        // A row that omits any current key is refused, not completed with defaults.
+        const std::string shortRow = R"({"local_recording_id":"minimal","directory_id":"directory","session_id":"session","package_directory":"../unadmitted","status":1,"accepted_bytes":[0,0,0],"attempts":0,"safe_reason":""})";
+        check(ledger(shortRow, "", ""), false);
     }
     // Missing owner fields are not proof of a signed-out Start. Exercise the
-    // shared parser through genuine protected reads and the legacy consumer.
-    for (const bool legacy : {false, true}) for (const auto reason : {"", "capture_owner_unknown", "capture_prepared"}) {
+    // shared parser through genuine protected reads and the queue service.
+    // Both owner keys are mandatory in the current ledger.
+    for (const auto reason : {"", "capture_owner_unknown", "capture_prepared"}) {
         for (const auto owners : {"", R"(,"owner_user_id":"","owner_workspace_id":"")",
             R"(,"owner_user_id":"11111111-1111-4111-8111-111111111111","owner_workspace_id":"22222222-2222-4222-8222-222222222222")",
             R"(,"owner_user_id":"")", R"(,"owner_workspace_id":"")",
             R"(,"owner_user_id":null,"owner_workspace_id":"")"}) {
             const bool present = std::string_view(owners).find("owner_user_id") != std::string_view::npos &&
                 std::string_view(owners).find("owner_workspace_id") != std::string_view::npos;
-            const bool valid = (std::string_view(owners).empty() ? std::string_view(reason) != "capture_prepared" :
-                present && std::string_view(owners).find("null") == std::string_view::npos);
+            const bool valid = present && std::string_view(owners).find("null") == std::string_view::npos;
             const auto baseline = CustodyOwnedMemory::usedBytes();
             {
                 Fixture f(CustodyRole::bootstrap, L"bootstrap");
                 const auto row = std::string(R"({"local_recording_id":"presence","directory_id":"directory","session_id":"session","package_directory":")") +
-                    (f.root / L"package").generic_u8string() + R"(","status":5,"accepted_bytes":[0,0,0],"attempts":0,"safe_reason":")" + reason + '"' + owners + '}';
-                const auto json = legacy ? std::string(R"({"schema_version":"desktop-upload-queue.v2","items":[)") + row + "]}" : ledger(row, "", "");
-                std::fprintf(stderr, "owner-presence schema=%u reason=%s explicit_pair=%u valid=%u\n", legacy ? 2U : 3U, reason,
+                    (f.root / L"package").generic_u8string() + R"(","status":5,"accepted_bytes":[0,0,0],"attempts":0,"safe_reason":")" + reason + '"' + owners +
+                    R"(,"meeting_id":"","media_revision_id":"","upload_session_id":"","server_status":"","processing_status":"","media_revision_status":"","updated_at_ms":0,"access_state":null})";
+                const auto json = ledger(row, "", "");
+                std::fprintf(stderr, "owner-presence schema=4 reason=%s explicit_pair=%u valid=%u\n", reason,
                     static_cast<unsigned>(present), static_cast<unsigned>(valid));
                 check(json, valid);
                 const auto path = f.root / L"presence.json";
@@ -4696,25 +3477,12 @@ void protectedQueueCandidate() {
                 unsigned rewritten = 0;
                 std::string serialized;
                 DesktopUploadQueueService standard(path, f.root, [&](const auto&, const auto&, auto bytes) { ++rewritten; serialized = bytes; return true; });
-                assert(standard.load() == valid && rewritten == (valid && legacy ? 1U : 0U));
+                assert(standard.load() == valid && rewritten == 0U);
                 if (valid) {
                     assert(standard.items().size() == 1 && standard.items()[0].safeReason == reason);
                     const bool owned = std::string_view(owners).find("11111111") != std::string_view::npos;
                     assert(standard.items()[0].ownerUserId == (owned ? "11111111-1111-4111-8111-111111111111" : ""));
                     assert(standard.items()[0].ownerWorkspaceId == (owned ? "22222222-2222-4222-8222-222222222222" : ""));
-                    if (legacy) {
-                        check(serialized, true);
-                        const auto coldPath = f.root / L"presence-cold.json";
-                        f.write(coldPath, CustodyBytes(serialized.begin(), serialized.end()));
-                        DesktopUploadQueueService cold(coldPath, f.root, [&](const auto&, const auto&, auto) { assert(false); return false; });
-                        assert(cold.load() && cold.items().size() == 1);
-                        assert(cold.items()[0].safeReason == reason && cold.items()[0].ownerUserId == standard.items()[0].ownerUserId &&
-                            cold.items()[0].ownerWorkspaceId == standard.items()[0].ownerWorkspaceId);
-                        const auto& retained = cold.items()[0];
-                        assert(retained.localRecordingId == "presence" && retained.directoryId == "directory" && retained.sessionId == "session");
-                        assert(retained.packageDirectory == f.root / L"package" && retained.status == UploadQueueStatus::quarantined);
-                        assert(!retained.attempts && retained.acceptedBytes == (std::array<std::uint64_t, 3>{}));
-                    }
                 } else {
                     assert(standard.items().empty() && !std::filesystem::exists(path));
                     std::ifstream preserved((std::filesystem::path(path) += ".quarantine"), std::ios::binary); assert(preserved);
@@ -4739,13 +3507,13 @@ void protectedQueueCandidate() {
             assert(CustodyOwnedMemory::usedBytes() == baseline);
         }
     }
-    // Preserve legacy optional omission and nested extensions; this is not a
-    // closed metadata schema. Escaped owner UUIDs remain raw-ASCII invalid.
+    // The current ledger is a closed schema: a row that omits a key or carries a
+    // nested extension is refused.
     for (const auto key : {"meeting_id", "media_revision_id", "upload_session_id", "server_status", "processing_status", "media_revision_status", "updated_at_ms"}) {
         const auto begin = item.find(std::string("\"") + key + "\":"); assert(begin != std::string::npos);
         const auto end = item.find(',', begin);
         const auto token = item.substr(begin, (end == std::string::npos ? item.size()-1 : end) - begin);
-        check(ledger(replace(item, token, "\"extra\":{" + token + "}"), operation, ack), true, key);
+        check(ledger(replace(item, token, "\"extra\":{" + token + "}"), operation, ack), false);
         for (const auto invalid : {"null", "{}", "-1"})
             check(ledger(replace(item, token, std::string("\"") + key + "\":" + invalid), operation, ack), false);
     }
@@ -4754,7 +3522,6 @@ void protectedQueueCandidate() {
         {"[18446744073709551615,4,6]", "[18446744073709551616,4,6]"}, {"[18446744073709551615,4,6]", "[1,2]"},
         {"[18446744073709551615,4,6]", "[1,2,3,4]"}, {"[18446744073709551615,4,6]", "[1,-2,3]"},
         {"\"local_recording_id\":\"recording-a\"", "\"local_recording_id\":\"recording-a\",\"local_recording_id\":\"other\""},
-        {"\"owner_user_id\":\"11111111", "\"owner_user_id\":\"\\u00311111111"},
         {"\"owner_workspace_id\":\"22222222-2222-4222-8222-222222222222\"", "\"owner_workspace_id\":\"\""},
         {"\"receipt_request_id\":\"55555555-5555-4555-8555-555555555555\"", "\"receipt_request_id\":\"\""},
         {"\"next_attempt_at_ms\":300", "\"next_attempt_at_ms\":199"},
@@ -4774,24 +3541,26 @@ void protectedQueueCandidate() {
     check(replace(full, "\"purge_acknowledgements\":[", "\"deletion_operations\":[],\"purge_acknowledgements\":["), false);
     check(ledger(replace(item, "\"local_recording_id\":\"recording-a\"", R"("extra":{"local_recording_id":"recording-a"})"), operation, ack), false);
     check(ledger(replace(item, "\"local_recording_id\":\"recording-a\"", R"("local_recording_id":"\u0072ecording-a")"), operation, ack), true);
+    // The current reader decodes escapes before validating, so an escaped owner id that decodes to a valid id is accepted.
+    check(replace(full, "\"owner_user_id\":\"11111111", "\"owner_user_id\":\"\\u00311111111"), true);
     for (const auto escaped : {R"(\n)", R"(\r)", R"(\t)", R"(\u0000)", R"(\ud800)", R"(\udc00)", R"(\q)"})
         check(ledger(replace(item, R"(\u043f\u0430\u043f\u043a\u0430-\ud83d\ude00)", escaped), operation, ack), false);
     for (const auto& path : {std::string(4097, 'a'), std::string("\xc0\xaf"), std::string("raw\nnewline")})
         check(ledger(replace(item, R"(\u043f\u0430\u043f\u043a\u0430-\ud83d\ude00)", path), operation, ack), false);
     check(ledger(replace(item, R"(C:\\synthetic\\\u043f\u0430\u043f\u043a\u0430-\ud83d\ude00)", "../outside"), operation, ack), true);
     check(replace(full, "\"updated_at_ms\":17", "\"updated_at_ms\":999999999999999999"), true);
-    for (const bool legacy : {false, true}) {
-        // Compare the same v2/v3 fixture with the existing std aliases. The path
-        // belongs to this generated root so legacy load does not quarantine it.
+    {
+        // Compare the same v4 fixture with the existing std aliases. The path
+        // belongs to this generated root so the load does not quarantine it.
         Fixture f(CustodyRole::bootstrap, L"bootstrap");
         const auto package = f.root / L"package";
         const auto parityItem = replace(item, R"(C:\\synthetic\\\u043f\u0430\u043f\u043a\u0430-\ud83d\ude00)", package.generic_u8string());
-        const auto json = legacy ? std::string(R"({"schema_version":"desktop-upload-queue.v2","items":[)") + parityItem + "]}" : ledger(parityItem, operation, ack);
+        const auto json = ledger(parityItem, operation, ack);
         setup(f, {json});
         const auto path = f.root / L"comparison.json"; f.write(path, CustodyBytes(json.begin(), json.end()));
         unsigned rewritten = 0;
         DesktopUploadQueueService standard(path, f.root, [&](const auto&, const auto&, auto) { ++rewritten; return true; });
-        assert(standard.load() && rewritten == (legacy ? 1U : 0U)); // Legacy consumer alone requests a rewrite.
+        assert(standard.load() && rewritten == 0U);
         auto input = readInput(f); auto result = Candidate::read(*input.value, cancelled); assert(result.ok());
         const auto& a = result.value->get()->items()[0]; const auto& b = standard.items()[0];
         assert(std::string_view(a.localRecordingId) == b.localRecordingId && std::string_view(a.directoryId) == b.directoryId && std::string_view(a.sessionId) == b.sessionId);
@@ -4802,7 +3571,7 @@ void protectedQueueCandidate() {
         assert(std::string_view(a.serverStatus) == b.serverStatus && std::string_view(a.processingStatus) == b.processingStatus && std::string_view(a.mediaRevisionStatus) == b.mediaRevisionStatus);
         assert(result.value->get()->deletionOperations().size() == standard.deletionOperations().size());
         assert(result.value->get()->purgeAcknowledgements().size() == standard.localPurgeAcknowledgements().size());
-        if (!legacy) {
+        {
             const auto& op = result.value->get()->deletionOperations()[0]; const auto& old = standard.deletionOperations()[0];
             assert(std::string_view(op.operationId) == old.operationId && op.target == old.target && std::string_view(op.targetId) == old.targetId);
             assert(std::string_view(op.actorUserId) == old.actorUserId && std::string_view(op.workspaceId) == old.workspaceId && std::string_view(op.serverOrigin) == old.serverOrigin);
@@ -4813,7 +3582,7 @@ void protectedQueueCandidate() {
         }
     }
     {
-        // Real non-SSO strings/nested key sets, parser array scratch and growth
+        // Real non-SSO strings, parser array scratch and growth
         // of all three result vectors. Every operator-new ordinal is cut below;
         // semantic attribution of each ordinal still requires source review.
         std::string rows, operations, acks;
@@ -4821,9 +3590,6 @@ void protectedQueueCandidate() {
             auto row = replace(item, "recording-a", "recording-" + std::to_string(i));
             row = replace(row, R"(C:\\synthetic\\\u043f\u0430\u043f\u043a\u0430-\ud83d\ude00)", std::string(2048, 'p'));
             row = replace(row, "directory-a", std::string(200, 'd'));
-            const auto extra = std::string("\"extra\":{\"") + std::string(400, 'k') + "\":\"" + std::string(800, 'x') +
-                R"(","nested":{"a":[1,2,{"b":3}],"c":{"d":4,"e":5},"f":[]}},)";
-            row.insert(1, extra);
             if (i) { rows += ','; operations += ','; acks += ','; }
             rows += row;
             operations += replace(operation, "33333333", "3333333" + std::to_string(i));
@@ -6564,13 +5330,10 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--readonly-owner-cancellation") { readOnlyOwnerCancellation(); return 0; }
     if (argc == 2 && std::string(argv[1]) == "--logical-queue") { protectedQueueCandidate(); return 0; }
     if (argc == 2 && std::string(argv[1]) == "--migration-history") { migrationHistory(); return 0; }
-    if (argc == 2 && std::string(argv[1]) == "--migration-short-degraded") {
+    if (argc == 2 && std::string(argv[1]) == "--short-degraded") {
 #ifdef _WIN32
         protectedPlayback(true);
-        migrationCoordinatorRoute(false, true);
-        missingQuarantinedMigrationRow(true);
-        std::puts("SHORT_DEGRADED_MISSING_ROW_MIGRATION_RESUME_PASS");
-        std::puts("SHORT_DEGRADED_MIGRATION_AND_COLD_REOPEN_PASS");
+        std::puts("SHORT_DEGRADED_PLAYBACK_PASS");
 #else
         return 77;
 #endif

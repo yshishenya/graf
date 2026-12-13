@@ -37,7 +37,6 @@ public:
     void revokeWrites() noexcept;
     void blockWrites() noexcept;
 private:
-    friend class ProtectedCustodyMigration;
     friend class ProtectedPackedCustodyTree;
     friend class ProtectedCustodyRecordingPackage;
     friend class ProtectedCustodyStoreOwner; // Existing-only cold recovery under its continuously held root.

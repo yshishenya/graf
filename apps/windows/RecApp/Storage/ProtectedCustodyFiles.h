@@ -10,7 +10,6 @@
 
 namespace graf::windows {
 class ProtectedCustodyStoreOwner;
-class ProtectedCustodyQueueMigration;
 class ProtectedCustodyRecordingPackage;
 class ProtectedUploadQueueValue;
 struct CustodyMetadataCommit;
@@ -138,40 +137,15 @@ private:
     [[nodiscard]] CustodyFileResult<bool> completedPackageRole(const CustodyMetadataIndices* metadata = nullptr) const;
     [[nodiscard]] std::unique_lock<std::mutex> lockWriteGroup();
     [[nodiscard]] unsigned storagePressurePercent() const noexcept;
-    friend class ProtectedCustodyMigration;
-    friend class ProtectedCustodyQueueMigration;
     friend struct ProtectedCustodyMigrationTestPeer;
-    [[nodiscard]] static CustodyFileResult<std::shared_ptr<ProtectedCustodyFiles>> lockMigrationPackageRoot(
-        std::shared_ptr<const ProtectedCustodyFiles>, std::string_view, std::shared_ptr<const std::atomic<bool>>,
-        CustodyMigrationValue&, unsigned& roles, const CustodyMigrationValue* history);
-    [[nodiscard]] CustodyFileResult<CustodyBytes> readMigrationPackageSource(unsigned, std::uint64_t, std::uint32_t) const;
-    [[nodiscard]] CustodyFileResult<bool> createMigrationPackageCustody();
-    void retireMigrationPackageSources() noexcept;
-    [[nodiscard]] CustodyFileResult<CustodyVector<CustodyString>> migrationPackages() const;
-    [[nodiscard]] CustodyFileResult<bool> verifyMigrationPackageSources(const CustodyMigrationValue&) const;
-    [[nodiscard]] CustodyFileResult<bool> installPackageMigrationBarriers(const CustodyMigrationValue&, const CustodyBytes&, bool publish);
-    // Generated/real legacy source is opened only by the migration worker,
-    // retained deny-write/delete; pure v2/v3 decode precedes the first write.
-    [[nodiscard]] static CustodyFileResult<std::unique_ptr<ProtectedCustodyFiles>> lockQueueMigrationRoot(
-        const std::filesystem::path&, std::shared_ptr<const std::atomic<bool>>, CustodyBytes&,
-        unsigned& roles, bool& envelopes, bool publishQueueGate = false);
-    [[nodiscard]] CustodyFileResult<CustodyBytes> readMigrationQueue() const;
     // Volatile final-child proof only; never package/content/cleanup authority.
     [[nodiscard]] CustodyFileResult<bool> validateQueuePackages(const ProtectedUploadQueueValue&,
         std::shared_ptr<const std::atomic<bool>>, bool migration, CustodyVector<CustodyString>& absent) const;
     [[nodiscard]] CustodyFileResult<bool> validateQueueAbsences(const CustodyVector<CustodyString>&,
         std::shared_ptr<const std::atomic<bool>>) const;
-    [[nodiscard]] CustodyFileResult<bool> captureMigrationAbsences(const ProtectedUploadQueueValue&,
-        std::shared_ptr<const std::atomic<bool>>);
     [[nodiscard]] CustodyFileResult<bool> validateMigrationAbsences() const;
     [[nodiscard]] CustodyFileResult<bool> releaseMigrationAbsences();
-    [[nodiscard]] CustodyFileResult<bool> installQueueMigrationBarriers(
-        const CustodyMigrationValue&, const CustodyBytes&, std::shared_ptr<const std::atomic<bool>>, bool publish,
-        bool allowMutableGate = false);
-    void retireMigrationQueueSource() noexcept;
-    [[nodiscard]] CustodyFileResult<bool> migrationQueueMarkerPresent() const;
     [[nodiscard]] bool migrationQueueSourceMoved() const;
-    [[nodiscard]] bool migrationQueueSentinelPending() const;
     [[nodiscard]] CustodyFileResult<bool> setQueuePublicationAccess(bool enabled);
     [[nodiscard]] CustodyFileResult<bool> flushQueueGateDirectory() const;
     [[nodiscard]] bool hasCompletedQueueGate() const;

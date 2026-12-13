@@ -543,9 +543,13 @@ meeting-приложений с обратимой настройкой и ви�
   saving claim, without deleting existing artifacts. The carrier and its
   crash-safe transitions belong to the scoped T116 plan; this requirement does
   not itself authorize a new persistent format or weaken short/delete fences.
-- **FR-013**: The Windows queue MUST write the local v4 ledger and read v2/v3/v4
+- **FR-013**: The Windows queue MUST write and read only the local v4 ledger
   (the historical filename remains `desktop-upload-queue.v2`), preserving local
   identity, server truth, accepted ranges, retries, retention and conflicts.
+  Older v2/v3 ledgers are not read: Windows has not been released, so no data
+  in those formats exists (owner decision 2026-12-13, supersedes the earlier
+  v2/v3/v4 reader and the T117 legacy migration). A file in another format is
+  malformed input and follows the existing isolation rules.
   Persisted access and same-session local scope MUST preserve Mac offline access
   after restart; a new network lookup MUST NOT be a prerequisite for that access.
   Malformed legacy ledgers retain existing isolation rules; protected payload
@@ -640,7 +644,7 @@ meeting-приложений с обратимой настройкой и ви�
   output framing.
 - **LocalRecordingPackage**: user-scoped directory containing manifest, canonical
   ASR artifact, review playback artifact, hashes, byte counts and integrity state.
-- **UploadCustodyItem**: queue projection over the v4 ledger (v2/v3 readable),
+- **UploadCustodyItem**: queue projection over the v4 ledger,
   with local identity, persisted nullable access truth, retry owner/action,
   accepted ranges, retention and one last authenticated local-session context.
 - **WebViewBridgeEnvelope**: version, message id, session nonce, origin-bound
@@ -729,8 +733,8 @@ Classification: remove
 Неиспользуемые значения HKCU не удаляются, пользовательские записи не затрагиваются.
 
 Контракт v5 записей сохраняется. Локальная очередь получает узкое расширение
-v4 T088 с чтением v2/v3/v4; совместимость прежних очередей является продуктовым
-форматом, не запасной реализацией. Серверные и crypto-envelope схемы не меняются.
+v4 T088. Решением владельца 2026-12-13 чтение v2/v3 и перенос данных из прежнего
+хранилища (T117) убраны: Windows не выпускался, данных в старых форматах нет. Серверные и crypto-envelope схемы не меняются.
 Удаление серверных полей и API работающего macOS-клиента вне этого среза;
 Windows не расширяет их.
 Трассировка удаления и проверки: T080–T084, quickstart.md и validation-2026-09-06.md.
@@ -979,7 +983,8 @@ Q/A ниже — структура проектной записи, не фак
   native проверки области; HTML/hint лишь запускает сверку или отказ. Документ B
   не использует cached A. Выход/смена сессии отзывает старые потребители.
 - Q: Каков совместимый формат? → A: Только local `desktop-upload-queue.v4`,
-  чтение v2/v3/v4, прежнее имя файла. Protected reads сохраняют старые bytes до
+  прежнее имя файла. (Было: чтение v2/v3/v4; с 2026-12-13 чтение v2/v3 и
+  перенос T117 убраны, так как Windows не выпускался.) Protected reads сохраняют старые bytes до
   обычного commit; old v3 reader отвергает v4 при проверке BOTH без выбора
   старого понятного slot. T117 exact-source migration и сохранение originals
   не заменяются upgrade; server/crypto/bridge API и таймер не добавляются.

@@ -2380,7 +2380,7 @@ private:
         const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto& item) {
             return item.localRecordingId == scope.recordingId;
         });
-        if (value.legacy() || row == rows.end() || !isSealedCalendarHold(*row) || row->safeReason != reason ||
+        if (row == rows.end() || !isSealedCalendarHold(*row) || row->safeReason != reason ||
             row->ownerUserId != scope.userId || row->ownerWorkspaceId != scope.workspaceId ||
             hasUploadServerIdentity(*row) || uploadAccessBlocks(*row) || value.deletionBlocks(*row)) return nullptr;
         return &*row;
@@ -2655,7 +2655,7 @@ private:
         try {
             if (!work->cancellation->load())
                 calendarJournal = CalendarMatchJournal::prepare(work->root.parent_path());
-            auto opened = ProtectedCustodyMigration::open(work->root, work->cancellation);
+            auto opened = ProtectedCustodyStoreOwner::open(work->root, work->cancellation);
             error = opened.error; nativeError = opened.nativeError;
             if (opened.ok()) {
                 owner = std::move(*opened.value);
