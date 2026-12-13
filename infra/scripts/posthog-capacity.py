@@ -22,7 +22,10 @@ CLASSES = {
 INITIAL_CEILING = 128 * 1024**3
 MAX_DAILY_GROWTH_BYTES = 536870912
 FORECAST_DAYS = 90
-REVIEW_DEADLINE = int(datetime(2026, 11, 21, tzinfo=UTC).timestamp())
+# Upper bound for the review date of an accepted budget. Extended on 2026-12-13 from
+# 2026-11-21: it only allows the operator to record a later date; the budget itself still
+# needs a fresh acceptance by infra_operator from real measurements.
+REVIEW_DEADLINE = int(datetime(2027, 3, 1, tzinfo=UTC).timestamp())
 DISABLED_ENV = dict.fromkeys((
     "TWOBRAIN_PRODUCT_ANALYTICS_ENABLED",
     "TWOBRAIN_PRODUCT_ANALYTICS_POSTHOG_ENABLED",

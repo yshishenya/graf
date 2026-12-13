@@ -243,7 +243,9 @@ observations are `pending operator receipt`.
 F273 operations §Начальные численные пределы sets a 128 GiB total ceiling,
 including analytics data, network metadata and local archives; 0.5 GiB/day
 maximum measured aggregate growth and 90-day projected headroom are both
-required. Role: infra_operator; reassess by 2026-11-21 UTC. Begin expansion
+required. Role: infra_operator; reassess by 2026-11-21 UTC (the upper bound for a
+recorded review date was extended to 2027-03-01 UTC on 2026-12-13; a fresh acceptance
+from measurements is still required). Begin expansion
 planning 28 days before forecast exhaustion, with an accepted operator action
 within 7 days. Missing/incomplete measurements do not count as zero or PASS.
 A read-only Docker sizing (~6.9 GB PostHog volumes, no analytics backup yet)
