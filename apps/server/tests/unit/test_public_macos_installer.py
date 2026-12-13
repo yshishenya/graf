@@ -206,11 +206,46 @@ def test_lookup_failure_is_not_raised(tmp_path: Path, monkeypatch: pytest.Monkey
     def unreadable(*_args: object, **_kwargs: object) -> None:
         raise PermissionError
 
-    monkeypatch.setattr(Path, "open", unreadable)
-    installer_module._installer_version.cache_clear()
+    monkeypatch.setattr(installer_module.os, "open", unreadable)
+    installer_module._VERSION_CACHE.clear()
 
     assert load_macos_installer(path) is None
-    installer_module._installer_version.cache_clear()
+
+
+def test_a_file_replaced_during_the_lookup_keeps_size_and_version_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = _installer_bytes(_distribution("2026.12.13.1"))
+    new = _installer_bytes(_distribution("2026.12.14.2"), padding=5_000)
+    path = _write(tmp_path, old)
+    replacement = _write(tmp_path, new, "replacement.pkg")
+    real_open = installer_module.os.open
+
+    def open_then_replace(target: object, *args: object, **kwargs: object) -> int:
+        descriptor = real_open(target, *args, **kwargs)
+        # The atomic swap that a release does lands right after the open.
+        replacement.replace(path)
+        return descriptor
+
+    monkeypatch.setattr(installer_module.os, "open", open_then_replace)
+    installer_module._VERSION_CACHE.clear()
+
+    release = load_macos_installer(path)
+
+    assert release == MacosInstaller(version="2026.12.13.1", size_bytes=len(old))
+    monkeypatch.undo()
+    assert load_macos_installer(path) == MacosInstaller(version="2026.12.14.2", size_bytes=len(new))
+
+
+def test_the_version_cache_stays_small(tmp_path: Path) -> None:
+    installer_module._VERSION_CACHE.clear()
+    for index in range(6):
+        path = _write(
+            tmp_path, _installer_bytes(_distribution(f"2026.12.13.{index + 1}")), f"{index}.pkg"
+        )
+        assert load_macos_installer(path).version == f"2026.12.13.{index + 1}"
+
+    assert len(installer_module._VERSION_CACHE) <= 4
 
 
 def _download_page(**context: object) -> str:

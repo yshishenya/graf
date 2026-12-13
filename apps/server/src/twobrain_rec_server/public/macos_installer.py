@@ -20,7 +20,6 @@ import stat
 import struct
 import zlib
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -62,28 +61,50 @@ def load_macos_installer(path: Path | None = None) -> MacosInstaller | None:
     """Return the installer facts, or ``None`` when they cannot be proven."""
     path = macos_installer_path() if path is None else path
     try:
-        # lstat inspects the path itself: a symlink is refused without being
-        # followed, and a file replaced while the page renders fails closed.
-        info = os.lstat(path)
+        # O_NOFOLLOW refuses a symlink without following it; O_NONBLOCK keeps a
+        # FIFO from hanging the page. Size, identity and content all come from
+        # this one open file, so a file replaced while the page renders cannot
+        # mix the size of the old file with the version of the new one.
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return None
-    if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+    try:
+        with os.fdopen(descriptor, "rb") as installer:
+            info = os.fstat(installer.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+                return None
+            identity = (
+                str(path),
+                info.st_dev,
+                info.st_ino,
+                info.st_size,
+                info.st_mtime_ns,
+                info.st_ctime_ns,
+            )
+            version = _installer_version(installer, identity)
+    except OSError:
         return None
-    identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-    version = _installer_version(path, identity)
     if version is None:
         return None
     return MacosInstaller(version=version, size_bytes=info.st_size)
 
 
-@lru_cache(maxsize=4)
-def _installer_version(path: Path, identity: tuple[int, int, int, int, int]) -> str | None:
+_VERSION_CACHE: dict[tuple[object, ...], str | None] = {}
+_VERSION_CACHE_LIMIT = 4
+
+
+def _installer_version(installer, identity: tuple[object, ...]) -> str | None:
     """Read the version once per distinct file; ``identity`` is the cache key."""
+    if identity in _VERSION_CACHE:
+        return _VERSION_CACHE[identity]
     try:
-        with path.open("rb") as installer:
-            return _read_version(installer, identity[2])
+        version = _read_version(installer, int(identity[3]))
     except (OSError, ValueError, zlib.error, ElementTree.ParseError):
-        return None
+        version = None
+    if len(_VERSION_CACHE) >= _VERSION_CACHE_LIMIT:
+        _VERSION_CACHE.pop(next(iter(_VERSION_CACHE)))
+    _VERSION_CACHE[identity] = version
+    return version
 
 
 def _read_version(installer, file_size: int) -> str | None:
