@@ -18,6 +18,42 @@ ROOT = Path(__file__).parents[4]
 TEMPLATE_ROOT = ROOT / "apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/pages"
 
 
+def render_subscription_state(context):
+    """Render a former "Подписка" state with the merged `/billing` template (F306)."""
+    from twobrain_rec_server.billing.catalog import plan_descriptor
+
+    context = dict(context)
+    active = context.pop("active", True)
+    trial = context.pop("subscription_trial_active", False)
+    plan_code = "personal" if active else ("trial" if trial else "free")
+    context.pop("subscription_plan_label", None)
+    subscription = context.get("subscription")
+    cycle = (subscription or {}).get("cycle") if isinstance(subscription, dict) else getattr(subscription, "cycle", None)
+    recurring = (subscription or {}).get("recurring_allowed") if isinstance(subscription, dict) else getattr(subscription, "recurring_allowed", False)
+    for old, new in {"payment_method_label": "resume_payment_method_label",
+                     "receipt_contact_action_url": "early_receipt_contact_action_url",
+                     "result": "subscription_result"}.items():
+        if old in context:
+            context[new] = context.pop(old)
+    context["resume_next_charge_amount_label"] = context.get("next_charge_amount_label")
+    context["renewal_allowed"] = bool(recurring)
+    context["current_cycle_label"] = (
+        "без оплаты" if plan_code == "free" else "7 дней" if plan_code == "trial"
+        else {"month": "в месяц", "year": "в год"}.get(cycle, "период уточняется")
+    )
+    context.update(plan=plan_descriptor(plan_code), plan_code=plan_code, billing_data_available=True,
+                   catalog_ready=True)
+    context.setdefault("latest_invoice_summary", None)
+    context.setdefault("free_processing_limit_label", "300 минут")
+    context.setdefault("processing_used_label", "35 мин")
+    context.setdefault("processing_threshold", "normal")
+    return render_template("cabinet/pages/billing_overview_content.html", **context)
+
+
+def render_subscription_state_args(**context):
+    return render_subscription_state(context)
+
+
 @pytest.mark.browser
 def test_billing_keyboard_focus_and_error_recovery_in_browser(tmp_path):
     from twobrain_rec_server.billing.catalog import plan_descriptor
@@ -222,10 +258,12 @@ def test_billing_keyboard_focus_and_error_recovery_in_browser(tmp_path):
     surface_context["next_charge_label"], surface_context["next_charge_is_nominal_first"] = (
         next_charge(paid_through, 96)
     )
-    for name in ("overview", "subscription", "payment_method", "history", "invoice", "usage", "discounts"):
-        pages[name] = render_template(
-            f"cabinet/pages/billing_{name}_content.html", **surface_context,
+    for name in ("subscription", "payment_method", "history", "invoice", "usage", "discounts"):
+        pages[name] = (
+            render_subscription_state(surface_context) if name == "subscription"
+            else render_template(f"cabinet/pages/billing_{name}_content.html", **surface_context)
         )
+    pages["overview"] = render_template("cabinet/pages/billing_overview_content.html", **surface_context)
     invoice_future = {
         **invoice,
         "status_label": "Оплачено", "status_url": None,
@@ -264,9 +302,7 @@ def test_billing_keyboard_focus_and_error_recovery_in_browser(tmp_path):
             "cabinet/pages/billing_invoice_content.html",
             **{**surface_context, "invoice": {**invoice_future, **changes}},
         )
-    pages["subscription-expired-pending"] = render_template(
-        "cabinet/pages/billing_subscription_content.html",
-        **{
+    pages["subscription-expired-pending"] = render_subscription_state_args(**{
             **surface_context, "active": False, "paid_through_label": "28.09.2026",
             "subscription": {
                 **surface_context["subscription"], "renewal_resolution": "pending",
@@ -299,13 +335,9 @@ def test_billing_keyboard_focus_and_error_recovery_in_browser(tmp_path):
             "renewal_action_label": "Проверить способ оплаты",
         },
     }.items():
-        pages[name] = render_template(
-            "cabinet/pages/billing_subscription_content.html",
-            **{**surface_context, **changes},
+        pages[name] = render_subscription_state_args(**{**surface_context, **changes},
         )
-    pages["subscription-method-pending-on"] = render_template(
-        "cabinet/pages/billing_subscription_content.html",
-        **{**surface_context,
+    pages["subscription-method-pending-on"] = render_subscription_state_args(**{**surface_context,
            "subscription": {**surface_context["subscription"], "renewal_resolution": "method_required"},
            "method_available": False, "payment_method_label": None,
            "pending_charge_amount_label": "1 000 ₽",
@@ -326,9 +358,7 @@ def test_billing_keyboard_focus_and_error_recovery_in_browser(tmp_path):
             "storage_used_label": "0 Б", "storage_capacity_label": "250 МБ",
         },
     )
-    pages["subscription-prepared"] = render_template(
-        "cabinet/pages/billing_subscription_content.html",
-        **{**surface_context, "prepared_charge_amount_label": "1 000 ₽"},
+    pages["subscription-prepared"] = render_subscription_state_args(**{**surface_context, "prepared_charge_amount_label": "1 000 ₽"},
     )
     subscription_off = {
         **surface_context,
@@ -373,8 +403,7 @@ def test_billing_keyboard_focus_and_error_recovery_in_browser(tmp_path):
             "resume_quote_id": "synthetic-resume", "pending_charge_amount_label": None,
         } for state in ("pending", "unknown", "unknown_pending")},
     }.items():
-        pages[name] = render_template(
-            "cabinet/pages/billing_subscription_content.html", **{**subscription_off, **changes},
+        pages[name] = render_subscription_state_args(**{**subscription_off, **changes},
         )
     from twobrain_rec_server.cabinet.web_routes.billing import _renewal_notice
 
@@ -382,9 +411,7 @@ def test_billing_keyboard_focus_and_error_recovery_in_browser(tmp_path):
                    "catalog_not_approved", "provider_floor", "late_success"):
         subscription = {**subscription_off["subscription"], "renewal_resolution": reason}
         notice, url, label = _renewal_notice(SimpleNamespace(**subscription))
-        pages[f"subscription-restriction-{reason}"] = render_template(
-            "cabinet/pages/billing_subscription_content.html",
-            **{**subscription_off, "subscription": subscription,
+        pages[f"subscription-restriction-{reason}"] = render_subscription_state_args(**{**subscription_off, "subscription": subscription,
                "pending_charge_amount_label": "1 000 ₽",
                "pending_payment_url": "/billing/checkout/status/INV-SYNTHETIC",
                "renewal_notice": notice, "renewal_action_url": url, "renewal_action_label": label},
@@ -495,15 +522,14 @@ def test_billing_keyboard_focus_and_error_recovery_in_browser(tmp_path):
         for surface, base in (("overview", overview_context), ("subscription", surface_context)):
             name = f"mrc-{surface}-{'on' if recurring_allowed else 'off'}"
             unresolved_names.append(name)
-            pages[name] = render_template(
-                f"cabinet/pages/billing_{surface}_content.html",
-                **{**base, "subscription": subscription, "renewal_allowed": recurring_allowed,
-                   "renewal_unresolved": True, "operation_pending": True,
-                   "renewal_notice": notice, "renewal_action_url": url,
-                   "renewal_action_label": action, "result": "method_required",
-                   "next_charge_label": notice, "next_charge_is_nominal_first": False,
-                   "resume_quote_id": None},
-            )
+            state = {**base, "subscription": subscription, "renewal_allowed": recurring_allowed,
+                     "renewal_unresolved": True, "operation_pending": True,
+                     "renewal_notice": notice, "renewal_action_url": url,
+                     "renewal_action_label": action, "result": "method_required",
+                     "next_charge_label": notice, "next_charge_is_nominal_first": False,
+                     "resume_quote_id": None}
+            pages[name] = (render_subscription_state(state) if surface == "subscription" else
+                           render_template("cabinet/pages/billing_overview_content.html", **state))
     missed_names = []
     for hours in (72, 60, 48, 24, 12):
         for surface, base, end in (
@@ -514,10 +540,9 @@ def test_billing_keyboard_focus_and_error_recovery_in_browser(tmp_path):
             assert (label, first) == ("в ближайшее время", False)
             name = f"{surface}-missed-{hours}"
             missed_names.append(name)
-            pages[name] = render_template(
-                f"cabinet/pages/billing_{surface}_content.html",
-                **{**base, "next_charge_label": label, "next_charge_is_nominal_first": first},
-            )
+            state = {**base, "next_charge_label": label, "next_charge_is_nominal_first": first}
+            pages[name] = (render_subscription_state(state) if surface == "subscription" else
+                           render_template("cabinet/pages/billing_overview_content.html", **state))
 
     from twobrain_rec_server.cabinet.rendering_shared import _page_shell
 
@@ -553,7 +578,7 @@ def test_billing_keyboard_focus_and_error_recovery_in_browser(tmp_path):
 
 def test_billing_templates_keep_explicit_actions_and_live_statuses() -> None:
     overview = (TEMPLATE_ROOT / "billing_overview_content.html").read_text(encoding="utf-8")
-    subscription = (TEMPLATE_ROOT / "billing_subscription_content.html").read_text(encoding="utf-8")
+    subscription = overview  # F306: the renewal controls live on the merged page
     history = (TEMPLATE_ROOT / "billing_history_content.html").read_text(encoding="utf-8")
     assert "Без лимита" in overview
     assert "Отключить автопродление" in subscription
@@ -565,7 +590,6 @@ def test_every_billing_screen_keeps_payment_help_or_history_after_the_primary_pa
     for name in (
         "billing_overview_content.html",
         "billing_usage_content.html",
-        "billing_subscription_content.html",
         "billing_payment_method_content.html",
         "billing_storage_content.html",
         "billing_checkout_content.html",

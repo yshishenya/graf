@@ -1075,7 +1075,7 @@ def _renewal_notice(subscription, *, unresolved=False):
             f"/billing/checkout?cycle={cycle}", "Оплатить следующий период вручную",
         ),
         "price_changed": (
-            "Цена подписки или хранения изменилась. Автопродление приостановлено до подтверждения новых условий.",
+            "Цена тарифа или хранения изменилась. Автопродление приостановлено до подтверждения новых условий.",
             "/billing/storage", "Проверить новую цену",
         ),
     }.get(resolution, (None, None, None))
@@ -4780,7 +4780,7 @@ async def preview_early_renewal(
             or not subscription.paid_through
             or subscription.paid_through <= now
         ):
-            raise PurchaseError("Для досрочного продления нужна действующая подписка")
+            raise PurchaseError("Для досрочного продления нужен действующий тариф")
         method = await db.scalar(
             select(BillingPaymentMethod).where(
                 BillingPaymentMethod.workspace_id == tenant_scope.workspace_id,
@@ -4963,7 +4963,7 @@ async def confirm_billing_purchase(
             db, tenant_scope=tenant_scope, principal=principal
         )
         if subscription is None:
-            raise PurchaseError("Изменять подписку может только владелец")
+            raise PurchaseError("Изменять тариф может только владелец")
         if not purchase_consent:
             raise PurchaseError("Подтвердите сумму и условия покупки")
         bound = await db.scalar(
@@ -5515,7 +5515,7 @@ async def _next_renewal_projection(
     if not subscription.recurring_allowed and not for_resume:
         return "не запланировано", False
     if subscription.renewal_resolution == "price_changed" and not (for_resume or after_price_confirmation):
-        return "приостановлено: подтвердите новую цену подписки и хранения", False
+        return "приостановлено: подтвердите новую цену тарифа и хранения", False
     if subscription.renewal_resolution == "method_required" and not for_resume:
         return "приостановлено: проверьте способ оплаты", False
     if subscription.renewal_resolution == "receipt_contact_required":

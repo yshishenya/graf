@@ -555,19 +555,17 @@ def test_subscription_and_usage_surfaces_keep_no_grace_and_unlimited_copy() -> N
         "settings_active": "billing",
         "csrf_token": "synthetic-csrf",
     }
-    subscription_html = render_template(
-        "cabinet/pages/billing_subscription_content.html",
-        **common,
+    subscription_html = _subscription_view(
         subscription=SimpleNamespace(
-            plan_code="personal",
+            plan_code="personal", state="active",
             paid_through=datetime(2026, 9, 1, tzinfo=UTC),
             cycle="month",
             recurring_allowed=False,
             recurring_authority_version=1,
+            renewal_resolution=None,
         ),
-        active=True,
         paid_through_label="01.09.2026, 03:00 (МСК)",
-        result=None,
+        paid_through_short_label="01.09.2026",
         method_available=True,
         next_charge_amount_label="790 ₽",
         resume_quote_id="synthetic-resume-quote",
@@ -614,9 +612,7 @@ def test_billing_notices_and_list_statuses_use_one_toned_component() -> None:
         "subscription": None,
     }
     subscription_html = {
-        result: render_template(
-            "cabinet/pages/billing_subscription_content.html", **common, result=result
-        )
+        result: _subscription_view(result=result)
         for result in ("cancelled", "conflict", "unavailable")
     }
     assert 'class="notice notice--success"' in subscription_html["cancelled"]
@@ -1613,7 +1609,7 @@ def test_payment_method_delete_guard_remains_visible_when_renewal_is_enabled() -
     )
     assert 'action="/billing/payment-method/delete"' not in html
     assert "Сначала отключите автопродление" in html
-    assert 'href="/billing/subscription"' in html
+    assert 'href="/billing#billing-renewal-settings"' in html
 
 
 def test_checkout_hides_publishable_price_when_store_is_disabled() -> None:

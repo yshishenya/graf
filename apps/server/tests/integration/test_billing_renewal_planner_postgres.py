@@ -1117,7 +1117,7 @@ async def test_planner_preserves_unresolved_result_before_future_charge_blockers
         assert after == before
 
 
-@pytest.mark.parametrize("page", ["overview", "subscription"])
+@pytest.mark.parametrize("page", ["overview"])  # F306: the separate subscription page is a redirect now
 @pytest.mark.parametrize("recurring_allowed", [True, False])
 @pytest.mark.parametrize("blocker", ["legacy", "method", "price", "catalog", "receipt", "temporary"])
 async def test_real_pages_prioritize_persisted_post_dispatch_manual_result(
@@ -1136,7 +1136,7 @@ async def test_real_pages_prioritize_persisted_post_dispatch_manual_result(
         subscription = await _set_renewal_blocker(db, case, blocker)
         subscription.recurring_allowed = recurring_allowed
         await db.commit()
-    path = "/billing" if page == "overview" else "/billing/subscription"
+    path = "/billing"
     request = Request({
         "type": "http", "method": "GET", "scheme": "https", "server": ("graf.test", 443),
         "path": path, "headers": [], "query_string": b"result=method_required",
@@ -1155,8 +1155,7 @@ async def test_real_pages_prioritize_persisted_post_dispatch_manual_result(
         engine = db.bind.sync_engine
         event.listen(engine, "before_cursor_execute", count_period_reads)
         try:
-            handler = routes.billing_overview_page if page == "overview" else routes.billing_subscription_page
-            response = await handler(request, tenant_scope=tenant, principal=principal, db=db)
+            response = await routes.billing_overview_page(request, tenant_scope=tenant, principal=principal, db=db)
         finally:
             event.remove(engine, "before_cursor_execute", count_period_reads)
         assert response.status_code == 200

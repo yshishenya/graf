@@ -43,7 +43,7 @@
         <p>По вопросам оплаты и возврата напишите в поддержку, указав номер {{ invoice.safe_number }}.</p>
         {% if invoice.question_mailto|default(None) and invoice.refund_mailto %}<div class="settings-actions"><a href="{{ invoice.question_mailto }}">Вопрос об оплате</a><a href="{{ invoice.refund_mailto }}">Запросить возврат</a></div>{% else %}<p>Адрес поддержки сейчас недоступен. <a href="/billing/history#billing-help">Помощь с оплатой</a>.</p>{% endif %}
         <p class="muted">Открытие письма не отправляет запрос и не оформляет возврат. Данные карты отправлять не нужно.</p>
-        <p>Результат возврата уточняйте у поддержки: GRAF не показывает его статус. Возврат не отключает автопродление. <a href="/billing/subscription">Управлять автопродлением</a>.</p>
+        <p>Результат возврата уточняйте у поддержки: GRAF не показывает его статус. Возврат не отключает автопродление. <a href="/billing#billing-renewal-settings">Управлять автопродлением</a>.</p>
       </details>
     </div>
   </div>

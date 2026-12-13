@@ -118,7 +118,7 @@ def test_history_uses_localized_timestamp_view_model() -> None:
 def test_subscription_and_discount_surfaces_gate_disabled_checkout_actions() -> None:
     subscription = (
         ROOT
-        / "apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/pages/billing_subscription_content.html"
+        / "apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/pages/billing_overview_content.html"
     ).read_text(encoding="utf-8")
     discounts = (
         ROOT / "apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/pages/billing_discounts_content.html"
