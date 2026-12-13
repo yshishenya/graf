@@ -473,10 +473,14 @@ def _ready_inputs(*, backup_set, restore, retention, resources, runtime, now: da
     rehearsal with replay, the deletion check and the resource check, each with the
     digest of its verified receipt and the moment it was verified. ``runtime`` is the
     binding read from the actual runtime and database. Every part is checked against
-    the others here, so a copy taken from another build, database or schema, or a
-    restore of some other copy, never reaches ``_write_ready``. The result still has
-    to pass ``_ready_record`` and the application reader; this only refuses early and
-    names the part that does not fit.
+    the others here, so a copy taken from another cluster, database, build or schema,
+    or a restore of some other copy, never reaches ``_write_ready``. The result still
+    has to pass ``_ready_record`` and the application reader; this only refuses early
+    and names the part that does not fit.
+
+    The newest copy and the restored copy must match the whole runtime binding. The
+    other copy is an older historical point and may come from an older build or
+    schema, but it must be this cluster and this database.
     """
     _require(
         isinstance(now, datetime)
@@ -497,23 +501,43 @@ def _ready_inputs(*, backup_set, restore, retention, resources, runtime, now: da
             "activation_ready_backup_invalid",
         )
         _digest_value(copy["manifest_sha256"], "activation_ready_backup_invalid")
-        copies.append(copy)
-    latest, companion = copies
+        try:
+            copy_finished = _timestamp(copy["manifest"].get("finished_at"))
+        except ActivationHold:
+            raise ActivationHold("activation_ready_backup_invalid") from None
+        copies.append((copy, copy_finished))
+    (latest, latest_finished), (companion, companion_finished) = copies
     manifest = latest["manifest"]
     _require(
         latest["manifest_sha256"] != companion["manifest_sha256"]
-        and _timestamp(companion["manifest"].get("finished_at"))
-        < _timestamp(manifest.get("finished_at")),
+        and companion_finished < latest_finished
+        and all(
+            latest.get(key) != companion.get(key)
+            for key in ("destination", "identity")
+            if key in latest and key in companion
+        ),
         "activation_ready_backup_not_distinct",
     )
-    # The copy must come from this very build, cluster, database and schema.
-    _require(
-        isinstance(manifest.get("binding"), dict)
-        and all(manifest["binding"].get(key) == binding[key] for key in BACKUP_BINDING)
-        and set(manifest["binding"]) == BACKUP_BINDING
-        and manifest.get("schema_revision") == binding["schema_revision"],
-        "activation_ready_backup_binding_mismatch",
-    )
+
+    def same(value, expected):
+        return type(value) is type(expected) and value == expected
+
+    def bound(copy, *, whole):
+        shown = copy["manifest"].get("binding")
+        keys = BACKUP_BINDING if whole else {"cluster_id", "db_name", "db_oid"}
+        return (
+            isinstance(shown, dict)
+            and set(shown) == BACKUP_BINDING
+            and all(same(shown[key], binding[key]) for key in keys)
+            and (
+                not whole
+                or same(copy["manifest"].get("schema_revision"), binding["schema_revision"])
+            )
+        )
+
+    # The newest copy is what the receipt attests: the same build, image and schema.
+    _require(bound(latest, whole=True), "activation_ready_backup_binding_mismatch")
+    _require(bound(companion, whole=False), "activation_ready_backup_binding_mismatch")
     for step, name in ((restore, "restore"), (retention, "retention"), (resources, "resource")):
         _step_result(
             step,
@@ -529,14 +553,22 @@ def _ready_inputs(*, backup_set, restore, retention, resources, runtime, now: da
             and step["verified_at"] <= now,
             f"activation_ready_{name}_invalid",
         )
-    # A restore counts only for one of the two verified copies, never for another one.
+    # A restore counts only for one of the two verified copies, never for another one,
+    # and only after that copy was finished. The restored copy matches the whole binding.
+    restored = _digest_value(restore["backup_manifest_sha256"], "activation_ready_restore_invalid")
+    by_digest = {
+        latest["manifest_sha256"]: (latest, latest_finished),
+        companion["manifest_sha256"]: (companion, companion_finished),
+    }
+    _require(restored in by_digest, "activation_ready_restore_copy_mismatch")
+    restored_copy, restored_finished = by_digest[restored]
     _require(
-        restore["backup_manifest_sha256"] in {latest["manifest_sha256"], companion["manifest_sha256"]},
+        bound(restored_copy, whole=True) and restore["verified_at"] >= restored_finished,
         "activation_ready_restore_copy_mismatch",
     )
     evidence = dict(
         backup_manifest_sha256=latest["manifest_sha256"],
-        backup_finished_at=_timestamp(manifest["finished_at"]),
+        backup_finished_at=latest_finished,
         disposition_coverage_sha256=_digest_value(
             manifest.get("disposition_coverage_sha256"), "activation_ready_backup_invalid"
         ),
@@ -555,6 +587,17 @@ def _ready_inputs(*, backup_set, restore, retention, resources, runtime, now: da
         set(evidence) == READY_EVIDENCE_DIGESTS | READY_EVIDENCE_TIMES,
         "activation_ready_evidence_invalid",
     )
+    # Receipts of independent steps are never one and the same digest.
+    receipts = [
+        evidence[key]
+        for key in (
+            "backup_manifest_sha256",
+            "restore_receipt_sha256",
+            "retention_receipt_sha256",
+            "resource_guard_sha256",
+        )
+    ]
+    _require(len(set(receipts)) == len(receipts), "activation_ready_evidence_invalid")
     for key, maximum in TIME_LIMITS.items():
         age = (now - evidence[key]).total_seconds()
         _require(
