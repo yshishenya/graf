@@ -22,7 +22,14 @@ CLASSES = {
 INITIAL_CEILING = 128 * 1024**3
 MAX_DAILY_GROWTH_BYTES = 536870912
 FORECAST_DAYS = 90
-REVIEW_DEADLINE = int(datetime(2026, 11, 21, tzinfo=UTC).timestamp())
+# Upper bound for the review date of an accepted budget. The first bound was 2026-11-21;
+# on 2026-12-13 it was extended to 2027-03-01. The extension only allows the operator to
+# record a later date: a budget whose review date lies past the old bound counts only when
+# it was accepted at or after the extension, so a file written before it never turns valid.
+# The budget itself still needs a fresh acceptance by infra_operator from real measurements.
+FIRST_REVIEW_DEADLINE = int(datetime(2026, 11, 21, tzinfo=UTC).timestamp())
+REVIEW_EXTENSION_FROM = int(datetime(2026, 12, 13, tzinfo=UTC).timestamp())
+REVIEW_DEADLINE = int(datetime(2027, 3, 1, tzinfo=UTC).timestamp())
 DISABLED_ENV = dict.fromkeys((
     "TWOBRAIN_PRODUCT_ANALYTICS_ENABLED",
     "TWOBRAIN_PRODUCT_ANALYTICS_POSTHOG_ENABLED",
@@ -243,6 +250,7 @@ def evaluate(sample: object, budget: object, *, now: int, config_version: str,
         and sha(budget.get("t097_evidence_sha256"))
         and type(accepted_at) is int and 0 < accepted_at <= now
         and type(deadline) is int and now < deadline <= REVIEW_DEADLINE
+        and (deadline <= FIRST_REVIEW_DEADLINE or accepted_at >= REVIEW_EXTENSION_FROM)
         and nonnegative(limit) and 0 < limit <= INITIAL_CEILING
     )
     # The ceiling protects the disk even while operator acceptance is pending.

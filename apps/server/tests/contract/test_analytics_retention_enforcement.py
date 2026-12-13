@@ -919,9 +919,36 @@ def test_fresh_sample_keeps_initial_budget_closed_after_review_date(offset, acce
     now = capacity.REVIEW_DEADLINE + offset
     sample.update(recorded_at_epoch=now, measurement_scope='graf-local')
     budget['review_deadline_epoch'] = capacity.REVIEW_DEADLINE
+    budget['accepted_at_epoch'] = capacity.REVIEW_EXTENSION_FROM
     decision = capacity.evaluate(sample, budget, now=now, config_version='d' * 64,
                                  expected_scope='graf-local')
     assert decision['input_verified']
+    assert decision['budget_accepted'] is accepted
+    assert decision['capacity_ready'] is accepted
+    assert ('capacity_budget_unverified' in decision['analytics_reasons']) is (not accepted)
+
+
+@pytest.mark.parametrize(('accepted_offset', 'deadline', 'accepted'), [
+    # A date inside the first bound needs nothing new.
+    (-10_000_000, 'first', True),
+    # A date past the first bound counts only for a budget accepted at or after the extension.
+    (-1, 'extended', False),
+    (0, 'extended', True),
+    (1, 'extended', True),
+    # Never past the new bound, and never a stale file written before the extension.
+    (0, 'beyond', False),
+])
+def test_review_extension_accepts_only_budgets_accepted_after_it(accepted_offset, deadline, accepted):
+    capacity, sample, budget, _ = _capacity_inputs()
+    now = (capacity.FIRST_REVIEW_DEADLINE - 1000 if deadline == 'first'
+           else capacity.REVIEW_EXTENSION_FROM + 3600)
+    sample.update(recorded_at_epoch=now)
+    budget['accepted_at_epoch'] = (capacity.REVIEW_EXTENSION_FROM + accepted_offset
+                                   if deadline != 'first' else now + accepted_offset)
+    budget['review_deadline_epoch'] = {
+        'first': capacity.FIRST_REVIEW_DEADLINE - 1, 'extended': capacity.REVIEW_DEADLINE,
+        'beyond': capacity.REVIEW_DEADLINE + 1}[deadline]
+    decision = capacity.evaluate(sample, budget, now=now, config_version='d' * 64)
     assert decision['budget_accepted'] is accepted
     assert decision['capacity_ready'] is accepted
     assert ('capacity_budget_unverified' in decision['analytics_reasons']) is (not accepted)
