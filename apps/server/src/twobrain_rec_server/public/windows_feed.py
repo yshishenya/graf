@@ -127,7 +127,7 @@ def load_windows_release(directory: Path | None = None) -> WindowsRelease | None
 #
 # The Store is the main public Windows channel (owner decision 2026-12-12). The
 # package itself is delivered by Microsoft, so the site only links to the Store
-# card. The card is switched on by the owner after the Store publication is
+# card and to Microsoft's own web installer for it. The card is switched on by the owner after the Store publication is
 # confirmed: the operator writes ``store.json`` next to the other feed files.
 # Only the GRAF product id is accepted, so no other address can be offered.
 
@@ -145,6 +145,14 @@ class WindowsStoreRelease:
     @property
     def store_url(self) -> str:
         return f"https://apps.microsoft.com/detail/{self.store_id}"
+
+    @property
+    def installer_url(self) -> str:
+        """Official Store web installer: a small Microsoft-signed stub that
+        installs the app from the Store (the link the Microsoft badge generator
+        produces in "Direct" mode)."""
+
+        return f"https://get.microsoft.com/installer/download/{self.store_id}?referrer=appbadge"
 
 
 def load_windows_store_release(directory: Path | None = None) -> WindowsStoreRelease | None:

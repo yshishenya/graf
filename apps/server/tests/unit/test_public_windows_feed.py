@@ -313,7 +313,9 @@ def test_download_page_links_only_to_the_store_card_when_confirmed() -> None:
     assert 'data-platform="windows" data-platform-status="available"' in html
     assert 'data-platform-channel="microsoft_store"' in html
     assert 'href="https://apps.microsoft.com/detail/9PLTQD4KRC8L"' in html
-    assert "Открыть ГРАФ в Microsoft Store" in html
+    assert "Открыть в Microsoft Store" in html
+    assert 'href="https://get.microsoft.com/installer/download/9PLTQD4KRC8L?referrer=appbadge"' in html
+    assert "Скачать для Windows" in html
     assert 'data-analytics-cta="download_page_installer"' in html
     assert ".appinstaller" not in html
     assert "Сейчас доступны версии для macOS и Windows" in html
@@ -381,3 +383,16 @@ def test_download_page_texts_follow_the_active_windows_channel() -> None:
     planned = _render_download()
     assert "Версии для Windows пока нет" in planned
     assert "Microsoft Store: Microsoft" not in planned
+
+
+def test_store_installer_url_is_built_only_from_the_graf_store_id() -> None:
+    release = WindowsStoreRelease(store_id=STORE_PRODUCT_ID)
+
+    assert release.installer_url == (
+        "https://get.microsoft.com/installer/download/9PLTQD4KRC8L?referrer=appbadge"
+    )
+    # Прямая ссылка на установщик ведёт только на хост Microsoft, а в аналитике
+    # учитывается как скачивание установщика; ссылка на карточку — отдельная.
+    html = _render_download(windows_store=release)
+    assert html.count('data-analytics-target="installer_package"') == 2
+    assert html.count("get.microsoft.com") == 1
