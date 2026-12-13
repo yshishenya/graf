@@ -337,7 +337,7 @@
     const exportLink=find('[data-sharing-open-export]');
     const exportOpener=()=>document.querySelector('[data-export-dialog-open]');
     const syncExportLink=()=>{exportLink.hidden=!exportOpener();};
-    exportLink.addEventListener('click',()=>{const target=exportOpener();if(!target)return;close();target.click();});
+    exportLink.addEventListener('click',()=>{const target=exportOpener();if(!target)return;close();target.exportReturnFocus=opener;target.click();});
     const placementMain=opener?.closest('main'),heading=find('.sharing-dialog-heading'),footer=find('.sharing-dialog-actions'),control=find('[data-sharing-audience]');
     function place(){
       const rect=opener?.getBoundingClientRect();if(!rect)return;

@@ -187,38 +187,6 @@ public enum DesktopCabinetState: String, CaseIterable, Equatable, Sendable {
     }
 }
 
-public struct NativeShellInvariant: Equatable, Sendable {
-    public let recordVisible: Bool
-    public let stopVisible: Bool
-    public let uploadTruthVisible: Bool
-    public let focusCanReachStop: Bool
-    public let embeddedSurfaceLoaded: Bool
-    public let workspaceZoomApplied: WorkspaceZoomPreference
-    public let nativeShellScaledByWorkspaceZoom: Bool
-
-    public init(
-        recordVisible: Bool,
-        stopVisible: Bool,
-        uploadTruthVisible: Bool,
-        focusCanReachStop: Bool,
-        embeddedSurfaceLoaded: Bool,
-        workspaceZoomApplied: WorkspaceZoomPreference = .default,
-        nativeShellScaledByWorkspaceZoom: Bool = false
-    ) {
-        self.recordVisible = recordVisible
-        self.stopVisible = stopVisible
-        self.uploadTruthVisible = uploadTruthVisible
-        self.focusCanReachStop = focusCanReachStop
-        self.embeddedSurfaceLoaded = embeddedSurfaceLoaded
-        self.workspaceZoomApplied = workspaceZoomApplied
-        self.nativeShellScaledByWorkspaceZoom = nativeShellScaledByWorkspaceZoom
-    }
-
-    public func satisfiesActiveRecordingSafety(cabinetState _: DesktopCabinetState) -> Bool {
-        recordVisible && stopVisible && focusCanReachStop && uploadTruthVisible && !nativeShellScaledByWorkspaceZoom
-    }
-}
-
 public enum DesktopCabinetAccessibilityIdentifier {
     public static let captureRegion = "desktop-native-capture-region"
     public static let uploadTruthRegion = "desktop-native-upload-truth-region"

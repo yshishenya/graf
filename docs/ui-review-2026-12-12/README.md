@@ -260,10 +260,10 @@ Windows-среде.
 
 | Статус | Число |
 |---|---|
-| исправлено | 26 |
+| исправлено | 28 |
 | отложено по решению владельца | 2 |
 | ждёт проверки владельцем | 5 |
-| не сделано, решения владельца нет | 19 |
+| не сделано, решения владельца нет | 17 |
 | **Всего находок** | **52** |
 
 ### б) По каждой находке
@@ -314,13 +314,13 @@ Windows-среде.
 | У7 | Админка: форма приглашения, фильтры по кодам, байты и секунды | исправлено | `admin/templates/admin/users.html:69-70`, `admin/templates/admin/files.html`, `admin/presentation.py`; тесты `tests/integration/test_admin_web_forms.py:349,491,538,554`, `tests/unit/test_admin_presentation.py:47-71` |
 | Х1 | Десять заглушек в меню профиля; «скоро» на входе | исправлено | Как П11 и П12: `cabinet/templates/cabinet/components/sections.html:56-80`, `auth/_providers.html:12-15`; тесты `tests/unit/test_cabinet_web_shell.py:1676-1695,2320-2338` |
 | Х2 | Мёртвый «SSO» | исправлено | `cabinet/templates/cabinet/auth/login.html`; тест `tests/unit/test_cabinet_web_shell.py:2330` («SSO» нет на странице) |
-| Х3 | macOS: ветка `.card`, шапка, `NativeShellInvariant` | не сделано, решения владельца нет | Частично. `.card` и шапка удалены (`apps/macos/RecApp/Sources/Cabinet/DesktopCabinetWorkspaceView.swift`, PR 8319). `NativeShellInvariant` остался: `Cabinet/DesktopCabinetState.swift:190` |
-| Х4 | Кабинет: ~40 неиспользуемых CSS-классов, JS-переменные, `calendar-quick-stats`, дубль светлой палитры | не сделано, решения владельца нет | Частично. Из `cabinet.css` убрано 371 строка (PR 8319), но `calendar-quick-stats` остался (`cabinet/templates/cabinet/fragments/calendar_settings.html:91`, `cabinet/static/cabinet/cabinet.css:3436`), светлая палитра `cabinet.css:95-162` на месте |
+| Х3 | macOS: ветка `.card`, шапка, `NativeShellInvariant` | исправлено | `.card` и шапка удалены (`apps/macos/RecApp/Sources/Cabinet/DesktopCabinetWorkspaceView.swift`, PR 8319). `NativeShellInvariant` удалён из `Cabinet/DesktopCabinetState.swift`: в коде приложения его никто не использовал, а три теста проверяли только сам этот тип (поиск по `apps/macos` пуст). Остальные тесты проверяют кнопку «Стоп» через `CaptureStatusItem` |
+| Х4 | Кабинет: ~40 неиспользуемых CSS-классов, JS-переменные, `calendar-quick-stats`, дубль светлой палитры | не сделано, решения владельца нет | Частично. Из `cabinet.css` убрано 371 строка (PR 8319), скрытый блок `calendar-quick-stats` убран вместе со своими стилями и двумя неиспользуемыми свойствами `source_count_word`, `selected_calendar_count_total_word` в `cabinet/view_models.py`. Светлая палитра `cabinet.css:95-162` оставлена: это не дубль, а два нужных правила (явная светлая тема и «Системная» при светлой теме ОС), их совпадение требует `tests/contract/test_cabinet_theme_contract.py`. Остальные неиспользуемые классы и переменные JS не проверялись |
 | Х5 | Постоянное «всё готово» и дубль совета про микрофон | исправлено | `apps/macos/RecApp/Sources/Capture/CaptureControlViewCore.swift:126,316-330`; тесты `Shared/Tests/InterfaceCopyReviewTests.swift` (`testReadinessLineIsShownOnlyWhenSomethingNeedsFixing`, `testMicrophoneAdviceIsNotRepeatedWhenTheErrorBannerAlreadyHasIt`) |
 | Н1 | «Показать ещё» и подпись «Показаны последние 50» | исправлено | `cabinet/rendering.py:980-1005`; тесты `tests/unit/test_cabinet_web_shell.py:924`, `tests/contract/test_notifications_ui_contract.py:87` |
 | Н2 | macOS: меню «Запись», ⌘W, «Справка», ⌘Q при записи, значок в Dock | не сделано, решения владельца нет | Частично. Сделано: `apps/macos/RecApp/Sources/AppShell/AppMenuBuilder.swift:83-110,160`, `AppShell/QuitConfirmationPolicy.swift`, `AppShell/AppLifecycleDelegate.swift:200-210`; тесты `Shared/Tests/AppMenuBuilderTests.swift:36,59`, `QuitConfirmationPolicyTests.swift:7`. Нет меню «Справка» (осознанно: `AppMenuBuilderTests.swift:78`, некуда вести) и значка в Dock |
 | Н3 | Поиск по расшифровке; переименование спикера прямо в тексте | не сделано, решения владельца нет | В коде нет: на странице встречи поиска по расшифровке нет, спикера можно переименовать только в отдельной форме (`cabinet/web_routes/speakers.py`) |
 | Н4 | Единый диалог подтверждения; справка по горячим клавишам плеера | не сделано, решения владельца нет | `window.confirm` остался (см. Д16); справки по клавишам в шаблонах и скриптах нет |
 | Н5 | Windows: защита от выключения, запуск при входе, кнопка микрофона в компактной панели | не сделано, решения владельца нет | Поиск по `apps/windows` и `apps/macos` на `WM_QUERYENDSESSION`, `ShutdownBlockReasonCreate`, `startupTask`, `SMAppService` пуст; компактная панель без микрофона: `apps/windows/RecApp/AppMain.cpp:1292-1295` |
-| Н6 | Админка: сообщения, пустые состояния, «Показано N из M», «Сбросить», «В кабинет», «Выйти» | не сделано, решения владельца нет | Частично. Сделано: `admin/templates/admin/base.html:49,53`, `files.html:87-91`, `audit.html:96`; тесты `tests/integration/test_admin_web_forms.py:211,491,512`. Нет «Выйти» |
+| Н6 | Админка: сообщения, пустые состояния, «Показано N из M», «Сбросить», «В кабинет», «Выйти» | исправлено | `admin/templates/admin/base.html` (форма «Выйти» с CSRF-токеном рядом с «В кабинет»), `admin/static/admin/admin.css`; `files.html:87-91`, `audit.html:96`; тесты `tests/integration/test_admin_web_forms.py` (`test_every_admin_page_has_a_protected_sign_out_form`, `:211,491,512`) |
 | Н7 | «Опасная зона» при удалении встречи | исправлено | `admin/templates/admin/file_detail.html:54-74`; тест `tests/integration/test_admin_web_forms.py:451` |

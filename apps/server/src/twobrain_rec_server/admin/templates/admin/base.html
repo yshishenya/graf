@@ -51,6 +51,11 @@
           </nav>
         {% endif %}
         <a class="admin-nav__back" href="/meetings">В кабинет</a>
+        <form class="admin-nav__logout" method="post" action="/logout">
+          <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
+          <input type="hidden" name="next" value="/login?next=/admin">
+          <button class="admin-nav__back admin-nav__logout-button" type="submit">Выйти</button>
+        </form>
       </aside>
       <main id="admin-main" class="main admin-main" tabindex="-1">
         <header class="topline admin-header">

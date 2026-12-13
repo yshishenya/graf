@@ -5,6 +5,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy import select
 
 from tests.contract.test_ingest_openapi_contract import auth_headers
@@ -226,6 +227,20 @@ def test_pages_share_role_label_current_page_and_cabinet_link(client) -> None:
         assert 'href="/meetings">В кабинет</a>' in response.text, path
 
 
+# A way out of the admin: the same protected sign-out form as in the cabinet.
+def test_every_admin_page_has_a_protected_sign_out_form(client) -> None:
+    _session_csrf(client)
+
+    for path in ("/admin", "/admin/users", "/admin/files", "/admin/balance", "/admin/audit"):
+        page = client.get(path)
+        assert page.status_code == 200, path
+        logout = re.search(r'<form class="admin-nav__logout"([^>]*)>(.*?)</form>', page.text, re.S)
+        assert logout is not None, path
+        assert 'method="post"' in logout.group(1) and 'action="/logout"' in logout.group(1), path
+        assert re.search(r'name="csrf_token" value="[^"]+"', logout.group(2)), path
+        assert ">Выйти</button>" in logout.group(2), path
+
+
 def test_error_pages_use_their_own_title_and_offer_a_way_back(client) -> None:
     seeds = seed_cabinet_meetings(client)
 
@@ -327,6 +342,30 @@ def test_membership_form_requires_confirmation_and_shows_result_messages(client)
 
     unchanged = client.post(url, headers=auth_headers(), data={}, follow_redirects=False)
     assert "notice=membership_unchanged" in unchanged.headers["location"]
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        {"status": "revoked"},
+        {"status": "inactive"},
+        {"role": "admin"},
+        {"role": "member", "status": "blocked"},
+    ],
+)
+def test_every_dangerous_membership_change_needs_server_side_confirmation(client, form) -> None:
+    asyncio.run(_seed_roles(client))
+    before = asyncio.run(_membership_status(client, DEFAULT_MEMBER_USER_ID))
+
+    response = client.post(
+        MEMBERSHIP_URL.format(DEFAULT_MEMBER_USER_ID),
+        headers=auth_headers(),
+        data=form,
+        follow_redirects=False,
+    )
+
+    assert "error=confirm_required" in response.headers["location"]
+    assert asyncio.run(_membership_status(client, DEFAULT_MEMBER_USER_ID)) == before
 
 
 def test_last_owner_error_is_a_russian_message_not_json(client) -> None:
@@ -456,7 +495,10 @@ def test_file_card_has_danger_zone_russian_labels_and_readable_numbers(client) -
     assert page.status_code == 200
     assert "admin-panel--danger" in page.text
     assert "будет удалена без возможности восстановления" in page.text
-    assert "Проектный синк" in page.text.split("admin-panel--danger", 1)[1]
+    danger_zone = page.text.split("admin-panel--danger", 1)[1]
+    assert "Проектный синк" in danger_zone
+    assert "владелец: Test User" in danger_zone
+    assert "размер: " in danger_zone
     assert "Test User" in page.text
     assert "Удалить встречу" in page.text
     assert "Запросить удаление" not in page.text
