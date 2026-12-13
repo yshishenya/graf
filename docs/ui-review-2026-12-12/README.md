@@ -260,10 +260,10 @@ Windows-среде.
 
 | Статус | Число |
 |---|---|
-| исправлено | 37 |
+| исправлено | 38 |
 | отложено по решению владельца | 2 |
 | ждёт проверки владельцем | 6 |
-| не сделано, решения владельца нет | 7 |
+| не сделано, решения владельца нет | 6 |
 | **Всего находок** | **52** |
 
 ### б) По каждой находке
@@ -296,7 +296,7 @@ Windows-среде.
 | Д10 | Флажок «Запомнить выбор» не говорит, что запомнится | ждёт проверки владельцем | `apps/macos/RecApp/Sources/Notifications/DesktopNotificationCardPresenter.swift:70-78` (подсказка `checkboxHelp`); видна только на живой карточке, отдельного теста нет |
 | Д11 | macOS: любая ошибка как «Проверьте интернет»; пусто вместо «Загружаем…» | исправлено | `apps/macos/RecApp/Sources/Cabinet/DesktopCabinetState.swift:10,32,149,382-388`, `Cabinet/DesktopCabinetWorkspaceView.swift:8,148`; тесты `Shared/Tests/DesktopCabinetWorkspaceTests.swift:2214,2236` |
 | Д12 | Escape сворачивает боковую панель, закрывая другое окно | исправлено | `cabinet/static/cabinet/cabinet.js:7876-7892`; тест `tests/contract/test_cabinet_static_assets_contract.py:5233` (проверки на строках 5265-5268) |
-| Д13 | Список опрашивается раз в секунду, поиск мигает | не сделано, решения владельца нет | Частично. Мигание при поиске и смене фильтра убрано (задача T033): `cabinet/js/20-meeting-list-core.js`; тест `tests/browser/meeting-list-search-loading.test.cjs`. Опрос реже, 1, 3, 10 с (`cabinet/rendering.py:94-99,1175`), но теста на смену интервала по-прежнему нет |
+| Д13 | Список опрашивается раз в секунду, поиск мигает | исправлено | Опрос реже, 1, 3, 10 с (`cabinet/rendering.py:94-99,1175`); тест границ `tests/unit/test_meeting_list_poll_interval.py`. Мигание при поиске и смене фильтра убрано (задача T033): `cabinet/js/20-meeting-list-core.js`; тест `tests/browser/meeting-list-search-loading.test.cjs` |
 | Д14 | Загрузка файла: «B/KB/MB», секунды, ошибки без причины и лимита | ждёт проверки владельцем | `cabinet/static/cabinet/cabinet.js:7142-7155,7625-7650`, `cabinet/rendering.py:1119-1143`, `cabinet/templates/cabinet/fragments/manual_upload.html:29-30`. Поведение в браузере тестами не закрыто, есть только проверка наличия текста: `tests/contract/test_cabinet_static_assets_contract.py:4607,4673`. Основание 1000 — решение владельца |
 | Д15 | «‹» на странице встречи теряет поиск и фильтр | ждёт проверки владельцем | `cabinet/static/cabinet/cabinet.js:9287-9305`; автотеста нет, нужна проверка в браузере |
 | Д16 | Опасные действия через системный `window.confirm` | исправлено | Единое окно подтверждения на `<dialog>`: `cabinet/static/cabinet/confirm-dialog.js` (подключено в `cabinet/templates/cabinet/base.html:27`), вызовы в `summary-sharing.js`, `settings-autosave.js`, `cabinet/js/60-summary-formats.js`, `js/90-settings.js`. `window.confirm` остался только запасным путём, если скрипт окна не загрузился; тесты `tests/browser/confirm-dialog.test.cjs`, `tests/contract/test_cabinet_confirm_dialog_contract.py` |
