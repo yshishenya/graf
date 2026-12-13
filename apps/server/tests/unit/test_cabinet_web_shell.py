@@ -2479,6 +2479,89 @@ def test_embedded_login_does_not_offer_app_download() -> None:
     assert 'action="/login/email/start"' in page
 
 
+def _review_with_renameable_turns(*, can_rename: bool, shared: bool = False) -> MeetingReviewResponse:
+    review = _review()
+    review.speakers = SpeakerReviewState(
+        available=True,
+        assignment_state="available",
+        can_rename=can_rename,
+        speakers=[
+            SpeakerLane(
+                speaker_key="spk_stable_a",
+                label="SPEAKER_00",
+                display_name="Анна",
+                talk_time_percent=60,
+                can_rename=True,
+            ),
+            SpeakerLane(
+                speaker_key="spk_stable_b",
+                label="SPEAKER_01",
+                talk_time_percent=40,
+                can_rename=False,
+            ),
+        ],
+    )
+    review.transcript = TranscriptReviewState(
+        available=True,
+        language="ru",
+        search_enabled=True,
+        speaker_turns=[
+            TranscriptSpeakerTurnView(
+                turn_id=f"turn-{index}",
+                sequence=index,
+                start_seconds=index * 10,
+                end_seconds=index * 10 + 8,
+                timestamp_label=f"00:{index * 10:02d}",
+                speaker_key=key,
+                speaker_label=label,
+                source_role="canonical_mixed",
+                text=f"Синтетическая реплика {index}.",
+            )
+            for index, (key, label) in enumerate(
+                [("spk_stable_a", "Анна"), ("spk_stable_b", "SPEAKER_01"), ("spk_stable_a", "Анна")]
+            )
+        ],
+    )
+    return review
+
+
+def test_transcript_speaker_label_opens_inline_rename_with_same_route() -> None:
+    review = _review_with_renameable_turns(can_rename=True)
+    page = render_meeting_detail_page(review, csrf_token="csrf-test")
+    meeting_id = review.meeting.meeting_id
+    route = f"/meetings/{meeting_id}/speakers/spk_stable_a"
+
+    # Реплики разрешенного спикера: метка стала кнопкой с тем же адресом, что у отдельной формы.
+    assert page.count("data-speaker-rename-open") == 2
+    assert page.count(f'data-speaker-rename-action="{route}"') == 2
+    assert 'data-speaker-name-value="Анна"' in page
+    assert 'aria-expanded="false" title="Переименовать спикера"' in page
+    assert "переименовать спикера</span>" in page
+    # Спикер без права переименования остается обычным текстом.
+    assert "spk_stable_b" in page
+    assert 'data-speaker-rename-action="/meetings/' + str(meeting_id) + '/speakers/spk_stable_b' not in page
+    assert '<span class="speaker-label">SPEAKER_01</span>' in page
+    # Поиск по расшифровке читает только .text: метка спикера в него не попадает.
+    assert page.count('<div class="text"') == 3
+
+    embedded = render_meeting_detail_page(review, embedded=True, csrf_token="csrf-test")
+    assert f'data-speaker-rename-action="/desktop/meetings/{meeting_id}/speakers/spk_stable_a"' in embedded
+
+
+def test_transcript_speaker_label_stays_text_without_rename_right() -> None:
+    page = render_meeting_detail_page(_review_with_renameable_turns(can_rename=False))
+    assert "data-speaker-rename-open" not in page
+    assert '<span class="speaker-label">Анна</span>' in page
+
+
+def test_transcript_inline_rename_script_uses_shared_form_contract() -> None:
+    script = _cabinet_js()
+    assert "openInlineSpeakerRename" in script
+    assert "speakerNameErrorText" in script
+    css = _cabinet_css()
+    assert ".speaker-rename:focus-visible" in css
+
+
 def test_detail_shell_renders_speaker_timeline_segments() -> None:
     review = _review()
     review.playback = PlaybackReviewState(
