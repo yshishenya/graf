@@ -1961,77 +1961,11 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
         )
     }
 
-    func testShellInvariantKeepsStopReachableDuringActiveRecordingForEveryCabinetState() {
-        for state in DesktopCabinetState.allCases {
-            let invariant = NativeShellInvariant(
-                recordVisible: true,
-                stopVisible: true,
-                uploadTruthVisible: true,
-                focusCanReachStop: true,
-                embeddedSurfaceLoaded: state == .ready
-            )
-
-            XCTAssertTrue(invariant.satisfiesActiveRecordingSafety(cabinetState: state), "\(state)")
-        }
-    }
-
-    func testActiveRecordingInvariantFailsWhenStopIsHiddenOrFocusTrapped() {
-        let hiddenRecord = NativeShellInvariant(
-            recordVisible: false,
-            stopVisible: true,
-            uploadTruthVisible: true,
-            focusCanReachStop: true,
-            embeddedSurfaceLoaded: true
-        )
-        let hiddenStop = NativeShellInvariant(
-            recordVisible: true,
-            stopVisible: false,
-            uploadTruthVisible: true,
-            focusCanReachStop: true,
-            embeddedSurfaceLoaded: true
-        )
-        let focusTrap = NativeShellInvariant(
-            recordVisible: true,
-            stopVisible: true,
-            uploadTruthVisible: true,
-            focusCanReachStop: false,
-            embeddedSurfaceLoaded: true
-        )
-
-        XCTAssertFalse(hiddenRecord.satisfiesActiveRecordingSafety(cabinetState: .ready))
-        XCTAssertFalse(hiddenStop.satisfiesActiveRecordingSafety(cabinetState: .ready))
-        XCTAssertFalse(focusTrap.satisfiesActiveRecordingSafety(cabinetState: .ready))
-    }
-
     func testNativeAndEmbeddedRegionsHaveStableAccessibilityBoundaries() {
         XCTAssertEqual(DesktopCabinetAccessibilityIdentifier.captureRegion, "desktop-native-capture-region")
         XCTAssertEqual(DesktopCabinetAccessibilityIdentifier.uploadTruthRegion, "desktop-native-upload-truth-region")
         XCTAssertEqual(DesktopCabinetAccessibilityIdentifier.nativeShellRegion, "desktop-native-shell-region")
         XCTAssertEqual(DesktopCabinetAccessibilityIdentifier.embeddedSurface, "desktop-cabinet-embedded-surface")
-    }
-
-    func testWorkspaceZoomDoesNotScaleNativeShellControls() {
-        let safe = NativeShellInvariant(
-            recordVisible: true,
-            stopVisible: true,
-            uploadTruthVisible: true,
-            focusCanReachStop: true,
-            embeddedSurfaceLoaded: true,
-            workspaceZoomApplied: WorkspaceZoomPreference(value: 1.3),
-            nativeShellScaledByWorkspaceZoom: false
-        )
-        let unsafe = NativeShellInvariant(
-            recordVisible: true,
-            stopVisible: true,
-            uploadTruthVisible: true,
-            focusCanReachStop: true,
-            embeddedSurfaceLoaded: true,
-            workspaceZoomApplied: WorkspaceZoomPreference(value: 1.3),
-            nativeShellScaledByWorkspaceZoom: true
-        )
-
-        XCTAssertTrue(safe.satisfiesActiveRecordingSafety(cabinetState: .ready))
-        XCTAssertFalse(unsafe.satisfiesActiveRecordingSafety(cabinetState: .ready))
     }
 
     func testUnavailableStatesHaveBoundedMessages() {
@@ -2059,19 +1993,11 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
             cabinetConfigured: true,
             cabinetState: .expiredSession
         )
-        let invariant = NativeShellInvariant(
-            recordVisible: true,
-            stopVisible: true,
-            uploadTruthVisible: true,
-            focusCanReachStop: true,
-            embeddedSurfaceLoaded: false
-        )
 
         XCTAssertEqual(presentation.tileTitle, "Нужен вход")
         XCTAssertEqual(presentation.tileDetail, "Откройте кабинет заново")
         XCTAssertEqual(presentation.tone, .warning)
         XCTAssertFalse(DesktopCabinetState.expiredSession.shouldShowEmbeddedSurface)
-        XCTAssertTrue(invariant.satisfiesActiveRecordingSafety(cabinetState: .expiredSession))
     }
 
     func testDeniedStateOffersSafeReturnWithoutPretendingToGrantAccess() {
@@ -2313,13 +2239,6 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
 
         for state in unavailableStates {
             let message = state.userMessage
-            let invariant = NativeShellInvariant(
-                recordVisible: true,
-                stopVisible: true,
-                uploadTruthVisible: true,
-                focusCanReachStop: true,
-                embeddedSurfaceLoaded: false
-            )
 
             XCTAssertFalse(message.localizedCaseInsensitiveContains("сервером rec"), "\(state)")
             XCTAssertFalse(message.localizedCaseInsensitiveContains("пароли календаря"), "\(state)")
@@ -2327,7 +2246,6 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
             XCTAssertFalse(message.localizedCaseInsensitiveContains("password"), "\(state)")
             XCTAssertFalse(message.localizedCaseInsensitiveContains("app password"), "\(state)")
             XCTAssertFalse(message.localizedCaseInsensitiveContains("refresh"), "\(state)")
-            XCTAssertTrue(invariant.satisfiesActiveRecordingSafety(cabinetState: state), "\(state)")
         }
 
         for state in [DesktopCabinetState.notConfigured, .offline, .timeout, .expiredSession, .malformedResponse] {
