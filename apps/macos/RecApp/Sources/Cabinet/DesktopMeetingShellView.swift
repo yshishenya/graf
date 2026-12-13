@@ -1147,8 +1147,7 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
 
     private var captureStatusIcon: String {
         // Значок рейки берется из того же описания состояния, что и плашка и заголовок окна.
-        guard let session else { return "record.circle" }
-        return CaptureStatusPresentation.resolve(session: session).systemImage
+        CaptureStatusItem.indicatorSystemImage(for: session)
     }
 
     private var captureStatusColor: Color {
@@ -1420,7 +1419,7 @@ private struct RecordingTitlebarHUD: View {
 
             HStack(spacing: 10) {
                 HStack(spacing: 7) {
-                    Image(systemName: "waveform")
+                    Image(systemName: CaptureStatusItem.indicatorSystemImage(for: session))
                         .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .bold))
                         .foregroundStyle(CaptureStatusItem.indicatorColor(for: session))
                     Text(CaptureStatusItem.statusLabel(for: session))

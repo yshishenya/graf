@@ -151,8 +151,16 @@ final class AppControlAccessibilityTests: XCTestCase {
             ).count - 1,
             3
         )
-        XCTAssertTrue(source.contains("stop.circle"))
+        // Значок остановки теперь берется из CaptureStatusPresentation (У1).
+        let presentationSource = try String(
+            contentsOf: Self.repositoryRoot()
+                .appendingPathComponent("apps/macos/RecApp/Sources/Capture/CaptureStatusPresentation.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(presentationSource.contains("stop.circle"))
+        XCTAssertTrue(source.contains("CaptureStatusPresentation.indicatorSystemImage(for: session)"))
         XCTAssertFalse(source.contains("checkmark.circle.fill"), "Остановка не доказывает сохранение")
+        XCTAssertFalse(presentationSource.contains("checkmark.circle.fill"), "Остановка не доказывает сохранение")
         XCTAssertFalse(source.contains("SystemAudioAccessibilityIdentifier.recordingSource"))
         XCTAssertTrue(shellSource.contains("CaptureStatusItem.sourceIndicatorLabel(for: session)"))
         XCTAssertTrue(shellSource.contains("SystemAudioAccessibilityIdentifier.recordingSource"))
