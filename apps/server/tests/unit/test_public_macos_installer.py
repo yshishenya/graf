@@ -164,6 +164,19 @@ def test_a_version_that_is_not_a_graf_release_gives_no_facts(
     assert load_macos_installer(_write(tmp_path, _installer_bytes(distribution))) is None
 
 
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-16-be", "utf-32"])
+def test_an_installer_script_in_a_wide_encoding_is_refused(tmp_path: Path, encoding: str) -> None:
+    # A byte-wise DOCTYPE search cannot see markers written in UTF-16 or UTF-32,
+    # so such a script must never reach the XML parser, even a harmless one.
+    harmless = _distribution().encode(encoding)
+    hostile = (
+        '<!DOCTYPE x [<!ENTITY a "b">]>' + _distribution("2026.12.13.1").split("?>", 1)[1]
+    ).encode(encoding)
+
+    assert load_macos_installer(_write(tmp_path, _installer_bytes(harmless))) is None
+    assert load_macos_installer(_write(tmp_path, _installer_bytes(hostile))) is None
+
+
 def test_two_different_versions_in_one_package_give_no_facts(tmp_path: Path) -> None:
     second = (
         _distribution("2026.12.14.1").split("<bundle-version>")[1].split("</bundle-version>")[0]
