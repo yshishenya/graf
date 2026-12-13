@@ -35,6 +35,7 @@ QUERY_OWNER_CLASSES = {
     "apps/server/src/twobrain_rec_server/cabinet/read_prefetch.py": "cabinet_read_batch_prefetch",
     "apps/server/src/twobrain_rec_server/cabinet/rendering.py": "render_read",
     "apps/server/src/twobrain_rec_server/cabinet/result_visibility.py": "exact_outcome_set_read_by_id",
+    "apps/server/src/twobrain_rec_server/cabinet/js/60-summary-formats.js": "ui_contract",
     "apps/server/src/twobrain_rec_server/cabinet/static/cabinet/cabinet.js": "ui_contract",
     "apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/pages/meeting_detail_content.html": "ui_contract",
     "apps/server/src/twobrain_rec_server/cabinet/view_models.py": "view_model",
