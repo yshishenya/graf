@@ -660,6 +660,8 @@ esac
     source.write_text(source_text.replace("/etc/apt", str(apt)))
     third_party = parent / "third-party.list"
     third_party.write_text("deb [signed-by=/some/key.gpg] https://example.invalid/packages stable main\n")
+    microsoft = parent / "microsoft-prod.list"
+    microsoft.write_text("deb [arch=amd64 signed-by=/some/key.gpg] https://packages.microsoft.com/ubuntu/24.04/prod noble main\n")
     mirror = apt / "apt-mirrors.txt"
     original = ("http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n"
                 "https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
@@ -962,6 +964,8 @@ ffprobe() { printf 'ffprobe\n' >> "$PREP_EVENTS"; [[ "$TOOLS_STATE" != broken-ff
         )
     assert (mirror.read_bytes() if mirror.exists() else None) == mirror_before
     assert third_party.read_bytes() == third_before
+    # The unused Microsoft source goes only after the Ubuntu sources were normalized successfully.
+    assert microsoft.exists() == (tools_state in helper_failures)
     if tools_state not in {"changed-key", "key-readback-failed", "key-parent-key-changed"}:
         assert (key.read_bytes() if key.exists() else None) == key_before
     if tools_state in {"known-key", "key-open-writer"} | directory_success | share_success:
