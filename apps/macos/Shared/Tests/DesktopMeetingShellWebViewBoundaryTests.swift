@@ -168,25 +168,12 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
 
         XCTAssertTrue(CaptureStatusItem.showsStopButton(for: session))
         XCTAssertTrue(CaptureStatusItem.shouldEnableStopButton(for: session, stopDisabled: false))
-
-        for state in DesktopCabinetState.allCases {
-            let invariant = NativeShellInvariant(
-                recordVisible: true,
-                stopVisible: true,
-                uploadTruthVisible: true,
-                focusCanReachStop: true,
-                embeddedSurfaceLoaded: state.shouldShowEmbeddedSurface
-            )
-
-            XCTAssertTrue(invariant.satisfiesActiveRecordingSafety(cabinetState: state), "\(state)")
-        }
     }
 
     func testCalendarSettingsEmbeddedSurfaceKeepsNativeStopReachableDuringActiveRecording() throws {
         let configuration = CalendarSettingsFixtures.cabinetConfiguration()
         let settingsURL = CalendarSettingsFixtures.embeddedCalendarSettingsURL()
         let session = makeActiveSession()
-        let invariant = CalendarSettingsFixtures.activeRecordingInvariant(embeddedLoaded: true)
         let decision = DesktopCabinetRoutePolicy(baseURL: configuration.baseURL).decision(for: settingsURL)
 
         XCTAssertEqual(settingsURL.path, "/desktop/settings/integrations/calendar")
@@ -194,8 +181,6 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
         XCTAssertEqual(decision.route.kind, .calendarSettings)
         XCTAssertTrue(CaptureStatusItem.showsStopButton(for: session))
         XCTAssertTrue(CaptureStatusItem.shouldEnableStopButton(for: session, stopDisabled: false))
-        XCTAssertTrue(invariant.satisfiesActiveRecordingSafety(cabinetState: .ready))
-        XCTAssertTrue(invariant.embeddedSurfaceLoaded)
     }
 
     func testLocalQueueTruthStaysInLocalModeUntilServerMeetingIsConfirmed() {

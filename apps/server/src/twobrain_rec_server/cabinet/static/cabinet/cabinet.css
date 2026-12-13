@@ -3433,32 +3433,6 @@ form[data-state="invalid"] .settings-form-status { color: var(--muted); }
   padding: 11px;
 }
 
-.calendar-quick-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
-  min-width: 0;
-}
-
-.calendar-quick-stats span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 24px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-pill);
-  padding: 0 9px;
-  color: var(--muted);
-  font-size: var(--font-size-helper);
-  white-space: nowrap;
-}
-
-.calendar-quick-stats strong {
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-
 .calendar-source-summary {
   display: flex;
   flex-wrap: wrap;
@@ -3524,10 +3498,6 @@ form[data-state="invalid"] .settings-form-status { color: var(--muted); }
   .calendar-empty-state {
     align-items: stretch;
     flex-direction: column;
-  }
-
-  .calendar-quick-stats {
-    justify-content: flex-start;
   }
 
   .calendar-provider-buttons {
