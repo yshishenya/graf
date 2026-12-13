@@ -55,14 +55,11 @@ def _prepare(client, workspace, state):
         seed_saved_card(client, workspace, verified_email=True)
         set_subscription(client, workspace, recurring_allowed=False, recurring_authority_version=2)
         seed_payment(client, workspace, state="sent", kind="initial_checkout")
-    elif state == "unresolved_renewal":
+    elif state in {"unresolved_renewal", "prepared_renewal"}:
         seed_saved_card(client, workspace, verified_email=True)
         set_subscription(client, workspace, recurring_allowed=True)
-        seed_payment(client, workspace, state="unknown", kind="renewal")
-    elif state == "prepared_renewal":
-        seed_saved_card(client, workspace, verified_email=True)
-        set_subscription(client, workspace, recurring_allowed=True)
-        seed_payment(client, workspace, state="scheduled", kind="renewal")
+        prepared = state == "prepared_renewal"
+        seed_payment(client, workspace, state="scheduled" if prepared else "unknown", kind="renewal")
 
         async def prepare():
             async with client.app_state["sessionmaker"]() as db:
@@ -70,7 +67,8 @@ def _prepare(client, workspace, state):
                     WorkspaceSubscription.workspace_id == workspace))
                 operation = await db.scalar(select(BillingOperation).where(
                     BillingOperation.idempotency_key == "clarity-existing"))
-                operation.provider_id = None
+                if prepared:
+                    operation.provider_id = None
                 operation.request_snapshot = {**operation.request_snapshot,
                     "paid_through_at": subscription.paid_through.isoformat(), "renewal_attempt": 1}
                 await db.commit()
@@ -83,6 +81,8 @@ def _normalize(html):
     main = re.sub(r'(name="resume_quote_id" value=")[^"]*"', r'\1QUOTE"', main)
     main = re.sub(r'(name="quote_id" value=")[^"]*"', r'\1QUOTE"', main)
     main = re.sub(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", "UUID", main)
+    main = re.sub(r"\d{2}:\d{2} \(UTC\)", "HH:MM (UTC)", main)
+    main = re.sub(r"INV-[0-9a-f]{32}", "INV-RANDOM", main)
     return main
 
 

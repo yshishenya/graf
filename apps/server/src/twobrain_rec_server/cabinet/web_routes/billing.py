@@ -2942,95 +2942,15 @@ async def billing_subscription_page(
         await _next_renewal_projection(db, subscription, now=now, operations=period_operations)
         if (active or renewal_unresolved) and db is not None else (None, False)
     )
-    resume_charge_label = (
-        await _next_renewal_label(db, subscription, now=now, for_resume=True, operations=period_operations)
-        if active and db is not None
-        else None
+    renewal = await _renewal_page_context(
+        request, db, tenant_scope=tenant_scope, principal=principal, subscription=subscription,
+        effective_plan=effective_plan, now=now, period_operations=period_operations,
+        renewal_unresolved=renewal_unresolved, payer=True,
     )
-    method_available = False
-    payment_method_label = None
-    resume_quote_id = None
-    pending_charge_amount_label = None
-    prepared_charge_amount_label = None
-    next_charge_amount_label = None
-    pending_invoice = None
     receipt_contact = await _verified_receipt_contact(db, principal.user_id) if db is not None else None
     renewal_notice, renewal_action_url, renewal_action_label = _renewal_notice(
         subscription, unresolved=renewal_unresolved,
     )
-    if db is not None and subscription is not None:
-        payment_method_label = await db.scalar(
-            select(BillingPaymentMethod.masked_label).where(
-                BillingPaymentMethod.workspace_id == tenant_scope.workspace_id,
-                BillingPaymentMethod.owner_user_id == principal.user_id,
-                BillingPaymentMethod.is_default.is_(True),
-                BillingPaymentMethod.state == "active",
-                BillingPaymentMethod.verified_at.is_not(None),
-            )
-        )
-        method_available = payment_method_label is not None
-        approved_catalog = await _approved_personal_catalog(db, now=now)
-        cycle_catalog = approved_catalog.get(subscription.cycle)
-        if cycle_catalog is not None:
-            try:
-                cycle_catalog, _ = await compose_personal_catalog(
-                    db, base=cycle_catalog, subscription=subscription, now=now
-                )
-            except PurchaseError:
-                cycle_catalog = None
-        next_charge_amount_label = _billing_amount_label(
-            cycle_catalog.amount_minor if cycle_catalog is not None else None
-        )
-    if db is not None:
-        awaiting_invoices = await db.execute(
-            select(BillingInvoice, BillingOperation)
-            .join(BillingOperation, BillingOperation.id == BillingInvoice.operation_id)
-            .where(
-                BillingInvoice.workspace_id == tenant_scope.workspace_id,
-                BillingOperation.state.in_(CHECKOUT_BLOCKING_STATES),
-            )
-            .order_by(BillingInvoice.created_at.desc())
-        )
-        for invoice, operation in awaiting_invoices:
-            if operation.kind == "renewal" and operation.state == "scheduled" and operation.provider_id is None:
-                if prepared_charge_amount_label is None:
-                    prepared_charge_amount_label = _billing_amount_label(invoice.amount_minor, invoice.currency)
-            elif pending_invoice is None:
-                pending_invoice = invoice
-                pending_charge_amount_label = _billing_amount_label(invoice.amount_minor, invoice.currency)
-
-    if (
-        db is not None
-        and active
-        and subscription is not None
-        and not subscription.recurring_allowed
-        and billing_checkout_allowed(request.app.state.settings, tenant_scope.workspace_id)
-        and method_available
-        and pending_invoice is None
-        and not renewal_unresolved
-        and subscription.renewal_resolution not in {
-            "pending", "unknown", "unknown_pending", "receipt_contact_required",
-        }
-    ):
-        try:
-            resume_snapshot = await _resume_renewal_snapshot(
-                db, subscription=subscription, now=now, operations=period_operations,
-            )
-            bound = await create_purchase_quote(
-                db,
-                workspace_id=tenant_scope.workspace_id,
-                owner_user_id=principal.user_id,
-                purpose="resume_renewal",
-                subscription=subscription,
-                snapshot=resume_snapshot,
-                now=now,
-            )
-            resume_quote_id = str(bound.id)
-            await db.commit()
-        except PurchaseError:
-            # No mutation has happened when quote preparation is unavailable.
-            # Rolling back here would expire the subscription used by the view.
-            pass
     content = _page_shell(
         "Управление подпиской",
         embedded=_is_embedded_request(request),
@@ -3056,21 +2976,18 @@ async def billing_subscription_page(
         if effective_plan == "trial" else None,
         next_charge_label=next_charge_label,
         next_charge_is_nominal_first=next_charge_is_nominal_first,
-        resume_charge_label=resume_charge_label,
-        resume_quote_id=resume_quote_id,
-        method_available=method_available,
+        resume_charge_label=renewal["resume_charge_label"],
+        resume_quote_id=renewal["resume_quote_id"],
+        method_available=renewal["method_available"],
         receipt_contact_ready=bool(receipt_contact),
-        receipt_contact_action_url=_receipt_contact_action_url(
-            request, next_path="/billing/subscription",
-        ),
-        early_preview_error=getattr(request.state, "early_preview_error", None),
-        early_promo_code=getattr(request.state, "early_promo_code", ""),
-        payment_method_label=mask_payment_method(payment_method_label),
-        next_charge_amount_label=next_charge_amount_label,
-        pending_charge_amount_label=pending_charge_amount_label,
-        prepared_charge_amount_label=prepared_charge_amount_label,
-        pending_payment_url=_checkout_status_location(pending_invoice.safe_number)
-        if pending_invoice else None,
+        receipt_contact_action_url=renewal["early_receipt_contact_action_url"],
+        early_preview_error=renewal["early_preview_error"],
+        early_promo_code=renewal["early_promo_code"],
+        payment_method_label=renewal["resume_payment_method_label"],
+        next_charge_amount_label=renewal["resume_next_charge_amount_label"],
+        pending_charge_amount_label=renewal["pending_charge_amount_label"],
+        prepared_charge_amount_label=renewal["prepared_charge_amount_label"],
+        pending_payment_url=renewal["pending_payment_url"],
         renewal_unresolved=renewal_unresolved,
         renewal_notice=renewal_notice,
         renewal_action_url=renewal_action_url,
@@ -5507,6 +5424,122 @@ async def cancel_storage_selection(
         )
     await db.commit()
     return _control_result_redirect(return_to, section="storage", result="schedule_canceled")
+
+
+async def _renewal_page_context(
+    request, db, *, tenant_scope, principal, subscription, effective_plan, now,
+    period_operations, renewal_unresolved, payer=True,
+):
+    """Data for the renewal controls: resume quote, saved card, pending and prepared charges.
+
+    Shared by the merged billing page. Conditions and calculations are the ones of the former
+    separate subscription page. Quote preparation (a write on GET) happens only for the payer
+    and only under the old conditions.
+    """
+    context = {
+        "resume_charge_label": None,
+        "resume_quote_id": None,
+        "method_available": False,
+        "resume_payment_method_label": None,
+        "resume_next_charge_amount_label": None,
+        "pending_charge_amount_label": None,
+        "prepared_charge_amount_label": None,
+        "pending_payment_url": None,
+        "early_receipt_contact_action_url": _receipt_contact_action_url(
+            request, next_path="/billing/subscription",
+        ),
+        "early_preview_error": getattr(request.state, "early_preview_error", None),
+        "early_promo_code": getattr(request.state, "early_promo_code", ""),
+        "renewal_resolution": subscription.renewal_resolution if subscription is not None else None,
+    }
+    if not payer or db is None:
+        return context
+    active = effective_plan == "personal"
+    if active:
+        context["resume_charge_label"] = await _next_renewal_label(
+            db, subscription, now=now, for_resume=True, operations=period_operations,
+        )
+    method_label = None
+    if subscription is not None:
+        method_label = await db.scalar(
+            select(BillingPaymentMethod.masked_label).where(
+                BillingPaymentMethod.workspace_id == tenant_scope.workspace_id,
+                BillingPaymentMethod.owner_user_id == principal.user_id,
+                BillingPaymentMethod.is_default.is_(True),
+                BillingPaymentMethod.state == "active",
+                BillingPaymentMethod.verified_at.is_not(None),
+            )
+        )
+        method_available = method_label is not None
+        context["method_available"] = method_available
+        context["resume_payment_method_label"] = mask_payment_method(method_label)
+        approved_catalog = await _approved_personal_catalog(db, now=now)
+        cycle_catalog = approved_catalog.get(subscription.cycle)
+        if cycle_catalog is not None:
+            try:
+                cycle_catalog, _ = await compose_personal_catalog(
+                    db, base=cycle_catalog, subscription=subscription, now=now
+                )
+            except PurchaseError:
+                cycle_catalog = None
+        context["resume_next_charge_amount_label"] = _billing_amount_label(
+            cycle_catalog.amount_minor if cycle_catalog is not None else None
+        )
+    pending_invoice = None
+    awaiting_invoices = await db.execute(
+        select(BillingInvoice, BillingOperation)
+        .join(BillingOperation, BillingOperation.id == BillingInvoice.operation_id)
+        .where(
+            BillingInvoice.workspace_id == tenant_scope.workspace_id,
+            BillingOperation.state.in_(CHECKOUT_BLOCKING_STATES),
+        )
+        .order_by(BillingInvoice.created_at.desc())
+    )
+    for invoice, operation in awaiting_invoices:
+        if operation.kind == "renewal" and operation.state == "scheduled" and operation.provider_id is None:
+            if context["prepared_charge_amount_label"] is None:
+                context["prepared_charge_amount_label"] = _billing_amount_label(
+                    invoice.amount_minor, invoice.currency
+                )
+        elif pending_invoice is None:
+            pending_invoice = invoice
+            context["pending_charge_amount_label"] = _billing_amount_label(
+                invoice.amount_minor, invoice.currency
+            )
+    if pending_invoice is not None:
+        context["pending_payment_url"] = _checkout_status_location(pending_invoice.safe_number)
+    if (
+        active
+        and subscription is not None
+        and not subscription.recurring_allowed
+        and billing_checkout_allowed(request.app.state.settings, tenant_scope.workspace_id)
+        and context["method_available"]
+        and pending_invoice is None
+        and not renewal_unresolved
+        and subscription.renewal_resolution not in {
+            "pending", "unknown", "unknown_pending", "receipt_contact_required",
+        }
+    ):
+        try:
+            resume_snapshot = await _resume_renewal_snapshot(
+                db, subscription=subscription, now=now, operations=period_operations,
+            )
+            bound = await create_purchase_quote(
+                db,
+                workspace_id=tenant_scope.workspace_id,
+                owner_user_id=principal.user_id,
+                purpose="resume_renewal",
+                subscription=subscription,
+                snapshot=resume_snapshot,
+                now=now,
+            )
+            context["resume_quote_id"] = str(bound.id)
+            await db.commit()
+        except PurchaseError:
+            # No mutation has happened when quote preparation is unavailable.
+            # Rolling back here would expire the subscription used by the view.
+            pass
+    return context
 
 
 async def _period_renewals(db, subscription, *, for_update=False):
