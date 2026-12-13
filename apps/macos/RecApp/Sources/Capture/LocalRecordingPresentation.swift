@@ -60,7 +60,7 @@ public struct LocalRecordingPresentation: Equatable, Sendable {
                 title: "Сохранено с ограничением",
                 detail: partialContinuity
                     ? "Запись сохранена частично: был разрыв аудио или смена устройства."
-                    : "Запись сохранена, но часть проверок звука не прошла. Прослушайте её перед отправкой.",
+                    : "Запись сохранена, но часть проверок звука не прошла. Прослушайте ее перед отправкой.",
                 systemImage: "exclamationmark.triangle.fill",
                 tone: .warning,
                 requiresAttention: true

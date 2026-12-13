@@ -2338,7 +2338,7 @@ final class DesktopUploadQueueTests: XCTestCase {
         XCTAssertEqual(SystemAudioStatusLabels.captureFailureDetail(
             failureCode: "aec_capture_failed",
             hasPlayableFragment: (try? service.localPlaybackURL(itemId: item.id)) != nil),
-            "Запись остановлена: не удалось обработать звук. Сохранённого фрагмента нет.")
+            "Запись остановлена: не удалось обработать звук. Сохраненного фрагмента нет.")
     }
 
     func testPostCaptureLocalFileLossIsNotProjectedAsPartialCapture() throws {

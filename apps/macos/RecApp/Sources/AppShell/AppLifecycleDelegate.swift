@@ -38,6 +38,7 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
     func updateTrayRecordingState(_ state: GrafTrayRecordingState) {
         trayRecordingState = state
         calendarTrayController?.showRecordingState(state)
+        NSApp.dockTile.badgeLabel = DockRecordingIndicator.badgeLabel(for: state)
     }
 
     func applicationWillFinishLaunching(_: Notification) {
@@ -452,6 +453,24 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             detail: "source=application_menu action=\(state.microphoneAction)"
         )
         _ = DesktopControlModel.shared.send(state.microphoneAction)
+    }
+
+    @objc func openHelp(_: Any?) { openHelp(.help) }
+
+    @objc func openOneSidedAudioHelp(_: Any?) { openHelp(.oneSidedAudio) }
+
+    private func openHelp(_ destination: HelpDestination) {
+        guard let base = HelpLinks.defaultBaseURL(),
+              let url = HelpLinks.url(for: destination, baseURL: base) else { return }
+        AppLog.writeRaw(event: "help_link_opened", detail: "destination=\(destination.rawValue)")
+        NSWorkspace.shared.open(url)
+    }
+
+    func applicationDockMenu(_: NSApplication) -> NSMenu? {
+        AppMenuBuilder.makeDockMenu(
+            target: self,
+            state: RecordingMenuState.resolve(DesktopControlModel.shared.snapshot)
+        )
     }
 
     @objc func openGrafMenu(_: Any?) {

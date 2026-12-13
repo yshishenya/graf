@@ -7,6 +7,10 @@ public enum StatusTone: String, Equatable, Sendable {
     case warning
     case danger
     case muted
+    /// Запись идет. Единое правило цвета индикатора записи: красный — идет
+    /// запись или сбой, желтый — запись с ограничением или без микрофона,
+    /// зеленый — только «готово» и «сохранено», серый — записи нет.
+    case recording
 }
 
 public enum CaptureStatusKind: String, Equatable, Sendable {
@@ -84,14 +88,14 @@ public struct CaptureStatusPresentation: Equatable, Sendable {
                 kind: .starting,
                 title: title(for: .starting),
                 systemImage: "clock",
-                tone: .success
+                tone: .neutral
             )
         case .active:
             return .init(
                 kind: .active,
                 title: title(for: .active),
                 systemImage: "dot.radiowaves.left.and.right",
-                tone: .success
+                tone: .recording
             )
         case .paused:
             return .init(

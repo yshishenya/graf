@@ -52,7 +52,7 @@ final class CaptureStatusPresentationTests: XCTestCase {
             .init(kind: .policy, message: "Запись отключена."),
             .init(kind: .indicator, message: "Индикатор недоступен."),
             .init(kind: .source, message: "Источник не подтвержден."),
-            .init(kind: .alreadyRecording, message: "Запись уже идёт."),
+            .init(kind: .alreadyRecording, message: "Запись уже идет."),
             .init(kind: .unknown, message: "Нужна повторная проверка.")
         ]
         for blocker in blockers {

@@ -43,7 +43,7 @@ public struct CaptureStatusItem: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: iconName(for: session))
-                    .foregroundStyle(color(for: session))
+                    .foregroundStyle(Self.indicatorColor(for: session))
                 Text(Self.statusLabel(for: session))
                     .font(.caption)
                     .fixedSize(horizontal: false, vertical: true)
@@ -52,6 +52,18 @@ public struct CaptureStatusItem: View {
             .accessibilityLabel(Self.accessibilityLabel(for: session))
             .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.statusSurface)
             .accessibilityRemoveTraits(.isSelected)
+
+            if showsStopAction {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    if ShortRecordingHint.isShown(for: session, now: context.date) {
+                        Text(ShortRecordingHint.text)
+                            .font(.caption)
+                            .foregroundStyle(DesktopDesignTokens.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.shortRecordingHint)
+                    }
+                }
+            }
 
             if showsStopAction {
                 VStack(spacing: 8) {
@@ -136,26 +148,16 @@ public struct CaptureStatusItem: View {
         }
     }
 
-    private func color(for state: VisibleIndicatorState) -> Color {
-        switch state {
-        case .ready:
-            return DesktopMeetingShellChrome.shellAccentColor
-        case .active:
-            return DesktopDesignTokens.green
-        case .paused:
-            return DesktopDesignTokens.amber
-        case .degraded, .error:
-            return DesktopDesignTokens.red
-        case .hidden:
+    /// Единый цвет индикатора записи для плашки, рейки и заголовка окна:
+    /// красный — идет запись или сбой, желтый — ограничение или микрофон
+    /// выключен, серый — записи нет. Цвет берется из тона состояния.
+    public static func indicatorColor(for session: CaptureSession) -> Color {
+        if session.state == .stopped || session.state == .finalized || session.visibleIndicatorState == .hidden {
             return DesktopDesignTokens.muted
         }
-    }
-
-    private func color(for session: CaptureSession) -> Color {
-        if session.state == .stopped || session.state == .finalized {
-            return DesktopDesignTokens.muted
-        }
-        return color(for: session.visibleIndicatorState)
+        let tone = CaptureStatusPresentation.resolve(session: session).tone
+        if tone == .neutral { return DesktopMeetingShellChrome.shellAccentColor }
+        return CaptureControlView.color(for: tone)
     }
 
     private func statusOpacity(for session: CaptureSession) -> Double {

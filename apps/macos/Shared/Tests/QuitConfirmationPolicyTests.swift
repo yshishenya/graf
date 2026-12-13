@@ -29,7 +29,7 @@ final class QuitConfirmationPolicyTests: XCTestCase {
             XCTAssertEqual(
                 QuitConfirmationPolicy.decision(recordingState: state, origin: .system, relaunchRequested: false),
                 .terminate,
-                "Выход из учётной записи, перезагрузка и выключение не должны ждать ответа: \(state)"
+                "Выход из учетной записи, перезагрузка и выключение не должны ждать ответа: \(state)"
             )
         }
     }
@@ -56,7 +56,7 @@ final class QuitConfirmationPolicyTests: XCTestCase {
     }
 
     func testDialogTextAndSafeDefaultButton() {
-        XCTAssertEqual(QuitConfirmationPolicy.title, "Идёт запись. Завершить и сохранить?")
+        XCTAssertEqual(QuitConfirmationPolicy.title, "Идет запись. Завершить и сохранить?")
         XCTAssertEqual(QuitConfirmationPolicy.buttons.map(\.title), ["Продолжить запись", "Завершить и выйти"])
         // Первая кнопка окна срабатывает по Return: это безопасный вариант.
         XCTAssertEqual(QuitConfirmationPolicy.buttons.first?.choice, .keepRecording)
@@ -85,7 +85,7 @@ final class QuitConfirmationPolicyTests: XCTestCase {
         let body = String(delegate[start.lowerBound...])
         let askAt = try XCTUnwrap(body.range(of: "confirmQuitDuringRecording()"))
         let cleanupAt = try XCTUnwrap(body.range(of: "dismissAllCards()"))
-        XCTAssertLessThan(askAt.lowerBound, cleanupAt.lowerBound, "Вопрос идёт раньше любой очистки при выходе")
+        XCTAssertLessThan(askAt.lowerBound, cleanupAt.lowerBound, "Вопрос идет раньше любой очистки при выходе")
         XCTAssertTrue(body.contains("terminateCancel"))
         XCTAssertTrue(delegate.contains("currentAppleEvent"))
         XCTAssertTrue(delegate.contains("QuitConfirmationPolicy.decision("))

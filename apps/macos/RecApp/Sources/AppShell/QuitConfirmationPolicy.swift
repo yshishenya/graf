@@ -65,7 +65,7 @@ struct QuitConfirmationPolicy: Equatable {
         choice == .finishAndQuit
     }
 
-    static let title = "Идёт запись. Завершить и сохранить?"
+    static let title = "Идет запись. Завершить и сохранить?"
     static let message = "Если выйти сейчас, запись остановится и сохранится на этом Mac. Чтобы записать встречу до конца, выберите «Продолжить запись»."
     static let finishAndQuitTitle = "Завершить и выйти"
     static let keepRecordingTitle = "Продолжить запись"

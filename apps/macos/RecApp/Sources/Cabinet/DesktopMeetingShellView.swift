@@ -1146,31 +1146,14 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
     }
 
     private var captureStatusIcon: String {
+        // Значок рейки берется из того же описания состояния, что и плашка и заголовок окна.
         guard let session else { return "record.circle" }
-        switch session.state {
-        case .active, .starting:
-            return "dot.radiowaves.left.and.right"
-        case .paused:
-            return "mic.slash"
-        case .failed, .degraded:
-            return "exclamationmark.triangle.fill"
-        default:
-            return "record.circle"
-        }
+        return CaptureStatusPresentation.resolve(session: session).systemImage
     }
 
     private var captureStatusColor: Color {
         guard let session else { return DesktopDesignTokens.muted }
-        switch session.state {
-        case .active, .starting:
-            return DesktopDesignTokens.green
-        case .paused:
-            return DesktopDesignTokens.amber
-        case .failed, .degraded:
-            return DesktopDesignTokens.red
-        default:
-            return DesktopDesignTokens.muted
-        }
+        return CaptureStatusItem.indicatorColor(for: session)
     }
 
     private var shellStrokeColor: Color {
@@ -1439,7 +1422,7 @@ private struct RecordingTitlebarHUD: View {
                 HStack(spacing: 7) {
                     Image(systemName: "waveform")
                         .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .bold))
-                        .foregroundStyle(DesktopDesignTokens.green)
+                        .foregroundStyle(CaptureStatusItem.indicatorColor(for: session))
                     Text(CaptureStatusItem.statusLabel(for: session))
                         .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .semibold, design: .rounded))
                         .lineLimit(1)
@@ -1463,11 +1446,23 @@ private struct RecordingTitlebarHUD: View {
                     .frame(height: 16)
 
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(recordingElapsedText(at: context.date))
-                        .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(DesktopDesignTokens.text)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                    HStack(spacing: 8) {
+                        Text(recordingElapsedText(at: context.date))
+                            .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(DesktopDesignTokens.text)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        if ShortRecordingHint.isShown(for: session, now: context.date) {
+                            Text(ShortRecordingHint.compactText)
+                                .font(.system(size: DesktopDesignTokens.FontSize.caption, weight: .medium, design: .rounded))
+                                .foregroundStyle(DesktopDesignTokens.muted)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .help(ShortRecordingHint.text)
+                                .accessibilityLabel(ShortRecordingHint.text)
+                                .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.shortRecordingHint + ".titlebar")
+                        }
+                    }
                 }
                 .frame(minWidth: 54)
 
