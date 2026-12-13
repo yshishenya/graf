@@ -23,6 +23,8 @@ from twobrain_rec_server.auth.sessions import is_session_token_valid, session_de
 from twobrain_rec_server.cabinet.result_projection_session import (
     ResultAdmissionSession,
     ResultInspectionSession,
+    result_admission_session,
+    result_inspection_session,
     validate_result_deadlines,
 )
 from twobrain_rec_server.config import Settings
@@ -73,6 +75,9 @@ class _AccountAdmissionContext:
     started_at: datetime | None = None
     recheck: Callable[[], None] | None = None
     owner: ResultInspectionSession | None = None
+    # Database clock read from the same snapshot; set only by the real period context.
+    # When present, the account must have been created inside the local period.
+    db_now: datetime | None = None
 
 
 @lru_cache(maxsize=1)
@@ -91,6 +96,26 @@ class _ActivationBinding:
     source_sha: str
     image_id: str
     schema_head: str
+
+
+def _open_activation_binding(stack: ExitStack) -> _ActivationBinding:
+    """Server-owned expectations plus the shared fence; held until the stack exits.
+
+    Any missing or malformed part refuses admission. Nothing here comes from a request.
+    """
+    source_sha = os.environ["GRAF_DEV_SOURCE_SHA"]
+    image_id = os.environ["GRAF_PRODUCT_ACTIVATION_IMAGE_ID"]
+    if (re.fullmatch(r"[0-9a-f]{40}", source_sha) is None
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is None):
+        raise PermissionError("activation binding unavailable")
+    schema_head = _packaged_schema_head()
+    if schema_head is None:
+        raise PermissionError("activation binding unavailable")
+    fence = stack.enter_context(activation_fence(
+        Path(os.environ["GRAF_PRODUCT_ACTIVATION_STATE_FILE"]),
+        owner_uid=int(os.environ["GRAF_PRODUCT_ACTIVATION_OWNER_UID"]),
+    ))
+    return _ActivationBinding(fence, source_sha, image_id, schema_head)
 
 
 @asynccontextmanager
@@ -204,20 +229,8 @@ class ProductAnalyticsIngestService:
         try:
             with ExitStack() as stack:
                 try:
-                    source_sha = os.environ["GRAF_DEV_SOURCE_SHA"]
-                    image_id = os.environ["GRAF_PRODUCT_ACTIVATION_IMAGE_ID"]
-                    if (re.fullmatch(r"[0-9a-f]{40}", source_sha) is None
-                            or re.fullmatch(r"sha256:[0-9a-f]{64}", image_id) is None):
-                        return refused("admission_blocked")
-                    schema_head = _packaged_schema_head()
-                    if schema_head is None:
-                        return refused("admission_blocked")
-                    fence = stack.enter_context(activation_fence(
-                        Path(os.environ["GRAF_PRODUCT_ACTIVATION_STATE_FILE"]),
-                        owner_uid=int(os.environ["GRAF_PRODUCT_ACTIVATION_OWNER_UID"]),
-                    ))
-                    binding = _ActivationBinding(fence, source_sha, image_id, schema_head)
-                except (KeyError, ValueError, OSError, CommandError):
+                    binding = _open_activation_binding(stack)
+                except (KeyError, ValueError, OSError, CommandError):  # PermissionError is an OSError
                     return refused("admission_blocked")
                 # AsyncSession.__aexit__ shields a separate close task. Keep one
                 # uncancelled owner of the entire session, including that close,
@@ -250,13 +263,52 @@ class ProductAnalyticsIngestService:
 
     @asynccontextmanager
     async def _result_period_context(self, sessionmaker, *, work_deadline, cleanup_deadline, inspection=False):
-        """T113 has no trusted runtime verifier. No date/config/request can open it.
+        """Own the operator fence and the DB snapshot for one result pair.
 
-        Its future protected context must own its DB session and filesystem/DB
-        fences through commit/cleanup, and provide started_at plus a fresh guard.
-        Tests may substitute that context; the real source remains closed.
+        The shared fence is opened first and released last, after the owned session
+        has closed. started_at comes only from the operator's ready receipt, which
+        is compared with the cluster, database and schema read from this very
+        snapshot. No date, setting or request can supply it. Any missing or stale
+        part refuses, so while the operator has not accepted a restore this stays
+        closed. Tests may still substitute the whole context.
         """
-        yield None
+        validation_mode = self.settings.product_analytics_validation_mode
+        if activation_milestone_write_blockers(self.settings):
+            # The closed gate must not cost a fence, a pooled connection or a snapshot.
+            raise PermissionError("milestone admission blocked")
+        with ExitStack() as stack:
+            binding = _open_activation_binding(stack)
+            factory = result_inspection_session if inspection else result_admission_session
+            async with factory(
+                sessionmaker, work_deadline=work_deadline, cleanup_deadline=cleanup_deadline,
+            ) as owner:
+                actual = await owner.read_runtime_binding()
+                if (actual["db_name"] != make_url(self.settings.database_url).database
+                        or actual["schema_revision"] != binding.schema_head):
+                    raise PermissionError("activation_database_binding_unverified")
+                expected = {
+                    "source_sha": binding.source_sha, "image_id": binding.image_id,
+                    **{key: actual[key] for key in ("cluster_id", "db_name", "db_oid", "schema_revision")},
+                }
+
+                def read_ready() -> dict:
+                    ready = binding.fence.read_ready(expected=expected)
+                    if (ready["mode"] != validation_mode
+                            or self.settings.product_analytics_validation_mode != validation_mode):
+                        raise PermissionError("activation_mode_mismatch")
+                    return ready
+
+                started_at = datetime.fromisoformat(read_ready()["started_at"])
+
+                def recheck() -> None:
+                    # The period start used for the account check must not move.
+                    if datetime.fromisoformat(read_ready()["started_at"]) != started_at:
+                        raise PermissionError("activation_period_changed")
+
+                yield _AccountAdmissionContext(
+                    owner.db, started_at=started_at, recheck=recheck, owner=owner,
+                    db_now=actual["db_now"],
+                )
 
     def _check_admission(self, context: _AccountAdmissionContext) -> None:
         try:
@@ -306,12 +358,21 @@ class ProductAnalyticsIngestService:
                     await context.owner.tenant(auth_context)
                 else:
                     await apply_tenant_context(db, auth_context)
-                if require_period and await db.scalar(select(UserIdentity.id).where(
-                    UserIdentity.id == principal.user_id, UserIdentity.status == "active",
-                    UserIdentity.organization_id == principal.organization_id,
-                    UserIdentity.merged_into_user_id.is_(None),
-                ).with_for_update(read=True)) is None:
-                    raise PermissionError("milestone account unavailable")
+                if require_period:
+                    account = (await db.execute(select(UserIdentity.id, UserIdentity.created_at).where(
+                        UserIdentity.id == principal.user_id, UserIdentity.status == "active",
+                        UserIdentity.organization_id == principal.organization_id,
+                        UserIdentity.merged_into_user_id.is_(None),
+                    ).with_for_update(read=True))).one_or_none()
+                    if account is None:
+                        raise PermissionError("milestone account unavailable")
+                    if context.db_now is not None:
+                        # The same fixed T0 as the other ingress: an account that existed
+                        # at or before the start of the local period never gets a milestone.
+                        created = account.created_at
+                        if (created is None or created.tzinfo is None
+                                or not context.started_at < created <= context.db_now):
+                            raise PermissionError("activation_account_outside_t0")
                 if require_period:
                     session = await self._lock_result_session(db, principal, workspace_id, owner=context.owner)
                     period_recheck = context.recheck
