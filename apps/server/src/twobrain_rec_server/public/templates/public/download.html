@@ -179,7 +179,7 @@
           </div>
           <div>
             <ol>
-              <li><span>01</span><strong>Установите</strong><small>{% if windows_store %}На Mac откройте скачанный пакет, на Windows — страницу в Microsoft Store.{% else %}Откройте скачанный пакет.{% endif %}</small></li>
+              <li><span>01</span><strong>Установите</strong><small>{% if windows_store %}На Mac откройте скачанный пакет, на Windows — страницу в Microsoft Store.{% elif windows_release %}На Mac откройте скачанный пакет, на Windows — файл App Installer.{% else %}Откройте скачанный пакет.{% endif %}</small></li>
               <li><span>02</span><strong>Войдите</strong><small>Используйте аккаунт ГРАФ.</small></li>
               <li><span>03</span><strong>Начните запись</strong><small>Ручной старт всегда доступен.</small></li>
             </ol>
@@ -201,11 +201,24 @@
             <h2 id="code-signing-title">Политика подписи кода</h2>
           </div>
           <div>
+            {% if windows_store %}
             <p>
               Windows-версию ГРАФ распространяет Microsoft Store: Microsoft
               проверяет пакет при публикации и подписывает его своим
               сертификатом. Обновления приходят через тот же магазин.
             </p>
+            {% elif windows_release %}
+            <p>
+              Windows-пакет, который скачивается с этой страницы, подписан
+              издателем {{ windows_release.publisher }}. Windows показывает
+              издателя перед установкой.
+            </p>
+            {% else %}
+            <p>
+              Версии для Windows пока нет. Когда она появится, здесь будет
+              описано, кто и как её подписывает.
+            </p>
+            {% endif %}
             <p>
               macOS-сборка подписывается сертификатом Apple Developer ID и
               нотаризуется Apple; это отдельная цепочка доверия.

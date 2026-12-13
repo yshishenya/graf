@@ -362,3 +362,22 @@ def test_platform_rows_keep_explicit_column_widths() -> None:
     assert "grid-template-columns: 1fr 1fr minmax(210px, auto)" not in css
     assert "minmax(180px, .8fr) minmax(0, 1.2fr) minmax(240px, 320px)" in css
     assert ".platform-download > * { min-width: 0; }" in css
+
+
+def test_download_page_texts_follow_the_active_windows_channel() -> None:
+    release = WindowsRelease(
+        version="2026.12.08.1",
+        appinstaller="GRAF-Windows.appinstaller",
+        package="GRAF-Windows.msix",
+        package_sha256=PACKAGE_SHA,
+        publisher="CN=Издатель Тест, C=RU",
+    )
+
+    direct = _render_download(windows_release=release)
+    assert "файл App Installer" in direct
+    assert "подписан\n              издателем CN=Издатель Тест, C=RU" in direct
+    assert "Microsoft Store" not in direct
+
+    planned = _render_download()
+    assert "Версии для Windows пока нет" in planned
+    assert "Microsoft Store: Microsoft" not in planned
