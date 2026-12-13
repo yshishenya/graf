@@ -343,7 +343,7 @@ def test_store_card_takes_precedence_over_the_direct_channel() -> None:
 def test_download_page_first_run_text_names_both_platforms_and_has_no_stale_signing_claim() -> None:
     html = _render_download(windows_store=WindowsStoreRelease(store_id=STORE_PRODUCT_ID))
 
-    assert "на Windows — страницу в Microsoft Store" in html
+    assert "на Windows запустите скачанный установщик" in html
     assert "первом запуске на Mac" in html
     # SignPath отказал, Windows подписывает Microsoft: старая формулировка вводила бы в заблуждение.
     assert "SignPath" not in html
