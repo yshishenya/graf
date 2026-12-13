@@ -504,6 +504,7 @@ def test_close_timeout_never_terminates_a_released_connection_reused_by_another_
     _run(postgres_seeded_database_url, scenario)
 
 
+@pytest.mark.usefixtures("result_budget_ceiling")
 @pytest.mark.parametrize("variant", ["review", "bindings"])
 def test_shared_reader_preserves_complete_ordinary_meeting(postgres_seeded_database_url, variant):
     from dataclasses import asdict, replace

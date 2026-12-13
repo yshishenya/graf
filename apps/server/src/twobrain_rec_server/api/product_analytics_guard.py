@@ -14,6 +14,8 @@ from sqlalchemy import Engine, event
 from sqlalchemy.orm import Session, SessionTransactionOrigin
 from sqlalchemy.pool import Pool
 
+from twobrain_rec_server.cabinet.result_projection_session import default_result_deadlines
+
 PRODUCT_ANALYTICS_POST_PATHS = frozenset(
     {
         "/api/v1/product-analytics/events",
@@ -516,8 +518,7 @@ async def _run_result_view_app(app, scope, receive, send):
 async def _guard_result_view(app, scope, receive, send):
     """Include auth, dependency teardown and post-response renewal in one budget."""
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + 2
-    work_deadline = deadline - 0.5
+    work_deadline, deadline = default_result_deadlines(loop.time())
     scope.setdefault("state", {})["result_view_deadline"] = work_deadline
     scope["state"]["result_view_cleanup_deadline"] = deadline
     content_types = [value for name, value in scope.get("headers", []) if name.lower() == b"content-type"]

@@ -50,6 +50,7 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 markers = [
     "serial_performance: timing-sensitive PostgreSQL proof that must run without parallel worker load",
+    "exact_result_budget: result-view proof that needs the real 2 s product budget (timeouts and expiry), so it is not widened by result_budget_ceiling",
     "strict_rls: PostgreSQL RLS proof; proofs that share the strict database run in the serialized advisory-lock lane",
 ]
 

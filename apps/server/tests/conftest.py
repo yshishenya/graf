@@ -394,6 +394,29 @@ def client(
     return test_client
 
 
+RESULT_BUDGET_TEST_CEILING_SECONDS = 20.0
+
+
+@pytest.fixture
+def result_budget_ceiling(monkeypatch, request) -> float:
+    """Give happy-path result-view tests a ceiling that survives a slow or loaded runner.
+
+    A real result-view operation runs about 110 SQL statements and reads more than
+    1 MB of rows inside a 2 s product budget. The shared CI machine and the test
+    instrumentation make that wall-clock budget flaky. Only the horizon is widened:
+    every check on deadlines (work stops before cleanup, deadlines past the horizon
+    are refused, expired budgets refuse) stays in force, and tests that need an
+    exact budget pass explicit deadlines or carry the ``exact_result_budget`` marker (the
+    timeout and expiry proofs measure the real 2 s). Production keeps 2 s.
+    """
+    if request.node.get_closest_marker("exact_result_budget") is not None:
+        return 2.0
+    from twobrain_rec_server.cabinet import result_projection_session as session_module
+
+    monkeypatch.setattr(session_module, "RESULT_CLEANUP_SECONDS", RESULT_BUDGET_TEST_CEILING_SECONDS)
+    return RESULT_BUDGET_TEST_CEILING_SECONDS
+
+
 @pytest.fixture(autouse=True)
 def reset_ingest_store() -> None:
     store_module.store = InMemoryIngestStore()

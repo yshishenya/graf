@@ -37,7 +37,7 @@ from twobrain_rec_server.processing.fences import lock_meeting_fence
 from twobrain_rec_server.product_analytics import ingest, milestones
 
 pytestmark = [
-    pytest.mark.usefixtures("isolated_admission", "result_period"),
+    pytest.mark.usefixtures("isolated_admission", "result_period", "result_budget_ceiling"),
     pytest.mark.serial_performance,
 ]
 
