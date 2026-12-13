@@ -4,7 +4,7 @@
     <div class="settings-page__content billing-page__content">
       <header class="cabinet-topbar settings-page__topbar " data-settings-header>
   <div class="page-title"><h1>Тариф и оплата</h1></div>
-  
+
 </header>
       <section id="billing-subscription" class="billing-section billing-summary" aria-labelledby="billing-summary-title">
         <div class="billing-row-section billing-plan-row">
@@ -12,38 +12,38 @@
             <h2 id="billing-summary-title">Текущий тариф</h2>
             <p class="billing-plan-name">Личный</p>
             <p class="muted">Расшифровки и итоги встреч · 5 ГБ включено</p>
-            
+
             <p>Оплачено до <strong>27.01.2027</strong></p>
-            
+
           </div>
           <div class="billing-actions">
             <a class="button primary" data-billing-primary href="/billing/checkout?cycle=month">Продлить подписку</a>
-            
-            
-            
+
+
+
           </div>
         </div>
-        
+
         <div class="billing-renewal">
-          
+
           <p>Автопродление отключено. Автоматических списаний не будет.</p>
-          
+
           <p class="muted">Цена следующего периода с 5 ГБ: 1 000 ₽ в месяц.</p>
-          
-          
+
+
           <details id="billing-renewal-settings" class="billing-manage"><summary>Настроить автопродление</summary>
             <p>Перед включением проверьте сумму, дату и способ оплаты. Оплаченный срок сохранится.</p><a href="/billing/subscription#billing-subscription-state-title">Проверить условия продления</a>
             <p class="muted">После оплаченного срока без новой оплаты включится бесплатный тариф.</p>
           </details>
         </div>
-        
 
-        
 
-        
-        
-        
-        
+
+
+
+
+
+
 
       </section>
 
@@ -51,16 +51,16 @@
         <div class="billing-row-section"><h2 id="billing-workspace-title">Хранилище</h2>
           <p><strong>0 байт</strong> из 5 ГБ</p>
         </div>
-        
+
           <progress class="billing-storage-meter" max="5000000000" value="0" aria-label="Занято аудиозаписями" aria-valuetext="0 байт из 5 ГБ">0 байт из 5 ГБ</progress>
-          
-          
-          
-          
-          
+
+
+
+
+
           <details id="billing-storage-editor" class="billing-manage"><summary>Изменить объем</summary>
-            
-            
+
+
                     <form action="/billing/storage/preview" method="post" class="billing-checkout-form">
           <input type="hidden" name="csrf_token" value="CSRF">
           <input type="hidden" name="return_to" value="overview">
@@ -81,35 +81,35 @@
           <div class="billing-storage-links"><a href="/meetings">Открыть записи</a>
             <details class="billing-manage"><summary>Как учитывается место</summary><p>Место занимают сохраненные аудиозаписи. Объем не накапливается каждый месяц.</p><a href="/meetings?archive_audio=false#manual-upload">Обрабатывать без сохранения аудио</a></details>
           </div>
-          
+
           <p class="muted">Без лимита по минутам и встречам.</p>
-        
-        
+
+
       </section>
 
       <section id="billing-payment-method" class="billing-section" aria-labelledby="billing-method-title">
         <div class="billing-row-section"><h2 id="billing-method-title">Способ оплаты</h2><p>Карта •••• 1111</p></div>
-        
-          
+
+
           <details id="billing-card-settings" class="billing-manage"><summary>Управление картой</summary>
             <p>Карта используется для разрешенных вами оплат. Замена карты пока недоступна.</p>
               <p>Удаление карты не меняет оплаченный доступ. Уже отправленный платеж продолжит проверяться.</p><form action="/billing/payment-method/delete" method="post"><input type="hidden" name="csrf_token" value="CSRF"><input type="hidden" name="return_to" value="overview"><button class="button quiet" type="submit">Подтвердить удаление карты</button></form>
-            
+
           </details>
-        
+
       </section>
       <section class="billing-section billing-row-section billing-history-preview" aria-labelledby="billing-history-title">
         <div><h2 id="billing-history-title">Платежи</h2>
           <p><a href="/billing/invoices/INV-RANDOM">1 000 ₽ · Оплачен · Платеж и чек</a></p><p class="muted">13.12.2026, HH:MM (UTC)</p>
-          
+
         </div><a href="/billing/history">Все платежи</a>
       </section>
       <footer class="billing-page__footer"><a href="/billing/history#billing-help">Помощь с оплатой и возвратом</a></footer>
     </div>
   </div>
 </main>
-  
+
 </div>
-  
+
 </body>
 </html>

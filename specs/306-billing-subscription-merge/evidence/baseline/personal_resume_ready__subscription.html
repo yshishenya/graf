@@ -3,54 +3,54 @@
   <div class="cabinet-workspace settings-page">
     <div class="settings-page__content billing-page__content">
       <header class="cabinet-topbar settings-page__topbar"><div class="page-title"><h1>Подписка</h1></div></header>
-      
-      
-      
-      
-      
+
+
+
+
+
       <section class="billing-checkout-card" aria-labelledby="billing-subscription-state-title">
-        
+
         <div class="billing-checkout-card__heading">
           <h2 id="billing-subscription-state-title">Личный</h2>
           <span class="billing-plan-badge">Активна</span>
         </div>
-        
-        
-        
 
-        
+
+
+
+
         <dl class="billing-order-summary billing-subscription-facts">
           <div><dt>Оплачено до</dt><dd><strong>27.01.2027</strong></dd></div>
           <div><dt>Автопродление</dt><dd>Отключено</dd></div>
-          
+
         </dl>
-        
-        
-        
+
+
+
         <p>После этого срока без оплаты — бесплатный тариф.</p>
         <a class="button primary" data-billing-primary href="/billing/checkout?cycle=month">Продлить подписку</a>
-        
-        
-        
 
-        
 
-        
+
+
+
+
+
         <details class="billing-coupon"><summary>Включить автопродление</summary>
           <p>Следующая попытка: <strong>1 000 ₽</strong> · 24.01.2027, HH:MM (UTC). Карта: сохраненная карта.</p>
           <form action="/billing/subscription/resume" method="post" class="billing-checkout-form"><input type="hidden" name="csrf_token" value="CSRF"><input type="hidden" name="expected_authority_version" value="2"><input type="hidden" name="resume_quote_id" value="QUOTE"><label class="billing-consent"><input type="checkbox" name="resume_consent" value="true" required> <span>Разрешаю автоматическое списание по указанной сумме и сроку. Отключить можно здесь.</span></label><button class="button quiet" type="submit">Включить автопродление</button></form>
         </details>
-        
-        
+
+
         <details class="billing-coupon"><summary>Оплатить следующий период заранее</summary><p>Разовая оплата сохраненной картой. Оплаченный остаток сохранится.</p>
-        
+
         <form action="/billing/subscription/early-preview" method="post" class="billing-checkout-form"><input type="hidden" name="csrf_token" value="CSRF"><label for="early-promo">Промокод, если есть</label><input id="early-promo" name="promo_code" value="" maxlength="48" autocomplete="off" spellcheck="false"><button type="submit" class="button quiet">Проверить сумму и срок</button></form>
         </details>
-        
+
         <details class="billing-coupon"><summary>Способ оплаты, условия и история</summary>
           <dl class="billing-order-summary">
             <div><dt>Точный срок доступа</dt><dd>27.01.2027, HH:MM (UTC)</dd></div>
-            
+
             <div><dt>Период оплаты</dt><dd>месяц</dd></div>
             <div><dt>Цена следующего периода</dt><dd>1 000 ₽ за месяц</dd></div>
             <div><dt>Способ оплаты</dt><dd>Карта не сохранена</dd></div>
@@ -62,8 +62,8 @@
     </div>
   </div>
 </main>
-  
+
 </div>
-  
+
 </body>
 </html>
