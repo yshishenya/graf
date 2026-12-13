@@ -135,6 +135,19 @@ public struct CaptureStatusPresentation: Equatable, Sendable {
         }
     }
 
+    /// Значок состояния записи для плашки, рейки и заголовка окна. Берется из
+    /// описания состояния. Единственное намеренное отличие: если индикатор
+    /// скрыт у еще не остановленной записи, во всех трех местах показан
+    /// перечеркнутый глаз (цвет в этом случае тоже серый).
+    public static func indicatorSystemImage(for session: CaptureSession?) -> String {
+        if let session,
+           session.state != .stopped, session.state != .finalized,
+           session.visibleIndicatorState == .hidden {
+            return "eye.slash"
+        }
+        return resolve(session: session).systemImage
+    }
+
     public static func showsStopButton(for session: CaptureSession) -> Bool {
         switch session.state {
         case .starting, .active, .paused, .degraded, .stopping:

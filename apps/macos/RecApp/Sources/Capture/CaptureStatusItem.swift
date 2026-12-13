@@ -42,7 +42,7 @@ public struct CaptureStatusItem: View {
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: iconName(for: session))
+                Image(systemName: Self.indicatorSystemImage(for: session))
                     .foregroundStyle(Self.indicatorColor(for: session))
                 Text(Self.statusLabel(for: session))
                     .font(.caption)
@@ -124,28 +124,10 @@ public struct CaptureStatusItem: View {
         }
     }
 
-    private func iconName(for session: CaptureSession) -> String {
-        if session.state == .stopped || session.state == .finalized {
-            return "stop.circle"
-        }
-        return iconName(for: session.visibleIndicatorState)
-    }
-
-    private func iconName(for state: VisibleIndicatorState) -> String {
-        switch state {
-        case .ready:
-            return "record.circle"
-        case .active:
-            return "dot.radiowaves.left.and.right"
-        case .paused:
-            return "mic.slash"
-        case .degraded:
-            return "exclamationmark.triangle.fill"
-        case .error:
-            return "xmark.octagon.fill"
-        case .hidden:
-            return "eye.slash"
-        }
+    /// Единый значок индикатора записи для плашки, рейки и заголовка окна.
+    /// Берется из `CaptureStatusPresentation`, как подпись и цвет.
+    public static func indicatorSystemImage(for session: CaptureSession?) -> String {
+        CaptureStatusPresentation.indicatorSystemImage(for: session)
     }
 
     /// Единый цвет индикатора записи для плашки, рейки и заголовка окна:
