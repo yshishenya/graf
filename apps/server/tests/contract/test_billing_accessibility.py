@@ -546,7 +546,7 @@ def test_billing_keyboard_focus_and_error_recovery_in_browser(tmp_path):
         ["node", str(script), str(fixture), str(admin_fixture)],
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=900,  # браузерная проверка идёт ~2 минуты одна и больше 5 на загруженном раннере
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
