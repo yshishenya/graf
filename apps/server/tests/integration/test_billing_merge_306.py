@@ -11,10 +11,13 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select
 
-from tests.integration.test_billing_clarity import owner  # noqa: F401  (фикстура)
-from tests.integration.test_billing_clarity import payment_counts, set_subscription
-from tests.integration.test_billing_snapshot_306 import _prepare
 from tests.fakes.auth_contexts import ORG_ID
+from tests.integration.test_billing_clarity import (
+    owner,  # noqa: F401  (фикстура)
+    payment_counts,
+    set_subscription,
+)
+from tests.integration.test_billing_snapshot_306 import _prepare
 from twobrain_rec_server.db.models import BillingPurchaseQuote, UserIdentity
 
 

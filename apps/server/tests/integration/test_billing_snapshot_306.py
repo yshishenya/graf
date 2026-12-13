@@ -12,8 +12,11 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from tests.integration.test_billing_clarity import seed_payment, set_subscription
-from tests.integration.test_billing_clarity import owner  # noqa: F401  (fixture)
+from tests.integration.test_billing_clarity import (
+    owner,  # noqa: F401  (fixture)
+    seed_payment,
+    set_subscription,
+)
 from tests.integration.test_billing_purchase_journey import seed_catalog_and_budget
 from tests.integration.test_billing_return import seed_saved_card
 from tests.integration.test_billing_review_regressions import seed_periods
