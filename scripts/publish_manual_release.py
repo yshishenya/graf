@@ -8,6 +8,7 @@ release and publishes them with the same safe-to-repeat code as `scripts/ship.py
 """
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -23,12 +24,36 @@ MANUAL_LINE = (
     "после неё `health/live` и `health/ready` отвечают 200."
 )
 
+GREEN_LINE = (
+    "- Полный CI на выложенном коммите зелёный: `release-full` и `master-full` завершились `success` "
+    "до выкладки; после выкладки `health/live` и `health/ready` отвечают 200."
+)
+FULL_CI_WORKFLOWS = ("release-full", "master-full")
+
+
+def full_ci_green(repository: str, sha: str) -> bool:
+    """True only when both full-CI workflows ended with success on exactly this commit."""
+    for workflow in FULL_CI_WORKFLOWS:
+        result = subprocess.run(
+            ["gh", "run", "list", "--repo", repository, "--workflow", workflow, "--limit", "30",
+             "--json", "headSha,conclusion"],
+            cwd=ship.ROOT, capture_output=True, text=True, check=False,
+        )
+        try:
+            runs = json.loads(result.stdout) if result.returncode == 0 else []
+        except ValueError:
+            return False
+        if not any(run.get("headSha") == sha and run.get("conclusion") == "success" for run in runs):
+            return False
+    return True
+
 
 def notes_for_manual_release(repository: str, sha: str, version: str) -> tuple[Path, int, str]:
     """Same notes as a normal release, with the CI claim replaced by the true one."""
     path, count, previous = ship.release_material(repository, sha, version, "")
     lines = path.read_text(encoding="utf-8").splitlines()
-    replaced = [MANUAL_LINE if line.startswith("- Полный CI") else line for line in lines]
+    verification = GREEN_LINE if full_ci_green(repository, sha) else MANUAL_LINE
+    replaced = [verification if line.startswith("- Полный CI") else line for line in lines]
     merged = merged_changes(previous, sha)
     if merged:
         section = ["## Все изменения выпуска", "", *(f"- {subject}" for subject in merged), ""]
