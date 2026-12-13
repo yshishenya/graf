@@ -708,9 +708,10 @@ def _write_ready(fence, *, binding, evidence, now: datetime | None = None) -> by
     return raw
 
 
-CHAIN_VERIFIERS = ("backup_set", "restore", "retention", "resources", "runtime")
 CHAIN_STOPPERS = ("stop_writers", "drain")
-CHAIN_FIRST_ONLY = ("backup", "history_proof")
+CHAIN_VERIFIERS = ("backup_set", "restore", "retention", "resources", "runtime", "final_guard")
+CHAIN_FINITE_REASON = re.compile(r"[a-z0-9_]{1,120}")
+CONNECTION_LIMIT_FILE = "connection-limit.json"
 
 
 def _chain_steps(steps, *, first: bool) -> list[str]:
@@ -718,7 +719,8 @@ def _chain_steps(steps, *, first: bool) -> list[str]:
 
     The first period takes the copy and fixes T0, so it needs ``backup`` and the history
     proof. After T0 no new copy may be started here, so those two must not be passed:
-    an existing verified set is re-checked instead.
+    an existing verified set is re-checked instead. ``final_guard`` is the last look,
+    just before T0 and ``ready``: writers still stopped, database still quiet.
     """
     _require(
         isinstance(steps, dict) and all(callable(value) for value in steps.values()),
@@ -734,76 +736,134 @@ def _chain_steps(steps, *, first: bool) -> list[str]:
     return required
 
 
+def _chain_reverify_ready(fence, now: datetime | None) -> None:
+    """After T0 nothing new may be copied here, so check the old proof before stopping anything.
+
+    Runs right after the durable close (the attempt reader needs the closed state), still
+    before the first writer is stopped, so a run that cannot succeed costs no outage.
+    """
+    marker = fence.initial_marker()
+    _require(
+        marker["state"] == "attempted"
+        and hashlib.sha256(fence._file("initial.json")).hexdigest() == marker["initial_sha256"],
+        "activation_chain_initial_missing",
+    )
+    attempt = _previous_backup_attempt(fence)
+    _require(
+        attempt["status"] == "completed"
+        and 0 <= ((now or datetime.now(UTC)) - _timestamp(attempt["finished_at"])).total_seconds()
+        < 26 * 3600,
+        "activation_chain_backup_stale",
+    )
+
+
+def _chain_failure(error: Exception, stage: str) -> ActivationHold:
+    """One finite reason that names the failed stage; never the text of a foreign error."""
+    if isinstance(error, ActivationHold) and CHAIN_FINITE_REASON.fullmatch(str(error)):
+        failure = ActivationHold(str(error))
+    else:
+        failure = ActivationHold(f"activation_chain_{stage}_unverified")
+    failure.step = stage
+    return failure
+
+
 async def _activation_chain(fence, *, steps, now: datetime | None = None) -> dict:
     """The one ordered run that may end in a ready receipt; nothing else opens admission.
 
     Order: close admission durably, stop the writers, drain the database, take the copy
-    (first period only), verify the two copies, restore and replay, check deletions,
-    check resources, read the runtime, then (first period) fix T0 and write ``ready``.
-    ``steps`` maps each name to an awaitable-returning callable; the real steps are
-    wired by the caller, so the order and the fail-closed rules here are testable alone.
+    (first period only), verify the two copies, restore and replay, check deletions and
+    resources, read the runtime, take a last look at writers and database, then (first
+    period) fix T0 and write ``ready`` as the very last action. ``steps`` maps each name
+    to an awaitable-returning callable; the real steps are wired by the caller, so the
+    order and the fail-closed rules here are testable alone.
 
-    Admission stays closed whenever anything fails: the state is revoked before the
-    first step and re-read after every step, and only ``_write_ready`` replaces it, as the
-    last action. A failed run leaves the writers stopped and the database as it was: it
-    never resumes anything itself, so the caller must resume explicitly. Failures carry
-    the failed step in ``.step``. ``now`` is for tests only.
+    Checks that need nothing to be touched (shared fence, wrong steps, corrupt marker, a
+    stray initial file) refuse before the first change. A reverify with no proof or a copy
+    older than 26 hours is refused right after the durable close, before any writer is
+    stopped. From the revoke on, admission stays closed: the state is re-read after every step and
+    any failure, cancellation or interrupt withdraws it (revoke, else remove the file)
+    before it is raised again. A failed run leaves the writers stopped and the database
+    as it was: it never resumes anything itself, so the caller must resume explicitly.
+    A new copy that is interrupted keeps the original connection limit in the operator
+    directory, so the next run can finish the window. Failures carry the failed stage in
+    ``.step`` and a finite reason. ``now`` is for tests only.
     """
     _require(fence.exclusive, "activation_exclusive_required")
     first = fence.initial_marker()["state"] == "never_started"
     order = _chain_steps(steps, first=first)
-    fence.revoke()
-    _revoked(fence)
-    results: dict = {}
-
-    async def run(name):
+    if first:
         try:
-            value = await steps[name]()
-        except ActivationHold as hold:
-            hold.step = name
-            raise
-        except Exception:
-            failure = ActivationHold(f"activation_chain_{name}_unverified")
-            failure.step = name
-            raise failure from None
-        _revoked(fence)  # A step must never leave admission open or the lock replaced.
-        results[name] = value
-
-    for name in order:
-        if name != "history_proof":
-            await run(name)
-    backup = results.get("backup")
-    if first:
-        _require(
-            isinstance(backup, dict) and isinstance(backup.get("manifest_sha256"), str),
-            "activation_chain_backup_invalid",
-        )
-        # The copy just taken must be the newest verified one, not an older leftover.
-        _require(
-            isinstance(results["backup_set"], dict)
-            and isinstance(results["backup_set"].get("latest"), dict)
-            and results["backup_set"]["latest"].get("manifest_sha256") == backup["manifest_sha256"],
-            "activation_chain_backup_not_latest",
-        )
-    moment = now or datetime.now(UTC)
-    binding, evidence = _ready_inputs(
-        backup_set=results["backup_set"],
-        restore=results["restore"],
-        retention=results["retention"],
-        resources=results["resources"],
-        runtime=results["runtime"],
-        now=moment,
-    )
-    if first:
-        await run("history_proof")
-        _create_initial(fence, started_at=moment, history_proof_sha256=results["history_proof"])
+            os.stat("initial.json", dir_fd=fence.directory, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise ActivationHold("activation_chain_initial_exists")
+    results: dict = {}
+    stage = "revoke"
+    failure: ActivationHold | None = None
+    raw = b""
+    try:
+        fence.revoke()
         _revoked(fence)
-    raw = _write_ready(fence, binding=binding, evidence=evidence, now=moment)
+        if not first:
+            stage = "reverify_check"
+            _chain_reverify_ready(fence, now)
+        for name in order:
+            if name == "history_proof":
+                continue
+            stage = name
+            value = await steps[name]()
+            _revoked(fence)  # A step must never leave admission open or the lock replaced.
+            results[name] = value
+            if name in ("stop_writers", "drain", "final_guard"):
+                _require(isinstance(value, dict) and value, "activation_chain_step_result_invalid")
+        backup = results.get("backup")
+        if first:
+            stage = "backup"
+            _require(
+                isinstance(backup, dict) and isinstance(backup.get("manifest_sha256"), str),
+                "activation_chain_backup_invalid",
+            )
+            # The copy just taken must be the newest verified one, not an older leftover.
+            _require(
+                isinstance(results["backup_set"], dict)
+                and isinstance(results["backup_set"].get("latest"), dict)
+                and results["backup_set"]["latest"].get("manifest_sha256")
+                == backup["manifest_sha256"],
+                "activation_chain_backup_not_latest",
+            )
+            stage = "history_proof"
+            results["history_proof"] = await steps["history_proof"]()
+            _revoked(fence)
+        # T0, the ages of the evidence and the receipt time are all this one moment.
+        moment = now or datetime.now(UTC)
+        stage = "ready_inputs"
+        binding, evidence = _ready_inputs(
+            backup_set=results["backup_set"],
+            restore=results["restore"],
+            retention=results["retention"],
+            resources=results["resources"],
+            runtime=results["runtime"],
+            now=moment,
+        )
+        if first:
+            stage = "initial"
+            _create_initial(fence, started_at=moment, history_proof_sha256=results["history_proof"])
+            _revoked(fence)
+        stage = "write_ready"
+        raw = _write_ready(fence, binding=binding, evidence=evidence, now=moment)
+    except BaseException as error:
+        # Cancellation and interrupts included: close first, then let them go on.
+        _withdraw_ready(fence)
+        if not isinstance(error, Exception):
+            raise
+        failure = _chain_failure(error, stage)
+    if failure is not None:
+        raise failure  # Raised outside the handler: no foreign error stays attached.
     return dict(
         mode="first" if first else "reverify",
         completed=[*order],
         ready_receipt_sha256=hashlib.sha256(raw).hexdigest(),
-        original_connection_limit=(backup or {}).get("original_connection_limit"),
     )
 
 
@@ -2738,6 +2798,61 @@ async def _quiet_database(source, oid):
     )
 
 
+def _remembered_connection_limit(fence):
+    """The limit the database had before the export window closed it, or None if unknown."""
+    try:
+        os.stat(CONNECTION_LIMIT_FILE, dir_fd=fence.directory, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    record = _object(fence._file(CONNECTION_LIMIT_FILE))
+    _require(
+        set(record) == {"version", "original_connection_limit"}
+        and type(record["version"]) is int
+        and record["version"] == 1
+        and type(record["original_connection_limit"]) is int
+        and record["original_connection_limit"] >= -1
+        and record["original_connection_limit"] != 0,
+        "activation_operator_export_limit_invalid",
+    )
+    return record["original_connection_limit"]
+
+
+def _remember_connection_limit(fence, limit) -> None:
+    """Keep the original limit durably before the window sets it to 0; never replace it."""
+    _require(
+        type(limit) is int and limit >= -1 and limit != 0, "activation_operator_export_limit_invalid"
+    )
+    known = _remembered_connection_limit(fence)
+    if known is not None:
+        _require(known == limit, "activation_operator_export_limit_changed")
+        return
+    _revoked(fence)
+    raw = (
+        json.dumps(dict(version=1, original_connection_limit=limit), sort_keys=True) + "\n"
+    ).encode()
+    name = ".connection-limit-" + uuid4().hex
+    fd = os.open(
+        name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fence.directory
+    )
+    try:
+        os.fchmod(fd, 0o600)
+        if os.fstat(fd).st_uid != fence.owner_uid:
+            os.fchown(fd, fence.owner_uid, -1)
+        _require(os.write(fd, raw) == len(raw), "activation_operator_export_limit_write")
+        os.fsync(fd)
+        os.replace(
+            name, CONNECTION_LIMIT_FILE, src_dir_fd=fence.directory, dst_dir_fd=fence.directory
+        )
+        os.fsync(fence.directory)
+    finally:
+        os.close(fd)
+        with suppress(FileNotFoundError):
+            os.unlink(name, dir_fd=fence.directory)
+    _require(
+        fence._file(CONNECTION_LIMIT_FILE) == raw, "activation_operator_export_limit_write"
+    )
+
+
 @asynccontextmanager
 async def _controlled_export(
     fence, *, source, owner, name, oid, cluster_id, deadline, original_limit=None
@@ -2780,12 +2895,19 @@ async def _controlled_export(
             await _quiet_database(source, oid)
             limit = await owner.fetchval("SELECT datconnlimit FROM pg_database WHERE oid=$1", oid)
             _require(type(limit) is int and limit >= -1, "activation_operator_export_limit_invalid")
+            remembered = _remembered_connection_limit(fence)
             if limit == 0:
+                # An interrupted window: the caller's value, else the one kept on disk.
+                known = original_limit if original_limit is not None else remembered
                 _require(
-                    type(original_limit) is int and original_limit >= -1 and original_limit != 0,
+                    type(known) is int and known >= -1 and known != 0,
                     "activation_operator_export_limit_unknown",
                 )
-                limit = original_limit
+                _require(
+                    remembered is None or remembered == known, "activation_operator_export_limit_changed"
+                )
+                limit = known
+            _remember_connection_limit(fence, limit)  # Before the first ALTER: never lost.
             _revoked(fence)
             attempted = True  # A lost ALTER response still requires a closing attempt.
             await owner.execute(f'ALTER DATABASE "{name}" CONNECTION LIMIT 0')

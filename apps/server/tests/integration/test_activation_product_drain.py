@@ -323,6 +323,7 @@ def test_native_database_drain(cluster, fence, barrier, monkeypatch):
         "expired",
         "retry_without_limit",
         "retry_with_limit",
+        "retry_remembered",
     ],
 )
 def test_native_controlled_export(owned_cluster, fence, mode):
@@ -425,6 +426,9 @@ def test_native_controlled_export(owned_cluster, fence, mode):
                     if mode == "body_error":
                         raise RuntimeError("synthetic_export_failure")
 
+            if mode == "retry_remembered":
+                # A previous run kept the original limit before it closed the window.
+                operator._remember_connection_limit(fence, 7)
             task = asyncio.create_task(export())
             if mode.startswith("cancel_"):
                 await asyncio.wait_for(altered.wait(), 5)
@@ -441,13 +445,14 @@ def test_native_controlled_export(owned_cluster, fence, mode):
                 if mode == "body_error"
                 else ActivationHold
             )
-            if mode in {"success", "retry_with_limit"}:
+            if mode in {"success", "retry_with_limit", "retry_remembered"}:
                 await task
             else:
                 with pytest.raises(expected):
                     await task
             assert yielded is (
-                mode in {"success", "body_error", "cancel_close", "retry_with_limit"}
+                mode
+                in {"success", "body_error", "cancel_close", "retry_with_limit", "retry_remembered"}
             )
             assert tuple(
                 await owner.fetchrow(
@@ -468,6 +473,11 @@ def test_native_controlled_export(owned_cluster, fence, mode):
                     == 0
                 )
             assert json.loads(fence.path.read_bytes())["status"] == "revoked"
+            # The original limit is on disk before the first change, so no outcome loses it.
+            if mode in {"success", "body_error", "retry_with_limit", "retry_remembered"}:
+                assert operator._remembered_connection_limit(fence) == 7
+            if mode == "retry_without_limit":
+                assert operator._remembered_connection_limit(fence) is None
         finally:
             release.set()
             if task is not None and not task.done():

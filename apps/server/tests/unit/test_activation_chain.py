@@ -16,7 +16,7 @@ from twobrain_rec_server.product_analytics.activation_fence import (
     activation_fence,
 )
 
-NOW = datetime(2026, 12, 13, 12, tzinfo=UTC)
+NOW = datetime.now(UTC).replace(microsecond=0)
 BINDING = dict(
     source_sha="a" * 40,
     image_id="sha256:" + "b" * 64,
@@ -60,6 +60,19 @@ def make_world(tmp_path, *, first):
                 ).hexdigest(),
             ),
         )
+        run_id = "4" * 32
+        attempt = dict(
+            version=1,
+            run_id=run_id,
+            destination="backup-" + run_id,
+            status="completed",
+            reason="verified",
+            started_at=(NOW - timedelta(hours=3)).isoformat(),
+            finished_at=(NOW - timedelta(hours=2)).isoformat(),
+            manifest_sha256="4" * 64,
+            **BINDING,
+        )
+        private(directory / "backup-attempt.json", attempt)
     # A stale ready record that an earlier run left; the chain must close it first.
     stale = dict.fromkeys(READY_FIELDS)
     stale.update(
@@ -92,7 +105,8 @@ def copy_row(digit, finished, binding=BINDING):
 class Steps:
     """Records the call order; each value can be replaced or made to fail."""
 
-    def __init__(self):
+    def __init__(self, state):
+        self.state = state
         self.calls = []
         latest = copy_row("4", NOW - timedelta(hours=2))
         self.values = dict(
@@ -112,6 +126,7 @@ class Steps:
             retention=dict(receipt_sha256="7" * 64, verified_at=NOW - timedelta(minutes=30)),
             resources=dict(receipt_sha256="8" * 64, verified_at=NOW - timedelta(minutes=10)),
             runtime=dict(RUNTIME),
+            final_guard={"writers_stopped": True},
             history_proof="9" * 64,
         )
         self.failures = {}
@@ -126,6 +141,7 @@ class Steps:
             "retention",
             "resources",
             "runtime",
+            "final_guard",
         ]
         if first:
             names += ["backup", "history_proof"]
@@ -133,6 +149,8 @@ class Steps:
         def make(name):
             async def step():
                 self.calls.append(name)
+                # Admission must already be closed whenever any step starts.
+                assert json.loads(self.state.read_bytes())["status"] == "revoked"
                 if name in self.hooks:
                     self.hooks[name]()
                 if name in self.failures:
@@ -160,7 +178,7 @@ def read_state(state):
 
 def test_first_period_runs_every_step_in_order_and_ends_with_one_ready_receipt(tmp_path):
     state = make_world(tmp_path, first=True)
-    steps = Steps()
+    steps = Steps(state)
     result = run(state, steps, first=True)
     # The copy is taken before it is verified; T0 is fixed only after every check.
     assert steps.calls == [
@@ -172,9 +190,10 @@ def test_first_period_runs_every_step_in_order_and_ends_with_one_ready_receipt(t
         "retention",
         "resources",
         "runtime",
+        "final_guard",
         "history_proof",
     ]
-    assert result["mode"] == "first" and result["original_connection_limit"] == -1
+    assert result["mode"] == "first"
     assert result["completed"] == steps.calls
     record = read_state(state)
     assert record["status"] == "ready" and record["mode"] == "local_only"
@@ -190,7 +209,7 @@ def test_first_period_runs_every_step_in_order_and_ends_with_one_ready_receipt(t
 def test_a_later_run_reverifies_the_existing_set_and_never_takes_a_copy_or_a_new_start(tmp_path):
     state = make_world(tmp_path, first=False)
     initial_before = (state.parent / "initial.json").read_bytes()
-    steps = Steps()
+    steps = Steps(state)
     result = run(state, steps, first=False)
     assert steps.calls == [
         "stop_writers",
@@ -200,8 +219,9 @@ def test_a_later_run_reverifies_the_existing_set_and_never_takes_a_copy_or_a_new
         "retention",
         "resources",
         "runtime",
+        "final_guard",
     ]
-    assert result["mode"] == "reverify" and result["original_connection_limit"] is None
+    assert result["mode"] == "reverify"
     assert (state.parent / "initial.json").read_bytes() == initial_before
     assert read_state(state)["status"] == "ready"
     assert read_state(state)["started_at"] == json.loads(initial_before)["started_at"]
@@ -211,7 +231,7 @@ def test_a_later_run_reverifies_the_existing_set_and_never_takes_a_copy_or_a_new
 def test_a_missing_or_extra_step_refuses_before_anything_is_touched(tmp_path, first):
     state = make_world(tmp_path, first=first)
     before = state.read_bytes()
-    steps = Steps()
+    steps = Steps(state)
     for mutate in ("missing", "extra"):
         built = steps.build(first=first)
         if mutate == "missing":
@@ -233,7 +253,7 @@ def test_a_shared_fence_cannot_run_the_chain(tmp_path):
 
     async def go():
         with activation_fence(state, owner_uid=os.geteuid(), readonly=False) as fence:
-            await operator._activation_chain(fence, steps=Steps().build(first=False), now=NOW)
+            await operator._activation_chain(fence, steps=Steps(state).build(first=False), now=NOW)
 
     with pytest.raises(ActivationHold, match="^activation_exclusive_required$"):
         asyncio.run(go())
@@ -248,6 +268,7 @@ FIRST_ORDER = [
     "retention",
     "resources",
     "runtime",
+    "final_guard",
     "history_proof",
 ]
 
@@ -255,7 +276,7 @@ FIRST_ORDER = [
 @pytest.mark.parametrize("name", FIRST_ORDER)
 def test_any_failing_step_stops_the_run_names_the_step_and_leaves_admission_closed(tmp_path, name):
     state = make_world(tmp_path, first=True)
-    steps = Steps()
+    steps = Steps(state)
     steps.failures[name] = RuntimeError("password=hunter2 /private/path")
     with pytest.raises(ActivationHold) as caught:
         run(state, steps, first=True)
@@ -266,14 +287,14 @@ def test_any_failing_step_stops_the_run_names_the_step_and_leaves_admission_clos
     record = read_state(state)
     assert record["status"] == "revoked" and record["reason"] == "operator_revoked"
     # T0 is never fixed unless every check passed.
-    assert not (state.parent / "initial.json").exists() or name == "history_proof"
+    assert not (state.parent / "initial.json").exists()
     marker = json.loads((state.parent / "activation.lock").read_bytes())
     assert marker == {"version": 1, "state": "never_started"}
 
 
 def test_a_finite_hold_from_a_step_keeps_its_own_reason_and_gets_the_step(tmp_path):
     state = make_world(tmp_path, first=False)
-    steps = Steps()
+    steps = Steps(state)
     steps.failures["restore"] = ActivationHold("activation_operator_rehearsal_unverified")
     with pytest.raises(
         ActivationHold, match="^activation_operator_rehearsal_unverified$"
@@ -286,7 +307,7 @@ def test_a_finite_hold_from_a_step_keeps_its_own_reason_and_gets_the_step(tmp_pa
 def test_a_step_that_reopens_admission_is_caught_after_that_step(tmp_path):
     state = make_world(tmp_path, first=False)
     stale = state.read_bytes()
-    steps = Steps()
+    steps = Steps(state)
 
     def reopen():
         state.write_bytes(stale)
@@ -300,17 +321,17 @@ def test_a_step_that_reopens_admission_is_caught_after_that_step(tmp_path):
 
 def test_the_copy_just_taken_must_be_the_newest_verified_one(tmp_path):
     state = make_world(tmp_path, first=True)
-    steps = Steps()
+    steps = Steps(state)
     steps.values["backup"]["manifest_sha256"] = "a" * 64
     with pytest.raises(ActivationHold, match="^activation_chain_backup_not_latest$"):
         run(state, steps, first=True)
-    assert steps.calls[-1] == "runtime" and not (state.parent / "initial.json").exists()
+    assert steps.calls[-1] == "final_guard" and not (state.parent / "initial.json").exists()
     assert read_state(state)["status"] == "revoked"
 
 
 def test_a_malformed_copy_result_refuses_before_a_start_is_fixed(tmp_path):
     state = make_world(tmp_path, first=True)
-    steps = Steps()
+    steps = Steps(state)
     steps.values["backup"] = {"destination": "x"}
     with pytest.raises(ActivationHold, match="^activation_chain_backup_invalid$"):
         run(state, steps, first=True)
@@ -337,13 +358,13 @@ def test_a_malformed_copy_result_refuses_before_a_start_is_fixed(tmp_path):
 )
 def test_parts_that_do_not_fit_stop_the_run_before_a_start_is_fixed(tmp_path, mutate, reason):
     state = make_world(tmp_path, first=True)
-    steps = Steps()
+    steps = Steps(state)
     mutate(steps)
     full = reason if reason.startswith("activation_") else "activation_ready_" + reason
     with pytest.raises(ActivationHold, match=f"^{full}$"):
         run(state, steps, first=True)
     assert not (state.parent / "initial.json").exists()
-    assert "history_proof" not in steps.calls
+    assert steps.calls[-1] == "history_proof"  # Only a proof was computed; nothing was fixed.
     assert read_state(state)["status"] == "revoked"
     assert json.loads((state.parent / "activation.lock").read_bytes()) == {
         "version": 1,
@@ -353,7 +374,7 @@ def test_parts_that_do_not_fit_stop_the_run_before_a_start_is_fixed(tmp_path, mu
 
 def test_a_bad_history_proof_does_not_fix_a_start(tmp_path):
     state = make_world(tmp_path, first=True)
-    steps = Steps()
+    steps = Steps(state)
     steps.values["history_proof"] = "short"
     with pytest.raises(ActivationHold, match="^activation_initial_arguments_invalid$"):
         run(state, steps, first=True)
@@ -363,7 +384,7 @@ def test_a_bad_history_proof_does_not_fix_a_start(tmp_path):
 
 def test_cancellation_propagates_and_leaves_admission_closed(tmp_path):
     state = make_world(tmp_path, first=False)
-    steps = Steps()
+    steps = Steps(state)
     steps.failures["retention"] = asyncio.CancelledError()
     with pytest.raises(asyncio.CancelledError):
         run(state, steps, first=False)
@@ -373,10 +394,195 @@ def test_cancellation_propagates_and_leaves_admission_closed(tmp_path):
 
 def test_a_failed_first_run_leaves_the_next_run_free_to_start_again(tmp_path):
     state = make_world(tmp_path, first=True)
-    failing = Steps()
+    failing = Steps(state)
     failing.failures["resources"] = RuntimeError("synthetic")
     with pytest.raises(ActivationHold):
         run(state, failing, first=True)
     # No start was fixed, so a clean run can still be the first period.
-    assert run(state, Steps(), first=True)["mode"] == "first"
+    assert run(state, Steps(state), first=True)["mode"] == "first"
     assert read_state(state)["status"] == "ready"
+
+
+def reopen_by(state):
+    stale = state.read_bytes()
+
+    def hook():
+        state.write_bytes(stale)
+        state.chmod(0o600)
+
+    return hook
+
+
+def test_a_step_that_reopens_admission_leaves_it_closed_after_the_run(tmp_path):
+    state = make_world(tmp_path, first=False)
+    steps = Steps(state)
+    steps.hooks["drain"] = reopen_by(state)
+    steps.hooks["drain"]()  # Prime: the file is a ready-looking record again.
+    with pytest.raises(ActivationHold) as caught:
+        run(state, steps, first=False)
+    assert str(caught.value) == "activation_operator_not_revoked" and caught.value.step == "drain"
+    assert read_state(state)["status"] == "revoked"
+
+
+def test_a_run_that_cannot_revoke_removes_the_old_ready_file(tmp_path, monkeypatch):
+    state = make_world(tmp_path, first=False)
+    from twobrain_rec_server.product_analytics.activation_fence import ActivationFence
+
+    calls = []
+    original = ActivationFence.revoke
+
+    def failing(self):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("synthetic disk full")
+        return original(self)
+
+    monkeypatch.setattr(ActivationFence, "revoke", failing)
+    with pytest.raises(ActivationHold, match="^activation_chain_revoke_unverified$"):
+        run(state, Steps(state), first=False)
+    assert read_state(state)["status"] == "revoked"
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt, asyncio.CancelledError])
+@pytest.mark.parametrize("name", ["drain", "backup", "final_guard", "history_proof"])
+def test_interrupts_and_cancellation_close_admission_in_the_first_period_too(tmp_path, error, name):
+    state = make_world(tmp_path, first=True)
+    steps = Steps(state)
+    steps.failures[name] = error()
+    with pytest.raises(error):
+        run(state, steps, first=True)
+    assert read_state(state)["status"] == "revoked"
+
+
+def test_a_foreign_hold_with_unsafe_text_is_replaced_by_a_finite_reason(tmp_path):
+    state = make_world(tmp_path, first=False)
+    steps = Steps(state)
+    steps.failures["runtime"] = ActivationHold("password=hunter2 at /private/path")
+    with pytest.raises(ActivationHold) as caught:
+        run(state, steps, first=False)
+    assert str(caught.value) == "activation_chain_runtime_unverified"
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize("name", ["stop_writers", "drain", "final_guard"])
+@pytest.mark.parametrize("value", [None, {}, False, "ok"])
+def test_the_guard_steps_must_return_a_real_result(tmp_path, name, value):
+    state = make_world(tmp_path, first=False)
+    steps = Steps(state)
+    steps.values[name] = value
+    with pytest.raises(ActivationHold, match="^activation_chain_step_result_invalid$"):
+        run(state, steps, first=False)
+    assert read_state(state)["status"] == "revoked"
+
+
+def test_a_reverify_with_an_old_copy_refuses_before_any_writer_is_stopped(tmp_path):
+    state = make_world(tmp_path, first=False)
+    attempt = json.loads((state.parent / "backup-attempt.json").read_bytes())
+    attempt["started_at"] = (NOW - timedelta(hours=31)).isoformat()
+    attempt["finished_at"] = (NOW - timedelta(hours=30)).isoformat()
+    private(state.parent / "backup-attempt.json", attempt)
+    steps = Steps(state)
+    with pytest.raises(ActivationHold, match="^activation_chain_backup_stale$") as caught:
+        run(state, steps, first=False)
+    assert caught.value.step == "reverify_check"
+    # Closed, but nothing was stopped: the run could not have succeeded anyway.
+    assert steps.calls == [] and read_state(state)["status"] == "revoked"
+
+
+def test_a_reverify_whose_initial_file_is_gone_refuses_before_any_writer_is_stopped(tmp_path):
+    state = make_world(tmp_path, first=False)
+    (state.parent / "initial.json").unlink()
+    steps = Steps(state)
+    with pytest.raises(ActivationHold, match="^activation_file_untrusted$") as caught:
+        run(state, steps, first=False)
+    assert caught.value.step == "reverify_check"
+    assert steps.calls == [] and read_state(state)["status"] == "revoked"
+
+
+def test_a_reverify_without_any_copy_attempt_refuses_before_any_writer_is_stopped(tmp_path):
+    state = make_world(tmp_path, first=False)
+    (state.parent / "backup-attempt.json").unlink()
+    steps = Steps(state)
+    with pytest.raises(ActivationHold, match="^activation_operator_backup_attempt_missing$"):
+        run(state, steps, first=False)
+    assert steps.calls == [] and read_state(state)["status"] == "revoked"
+
+
+def test_a_first_period_with_a_stray_initial_file_refuses_before_anything_is_stopped(tmp_path):
+    state = make_world(tmp_path, first=True)
+    private(state.parent / "initial.json", {"version": 1})
+    steps = Steps(state)
+    with pytest.raises(ActivationHold, match="^activation_chain_initial_exists$"):
+        run(state, steps, first=True)
+    assert steps.calls == []
+
+
+def test_the_real_clock_is_used_when_no_time_is_given(tmp_path):
+    state = make_world(tmp_path, first=True)
+    steps = Steps(state)
+    real = datetime.now(UTC)
+    steps.values["backup_set"]["latest"]["manifest"]["finished_at"] = (
+        real - timedelta(hours=2)
+    ).isoformat()
+    steps.values["backup_set"]["companion"]["manifest"]["finished_at"] = (
+        real - timedelta(days=1)
+    ).isoformat()
+    steps.values["restore"]["verified_at"] = real - timedelta(hours=1)
+    steps.values["retention"]["verified_at"] = real - timedelta(minutes=5)
+    steps.values["resources"]["verified_at"] = real - timedelta(minutes=5)
+
+    async def go():
+        with activation_fence(state, owner_uid=os.geteuid(), exclusive=True) as fence:
+            return await operator._activation_chain(fence, steps=steps.build(first=True))
+
+    assert asyncio.run(go())["mode"] == "first"
+    started = datetime.fromisoformat(
+        json.loads((state.parent / "initial.json").read_bytes())["started_at"]
+    )
+    assert started >= real
+
+
+def connection_limit_world(tmp_path):
+    state = make_world(tmp_path, first=True)
+    # A revoked state is what the real export window starts from.
+    with activation_fence(state, owner_uid=os.geteuid(), exclusive=True) as fence:
+        fence.revoke()
+    return state
+
+
+def test_the_original_connection_limit_is_kept_durably_and_never_replaced(tmp_path):
+    state = connection_limit_world(tmp_path)
+    with activation_fence(state, owner_uid=os.geteuid(), exclusive=True) as fence:
+        assert operator._remembered_connection_limit(fence) is None
+        operator._remember_connection_limit(fence, 100)
+        operator._remember_connection_limit(fence, 100)  # The same value again is fine.
+        assert operator._remembered_connection_limit(fence) == 100
+        with pytest.raises(ActivationHold, match="^activation_operator_export_limit_changed$"):
+            operator._remember_connection_limit(fence, -1)
+        for bad in (0, -2, True, "100", None):
+            with pytest.raises(ActivationHold, match="^activation_operator_export_limit_invalid$"):
+                operator._remember_connection_limit(fence, bad)
+        assert operator._remembered_connection_limit(fence) == 100
+    mode = (state.parent / "connection-limit.json").stat().st_mode & 0o777
+    assert mode == 0o600
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"{",
+        b'{"version":1}',
+        b'{"version":1,"original_connection_limit":0}',
+        b'{"version":1,"original_connection_limit":true}',
+        b'{"version":2,"original_connection_limit":5}',
+        b'{"version":1,"original_connection_limit":5,"extra":1}',
+    ],
+)
+def test_a_damaged_limit_file_is_refused_not_guessed(tmp_path, content):
+    state = connection_limit_world(tmp_path)
+    private(state.parent / "connection-limit.json", content)
+    with (
+        activation_fence(state, owner_uid=os.geteuid(), exclusive=True) as fence,
+        pytest.raises(ActivationHold),
+    ):
+        operator._remembered_connection_limit(fence)
