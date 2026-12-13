@@ -3,7 +3,7 @@
 **Feature**: 306. **Lane**: high-risk. **Source**: [spec.md](spec.md), [plan.md](plan.md), [research.md](research.md), [contracts/](contracts/), [quickstart.md](quickstart.md).
 **Umbrella issue**: [#8326](https://github.com/yshishenya/graf/issues/8326). Источник находки: [#8313](https://github.com/yshishenya/graf/issues/8313).
 
-**Статус**: реализация не начата. Старт только после показа владельцу ([ux-preview.md](ux-preview.md)), его подтверждения трёх вопросов и слияния PR 8319.
+**Статус**: реализация не начата. Три вопроса из [ux-preview.md](ux-preview.md) подтверждены владельцем 2026-12-13 («Да, все три»). Старт после слияния PR 8319.
 
 Формат: `- [ ] T### [P] [US#] Описание с путём`. `[P]` — задачи на разных файлах без зависимости. Каталог кабинета: `apps/server/src/twobrain_rec_server/cabinet/` (дальше `CAB/`). Тесты: `apps/server/tests/`.
 
