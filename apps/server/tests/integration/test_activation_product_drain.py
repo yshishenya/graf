@@ -324,6 +324,7 @@ def test_native_database_drain(cluster, fence, barrier, monkeypatch):
         "retry_without_limit",
         "retry_with_limit",
         "retry_remembered",
+        "foreign_limit",
     ],
 )
 def test_native_controlled_export(owned_cluster, fence, mode):
@@ -428,7 +429,10 @@ def test_native_controlled_export(owned_cluster, fence, mode):
 
             if mode == "retry_remembered":
                 # A previous run kept the original limit before it closed the window.
-                operator._remember_connection_limit(fence, 7)
+                operator._remember_connection_limit(fence, 7, oid=oid, cluster_id=cluster_id)
+            if mode == "foreign_limit":
+                # A file left by another database must be refused with its own reason.
+                operator._remember_connection_limit(fence, 7, oid=oid + 1, cluster_id=cluster_id)
             task = asyncio.create_task(export())
             if mode.startswith("cancel_"):
                 await asyncio.wait_for(altered.wait(), 5)
@@ -448,8 +452,10 @@ def test_native_controlled_export(owned_cluster, fence, mode):
             if mode in {"success", "retry_with_limit", "retry_remembered"}:
                 await task
             else:
-                with pytest.raises(expected):
+                with pytest.raises(expected) as caught:
                     await task
+                if mode == "foreign_limit":
+                    assert str(caught.value) == "activation_operator_export_limit_foreign"
             assert yielded is (
                 mode
                 in {"success", "body_error", "cancel_close", "retry_with_limit", "retry_remembered"}
@@ -458,7 +464,7 @@ def test_native_controlled_export(owned_cluster, fence, mode):
                 await owner.fetchrow(
                     "SELECT datallowconn,datconnlimit FROM pg_database WHERE oid=$1", oid
                 )
-            ) == (False, 7 if mode in {"missing_ex", "late_pid", "expired"} else 0)
+            ) == (False, 7 if mode in {"missing_ex", "late_pid", "expired", "foreign_limit"} else 0)
             # An interrupted export is never silently taken as the original limit.
             if mode not in {"missing_ex", "late_pid", "expired", "retry_without_limit"}:
                 assert await source.fetchval("""SELECT EXISTS(SELECT 1 FROM pg_locks
@@ -475,9 +481,15 @@ def test_native_controlled_export(owned_cluster, fence, mode):
             assert json.loads(fence.path.read_bytes())["status"] == "revoked"
             # The original limit is on disk before the first change, so no outcome loses it.
             if mode in {"success", "body_error", "retry_with_limit", "retry_remembered"}:
-                assert operator._remembered_connection_limit(fence) == 7
+                assert (
+                    operator._remembered_connection_limit(fence, oid=oid, cluster_id=cluster_id)
+                    == 7
+                )
             if mode == "retry_without_limit":
-                assert operator._remembered_connection_limit(fence) is None
+                assert (
+                    operator._remembered_connection_limit(fence, oid=oid, cluster_id=cluster_id)
+                    is None
+                )
         finally:
             release.set()
             if task is not None and not task.done():
@@ -714,9 +726,7 @@ def test_native_runtime_database_preflight_full_schema(
     @asynccontextmanager
     async def local_transport(**kwargs):
         assert kwargs.pop("host") == "172.19.0.2" and kwargs.pop("port") == 5432
-        command_limits.append(
-            (kwargs["user"], kwargs["database"], kwargs.get("command_limit"))
-        )
+        command_limits.append((kwargs["user"], kwargs["database"], kwargs.get("command_limit")))
         if case == "role" and kwargs["user"] == "twobrain_rec_app":
             kwargs["user"] = "twobrain_rec"  # Simulate credentials reaching a stronger actual role.
         async with original(host=url.host, port=url.port, **kwargs) as connection:
@@ -979,8 +989,11 @@ def test_native_runtime_database_preflight_full_schema(
                     await asyncio.wait_for(wait_for_actual_lifecycle_query(), 10)
                 else:
                     entered_wait = asyncio.create_task(entered.wait())
-                    await asyncio.wait({entered_wait, task}, timeout=OPERATION_CEILING_SECONDS,
-                                       return_when=asyncio.FIRST_COMPLETED)
+                    await asyncio.wait(
+                        {entered_wait, task},
+                        timeout=OPERATION_CEILING_SECONDS,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
                     if not entered.is_set():
                         entered_wait.cancel()
                         if task.done():
