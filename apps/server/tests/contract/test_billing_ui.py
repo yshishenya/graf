@@ -365,6 +365,14 @@ async def test_scheduled_renewal_uses_persisted_invoice_amount(
         return "billing"
 
     monkeypatch.setattr(billing_routes, "storage_catalog", AsyncMock(return_value={}))
+    # The renewal controls (F306) have their own tests; this one is about the persisted amount only.
+    monkeypatch.setattr(billing_routes, "_renewal_page_context", AsyncMock(return_value={
+        "resume_charge_label": None, "resume_quote_id": None, "method_available": False,
+        "resume_payment_method_label": None, "resume_next_charge_amount_label": None,
+        "pending_charge_amount_label": None, "prepared_charge_amount_label": None,
+        "pending_payment_url": None, "early_receipt_contact_action_url": "/settings/account",
+        "early_preview_error": None, "early_promo_code": "", "renewal_resolution": None,
+    }))
     monkeypatch.setattr(billing_routes, "_verified_receipt_contact", AsyncMock(return_value=None))
     monkeypatch.setattr(billing_routes, "_billing_role", owner_role)
     monkeypatch.setattr(billing_routes, "_approved_personal_catalog", catalog)
@@ -547,19 +555,17 @@ def test_subscription_and_usage_surfaces_keep_no_grace_and_unlimited_copy() -> N
         "settings_active": "billing",
         "csrf_token": "synthetic-csrf",
     }
-    subscription_html = render_template(
-        "cabinet/pages/billing_subscription_content.html",
-        **common,
+    subscription_html = _subscription_view(
         subscription=SimpleNamespace(
-            plan_code="personal",
+            plan_code="personal", state="active",
             paid_through=datetime(2026, 9, 1, tzinfo=UTC),
             cycle="month",
             recurring_allowed=False,
             recurring_authority_version=1,
+            renewal_resolution=None,
         ),
-        active=True,
         paid_through_label="01.09.2026, 03:00 (МСК)",
-        result=None,
+        paid_through_short_label="01.09.2026",
         method_available=True,
         next_charge_amount_label="790 ₽",
         resume_quote_id="synthetic-resume-quote",
@@ -606,9 +612,7 @@ def test_billing_notices_and_list_statuses_use_one_toned_component() -> None:
         "subscription": None,
     }
     subscription_html = {
-        result: render_template(
-            "cabinet/pages/billing_subscription_content.html", **common, result=result
-        )
+        result: _subscription_view(result=result)
         for result in ("cancelled", "conflict", "unavailable")
     }
     assert 'class="notice notice--success"' in subscription_html["cancelled"]
@@ -1605,7 +1609,7 @@ def test_payment_method_delete_guard_remains_visible_when_renewal_is_enabled() -
     )
     assert 'action="/billing/payment-method/delete"' not in html
     assert "Сначала отключите автопродление" in html
-    assert 'href="/billing/subscription"' in html
+    assert 'href="/billing#billing-renewal-settings"' in html
 
 
 def test_checkout_hides_publishable_price_when_store_is_disabled() -> None:
@@ -1674,27 +1678,70 @@ def test_manual_checkout_recovery_offers_continue_instead_of_noop_refresh() -> N
 
 
 def _subscription_view(**changes) -> str:
-    """Synthetic state shared by the subscription presentation regressions."""
+    """Synthetic renewal state rendered by the merged billing page (F306).
+
+    The former separate subscription page was merged into `/billing`; the keys the old tests used are
+    mapped to the merged page's keys (see specs/306-billing-subscription-merge/contracts/page-layout.md).
+    """
+    context = {
+        "subscription": SimpleNamespace(
+            plan_code="personal", state="active", cycle="month",
+            paid_through=datetime(2026, 11, 3, 9, 19, tzinfo=UTC),
+            recurring_allowed=False, recurring_authority_version=7,
+            renewal_resolution=None,
+        ),
+        "active": True, "subscription_trial_active": False, "result": None,
+        "subscription_cycle_label": "месяц",
+        "paid_through_label": "03.11.2026, 12:19 (UTC+03:00)",
+        "paid_through_short_label": "03.11.2026",
+        "next_charge_amount_label": "1 000 ₽", "next_charge_label": "31.10.2026, 12:19 (UTC+03:00)",
+        "resume_charge_label": "31.10.2026, 12:19 (UTC+03:00)",
+        "billing_enabled": True, "method_available": False,
+        "manual_checkout_url": "/billing/checkout?cycle=month",
+        "csrf_token": "synthetic-csrf", "receipt_contact_ready": True,
+        **changes,
+    }
+    subscription = context["subscription"]
+    plan_code = "personal" if context["active"] else (
+        "trial" if context["subscription_trial_active"] else "free"
+    )
+    if subscription is not None and context["active"] and subscription.plan_code in {"free", "trial"}:
+        plan_code = subscription.plan_code  # deliberately inconsistent synthetic state of an old test
+    context.pop("active"), context.pop("subscription_trial_active")
+    context.pop("subscription_plan_label", None)
+    cycle = getattr(subscription, "cycle", None) if subscription is not None else None
+    renamed = {
+        "payment_method_label": "resume_payment_method_label",
+        "receipt_contact_action_url": "early_receipt_contact_action_url",
+        "result": "subscription_result",
+    }
+    context = {renamed.get(key, key): value for key, value in context.items()}
+    context["resume_next_charge_amount_label"] = context.get("next_charge_amount_label")
+    context["renewal_allowed"] = bool(subscription and subscription.recurring_allowed)
+    context["current_cycle_label"] = (
+        "без оплаты" if plan_code == "free" else "7 дней" if plan_code == "trial"
+        else {"month": "в месяц", "year": "в год"}.get(cycle, "период уточняется")
+    )
     return render_template(
-        "cabinet/pages/billing_subscription_content.html",
-        **{
-            "subscription": SimpleNamespace(
-                plan_code="personal", state="active", cycle="month",
-                paid_through=datetime(2026, 11, 3, 9, 19, tzinfo=UTC),
-                recurring_allowed=False, recurring_authority_version=7,
-                renewal_resolution=None,
-            ),
-            "active": True, "subscription_trial_active": False, "result": None,
-            "subscription_plan_label": "Личный", "subscription_cycle_label": "месяц",
-            "paid_through_label": "03.11.2026, 12:19 (UTC+03:00)",
-            "paid_through_short_label": "03.11.2026",
-            "next_charge_amount_label": "1 000 ₽", "next_charge_label": "31.10.2026, 12:19 (UTC+03:00)",
-            "resume_charge_label": "31.10.2026, 12:19 (UTC+03:00)",
-            "billing_enabled": True, "method_available": False,
-            "manual_checkout_url": "/billing/checkout?cycle=month",
-            "csrf_token": "synthetic-csrf", "receipt_contact_ready": True,
-            **changes,
-        },
+        "cabinet/pages/billing_overview_content.html",
+        embedded=False,
+        settings_navigation=settings_category_navigation(active="billing"),
+        settings_active="billing",
+        plan=plan_descriptor(plan_code),
+        plan_code=plan_code,
+        catalog_ready=True,
+        billing_data_available=True,
+        billing_owner=True,
+        billing_role="owner",
+        processing_used_label="0 мин 0 сек",
+        free_processing_limit_label="300 минут",
+        processing_threshold="normal",
+        storage_used_label="0 MB",
+        storage_capacity_label="250 MB",
+        storage_threshold="normal",
+        storage_threshold_label="В норме",
+        latest_invoice_summary=None,
+        **context,
     )
 
 
@@ -1806,16 +1853,13 @@ def test_subscription_period_is_only_a_truthful_active_paid_fact(plan, active, c
     # Deliberately stale presentation label must not invent the actual cycle.
     html = _subscription_view(subscription=sub, active=active, subscription_cycle_label="месяц",
                               subscription_trial_active=plan == "trial")
-    period = re.search(r"<dt>Период оплаты</dt><dd>(.*?)</dd>", html, re.S)
     if active and cycle in {"month", "year"}:
-        expected = "месяц" if cycle == "month" else "год"
-        assert period and period[1] == expected
-        next_charge = re.search(r"<dt>Следующее списание</dt><dd>(.*?)</dd>", html, re.S)
-        next_price = re.search(r"<dt>Цена следующего периода</dt><dd>(.*?)</dd>", html, re.S)
-        assert next_charge and f"за {expected}" in next_charge[1]
-        assert next_price and f"за {expected}" in next_price[1]
+        expected = "в месяц" if cycle == "month" else "в год"
+        line = re.search(r"Автопродление включено\. Следующее списание: <strong>(.*?)</strong> (.*?) · ", html, re.S)
+        assert line and line[2] == expected
+        assert "за месяц" not in html and "за год" not in html
     else:
-        assert period is None
+        assert "в месяц" not in html and "в год" not in html
         assert "за месяц" not in html and "за год" not in html
 
 
@@ -1824,12 +1868,12 @@ def test_subscription_off_without_card_is_normal_and_has_one_cycle_preserving_pr
     html = _subscription_view(manual_checkout_url=f"/billing/checkout?cycle={cycle}")
     assert "Возобновление пока недоступно" not in html
     assert html.count("data-billing-primary") == 1
-    assert re.search(r'<a[^>]*href="/billing/checkout\?cycle=' + cycle + r'"[^>]*>Продлить подписку</a>', html)
+    assert re.search(r'<a[^>]*href="/billing/checkout\?cycle=' + cycle + r'"[^>]*>Продлить тариф</a>', html)
+    assert "Продлить подписку" not in html
     assert 'action="/billing/subscription/resume"' not in html
     assert 'action="/billing/subscription/early-preview"' not in html
-    conditions = re.search(r'<details[^>]*>\s*<summary>Способ оплаты, условия и история</summary>(.*?)</details>', html, re.S)
-    assert conditions and "03.11.2026, 12:19 (UTC+03:00)" in conditions[1]
-    assert "03.11.2026, 12:19 (UTC+03:00)" not in html.replace(conditions[0], "")
+    assert html.count("03.11.2026, 12:19 (UTC+03:00)") == 1
+    assert "Точный срок доступа: 03.11.2026, 12:19 (UTC+03:00)" in html
     assert 'href="/billing/history"' in html
     assert 'href="/billing/history#billing-help"' in html
 
@@ -1892,50 +1936,44 @@ def test_subscription_trial_never_claims_free_or_paid_access():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("plan_code", ["personal", "trial", "free"])
-async def test_subscription_route_uses_effective_plan_and_viewer_local_calendar_day(monkeypatch, plan_code):
-    from twobrain_rec_server.cabinet import user_time
-
-    cutoff = (datetime.now(UTC) + timedelta(days=30)).replace(hour=23, minute=30, second=0, microsecond=0)
+@pytest.mark.parametrize(("query", "location"), [
+    (b"", "/billing"),
+    (b"result=cancelled", "/billing?subscription_result=cancelled#billing-renewal-settings"),
+    (b"result=unavailable&next=https://evil.test", "/billing?subscription_result=unavailable#billing-renewal-settings"),
+    (b"result=%3Cscript%3E", "/billing"),
+    (b"result=cancelled%0d%0aLocation:%20https://evil.test", "/billing"),
+    (b"next=//evil.test&quote_id=1", "/billing"),
+])
+async def test_old_subscription_address_redirects_payer_with_closed_list_only(monkeypatch, query, location):
     principal = SimpleNamespace(user_id=UUID(int=1), session_id=None, auth_via_session=False)
-    subscription = SimpleNamespace(
-        workspace_id=UUID(int=2),
-        plan_code=plan_code, state=plan_code, cycle="year", paid_through=cutoff,
-        trial_ends_at=cutoff if plan_code == "trial" else None,
-        billing_owner_id=principal.user_id, recurring_allowed=False,
-        recurring_authority_version=7, renewal_resolution=None, next_capacity_bytes=None,
-    )
-    db = SimpleNamespace(scalar=AsyncMock(side_effect=[subscription, None]), execute=AsyncMock(return_value=[]), scalars=AsyncMock(return_value=[]))
-    captured = {}
+    subscription = SimpleNamespace(billing_owner_id=principal.user_id)
+    db = SimpleNamespace(scalar=AsyncMock(return_value=subscription))
     monkeypatch.setattr(billing_routes, "_billing_role", AsyncMock(return_value="owner"))
-    projection = AsyncMock(return_value=(None, False))
-    monkeypatch.setattr(billing_routes, "_next_renewal_projection", projection)
-    monkeypatch.setattr(billing_routes, "_next_renewal_label", AsyncMock(return_value=None))
-    monkeypatch.setattr(billing_routes, "_verified_receipt_contact", AsyncMock(return_value=None))
-    monkeypatch.setattr(billing_routes, "_approved_personal_catalog", AsyncMock(return_value={}))
-    monkeypatch.setattr(billing_routes, "_page_shell", lambda _title, **context: captured.update(context) or "subscription")
-    monkeypatch.setattr(billing_routes, "_csrf_token_for_principal", lambda *_a, **_k: "synthetic")
-    monkeypatch.setattr(billing_routes, "billing_checkout_allowed", lambda *_a: True)
-    monkeypatch.setattr(billing_routes, "build_request_browser_provider_context", lambda *_a, **_k: {})
-    request = Request({"type": "http", "method": "GET", "scheme": "https", "server": ("graf.test", 443), "path": "/billing/subscription", "headers": [], "query_string": b"", "app": SimpleNamespace(state=SimpleNamespace(settings=SimpleNamespace()))})
-    token = user_time._display_timezone.set("Europe/Istanbul")
-    try:
-        response = await billing_routes.billing_subscription_page(request, tenant_scope=SimpleNamespace(workspace_id=UUID(int=2), device_id=UUID(int=3)), principal=principal, db=db)
-    finally:
-        user_time._display_timezone.reset(token)
-    assert response.status_code == 200
-    assert captured["active"] is (plan_code == "personal")
-    assert captured["next_charge_is_nominal_first"] is False
-    assert projection.await_count == (1 if plan_code == "personal" else 0)
-    assert captured["subscription_trial_active"] is (plan_code == "trial")
-    expected_local_day = (cutoff + timedelta(hours=3)).strftime("%d.%m.%Y")
-    if plan_code == "personal":
-        assert captured["paid_through_short_label"] == expected_local_day
-        assert captured["paid_through_label"] == expected_local_day + ", 02:30 (UTC+03:00)"
-    elif plan_code == "trial":
-        assert captured["trial_ends_short_label"] == expected_local_day
-        assert captured["trial_ends_at_label"] == expected_local_day + ", 02:30 (UTC+03:00)"
-    assert captured["manual_checkout_url"] == "/billing/checkout?cycle=year"
+    request = Request({"type": "http", "method": "GET", "scheme": "https", "server": ("graf.test", 443),
+                       "path": "/billing/subscription", "headers": [], "query_string": query})
+    response = await billing_routes.billing_subscription_page(
+        request, tenant_scope=SimpleNamespace(workspace_id=UUID(int=2), device_id=UUID(int=3)),
+        principal=principal, db=db,
+    )
+    assert response.status_code == 307
+    assert response.headers["location"] == location
+    assert response.body == b""
+
+
+@pytest.mark.asyncio
+async def test_old_subscription_address_keeps_owner_only_answer_for_a_non_payer(monkeypatch):
+    principal = SimpleNamespace(user_id=UUID(int=1), session_id=None, auth_via_session=False)
+    subscription = SimpleNamespace(billing_owner_id=UUID(int=9))
+    db = SimpleNamespace(scalar=AsyncMock(return_value=subscription))
+    monkeypatch.setattr(billing_routes, "_billing_role", AsyncMock(return_value="owner"))
+    request = Request({"type": "http", "method": "GET", "scheme": "https", "server": ("graf.test", 443),
+                       "path": "/billing/subscription", "headers": [], "query_string": b"result=cancelled"})
+    response = await billing_routes.billing_subscription_page(
+        request, tenant_scope=SimpleNamespace(workspace_id=UUID(int=2), device_id=UUID(int=3)),
+        principal=principal, db=db,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/billing?result=owner_only"
 
 
 def test_subscription_expired_observation_does_not_hide_existing_manual_checkout():

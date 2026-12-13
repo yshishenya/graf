@@ -28,7 +28,6 @@ FINANCIAL_PAGE_CLASSES = (
     "billing_discounts",
     "billing_checkout_status",
     "billing_usage",
-    "billing_subscription",
     "billing_payment_method",
     "billing_storage_addons",
     "billing_checkout",

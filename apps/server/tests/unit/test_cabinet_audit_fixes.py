@@ -123,7 +123,11 @@ async def test_billing_routes_render_real_profile_and_persisted_trial_dates(
         return None
 
     db = SimpleNamespace(
-        scalar=scalar, scalars=AsyncMock(return_value=[]), get=AsyncMock(return_value=user)
+        scalar=scalar,
+        scalars=AsyncMock(return_value=[]),
+        # F306: the merged page also looks for awaiting invoices (no rows here).
+        execute=AsyncMock(return_value=[]),
+        get=AsyncMock(return_value=user),
     )
     monkeypatch.setattr(billing, "_billing_role", AsyncMock(return_value="owner"))
     monkeypatch.setattr(billing, "_approved_personal_catalog", AsyncMock(return_value={}))

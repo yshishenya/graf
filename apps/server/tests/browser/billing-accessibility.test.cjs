@@ -391,11 +391,18 @@ async function checkCancellationReflow(browser, tabKey) {
         return route.fulfill({ contentType: 'text/html; charset=utf-8', body: request.method() === 'POST'
           ? '<meta charset="utf-8"><p>Синтетическая отправка принята</p>' : pages['shell-subscription'] });
       });
-      await page.goto('https://graf.test/billing/subscription');
+      await page.goto('https://graf.test/billing');
       await page.evaluate(({ theme, zoom }) => {
         document.documentElement.dataset.theme = theme;
         document.body.style.zoom = String(zoom);
       }, { theme, zoom });
+      // F306: the control lives in the native disclosure of the merged page; open it by keyboard first.
+      const disclosure = page.locator('summary', { hasText: 'Настроить автопродление' });
+      for (let index = 0; index < 90 && !await disclosure.evaluate(el => el === document.activeElement); index++) {
+        await page.keyboard.press(tabKey);
+      }
+      assert(await disclosure.evaluate(el => el === document.activeElement), `${label}: keyboard reaches the renewal disclosure`);
+      await page.keyboard.press('Enter');
       const cancel = page.getByRole('button', { name: 'Отключить автопродление', exact: true });
       for (let index = 0; index < 90 && !await cancel.evaluate(el => el === document.activeElement); index++) {
         await page.keyboard.press(tabKey);
@@ -421,7 +428,7 @@ async function checkCancellationReflow(browser, tabKey) {
       assert(buttonText.lines.length && buttonText.lines.every(line => line.left >= buttonText.left - 1
         && line.right <= buttonText.right + 1 && line.left >= -1 && line.right <= width + 1),
       `${label}: cancellation label fits button and viewport ${JSON.stringify(buttonText)}`);
-      const consequence = page.getByText('Оплаченный доступ сохранится. Возврат не оформляется.', { exact: true });
+      const consequence = page.getByText('Отключение не меняет уже оплаченный срок. Возврат не оформляется.', { exact: true });
       assert(await consequence.isVisible(), `${label}: cancellation consequences visible`);
       // scrollWidth misses clipped grid tracks; check each rendered text line too.
       const lines = await consequence.evaluate(el => {
@@ -597,6 +604,7 @@ async function checkCancellationReflow(browser, tabKey) {
         assert.equal(await promo.getAttribute('aria-invalid'), 'true');
         assert(await page.getByRole('alert').isVisible());
       } else if (name === 'subscription-expired-pending') {
+        await page.locator('#billing-renewal-settings > summary').click();
         assert(await page.getByRole('button', { name: 'Отключить автопродление' }).isVisible());
         assert.equal(await page.getByRole('link', { name: 'Выбрать тариф' }).count(), 0);
         assert(await page.locator('a[href="/billing/checkout/status/INV-SYNTHETIC"]').isVisible());
@@ -621,23 +629,14 @@ async function checkCancellationReflow(browser, tabKey) {
         assert(await page.getByRole('button', { name: /^(Оплатить|Сохранить выбор)/ }).isVisible());
       }
       if (name.startsWith('subscription') || name.startsWith('shell-subscription')) {
-        const facts = page.locator('.billing-subscription-facts');
-        for (const value of await facts.locator('dd:visible').all()) {
-          assert.equal(await value.evaluate(el => getComputedStyle(el).marginInlineStart), '0px', `${name}: no browser-default dd indentation`);
-        }
         if (name.includes('off-no-card')) {
           assert.equal(await page.getByText('Возобновление пока недоступно.', { exact: false }).count(), 0);
           assert.equal(await page.locator('main [data-billing-primary]:visible').count(), 1);
-          const renew = page.getByRole('link', { name: 'Продлить подписку', exact: true });
+          const renew = page.getByRole('link', { name: 'Продлить тариф', exact: true });
           assert(await renew.isVisible());
           assert.equal(await renew.getAttribute('href'), '/billing/checkout?cycle=month');
-          const conditions = page.locator('summary', { hasText: 'Способ оплаты, условия и история' });
-          assert.equal(await conditions.locator('..').getAttribute('open'), null);
-          assert.equal(await page.getByText('03.11.2026, 12:19 (UTC+03:00)', { exact: true }).isVisible(), false);
-          await conditions.focus();
-          await page.keyboard.press('Space');
-          assert(await page.getByText('03.11.2026, 12:19 (UTC+03:00)', { exact: true }).isVisible());
-          await page.keyboard.press('Space');
+          // F306: the exact access time is a plain line of the plan section, not a disclosure.
+          assert(await page.getByText('Точный срок доступа: 03.11.2026, 12:19 (UTC+03:00)', { exact: true }).isVisible());
         }
         if (name.includes('off-ready')) {
           const disclosure = page.locator('summary', { hasText: 'Включить автопродление' });
@@ -668,7 +667,7 @@ async function checkCancellationReflow(browser, tabKey) {
           assert(await page.getByRole('status').first().isVisible());
         }
         if (name === 'subscription-key-expired') {
-          assert(await page.getByRole('link', { name: 'Продлить подписку', exact: true }).isVisible());
+          assert(await page.getByRole('link', { name: 'Продлить тариф', exact: true }).isVisible());
           assert(!(await page.locator('main').innerText()).includes('Повторно платить не нужно'));
         }
         if (name === 'subscription-ambiguous-payment' || name.includes('uncertain-')) {
@@ -679,7 +678,7 @@ async function checkCancellationReflow(browser, tabKey) {
           assert.equal(await page.locator('a[href="/billing/checkout?cycle=month"]').count(), 0);
           assert.equal(await page.locator('form[action="/billing/subscription/resume"], form[action="/billing/subscription/early-preview"]').count(), 0);
           if (name === 'subscription-ambiguous-payment') {
-            const status = page.getByRole('link', { name: 'Проверить платеж', exact: true });
+            const status = page.getByRole('link', { name: 'Проверить оплату', exact: true });
             assert(await status.isVisible());
             assert.equal(await status.getAttribute('href'), '/billing/checkout/status/INV-SYNTHETIC');
           }
@@ -690,11 +689,14 @@ async function checkCancellationReflow(browser, tabKey) {
           assert.equal(await recovery.getAttribute('href'), '/billing/payment-method');
           await recovery.focus();
           assert(await recovery.evaluate(el => el === document.activeElement));
-          assert(await page.getByRole('link', { name: 'Проверить платеж', exact: true }).isVisible());
+          assert(await page.getByRole('link', { name: 'Проверить оплату', exact: true }).isVisible());
           assert.equal(await page.locator('a[href="/billing/checkout?cycle=month"]').count(), 0);
           assert.equal(await page.locator('form[action="/billing/subscription/resume"], form[action="/billing/subscription/early-preview"]').count(), 0);
           assert(!(await page.locator('main').innerText()).includes('Уже отправленный'));
-          if (name.endsWith('-on')) assert(await page.getByRole('button', { name: 'Отключить автопродление', exact: true }).isVisible());
+          if (name.endsWith('-on')) {
+            await page.locator('#billing-renewal-settings > summary').click();
+            assert(await page.getByRole('button', { name: 'Отключить автопродление', exact: true }).isVisible());
+          }
         }
         if (name === 'subscription-trial') {
           assert(!(await page.locator('main').innerText()).includes('Сейчас действует бесплатный тариф'));
@@ -705,13 +707,8 @@ async function checkCancellationReflow(browser, tabKey) {
           assert.equal(await period.count(), 0, 'inactive or unknown-cycle access must not invent a paid period');
           assert(!/за месяц|за год/.test(await page.locator('main').innerText()));
         } else if (name === 'subscription-year') {
-          const conditions = page.locator('summary', { hasText: 'Способ оплаты, условия и история' });
-          await conditions.focus();
-          await page.keyboard.press('Space');
-          assert.equal(await period.locator('..').locator('dd').innerText(), 'год');
-          assert.match(await facts.innerText(), /за год/);
-          assert.match(await page.getByText('Цена следующего периода', { exact: true }).locator('..').innerText(), /за год/);
-          await page.keyboard.press('Space');
+          // F306: the paid period is named by the renewal line of the merged page.
+          assert.match(await page.locator('main').innerText(), /Следующее списание:[^\n]*в год/);
         }
         if (name.startsWith('subscription-restriction-')) {
           const reason = name.replace('subscription-restriction-', '');
@@ -970,11 +967,11 @@ async function checkCancellationReflow(browser, tabKey) {
           ? '<meta charset="utf-8"><p>Синтетическая отправка принята</p>'
           : `<html lang="ru"><meta charset="utf-8"><body>${pages[name]}</body></html>` });
       });
-      await page.goto('https://graf.test/billing/subscription');
+      await page.goto('https://graf.test/billing');
       const resuming = name === 'subscription-off-ready';
+      await page.locator('#billing-renewal-settings > summary').focus();
+      await page.keyboard.press('Space');
       if (resuming) {
-        await page.locator('summary', { hasText: 'Включить автопродление' }).focus();
-        await page.keyboard.press('Space');
         await page.getByRole('button', { name: 'Включить автопродление', exact: true }).click();
         assert.equal(posts.length, 0, 'native resume consent is required without JavaScript');
         const consent = page.getByRole('checkbox');
@@ -1008,7 +1005,7 @@ async function checkCancellationReflow(browser, tabKey) {
         const shell = name.startsWith('overview') && pages[`shell-${name}`];
         return route.fulfill({ contentType: 'text/html; charset=utf-8', body: shell || `<html lang="ru"><meta charset="utf-8"><style>${fs.readFileSync(path.join(assets, 'cabinet.css'), 'utf8')}</style><body>${pages[name]}</body></html>` });
       });
-      await page.goto('https://graf.test/billing/subscription');
+      await page.goto('https://graf.test/billing');
       if (name.startsWith('overview')) {
         const blocked = ['overview-pending', 'overview-expired-pending', 'overview-member', 'overview-unavailable'].includes(name);
         assert.equal(await page.locator('form[action="/billing/storage/preview"]').count(), blocked ? 0 : 1);
@@ -1053,7 +1050,7 @@ async function checkCancellationReflow(browser, tabKey) {
         assert(await page.getByRole('button', { name: 'Проверить изменение', exact: true }).isVisible());
         assert.equal(requests.filter(request => request.method() !== 'GET').length, 0);
       } else if (name.startsWith('subscription-restriction-')) {
-        const primary = page.getByRole('link', { name: 'Проверить платеж', exact: true });
+        const primary = page.getByRole('link', { name: 'Проверить оплату', exact: true });
         assert(await primary.isVisible());
         await primary.focus();
         assert(await primary.evaluate(el => el === document.activeElement));
@@ -1066,13 +1063,7 @@ async function checkCancellationReflow(browser, tabKey) {
         assert.equal(requests.length, 2);
         assert(requests.every(request => request.method() === 'GET'), 'native status navigation must not send money requests');
       } else {
-        await page.locator('summary', { hasText: 'Способ оплаты, условия и история' }).focus();
-        await page.keyboard.press('Space');
-        const period = page.getByText('Период оплаты', { exact: true });
-        if (name === 'subscription-year') {
-          assert(await period.isVisible());
-          assert.equal(await period.locator('..').locator('dd').innerText(), 'год');
-        } else assert.equal(await period.count(), 0);
+        if (name === 'subscription-year') assert.match(await page.locator('main').innerText(), /в год/);
         assert.equal(requests.length, 1);
       }
       await page.close();

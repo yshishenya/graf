@@ -5105,16 +5105,12 @@ html[data-cabinet-js="ready"] .app-shell[data-cabinet-shell]:not(.is-rail-pinned
 .billing-plan-card__action { display: grid; gap: 8px; margin-top: auto; }
 .billing-plan-card__action .button { width: 100%; }
 
-.billing-subscription-page .settings-page__content { width: min(720px, 100%); }
 .billing-invoice-page .settings-page__content { width: min(720px, 100%); }
 .billing-invoice-page .billing-checkout-card { gap: 12px; padding: 16px 20px; }
 .billing-invoice-page .billing-order-summary > div { padding-block: 8px; }
 .billing-invoice-page .billing-checkout-card > p,
 .billing-invoice-page .billing-invoice-back { margin: 0; }
 .billing-invoice-page .billing-order-summary ul { margin: 0; padding-inline-start: 18px; }
-.billing-subscription-page .billing-checkout-card__heading h2 { margin: 0; }
-.billing-subscription-page .billing-checkout-card > p { margin: 0; }
-.billing-subscription-page .button { overflow-wrap: anywhere; }
 
 .billing-checkout-page .billing-page__content { width: min(620px, 100%); }
 .billing-checkout-card {

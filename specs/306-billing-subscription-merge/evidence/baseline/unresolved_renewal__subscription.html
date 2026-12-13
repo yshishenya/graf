@@ -1,0 +1,63 @@
+<!-- status 200 final /billing/subscription -->
+ class="cabinet-main billing-page billing-subscription-page" tabindex="-1">
+  <div class="cabinet-workspace settings-page">
+    <div class="settings-page__content billing-page__content">
+      <header class="cabinet-topbar settings-page__topbar"><div class="page-title"><h1>Подписка</h1></div></header>
+
+
+
+
+
+      <section class="billing-checkout-card" aria-labelledby="billing-subscription-state-title">
+
+        <div class="billing-checkout-card__heading">
+          <h2 id="billing-subscription-state-title">Личный</h2>
+          <span class="billing-plan-badge">Активна</span>
+        </div>
+
+        <p class="notice notice--warning" role="status">Проверяем результат предыдущего списания. Новый платёж не будет создан до завершения проверки</p>
+        <a class="button primary" data-billing-primary href="/billing/history#billing-help">Проверить результат</a>
+
+
+
+
+
+
+        <dl class="billing-order-summary billing-subscription-facts">
+          <div><dt>Оплачено до</dt><dd><strong>27.01.2027</strong></dd></div>
+          <div><dt>Автопродление</dt><dd>Включено</dd></div>
+
+        </dl>
+
+
+
+
+
+
+
+        <form action="/billing/subscription/cancel" method="post"><input type="hidden" name="csrf_token" value="CSRF"><input type="hidden" name="expected_authority_version" value="0"><button class="button quiet" type="submit">Отключить автопродление</button></form>
+        <p>Оплаченный доступ сохранится. Возврат не оформляется. Этот платеж продолжит проверяться.</p>
+
+
+
+
+        <details class="billing-coupon"><summary>Способ оплаты, условия и история</summary>
+          <dl class="billing-order-summary">
+            <div><dt>Точный срок доступа</dt><dd>27.01.2027, HH:MM (UTC)</dd></div>
+
+            <div><dt>Период оплаты</dt><dd>месяц</dd></div>
+            <div><dt>Цена следующего периода</dt><dd>1 000 ₽ за месяц</dd></div>
+            <div><dt>Способ оплаты</dt><dd>Карта не сохранена</dd></div>
+          </dl>
+          <p><a href="/billing/history">История платежей</a></p>
+        </details>
+      </section>
+      <div class="billing-page__footer"><a class="button quiet" href="/billing">К тарифу и оплате</a><a href="/billing/history#billing-help">Помощь с оплатой</a></div>
+    </div>
+  </div>
+</main>
+
+</div>
+
+</body>
+</html>
