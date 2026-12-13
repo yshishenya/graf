@@ -30,7 +30,7 @@ ROUTINES_FROM = """FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_language l ON l.oid=p.prolang
     WHERE p.oid>=16384 OR (n.nspname<>'information_schema' AND n.nspname !~ '^pg_')"""
 # Clean PG17/Alembic head 0117 plus standard runtime-role bootstrap.
-EXPECTED_ACCESS_SHA256 = "9c70e64b19c375c055cd514fd25e2c274eca768afa33d71a41b7ebe9f3378746"
+EXPECTED_ACCESS_SHA256 = "1e76392e9d2f33a385a440b41eacca4477a88c599e415c1010486c81e0581a70"
 # Fixed supported metadata only; no recursive schema framework or source-supplied expected.
 ACCESS_QUERY = """
 WITH tables AS (SELECT c.* FROM pg_catalog.pg_class c
@@ -95,7 +95,11 @@ WITH tables AS (SELECT c.* FROM pg_catalog.pg_class c
  SELECT jsonb_build_array('column',c.oid::regclass::text,a.attnum,a.attname,a.atttypid::regtype::text,
  a.atttypmod,a.attndims,a.attnotnull,a.atthasdef,a.atthasmissing,a.attidentity,a.attgenerated,
  a.attisdropped,a.attislocal,a.attinhcount,a.attlen,a.attbyval,a.attalign,a.attstorage,a.attcompression,
- a.attstattarget,a.attoptions,a.attfdwoptions,a.attmissingval::text,
+ a.attstattarget,
+ -- PostgreSQL itself stores a build-dependent pg_attver=<number> option on every column;
+ -- only real, operator-visible options belong in the pinned digest.
+ NULLIF(ARRAY(SELECT o FROM unnest(a.attoptions) o WHERE o !~ '^pg_attver=[0-9]+$'),'{}'::text[]),
+ a.attfdwoptions,a.attmissingval::text,
  cn.nspname,co.collname,co.collprovider,co.collisdeterministic,co.collencoding,co.collcollate,
  co.collctype,co.colllocale,co.collicurules,co.collversion,
  pg_catalog.pg_get_expr(d.adbin,d.adrelid))
