@@ -1014,19 +1014,6 @@ class CalendarSettingsSurfaceView:
     empty_state_title: str = "Календари пока не подключены"
     empty_state_body: str = "Подключите календарь, чтобы видеть ближайшие встречи и вовремя к ним присоединяться."
 
-    @property
-    def source_count_word(self) -> str:
-        return _russian_count_word(len(self.sources), "подключение", "подключения", "подключений")
-
-    @property
-    def selected_calendar_count_total_word(self) -> str:
-        return _russian_count_word(
-            self.selected_calendar_count_total,
-            "календарь",
-            "календаря",
-            "календарей",
-        )
-
 
 def calendar_provider_presets(
     provider_payloads: Iterable[dict[str, object]],

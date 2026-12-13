@@ -1,4 +1,6 @@
-"""Internal trusted-operator drain steps; no CLI, readiness writer or automatic resume.
+"""Internal trusted-operator steps; no CLI, no automatic resume, no admission by itself.
+
+The final ready writer only runs after the caller completed every stopped verifier.
 
 The caller owns deployment lock, filesystem EX and both physical DB connections
 until all work/cleanup finishes. A drained DB remains closed and its session EX
@@ -30,7 +32,16 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from .activation_fence import READY_FIELDS, ActivationHold, _object, _require, _timestamp
+from .activation_fence import (
+    DIGEST_FIELDS,
+    INITIAL_FIELDS,
+    READY_FIELDS,
+    TIME_LIMITS,
+    ActivationHold,
+    _object,
+    _require,
+    _timestamp,
+)
 
 MIXED_BACKUP_PARENT = Path("/opt/projects/2brain-rec/backups")
 
@@ -343,6 +354,194 @@ def _create_initial(fence, *, started_at: datetime, history_proof_sha256: str) -
     os.fsync(fence.directory)
     fence.identity()
     _require(fence._file("initial.json") == raw, "activation_initial_write_failed")
+    return raw
+
+
+READY_BINDING = ("source_sha", "image_id", "cluster_id", "db_name", "db_oid", "schema_revision")
+READY_EVIDENCE_DIGESTS = frozenset(DIGEST_FIELDS) - {"history_proof_sha256", "initial_receipt_sha256"}
+READY_EVIDENCE_TIMES = frozenset(TIME_LIMITS)
+
+
+def _ready_binding(binding) -> dict:
+    """Same shape rules as the application reader, checked before anything is written."""
+    _require(
+        isinstance(binding, dict)
+        and set(binding) == set(READY_BINDING)
+        and isinstance(binding["source_sha"], str)
+        and re.fullmatch(r"[0-9a-f]{40}", binding["source_sha"]) is not None
+        and isinstance(binding["image_id"], str)
+        and re.fullmatch(r"sha256:[0-9a-f]{64}", binding["image_id"]) is not None
+        and isinstance(binding["cluster_id"], str)
+        and re.fullmatch(r"[0-9]{1,20}", binding["cluster_id"]) is not None
+        and isinstance(binding["db_name"], str)
+        and re.fullmatch(r"[a-z][a-z0-9_]{0,62}", binding["db_name"]) is not None
+        and type(binding["db_oid"]) is int
+        and binding["db_oid"] > 0
+        and isinstance(binding["schema_revision"], str)
+        and re.fullmatch(r"[0-9]{4}_[a-z0-9_]{1,90}", binding["schema_revision"]) is not None,
+        "activation_ready_binding_invalid",
+    )
+    return dict(binding)
+
+
+def _ready_record(*, initial_raw: bytes, lock, binding, evidence, now: datetime) -> dict:
+    """Pure validation of the full ready record; nothing is written here.
+
+    ``binding`` is what the verifier read from the actual runtime and database.
+    ``evidence`` is one digest per verified part and the four verification times.
+    The period start, its proof and the lock identity come only from the permanent
+    initial receipt.
+    """
+    _require(
+        isinstance(now, datetime) and now.tzinfo is not None and now.utcoffset() == UTC.utcoffset(now),
+        "activation_ready_arguments_invalid",
+    )
+    binding = _ready_binding(binding)
+    _require(
+        isinstance(evidence, dict) and set(evidence) == READY_EVIDENCE_DIGESTS | READY_EVIDENCE_TIMES,
+        "activation_ready_evidence_invalid",
+    )
+    initial = _object(initial_raw)
+    _require(
+        set(initial) == INITIAL_FIELDS
+        and type(initial["version"]) is int
+        and initial["version"] == 1
+        and type(initial["lock_dev"]) is int
+        and type(initial["lock_ino"]) is int
+        and (initial["lock_dev"], initial["lock_ino"]) == tuple(lock)
+        and isinstance(initial["history_proof_sha256"], str)
+        and re.fullmatch(r"[a-f0-9]{64}", initial["history_proof_sha256"]) is not None,
+        "activation_initial_mismatch",
+    )
+    started = _timestamp(initial["started_at"])
+    record = dict.fromkeys(READY_FIELDS)
+    record.update(initial)
+    record.update(
+        version=1,
+        status="ready",
+        mode="local_only",
+        reason="verified",
+        verified_at=now.isoformat(),
+        initial_receipt_sha256=hashlib.sha256(initial_raw).hexdigest(),
+    )
+    record.update(binding)
+    for key in READY_EVIDENCE_DIGESTS:
+        value = evidence[key]
+        _require(
+            isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None,
+            "activation_ready_evidence_invalid",
+        )
+        record[key] = str(value)
+    for key, maximum in TIME_LIMITS.items():
+        value = evidence[key]
+        _require(
+            isinstance(value, datetime)
+            and value.tzinfo is not None
+            and value.utcoffset() == UTC.utcoffset(value),
+            "activation_ready_evidence_invalid",
+        )
+        age = (now - value).total_seconds()
+        _require(
+            0 <= age < maximum or (key == "restore_verified_at" and age == maximum),
+            "activation_evidence_stale",
+        )
+        record[key] = value.isoformat()
+    _require(started <= now, "activation_timestamp_invalid")
+    return record
+
+
+def _withdraw_ready(fence) -> None:
+    """Close admission after a published record could not be proven.
+
+    First the ordinary durable revoke. If even that cannot run (disk full, no
+    descriptors), remove the state file: a missing file is already a closed state.
+    Only when that fails too is the possibility that admission is open reported.
+    An interrupt that lands while withdrawing does not stop the withdrawal: it is
+    remembered, the withdrawal is finished, and then it is raised again.
+    """
+    interrupt: BaseException | None = None
+
+    def attempt(step) -> bool:
+        nonlocal interrupt
+        for _ in range(2):
+            try:
+                step()
+                return True
+            except Exception:
+                return False
+            except BaseException as error:  # noqa: BLE001 - finish closing first
+                interrupt = interrupt or error
+        return False
+
+    def remove() -> None:
+        with suppress(FileNotFoundError):
+            os.unlink(fence.state_name, dir_fd=fence.directory)
+        os.fsync(fence.directory)
+
+    if not attempt(fence.revoke) and not attempt(remove):
+        raise ActivationHold("activation_ready_may_be_open") from None
+    if interrupt is not None:
+        raise interrupt
+
+
+def _write_ready(fence, *, binding, evidence, now: datetime | None = None) -> bytes:
+    """Internal final step only: the caller completed the full stopped verifier.
+
+    Needs the exclusive fence and a durable revoke, so no admission can read a
+    half-published state. The record is replaced atomically, then read back through
+    the same reader the application uses with the binding the verifier observed.
+    Any doubt after publication withdraws the record again and refuses; a lost or
+    unproven receipt never leaves admission open. ``now`` is for tests only.
+    """
+    _revoked(fence)
+    # The tombstone being replaced must itself be durable before it can be replaced.
+    os.fsync(fence.directory)
+    lock = fence.identity()
+    moment = now or datetime.now(UTC)
+    initial_raw = fence._file("initial.json")
+    marker = fence.initial_marker()
+    _require(
+        marker["state"] == "attempted"
+        and marker["initial_sha256"] == hashlib.sha256(initial_raw).hexdigest(),
+        "activation_initial_marker_mismatch",
+    )
+    record = _ready_record(
+        initial_raw=initial_raw, lock=lock, binding=binding, evidence=evidence, now=moment
+    )
+    raw = (json.dumps(record, sort_keys=True) + "\n").encode()
+    temporary = ".ready-" + uuid4().hex
+    published = False
+    try:
+        try:
+            fd = os.open(
+                temporary,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                0o600,
+                dir_fd=fence.directory,
+            )
+            try:
+                _require(os.write(fd, raw) == len(raw), "activation_ready_write_failed")
+                os.fchmod(fd, 0o600)
+                if os.fstat(fd).st_uid != fence.owner_uid:
+                    os.fchown(fd, fence.owner_uid, -1)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            # From here the final name may exist even when a call below fails.
+            published = True
+            os.replace(
+                temporary, fence.state_name, src_dir_fd=fence.directory, dst_dir_fd=fence.directory
+            )
+            os.fsync(fence.directory)
+            _require(fence._file(fence.state_name) == raw, "activation_ready_write_failed")
+            fence.read_ready(expected=_ready_binding(binding), now=moment)
+        finally:
+            with suppress(OSError):
+                os.unlink(temporary, dir_fd=fence.directory)
+    except BaseException:
+        if published:
+            _withdraw_ready(fence)
+        raise
     return raw
 
 

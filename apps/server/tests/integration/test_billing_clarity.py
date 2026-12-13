@@ -887,9 +887,9 @@ def test_invoice_projection_preserves_distinct_storage_intervals_without_inventi
     intervals = re.search(r"Оплаченные интервалы хранения</dt><dd><ul>(.*?)</ul>", main, re.S)[1]
     rows = re.findall(r"<li>(.*?)</li>", intervals, re.S)
     assert len(rows) == 3
-    assert "04.11.2027, 00:30 (UTC+03:00) — 04.12.2027, 00:30 (UTC+03:00): 10 GB" in rows[0]
-    assert "04.12.2027, 00:30 (UTC+03:00) — 04.01.2028, 00:30 (UTC+03:00): 15 GB" in rows[1]
-    assert rows[2] == "Срок не указан: 20 GB"
+    assert "04.11.2027, 00:30 (UTC+03:00) — 04.12.2027, 00:30 (UTC+03:00): 10 ГБ" in rows[0]
+    assert "04.12.2027, 00:30 (UTC+03:00) — 04.01.2028, 00:30 (UTC+03:00): 15 ГБ" in rows[1]
+    assert rows[2] == "Срок не указан: 20 ГБ"
     assert billing_rows_snapshot(client) == before
 
 

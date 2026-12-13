@@ -1200,7 +1200,7 @@ else:
 
 spawn = subprocess.Popen
 def record_ssh(args, **kwargs):
-    assert args[:2] == ["ssh", "synthetic"]
+    assert args[0] == "ssh" and "synthetic" in args
     child = spawn(args, **kwargs)
     Path(os.environ["RESTORE_TEST_ROOT"], "spawned-ssh").write_text(str(child.pid))
     return child

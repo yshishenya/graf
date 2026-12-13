@@ -210,7 +210,7 @@ def test_storage_invoice_explains_capacity_and_each_prorated_period(client, tmp_
     asyncio.run(seed())
     response = client.get("/billing/invoices/INV-STORAGE-DETAIL", headers=headers)
     assert response.status_code == 200
-    assert "10 GB" in response.text
+    assert "10 ГБ" in response.text
     assert "Оплаченные интервалы хранения" in response.text
     assert "27.09.2026" in response.text and "12.11.2026" in response.text
 
@@ -917,7 +917,7 @@ def test_composite_subscription_invoice_displays_purchased_capacity(client, tmp_
     asyncio.run(seed())
     response = client.get("/billing/invoices/INV-COMPOSITE-CAPACITY", headers=headers)
     assert response.status_code == 200
-    assert "15 GB" in response.text
+    assert "15 ГБ" in response.text
 
 
 @pytest.mark.parametrize("state", ["scheduled", "unknown", "sent"])
