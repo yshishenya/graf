@@ -40,7 +40,7 @@ jobs:
           cmake --build $build --target @targets --parallel 2 -- -k 0
           $buildExit = $LASTEXITCODE
           $plan = (ctest --test-dir $build --show-only=json-v1 | ConvertFrom-Json).tests
-          $names = @($plan | Where-Object { $targets -contains ([IO.Path]::GetFileNameWithoutExtension($_.command[0])) } | ForEach-Object { $_.name })
+          $names = @($plan | Where-Object { $_.command -and $targets -contains ([IO.Path]::GetFileNameWithoutExtension($_.command[0])) } | ForEach-Object { $_.name })
           Write-Host "Selected CTest tests: $($names.Count)"
           $selector = '^(' + ($names -join '|') + ')$'
           ctest --test-dir $build -R $selector --output-on-failure --timeout 300 -j2
