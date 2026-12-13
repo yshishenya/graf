@@ -4525,7 +4525,7 @@ void birthAndRestart() {
             if (!input.ok()) return false;
             auto queue = ProtectedUploadQueueCandidate::read(*input.value, cancellation);
             return queue.ok() && (*queue.value)->items().empty() && (*queue.value)->deletionOperations().empty()
-                && (*queue.value)->purgeAcknowledgements().empty() && !(*queue.value)->legacy();
+                && (*queue.value)->purgeAcknowledgements().empty();
         });
         assert(verified.get());
     }

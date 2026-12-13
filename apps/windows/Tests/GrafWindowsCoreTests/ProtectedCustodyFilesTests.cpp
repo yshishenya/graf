@@ -3254,7 +3254,7 @@ void protectedQueueCandidate() {
         auto cancelled = std::make_shared<std::atomic<bool>>(false);
         auto queue = f.context; queue.role = CustodyRole::queue; queue.objectId[0] = 31;
         // Synthetic logical data; path text is NOT filesystem/effect authority.
-        const std::string json = R"({"schema_version":"desktop-upload-queue.v3","items":[{"local_recording_id":"recording-a","directory_id":"directory-a","session_id":"session-a","package_directory":"C:\\synthetic\\recording-a","status":1,"accepted_bytes":[2,4,6],"attempts":3,"safe_reason":"upload_interrupted","owner_user_id":"","owner_workspace_id":""}],"updated_at_ms":17,"deletion_operations":[],"purge_acknowledgements":[]})";
+        const std::string json = R"({"schema_version":"desktop-upload-queue.v4","items":[{"local_recording_id":"recording-a","directory_id":"directory-a","session_id":"session-a","package_directory":"C:\\synthetic\\recording-a","status":1,"accepted_bytes":[2,4,6],"attempts":3,"safe_reason":"upload_interrupted","owner_user_id":"","owner_workspace_id":"","meeting_id":"","media_revision_id":"","upload_session_id":"","server_status":"","processing_status":"","media_revision_status":"","updated_at_ms":0,"access_state":null}],"updated_at_ms":17,"deletion_operations":[],"purge_acknowledgements":[],"last_authenticated_context":null})";
         const CustodyBytes payload(json.begin(), json.end());
         assert(commitProtectedCustodyMetadata(f.root, "", queue, 0, payload, cancelled).state == CustodyCommitState::committed);
         CustodyBootstrapValue bootstrap; bootstrap.context = f.context; bootstrap.generation = 1; bootstrap.queueObjectId = queue.objectId;
@@ -3271,7 +3271,7 @@ void protectedQueueCandidate() {
         assert(std::string_view(item.localRecordingId) == "recording-a");
         assert(item.status == UploadQueueStatus::uploading && item.attempts == 3);
         assert((item.acceptedBytes == std::array<std::uint64_t,3>{2,4,6}));
-        assert(result.value->get()->updatedAtMs() == 17 && !result.value->get()->legacy());
+        assert(result.value->get()->updatedAtMs() == 17);
         assert(!writes && !reads && !opens && !flushes && !renames);
     }
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
@@ -3282,16 +3282,17 @@ void protectedQueueCandidate() {
     const auto text = [](const CustodyBytes& bytes) {
         return std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     };
-    const std::string item = R"({"local_recording_id":"recording-a","directory_id":"directory-a","session_id":"session-a","package_directory":"C:\\synthetic\\\u043f\u0430\u043f\u043a\u0430-\ud83d\ude00","status":4,"accepted_bytes":[18446744073709551615,4,6],"attempts":4294967295,"safe_reason":"upload_interrupted","owner_user_id":"11111111-1111-4111-8111-111111111111","owner_workspace_id":"22222222-2222-4222-8222-222222222222","meeting_id":"meeting-a","media_revision_id":"revision-a","upload_session_id":"upload-a","server_status":"uploaded","processing_status":"processing","media_revision_status":"accepted","updated_at_ms":123})";
+    const std::string item = R"({"local_recording_id":"recording-a","directory_id":"directory-a","session_id":"session-a","package_directory":"C:\\synthetic\\\u043f\u0430\u043f\u043a\u0430-\ud83d\ude00","status":4,"accepted_bytes":[18446744073709551615,4,6],"attempts":4294967295,"safe_reason":"upload_interrupted","owner_user_id":"11111111-1111-4111-8111-111111111111","owner_workspace_id":"22222222-2222-4222-8222-222222222222","meeting_id":"meeting-a","media_revision_id":"revision-a","upload_session_id":"upload-a","server_status":"uploaded","processing_status":"processing","media_revision_status":"accepted","updated_at_ms":123,"access_state":null})";
     const std::string operation = R"({"operation_id":"33333333-3333-4333-8333-333333333333","target":"meeting","target_id":"44444444-4444-4444-8444-444444444444","actor_user_id":"11111111-1111-4111-8111-111111111111","workspace_id":"22222222-2222-4222-8222-222222222222","server_origin":"https:\/\/example.test","phase":3,"requested_at_ms":100,"updated_at_ms":200,"attempts":3,"next_attempt_at_ms":300,"receipt_request_id":"55555555-5555-4555-8555-555555555555","safe_reason":"accepted"})";
     const std::string ack = R"({"task_id":"66666666-6666-4666-8666-666666666666","meeting_id":"44444444-4444-4444-8444-444444444444","acknowledged_at_ms":900})";
     const auto ledger = [&](std::string_view rows, std::string_view operations, std::string_view acks) {
-        return std::string(R"({"schema_version":"desktop-upload-queue.v3","items":[)") + std::string(rows) +
+        return std::string(R"({"schema_version":"desktop-upload-queue.v4","items":[)") + std::string(rows) +
             R"(],"updated_at_ms":17,"deletion_operations":[)" + std::string(operations) +
-            R"(],"purge_acknowledgements":[)" + std::string(acks) + "]}";
+            R"(],"purge_acknowledgements":[)" + std::string(acks) + R"(],"last_authenticated_context":null})";
     };
     const auto full = ledger(item, operation, ack);
-    const auto v2 = std::string(R"({"schema_version":"desktop-upload-queue.v2","items":[)") + item + "]}";
+    // An older ledger version is never read: it is malformed input.
+    const auto olderVersion = replace(full, "desktop-upload-queue.v4", "desktop-upload-queue.v3");
     const auto setup = [&](Fixture& f, std::initializer_list<std::string_view> documents) {
         auto queue = f.context; queue.role = CustodyRole::queue; queue.objectId[0] = 31;
         std::uint64_t generation = 0;
@@ -3345,7 +3346,7 @@ void protectedQueueCandidate() {
         const auto& a = value.purgeAcknowledgements()[0];
         assert(std::string_view(a.taskId) == "66666666-6666-4666-8666-666666666666");
         assert(std::string_view(a.meetingId) == std::string_view(op.targetId) && a.acknowledgedAtMs == 900);
-        assert(value.updatedAtMs() == 17 && !value.legacy());
+        assert(value.updatedAtMs() == 17);
     };
     const auto check = [&](std::string_view json, bool valid, std::string_view omitted = {}) {
         const auto baseline = CustodyOwnedMemory::usedBytes();
@@ -3406,9 +3407,9 @@ void protectedQueueCandidate() {
     }
     // Logical malformed peer, with genuine DPAPI/index/hash validation already
     // successful. Both selected slots and either bad peer must reject all data.
-    for (const bool third : {false, true}) for (const bool badSelected : {false, true}) for (const bool badLegacy : {false, true}) {
+    for (const bool third : {false, true}) for (const bool badSelected : {false, true}) for (const bool badOlder : {false, true}) {
         Fixture f(CustodyRole::bootstrap, L"bootstrap");
-        const auto malformed = (badLegacy ? v2 : full) + " trailing";
+        const auto malformed = (badOlder ? olderVersion : full) + " trailing";
         const auto& previous = badSelected ? full : malformed;
         const auto& current = badSelected ? malformed : full;
         if (third) setup(f, {g1, previous, current}); else setup(f, {previous, current});
@@ -3424,20 +3425,19 @@ void protectedQueueCandidate() {
         Fixture f(CustodyRole::bootstrap, L"bootstrap"); setup(f, {full});
         auto input = readInput(f); auto result = Candidate::read(*input.value, cancelled); assert(result.ok()); assertFull(**result.value);
     }
-    for (const bool legacySelected : {false, true}) {
+    for (const bool olderSelected : {false, true}) {
+        // A pair holding an older ledger version is refused as a whole.
         Fixture f(CustodyRole::bootstrap, L"bootstrap");
-        if (legacySelected) setup(f, {full, v2}); else setup(f, {v2, full});
-        auto input = readInput(f); const auto snapshot = artifacts(f); inject(FileFault::none);
-        auto result = Candidate::read(*input.value, cancelled); assert(result.ok());
-        assert(result.value->get()->legacy() == legacySelected);
-        assert(result.value->get()->items()[0].updatedAtMs == 123 && result.value->get()->items()[0].attempts == 4294967295U);
-        if (legacySelected) assert(result.value->get()->updatedAtMs() == 0 && result.value->get()->deletionOperations().empty() && result.value->get()->purgeAcknowledgements().empty());
-        else assertFull(**result.value);
-        assert(writerIoCounts() == (std::array<unsigned, 8>{}) && artifacts(f) == snapshot);
+        if (olderSelected) setup(f, {full, olderVersion}); else setup(f, {olderVersion, full});
+        auto input = readInput(f); const auto held = CustodyOwnedMemory::usedBytes();
+        const auto snapshot = artifacts(f); inject(FileFault::none);
+        const auto result = Candidate::read(*input.value, cancelled);
+        assert(!result.ok() && !result.value && result.error == CustodyFileError::invalidContent);
+        assert(CustodyOwnedMemory::usedBytes() == held && writerIoCounts() == (std::array<unsigned, 8>{}) && artifacts(f) == snapshot);
     }
-    for (const bool legacy : {false, true}) {
-        const std::string minimal = R"({"local_recording_id":"minimal","directory_id":"directory","session_id":"session","package_directory":"../unadmitted","status":1,"accepted_bytes":[0,0,0],"attempts":0,"safe_reason":""})";
-        const auto json = legacy ? std::string(R"({"schema_version":"desktop-upload-queue.v2","items":[)") + minimal + "]}" : ledger(minimal, "", "");
+    {
+        const std::string minimal = R"({"local_recording_id":"minimal","directory_id":"directory","session_id":"session","package_directory":"../unadmitted","status":1,"accepted_bytes":[0,0,0],"attempts":0,"safe_reason":"","owner_user_id":"","owner_workspace_id":"","meeting_id":"","media_revision_id":"","upload_session_id":"","server_status":"","processing_status":"","media_revision_status":"","updated_at_ms":0,"access_state":null})";
+        const auto json = ledger(minimal, "", "");
         Fixture f(CustodyRole::bootstrap, L"bootstrap"); setup(f, {json});
         auto input = readInput(f); const auto snapshot = artifacts(f); inject(FileFault::none);
         auto result = Candidate::read(*input.value, cancelled); assert(result.ok());
@@ -3445,27 +3445,31 @@ void protectedQueueCandidate() {
         assert(row.status == UploadQueueStatus::uploading && row.safeReason.empty() && !row.attempts && !row.updatedAtMs);
         assert(row.ownerUserId.empty() && row.ownerWorkspaceId.empty() && row.meetingId.empty() && row.mediaRevisionId.empty() && row.uploadSessionId.empty());
         assert(row.serverStatus.empty() && row.processingStatus.empty() && row.mediaRevisionStatus.empty());
-        assert(result.value->get()->legacy() == legacy && result.value->get()->deletionOperations().empty() && result.value->get()->purgeAcknowledgements().empty());
+        assert(result.value->get()->deletionOperations().empty() && result.value->get()->purgeAcknowledgements().empty());
         assert(writerIoCounts() == (std::array<unsigned, 8>{}) && artifacts(f) == snapshot);
+        // A row that omits any current key is refused, not completed with defaults.
+        const std::string shortRow = R"({"local_recording_id":"minimal","directory_id":"directory","session_id":"session","package_directory":"../unadmitted","status":1,"accepted_bytes":[0,0,0],"attempts":0,"safe_reason":""})";
+        check(ledger(shortRow, "", ""), false);
     }
     // Missing owner fields are not proof of a signed-out Start. Exercise the
-    // shared parser through genuine protected reads and the legacy consumer.
-    for (const bool legacy : {false, true}) for (const auto reason : {"", "capture_owner_unknown", "capture_prepared"}) {
+    // shared parser through genuine protected reads and the queue service.
+    // Both owner keys are mandatory in the current ledger.
+    for (const auto reason : {"", "capture_owner_unknown", "capture_prepared"}) {
         for (const auto owners : {"", R"(,"owner_user_id":"","owner_workspace_id":"")",
             R"(,"owner_user_id":"11111111-1111-4111-8111-111111111111","owner_workspace_id":"22222222-2222-4222-8222-222222222222")",
             R"(,"owner_user_id":"")", R"(,"owner_workspace_id":"")",
             R"(,"owner_user_id":null,"owner_workspace_id":"")"}) {
             const bool present = std::string_view(owners).find("owner_user_id") != std::string_view::npos &&
                 std::string_view(owners).find("owner_workspace_id") != std::string_view::npos;
-            const bool valid = (std::string_view(owners).empty() ? std::string_view(reason) != "capture_prepared" :
-                present && std::string_view(owners).find("null") == std::string_view::npos);
+            const bool valid = present && std::string_view(owners).find("null") == std::string_view::npos;
             const auto baseline = CustodyOwnedMemory::usedBytes();
             {
                 Fixture f(CustodyRole::bootstrap, L"bootstrap");
                 const auto row = std::string(R"({"local_recording_id":"presence","directory_id":"directory","session_id":"session","package_directory":")") +
-                    (f.root / L"package").generic_u8string() + R"(","status":5,"accepted_bytes":[0,0,0],"attempts":0,"safe_reason":")" + reason + '"' + owners + '}';
-                const auto json = legacy ? std::string(R"({"schema_version":"desktop-upload-queue.v2","items":[)") + row + "]}" : ledger(row, "", "");
-                std::fprintf(stderr, "owner-presence schema=%u reason=%s explicit_pair=%u valid=%u\n", legacy ? 2U : 3U, reason,
+                    (f.root / L"package").generic_u8string() + R"(","status":5,"accepted_bytes":[0,0,0],"attempts":0,"safe_reason":")" + reason + '"' + owners +
+                    R"(,"meeting_id":"","media_revision_id":"","upload_session_id":"","server_status":"","processing_status":"","media_revision_status":"","updated_at_ms":0,"access_state":null})";
+                const auto json = ledger(row, "", "");
+                std::fprintf(stderr, "owner-presence schema=4 reason=%s explicit_pair=%u valid=%u\n", reason,
                     static_cast<unsigned>(present), static_cast<unsigned>(valid));
                 check(json, valid);
                 const auto path = f.root / L"presence.json";
@@ -3473,25 +3477,12 @@ void protectedQueueCandidate() {
                 unsigned rewritten = 0;
                 std::string serialized;
                 DesktopUploadQueueService standard(path, f.root, [&](const auto&, const auto&, auto bytes) { ++rewritten; serialized = bytes; return true; });
-                assert(standard.load() == valid && rewritten == (valid && legacy ? 1U : 0U));
+                assert(standard.load() == valid && rewritten == 0U);
                 if (valid) {
                     assert(standard.items().size() == 1 && standard.items()[0].safeReason == reason);
                     const bool owned = std::string_view(owners).find("11111111") != std::string_view::npos;
                     assert(standard.items()[0].ownerUserId == (owned ? "11111111-1111-4111-8111-111111111111" : ""));
                     assert(standard.items()[0].ownerWorkspaceId == (owned ? "22222222-2222-4222-8222-222222222222" : ""));
-                    if (legacy) {
-                        check(serialized, true);
-                        const auto coldPath = f.root / L"presence-cold.json";
-                        f.write(coldPath, CustodyBytes(serialized.begin(), serialized.end()));
-                        DesktopUploadQueueService cold(coldPath, f.root, [&](const auto&, const auto&, auto) { assert(false); return false; });
-                        assert(cold.load() && cold.items().size() == 1);
-                        assert(cold.items()[0].safeReason == reason && cold.items()[0].ownerUserId == standard.items()[0].ownerUserId &&
-                            cold.items()[0].ownerWorkspaceId == standard.items()[0].ownerWorkspaceId);
-                        const auto& retained = cold.items()[0];
-                        assert(retained.localRecordingId == "presence" && retained.directoryId == "directory" && retained.sessionId == "session");
-                        assert(retained.packageDirectory == f.root / L"package" && retained.status == UploadQueueStatus::quarantined);
-                        assert(!retained.attempts && retained.acceptedBytes == (std::array<std::uint64_t, 3>{}));
-                    }
                 } else {
                     assert(standard.items().empty() && !std::filesystem::exists(path));
                     std::ifstream preserved((std::filesystem::path(path) += ".quarantine"), std::ios::binary); assert(preserved);
@@ -3516,13 +3507,13 @@ void protectedQueueCandidate() {
             assert(CustodyOwnedMemory::usedBytes() == baseline);
         }
     }
-    // Preserve legacy optional omission and nested extensions; this is not a
-    // closed metadata schema. Escaped owner UUIDs remain raw-ASCII invalid.
+    // The current ledger is a closed schema: a row that omits a key or carries a
+    // nested extension is refused. Escaped owner UUIDs remain raw-ASCII invalid.
     for (const auto key : {"meeting_id", "media_revision_id", "upload_session_id", "server_status", "processing_status", "media_revision_status", "updated_at_ms"}) {
         const auto begin = item.find(std::string("\"") + key + "\":"); assert(begin != std::string::npos);
         const auto end = item.find(',', begin);
         const auto token = item.substr(begin, (end == std::string::npos ? item.size()-1 : end) - begin);
-        check(ledger(replace(item, token, "\"extra\":{" + token + "}"), operation, ack), true, key);
+        check(ledger(replace(item, token, "\"extra\":{" + token + "}"), operation, ack), false);
         for (const auto invalid : {"null", "{}", "-1"})
             check(ledger(replace(item, token, std::string("\"") + key + "\":" + invalid), operation, ack), false);
     }
@@ -3557,18 +3548,18 @@ void protectedQueueCandidate() {
         check(ledger(replace(item, R"(\u043f\u0430\u043f\u043a\u0430-\ud83d\ude00)", path), operation, ack), false);
     check(ledger(replace(item, R"(C:\\synthetic\\\u043f\u0430\u043f\u043a\u0430-\ud83d\ude00)", "../outside"), operation, ack), true);
     check(replace(full, "\"updated_at_ms\":17", "\"updated_at_ms\":999999999999999999"), true);
-    for (const bool legacy : {false, true}) {
-        // Compare the same v2/v3 fixture with the existing std aliases. The path
-        // belongs to this generated root so legacy load does not quarantine it.
+    {
+        // Compare the same v4 fixture with the existing std aliases. The path
+        // belongs to this generated root so the load does not quarantine it.
         Fixture f(CustodyRole::bootstrap, L"bootstrap");
         const auto package = f.root / L"package";
         const auto parityItem = replace(item, R"(C:\\synthetic\\\u043f\u0430\u043f\u043a\u0430-\ud83d\ude00)", package.generic_u8string());
-        const auto json = legacy ? std::string(R"({"schema_version":"desktop-upload-queue.v2","items":[)") + parityItem + "]}" : ledger(parityItem, operation, ack);
+        const auto json = ledger(parityItem, operation, ack);
         setup(f, {json});
         const auto path = f.root / L"comparison.json"; f.write(path, CustodyBytes(json.begin(), json.end()));
         unsigned rewritten = 0;
         DesktopUploadQueueService standard(path, f.root, [&](const auto&, const auto&, auto) { ++rewritten; return true; });
-        assert(standard.load() && rewritten == (legacy ? 1U : 0U)); // Legacy consumer alone requests a rewrite.
+        assert(standard.load() && rewritten == 0U);
         auto input = readInput(f); auto result = Candidate::read(*input.value, cancelled); assert(result.ok());
         const auto& a = result.value->get()->items()[0]; const auto& b = standard.items()[0];
         assert(std::string_view(a.localRecordingId) == b.localRecordingId && std::string_view(a.directoryId) == b.directoryId && std::string_view(a.sessionId) == b.sessionId);
@@ -3579,7 +3570,7 @@ void protectedQueueCandidate() {
         assert(std::string_view(a.serverStatus) == b.serverStatus && std::string_view(a.processingStatus) == b.processingStatus && std::string_view(a.mediaRevisionStatus) == b.mediaRevisionStatus);
         assert(result.value->get()->deletionOperations().size() == standard.deletionOperations().size());
         assert(result.value->get()->purgeAcknowledgements().size() == standard.localPurgeAcknowledgements().size());
-        if (!legacy) {
+        {
             const auto& op = result.value->get()->deletionOperations()[0]; const auto& old = standard.deletionOperations()[0];
             assert(std::string_view(op.operationId) == old.operationId && op.target == old.target && std::string_view(op.targetId) == old.targetId);
             assert(std::string_view(op.actorUserId) == old.actorUserId && std::string_view(op.workspaceId) == old.workspaceId && std::string_view(op.serverOrigin) == old.serverOrigin);
@@ -3590,7 +3581,7 @@ void protectedQueueCandidate() {
         }
     }
     {
-        // Real non-SSO strings/nested key sets, parser array scratch and growth
+        // Real non-SSO strings, parser array scratch and growth
         // of all three result vectors. Every operator-new ordinal is cut below;
         // semantic attribution of each ordinal still requires source review.
         std::string rows, operations, acks;
@@ -3598,9 +3589,6 @@ void protectedQueueCandidate() {
             auto row = replace(item, "recording-a", "recording-" + std::to_string(i));
             row = replace(row, R"(C:\\synthetic\\\u043f\u0430\u043f\u043a\u0430-\ud83d\ude00)", std::string(2048, 'p'));
             row = replace(row, "directory-a", std::string(200, 'd'));
-            const auto extra = std::string("\"extra\":{\"") + std::string(400, 'k') + "\":\"" + std::string(800, 'x') +
-                R"(","nested":{"a":[1,2,{"b":3}],"c":{"d":4,"e":5},"f":[]}},)";
-            row.insert(1, extra);
             if (i) { rows += ','; operations += ','; acks += ','; }
             rows += row;
             operations += replace(operation, "33333333", "3333333" + std::to_string(i));
