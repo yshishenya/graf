@@ -708,6 +708,105 @@ def _write_ready(fence, *, binding, evidence, now: datetime | None = None) -> by
     return raw
 
 
+CHAIN_VERIFIERS = ("backup_set", "restore", "retention", "resources", "runtime")
+CHAIN_STOPPERS = ("stop_writers", "drain")
+CHAIN_FIRST_ONLY = ("backup", "history_proof")
+
+
+def _chain_steps(steps, *, first: bool) -> list[str]:
+    """Names of the steps this run needs; refuse anything missing or extra up front.
+
+    The first period takes the copy and fixes T0, so it needs ``backup`` and the history
+    proof. After T0 no new copy may be started here, so those two must not be passed:
+    an existing verified set is re-checked instead.
+    """
+    _require(
+        isinstance(steps, dict) and all(callable(value) for value in steps.values()),
+        "activation_chain_steps_invalid",
+    )
+    required = [
+        *CHAIN_STOPPERS,
+        *(["backup"] if first else []),
+        *CHAIN_VERIFIERS,
+        *(["history_proof"] if first else []),
+    ]
+    _require(set(steps) == set(required), "activation_chain_steps_invalid")
+    return required
+
+
+async def _activation_chain(fence, *, steps, now: datetime | None = None) -> dict:
+    """The one ordered run that may end in a ready receipt; nothing else opens admission.
+
+    Order: close admission durably, stop the writers, drain the database, take the copy
+    (first period only), verify the two copies, restore and replay, check deletions,
+    check resources, read the runtime, then (first period) fix T0 and write ``ready``.
+    ``steps`` maps each name to an awaitable-returning callable; the real steps are
+    wired by the caller, so the order and the fail-closed rules here are testable alone.
+
+    Admission stays closed whenever anything fails: the state is revoked before the
+    first step and re-read after every step, and only ``_write_ready`` replaces it, as the
+    last action. A failed run leaves the writers stopped and the database as it was: it
+    never resumes anything itself, so the caller must resume explicitly. Failures carry
+    the failed step in ``.step``. ``now`` is for tests only.
+    """
+    _require(fence.exclusive, "activation_exclusive_required")
+    first = fence.initial_marker()["state"] == "never_started"
+    order = _chain_steps(steps, first=first)
+    fence.revoke()
+    _revoked(fence)
+    results: dict = {}
+
+    async def run(name):
+        try:
+            value = await steps[name]()
+        except ActivationHold as hold:
+            hold.step = name
+            raise
+        except Exception:
+            failure = ActivationHold(f"activation_chain_{name}_unverified")
+            failure.step = name
+            raise failure from None
+        _revoked(fence)  # A step must never leave admission open or the lock replaced.
+        results[name] = value
+
+    for name in order:
+        if name != "history_proof":
+            await run(name)
+    backup = results.get("backup")
+    if first:
+        _require(
+            isinstance(backup, dict) and isinstance(backup.get("manifest_sha256"), str),
+            "activation_chain_backup_invalid",
+        )
+        # The copy just taken must be the newest verified one, not an older leftover.
+        _require(
+            isinstance(results["backup_set"], dict)
+            and isinstance(results["backup_set"].get("latest"), dict)
+            and results["backup_set"]["latest"].get("manifest_sha256") == backup["manifest_sha256"],
+            "activation_chain_backup_not_latest",
+        )
+    moment = now or datetime.now(UTC)
+    binding, evidence = _ready_inputs(
+        backup_set=results["backup_set"],
+        restore=results["restore"],
+        retention=results["retention"],
+        resources=results["resources"],
+        runtime=results["runtime"],
+        now=moment,
+    )
+    if first:
+        await run("history_proof")
+        _create_initial(fence, started_at=moment, history_proof_sha256=results["history_proof"])
+        _revoked(fence)
+    raw = _write_ready(fence, binding=binding, evidence=evidence, now=moment)
+    return dict(
+        mode="first" if first else "reverify",
+        completed=[*order],
+        ready_receipt_sha256=hashlib.sha256(raw).hexdigest(),
+        original_connection_limit=(backup or {}).get("original_connection_limit"),
+    )
+
+
 def _revoked(fence):
     _require(fence.exclusive, "activation_exclusive_required")
     dev, ino = fence.identity()
