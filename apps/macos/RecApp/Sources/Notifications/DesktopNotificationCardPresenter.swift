@@ -42,7 +42,7 @@ public enum DesktopNotificationCardContent: Equatable, Sendable {
             else if count % 10 == 1 { ending = "секунду" }
             else if (2...4).contains(count % 10) { ending = "секунды" }
             else { ending = "секунд" }
-            return ("Встреча в \(name)", "Запись начнётся через \(count) \(ending). \(Self.recordingPromptHoldHint)")
+            return ("Встреча в \(name)", "Запись начнется через \(count) \(ending). \(Self.recordingPromptHoldHint)")
         case let .problem(title, message, _, _), let .preview(title, message): return (title, message)
         case .shortRecording: return ("", "Запись не сохранена — короче 30 секунд")
         }
@@ -92,7 +92,7 @@ public enum DesktopNotificationCardContent: Equatable, Sendable {
         }
     }
     /// Короткая подсказка в тексте карточки: почему отсчёт может стоять.
-    static let recordingPromptHoldHint = "Отсчёт стоит, пока вы на карточке."
+    static let recordingPromptHoldHint = "Отсчет стоит, пока вы на карточке."
     fileprivate var iconName: String? {
         switch self {
         case .meeting: return "calendar"

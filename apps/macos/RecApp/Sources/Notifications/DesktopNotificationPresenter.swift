@@ -417,7 +417,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
             let envelope = Envelope(epoch: authEpoch, identity: incident.id, kind: .problem,
                 deadline: now.addingTimeInterval(DesktopNotificationCardPresenter.noticeDisplayDuration),
                 content: .problem(title: "Запись требует вашего внимания",
-                    message: "Откройте запись в GRAF, чтобы проверить её сохранность и отправку.",
+                    message: "Откройте запись в GRAF, чтобы проверить ее сохранность и отправку.",
                     actionTitle: "Открыть запись", sessionID: incident.sessionID))
             envelope.sessionID = incident.sessionID
             pendingProblems.removeValue(forKey: incident.id)

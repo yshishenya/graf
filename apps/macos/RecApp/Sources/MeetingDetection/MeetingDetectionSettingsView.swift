@@ -12,9 +12,9 @@ public struct MeetingDetectionSettingsView: View {
     public static func ruleExplanation(for rule: AutomaticRecordingRule?) -> String? {
         switch rule {
         case .always:
-            return "«Всегда»: GRAF начинает запись сразу, как находит встречу в этих приложениях, без карточки и отсчёта."
+            return "«Всегда»: GRAF начинает запись сразу, как находит встречу в этих приложениях, без карточки и отсчета."
         case .ask:
-            return "«Записывать после отсчёта»: GRAF покажет карточку на 8 секунд, и запись начнётся сама, если вы не откажетесь."
+            return "«Записывать после отсчета»: GRAF покажет карточку на 8 секунд, и запись начнется сама, если вы не откажетесь."
         case .never:
             return "«Никогда»: GRAF не записывает встречи в этих приложениях сам. Начать запись можно вручную."
         case nil:
