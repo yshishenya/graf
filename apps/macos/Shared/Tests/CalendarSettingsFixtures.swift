@@ -161,16 +161,6 @@ enum CalendarSettingsFixtures {
         ]
     }
 
-    static func activeRecordingInvariant(embeddedLoaded: Bool = true) -> NativeShellInvariant {
-        NativeShellInvariant(
-            recordVisible: true,
-            stopVisible: true,
-            uploadTruthVisible: true,
-            focusCanReachStop: true,
-            embeddedSurfaceLoaded: embeddedLoaded
-        )
-    }
-
     static func recoveredQueueItem(
         id: String = "calendar-recovered-item",
         state: UploadItemState = .queued,
