@@ -2643,6 +2643,7 @@ def _render_available_playback(*, playback: PlaybackReviewState, speakers_state:
             </div>
             <button type="button" class="playback-round" data-playback-comment aria-label="Комментарии" title="Комментарий"{' hidden' if not comments_available else ''}>{_ui_icon("comment")}</button>
             {speaker_manager}
+            <button type="button" class="playback-round" data-playback-shortcuts-open aria-haspopup="dialog" aria-label="Горячие клавиши плеера" title="Горячие клавиши плеера">{_ui_icon("keyboard")}</button>
           </div>
           <div class="playback-controls" aria-label="Управление воспроизведением">
             <button type="button" class="playback-round" data-playback-skip="-15" aria-label="Назад на 15 секунд" title="Назад на 15 секунд (←)">{_ui_icon("back-15")}</button>
@@ -2674,6 +2675,18 @@ def _render_available_playback(*, playback: PlaybackReviewState, speakers_state:
         <dialog class="playback-interval-dialog" data-timeline-interval-dialog aria-label="Интервалы речи">
           <form method="dialog"><button class="button quiet" type="submit" autofocus>Закрыть</button></form>
           <div data-timeline-interval-list></div>
+        </dialog>
+        <dialog class="playback-shortcuts-dialog" data-playback-shortcuts-dialog aria-labelledby="playback-shortcuts-title">
+          <h2 id="playback-shortcuts-title">Горячие клавиши плеера</h2>
+          <dl class="playback-shortcuts-list">
+            <dt><kbd>Пробел</kbd></dt><dd>Воспроизвести или поставить на паузу</dd>
+            <dt><kbd>←</kbd></dt><dd>Назад на 15 секунд</dd>
+            <dt><kbd>→</kbd></dt><dd>Вперед на 15 секунд</dd>
+            <dt><kbd>Shift</kbd> + <kbd>←</kbd></dt><dd>К предыдущей реплике</dd>
+            <dt><kbd>Shift</kbd> + <kbd>→</kbd></dt><dd>К следующей реплике</dd>
+          </dl>
+          <p class="playback-shortcuts-note">Клавиши не работают, пока курсор в поле ввода или открыто меню.</p>
+          <form method="dialog" class="dialog-actions"><button class="button primary" type="submit" autofocus>Закрыть</button></form>
         </dialog>
         <span class="sr-only" data-playback-listen-status role="status"></span>
       </section>

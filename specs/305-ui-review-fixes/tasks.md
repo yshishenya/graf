@@ -34,6 +34,15 @@ Feature: 305. Lane: high-risk. Source: [spec.md](spec.md), [plan.md](plan.md). U
 - [ ] T010 Живая проверка GRAF Dev: меню, ⌘Q и микрофон во время записи выполнены 2026-12-13; карточка отсчёта, 5xx и Windows не выполнены, см. validation.md. (Issue #8318)
 - [ ] T011 Required GitHub-проверки на точном SHA PR (governance-fast, macos-pr, pr-metadata); убедиться по `scripts/validate-pr-checks.py`.
 
+## Phase 7: Продолжение по кабинету (находки Д16, Н3, Н4)
+
+Добавлено после первых слайсов, когда обнаружилось, что часть находок ревью осталась без исправления. Основание: `docs/ui-review-2026-12-12/README.md`, раздел 10.
+
+- [X] T030 [US2] Единое окно подтверждения на `<dialog>` вместо `window.confirm` (находки Д16 и Н4): новый `apps/server/src/twobrain_rec_server/cabinet/static/cabinet/confirm-dialog.js` (роль `alertdialog`, подписи, фокус на безопасной кнопке, Escape, возврат фокуса, очередь вопросов), подключение в `cabinet/templates/cabinet/base.html`, замена вызовов в `summary-sharing.js`, `settings-autosave.js`, `js/60-summary-formats.js`, `js/90-settings.js` (пересобран `cabinet.js`), подтверждение отключения способа входа через `data-confirm`. Тесты: `tests/browser/confirm-dialog.test.cjs`, `tests/browser/sharing-owner.test.cjs` (тёмные прогоны идут через новое окно), `tests/contract/test_cabinet_confirm_dialog_contract.py`. Запасной путь на системное окно оставлен только на случай, если сам скрипт не загрузился. Issue: umbrella #8309.
+- [X] T031 [US2] Поиск по тексту расшифровки на странице встречи (находка Н3, поиск без серверного маршрута): `static/cabinet/transcript-search.js`, форма в `cabinet/templates/cabinet/pages/meeting_detail_content.html`, стили в `cabinet.css`. Ищет по уже показанному тексту, разметку не меняет, подсвечивает через CSS Custom Highlight API. Тесты: `tests/browser/transcript-search.test.cjs`, `tests/unit/test_cabinet_web_shell.py`. Переименование спикера прямо в тексте НЕ сделано (отдельный срез). Issue: umbrella #8309.
+- [X] T032 [US2] Подсказка по горячим клавишам плеера записи (находка Н4): кнопка и окно в `cabinet/rendering.py` (`_render_available_playback`), открытие в `js/70-meeting-detail-ui.js`, значки Lucide `keyboard`, `chevron-up`, `chevron-down` в `cabinet/templates/cabinet/components/icons.html` и `docs/third-party-notices.md`. Тест: `tests/unit/test_cabinet_web_shell.py`. Issue: umbrella #8309.
+- [X] T033 [US2] Список встреч без мигания при поиске и смене фильтра (находка Д13, вторая половина): `js/20-meeting-list-core.js` (`showMeetingListLoading` оставляет прежние строки), правило в `cabinet.css` (строки тускнеют, заставка сворачивается в подпись для чтения с экрана). Редкий опрос списка (1, 3, 10 с) уже был: добавлен тест смены интервала. Тесты: `tests/browser/meeting-list-search-loading.test.cjs`, `tests/unit/test_cabinet_web_shell.py::test_meeting_list_polling_slows_down_the_longer_it_waits`. Issue: umbrella #8309.
+
 ## Dependencies
 
 T001–T008 независимы по файлам. T009 после T001–T008. T010 после T009 и разрешённого обновления стенда. T011 после push.
