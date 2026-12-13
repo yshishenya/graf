@@ -61,7 +61,7 @@ from twobrain_rec_server.db.models import (
 
 MRC_UNRESOLVED_NOTICE = (
     "Проверяем результат предыдущего списания. "
-    "Новый платёж не будет создан до завершения проверки"
+    "Новый платеж не будет создан до завершения проверки"
 )
 MRC_CHECK_RESULT_ACTION = (
     'data-billing-primary href="/billing/history#billing-help">Проверить результат</a>'
@@ -507,7 +507,7 @@ def test_expired_pending_renewal_can_be_revoked_without_canceling_payment(client
     assert "Доступ сохранится до окончания оплаченного периода" not in canceled.text
     assert MRC_UNRESOLVED_NOTICE in canceled.text
     assert MRC_CHECK_RESULT_ACTION in canceled.text
-    assert "Новые автоматические попытки запрещены; прежний платёж продолжает проверяться" in canceled.text
+    assert "Новые автоматические попытки запрещены; прежний платеж продолжает проверяться" in canceled.text
     assert "Выбрать тариф" not in canceled.text
 
     restored_at = datetime.now(UTC)

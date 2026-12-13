@@ -1054,12 +1054,12 @@ def _renewal_notice(subscription, *, unresolved=False):
     if unresolved:
         message = (
             "Проверяем результат предыдущего списания. "
-            "Новый платёж не будет создан до завершения проверки"
+            "Новый платеж не будет создан до завершения проверки"
         )
         if not subscription.recurring_allowed:
             message += (
                 ". Автопродление отключено. Новые автоматические попытки запрещены; "
-                "прежний платёж продолжает проверяться"
+                "прежний платеж продолжает проверяться"
             )
         return message, "/billing/history#billing-help", "Проверить результат"
     resolution = subscription.renewal_resolution if subscription else None
@@ -4642,7 +4642,7 @@ async def _render_purchase_quote(request, tenant_scope, principal, db, bound_quo
             "quote_id": str(bound_quote.id),
             "return_to": "overview" if return_to == "overview" else "",
             "purpose": bound_quote.purpose,
-            "title": "Изменение объёма хранения"
+            "title": "Изменение объема хранения"
             if bound_quote.purpose != "early_renewal"
             else "Досрочное продление",
             "capacity_label": _capacity_label(value["target_capacity_bytes"]),
@@ -4843,7 +4843,7 @@ async def preview_early_renewal(
             )
         )
         if method is None:
-            raise PurchaseError("Сохранённая карта недоступна. Откройте обычную оплату тарифа")
+            raise PurchaseError("Сохраненная карта недоступна. Откройте обычную оплату тарифа")
         base = (await _approved_personal_catalog(db, now=now)).get(subscription.cycle)
         if base is None:
             raise PurchaseError("Цена временно недоступна")
@@ -4934,7 +4934,7 @@ async def _reserve_purchase_promo(db, *, quote_snapshot, workspace_id, invoice, 
         or campaign.campaign_version != quote_snapshot.get("campaign_version")
         or campaign.discount_percent != quote_snapshot.get("discount_percent")
     ):
-        raise PurchaseError("Промокод изменился. Проверьте расчёт заново")
+        raise PurchaseError("Промокод изменился. Проверьте расчет заново")
     policy = campaign.policy_snapshot or {}
     if operation.kind not in policy.get("purposes", ["initial_checkout"]) or policy.get(
         "workspace_id"
@@ -5032,7 +5032,7 @@ async def confirm_billing_purchase(
             "storage_schedule",
             "early_renewal",
         }:
-            raise PurchaseError("Расчёт недоступен. Откройте новую покупку")
+            raise PurchaseError("Расчет недоступен. Откройте новую покупку")
         if bound.purpose == "early_renewal":
             recovery_url = "/billing#billing-renewal-settings"
         else:
@@ -5068,7 +5068,7 @@ async def confirm_billing_purchase(
         )
         value = bound.snapshot
         if utc(datetime.fromisoformat(value["ends_at"])) <= now:
-            raise PurchaseError("Оплаченный период закончился. Откройте новый расчёт")
+            raise PurchaseError("Оплаченный период закончился. Откройте новый расчет")
         base = (await _approved_personal_catalog(db, now=now)).get(value["cycle"])
         if base is None:
             raise PurchaseError("Цена временно недоступна")
@@ -5080,18 +5080,18 @@ async def confirm_billing_purchase(
             if value.get("catalog_snapshot") != catalog.as_dict() or value.get(
                 "storage_price_snapshot"
             ) != storage_price_snapshot(price):
-                raise PurchaseError("Цена изменилась. Проверьте расчёт заново")
+                raise PurchaseError("Цена изменилась. Проверьте расчет заново")
         else:
             price = prices.get((value["target_capacity_bytes"], value["cycle"]))
             if (
                 value["next_storage_price"] != storage_price_snapshot(price)
                 or value["base_catalog_snapshot"] != base.as_dict()
             ):
-                raise PurchaseError("Цена изменилась. Проверьте расчёт заново")
+                raise PurchaseError("Цена изменилась. Проверьте расчет заново")
             for segment in value["storage_segments"]:
                 current_price = prices.get((segment["capacity_bytes"], segment["cycle"]))
                 if current_price is None or str(current_price.id) != segment["catalog_version_id"]:
-                    raise PurchaseError("Цена изменилась. Проверьте расчёт заново")
+                    raise PurchaseError("Цена изменилась. Проверьте расчет заново")
         if bound.purpose == "early_renewal":
             await cancel_unsent_renewals(
                 db, workspace_id=tenant_scope.workspace_id, reason="early_renewal_selected"
@@ -5150,7 +5150,7 @@ async def confirm_billing_purchase(
                     return response
                 return await _purchase_error_page(
                     request, tenant_scope, principal, db, str(exc),
-                    action_url="/billing/storage", action_label="Вернуться к выбору объёма",
+                    action_url="/billing/storage", action_label="Вернуться к выбору объема",
                 )
             await db.commit()
             return _control_result_redirect(return_to, section="storage", result="scheduled")
@@ -5194,7 +5194,7 @@ async def confirm_billing_purchase(
             )
             key = read_billing_encryption_key(settings.credential_encryption_key_file)
             if method is None or key is None or method.key_version != "billing-v1":
-                raise PurchaseError("Сохранённая карта недоступна")
+                raise PurchaseError("Сохраненная карта недоступна")
             provider_ref = open_provider_reference(method.encrypted_provider_ref, key)
         planned_fields = _planned_service_snapshot_fields(
             now=now, subscription=subscription, cycle=value["cycle"],
@@ -5338,7 +5338,7 @@ async def confirm_billing_purchase(
         message = (
             str(exc)
             if isinstance(exc, (PurchaseError, PromoError))
-            else "Покупка не создана. Проверьте условия и повторите расчёт"
+            else "Покупка не создана. Проверьте условия и повторите расчет"
         )
         if return_to == "overview":
             request.state.storage_preview_error = message
@@ -5400,7 +5400,7 @@ async def cancel_storage_selection(
         if return_to == "overview":
             return _control_result_redirect(return_to, section="storage", result="conflict")
         return await _purchase_error_page(
-            request, tenant_scope, principal, db, "Объём уже изменился. Проверьте текущий выбор"
+            request, tenant_scope, principal, db, "Объем уже изменился. Проверьте текущий выбор"
         )
     if subscription.next_capacity_bytes is None:
         return _control_result_redirect(return_to, section="storage", result="schedule_canceled")
@@ -5429,7 +5429,7 @@ async def cancel_storage_selection(
             return response
         return await _purchase_error_page(
             request, tenant_scope, principal, db, str(exc),
-            action_url="/billing/storage", action_label="Вернуться к выбору объёма",
+            action_url="/billing/storage", action_label="Вернуться к выбору объема",
         )
     await db.commit()
     return _control_result_redirect(return_to, section="storage", result="schedule_canceled")
@@ -5647,7 +5647,7 @@ async def _resume_renewal_snapshot(db, *, subscription, now, operations=None):
         )
     )
     if method is None:
-        raise PurchaseError("Нужна подтверждённая сохранённая карта")
+        raise PurchaseError("Нужна подтвержденная сохраненная карта")
     return {
         "catalog_snapshot": catalog.as_dict(),
         "storage_price_snapshot": storage_price_snapshot(storage_price),

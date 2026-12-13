@@ -1542,7 +1542,7 @@ def test_paid_period_consumes_only_its_storage_choice_and_rejects_stale_cancel(
     stale = client.post("/billing/storage/cancel-selection", headers=headers,
                         data={"selection_version": "0"}, follow_redirects=False)
     assert stale.status_code == 409
-    assert "Объём уже изменился" in stale.text
+    assert "Объем уже изменился" in stale.text
 
 
 @pytest.mark.parametrize(
