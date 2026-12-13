@@ -31,6 +31,7 @@
             <div><dt>Номер</dt><dd>{{ invoice.safe_number }}</dd></div>
             <div><dt>Дата создания платежа</dt><dd>{{ invoice.created_at_label|default("Дата не указана", true) }}</dd></div>
             {% if invoice.service_period_label|default(None) %}<div><dt>Точный оплаченный срок</dt><dd>{{ invoice.service_period_label }}</dd></div>{% endif %}
+            {% if invoice.planned_service_period_label|default(None) and invoice.planned_service_period_label != invoice.service_period_label %}<div><dt>Запланированный срок счета</dt><dd>{{ invoice.planned_service_period_label }}</dd></div>{% endif %}
             {% if invoice.discount_label %}<div><dt>Скидка</dt><dd>{{ invoice.discount_label }}</dd></div>{% endif %}
             {% if invoice.payment_method_label %}<div><dt>Способ оплаты</dt><dd>{{ invoice.payment_method_label }}</dd></div>{% endif %}
             {% if invoice.receipt_contact_label %}<div><dt>Адрес для чека</dt><dd>{{ invoice.receipt_contact_label }}</dd></div>{% endif %}

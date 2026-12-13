@@ -4041,6 +4041,9 @@ async def start_billing_checkout(
             await db.flush()
         accept_base_price(subscription, catalog_snapshot.as_dict(), storage_price_snapshot(storage_price))
         accept_storage_price(subscription, storage_price_snapshot(storage_price))
+        planned_fields = _planned_service_snapshot_fields(
+            now=now, subscription=subscription, cycle=preview.cycle
+        )
         consent_at = datetime.now(UTC).isoformat()
         operation = BillingOperation(
             id=intent.operation_id,
@@ -4065,6 +4068,7 @@ async def start_billing_checkout(
                 "quote_id": str(bound_quote.id),
                 "purchase_schema": 2,
                 "purchase_purpose": "initial_checkout",
+                **planned_fields,
                 "provider_shop_id": settings.billing_yookassa_shop_id,
                 "provider_environment": settings.billing_yookassa_environment,
                 "recurring_authority_version": subscription.recurring_authority_version
@@ -4108,6 +4112,7 @@ async def start_billing_checkout(
                 "quote_id": str(bound_quote.id),
                 "purchase_schema": 2,
                 "purchase_purpose": "initial_checkout",
+                **planned_fields,
                 "provider_shop_id": settings.billing_yookassa_shop_id,
                 "provider_environment": settings.billing_yookassa_environment,
                 "recurring_authority_version": subscription.recurring_authority_version
@@ -4332,6 +4337,13 @@ async def billing_history_page(
                     )
                     if snapshot.get("service_starts_at") and snapshot.get("service_ends_at")
                     else None,
+                    "planned_service_period_label": (
+                        _billing_datetime_label(snapshot.get("planned_service_starts_at"))
+                        + " — "
+                        + _billing_datetime_label(snapshot.get("planned_service_ends_at"))
+                    )
+                    if snapshot.get("planned_service_starts_at") and snapshot.get("planned_service_ends_at")
+                    else None,
                     "discount_label": (
                         f"Скидка {snapshot.get('discount_percent')}%"
                         if isinstance(snapshot.get("discount_percent"), int)
@@ -4383,6 +4395,41 @@ def _invoice_capacity_label(snapshot: Mapping[str, object]) -> str | None:
         if type(value) is int and value > 0:
             return _capacity_label(value)
     return None
+
+
+def _planned_service_snapshot_fields(
+    *,
+    now: datetime,
+    subscription: WorkspaceSubscription | None,
+    cycle: object,
+    segments: object = None,
+) -> dict[str, str | None]:
+    if isinstance(segments, list):
+        intervals = [
+            (item.get("starts_at"), item.get("ends_at"))
+            for item in segments
+            if isinstance(item, dict)
+            and isinstance(item.get("starts_at"), str)
+            and isinstance(item.get("ends_at"), str)
+        ]
+        if intervals:
+            return {
+                "planned_service_starts_at": min(item[0] for item in intervals),
+                "planned_service_ends_at": max(item[1] for item in intervals),
+                "purchased_duration": str(cycle),
+            }
+    if cycle not in {"month", "year"}:
+        return {"planned_service_starts_at": None, "planned_service_ends_at": None}
+    starts_at = (
+        max(now, subscription.paid_through)
+        if subscription is not None and subscription.paid_through is not None
+        else now
+    )
+    return {
+        "planned_service_starts_at": starts_at.isoformat(),
+        "planned_service_ends_at": _add_paid_interval(starts_at, cycle).isoformat(),
+        "purchased_duration": cycle,
+    }
 
 
 def _invoice_period_labels(starts_at: object, ends_at: object) -> tuple[str | None, str | None]:
@@ -4474,6 +4521,9 @@ async def billing_invoice_detail_page(
     short_period, exact_period = _invoice_period_labels(
         snapshot.get("service_starts_at"), snapshot.get("service_ends_at")
     )
+    planned_short_period, planned_exact_period = _invoice_period_labels(
+        snapshot.get("planned_service_starts_at"), snapshot.get("planned_service_ends_at")
+    )
     segments = snapshot.get("storage_segments")
     content = _page_shell(
         "Платеж",
@@ -4514,6 +4564,8 @@ async def billing_invoice_detail_page(
             else None,
             "service_period_short_label": short_period,
             "service_period_label": exact_period,
+            "planned_service_period_short_label": planned_short_period,
+            "planned_service_period_label": planned_exact_period,
             "status_label": _invoice_status_label(invoice.status),
             "discount_label": (
                 f"Скидка {snapshot.get('discount_percent')}%"
@@ -5144,8 +5196,13 @@ async def confirm_billing_purchase(
             if method is None or key is None or method.key_version != "billing-v1":
                 raise PurchaseError("Сохранённая карта недоступна")
             provider_ref = open_provider_reference(method.encrypted_provider_ref, key)
+        planned_fields = _planned_service_snapshot_fields(
+            now=now, subscription=subscription, cycle=value["cycle"],
+            segments=value.get("storage_segments"),
+        )
         snapshot = {
             **value,
+            **planned_fields,
             "purchase_schema": 2,
             "purchase_purpose": bound.purpose,
             "billing_actor_user_id": str(principal.user_id),

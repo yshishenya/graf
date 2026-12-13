@@ -29,6 +29,7 @@ from twobrain_rec_server.billing.catalog import (
     PlanCatalogSnapshot,
     validate_plan_version,
 )
+from twobrain_rec_server.billing.entitlements import _add_paid_interval
 from twobrain_rec_server.billing.events import enqueue_billing_notification
 from twobrain_rec_server.billing.notifications import BillingNotification
 from twobrain_rec_server.billing.operations import (
@@ -277,6 +278,12 @@ def _snapshot(
         "recurring_authority_version": subscription.recurring_authority_version,
         "paid_through_at": paid_through.isoformat() if paid_through is not None else None,
         "purchased_duration": subscription.cycle,
+        "planned_service_starts_at": paid_through.isoformat() if paid_through is not None else None,
+        "planned_service_ends_at": (
+            _add_paid_interval(paid_through, subscription.cycle).isoformat()
+            if paid_through is not None
+            else None
+        ),
     }
 
 
