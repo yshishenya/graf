@@ -14,7 +14,7 @@
         <p class="muted">Используется для разрешенных вами оплат.</p>
         <p class="muted">Данные карты не проходят через GRAF.</p>
         <p class="muted" role="status">Замена карты пока недоступна.</p>
-        <details class="billing-coupon"><summary>Удалить способ оплаты</summary><p>{% if paid_until %}Оплаченный доступ сохранится до {{ paid_until }}.{% else %}Текущий доступ сохранится.{% endif %} Уже отправленный платеж продолжит проверяться.</p>{% if renewal_is_allowed %}<p>Сначала отключите автопродление.</p><a class="button quiet" href="/billing#billing-renewal-settings">Управлять автопродлением</a>{% else %}<form action="/billing/payment-method/delete" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<button class="button quiet" type="submit">Подтвердить удаление</button></form>{% endif %}</details>
+        <details class="billing-coupon"><summary>Удалить способ оплаты</summary><p>{% if paid_until %}Оплаченный доступ сохранится до {{ paid_until }}.{% else %}Текущий доступ сохранится.{% endif %} Уже отправленный платеж продолжит проверяться.</p>{% if renewal_is_allowed %}<p>Сначала отключите автопродление.</p><a class="button quiet" href="/billing/subscription">Управлять автопродлением</a>{% else %}<form action="/billing/payment-method/delete" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<button class="button quiet" type="submit">Подтвердить удаление</button></form>{% endif %}</details>
         {% else %}
         <p role="status">Сохраненного способа оплаты нет.</p>
         <p class="muted">Для автопродления карту можно сохранить при оплате в ЮKassa. Перед оплатой проверьте сумму и срок; оплаченный остаток сохранится. Данные карты не проходят через GRAF.</p>

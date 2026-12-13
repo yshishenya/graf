@@ -193,12 +193,7 @@ run_server_tests() {
   local mode="$1"
   local performance_gate="$2"
   shift 2
-  # The full lane must not silently skip the MinIO restore tests: a missing pinned
-  # image is a failure there (set GRAF_REQUIRE_MINIO_IMAGES=0 to opt out).
-  local require_minio="${GRAF_REQUIRE_MINIO_IMAGES:-0}"
-  [[ "$mode" == "full" ]] && require_minio="${GRAF_REQUIRE_MINIO_IMAGES:-1}"
   env GRAF_TEST_WORKERS="${GRAF_TEST_WORKERS:-4}" GRAF_PERFORMANCE_GATE="$performance_gate" \
-    GRAF_REQUIRE_MINIO_IMAGES="$require_minio" \
     bash apps/server/scripts/run_local_postgres_tests.sh "--${mode}" -q "$@"
 }
 

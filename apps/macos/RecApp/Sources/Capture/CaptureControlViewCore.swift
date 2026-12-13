@@ -441,7 +441,7 @@ public struct CaptureControlView: View {
             return DesktopDesignTokens.green
         case .warning:
             return DesktopDesignTokens.amber
-        case .danger, .recording:
+        case .danger:
             return DesktopDesignTokens.red
         case .muted, .neutral:
             return secondary

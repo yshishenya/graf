@@ -658,20 +658,26 @@ def test_subscription_page_names_the_real_charge_day(client, monkeypatch, tmp_pa
             return PAID_AT.astimezone(tz or UTC)
 
     monkeypatch.setattr(billing_routes, "datetime", BillingClock)
-    page = client.get("/billing", headers=opened.headers)
+    page = client.get("/billing/subscription", headers=opened.headers)
     assert page.status_code == 200, page.text
     first_attempt = format_user_datetime(PAID_THROUGH - timedelta(hours=72), show_zone=True)
     period_end = format_user_datetime(PAID_THROUGH, show_zone=True)
-    next_charge = re.search(r"Автопродление включено\. Следующее списание: (.*?)</p>", page.text, re.S)
+    next_charge = re.search(r"<dt>Следующее списание</dt><dd>(.*?)</dd>", page.text, re.S)
     assert next_charge is not None
     assert first_attempt in next_charge.group(1)
     assert period_end not in next_charge.group(1)
-    # FR-039/041: compact cutoff stays visible next to the exact time/zone line (F306: merged page).
-    paid_until = re.search(r"<p>Оплачено до <strong>(.*?)</strong></p>", page.text, re.S)
+    # FR-039/041: compact cutoff stays visible; exact time/zone are native details.
+    facts = re.search(r'<dl class="billing-order-summary billing-subscription-facts">(.*?)</dl>', page.text, re.S)
+    assert facts is not None
+    paid_until = re.search(r"<dt>Оплачено до</dt><dd><strong>(.*?)</strong></dd>", facts.group(1), re.S)
     assert paid_until is not None
     assert paid_until.group(1) == local_datetime(PAID_THROUGH).strftime("%d.%m.%Y")
     assert period_end not in paid_until.group(1)
-    exact_cutoff = re.search(r'<p class="muted">Точный срок доступа: (.*?)</p>', page.text, re.S)
+    conditions = re.search(r"(<details[^>]*>)\s*<summary>Способ оплаты, условия и история</summary>(.*?)</details>", page.text, re.S)
+    assert conditions is not None
+    assert "open" not in conditions.group(1)
+    assert "<details" not in conditions.group(2)
+    exact_cutoff = re.search(r"<dt>Точный срок доступа</dt><dd>(.*?)</dd>", conditions.group(2), re.S)
     assert exact_cutoff is not None
     assert exact_cutoff.group(1) == period_end
 

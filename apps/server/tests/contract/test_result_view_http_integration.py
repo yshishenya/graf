@@ -45,10 +45,7 @@ from twobrain_rec_server.db.models import (
 )
 from twobrain_rec_server.product_analytics import ingest
 
-pytestmark = [
-    pytest.mark.usefixtures("isolated_admission", "result_budget_ceiling"),
-    pytest.mark.serial_performance,
-]
+pytestmark = [pytest.mark.usefixtures("isolated_admission"), pytest.mark.serial_performance]
 
 
 async def _real_app(engine, *, ordinary=False):
@@ -448,7 +445,6 @@ def test_real_http_does_not_acknowledge_partial_or_unknown_pair_outcomes(
     _run(postgres_seeded_database_url, scenario, pool_size=3)
 
 
-@pytest.mark.exact_result_budget
 def test_get_checkout_timeout_preserves_product_and_foreign_pool_leases(
     postgres_seeded_database_url, http_period, monkeypatch,
 ):
@@ -794,7 +790,6 @@ def test_real_handler_rechecks_current_gate_at_each_pair_write_and_commit(
     _run(postgres_seeded_database_url, scenario, pool_size=3)
 
 
-@pytest.mark.exact_result_budget
 @pytest.mark.parametrize("failure", ["secret", "period", "database", "timeout"])
 def test_optional_phase_failure_keeps_the_product_page_and_cleans_tasks(
     postgres_seeded_database_url, http_period, monkeypatch, failure,
@@ -840,7 +835,6 @@ def test_optional_phase_failure_keeps_the_product_page_and_cleans_tasks(
     _run(postgres_seeded_database_url, scenario, pool_size=3)
 
 
-@pytest.mark.exact_result_budget
 @pytest.mark.parametrize("phase", ["fresh_digest", "rendered_digest", "valid_verifier"])
 def test_sync_budget_exhaustion_stops_before_processing_the_next_http_candidate(
     postgres_seeded_database_url, http_period, monkeypatch, phase,
@@ -940,10 +934,6 @@ def test_rendered_large_text_is_refused_before_extra_digest_even_if_fresh_db_tex
     _run(postgres_seeded_database_url, scenario, pool_size=3)
 
 
-# hour_near_total reads about 8 MB across three HTTP operations (page, renewal, admission).
-# It proves the size limits on the happy path, so it runs with the widened budget ceiling:
-# on a slow runner the real 2 s budget can refuse the renewal after the page was served.
-# Refusal by the real 2 s budget under size pressure is covered by the exact-budget tests.
 @pytest.mark.parametrize("envelope", ["field_exact", "field_above", "hour_near_total", "hour_above_total"])
 def test_http_inspection_renewal_and_pair_keep_original_size_limits(
     postgres_seeded_database_url, http_period, monkeypatch, envelope,
@@ -1093,7 +1083,6 @@ def test_authorized_nonowner_read_never_issues_or_admits_an_owner_proof(
     _run(postgres_seeded_database_url, scenario, pool_size=3)
 
 
-@pytest.mark.exact_result_budget
 @pytest.mark.parametrize("fault", [False, True])
 def test_real_commit_acknowledgement_and_idle_return_keep_pair_and_foreign_generation(
     postgres_seeded_database_url, http_period, monkeypatch, fault,

@@ -5105,12 +5105,16 @@ html[data-cabinet-js="ready"] .app-shell[data-cabinet-shell]:not(.is-rail-pinned
 .billing-plan-card__action { display: grid; gap: 8px; margin-top: auto; }
 .billing-plan-card__action .button { width: 100%; }
 
+.billing-subscription-page .settings-page__content { width: min(720px, 100%); }
 .billing-invoice-page .settings-page__content { width: min(720px, 100%); }
 .billing-invoice-page .billing-checkout-card { gap: 12px; padding: 16px 20px; }
 .billing-invoice-page .billing-order-summary > div { padding-block: 8px; }
 .billing-invoice-page .billing-checkout-card > p,
 .billing-invoice-page .billing-invoice-back { margin: 0; }
 .billing-invoice-page .billing-order-summary ul { margin: 0; padding-inline-start: 18px; }
+.billing-subscription-page .billing-checkout-card__heading h2 { margin: 0; }
+.billing-subscription-page .billing-checkout-card > p { margin: 0; }
+.billing-subscription-page .button { overflow-wrap: anywhere; }
 
 .billing-checkout-page .billing-page__content { width: min(620px, 100%); }
 .billing-checkout-card {
@@ -6329,87 +6333,3 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
 .public-reader .transcript .segment { font-size:16px; line-height:1.6; }
 .public-reader[data-source-changed=true] .primary-play { opacity:.5; }
 .public-reader__player audio[controls] { display:block; width:100%; }
-
-/* Единое окно подтверждения: общий вид с окном удаления, кнопка действия справа. */
-.confirm-dialog__message { white-space: pre-line; }
-.confirm-dialog .dialog-actions { flex-wrap: wrap; }
-
-/* Поиск по расшифровке на странице встречи. */
-.transcript-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 12px;
-}
-.transcript-search[hidden] { display: none; }
-.transcript-search__field { position: relative; display: block; flex: 1 1 220px; max-width: 420px; }
-.transcript-search__icon {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: 10px;
-  display: grid;
-  place-items: center;
-  color: var(--muted);
-  pointer-events: none;
-}
-.transcript-search__field input { padding-inline-start: 32px; }
-.transcript-search__count { min-width: 90px; color: var(--muted); font-size: var(--font-size-helper); }
-::highlight(transcript-search) { background-color: color-mix(in srgb, var(--amber) 35%, transparent); color: inherit; }
-::highlight(transcript-search-current) { background-color: var(--amber); color: var(--speaker-contrast-text); }
-@media (forced-colors: active) {
-  ::highlight(transcript-search) { background-color: Mark; color: MarkText; }
-  ::highlight(transcript-search-current) { background-color: Highlight; color: HighlightText; }
-}
-
-/* Подсказка по клавишам плеера записи. */
-.playback-shortcuts-dialog {
-  width: min(420px, calc(100vw - 32px));
-  max-height: 80dvh;
-  padding: 20px;
-  background: var(--panel);
-  color: var(--text);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-dialog);
-  box-shadow: var(--shadow-dialog);
-}
-.playback-shortcuts-dialog::backdrop { background: var(--overlay-backdrop); }
-.playback-shortcuts-dialog h2 { margin: 0 0 12px; font-size: var(--font-size-dialog-title); line-height: var(--line-height-tight); }
-.playback-shortcuts-list { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0 0 12px; }
-.playback-shortcuts-list dt { margin: 0; }
-.playback-shortcuts-list dd { margin: 0; color: var(--text); }
-.playback-shortcuts-list kbd {
-  display: inline-block;
-  min-width: 24px;
-  padding: 2px 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  font: inherit;
-  font-size: var(--font-size-helper);
-  text-align: center;
-}
-.playback-shortcuts-note { margin: 0 0 12px; color: var(--muted); font-size: var(--font-size-helper); }
-@media (prefers-contrast: more), (forced-colors: active) {
-  .playback-shortcuts-dialog { border-color: CanvasText; }
-}
-
-/* Пока идет поиск или смена фильтра, прежний список остается на месте и тускнеет:
-   скелетон не мигает, высота не прыгает. Подпись «Загружаем встречи…» читают с экрана вслух. */
-#meeting-list-region[aria-busy="true"] > [data-list-current-content]:not([hidden]) {
-  opacity: .55;
-  transition: opacity .15s ease-out;
-}
-#meeting-list-region[aria-busy="true"]:has(> [data-list-current-content]:not([hidden])) > .list-loading-state {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-@media (prefers-reduced-motion: reduce) {
-  #meeting-list-region[aria-busy="true"] > [data-list-current-content]:not([hidden]) { transition: none; }
-}

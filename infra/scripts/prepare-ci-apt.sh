@@ -198,14 +198,5 @@ if canonical != original:
     actual, final_metadata = checked_read(source, 16384, 'source')
     if actual != canonical or (final_metadata.st_uid, final_metadata.st_gid, final_metadata.st_mode) != (metadata.st_uid, metadata.st_gid, metadata.st_mode):
         fail('source write verification failed')
-# The runner image also lists packages.microsoft.com. Nothing in CI installs from it, but its CDN
-# sometimes answers "403 Forbidden", which fails every apt-get update (ffmpeg and Playwright run
-# one each) and loses a whole shard before any test runs. Dropping an unused source weakens no
-# check: signatures and checksums of the sources that stay are still verified by apt.
-for extra in sorted(source.parent.iterdir()):
-    if extra != source and extra.is_file() and not extra.is_symlink() and extra.stat().st_size <= 65536:
-        if b'packages.microsoft.com' in extra.read_bytes():
-            extra.unlink()
-            print('CI APT sources: removed unused ' + extra.name)
 print('CI APT sources: official Ubuntu HTTPS archives')
 PY

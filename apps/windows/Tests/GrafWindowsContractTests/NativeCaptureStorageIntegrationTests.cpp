@@ -4351,7 +4351,7 @@ void allocationFailurePreservesProjection() {
     assert(snapshot(fixture.root) == disk && !capture.localQueueComplete());
     assert(waitFor([&] { return capture.updateWorkDrained(); }));
     const bool failedAfterAck = !capture.localObservation().value && !capture.localObservation().complete;
-    const bool failedSummary = capture.custodySummary() == L"Защищенное локальное хранилище недоступно. Записи не изменены." &&
+    const bool failedSummary = capture.custodySummary() == L"Защищённое локальное хранилище недоступно. Записи не изменены." &&
         capture.custodyAttentionCount() == 1;
     capture.shutdown();
     assert(waitFor([&] { return NativeCaptureStorageTestPeer::released(capture); }));
@@ -4525,7 +4525,7 @@ void birthAndRestart() {
             if (!input.ok()) return false;
             auto queue = ProtectedUploadQueueCandidate::read(*input.value, cancellation);
             return queue.ok() && (*queue.value)->items().empty() && (*queue.value)->deletionOperations().empty()
-                && (*queue.value)->purgeAcknowledgements().empty();
+                && (*queue.value)->purgeAcknowledgements().empty() && !(*queue.value)->legacy();
         });
         assert(verified.get());
     }
@@ -4533,6 +4533,820 @@ void birthAndRestart() {
 }
 // Generated legacy input only: the ordinary writer captures JSON in memory;
 // neither load() nor a production protected owner is used to seed this root.
+struct MigrationReadModelSeed {
+    testing::GeneratedLegacyPackage package;
+    std::string ledger;
+};
+MigrationReadModelSeed seedMigrationReadModel(const std::filesystem::path& root, bool v3) {
+    return std::async(std::launch::async, [&] {
+        MigrationReadModelSeed result;
+        // Same explicit current-user protected DACL as FilesFixture. Inherited
+        // TEMP permissions are not valid native root/package custody fixtures.
+        HANDLE token = nullptr; assert(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token));
+        DWORD size = 0; GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+        std::vector<std::uint8_t> bytes(size);
+        assert(GetTokenInformation(token, TokenUser, bytes.data(), size, &size)); assert(CloseHandle(token));
+        LPWSTR sid = nullptr;
+        assert(ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(bytes.data())->User.Sid, &sid));
+        const auto sddl = std::wstring(L"D:P(A;OICI;FA;;;") + sid + L")"; LocalFree(sid);
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        assert(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr));
+        SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
+        assert(CreateDirectoryW(root.c_str(), &security));
+        assert(CreateDirectoryW((root / L"legacy-package").c_str(), &security));
+        LocalFree(descriptor);
+        result.package = testing::makeGeneratedLegacyPackage(root / L"legacy-package", 100);
+        // Add the existing optional v5 session field before taking the source
+        // snapshot; migration must copy these generated manifest bytes exactly.
+        { std::ifstream in(result.package.manifestPath, std::ios::binary); assert(in);
+          std::string manifest(std::istreambuf_iterator<char>(in), {}); in.close();
+          assert(!manifest.empty() && manifest.front() == '{');
+          manifest.insert(1, R"("sessionId":"legacy-session",)");
+          std::ofstream out(result.package.manifestPath, std::ios::binary); out << manifest; assert(out); }
+        std::string json;
+        DesktopUploadQueueService queue(root / L"unused.json", root,
+            [&](const auto&, const auto&, std::string_view bytes) { json.assign(bytes); return true; });
+        queue.setClock([] { return 1000; });
+        assert(queue.enqueue({"legacy-recording", "legacy-package", "legacy-session", result.package.packageDirectory,
+            UploadQueueStatus::needsAuth, {11, 22, 33}, 3, "auth_required",
+            "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"}));
+        const auto fields = DesktopApiClient::jsonObjectFields(json); assert(fields);
+        std::string items(fields->at("items"));
+        const std::string access = ",\"access_state\":null";
+        const auto at = items.find(access); assert(at != std::string::npos);
+        items.erase(at, access.size()); assert(items.find(access) == std::string::npos);
+        // Existing protectedQueueCandidate golden operation/ACK, unrelated to
+        // this local-only row: migration must preserve the entire ledger.
+        constexpr auto operation = R"({"operation_id":"33333333-3333-4333-8333-333333333333","target":"meeting","target_id":"44444444-4444-4444-8444-444444444444","actor_user_id":"11111111-1111-4111-8111-111111111111","workspace_id":"22222222-2222-4222-8222-222222222222","server_origin":"https:\/\/example.test","phase":3,"requested_at_ms":100,"updated_at_ms":200,"attempts":3,"next_attempt_at_ms":300,"receipt_request_id":"55555555-5555-4555-8555-555555555555","safe_reason":"accepted"})";
+        constexpr auto ack = R"({"task_id":"66666666-6666-4666-8666-666666666666","meeting_id":"44444444-4444-4444-8444-444444444444","acknowledged_at_ms":900})";
+        result.ledger = std::string("{\"schema_version\":\"desktop-upload-queue.") + (v3 ? "v3" : "v2") + "\",\"items\":" + items;
+        if (v3) result.ledger += std::string(",\"updated_at_ms\":1000,\"deletion_operations\":[") + operation +
+            "],\"purge_acknowledgements\":[" + ack + "]";
+        result.ledger += "}";
+        { std::ofstream out(root / L"desktop-upload-queue.v2", std::ios::binary); assert(out);
+          out.write(result.ledger.data(), static_cast<std::streamsize>(result.ledger.size())); assert(out); }
+        assert(!std::filesystem::exists(root / L".custody-v1"));
+        return result;
+    }).get();
+}
+bool prematureQueueGateRefused() {
+    bool allRefused = true;
+    enum class Case { early, late, noBootstrap, emptyBootstrapAfterCopy };
+    for (const auto scenario : {Case::early, Case::late, Case::noBootstrap, Case::emptyBootstrapAfterCopy}) {
+        Fixture fixture;
+        const auto seed = seedMigrationReadModel(fixture.root, true);
+        const auto cancel = std::make_shared<std::atomic<bool>>(false);
+        const auto service = fixture.root / L".custody-v1";
+        const auto gate = fixture.root / L"desktop-upload-queue.v2.quarantine";
+        const auto bootstrap = service / L"bootstrap";
+        const auto held = fixture.parent / L"held-bootstrap";
+        QueueGateCut cut{LR"(\\?\)" + gate.native(), {}, false};
+        std::filesystem::path envelope;
+        {
+            const auto prepared = ProtectedCustodyQueueMigration::prepare(fixture.root, cancel);
+            assert(prepared.ok());
+            const auto& current = (*prepared.value)->current();
+            assert(current.stage == CustodyMigrationStage::prepared && current.barrier);
+            envelope = service / L"migration-intent" / (L"block.0." + std::to_wstring(current.barrier->blockVersion));
+            assert(std::filesystem::file_size(envelope) == current.barrier->envelopeBytes);
+        }
+        if (scenario == Case::emptyBootstrapAfterCopy) {
+            // Denial at the native first publication, after real destination and copiedVerified commits.
+            queueGateCut = &cut;
+            const auto stopped = ProtectedCustodyMigration::open(fixture.root, cancel);
+            queueGateCut = nullptr;
+            assert(cut.fired && !stopped.ok() && stopped.nativeError == ERROR_WRITE_FAULT);
+            assert(!std::filesystem::exists(gate) && std::filesystem::exists(service / L"queue" / L"index.1"));
+            assert(CreateDirectoryW(held.c_str(), nullptr));
+            std::vector<std::filesystem::path> receipts;
+            for (const auto& file : std::filesystem::directory_iterator(bootstrap))
+                if (file.path().filename() != L"id.bin") receipts.push_back(file.path());
+            assert(receipts.size() >= 2);
+            for (const auto& receipt : receipts)
+                assert(MoveFileW(receipt.c_str(), (held / receipt.filename()).c_str()));
+        }
+        // An authentic Birth at the wrong point in the protocol is still an invalid gate.
+        copyQueueGate(envelope, gate);
+        if (scenario == Case::noBootstrap) assert(MoveFileW(bootstrap.c_str(), held.c_str()));
+        const auto before = snapshot(fixture.root);
+        if (scenario == Case::late) {
+            cut.staged = fixture.parent / L"late-gate";
+            assert(MoveFileW(gate.c_str(), cut.staged.c_str()));
+            queueGateCut = &cut;
+        }
+        bool opened = false;
+        CustodyFileError error = CustodyFileError::none;
+        {
+            const auto result = ProtectedCustodyMigration::open(fixture.root, cancel);
+            opened = result.ok();
+            error = result.error;
+        }
+        queueGateCut = nullptr;
+        assert(scenario != Case::late || cut.fired);
+        const auto after = snapshot(fixture.root);
+        const bool preserved = before == after &&
+            !std::filesystem::exists(service / L"legacy.originals") &&
+            (scenario != Case::noBootstrap || !std::filesystem::exists(bootstrap)) &&
+            after.at(L"desktop-upload-queue.v2") == sha256(seed.ledger);
+        std::fprintf(stderr, "PREMATURE_QUEUE_GATE case=%u opened=%u error=%u preserved=%u\n",
+            unsigned(scenario), unsigned(opened), unsigned(error), unsigned(preserved));
+        allRefused = allRefused && !opened && error == CustodyFileError::recoveryRequired && preserved;
+    }
+    return allRefused;
+}
+void nativeLegacyMigrationReadModel() {
+    const auto baseline = CustodyOwnedMemory::usedBytes();
+    for (const bool v3 : {true, false}) {
+        Fixture fixture;
+        const auto seed = seedMigrationReadModel(fixture.root, v3);
+        const auto original = snapshot(fixture.root);
+        const auto checkRows = [&](const auto& value, bool recovered) {
+            assert(value.items().size() == 1);
+            const auto& row = value.items()[0];
+            assert(row.localRecordingId == "legacy-recording" && row.directoryId == "legacy-package" && row.sessionId == "legacy-session");
+            assert(std::string_view(row.packageDirectory) == seed.package.packageDirectory.u8string());
+            assert(row.ownerUserId == "11111111-1111-4111-8111-111111111111" && row.ownerWorkspaceId == "22222222-2222-4222-8222-222222222222");
+            assert((row.acceptedBytes == std::array<std::uint64_t, 3>{11, 22, 33}) && row.attempts == 3);
+            assert(row.status == (recovered ? UploadQueueStatus::retry : UploadQueueStatus::needsAuth));
+            assert(row.safeReason == (recovered ? "auth_recovered" : "auth_required"));
+            assert(row.meetingId.empty() && row.mediaRevisionId.empty() && row.uploadSessionId.empty());
+            assert(row.serverStatus.empty() && row.processingStatus.empty() && row.mediaRevisionStatus.empty() && !row.accessState);
+            if (!recovered) assert(row.updatedAtMs == 1000 && value.updatedAtMs() == (v3 ? 1000 : 0));
+            assert(value.deletionOperations().size() == (v3 ? 1 : 0) && value.purgeAcknowledgements().size() == (v3 ? 1 : 0));
+            if (v3) {
+                const auto& op = value.deletionOperations()[0];
+                assert(op.operationId == "33333333-3333-4333-8333-333333333333" && op.target == DeletionTarget::meeting);
+                assert(op.targetId == "44444444-4444-4444-8444-444444444444" && op.actorUserId == row.ownerUserId && op.workspaceId == row.ownerWorkspaceId);
+                assert(op.serverOrigin == "https://example.test" && static_cast<unsigned>(op.phase) == 3);
+                assert(op.requestedAtMs == 100 && op.updatedAtMs == 200 && op.attemptCount == 3 && op.nextAttemptAtMs == 300);
+                assert(op.receiptRequestId == "55555555-5555-4555-8555-555555555555" && op.safeReason == "accepted");
+                const auto& ack = value.purgeAcknowledgements()[0];
+                assert(ack.taskId == "66666666-6666-4666-8666-666666666666" && ack.meetingId == op.targetId && ack.acknowledgedAtMs == 900);
+            }
+        };
+        const auto fixedFiles = [&] {
+            auto files = snapshot(fixture.root);
+            // Queue indices/blocks legitimately change after recovery. Its fixed
+            // identity and all bootstrap/history/package/original files do not.
+            for (auto it = files.begin(); it != files.end();) {
+                if (it->first.rfind(L".custody-v1\\queue\\", 0) == 0 && std::filesystem::path(it->first).filename() != L"id.bin")
+                    it = files.erase(it);
+                else ++it;
+            }
+            return files;
+        };
+        std::atomic<unsigned> wireCalls{0};
+        const DesktopHttpTransport::UploadSend wire = [&](const auto&, const auto&) {
+            ++wireCalls; return DesktopHttpTransport::UploadResponse{503, "{}"};
+        };
+        const DesktopHttpTransport::ProtectedUploadSend protectedWire = [&](const auto&, const auto&) {
+            ++wireCalls; return DesktopHttpTransport::ProtectedUploadResponse{503, "{}"};
+        };
+        CustodyContext nativeContext{};
+        std::uint64_t initialGeneration = 0, recoveredGeneration = 0;
+        std::string adoptedBytes;
+        Snapshot fixed;
+        {
+            NativeCapture capture(fixture.root, {std::make_shared<GeneratedAec>(), false}, wire, protectedWire);
+            capture.startStorageValidation();
+            assert(waitFor([&] { return NativeCaptureStorageTestPeer::ready(capture); }));
+            assert(NativeCaptureStorageTestPeer::opened(capture) && "native_startup_must_migrate_valid_legacy_before_ready_admission");
+            assert(NativeCaptureStorageTestPeer::generation(capture) == 0 && !NativeCaptureStorageTestPeer::projection(capture));
+            assert(!capture.localQueueComplete() && !capture.readiness().storageWritable);
+            assert(!capture.localObservation().value && !capture.localObservation().complete && !capture.updateWorkDrained());
+            assert(capture.record().reason == ReasonCode::storageUnavailable);
+            capture.pollUploads(); // The real startup ACK, not an injected projection.
+            initialGeneration = NativeCaptureStorageTestPeer::generation(capture); assert(initialGeneration);
+            const auto before = NativeCaptureStorageTestPeer::projection(capture); assert(before && !before->lastAuthenticatedContext()); checkRows(*before, false);
+            assert(capture.localQueueComplete() && capture.readiness().storageWritable && capture.localObservation().complete);
+            {
+                const auto work = NativeCaptureStorageTestPeer::storageWork(capture);
+                std::lock_guard<std::mutex> lock(work->mutex); nativeContext = work->context;
+            }
+            fixed = fixedFiles();
+            capture.recover(RecoveryTrigger::authRecovered);
+            capture.pollUploads();
+            assert(waitFor([&] { return NativeCaptureStorageTestPeer::resultReady(capture); }));
+            assert(NativeCaptureStorageTestPeer::projection(capture) == before && NativeCaptureStorageTestPeer::generation(capture) == initialGeneration);
+            assert(!capture.localObservation().complete);
+            capture.pollUploads(); // Physical commit/readback -> actual adoption.
+            const auto ticket = NativeCaptureStorageTestPeer::ticket(capture); assert(ticket);
+            assert(ticket->state == NativeCapture::QueueTicketState::committed && ticket->changed);
+            assert(ticket->baseGeneration == initialGeneration && ticket->targetGeneration == initialGeneration + 1);
+            recoveredGeneration = NativeCaptureStorageTestPeer::generation(capture); assert(recoveredGeneration == ticket->targetGeneration);
+            const auto after = NativeCaptureStorageTestPeer::projection(capture); assert(after && after != before && !after->lastAuthenticatedContext()); checkRows(*after, true);
+            assert(before->items()[0].status == UploadQueueStatus::needsAuth);
+            auto cancel = std::make_shared<std::atomic<bool>>(false);
+            const auto bytes = after->serialize(cancel); assert(bytes.ok());
+            adoptedBytes.assign(reinterpret_cast<const char*>(bytes.value->data()), bytes.value->size());
+            assert(fixedFiles() == fixed);
+            capture.shutdown();
+            assert(waitFor([&] { capture.pollUploads(); return capture.shutdownWorkDrained(); }));
+            assert(NativeCaptureStorageTestPeer::released(capture));
+        }
+        struct Identity {
+            CustodyContext bootstrap{}, package{}, intent{};
+            CustodyId transaction{};
+        };
+        std::optional<Identity> firstIdentity;
+        const auto verifyCold = [&] {
+            const auto disk = snapshot(fixture.root);
+            const auto identity = std::async(std::launch::async, [&] {
+                auto cancel = std::make_shared<std::atomic<bool>>(false);
+                Identity observed;
+                {
+                    auto opened = ProtectedCustodyStoreOwner::open(fixture.root, cancel); assert(opened.ok());
+                    auto owner = *opened.value;
+                    assert(owner->queueContext().storeId == nativeContext.storeId && owner->queueContext().objectId == nativeContext.objectId);
+                    assert(owner->queueContext().role == CustodyRole::queue && owner->queueGeneration() == recoveredGeneration);
+                    auto queue = owner->readQueueValue(cancel); assert(queue.ok()); checkRows(**queue.value, true);
+                    auto bytes = (*queue.value)->serialize(cancel); assert(bytes.ok());
+                    assert(std::string_view(reinterpret_cast<const char*>(bytes.value->data()), bytes.value->size()) == adoptedBytes);
+                    auto pair = owner->readPackage("legacy-package", cancel); assert(pair.ok());
+                    observed.package = (*pair.value)->current().context;
+                    assert(observed.package.storeId == nativeContext.storeId && observed.package.role == CustodyRole::packageState);
+                    for (const auto& slot : (*pair.value)->slots()) assert(slot.phase == CustodyPackagePhase::sealedNormal && slot.refCount == 3);
+                    {
+                        auto proof = LocalRecordingPackage::inspectProtected(fixture.root, *pair.value, "legacy-session", cancel); assert(proof.ok());
+                        const auto& evidence = (*proof.value)->evidence();
+                        assert(evidence.integrity == PackageIntegrity::valid && evidence.durationMs == seed.package.durationMs && evidence.manifestSessionMatched);
+                        assert(evidence.startedAtMs == seed.package.startedAtMs && evidence.stoppedAtMs == seed.package.stoppedAtMs &&
+                            evidence.displayTimezoneOffsetMinutes == seed.package.displayTimezoneOffsetMinutes && evidence.playback.decodedFrames);
+                    } // Release inspection member leases before the independent reader group.
+                    auto readers = openProtectedCustodyReaders(fixture.root, *pair.value, cancel); assert(readers.ok());
+                    for (unsigned slot = 0; slot != 2; ++slot) {
+                        const auto& state = (*pair.value)->slots()[slot];
+                        for (std::size_t i = 0; i != state.refCount; ++i) {
+                            const auto role = state.refs[i].role;
+                            assert(role == CustodyRole::manifest || role == CustodyRole::media || role == CustodyRole::playback);
+                            const auto source = role == CustodyRole::media ? L"media" : role == CustodyRole::playback ? L"playback" : L"manifest";
+                            const auto path = fixture.root / L"legacy-package" / L".custody-v1" / L"legacy.originals" / source;
+                            const auto longPath = path.native().substr(0, 4) == L"\\\\?\\" ? path : std::filesystem::path(L"\\\\?\\" + path.native());
+                            std::ifstream originalBytes(longPath, std::ios::binary); assert(originalBytes && state.refs[i].length);
+                            std::array<char, 65536> actual{}, expected{};
+                            auto* stream = readers.value->at(slot).at(i).stream.Get(); assert(stream);
+                            std::uint64_t done = 0;
+                            while (done < *state.refs[i].length) {
+                                const auto count = static_cast<ULONG>((std::min)(std::uint64_t{actual.size()}, *state.refs[i].length - done));
+                                ULONG got = 0; assert(stream->Read(actual.data(), count, &got) == S_OK && got == count);
+                                originalBytes.read(expected.data(), count); assert(originalBytes.gcount() == count);
+                                assert(std::memcmp(actual.data(), expected.data(), count) == 0); done += count;
+                            }
+                            assert(originalBytes.peek() == std::char_traits<char>::eof());
+                        }
+                    }
+                } // All ordinary owner/member leases released before discovery.
+                auto bootstrap = ProtectedCustodyBootstrapPair::read(fixture.root, cancel); assert(bootstrap.ok());
+                observed.bootstrap = (*bootstrap.value)->current().context;
+                assert(observed.bootstrap.storeId == nativeContext.storeId && observed.bootstrap.role == CustodyRole::bootstrap);
+                for (const auto& slot : (*bootstrap.value)->slots()) {
+                    assert(slot.mode == CustodyBootstrapMode::protectedStore && !slot.transactionId && !slot.subject && !slot.directory);
+                    assert(slot.queueObjectId == nativeContext.objectId);
+                }
+                auto input = ProtectedCustodyQueueInput::read(*bootstrap.value, cancel); assert(input.ok());
+                assert((*input.value)->indices().indices[(*input.value)->indices().selectedSlot].generation == recoveredGeneration);
+                const auto& payloads = (*input.value)->payloads();
+                const auto selected = (*input.value)->indices().selectedSlot;
+                assert(std::string_view(reinterpret_cast<const char*>(payloads[selected].data()), payloads[selected].size()) == adoptedBytes);
+                const auto other = 1U - selected;
+                assert(std::string_view(reinterpret_cast<const char*>(payloads[other].data()), payloads[other].size()) == seed.ledger);
+                auto candidate = ProtectedUploadQueueCandidate::read(*input.value, cancel); assert(candidate.ok()); checkRows(**candidate.value, true);
+                // No caller transaction: completed-history discovery authenticates
+                // its independent immutable Birth before strict current decode.
+                auto history = ProtectedCustodyMigrationPair::read(*bootstrap.value, cancel); assert(history.ok());
+                const auto& current = (*history.value)->current();
+                observed.intent = current.context; observed.transaction = current.transactionId;
+                for (const auto& slot : (*history.value)->slots()) {
+                    assert(slot.subject == CustodyMigrationSubject::queue && !slot.directory && slot.stage == CustodyMigrationStage::switched);
+                    assert(!slot.authorization && slot.barrier && slot.sourceCount == 1 && slot.sources[0].kind == CustodyMigrationSourceKind::ledger);
+                    assert(slot.transactionId == observed.transaction && slot.context.storeId == nativeContext.storeId && slot.context.role == CustodyRole::migrationIntent);
+                    assert(slot.sources[0].destinationObjectId == nativeContext.objectId && slot.sources[0].destinationGeneration == initialGeneration);
+                    assert(slot.sources[0].length == seed.ledger.size() && slot.sources[0].destinationLength == seed.ledger.size());
+                    assert(slot.sources[0].destinationSha256 && slot.sources[0].sha256 == *slot.sources[0].destinationSha256);
+                    assert(slot.sources[0].sha256 == sha256Digest(seed.ledger) && slot.barrier->objectId == current.context.objectId);
+                }
+                std::string barrierHash;
+                for (const auto byte : current.barrier->sha256) {
+                    barrierHash += "0123456789abcdef"[byte >> 4]; barrierHash += "0123456789abcdef"[byte & 15];
+                }
+                assert(disk.at(L"desktop-upload-queue.v2") == barrierHash);
+                assert(current.barrier->envelopeBytes == std::filesystem::file_size(fixture.root / L"desktop-upload-queue.v2"));
+                return observed;
+            }).get();
+            if (!firstIdentity) firstIdentity = identity;
+            else {
+                assert(identity.bootstrap.objectId == firstIdentity->bootstrap.objectId && identity.package.objectId == firstIdentity->package.objectId);
+                assert(identity.intent.objectId == firstIdentity->intent.objectId && identity.transaction == firstIdentity->transaction);
+            }
+            assert(snapshot(fixture.root) == disk && fixedFiles() == fixed);
+            const auto now = snapshot(fixture.root);
+            assert(now.at(L".custody-v1\\legacy.originals\\ledger") == sha256(seed.ledger));
+            for (const auto& names : {std::pair{L"manifest.json", L"manifest"}, std::pair{L"meeting-transcription.wav", L"media"}, std::pair{L"meeting-review.m4a", L"playback"}})
+                assert(now.at(std::wstring(L"legacy-package\\.custody-v1\\legacy.originals\\") + names.second) == original.at(std::wstring(L"legacy-package\\") + names.first));
+            assert(now.at(L"desktop-upload-queue.v2") == now.at(L"desktop-upload-queue.v2.quarantine") && now.at(L"desktop-upload-queue.v2") != sha256(seed.ledger));
+        };
+        verifyCold();
+        {
+            NativeCapture cold(fixture.root, {std::make_shared<GeneratedAec>(), false}, wire, protectedWire);
+            startAndAdopt(cold, recoveredGeneration); checkRows(*NativeCaptureStorageTestPeer::projection(cold), true);
+            assert(cold.localQueueComplete() && cold.readiness().storageWritable);
+            cold.shutdown(); assert(waitFor([&] { cold.pollUploads(); return cold.shutdownWorkDrained(); }));
+            assert(NativeCaptureStorageTestPeer::released(cold));
+        }
+        verifyCold();
+        assert(!wireCalls);
+        std::fprintf(stderr, "NATIVE_MIGRATION schema=%u adopted=1 recovery_committed=1 cold=1 both_history=1 originals_retained=1 generated_exact_bytes=1 real_network=0 device_audio=0\n", v3 ? 3U : 2U);
+    }
+    assert(waitFor([&] { return CustodyOwnedMemory::usedBytes() == baseline; }));
+}
+void nativeInitialBootstrapAmbiguityReadModel() {
+    const auto baseline = CustodyOwnedMemory::usedBytes();
+    {
+        Fixture fixture;
+        const auto seed = seedMigrationReadModel(fixture.root, true);
+        const auto original = snapshot(fixture.root);
+        InitialBootstrapAmbiguity cut;
+        cut.root = fixture.root;
+        cut.directory = fixture.root.native();
+        if (cut.directory.substr(0, 4) != L"\\\\?\\") cut.directory = L"\\\\?\\" + cut.directory;
+        cut.directory += L"\\.custody-v1\\bootstrap";
+        assert(!initialBootstrapAmbiguity && ioCut.load() == IoCut::none);
+        initialBootstrapAmbiguity = &cut;
+        std::atomic<unsigned> wireCalls{0};
+        const DesktopHttpTransport::UploadSend wire = [&](const auto&, const auto&) {
+            ++wireCalls; return DesktopHttpTransport::UploadResponse{503, "{}"};
+        };
+        const DesktopHttpTransport::ProtectedUploadSend protectedWire = [&](const auto&, const auto&) {
+            ++wireCalls; return DesktopHttpTransport::ProtectedUploadResponse{503, "{}"};
+        };
+        {
+            NativeCapture capture(fixture.root, {std::make_shared<GeneratedAec>(), false}, wire, protectedWire);
+            capture.startStorageValidation();
+            assert(waitFor([&] { return NativeCaptureStorageTestPeer::ready(capture); }));
+            assert(cut.qualified == 1 && cut.nativeCalls == 1 && cut.nativeReturns == 1 && cut.distorted == 1 && !cut.armed);
+            assert(!NativeCaptureStorageTestPeer::opened(capture));
+            {
+                const auto work = NativeCaptureStorageTestPeer::storageWork(capture);
+                std::lock_guard<std::mutex> lock(work->mutex); assert(work->error == CustodyFileError::recoveryRequired);
+            }
+            capture.pollUploads();
+            assert(!NativeCaptureStorageTestPeer::generation(capture) && !NativeCaptureStorageTestPeer::projection(capture));
+            assert(!capture.localQueueComplete() && !capture.readiness().storageWritable && !capture.localObservation().complete);
+            assert(!capture.localObservation().value && capture.record().reason == ReasonCode::storageUnavailable);
+            capture.shutdown(); assert(waitFor([&] { capture.pollUploads(); return capture.shutdownWorkDrained(); }));
+            assert(NativeCaptureStorageTestPeer::released(capture));
+        } // No first Native owner/worker survives into observation or recovery.
+        initialBootstrapAmbiguity = nullptr;
+        const auto ambiguous = snapshot(fixture.root);
+        std::async(std::launch::async, [&] {
+            auto cancel = std::make_shared<std::atomic<bool>>(false);
+            auto lease = ProtectedCustodyFiles::open(fixture.root, "", cut.bootstrap, CustodyFileAccess::readExisting); assert(lease.ok());
+            auto both = (*lease.value)->readValidatedMetadataPair(); assert(both.ok());
+            assert(both.value->selectedSlot == cut.slot);
+            for (unsigned slot = 0; slot != 2; ++slot) {
+                const auto& index = both.value->indices[slot];
+                auto plain = graf::windows::readMetadataValue(**lease.value, cut.bootstrap, index, cancel); assert(plain.ok());
+                auto value = readCustodyBootstrap({reinterpret_cast<const char*>(plain.value->data()), plain.value->size()},
+                    cut.bootstrap, index.generation, cut.queue.objectId); assert(value.ok());
+                assert(index.generation == cut.generation - (slot == cut.slot ? 0 : 1));
+                if (slot == cut.slot) assert(value.value->mode == CustodyBootstrapMode::protectedStore && !value.value->transactionId);
+                else assert(value.value->mode == CustodyBootstrapMode::migrating && value.value->transactionId == cut.transaction &&
+                    value.value->subject == CustodyMigrationSubject::queue && !value.value->directory);
+            }
+            auto intent = ProtectedCustodyFiles::open(fixture.root, "", cut.intent, CustodyFileAccess::readExisting); assert(intent.ok());
+            auto indices = (*intent.value)->readValidatedMetadataPair(); assert(indices.ok());
+            const auto& selected = indices.value->indices[indices.value->selectedSlot];
+            auto plain = graf::windows::readMetadataValue(**intent.value, cut.intent, selected, cancel); assert(plain.ok());
+            auto value = readCustodyMigration({reinterpret_cast<const char*>(plain.value->data()), plain.value->size()},
+                cut.intent, selected.generation, cut.transaction, CustodyMigrationSubject::queue, "");
+            assert(value.ok() && value.value->stage == CustodyMigrationStage::copiedVerified && value.value->barrier && !value.value->authorization);
+        }).get();
+        assert(snapshot(fixture.root) == ambiguous);
+        Snapshot completed;
+        for (unsigned restart = 0; restart != 2; ++restart) {
+            {
+                NativeCapture cold(fixture.root, {std::make_shared<GeneratedAec>(), false}, wire, protectedWire);
+                cold.startStorageValidation();
+                assert(waitFor([&] { return NativeCaptureStorageTestPeer::ready(cold); }));
+                assert(NativeCaptureStorageTestPeer::opened(cold) && !NativeCaptureStorageTestPeer::generation(cold));
+                assert(!NativeCaptureStorageTestPeer::projection(cold) && !cold.localQueueComplete() && !cold.readiness().storageWritable);
+                cold.pollUploads(); // Only the real cold startup ACK grants admission.
+                assert(NativeCaptureStorageTestPeer::generation(cold) == cut.queueGeneration);
+                const auto value = NativeCaptureStorageTestPeer::projection(cold); assert(value && value->items().size() == 1);
+                const auto& row = value->items()[0];
+                assert(row.localRecordingId == "legacy-recording" && row.directoryId == "legacy-package" && row.sessionId == "legacy-session");
+                assert(std::string_view(row.packageDirectory) == seed.package.packageDirectory.u8string() && row.status == UploadQueueStatus::needsAuth && row.attempts == 3);
+                assert((row.acceptedBytes == std::array<std::uint64_t, 3>{11, 22, 33}) && row.safeReason == "auth_required");
+                assert(row.ownerUserId == "11111111-1111-4111-8111-111111111111" && row.ownerWorkspaceId == "22222222-2222-4222-8222-222222222222");
+                assert(value->deletionOperations().size() == 1 && value->purgeAcknowledgements().size() == 1);
+                assert(cold.localQueueComplete() && cold.readiness().storageWritable && cold.localObservation().complete);
+                cold.shutdown(); assert(waitFor([&] { cold.pollUploads(); return cold.shutdownWorkDrained(); }));
+                assert(NativeCaptureStorageTestPeer::released(cold));
+            }
+            std::async(std::launch::async, [&] {
+                auto cancel = std::make_shared<std::atomic<bool>>(false);
+                { auto owner = ProtectedCustodyStoreOwner::open(fixture.root, cancel); assert(owner.ok());
+                  assert((*owner.value)->queueContext().storeId == cut.queue.storeId && (*owner.value)->queueContext().objectId == cut.queue.objectId);
+                  auto pair = (*owner.value)->readPackage("legacy-package", cancel); assert(pair.ok());
+                  auto proof = LocalRecordingPackage::inspectProtected(fixture.root, *pair.value, "legacy-session", cancel);
+                  assert(proof.ok()); const auto& evidence = (*proof.value)->evidence();
+                  assert(evidence.integrity == PackageIntegrity::valid && evidence.manifestSessionMatched && evidence.playback.decodedFrames &&
+                      evidence.durationMs == seed.package.durationMs && evidence.startedAtMs == seed.package.startedAtMs && evidence.stoppedAtMs == seed.package.stoppedAtMs); }
+                auto bootstrap = ProtectedCustodyBootstrapPair::read(fixture.root, cancel); assert(bootstrap.ok());
+                assert((*bootstrap.value)->current().context.objectId == cut.bootstrap.objectId);
+                for (const auto& slot : (*bootstrap.value)->slots())
+                    assert(slot.mode == CustodyBootstrapMode::protectedStore && !slot.transactionId && !slot.subject && !slot.directory && slot.queueObjectId == cut.queue.objectId);
+                auto input = ProtectedCustodyQueueInput::read(*bootstrap.value, cancel); assert(input.ok());
+                for (unsigned slot = 0; slot != 2; ++slot) {
+                    const auto& bytes = (*input.value)->payloads()[slot];
+                    assert((*input.value)->indices().indices[slot].generation == cut.queueGeneration &&
+                        std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()) == seed.ledger);
+                } // Exact v3 bytes include every row, operation and ACK, not a rewritten v4 projection.
+                auto history = ProtectedCustodyMigrationPair::read(*bootstrap.value, cancel); assert(history.ok());
+                for (const auto& slot : (*history.value)->slots())
+                    assert(slot.context.objectId == cut.intent.objectId && slot.transactionId == cut.transaction && slot.stage == CustodyMigrationStage::switched &&
+                        slot.barrier && !slot.authorization && slot.sources[0].destinationObjectId == cut.queue.objectId && slot.sources[0].destinationGeneration == cut.queueGeneration);
+            }).get();
+            const auto disk = snapshot(fixture.root);
+            assert(disk.at(L".custody-v1\\legacy.originals\\ledger") == sha256(seed.ledger));
+            assert(disk.at(L"desktop-upload-queue.v2") == disk.at(L"desktop-upload-queue.v2.quarantine"));
+            for (const auto& names : {std::pair{L"manifest.json", L"manifest"}, std::pair{L"meeting-transcription.wav", L"media"}, std::pair{L"meeting-review.m4a", L"playback"}})
+                assert(disk.at(std::wstring(L"legacy-package\\.custody-v1\\legacy.originals\\") + names.second) == original.at(std::wstring(L"legacy-package\\") + names.first));
+            if (!restart) completed = disk;
+            else assert(disk == completed); // Stable IDs/history/bytes: no second migration transaction.
+        }
+        assert(cut.qualified == 1 && cut.nativeCalls == 1 && cut.nativeReturns == 1 && cut.distorted == 1 && !wireCalls);
+    }
+    assert(waitFor([&] { return CustodyOwnedMemory::usedBytes() == baseline; }));
+    { std::array<CustodyNativeJob, 4> jobs; for (const auto& job : jobs) assert(job); }
+    { std::array<CustodyPin, 32> pins; for (const auto& pin : pins) assert(pin); }
+}
+void nativeLegacyQuarantineReadModel() {
+    const auto baseline = CustodyOwnedMemory::usedBytes();
+    {
+        Fixture fixture;
+        const auto seed = seedMigrationReadModel(fixture.root, true);
+        { std::ofstream out(fixture.root / L"desktop-upload-queue.v2.quarantine", std::ios::binary);
+          out << "generated unknown pre-existing quarantine"; assert(out); }
+        const auto before = snapshot(fixture.root);
+        assert(before.at(L"desktop-upload-queue.v2") == sha256(seed.ledger));
+        for (unsigned restart = 0; restart != 2; ++restart) {
+            NativeCapture capture(fixture.root, {std::make_shared<GeneratedAec>(), false});
+            capture.startStorageValidation();
+            assert(waitFor([&] { return NativeCaptureStorageTestPeer::released(capture); }));
+            capture.pollUploads();
+            assert(!NativeCaptureStorageTestPeer::generation(capture) && !NativeCaptureStorageTestPeer::projection(capture));
+            assert(!capture.localQueueComplete() && !capture.readiness().storageWritable);
+            assert(!capture.localObservation().value && !capture.localObservation().complete);
+            assert(!std::filesystem::exists(fixture.root / L".custody-v1") && snapshot(fixture.root) == before);
+            capture.shutdown(); assert(waitFor([&] { capture.pollUploads(); return capture.shutdownWorkDrained(); }));
+        }
+    }
+    assert(waitFor([&] { return CustodyOwnedMemory::usedBytes() == baseline; }));
+}
+
+void nativeMigratedLocalRemoval() {
+    const auto baseline = CustodyOwnedMemory::usedBytes();
+    {
+        Fixture fixture;
+        const auto seed = seedMigrationReadModel(fixture.root, true);
+        const auto original = snapshot(fixture.root);
+        const auto packagePath = fixture.root / L"legacy-package";
+        // Preserve root history/originals and queue identity, excluding only
+        // the removed package and mutable queue indices/blocks.
+        const auto fixedRootFiles = [&] {
+            auto files = snapshot(fixture.root);
+            for (auto it = files.begin(); it != files.end();) {
+                if (it->first.rfind(L"legacy-package\\", 0) == 0 ||
+                    (it->first.rfind(L".custody-v1\\queue\\", 0) == 0 && std::filesystem::path(it->first).filename() != L"id.bin"))
+                    it = files.erase(it);
+                else ++it;
+            }
+            return files;
+        };
+        const auto checkUnrelated = [](const auto& value) {
+            assert(value.deletionOperations().size() == 1 && value.purgeAcknowledgements().size() == 1);
+            const auto& op = value.deletionOperations()[0];
+            assert(op.operationId == "33333333-3333-4333-8333-333333333333" && op.target == DeletionTarget::meeting);
+            assert(op.targetId == "44444444-4444-4444-8444-444444444444" && op.actorUserId == "11111111-1111-4111-8111-111111111111" &&
+                op.workspaceId == "22222222-2222-4222-8222-222222222222");
+            assert(op.serverOrigin == "https://example.test" && static_cast<unsigned>(op.phase) == 3);
+            assert(op.requestedAtMs == 100 && op.updatedAtMs == 200 && op.attemptCount == 3 && op.nextAttemptAtMs == 300);
+            assert(op.receiptRequestId == "55555555-5555-4555-8555-555555555555" && op.safeReason == "accepted");
+            const auto& ack = value.purgeAcknowledgements()[0];
+            assert(ack.taskId == "66666666-6666-4666-8666-666666666666" && ack.meetingId == op.targetId && ack.acknowledgedAtMs == 900);
+        };
+        const DesktopHttpTransport::UploadSend account = [](const auto&, const auto& request) -> DesktopHttpTransport::UploadResponse {
+            assert(request.method == "GET");
+            if (request.path == "/desktop/settings/spaces")
+                return {200, R"({"spaces":[{"id":"22222222-2222-4222-8222-222222222222","active":true}]})"};
+            assert(request.path == "/api/v1/auth/me");
+            return {200, R"({"user_id":"11111111-1111-4111-8111-111111111111","workspace_id":"22222222-2222-4222-8222-222222222222","active_session_id":"33333333-3333-4333-8333-333333333333"})"};
+        };
+        std::atomic<unsigned> protectedHttp{0};
+        const DesktopHttpTransport::ProtectedUploadSend noHttp = [&](const auto&, const auto&) {
+            ++protectedHttp; return DesktopHttpTransport::ProtectedUploadResponse{503, "{}"};
+        };
+        CustodyContext queueContext{};
+        Snapshot fixed;
+        std::uint64_t persistedGeneration = 0;
+        {
+            NativeCapture capture(fixture.root, {std::make_shared<GeneratedAec>(), false}, account, noHttp);
+            capture.startStorageValidation();
+            assert(waitFor([&] { return NativeCaptureStorageTestPeer::ready(capture); }));
+            assert(NativeCaptureStorageTestPeer::opened(capture));
+            assert(!NativeCaptureStorageTestPeer::generation(capture) && !NativeCaptureStorageTestPeer::projection(capture));
+            assert(!capture.localQueueComplete() && !capture.readiness().storageWritable);
+            capture.pollUploads(); // Real migration startup ACK/adoption.
+            const auto initialGeneration = NativeCaptureStorageTestPeer::generation(capture); assert(initialGeneration);
+            const auto before = NativeCaptureStorageTestPeer::projection(capture); assert(before && before->items().size() == 1);
+            const auto& row = before->items()[0];
+            assert(row.localRecordingId == "legacy-recording" && row.directoryId == "legacy-package" && row.sessionId == "legacy-session");
+            assert(std::string_view(row.packageDirectory) == seed.package.packageDirectory.u8string());
+            assert(row.ownerUserId == "11111111-1111-4111-8111-111111111111" && row.ownerWorkspaceId == "22222222-2222-4222-8222-222222222222");
+            assert((row.acceptedBytes == std::array<std::uint64_t, 3>{11, 22, 33}) && row.attempts == 3 && row.status == UploadQueueStatus::needsAuth);
+            assert(row.meetingId.empty() && row.mediaRevisionId.empty() && row.uploadSessionId.empty() && !row.accessState);
+            checkUnrelated(*before);
+            assert(capture.localQueueComplete() && capture.readiness().storageWritable);
+            {
+                const auto work = NativeCaptureStorageTestPeer::storageWork(capture);
+                std::lock_guard<std::mutex> lock(work->mutex); queueContext = work->context;
+            }
+            const auto migrated = snapshot(fixture.root);
+            assert(migrated.at(L".custody-v1\\legacy.originals\\ledger") == sha256(seed.ledger));
+            assert(migrated.at(L"desktop-upload-queue.v2") == migrated.at(L"desktop-upload-queue.v2.quarantine") &&
+                migrated.at(L"desktop-upload-queue.v2") != sha256(seed.ledger));
+            for (const auto& names : {std::pair{L"manifest.json", L"manifest"}, std::pair{L"meeting-transcription.wav", L"media"}, std::pair{L"meeting-review.m4a", L"playback"}})
+                assert(migrated.at(std::wstring(L"legacy-package\\.custody-v1\\legacy.originals\\") + names.second) == original.at(std::wstring(L"legacy-package\\") + names.first));
+            fixed = fixedRootFiles();
+            const auto packageBefore = snapshot(packagePath);
+            capture.setAuthSessionToken("generated-migrated-local-removal-owner");
+            assert(waitFor([&] { NativeCaptureStorageTestPeer::pollAccount(capture); return capture.currentAccount().has_value(); }));
+            assert(!capture.requestProtectedLocalRemoval({}, "legacy-recording", capture.authGeneration()));
+            assert(!capture.requestProtectedLocalRemoval(before, "legacy-recording", capture.authGeneration() + 1));
+            assert(!capture.requestProtectedLocalRemoval(before, "legacy-recording", capture.authGeneration(), true));
+            const auto ticket = capture.requestProtectedLocalRemoval(before, "legacy-recording", capture.authGeneration()); assert(ticket);
+            assert(waitFor([&] { return NativeCaptureStorageTestPeer::resultReady(capture); }));
+            const auto intent = NativeCaptureStorageTestPeer::workerTicket(capture);
+            assert(intent.id == ticket->id && intent.kind == NativeCapture::QueueMutationKind::deletionIntent &&
+                intent.state == NativeCapture::QueueTicketState::committed && intent.error == CustodyFileError::none && intent.changed &&
+                intent.baseGeneration == initialGeneration && intent.targetGeneration == initialGeneration + 1);
+            assert(NativeCaptureStorageTestPeer::projection(capture) == before && snapshot(packagePath) == packageBefore);
+            NativeCaptureStorageTestPeer::pollStorage(capture); // Adopt local intent before physical removal.
+            const auto pending = NativeCaptureStorageTestPeer::projection(capture);
+            assert(pending && pending != before && pending->items().size() == 1 && NativeCaptureStorageTestPeer::generation(capture) == intent.targetGeneration);
+            assert(pending->items()[0].localRecordingId == row.localRecordingId && pending->items()[0].directoryId == row.directoryId &&
+                pending->items()[0].sessionId == row.sessionId && pending->items()[0].acceptedBytes == row.acceptedBytes && pending->items()[0].attempts == row.attempts);
+            assert(pending->items()[0].status == UploadQueueStatus::quarantined && pending->items()[0].safeReason == "local_delete_pending");
+            assert(pending->items()[0].meetingId.empty() && pending->items()[0].mediaRevisionId.empty() && pending->items()[0].uploadSessionId.empty());
+            checkUnrelated(*pending);
+            assert(snapshot(packagePath) == packageBefore && fixedRootFiles() == fixed && !protectedHttp.load());
+            assert(!capture.requestProtectedLocalRemoval(before, "legacy-recording", capture.authGeneration()));
+            assert(waitFor([&] { return NativeCaptureStorageTestPeer::deletionSlotRetired(capture); }));
+            std::optional<NativeCapture::DeletionCompletion> completion;
+            assert(waitFor([&] {
+                capture.pollUploads(); completion = capture.takeProtectedDeletionCompletion(ticket->id); return completion.has_value();
+            }));
+            const auto purge = capture.protectedDeletionTicket(ticket->id + 1); assert(purge);
+            assert(completion->saved && !completion->unknown && completion->accepted == 1 && !completion->pending && !completion->rejected &&
+                purge->kind == NativeCapture::QueueMutationKind::deletionPurge && purge->state == NativeCapture::QueueTicketState::committed &&
+                purge->error == CustodyFileError::none && purge->changed && purge->baseGeneration == intent.targetGeneration &&
+                purge->targetGeneration == intent.targetGeneration + 1 && !std::filesystem::exists(packagePath) &&
+                "migrated_local_removal_must_recycle_and_adopt_without_server_purge_ack");
+            assert(NativeCaptureStorageTestPeer::generation(capture) == purge->targetGeneration);
+            const auto removed = NativeCaptureStorageTestPeer::projection(capture); assert(removed && removed->items().empty());
+            checkUnrelated(*removed); checkUnrelated(*before);
+            assert(before->items()[0].status == UploadQueueStatus::needsAuth && fixedRootFiles() == fixed && !protectedHttp.load());
+            assert(waitFor([&] { capture.pollUploads(); return capture.localQueueComplete() && capture.readiness().storageWritable; }));
+            capture.shutdown(); assert(waitFor([&] { capture.pollUploads(); return capture.shutdownWorkDrained(); }));
+            assert(NativeCaptureStorageTestPeer::released(capture));
+            persistedGeneration = NativeCaptureStorageTestPeer::generation(capture);
+        }
+        assert(!std::filesystem::exists(packagePath) && fixedRootFiles() == fixed);
+        const auto beforeCold = snapshot(fixture.root);
+        {
+            NativeCapture cold(fixture.root, {std::make_shared<GeneratedAec>(), false}, account, noHttp);
+            startAndAdopt(cold, persistedGeneration);
+            const auto value = NativeCaptureStorageTestPeer::projection(cold); assert(value && value->items().empty());
+            checkUnrelated(*value);
+            {
+                const auto work = NativeCaptureStorageTestPeer::storageWork(cold);
+                std::lock_guard<std::mutex> lock(work->mutex);
+                assert(work->context.storeId == queueContext.storeId && work->context.objectId == queueContext.objectId && work->context.role == queueContext.role);
+            }
+            assert(cold.localQueueComplete() && cold.readiness().storageWritable && !std::filesystem::exists(packagePath));
+            cold.shutdown(); assert(waitFor([&] { cold.pollUploads(); return cold.shutdownWorkDrained(); }));
+            assert(NativeCaptureStorageTestPeer::released(cold));
+        }
+        assert(snapshot(fixture.root) == beforeCold && fixedRootFiles() == fixed && !protectedHttp.load());
+    }
+    assert(waitFor([&] { return CustodyOwnedMemory::usedBytes() == baseline; }));
+    std::fputs("NATIVE_MIGRATED_LOCAL_REMOVAL intent_adopted=1 actual_recycle=1 purge_adopted=1 cold=1 root_history_unchanged=1 originals_retained=1 unrelated_ops_ack_unchanged=1 device_audio=0 real_network=0\n", stderr);
+}
+
+// Real migrated custody and Native HTTP/adoption; only generated legacy bytes.
+void nativeMigratedDeletePurge() {
+    const auto baseline = CustodyOwnedMemory::usedBytes();
+    for (unsigned mode = 0; mode != 10; ++mode) {
+        Fixture fixture;
+        auto seed = seedMigrationReadModel(fixture.root, true);
+        constexpr auto user = "11111111-1111-4111-8111-111111111111";
+        constexpr auto foreign = "99999999-9999-4999-8999-999999999999";
+        constexpr auto workspace = "22222222-2222-4222-8222-222222222222";
+        constexpr auto meeting = "88888888-8888-4888-8888-888888888888";
+        const std::string actor = mode == 2 ? foreign : user;
+        const auto packagePath = fixture.root / L"legacy-package";
+        const auto originalPath = fixture.root / L".custody-v1" / L"legacy.originals" / L"ledger";
+        const auto operationId = DesktopApiClient::deletionOperationId(DeletionScope{user, workspace}, DeletionTarget::meeting, meeting);
+        const auto taskJson = [](bool acknowledged = false) {
+            return std::string(R"({"task_id":"77777777-7777-4777-8777-777777777777","meeting_id":"88888888-8888-4888-8888-888888888888","task_type":"purge_local_buffers","state":")") +
+                (acknowledged ? "acknowledged" : "pending") + R"(","expires_at":"2026-12-20T12:00:00Z"})";
+        };
+        auto task = DesktopApiClient::decodeLocalPurgeTask<CustodyString>(taskJson()); assert(task);
+        const std::string receipt = R"({"receipt_type":"meeting_deletion","request_id":"55555555-5555-4555-8555-555555555555","meeting_id":"88888888-8888-4888-8888-888888888888","phase":"accepted","local_recording_id":"legacy-package"})";
+        std::async(std::launch::async, [&] {
+            std::string json;
+            DesktopUploadQueueService queue(fixture.root / L"unused.json", fixture.root,
+                [&](const auto&, const auto&, std::string_view bytes) { json.assign(bytes); return true; });
+            queue.setClock([] { return 2000; });
+            for (unsigned i = 0; i != (mode == 3 ? 2U : 1U); ++i) {
+                auto path = packagePath;
+                if (i) {
+                    // Reuse the private-DACL generated fixture, then move only
+                    // our generated package before any protected owner exists.
+                    auto extra = seedMigrationReadModel(fixture.parent / L"extra", true);
+                    path = fixture.root / L"legacy-other";
+                    std::filesystem::rename(extra.package.packageDirectory, path);
+                    const auto manifestPath = path / L"manifest.json";
+                    std::ifstream input(manifestPath, std::ios::binary); assert(input);
+                    std::string manifest(std::istreambuf_iterator<char>(input), {}); input.close();
+                    const auto at = manifest.find("legacy-session"); assert(at != std::string::npos);
+                    manifest.replace(at, 14, "legacy-other-session");
+                    std::ofstream output(manifestPath, std::ios::binary); output << manifest; assert(output);
+                }
+                UploadCustodyItem row{i ? "legacy-other-recording" : "legacy-recording", i ? "legacy-other" : "legacy-package",
+                    i ? "legacy-other-session" : "legacy-session", path, UploadQueueStatus::needsAuth, {11, 22, 33}, 3, "auth_required",
+                    mode == 6 ? "" : user, mode == 6 ? "" : workspace};
+                assert(queue.enqueue(row));
+                BasicDesktopTransportResult<std::string> uploaded; uploaded.status = DesktopTransportStatus::uploaded;
+                uploaded.serverTruth.emplace(); uploaded.serverTruth->localRecordingId = row.localRecordingId;
+                uploaded.serverTruth->meetingId = i ? foreign : meeting; uploaded.serverTruth->meetingExists = true;
+                assert(queue.applyUploadResult(row.localRecordingId, uploaded));
+            }
+            if (mode == 5 || mode == 7) {
+                const std::string origin = mode == 5 ? "https://example.test" : "https://rec.2brain.pro";
+                const DesktopAccountIdentity owner{user, workspace};
+                const auto plan = queue.planDeletionSelection({{DeletionTarget::ownOrigin, "legacy-package"}}, owner, origin);
+                assert(plan.requests.size() == 1);
+                if (mode == 5) assert(queue.applyDeletionAnswer(plan.requests[0], owner, origin, {200, receipt}));
+            }
+            const auto fields = DesktopApiClient::jsonObjectFields(json); assert(fields);
+            std::string items(fields->at("items"));
+            const std::string access = ",\"access_state\":null";
+            for (auto at = items.find(access); at != std::string::npos; at = items.find(access)) items.erase(at, access.size());
+            seed.ledger = std::string(R"({"schema_version":"desktop-upload-queue.v3","items":)") + items +
+                ",\"updated_at_ms\":" + std::string(fields->at("updated_at_ms")) + ",\"deletion_operations\":" +
+                std::string(fields->at("deletion_operations")) + R"(,"purge_acknowledgements":[]})";
+            std::ofstream output(fixture.root / L"desktop-upload-queue.v2", std::ios::binary);
+            output << seed.ledger; assert(output && !std::filesystem::exists(fixture.root / L".custody-v1"));
+        }).get();
+        std::atomic<unsigned> requests{0}, successfulAcks{0};
+        std::atomic<bool> listed{false}, releaseList{false};
+        const DesktopHttpTransport::UploadSend account = [&](const auto&, const auto& request) -> DesktopHttpTransport::UploadResponse {
+            if (request.path == "/desktop/settings/spaces") return {200, R"({"spaces":[{"id":"22222222-2222-4222-8222-222222222222","active":true}]})"};
+            assert(request.path == "/api/v1/auth/me");
+            return {200, std::string(R"({"user_id":")") + actor + R"(","workspace_id":"22222222-2222-4222-8222-222222222222","active_session_id":"33333333-3333-4333-8333-333333333333"})"};
+        };
+        const DesktopHttpTransport::ProtectedUploadSend wire = [&](const auto& config, const auto& request) -> DesktopHttpTransport::ProtectedUploadResponse {
+            const auto response = [](std::string_view body, unsigned status = 200) {
+                DesktopHttpTransport::ProtectedUploadResponse answer; answer.status = status; answer.body.assign(body.begin(), body.end()); return answer;
+            };
+            assert(config.scopedAccount && config.confirmedIdentity && std::string_view(config.scopedAccount->userId) == actor);
+            if (request.path == DesktopApiClient::notificationContextPath)
+                return response(std::string(R"({"user_id":")") + actor + R"(","workspace_id":"22222222-2222-4222-8222-222222222222","recording_deletion_protocol_version":1})");
+            if (request.path == DesktopApiClient::meetingDeletionPath<CustodyString>(meeting)) {
+                ++requests; assert(request.method == "POST");
+                if (mode == 1) return response("{}", 503);
+                if (mode == 8) return response("{}", 403);
+                auto body = receipt;
+                if (mode == 4) { const auto at = body.find(meeting); assert(at != std::string::npos); body.replace(at, std::strlen(meeting), foreign); }
+                return response(body);
+            }
+            if (request.path == DesktopApiClient::purgeTasksPath) {
+                assert(request.method == "GET"); listed.store(true);
+                if (mode == 9) while (!releaseList.load()) Sleep(1);
+                return response(std::string(R"({"tasks":[)") + taskJson() + "]}");
+            }
+            if (request.path == DesktopApiClient::localPurgeAckPath<CustodyString>(task->taskId)) {
+                const bool success = request.body.find("local_artifacts_deleted") != CustodyString::npos;
+                if (success) ++successfulAcks;
+                auto json = taskJson(success);
+                if (!success) { const auto at = json.find("pending"); assert(at != std::string::npos); json.replace(at, 7, "failed"); }
+                return response(json);
+            }
+            // An unrelated lifecycle refresh can be scheduled after a flight
+            // retires; explicit transient failure grants no proof and no real IO.
+            assert(request.path == DesktopApiClient::lifecyclePath);
+            return response("{}", 503);
+        };
+        CustodyContext context{};
+        Snapshot beforePurge;
+        std::uint64_t generation = 0, authorizationGeneration = 0;
+        {
+            NativeCapture capture(fixture.root, {std::make_shared<GeneratedAec>(), false}, account, wire);
+            capture.startStorageValidation(); assert(waitFor([&] { return NativeCaptureStorageTestPeer::ready(capture); }));
+            assert(NativeCaptureStorageTestPeer::opened(capture) && !NativeCaptureStorageTestPeer::generation(capture));
+            assert(!capture.localQueueComplete() && !capture.readiness().storageWritable);
+            capture.pollUploads(); assert(capture.localQueueComplete());
+            { const auto work = NativeCaptureStorageTestPeer::storageWork(capture); std::lock_guard<std::mutex> lock(work->mutex); context = work->context; }
+            assert(snapshot(fixture.root).at(L".custody-v1\\legacy.originals\\ledger") == sha256(seed.ledger));
+            capture.setAuthSessionToken("generated-migrated-purge-owner");
+            assert(waitFor([&] { NativeCaptureStorageTestPeer::pollAccount(capture); return capture.currentAccount().has_value(); }));
+            if (mode != 2 && mode != 5 && mode != 6 && mode != 7) {
+                const auto ticket = capture.beginProtectedDeletionSelection({{DeletionTarget::ownOrigin, "legacy-package"}}); assert(ticket);
+                std::optional<NativeCapture::DeletionCompletion> completion;
+                assert(waitFor([&] { capture.pollUploads(); completion = capture.takeProtectedDeletionCompletion(ticket->id); return completion.has_value(); }));
+                const auto value = NativeCaptureStorageTestPeer::projection(capture); assert(value);
+                const auto found = std::find_if(value->deletionOperations().begin(), value->deletionOperations().end(),
+                    [&](const auto& operation) { return std::string_view(operation.operationId) == operationId; });
+                assert(found != value->deletionOperations().end());
+                const bool accepted = mode == 0 || mode == 3 || mode == 9;
+                assert(deletionPhaseIsAccepted(found->phase) == accepted);
+                if (accepted) assert(found->receiptRequestId == "55555555-5555-4555-8555-555555555555" &&
+                    found->actorUserId == user && found->workspaceId == workspace && found->serverOrigin == "https://rec.2brain.pro");
+            }
+            beforePurge = snapshot(fixture.root);
+            const bool beganPurge = waitFor([&] { capture.pollUploads(); return capture.beginProtectedLocalPurgePass(); });
+            if (!beganPurge) logQueueAdmission(capture, "migrated_purge", mode);
+            assert(beganPurge);
+            if (mode == 9) {
+                const bool reached = waitFor([&] { capture.pollUploads(); return listed.load(); });
+                if (!reached) releaseList.store(true);
+                assert(reached); capture.setAuthSessionToken({}); releaseList.store(true);
+            }
+            assert(waitFor([&] {
+                NativeCaptureStorageTestPeer::pollStorage(capture);
+                const auto intent = NativeCaptureStorageTestPeer::purgeIntentTicket(capture);
+                if (mode == 0 && intent && intent->state == NativeCapture::QueueTicketState::pending) return false;
+                if (mode == 0 && intent && intent->state == NativeCapture::QueueTicketState::committed) {
+                    const auto value = NativeCaptureStorageTestPeer::projection(capture);
+                    assert(intent->kind == NativeCapture::QueueMutationKind::deletionIntent && intent->epoch == capture.authGeneration());
+                    assert(intent->context.objectId == context.objectId && intent->targetGeneration == NativeCaptureStorageTestPeer::generation(capture));
+                    assert(value && !value->items().empty() && value->items()[0].safeReason == "local_delete_pending");
+                    if (!authorizationGeneration) authorizationGeneration = intent->targetGeneration;
+                    else assert(authorizationGeneration == intent->targetGeneration);
+                }
+                capture.pollUploads();
+                return NativeCaptureStorageTestPeer::deletionFlightRetired(capture);
+            }));
+            const auto value = NativeCaptureStorageTestPeer::projection(capture); assert(value);
+            if (mode == 0) assert(authorizationGeneration != 0);
+            assert(value->localPurgeAcknowledged(*task) == (mode == 0));
+            assert(successfulAcks == (mode == 0 ? 1U : 0U));
+            assert(std::filesystem::exists(packagePath) == (mode != 0));
+            assert(std::filesystem::exists(originalPath) == (mode != 0) &&
+                "confirmed_full_scope_server_purge_must_cleanup_migration_originals");
+            if (mode != 0) {
+                const auto after = snapshot(fixture.root);
+                for (const auto& file : beforePurge) if (file.first.rfind(L".custody-v1\\queue\\", 0) != 0)
+                    assert(after.at(file.first) == file.second);
+            }
+            generation = NativeCaptureStorageTestPeer::generation(capture);
+            capture.shutdown(); assert(waitFor([&] { capture.pollUploads(); return capture.shutdownWorkDrained(); }));
+            assert(NativeCaptureStorageTestPeer::released(capture));
+        }
+        std::async(std::launch::async, [&] {
+            auto cancel = std::make_shared<std::atomic<bool>>(false);
+            auto bootstrap = ProtectedCustodyBootstrapPair::read(fixture.root, cancel); assert(bootstrap.ok());
+            assert((*bootstrap.value)->current().context.storeId == context.storeId);
+            for (const auto& slot : (*bootstrap.value)->slots()) assert(slot.mode == CustodyBootstrapMode::protectedStore && !slot.transactionId);
+            auto history = ProtectedCustodyMigrationPair::read(*bootstrap.value, cancel); assert(history.ok());
+            for (const auto& slot : (*history.value)->slots()) {
+                assert(slot.stage == (mode == 0 ? CustodyMigrationStage::complete : CustodyMigrationStage::switched));
+                if (mode == 0) {
+                    assert(slot.authorization && slot.authorization->kind == CustodyCleanupKind::deletePurge);
+                    const auto& authorization = *slot.authorization;
+                    assert(std::string_view(authorization.operationId.data()) == operationId && std::string_view(operationId) != std::string_view(task->taskId) &&
+                        operationId != "55555555-5555-4555-8555-555555555555");
+                    assert(std::string_view(authorization.actorUserId.data()) == user && std::string_view(authorization.workspaceId.data()) == workspace &&
+                        authorization.queueObjectId == context.objectId && authorization.queueGeneration == authorizationGeneration);
+                } else assert(!slot.authorization);
+            }
+        }).get();
+        const auto stable = snapshot(fixture.root);
+        {
+            NativeCapture cold(fixture.root, {std::make_shared<GeneratedAec>(), false}, account, wire); startAndAdopt(cold, generation);
+            assert(NativeCaptureStorageTestPeer::projection(cold)->localPurgeAcknowledged(*task) == (mode == 0));
+            cold.shutdown(); assert(waitFor([&] { cold.pollUploads(); return cold.shutdownWorkDrained(); }));
+            assert(NativeCaptureStorageTestPeer::released(cold));
+        }
+        assert(snapshot(fixture.root) == stable);
+        assert(stable.at(L"desktop-upload-queue.v2") == stable.at(L"desktop-upload-queue.v2.quarantine"));
+        assert(requests == ((mode == 2 || mode == 5 || mode == 6 || mode == 7) ? 0U : 1U));
+    }
+    assert(waitFor([&] { return CustodyOwnedMemory::usedBytes() == baseline; }));
+}
+
 void unknownRootIsPreserved() {
     Fixture fixture;
     assert(CreateDirectoryW(fixture.root.c_str(), nullptr));
@@ -8336,6 +9150,186 @@ void protectedStartOwnerFinalization(bool noLoginClaim = false, unsigned claimSc
     }
     assert(claimAdmitted); // Genuine signed-out Start must accept explicit claim, never an ordinary pending surrogate.
 }
+void nativeMissingQuarantinedMigrationReadModel() {
+    const auto baseline = CustodyOwnedMemory::usedBytes();
+    {
+        Fixture fixture;
+        auto seed = seedMigrationReadModel(fixture.root, true);
+        // Add only generated legacy row bytes; do not load/mutate a real queue
+        // or manufacture a package/receipt for the absent final child.
+        std::string missingJson;
+        DesktopUploadQueueService missing(fixture.root / L"unused-missing.json", fixture.root,
+            [&](const auto&, const auto&, std::string_view bytes) { missingJson.assign(bytes); return true; });
+        missing.setClock([] { return 1000; });
+        assert(missing.enqueue({"missing-recording", "missing-package", "missing-session", fixture.root / L"missing-package",
+            UploadQueueStatus::quarantined, {7, 8, 9}, 2, "legacy_opaque_failure"}));
+        {
+            const auto fields = DesktopApiClient::jsonObjectFields(missingJson); assert(fields);
+            std::string items(fields->at("items"));
+            const std::string access = ",\"access_state\":null";
+            const auto at = items.find(access); assert(at != std::string::npos);
+            items.erase(at, access.size()); assert(items.find(access) == std::string::npos);
+            const auto legacy = DesktopApiClient::jsonObjectFields(seed.ledger); assert(legacy);
+            const auto oldItems = legacy->at("items");
+            assert(items.front() == '[' && items.back() == ']' && oldItems.back() == ']');
+            seed.ledger.insert(static_cast<std::size_t>(oldItems.data() - seed.ledger.data()) + oldItems.size() - 1,
+                "," + items.substr(1, items.size() - 2));
+            std::ofstream out(fixture.root / L"desktop-upload-queue.v2", std::ios::binary); assert(out);
+            out.write(seed.ledger.data(), static_cast<std::streamsize>(seed.ledger.size())); assert(out);
+        }
+        auto cancel = std::make_shared<std::atomic<bool>>(false);
+        const auto expected = ProtectedUploadQueueValueTestPeer::decode(seed.ledger, cancel.get()); assert(expected.ok());
+        assert((*expected.value)->items().size() == 2 && !std::filesystem::exists(fixture.root / L"missing-package"));
+        // Canonical row/operation/ACK bytes compare every persisted field, while
+        // allowing the queue's own timestamp and the genuine new row to evolve.
+        const auto historical = [&](const ProtectedUploadQueueValue& value) {
+            assert(value.items().size() >= 2 && !value.lastAuthenticatedContext());
+            const auto bytes = value.serialize(cancel); assert(bytes.ok());
+            const std::string_view json(reinterpret_cast<const char*>(bytes.value->data()), bytes.value->size());
+            const auto fields = DesktopApiClient::jsonObjectFields(json); assert(fields);
+            const auto rows = DesktopApiClient::jsonArrayValues(fields->at("items")); assert(rows && rows->size() >= 2);
+            return std::array<std::string, 4>{std::string((*rows)[0]), std::string((*rows)[1]),
+                std::string(fields->at("deletion_operations")), std::string(fields->at("purge_acknowledgements"))};
+        };
+        const auto expectedHistory = historical(**expected.value);
+        const auto original = snapshot(fixture.root);
+        std::atomic<unsigned> wireCalls{0};
+        const DesktopHttpTransport::UploadSend wire = [&](const auto&, const auto&) {
+            ++wireCalls; return DesktopHttpTransport::UploadResponse{503, "{}"};
+        };
+        const DesktopHttpTransport::ProtectedUploadSend protectedWire = [&](const auto&, const auto&) {
+            ++wireCalls; return DesktopHttpTransport::ProtectedUploadResponse{503, "{}"};
+        };
+        CustodyContext context{};
+        std::uint64_t initialGeneration = 0, finalGeneration = 0;
+        std::string session, adoptedBytes;
+        Snapshot fixed;
+        const auto fixedFiles = [&] {
+            auto files = snapshot(fixture.root);
+            const auto newPrefix = std::filesystem::u8path(session).native() + L"\\";
+            for (auto it = files.begin(); it != files.end();) {
+                if ((it->first.rfind(L".custody-v1\\queue\\", 0) == 0 &&
+                     std::filesystem::path(it->first).filename() != L"id.bin") ||
+                    (!session.empty() && it->first.rfind(newPrefix, 0) == 0)) it = files.erase(it);
+                else ++it;
+            }
+            return files;
+        };
+        {
+            NativeCapture capture(fixture.root, {std::make_shared<GeneratedAec>(), true}, wire, protectedWire);
+            capture.startStorageValidation();
+            assert(waitFor([&] { return NativeCaptureStorageTestPeer::ready(capture); }));
+            assert(NativeCaptureStorageTestPeer::opened(capture) &&
+                "native_startup_must_admit_missing_generic_row_without_losing_legacy_inventory");
+            assert(NativeCaptureStorageTestPeer::generation(capture) == 0 && !NativeCaptureStorageTestPeer::projection(capture));
+            assert(!capture.localQueueComplete() && !capture.readiness().storageWritable);
+            assert(capture.record().reason == ReasonCode::storageUnavailable);
+            capture.pollUploads(); // Genuine startup ACK; no injected owner/projection.
+            const auto before = NativeCaptureStorageTestPeer::projection(capture); assert(before && before->items().size() == 2);
+            initialGeneration = NativeCaptureStorageTestPeer::generation(capture); assert(initialGeneration);
+            assert(historical(*before) == expectedHistory && capture.localQueueComplete() && capture.readiness().storageWritable);
+            {
+                const auto work = NativeCaptureStorageTestPeer::storageWork(capture);
+                std::lock_guard<std::mutex> lock(work->mutex); context = work->context;
+            }
+            capture.setAuthSessionToken({}, true); // Confirmed no-login, not inferred from the missing legacy row.
+            session = capture.sessionId(); assert(DesktopApiClient::accountId(session));
+            for (const auto& row : before->items()) for (const auto id : {
+                std::string_view(row.localRecordingId), std::string_view(row.directoryId), std::string_view(row.sessionId),
+                std::string_view(row.ownerUserId), std::string_view(row.ownerWorkspaceId), std::string_view(row.meetingId),
+                std::string_view(row.mediaRevisionId), std::string_view(row.uploadSessionId)}) assert(session != id);
+            for (const auto& op : before->deletionOperations())
+                assert(std::string_view(session) != std::string_view(op.operationId) &&
+                    std::string_view(session) != std::string_view(op.targetId) && std::string_view(session) != std::string_view(op.receiptRequestId));
+            for (const auto& ack : before->purgeAcknowledgements())
+                assert(std::string_view(session) != std::string_view(ack.taskId) && std::string_view(session) != std::string_view(ack.meetingId));
+            assert(!std::filesystem::exists(fixture.root / session));
+            fixed = fixedFiles();
+            std::atomic<bool> emit{false};
+            CaptureSessionTestPeer::devices(NativeCaptureStorageTestPeer::controller(capture),
+                generatedProducer(capture, emit, AudioSource::systemRender, false, 100),
+                generatedProducer(capture, emit, AudioSource::microphone, false, 100));
+            ReadinessInputs hardware;
+            hardware.microphonePermissionGranted = hardware.microphoneEndpointReady = hardware.renderEndpointReady =
+                hardware.formatNormalizationReady = hardware.aecReady = hardware.aacEncoderReady = true;
+            assert(NativeCaptureStorageTestPeer::beginPending(capture, hardware).accepted());
+            assert(waitFor([&] { capture.pollUploads(); capture.pollHealth(); return capture.indicator().state == SessionState::recording; }));
+            const auto reserved = NativeCaptureStorageTestPeer::projection(capture); assert(reserved && reserved->items().size() == 3);
+            assert(NativeCaptureStorageTestPeer::generation(capture) == initialGeneration + 1 && historical(*reserved) == expectedHistory);
+            const auto& reservation = reserved->items().back();
+            assert(std::string_view(reservation.localRecordingId) == session && std::string_view(reservation.directoryId) == session &&
+                std::string_view(reservation.sessionId) == session &&
+                reservation.status == UploadQueueStatus::quarantined && reservation.safeReason == "capture_prepared" &&
+                reservation.ownerUserId.empty() && reservation.ownerWorkspaceId.empty() && !hasUploadServerIdentity(reservation));
+            assert(historical(*before) == expectedHistory && before->items().size() == 2);
+            emit.store(true);
+            assert(waitFor([&] { capture.pollHealth(); return NativeCaptureStorageTestPeer::writtenFrames(capture) == 100; }));
+            assert(capture.stop(RecordingStopReason::interruption).accepted());
+            assert(waitFor([&] { capture.pollHealth(); return NativeCaptureStorageTestPeer::resultReady(capture); }));
+            const auto ticket = NativeCaptureStorageTestPeer::workerTicket(capture);
+            assert(ticket.state == NativeCapture::QueueTicketState::committed && ticket.changed &&
+                ticket.baseGeneration == initialGeneration + 1 && ticket.targetGeneration == initialGeneration + 2);
+            assert(NativeCaptureStorageTestPeer::projection(capture) == reserved &&
+                NativeCaptureStorageTestPeer::generation(capture) == initialGeneration + 1 &&
+                capture.indicator().state == SessionState::finalizing);
+            capture.pollUploads(); // Real durable finish/readback adoption.
+            assert(waitFor([&] { capture.pollHealth(); return capture.indicator().state == SessionState::savedLocal; }));
+            assert(!capture.finalization().shortRecordingDiscarded);
+            const auto after = NativeCaptureStorageTestPeer::projection(capture); assert(after && after != reserved && after->items().size() == 3);
+            finalGeneration = NativeCaptureStorageTestPeer::generation(capture); assert(finalGeneration == ticket.targetGeneration);
+            assert(historical(*after) == expectedHistory && isPreparedUnownedRecording(after->items().back()));
+            const auto bytes = after->serialize(cancel); assert(bytes.ok());
+            adoptedBytes.assign(reinterpret_cast<const char*>(bytes.value->data()), bytes.value->size());
+            assert(fixedFiles() == fixed && !std::filesystem::exists(fixture.root / L"missing-package"));
+            capture.shutdown(); assert(waitFor([&] { capture.pollUploads(); return capture.shutdownWorkDrained(); }));
+            assert(NativeCaptureStorageTestPeer::released(capture));
+        }
+        const auto disk = snapshot(fixture.root);
+        std::async(std::launch::async, [&] {
+            auto opened = ProtectedCustodyStoreOwner::open(fixture.root, cancel); assert(opened.ok());
+            const auto owner = *opened.value;
+            assert(owner->queueContext().storeId == context.storeId && owner->queueContext().objectId == context.objectId &&
+                owner->queueGeneration() == finalGeneration);
+            const auto value = owner->readQueueValue(cancel); assert(value.ok() && (*value.value)->items().size() == 3);
+            assert(historical(**value.value) == expectedHistory);
+            const auto bytes = (*value.value)->serialize(cancel); assert(bytes.ok());
+            assert(std::string_view(reinterpret_cast<const char*>(bytes.value->data()), bytes.value->size()) == adoptedBytes);
+            const auto& row = (*value.value)->items().back();
+            assert(std::string_view(row.localRecordingId) == session && std::string_view(row.directoryId) == session &&
+                std::string_view(row.sessionId) == session && isPreparedUnownedRecording(row));
+            {
+                const auto pair = owner->readPackage(session, cancel); assert(pair.ok());
+                const auto& current = (*pair.value)->current();
+                assert(current.phase == CustodyPackagePhase::sealedNormal && current.generation == 3 && current.refCount == 4);
+                unsigned seen = 0;
+                for (const auto& slot : (*pair.value)->slots()) {
+                    assert(slot.context.storeId == context.storeId && slot.context.objectId == current.context.objectId &&
+                        slot.context.role == CustodyRole::packageState && std::string_view(slot.directory.data()) == session);
+                    if (slot.generation == 2) { assert(slot.phase == CustodyPackagePhase::finalizing); seen |= 1; }
+                    else { assert(slot.generation == 3 && slot.phase == CustodyPackagePhase::sealedNormal); seen |= 2; }
+                }
+                assert(seen == 3);
+                const auto proof = LocalRecordingPackage::inspectProtected(fixture.root, *pair.value, session, cancel);
+                assert(proof.ok() && (*proof.value)->evidence().integrity == PackageIntegrity::valid &&
+                    (*proof.value)->evidence().durationMs == 1000 && (*proof.value)->evidence().playback.decodedFrames);
+            } // Release new package/member leases before independently inspecting the migrated package.
+            const auto pair = owner->readPackage("legacy-package", cancel); assert(pair.ok());
+            const auto proof = LocalRecordingPackage::inspectProtected(fixture.root, *pair.value, "legacy-session", cancel);
+            assert(proof.ok() && (*proof.value)->evidence().integrity == PackageIntegrity::valid);
+        }).get();
+        assert(snapshot(fixture.root) == disk && fixedFiles() == fixed);
+        assert(disk.at(L".custody-v1\\legacy.originals\\ledger") == sha256(seed.ledger));
+        for (const auto& names : {std::pair{L"manifest.json", L"manifest"}, std::pair{L"meeting-transcription.wav", L"media"},
+                                 std::pair{L"meeting-review.m4a", L"playback"}})
+            assert(disk.at(std::wstring(L"legacy-package\\.custody-v1\\legacy.originals\\") + names.second) ==
+                original.at(std::wstring(L"legacy-package\\") + names.first));
+        assert(!std::filesystem::exists(fixture.root / L"missing-package") && !wireCalls);
+        std::fputs("NATIVE_MIGRATION missing_generic=1 exact_old_rows=2 new_frames=100 finish_adopted=1 cold_valid=1 originals_retained=1 device_audio=0 real_network=0\n", stderr);
+    }
+    assert(waitFor([&] { return CustodyOwnedMemory::usedBytes() == baseline; }));
+    { std::array<CustodyNativeJob, 4> jobs; for (const auto& job : jobs) assert(job); }
+    { std::array<CustodyPin, 32> pins; for (const auto& pin : pins) assert(pin); }
+}
 void protectedNativeShortDiscard() {
     for (unsigned mode = 0; mode != 10; ++mode) {
         Fixture fixture;
@@ -11022,6 +12016,438 @@ void observeStartBeforeCanonical(const ProtectedCustodyRecordingPackage& born) n
 }
 }
 namespace {
+int queueGateBeforePackageWrite() {
+    bool all = true;
+    for (const bool mutableGate : {false, true}) {
+        Fixture fixture;
+        const auto seed = seedMigrationReadModel(fixture.root, true);
+        const auto cancel = std::make_shared<std::atomic<bool>>(false);
+        const auto root = std::wstring(win32Path(fixture.root));
+        const auto ledger = root + LR"(\desktop-upload-queue.v2)";
+        const auto gate = ledger + L".quarantine";
+        const auto package = std::wstring(win32Path(seed.package.packageDirectory / L".custody-v1"));
+        QueueGateProbe setup{root, ledger, gate};
+        setup.packageCustody = package;
+        setup.denyPackageBirth = true;
+        queueGateProbe = &setup;
+        const auto interrupted = ProtectedCustodyMigration::open(fixture.root, cancel);
+        queueGateProbe = nullptr;
+        assert(!interrupted.ok() && interrupted.nativeError == ERROR_WRITE_FAULT &&
+            setup.packageBirthAttempts == 1 && !std::filesystem::exists(package));
+        {
+            auto parent = ProtectedCustodyBootstrapPair::read(fixture.root, cancel);
+            assert(parent.ok());
+            for (const auto& slot : (*parent.value)->slots()) assert(slot.mode == CustodyBootstrapMode::protectedStore);
+            auto history = ProtectedCustodyMigrationPair::read(*parent.value, cancel);
+            assert(history.ok());
+            for (const auto& slot : (*history.value)->slots()) assert(slot.stage == CustodyMigrationStage::switched);
+        }
+        const auto before = snapshot(fixture.root);
+        const auto attrs = GetFileAttributesW(gate.c_str());
+        assert(attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY));
+        if (mutableGate) assert(SetFileAttributesW(gate.c_str(), attrs & ~FILE_ATTRIBUTE_READONLY));
+        QueueGateProbe refused{root, ledger, gate, mutableGate ? GatePublicationCut::gateFlush : GatePublicationCut::rootFlush};
+        refused.packageCustody = package;
+        refused.denyPackageBirth = true;
+        queueGateProbe = &refused;
+        const auto blocked = ProtectedCustodyMigration::open(fixture.root, cancel);
+        queueGateProbe = nullptr;
+        const bool passed = !blocked.ok() && blocked.error == CustodyFileError::protectionFailed &&
+            blocked.nativeError == ERROR_WRITE_FAULT && !refused.packageBirthAttempts && !refused.oldRenameCalls && !refused.legacyFallbackAttempts &&
+            refused.rootFlushAttempts == unsigned(!mutableGate) && refused.gateFlushAttempts == unsigned(mutableGate) &&
+            GetFileAttributesW(gate.c_str()) == attrs && snapshot(fixture.root) == before;
+        bool recovered = false;
+        if (passed) {
+            QueueGateProbe retry{root, ledger, gate};
+            retry.packageCustody = package;
+            queueGateProbe = &retry;
+            const auto opened = ProtectedCustodyMigration::open(fixture.root, cancel);
+            queueGateProbe = nullptr;
+            recovered = opened.ok() && retry.rootFlushAttempts == 1 && retry.rootFlushAck &&
+                retry.packageBirthAttempts == 1 && retry.packageBirthAfterConfirmation &&
+                !retry.oldRenameCalls && !retry.legacyFallbackAttempts;
+            const auto after = snapshot(fixture.root);
+            for (const auto* key : {L"desktop-upload-queue.v2", L"desktop-upload-queue.v2.quarantine", LR"(.custody-v1\legacy.originals\ledger)"})
+                recovered = recovered && after.at(key) == before.at(key);
+        }
+        std::printf("GATE_PENDING_PACKAGE mutable=%u error=%u native=%u root_flush=%u gate_flush=%u package_birth=%u fallback=%u passed=%u recovered=%u\n",
+            unsigned(mutableGate), unsigned(blocked.error), blocked.nativeError, refused.rootFlushAttempts,
+            refused.gateFlushAttempts, refused.packageBirthAttempts, refused.legacyFallbackAttempts, unsigned(passed), unsigned(recovered));
+        all = all && passed && recovered;
+    }
+    return all ? 0 : 89;
+}
+
+int queueGateBeforeOriginalRename() {
+    bool all=true;
+    constexpr auto old=L"desktop-upload-queue.v2";
+    constexpr auto gate=L"desktop-upload-queue.v2.quarantine";
+    const auto original=std::filesystem::path(L".custody-v1")/L"legacy.originals"/L"ledger";
+    for (const auto cut : {GatePublicationCut::none, GatePublicationCut::rootFlush, GatePublicationCut::stageRename}) {
+        Fixture fixture;
+        const auto seed=seedMigrationReadModel(fixture.root,true);
+        const auto originalHash=sha256(seed.ledger);
+        auto cancel=std::make_shared<std::atomic<bool>>(false);
+        const auto prefix=L"\\\\?\\"+fixture.root.native();
+        QueueGateProbe probe{prefix,prefix+L"\\"+old,prefix+L"\\"+gate};
+        probe.cut = cut;
+        queueGateProbe = &probe;
+        bool opened=false; unsigned code=0,native=0;
+        {
+            const auto result=ProtectedCustodyMigration::open(fixture.root,cancel);
+            opened=result.ok();code=unsigned(result.error);native=result.nativeError;
+            if(opened) {
+                const HANDLE reader=CreateFileW(prefix.c_str(),FILE_LIST_DIRECTORY,FILE_SHARE_READ,
+                    nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+                opened=reader!=INVALID_HANDLE_VALUE;
+                if(opened) assert(CloseHandle(reader));
+                else native=GetLastError();
+            }
+        }
+        queueGateProbe=nullptr;
+        const auto files=snapshot(fixture.root);
+        const auto hasBytes=[&](const std::wstring& name) {
+            const auto found=files.find(name);
+            return found!=files.end() && found->second==originalHash;
+        };
+        const bool oldIntact=hasBytes(old);
+        const bool retained=hasBytes(original.native());
+        bool repeated=false, repeatRetained=false;
+        if (cut != GatePublicationCut::none) {
+            {
+                QueueGateProbe retry{prefix,prefix+L"\\"+old,prefix+L"\\"+gate};
+                queueGateProbe=&retry;
+                const auto again=ProtectedCustodyMigration::open(fixture.root,cancel);
+                queueGateProbe=nullptr;
+                repeated=again.ok() && retry.rootFlushAttempts==1 && retry.oldRenameCalls==1 &&
+                    retry.beforeRenameReadonly && retry.beforeRenameFlushed;
+            }
+            const auto repeat=snapshot(fixture.root);
+            const auto at=repeat.find(original.native());
+            repeatRetained=at!=repeat.end()&&at->second==originalHash;
+        }
+        const auto stage = std::wstring(gate) + L".stage";
+        const auto readonlyFile = [&](std::wstring_view name) {
+            const auto attributes = GetFileAttributesW((fixture.root / std::filesystem::path(name)).c_str());
+            return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY);
+        };
+        const bool refusedAtCut = cut == GatePublicationCut::rootFlush ?
+            probe.rootFlushAttempts == 1 && files.count(gate) && !files.count(stage) :
+            probe.stageRenameDenied && !probe.rootFlushAttempts && !files.count(gate) && files.count(stage);
+        const bool passed = cut != GatePublicationCut::none ?
+            (!opened && refusedAtCut && probe.oldRenameCalls==0 && oldIntact &&
+             !retained && repeated && repeatRetained && readonlyFile(gate) && !std::filesystem::exists(fixture.root / stage)) :
+            (opened && probe.oldRenameCalls==1 && probe.beforeRenameReadonly &&
+             probe.beforeRenameFlushed && retained);
+        std::printf("GATE_BOUNDARY cut=%u root_flush_calls=%u rename_calls=%u gate_readonly_at_rename=%u root_flush_at_rename=%u opened=%u error=%u native=%u old_intact=%u original_retained=%u repeat_ok=%u repeat_retained=%u expected=%u\n",
+            unsigned(cut),probe.rootFlushAttempts,probe.oldRenameCalls,unsigned(probe.beforeRenameReadonly),unsigned(probe.beforeRenameFlushed),
+            unsigned(opened),code,native,unsigned(oldIntact),unsigned(retained),unsigned(repeated),unsigned(repeatRetained),unsigned(passed));
+        if(!oldIntact && !retained) return 95; // distinguish evidence of data loss from known RED.
+        all=all&&passed;
+    }
+    {
+        Fixture fixture;
+        const auto seed = seedMigrationReadModel(fixture.root, true);
+        const auto prefix = std::wstring(win32Path(fixture.root));
+        const auto cancel = std::make_shared<std::atomic<bool>>(false);
+        const auto open = [&](QueueGateProbe& probe) {
+            queueGateProbe = &probe;
+            auto result = ProtectedCustodyMigration::open(fixture.root, cancel);
+            queueGateProbe = nullptr;
+            return result;
+        };
+        QueueGateProbe interrupted{prefix, prefix + L"\\" + old, prefix + L"\\" + gate, GatePublicationCut::sentinelCreate};
+        const auto incomplete = open(interrupted);
+        const auto gap = snapshot(fixture.root);
+        const auto attrs = GetFileAttributesW(interrupted.gate.c_str());
+        assert(!incomplete.ok() && incomplete.nativeError == ERROR_WRITE_FAULT &&
+            interrupted.oldRenameCalls == 1 && !gap.count(old) && gap.count(gate) &&
+            attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY) &&
+            gap.at(original.native()) == sha256(seed.ledger));
+        QueueGateProbe denied{prefix, interrupted.old, interrupted.gate, GatePublicationCut::rootFlush};
+        const auto failed = open(denied);
+        const bool refused = !failed.ok() && failed.nativeError == ERROR_WRITE_FAULT &&
+            denied.rootFlushAttempts == 1 && !denied.oldRenameCalls && snapshot(fixture.root) == gap;
+        const auto rejectsAppearance = [&](GatePublicationCut cut, unsigned expectedFlushes) {
+            QueueGateProbe arrival{prefix, interrupted.old, interrupted.gate, cut};
+            const auto blocked = open(arrival);
+            auto after = snapshot(fixture.root);
+            const auto appeared = after.find(old);
+            const bool refused = !blocked.ok() && blocked.nativeError == ERROR_ALREADY_EXISTS &&
+                arrival.rootFlushAttempts == expectedFlushes && appeared != after.end() && appeared->second == gap.at(gate);
+            if (appeared == after.end()) return false;
+            after.erase(appeared);
+            assert(SetFileAttributesW(arrival.old.c_str(), FILE_ATTRIBUTE_NORMAL) && DeleteFileW(arrival.old.c_str()));
+            return refused && after == gap;
+        };
+        const bool earlyRefused = refused && rejectsAppearance(GatePublicationCut::earlySentinel, 0);
+        const bool lateRefused = refused && rejectsAppearance(GatePublicationCut::lateSentinel, 1);
+        QueueGateProbe retry{prefix, interrupted.old, interrupted.gate};
+        const bool recovered = open(retry).ok() && retry.rootFlushAttempts == 1 && !retry.oldRenameCalls;
+        const auto completed = snapshot(fixture.root);
+        const bool retained = completed.count(old) && completed.at(old) == gap.at(gate) &&
+            completed.at(gate) == gap.at(gate) && completed.at(original.native()) == gap.at(original.native());
+        const bool cold = ProtectedCustodyStoreOwner::open(fixture.root, cancel).ok() && snapshot(fixture.root) == completed;
+        std::printf("GATE_RESUME_AFTER_MOVE refused=%u unchanged=%u early_name_refused=%u late_name_refused=%u recovered=%u retained=%u cold=%u\n",
+            unsigned(!failed.ok()), unsigned(refused), unsigned(earlyRefused), unsigned(lateRefused),
+            unsigned(recovered), unsigned(retained), unsigned(cold));
+        all = all && refused && earlyRefused && lateRefused && recovered && retained && cold;
+    }
+    {
+        Fixture fixture;
+        const auto seed = seedMigrationReadModel(fixture.root, true);
+        const std::wstring root(win32Path(fixture.root));
+        const auto cancel = std::make_shared<std::atomic<bool>>(false);
+        const auto open = [&](QueueGateProbe& probe) {
+            queueGateProbe = &probe;
+            auto result = ProtectedCustodyMigration::open(fixture.root, cancel);
+            queueGateProbe = nullptr;
+            return result;
+        };
+        QueueGateProbe interrupted{root, root + L"\\" + old, root + L"\\" + gate, GatePublicationCut::afterSentinel};
+        const auto incomplete = open(interrupted);
+        const auto before = snapshot(fixture.root);
+        assert(!incomplete.ok() && incomplete.nativeError == ERROR_WRITE_FAULT &&
+            interrupted.oldRenameCalls == 1 && interrupted.bootstrapWriteAttempts > 0 &&
+            before.at(old) == before.at(gate) && before.at(original.native()) == sha256(seed.ledger));
+        {
+            const auto parent = ProtectedCustodyBootstrapPair::read(fixture.root, cancel);
+            assert(parent.ok() && (*parent.value)->current().subject == CustodyMigrationSubject::queue);
+        }
+        QueueGateProbe denied{root, interrupted.old, interrupted.gate, GatePublicationCut::rootFlush};
+        bool refused;
+        unsigned native;
+        {
+            const auto failed = open(denied);
+            native = failed.nativeError;
+            refused = !failed.ok() && native == ERROR_WRITE_FAULT && denied.rootFlushAttempts == 1 &&
+                !denied.bootstrapWriteAttempts && !denied.oldRenameCalls;
+        }
+        refused = refused && snapshot(fixture.root) == before;
+        QueueGateProbe retry{root, interrupted.old, interrupted.gate};
+        const bool recovered = refused && open(retry).ok() && retry.rootFlushAttempts == 1 &&
+            retry.bootstrapWriteAttempts > 0 && !retry.oldRenameCalls &&
+            sha256File(fixture.root / original) == sha256(seed.ledger);
+        std::printf("GATE_RESUME_AFTER_SENTINEL refused=%u native=%u root_flush=%u bootstrap_write=%u recovered=%u\n",
+            unsigned(refused), native, denied.rootFlushAttempts, denied.bootstrapWriteAttempts, unsigned(recovered));
+        all = all && refused && recovered;
+    }
+    for (const auto cut : {GatePublicationCut::rootFlush, GatePublicationCut::sentinelCreate, GatePublicationCut::afterSentinel}) {
+        Fixture fixture;
+        const auto seed = seedMigrationReadModel(fixture.root, true);
+        const std::wstring root(win32Path(fixture.root));
+        const auto cancel = std::make_shared<std::atomic<bool>>(false);
+        const auto open = [&](QueueGateProbe& probe) {
+            queueGateProbe = &probe;
+            auto result = ProtectedCustodyMigration::open(fixture.root, cancel);
+            queueGateProbe = nullptr;
+            return result;
+        };
+        QueueGateProbe interrupted{root, root + L"\\" + old, root + L"\\" + gate, cut};
+        const auto incomplete = open(interrupted);
+        const auto before = snapshot(fixture.root);
+        const auto source = cut == GatePublicationCut::rootFlush ? std::filesystem::path(old) : original;
+        const auto attributes = GetFileAttributesW(interrupted.gate.c_str());
+        assert(!incomplete.ok() && incomplete.nativeError == ERROR_WRITE_FAULT &&
+            before.at(source.native()) == sha256(seed.ledger) && attributes != INVALID_FILE_ATTRIBUTES &&
+            (attributes & FILE_ATTRIBUTE_READONLY));
+        assert(SetFileAttributesW(interrupted.gate.c_str(), attributes & ~FILE_ATTRIBUTE_READONLY));
+        if (cut == GatePublicationCut::rootFlush) {
+            for (const auto race : {GatePublicationCut::writerQueueIndex, GatePublicationCut::writerReadonly}) {
+                QueueGateProbe arrival{root, interrupted.old, interrupted.gate, race};
+                const auto blocked = open(arrival);
+                const bool corrupt = race == GatePublicationCut::writerQueueIndex;
+                const auto expectedAttributes = corrupt ? attributes & ~FILE_ATTRIBUTE_READONLY : attributes;
+                const bool safe = !blocked.ok() && blocked.error == CustodyFileError::protectionFailed &&
+                    arrival.handoffReached && !arrival.gateAttributeWrites && !arrival.gateFlushAttempts &&
+                    !arrival.rootFlushAttempts && !arrival.oldRenameCalls && !arrival.bootstrapWriteAttempts &&
+                    GetFileAttributesW(interrupted.gate.c_str()) == expectedAttributes;
+                if (arrival.handoffReached && corrupt) flipQueueIndexByte(root + LR"(\.custody-v1\queue\index.0)");
+                if (arrival.handoffReached && !corrupt)
+                    assert(SetFileAttributesW(interrupted.gate.c_str(), attributes & ~FILE_ATTRIBUTE_READONLY));
+                const bool unchanged = snapshot(fixture.root) == before;
+                std::printf("GATE_MUTABLE_RACE cut=%u reached=%u attribute_writes=%u gate_flush=%u safe=%u unchanged=%u\n",
+                    unsigned(race), unsigned(arrival.handoffReached), arrival.gateAttributeWrites,
+                    arrival.gateFlushAttempts, unsigned(safe), unsigned(unchanged));
+                all = all && safe && unchanged;
+            }
+        }
+        QueueGateProbe denied{root, interrupted.old, interrupted.gate, GatePublicationCut::gateFlush};
+        const auto failed = open(denied);
+        const bool refused = !failed.ok() && failed.error == CustodyFileError::protectionFailed &&
+            failed.nativeError == ERROR_WRITE_FAULT && denied.gateFlushAttempts == 1 && denied.gateAttributeWrites == 1 &&
+            !denied.rootFlushAttempts && !denied.oldRenameCalls && !denied.bootstrapWriteAttempts &&
+            snapshot(fixture.root) == before && GetFileAttributesW(interrupted.gate.c_str()) == attributes;
+        const bool repairAgain = cut == GatePublicationCut::rootFlush;
+        if (refused && repairAgain)
+            assert(SetFileAttributesW(interrupted.gate.c_str(), attributes & ~FILE_ATTRIBUTE_READONLY));
+        QueueGateProbe retry{root, interrupted.old, interrupted.gate};
+        const bool recovered = refused && open(retry).ok() && retry.rootFlushAttempts == 1 &&
+            retry.gateFlushAttempts == unsigned(repairAgain) && retry.oldRenameCalls == unsigned(repairAgain) &&
+            sha256File(fixture.root / original) == sha256(seed.ledger);
+        std::printf("GATE_MUTABLE_RESUME cut=%u error=%u native=%u gate_flush=%u refused=%u recovered=%u\n",
+            unsigned(cut), unsigned(failed.error), failed.nativeError, denied.gateFlushAttempts, unsigned(refused), unsigned(recovered));
+        all = all && refused && recovered;
+    }
+    for (const bool denyFirstFlush : {false, true}) {
+        Fixture fixture;
+        const auto seed = seedMigrationReadModel(fixture.root, true);
+        const auto cancel = std::make_shared<std::atomic<bool>>(false);
+        assert(ProtectedCustodyMigration::open(fixture.root, cancel).ok());
+        const auto prefix = std::wstring(win32Path(fixture.root));
+        QueueGateProbe probe{prefix, prefix + L"\\" + old, prefix + L"\\" + gate};
+        const auto previous = snapshot(fixture.root);
+        const auto attributes = GetFileAttributesW(probe.gate.c_str());
+        assert(attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) &&
+            previous.at(original.native()) == sha256(seed.ledger));
+        assert(SetFileAttributesW(probe.gate.c_str(), attributes & ~FILE_ATTRIBUTE_READONLY));
+        bool writerChildRefused = true;
+        if (!denyFirstFlush) {
+            QueueGateProbe appeared{prefix, probe.old, probe.gate, GatePublicationCut::completedWriterChild};
+            queueGateProbe = &appeared;
+            const auto blocked = ProtectedCustodyMigration::open(fixture.root, cancel);
+            queueGateProbe = nullptr;
+            auto after = snapshot(fixture.root);
+            const auto extra = std::filesystem::path(L".custody-v1") / L"unexpected";
+            const bool preserved = after.erase(extra.native()) == 1;
+            writerChildRefused = !blocked.ok() && blocked.error == CustodyFileError::protectionFailed &&
+                appeared.handoffReached && !appeared.gateFlushAttempts && !appeared.rootFlushAttempts &&
+                preserved && after == previous && GetFileAttributesW(probe.gate.c_str()) == (attributes & ~FILE_ATTRIBUTE_READONLY);
+            if (preserved) assert(DeleteFileW((fixture.root / extra).c_str()));
+        }
+        if (denyFirstFlush) probe.cut = GatePublicationCut::gateFlush;
+        queueGateProbe = &probe;
+        const auto first = ProtectedCustodyMigration::open(fixture.root, cancel);
+        queueGateProbe = nullptr;
+        const bool allowed = !denyFirstFlush && first.ok();
+        const bool denied = denyFirstFlush && !first.ok() &&
+            first.error == CustodyFileError::protectionFailed && first.nativeError == ERROR_WRITE_FAULT;
+        const auto afterFirst = GetFileAttributesW(probe.gate.c_str());
+        const bool unchanged = probe.gateFlushAttempts == 1 && !probe.rootFlushAttempts && !probe.oldRenameCalls &&
+            afterFirst == attributes && snapshot(fixture.root) == previous;
+        bool reader = false;
+        if (allowed) {
+            const HANDLE root = CreateFileW(prefix.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            reader = root != INVALID_HANDLE_VALUE && CloseHandle(root);
+        }
+        bool freshFlush = false;
+        if (denied) {
+            QueueGateProbe next{prefix, probe.old, probe.gate, GatePublicationCut::rootFlush};
+            queueGateProbe = &next;
+            const auto failed = ProtectedCustodyMigration::open(fixture.root, cancel);
+            queueGateProbe = nullptr;
+            const bool refused = !failed.ok() && failed.error == CustodyFileError::protectionFailed &&
+                failed.nativeError == ERROR_WRITE_FAULT && next.rootFlushAttempts == 1 && !next.gateFlushAttempts &&
+                !next.oldRenameCalls && snapshot(fixture.root) == previous;
+            QueueGateProbe appeared{prefix, probe.old, probe.gate, GatePublicationCut::completedServiceChild};
+            queueGateProbe = &appeared;
+            const auto blocked = ProtectedCustodyMigration::open(fixture.root, cancel);
+            queueGateProbe = nullptr;
+            auto withChild = snapshot(fixture.root);
+            const auto extra = std::filesystem::path(L".custody-v1") / L"unexpected";
+            const bool childPreserved = withChild.erase(extra.native()) == 1;
+            const bool blockedOnNewChild = !blocked.ok() && blocked.error == CustodyFileError::protectionFailed &&
+                appeared.rootFlushAttempts == 1 && !appeared.gateFlushAttempts && !appeared.oldRenameCalls &&
+                appeared.handoffReached && childPreserved && withChild == previous;
+            if (childPreserved) assert(DeleteFileW((fixture.root / extra).c_str()));
+            QueueGateProbe final{prefix, probe.old, probe.gate};
+            queueGateProbe = &final;
+            const bool reopened = ProtectedCustodyStoreOwner::open(fixture.root, cancel).ok();
+            queueGateProbe = nullptr;
+            freshFlush = refused && blockedOnNewChild && reopened && final.rootFlushAttempts == 1 && !final.gateFlushAttempts &&
+                snapshot(fixture.root) == previous;
+        }
+        const bool passed = unchanged && (denyFirstFlush ? denied && freshFlush : allowed && reader && writerChildRefused);
+        std::printf("GATE_COMPLETED deny_first=%u error=%u native=%u unchanged=%u reader=%u retry_flush=%u writer_child_safe=%u expected=%u\n",
+            unsigned(denyFirstFlush), unsigned(first.error), first.nativeError, unsigned(unchanged),
+            unsigned(reader), unsigned(freshFlush), unsigned(writerChildRefused), unsigned(passed));
+        all = all && passed;
+    }
+    {
+        Fixture fixture;
+        const auto seed = seedMigrationReadModel(fixture.root, true);
+        const auto cancel = std::make_shared<std::atomic<bool>>(false);
+        assert(ProtectedCustodyMigration::open(fixture.root, cancel).ok());
+        const auto generation = [&] {
+            auto owner = ProtectedCustodyStoreOwner::open(fixture.root, cancel);
+            assert(owner.ok());
+            return (*owner.value)->queueGeneration();
+        }();
+        auto pending = [&] {
+            auto bootstrap = ProtectedCustodyBootstrapPair::read(fixture.root, cancel);
+            assert(bootstrap.ok());
+            auto pair = ProtectedCustodyMigrationPair::read(*bootstrap.value, cancel);
+            assert(pair.ok());
+            auto record = (*pair.value)->current();
+            record.stage = CustodyMigrationStage::cleanupPending;
+            auto& auth = record.authorization.emplace();
+            for (std::size_t i = 0; i < record.transactionId.size(); ++i) {
+                auth.operationId[i * 2] = "0123456789abcdef"[record.transactionId[i] >> 4];
+                auth.operationId[i * 2 + 1] = "0123456789abcdef"[record.transactionId[i] & 15];
+            }
+            constexpr std::string_view user = "11111111-1111-4111-8111-111111111111";
+            constexpr std::string_view workspace = "22222222-2222-4222-8222-222222222222";
+            std::copy(user.begin(), user.end(), auth.actorUserId.begin());
+            std::copy(workspace.begin(), workspace.end(), auth.workspaceId.begin());
+            auth.queueObjectId = (*bootstrap.value)->current().queueObjectId;
+            auth.queueGeneration = generation;
+            return record;
+        }();
+        for (unsigned slot = 0; slot < 2; ++slot) {
+            ++pending.generation;
+            auto bytes = writeCustodyMigration(pending, pending.context, pending.generation,
+                pending.transactionId, pending.subject, {});
+            assert(bytes.ok() && commitProtectedCustodyMetadata(fixture.root, {}, pending.context, pending.generation - 1,
+                *bytes.value, cancel).state == CustodyCommitState::committed);
+        }
+        const auto ledger = fixture.root / original;
+        const auto copy = fixture.parent / L"retired-ledger";
+        assert(CopyFileW(ledger.c_str(), copy.c_str(), TRUE) && DeleteFileW(ledger.c_str()));
+        assert(ProtectedCustodyStoreOwner::open(fixture.root, cancel).ok());
+        const auto before = snapshot(fixture.root);
+        const auto prefix = std::wstring(win32Path(fixture.root));
+        QueueGateProbe arrival{prefix, prefix + L"\\" + old, prefix + L"\\" + gate, GatePublicationCut::completedServiceChild};
+        arrival.retiredLedgerCopy = copy;
+        queueGateProbe = &arrival;
+        const auto blocked = ProtectedCustodyMigration::open(fixture.root, cancel);
+        queueGateProbe = nullptr;
+        auto after = snapshot(fixture.root);
+        const auto appeared = after.find(original.native());
+        const bool retained = appeared != after.end() && appeared->second == sha256(seed.ledger);
+        if (appeared != after.end()) after.erase(appeared);
+        const bool passed = arrival.handoffReached && arrival.rootFlushAttempts == 1 && !arrival.oldRenameCalls &&
+            !blocked.ok() && blocked.error == CustodyFileError::protectionFailed &&
+            blocked.nativeError == ERROR_ALREADY_EXISTS && !arrival.reappearedLedgerOpened && retained && after == before;
+        std::printf("GATE_COMPLETED_ORIGINAL_REAPPEARED reached=%u native=%u retained=%u opened=%u expected=%u\n",
+            unsigned(arrival.handoffReached), blocked.nativeError, unsigned(retained), unsigned(arrival.reappearedLedgerOpened), unsigned(passed));
+        all = all && passed;
+    }
+    for (const auto cut : {GatePublicationCut::handoffWriter, GatePublicationCut::handoffServiceChild}) {
+        Fixture fixture;
+        const auto seed = seedMigrationReadModel(fixture.root, true);
+        const auto package = snapshot(seed.package.packageDirectory);
+        const auto prefix = win32Path(fixture.root);
+        const std::wstring root(prefix.data(), prefix.size());
+        QueueGateProbe probe{root, root + L"\\" + old, root + L"\\" + gate};
+        probe.cut = cut;
+        queueGateProbe = &probe;
+        const auto result = ProtectedCustodyMigration::open(fixture.root, std::make_shared<std::atomic<bool>>(false));
+        queueGateProbe = nullptr;
+        if (probe.competitor != INVALID_HANDLE_VALUE) assert(CloseHandle(probe.competitor));
+        const std::uint32_t native = cut == GatePublicationCut::handoffWriter ? ERROR_SHARING_VIOLATION : ERROR_ALREADY_EXISTS;
+        const bool passed = probe.handoffReached && !result.ok() && result.nativeError == native &&
+            snapshot(seed.package.packageDirectory) == package &&
+            !std::filesystem::exists(seed.package.packageDirectory / L".custody-v1") &&
+            sha256File(fixture.root / original) == sha256(seed.ledger);
+        std::printf("GATE_HANDOFF cut=%u reached=%u opened=%u native=%u expected=%u\n",
+            unsigned(cut), unsigned(probe.handoffReached), unsigned(result.ok()), result.nativeError, unsigned(passed));
+        all = all && passed;
+    }
+    return all ? 0 : 93;
+}
+}
+namespace {
 constexpr std::array<const wchar_t*, 3> loaderFaultNames{L"avutil-59.dll", L"avcodec-61.dll", L"avformat-61.dll"};
 constexpr std::array<std::string_view, 16> loaderFaultCases{
     "positive", "missing-util", "missing-codec", "missing-format",
@@ -11949,6 +13375,8 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string_view(argv[1]) == "--ffmpeg-loader-control") return argc == 3 ? loaderRawCase(argv[2]) : 96;
     if (argc > 1 && std::string_view(argv[1]) == "--ffmpeg-loader-case") return argc == 3 ? loaderFaultCase(argv[2]) : 96;
     if (argc == 2 && std::string_view(argv[1]) == "--storage-warning") { protectedStorageWarning(); return 0; }
+    if (argc==2 && std::string_view(argv[1])=="--queue-gate-before-rename") return queueGateBeforeOriginalRename();
+    if (argc==2 && std::string_view(argv[1])=="--queue-gate-before-package-write") return queueGateBeforePackageWrite();
     if (argc>1 && std::string_view(argv[1]).rfind("--protected-start-owner-crash",0)==0) {
         int count=0;
         struct WideArgs { LPWSTR* values; ~WideArgs() { if (values) LocalFree(values); } } args{CommandLineToArgvW(GetCommandLineW(),&count)};
@@ -12064,12 +13492,14 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--protected-local-removal") {
+        nativeMigratedLocalRemoval();
         protectedLocalPurge(true);
         assert(waitFor([] { return CustodyOwnedMemory::usedBytes() == idleOwnedBytes; }));
         return 0;
     }
     if (argc == 2 && std::string_view(argv[1]) == "--protected-purge-flight") {
         protectedPurgeFlight();
+        nativeMigratedDeletePurge();
         assert(waitFor([] { return CustodyOwnedMemory::usedBytes() == idleOwnedBytes; }));
         return 0;
     }
@@ -12128,8 +13558,15 @@ int main(int argc, char** argv) {
         assert(waitFor([] { return CustodyOwnedMemory::usedBytes() == idleOwnedBytes; }));
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--protected-premature-queue-gate") {
+        return prematureQueueGateRefused() ? 0 : 93;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--protected-read-model") {
         birthAndRestart();
+        nativeLegacyMigrationReadModel();
+        nativeMissingQuarantinedMigrationReadModel();
+        nativeInitialBootstrapAmbiguityReadModel();
+        nativeLegacyQuarantineReadModel();
         unknownRootIsPreserved();
         recoveryCommitAndRestart();
         allocationFailurePreservesProjection();

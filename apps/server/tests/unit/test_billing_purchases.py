@@ -300,7 +300,7 @@ async def test_next_charge_projection_uses_the_same_real_attempt_as_displayed_da
 @pytest.mark.parametrize(("changes", "expected"), [
     ({"paid_through": None}, "не запланировано"),
     ({"recurring_allowed": False}, "не запланировано"),
-    ({"renewal_resolution": "price_changed"}, "приостановлено: подтвердите новую цену тарифа и хранения"),
+    ({"renewal_resolution": "price_changed"}, "приостановлено: подтвердите новую цену подписки и хранения"),
     ({"renewal_resolution": "method_required"}, "приостановлено: проверьте способ оплаты"),
     ({"renewal_resolution": "receipt_contact_required"}, "приостановлено: нужен адрес для чека из подтвержденной оплаты"),
     *[({"renewal_resolution": reason}, "приостановлено: оплата временно недоступна")

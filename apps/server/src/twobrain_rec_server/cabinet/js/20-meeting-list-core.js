@@ -402,10 +402,7 @@
       .map(item => item.id));
     const hasVisiblePendingHandoff = [...current.querySelectorAll("[data-graf-local-recording-row]")]
       .some(row => pendingLocalIds.has(row.dataset.grafLocalRecordingId));
-    // A new search or filter keeps the current rows on screen (dimmed by CSS) instead of
-    // swapping them for a skeleton: the list no longer flashes and its height does not jump.
-    const hasCurrentRows = current.querySelectorAll("[data-meeting-row]").length > 0;
-    current.hidden = !(hasVisiblePendingHandoff || hasCurrentRows);
+    current.hidden = !hasVisiblePendingHandoff;
     const toolbar = document.querySelector("[data-selection-toolbar]");
     if (toolbar) toolbar.hidden = true;
   };

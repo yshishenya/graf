@@ -1952,26 +1952,6 @@ def test_desktop_empty_list_polls_for_new_local_uploads() -> None:
     assert 'hx-get="/desktop/meetings"' in page
 
 
-@pytest.mark.parametrize(
-    ("poll_step", "interval"),
-    [(0, 1), (59, 1), (60, 3), (159, 3), (160, 10), (5000, 10), (-4, 1)],
-)
-def test_meeting_list_polling_slows_down_the_longer_it_waits(poll_step: int, interval: int) -> None:
-    page = render_meeting_list_page(
-        MeetingListResponse(
-            items=[],
-            filters=MeetingFilterState(q=None, status=None, access=None, sort="updated_desc"),
-            generated_at=datetime.now(UTC),
-        ),
-        embedded=True,
-        poll_url="/desktop/meetings",
-        poll_step=poll_step,
-    )
-
-    assert f'hx-trigger="every {interval}s"' in page
-    assert f'"poll": {max(0, poll_step) + 1}' in page
-
-
 def test_ready_meeting_list_polls_while_playback_is_preparing() -> None:
     item = _item().model_copy(
         update={
@@ -2150,47 +2130,6 @@ def test_playback_panel_reference_controls_and_true_short_segments() -> None:
     assert 'data-playback-progress type="range" min="0" max="7200" step="0.01"' in page
     assert page.count("<audio ") == 1
     assert "data-playback-trim" not in page
-
-
-def test_playback_panel_documents_keyboard_shortcuts_in_a_labelled_dialog() -> None:
-    review = _review()
-    review.playback = PlaybackReviewState(available=True, duration_seconds=600, playback_path="/synthetic.wav")
-
-    page = render_meeting_detail_page(review)
-
-    assert 'data-playback-shortcuts-open aria-haspopup="dialog" aria-label="Горячие клавиши плеера"' in page
-    dialog = page[page.index('<dialog class="playback-shortcuts-dialog"'):]
-    dialog = dialog[: dialog.index("</dialog>")]
-    assert 'aria-labelledby="playback-shortcuts-title"' in dialog
-    assert 'id="playback-shortcuts-title"' in dialog
-    for text in ("Пробел", "Назад на 15 секунд", "Вперед на 15 секунд", "К предыдущей реплике", "К следующей реплике"):
-        assert text in dialog
-    assert 'method="dialog"' in dialog
-    assert "ё" not in dialog.lower()
-
-
-def test_meeting_detail_has_a_transcript_search_that_stays_hidden_without_transcript() -> None:
-    ready = _review()
-    ready.transcript.available = True
-    page = render_meeting_detail_page(ready)
-
-    form = page[page.index('<form class="transcript-search"'):]
-    form = form[: form.index("</form>")]
-    assert 'role="search"' in form
-    assert 'aria-label="Поиск по расшифровке"' in form
-    assert 'for="transcript-search-input"' in form
-    assert 'id="transcript-search-input"' in form
-    assert " hidden" not in form.split(">", 1)[0]
-    assert 'aria-label="Предыдущее совпадение"' in form
-    assert 'aria-label="Следующее совпадение"' in form
-    assert page.index("data-transcript-search") < page.index("data-playback-transcript")
-    assert "ё" not in form.lower()
-
-    pending = _review()
-    pending.transcript.available = False
-    hidden_page = render_meeting_detail_page(pending)
-    hidden_form = hidden_page[hidden_page.index('<form class="transcript-search"'):]
-    assert " hidden" in hidden_form.split(">", 1)[0]
 
 
 def test_detail_shell_renders_playback_player_and_seekable_timestamps() -> None:

@@ -317,7 +317,7 @@ def test_invoice_refund_disclosure_explains_manual_status_and_separate_renewal_c
         "Возврат не отключает автопродление", "Открытие письма не отправляет запрос",
     ):
         assert term in expanded.visible
-    assert any(attrs.get("href") == "/billing#billing-renewal-settings" for _, attrs in expanded.nodes)
+    assert any(attrs.get("href") == "/billing/subscription" for _, attrs in expanded.nodes)
     assert not any(tag == "form" for tag, _ in expanded.nodes)
 
 

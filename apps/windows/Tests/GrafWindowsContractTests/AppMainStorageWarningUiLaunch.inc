@@ -66,7 +66,7 @@ state->cases = {
         true, 0, CustodyFileError::none, 0, false, true},
     {"privacy_cleared", SessionState::recording, true, 80, recordingWarning, true},
     {"microphone_loss_priority", SessionState::degraded, true, 80,
-        L"Микрофон отключен. Продолжается только системный звук. Запись будет сохранена с ограничением.", true},
+        L"Микрофон отключён. Продолжается только системный звук. Запись будет сохранена с ограничением.", true},
     {"write_failure_display_priority", SessionState::failed, true, 80, idle, true}
 };
 GUID id{}; requireProblemUi(CoCreateGuid(&id) == S_OK, "storage_ui_guid");

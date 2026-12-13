@@ -13,6 +13,8 @@ class ProtectedUploadQueueValue;
 class ProtectedCustodyRecordingPackage;
 class ProtectedCustodyPackagePair;
 class ProtectedCustodyMigrationPair;
+class ProtectedCustodyQueueMigration;
+class ProtectedCustodyMigration;
 class ProtectedCustodyWriter;
 class ProtectedPackedCustodyOwner;
 struct V5WriterResult;
@@ -68,6 +70,8 @@ public:
     ~ProtectedCustodyStoreOwner();
     ProtectedCustodyStoreOwner(const ProtectedCustodyStoreOwner&) = delete;
 private:
+    friend class ProtectedCustodyMigration;
+    friend class ProtectedCustodyQueueMigration;
     friend class ProtectedCustodyFiles;
     friend class NativeCapture;
     friend struct ProtectedCustodyMigrationTestPeer;
@@ -234,6 +238,8 @@ private:
         CustodyMigrationSubject, std::string_view directory,
         std::shared_ptr<const std::atomic<bool>>, std::shared_ptr<const ProtectedCustodyBootstrapPair>,
         std::unique_ptr<ProtectedCustodyFiles> prepared = {});
+    friend class ProtectedCustodyMigration;
+    friend class ProtectedCustodyQueueMigration;
     // Same strict BOTH/native Birth validator for readonly factory and the
     // continuously writable migration coordinator; never upgrade a read proof.
     [[nodiscard]] static CustodyFileResult<bool> readValues(ProtectedCustodyFiles&, const CustodyContext&,
@@ -304,6 +310,43 @@ private:
     mutable std::mutex queueRead_;
     CustodyMetadataIndices indices_;
     std::array<CustodyBootstrapValue, 2> values_;
+};
+
+// Migration-worker ownership only. Prepared/fenced does NOT expose an ordinary
+// StoreOwner or queue projection and authorizes no capture/network/purge effect.
+class ProtectedCustodyQueueMigration final {
+public:
+    [[nodiscard]] static CustodyFileResult<std::shared_ptr<ProtectedCustodyQueueMigration>> prepare(
+        const std::filesystem::path&, std::shared_ptr<const std::atomic<bool>>);
+    [[nodiscard]] const CustodyMigrationValue& current() const noexcept { return values_[indices_.selectedSlot]; }
+    [[nodiscard]] CustodyContext queueContext() const noexcept { return queue_->context(); }
+    ~ProtectedCustodyQueueMigration();
+    ProtectedCustodyQueueMigration(const ProtectedCustodyQueueMigration&) = delete;
+private:
+    friend class ProtectedCustodyMigration;
+    [[nodiscard]] static CustodyFileResult<std::shared_ptr<ProtectedCustodyQueueMigration>> openImpl(
+        const std::filesystem::path&, std::shared_ptr<const std::atomic<bool>>, bool copyAndSwitch);
+    [[nodiscard]] static CustodyFileResult<std::shared_ptr<ProtectedCustodyQueueMigration>> openProtected(
+        const std::filesystem::path&, std::shared_ptr<const std::atomic<bool>>);
+    ProtectedCustodyQueueMigration() = default;
+    std::optional<CustodyPin> pin_;
+    std::shared_ptr<ProtectedCustodyFiles> root_;
+    std::unique_ptr<ProtectedCustodyFiles> queue_, intent_, bootstrap_;
+    std::shared_ptr<const std::atomic<bool>> cancellation_;
+    CustodyMetadataIndices indices_;
+    std::array<CustodyMigrationValue,2> values_{};
+    CustodyBytes source_;
+};
+
+// Sole native startup worker. Never exposes a provisional queue/package owner.
+class ProtectedCustodyMigration final {
+public:
+    [[nodiscard]] static CustodyFileResult<std::shared_ptr<ProtectedCustodyStoreOwner>> open(
+        const std::filesystem::path&, std::shared_ptr<const std::atomic<bool>>);
+private:
+    friend class NativeCapture;
+    [[nodiscard]] static CustodyFileResult<bool> migratePackage(ProtectedCustodyQueueMigration&,
+        std::string_view directory, std::string_view session, const CustodyBytes&, std::uint64_t queueGeneration);
 };
 
 // Worker-only immutable bytes of BOTH fixed queue slots, retaining the genuine
@@ -413,6 +456,7 @@ public:
     ProtectedCustodyPackagePair(const ProtectedCustodyPackagePair&) = delete;
 private:
     friend class ProtectedCustodyStoreOwner;
+    friend class ProtectedCustodyMigration;
     friend class ProtectedCustodyRecordingPackage;
 #ifdef _WIN32
     friend CustodyFileResult<CustodyPackageReaders> openProtectedCustodyReaders(
@@ -456,6 +500,8 @@ private:
         const CustodyMetadataIndices* expectedPair = nullptr);
     friend class ProtectedCustodyStoreOwner;
     friend class ProtectedCustodyRecordingPackage;
+    friend class ProtectedCustodyMigration;
+    friend class ProtectedCustodyQueueMigration;
 public:
     CustodyMetadataCommit() = default;
     CustodyMetadataCommit(const CustodyMetadataCommit&) = delete;

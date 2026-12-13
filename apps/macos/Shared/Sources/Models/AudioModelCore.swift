@@ -727,12 +727,6 @@ public struct LocalRecordingManifest: Codable, Equatable, Sendable {
         self.partialContinuity = partialContinuity
     }
 
-    /// Запись короче этого срока не сохраняется (решение продукта). Один источник правды
-    /// для правила ниже и для подсказки «короче 30 секунд не сохраняется» в интерфейсе.
-    public static let shortRecordingThresholdSeconds: Int64 = 30
-    /// Тот же порог в кадрах канонической дорожки 48 кГц.
-    public static let shortRecordingThresholdFrames: Int64 = shortRecordingThresholdSeconds * 48_000
-
     /// Applied only while finalizing a new, normally stopped recording.
     public mutating func applyShortRecordingPolicy(stopReason: RecordingStopReason?) {
         guard stopReason == .userRequested || stopReason == .meetingEnded,
@@ -743,8 +737,7 @@ public struct LocalRecordingManifest: Codable, Equatable, Sendable {
         // Recover the exact 48 kHz timeline; the 16 kHz WAV count is rounded.
         let canonicalFrames = playback.frameCount.subtractingReportingOverflow(presentationDelta)
         guard !canonicalFrames.overflow,
-              canonicalFrames.partialValue > 0,
-              canonicalFrames.partialValue < Self.shortRecordingThresholdFrames else { return }
+              canonicalFrames.partialValue > 0, canonicalFrames.partialValue < 1_440_000 else { return }
         shortRecordingDiscarded = true
         status = .blocked
         transcriptionReadiness = .degraded

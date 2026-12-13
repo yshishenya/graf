@@ -75,53 +75,9 @@ final class AppMenuBuilderTests: XCTestCase {
         XCTAssertEqual(quit.keyEquivalent, "q")
     }
 
-    func testHelpMenuIsLastAndLeadsToExistingHelpPages() throws {
+    func testHelpMenuIsNotAddedWithoutADestination() {
         let menu = AppMenuBuilder.makeMenu(zoomTarget: NSObject())
-        XCTAssertEqual(menu.items.last?.submenu?.title, "Справка")
-        let help = try XCTUnwrap(menu.items.last?.submenu)
-        XCTAssertEqual(help.items.map(\.title), ["Справка GRAF", "Если слышна только одна сторона"])
-        XCTAssertEqual(help.items[0].action, #selector(AppLifecycleDelegate.openHelp(_:)))
-        XCTAssertEqual(help.items[1].action, #selector(AppLifecycleDelegate.openOneSidedAudioHelp(_:)))
-    }
-
-    func testHelpLinksUseOnlyPublicPagesWithoutQueryOrUserData() throws {
-        let base = try XCTUnwrap(URL(string: "https://rec.2brain.pro"))
-        XCTAssertEqual(HelpLinks.url(for: .help, baseURL: base)?.absoluteString, "https://rec.2brain.pro/help")
-        XCTAssertEqual(
-            HelpLinks.url(for: .oneSidedAudio, baseURL: base)?.absoluteString,
-            "https://rec.2brain.pro/help/na-mac-slyshno-tolko-odnu-storonu"
-        )
-        // Лишние части адреса (путь, параметры, логин) в ссылку справки не попадают.
-        let noisy = try XCTUnwrap(URL(string: "https://user:pw@example.test:8443/cabinet?token=secret#x"))
-        let url = try XCTUnwrap(HelpLinks.url(for: .help, baseURL: noisy))
-        XCTAssertEqual(url.absoluteString, "https://example.test:8443/help")
-        XCTAssertNil(HelpLinks.url(for: .help, baseURL: try XCTUnwrap(URL(string: "file:///tmp/x"))))
-        XCTAssertNil(HelpLinks.url(for: .help, baseURL: try XCTUnwrap(URL(string: "javascript:alert(1)"))))
-    }
-
-    func testDockMenuMirrorsRecordingMenuStateAndNeverEnablesStopWithoutRecording() throws {
-        let idle = AppMenuBuilder.makeDockMenu(
-            target: NSObject(),
-            state: RecordingMenuState.resolve(DesktopControlSnapshot())
-        )
-        XCTAssertEqual(idle.items.map(\.title), ["Начать запись", "Остановить запись", "Выключить микрофон"])
-        XCTAssertEqual(idle.items.map(\.isEnabled), [true, false, false])
-
-        var snapshot = DesktopControlSnapshot()
-        snapshot.session = Self.session(.paused)
-        let paused = AppMenuBuilder.makeDockMenu(target: NSObject(), state: RecordingMenuState.resolve(snapshot))
-        XCTAssertEqual(paused.items.map(\.title), ["Начать запись", "Остановить запись", "Включить микрофон"])
-        XCTAssertEqual(paused.items.map(\.isEnabled), [false, true, true])
-        XCTAssertEqual(paused.items[1].action, #selector(AppLifecycleDelegate.stopRecordingFromMenu(_:)))
-    }
-
-    func testDockBadgeShowsOnlyWhileRecordingIsRunning() {
-        XCTAssertEqual(DockRecordingIndicator.badgeLabel(for: .recording), "Запись")
-        XCTAssertEqual(DockRecordingIndicator.badgeLabel(for: .paused), "Запись")
-        XCTAssertEqual(DockRecordingIndicator.badgeLabel(for: .degraded), "Запись")
-        for state in [GrafTrayRecordingState.idle, .starting, .failed, .stopping] {
-            XCTAssertNil(DockRecordingIndicator.badgeLabel(for: state), "\(state)")
-        }
+        XCTAssertFalse(menu.items.contains { $0.submenu?.title == "Справка" })
     }
 
     // MARK: - Состояние пунктов меню «Запись» (матрица F294)

@@ -633,13 +633,14 @@ bool DesktopUploadQueueService::load() {
 
         DesktopUploadQueueService candidate(ledgerPath_, custodyRoot_, ledgerWriter_);
         candidate.clock_ = clock_;
-        if (!candidate.decodeLedger(json)) return quarantine();
+        bool legacy = false;
+        if (!candidate.decodeLedger(json, legacy)) return quarantine();
         for (const auto& item : candidate.items_) {
             if (!AtomicFileStore::isWithinRoot(custodyRoot_, item.packageDirectory)) return quarantine();
         }
 
-        // The previous process has no upload worker. Recovery only touches the
-        // candidate until its required rewrite is acknowledged.
+        // The previous process has no upload worker. Recovery and upgrade only
+        // touch the candidate until their required rewrite is acknowledged.
         bool recovered = false;
         for (auto& item : candidate.items_) {
             if (item.status != UploadQueueStatus::uploading) continue;
@@ -648,7 +649,12 @@ bool DesktopUploadQueueService::load() {
             candidate.stamp(item);
             recovered = true;
         }
-        if (recovered && !candidate.persist()) return failure();
+        if (legacy) {
+            for (auto& item : candidate.items_) {
+                if (item.updatedAtMs == 0) candidate.stamp(item);
+            }
+        }
+        if ((legacy || recovered) && !candidate.persist()) return failure();
         items_.swap(candidate.items_);
         deletionOperations_.swap(candidate.deletionOperations_);
         purgeAcknowledgements_.swap(candidate.purgeAcknowledgements_);
@@ -667,7 +673,7 @@ bool DesktopUploadQueueService::load() {
 namespace {
 template<template<class> class Allocator, class String, class Items, class Operations, class Acknowledgements, class Context>
 bool decodeQueueLedger(std::string_view json, Items& items_, Operations& deletionOperations_,
-    Acknowledgements& purgeAcknowledgements_, std::uint64_t& updatedAtMs_, Context& context,
+    Acknowledgements& purgeAcknowledgements_, std::uint64_t& updatedAtMs_, bool& legacy, Context& context,
     bool (*validSafeReason)(std::string_view) noexcept, const std::atomic<bool>* cancellation = nullptr) {
     using Item = typename Items::value_type;
     using Operation = typename Operations::value_type;
@@ -683,15 +689,20 @@ bool decodeQueueLedger(std::string_view json, Items& items_, Operations& deletio
     json_detail::checkCancellation(cancellation);
     constexpr std::string_view prefix = R"({"schema_version":"desktop-upload-queue.v4","items":[)";
     static_assert(kQueueSchemaVersion == "desktop-upload-queue.v4");
-    // Only the current ledger is read. Older ledgers were never released, so a
-    // file in another format is malformed input and is isolated by the caller.
-    if (json.size() > 4 * 1024 * 1024 || json.rfind(prefix, 0) != 0) return false;
+    constexpr std::string_view v3Prefix = R"({"schema_version":"desktop-upload-queue.v3","items":[)";
+    static_assert(kQueueSchemaVersionV3 == "desktop-upload-queue.v3");
+    constexpr std::string_view legacyPrefix = R"({"schema_version":"desktop-upload-queue.v2","items":[)";
+    static_assert(kQueueSchemaVersionV2 == "desktop-upload-queue.v2");
+    if (json.size() > 4 * 1024 * 1024 ||
+        (json.rfind(prefix, 0) != 0 && json.rfind(v3Prefix, 0) != 0 && json.rfind(legacyPrefix, 0) != 0)) return false;
+    const bool v4 = json.rfind(prefix, 0) == 0;
+    legacy = json.rfind(legacyPrefix, 0) == 0;
     context.reset();
-    std::size_t cursor = prefix.size();
+    std::size_t cursor = legacy ? legacyPrefix.size() : (v4 ? prefix.size() : v3Prefix.size());
     while (cursor < json.size()) {
         json_detail::checkCancellation(cancellation);
         if (json[cursor] == ']') { ++cursor; break; }
-        if ((items_.empty() ? json[cursor] == ',' : json[cursor] != ',')) return false;
+        if (v4 && (items_.empty() ? json[cursor] == ',' : json[cursor] != ',')) return false;
         if (json[cursor] == ',') {
             ++cursor;
             if (cursor >= json.size() || json[cursor] == ']' || json[cursor] != '{') return false;
@@ -700,23 +711,34 @@ bool decodeQueueLedger(std::string_view json, Items& items_, Operations& deletio
         const auto end = objectEnd(json, cursor, cancellation);
         if (end == std::string_view::npos) return false;
         const auto object = std::string_view(json).substr(cursor, end - cursor + 1);
-        json_detail::JsonReader<Allocator, String> reader(object, 32, true, cancellation);
+        json_detail::JsonReader<Allocator, String> reader(object, 32, v4, cancellation);
         const auto fields = reader.read();
         if (!fields) return false;
-        if (!exactKeys(*fields, {"local_recording_id", "directory_id", "session_id", "package_directory",
+        if (v4 && !exactKeys(*fields, {"local_recording_id", "directory_id", "session_id", "package_directory",
             "status", "accepted_bytes", "attempts", "safe_reason", "owner_user_id", "owner_workspace_id", "meeting_id",
             "media_revision_id", "upload_session_id", "server_status", "processing_status", "media_revision_status",
             "updated_at_ms", "access_state"})) return false;
         const auto user = fields->find("owner_user_id");
         const auto workspace = fields->find("owner_workspace_id");
         String ownerUser, ownerWorkspace;
-        {
+        if (v4) {
             auto decodedUser = stringField<String>(*fields, "owner_user_id", cancellation);
             auto decodedWorkspace = stringField<String>(*fields, "owner_workspace_id", cancellation);
             if (!decodedUser || !decodedWorkspace || decodedUser->empty() != decodedWorkspace->empty() ||
                 (!decodedUser->empty() && (!DesktopApiClient::accountId(*decodedUser) ||
                     !DesktopApiClient::accountId(*decodedWorkspace)))) return false;
             ownerUser = std::move(*decodedUser); ownerWorkspace = std::move(*decodedWorkspace);
+        } else if (user != fields->end() || workspace != fields->end()) {
+            if (user == fields->end() || workspace == fields->end()) return false;
+            const auto ownerField = [](std::string_view value, String& output) {
+                if (value.size() < 2 || value.front() != '"' || value.back() != '"') return false;
+                value.remove_prefix(1); value.remove_suffix(1);
+                if (!value.empty() && !DesktopApiClient::accountId(value)) return false;
+                output = value;
+                return true;
+            };
+            if (!ownerField(user->second, ownerUser) || !ownerField(workspace->second, ownerWorkspace) ||
+                ownerUser.empty() != ownerWorkspace.empty()) return false;
         }
         const auto id = stringField<String>(*fields, "local_recording_id", cancellation);
         const auto directoryId = stringField<String>(*fields, "directory_id", cancellation);
@@ -777,114 +799,47 @@ bool decodeQueueLedger(std::string_view json, Items& items_, Operations& deletio
             item.mediaRevisionStatus = *revisionStatus;
         }
         if (updatedAt) item.updatedAtMs = *updatedAt;
-        if (fields->at("access_state") != "null") {
+        if (v4 && fields->at("access_state") != "null") {
             auto access = stringField<String>(*fields, "access_state", cancellation);
             if (!access || !DesktopUploadQueueService::validAccessState(*access)) return false;
             item.accessState = std::move(*access);
         }
-        if (!validCalendarMarkerShape(item)) return false;
+        if ((!v4 && requiresCalendarMatch(item)) || !validCalendarMarkerShape(item)) return false;
         items_.push_back(std::move(item)); cursor = end + 1;
     }
-    while (cursor < json.size() && std::string_view(" \r\n\t").find(json[cursor]) != std::string_view::npos) {
+    while (cursor < json.size() && (v4 ? std::string_view(" \r\n\t").find(json[cursor]) != std::string_view::npos :
+            std::isspace(static_cast<unsigned char>(json[cursor])))) {
         if ((cursor & 4095) == 0) json_detail::checkCancellation(cancellation);
         ++cursor;
     }
-    // The tail of a current ledger: the document stamp and the durable
-    // deletion requests, in the order this writer always emits them.
-    constexpr std::string_view tail = "\"updated_at_ms\":";
-    if (json.compare(cursor, 1, ",") != 0) return false;
-    ++cursor;
-    if (json.compare(cursor, tail.size(), tail) != 0) return false;
-    cursor += tail.size();
-    auto stampEnd = cursor;
-    while (stampEnd < json.size() && json[stampEnd] >= '0' && json[stampEnd] <= '9') {
-        if ((stampEnd & 4095) == 0) json_detail::checkCancellation(cancellation);
-        ++stampEnd;
-    }
-    if (stampEnd == cursor || stampEnd == json.size() || stampEnd - cursor > 18 ||
-        (stampEnd - cursor > 1 && json[cursor] == '0')) return false;
-    const auto stamp = unsignedToken(json.substr(cursor, stampEnd - cursor));
-    if (!stamp) return false;
-    updatedAtMs_ = *stamp;
-    cursor = stampEnd;
-    constexpr std::string_view operationsKey = ",\"deletion_operations\":[";
-    if (json.compare(cursor, operationsKey.size(), operationsKey) != 0) return false;
-    cursor += operationsKey.size();
-    while (cursor < json.size()) {
-        json_detail::checkCancellation(cancellation);
-        if (json[cursor] == ']') { ++cursor; break; }
-        if ((deletionOperations_.empty() ? json[cursor] == ',' : json[cursor] != ',')) return false;
-        if (json[cursor] == ',') {
-            ++cursor;
-            if (cursor >= json.size() || json[cursor] != '{') return false;
+    if (legacy) {
+        if (cursor + 1 != json.size() || json[cursor] != '}') return false;
+    } else {
+        // The tail of a current ledger: the document stamp and the durable
+        // deletion requests, in the order this writer always emits them.
+        constexpr std::string_view tail = "\"updated_at_ms\":";
+        if (json.compare(cursor, 1, ",") != 0) return false;
+        ++cursor;
+        if (json.compare(cursor, tail.size(), tail) != 0) return false;
+        cursor += tail.size();
+        auto stampEnd = cursor;
+        while (stampEnd < json.size() && json[stampEnd] >= '0' && json[stampEnd] <= '9') {
+            if ((stampEnd & 4095) == 0) json_detail::checkCancellation(cancellation);
+            ++stampEnd;
         }
-        if (json[cursor] != '{') return false;
-        const auto end = objectEnd(json, cursor, cancellation);
-        if (end == std::string_view::npos) return false;
-        const auto object = std::string_view(json).substr(cursor, end - cursor + 1);
-        json_detail::JsonReader<Allocator, String> reader(object, 32, true, cancellation);
-        const auto fields = reader.read();
-        if (!fields) return false;
-        if (!exactKeys(*fields, {"operation_id", "target", "target_id", "actor_user_id", "workspace_id",
-            "server_origin", "phase", "requested_at_ms", "updated_at_ms", "attempts", "next_attempt_at_ms",
-            "receipt_request_id", "safe_reason"})) return false;
-        const auto operationId = stringField<String>(*fields, "operation_id", cancellation);
-        const auto targetName = stringField<String>(*fields, "target", cancellation);
-        const auto targetId = stringField<String>(*fields, "target_id", cancellation);
-        const auto actorUserId = stringField<String>(*fields, "actor_user_id", cancellation);
-        const auto workspaceId = stringField<String>(*fields, "workspace_id", cancellation);
-        const auto serverOrigin = stringField<String>(*fields, "server_origin", cancellation);
-        const auto phase = numberField(*fields, "phase");
-        const auto requestedAt = numberField(*fields, "requested_at_ms");
-        const auto operationUpdatedAt = numberField(*fields, "updated_at_ms");
-        const auto attemptCount = numberField(*fields, "attempts");
-        const auto nextAttemptAt = numberField(*fields, "next_attempt_at_ms");
-        const auto receiptRequestId = stringField<String>(*fields, "receipt_request_id", cancellation);
-        const auto operationReason = stringField<String>(*fields, "safe_reason", cancellation);
-        const auto target = targetName ? deletionTargetFromName(*targetName) : std::nullopt;
-        if (!operationId || !target || !targetId || !actorUserId || !workspaceId || !serverOrigin || !phase ||
-            !requestedAt || !operationUpdatedAt || !attemptCount || !nextAttemptAt || !receiptRequestId ||
-            !operationReason || !isDeletionOperationId(*operationId) ||
-            !DesktopApiClient::accountId(*actorUserId) || !DesktopApiClient::accountId(*workspaceId) ||
-            !DesktopUploadQueueService::validServerOrigin(*serverOrigin) || *phase > static_cast<std::uint64_t>(DeletionOperationPhase::verified) ||
-            *attemptCount > std::numeric_limits<std::uint32_t>::max() ||
-            *operationUpdatedAt < *requestedAt || !validSafeReason(*operationReason) ||
-            (*target == DeletionTarget::ownOrigin ? !DesktopUploadQueueService::validIdentity(*targetId)
-                                                  : !DesktopApiClient::accountId(*targetId)) ||
-            (*nextAttemptAt != 0 && *nextAttemptAt < *operationUpdatedAt) ||
-            (!receiptRequestId->empty() && !DesktopApiClient::accountId(*receiptRequestId)) ||
-            contains(deletionOperations_, *operationId, &Operation::operationId)) return false;
-        Operation record;
-        record.operationId = *operationId;
-        record.target = *target;
-        record.targetId = *targetId;
-        record.actorUserId = *actorUserId;
-        record.workspaceId = *workspaceId;
-        record.serverOrigin = *serverOrigin;
-        record.phase = static_cast<DeletionOperationPhase>(*phase);
-        record.requestedAtMs = *requestedAt;
-        record.updatedAtMs = *operationUpdatedAt;
-        record.attemptCount = static_cast<std::uint32_t>(*attemptCount);
-        record.nextAttemptAtMs = *nextAttemptAt;
-        record.receiptRequestId = *receiptRequestId;
-        record.safeReason = *operationReason;
-        // Acceptance is only believable with the receipt that proved it, so
-        // a hand-edited ledger cannot turn a rejection into a deletion. A
-        // rejection without a reason is not a state this writer produces.
-        if (deletionPhaseIsAccepted(record.phase) && record.receiptRequestId.empty()) return false;
-        if (record.phase == DeletionOperationPhase::rejected && record.safeReason.empty()) return false;
-        deletionOperations_.push_back(std::move(record));
-        cursor = end + 1;
-    }
-    // The acknowledged purge tasks follow the deletion requests.
-    constexpr std::string_view purgeKey = ",\"purge_acknowledgements\":[";
-    if (json.compare(cursor, purgeKey.size(), purgeKey) != 0) return false;
-    {
-        cursor += purgeKey.size();
+        if (stampEnd == cursor || stampEnd == json.size() || stampEnd - cursor > 18 ||
+            (v4 && stampEnd - cursor > 1 && json[cursor] == '0')) return false;
+        const auto stamp = unsignedToken(json.substr(cursor, stampEnd - cursor));
+        if (!stamp) return false;
+        updatedAtMs_ = *stamp;
+        cursor = stampEnd;
+        constexpr std::string_view operationsKey = ",\"deletion_operations\":[";
+        if (json.compare(cursor, operationsKey.size(), operationsKey) != 0) return false;
+        cursor += operationsKey.size();
         while (cursor < json.size()) {
             json_detail::checkCancellation(cancellation);
             if (json[cursor] == ']') { ++cursor; break; }
-            if ((purgeAcknowledgements_.empty() ? json[cursor] == ',' : json[cursor] != ',')) return false;
+            if (v4 && (deletionOperations_.empty() ? json[cursor] == ',' : json[cursor] != ',')) return false;
             if (json[cursor] == ',') {
                 ++cursor;
                 if (cursor >= json.size() || json[cursor] != '{') return false;
@@ -893,49 +848,125 @@ bool decodeQueueLedger(std::string_view json, Items& items_, Operations& deletio
             const auto end = objectEnd(json, cursor, cancellation);
             if (end == std::string_view::npos) return false;
             const auto object = std::string_view(json).substr(cursor, end - cursor + 1);
-            json_detail::JsonReader<Allocator, String> reader(object, 32, true, cancellation);
+            json_detail::JsonReader<Allocator, String> reader(object, 32, v4, cancellation);
             const auto fields = reader.read();
             if (!fields) return false;
-            if (!exactKeys(*fields, {"task_id", "meeting_id", "acknowledged_at_ms"})) return false;
-            const auto taskId = stringField<String>(*fields, "task_id", cancellation);
-            const auto meetingId = stringField<String>(*fields, "meeting_id", cancellation);
-            const auto acknowledgedAt = numberField(*fields, "acknowledged_at_ms");
-            if (!taskId || !meetingId || !acknowledgedAt || !DesktopApiClient::accountId(*taskId) ||
-                !DesktopApiClient::accountId(*meetingId) || contains(purgeAcknowledgements_, *taskId, &Acknowledgement::taskId)) {
-                return false;
-            }
-            Acknowledgement record;
-            record.taskId = *taskId;
-            record.meetingId = *meetingId;
-            record.acknowledgedAtMs = *acknowledgedAt;
-            purgeAcknowledgements_.push_back(std::move(record));
+            if (v4 && !exactKeys(*fields, {"operation_id", "target", "target_id", "actor_user_id", "workspace_id",
+                "server_origin", "phase", "requested_at_ms", "updated_at_ms", "attempts", "next_attempt_at_ms",
+                "receipt_request_id", "safe_reason"})) return false;
+            const auto operationId = stringField<String>(*fields, "operation_id", cancellation);
+            const auto targetName = stringField<String>(*fields, "target", cancellation);
+            const auto targetId = stringField<String>(*fields, "target_id", cancellation);
+            const auto actorUserId = stringField<String>(*fields, "actor_user_id", cancellation);
+            const auto workspaceId = stringField<String>(*fields, "workspace_id", cancellation);
+            const auto serverOrigin = stringField<String>(*fields, "server_origin", cancellation);
+            const auto phase = numberField(*fields, "phase");
+            const auto requestedAt = numberField(*fields, "requested_at_ms");
+            const auto operationUpdatedAt = numberField(*fields, "updated_at_ms");
+            const auto attemptCount = numberField(*fields, "attempts");
+            const auto nextAttemptAt = numberField(*fields, "next_attempt_at_ms");
+            const auto receiptRequestId = stringField<String>(*fields, "receipt_request_id", cancellation);
+            const auto operationReason = stringField<String>(*fields, "safe_reason", cancellation);
+            const auto target = targetName ? deletionTargetFromName(*targetName) : std::nullopt;
+            if (!operationId || !target || !targetId || !actorUserId || !workspaceId || !serverOrigin || !phase ||
+                !requestedAt || !operationUpdatedAt || !attemptCount || !nextAttemptAt || !receiptRequestId ||
+                !operationReason || !isDeletionOperationId(*operationId) ||
+                !DesktopApiClient::accountId(*actorUserId) || !DesktopApiClient::accountId(*workspaceId) ||
+                !DesktopUploadQueueService::validServerOrigin(*serverOrigin) || *phase > static_cast<std::uint64_t>(DeletionOperationPhase::verified) ||
+                *attemptCount > std::numeric_limits<std::uint32_t>::max() ||
+                *operationUpdatedAt < *requestedAt || !validSafeReason(*operationReason) ||
+                (*target == DeletionTarget::ownOrigin ? !DesktopUploadQueueService::validIdentity(*targetId)
+                                                      : !DesktopApiClient::accountId(*targetId)) ||
+                (*nextAttemptAt != 0 && *nextAttemptAt < *operationUpdatedAt) ||
+                (!receiptRequestId->empty() && !DesktopApiClient::accountId(*receiptRequestId)) ||
+                contains(deletionOperations_, *operationId, &Operation::operationId)) return false;
+            Operation record;
+            record.operationId = *operationId;
+            record.target = *target;
+            record.targetId = *targetId;
+            record.actorUserId = *actorUserId;
+            record.workspaceId = *workspaceId;
+            record.serverOrigin = *serverOrigin;
+            record.phase = static_cast<DeletionOperationPhase>(*phase);
+            record.requestedAtMs = *requestedAt;
+            record.updatedAtMs = *operationUpdatedAt;
+            record.attemptCount = static_cast<std::uint32_t>(*attemptCount);
+            record.nextAttemptAtMs = *nextAttemptAt;
+            record.receiptRequestId = *receiptRequestId;
+            record.safeReason = *operationReason;
+            // Acceptance is only believable with the receipt that proved it, so
+            // a hand-edited ledger cannot turn a rejection into a deletion. A
+            // rejection without a reason is not a state this writer produces.
+            if (deletionPhaseIsAccepted(record.phase) && record.receiptRequestId.empty()) return false;
+            if (record.phase == DeletionOperationPhase::rejected && record.safeReason.empty()) return false;
+            deletionOperations_.push_back(std::move(record));
             cursor = end + 1;
         }
+        // The acknowledged purge tasks are the last field of a current ledger and
+        // absent from the one this writer produced before them.
+        constexpr std::string_view purgeKey = ",\"purge_acknowledgements\":[";
+        if (v4 && json.compare(cursor, purgeKey.size(), purgeKey) != 0) return false;
+        if (json.compare(cursor, purgeKey.size(), purgeKey) == 0) {
+            cursor += purgeKey.size();
+            while (cursor < json.size()) {
+                json_detail::checkCancellation(cancellation);
+                if (json[cursor] == ']') { ++cursor; break; }
+                if (v4 && (purgeAcknowledgements_.empty() ? json[cursor] == ',' : json[cursor] != ',')) return false;
+                if (json[cursor] == ',') {
+                    ++cursor;
+                    if (cursor >= json.size() || json[cursor] != '{') return false;
+                }
+                if (json[cursor] != '{') return false;
+                const auto end = objectEnd(json, cursor, cancellation);
+                if (end == std::string_view::npos) return false;
+                const auto object = std::string_view(json).substr(cursor, end - cursor + 1);
+                json_detail::JsonReader<Allocator, String> reader(object, 32, v4, cancellation);
+                const auto fields = reader.read();
+                if (!fields) return false;
+                if (v4 && !exactKeys(*fields, {"task_id", "meeting_id", "acknowledged_at_ms"})) return false;
+                const auto taskId = stringField<String>(*fields, "task_id", cancellation);
+                const auto meetingId = stringField<String>(*fields, "meeting_id", cancellation);
+                const auto acknowledgedAt = numberField(*fields, "acknowledged_at_ms");
+                if (!taskId || !meetingId || !acknowledgedAt || !DesktopApiClient::accountId(*taskId) ||
+                    !DesktopApiClient::accountId(*meetingId) || contains(purgeAcknowledgements_, *taskId, &Acknowledgement::taskId)) {
+                    return false;
+                }
+                Acknowledgement record;
+                record.taskId = *taskId;
+                record.meetingId = *meetingId;
+                record.acknowledgedAtMs = *acknowledgedAt;
+                purgeAcknowledgements_.push_back(std::move(record));
+                cursor = end + 1;
+            }
+        }
+        if (v4) {
+            constexpr std::string_view contextKey = ",\"last_authenticated_context\":";
+            if (json.compare(cursor, contextKey.size(), contextKey) != 0) return false;
+            cursor += contextKey.size();
+            if (json.compare(cursor, 4, "null") == 0) cursor += 4;
+            else {
+                const auto end = objectEnd(json, cursor, cancellation);
+                if (end == std::string_view::npos) return false;
+                json_detail::JsonReader<Allocator, String> reader(json.substr(cursor, end - cursor + 1), 32, true, cancellation);
+                const auto fields = reader.read();
+                if (!fields || !exactKeys(*fields, {"server_origin", "actor_user_id", "workspace_id", "session_fingerprint"})) return false;
+                auto origin = stringField<String>(*fields, "server_origin", cancellation);
+                auto actor = stringField<String>(*fields, "actor_user_id", cancellation);
+                auto workspace = stringField<String>(*fields, "workspace_id", cancellation);
+                auto fingerprint = stringField<String>(*fields, "session_fingerprint", cancellation);
+                if (!origin || !actor || !workspace || !fingerprint) return false;
+                typename Context::value_type decoded{std::move(*origin), std::move(*actor), std::move(*workspace), std::move(*fingerprint)};
+                if (!validAuthenticatedContext(decoded)) return false;
+                context = std::move(decoded); cursor = end + 1;
+            }
+        }
+        while (cursor < json.size() && (v4 ? std::string_view(" \r\n\t").find(json[cursor]) != std::string_view::npos :
+            std::isspace(static_cast<unsigned char>(json[cursor])))) {
+            if ((cursor & 4095) == 0) json_detail::checkCancellation(cancellation);
+            ++cursor;
+        }
+        if (cursor + 1 != json.size() || json[cursor] != '}') return false;
     }
-    constexpr std::string_view contextKey = ",\"last_authenticated_context\":";
-    if (json.compare(cursor, contextKey.size(), contextKey) != 0) return false;
-    cursor += contextKey.size();
-    if (json.compare(cursor, 4, "null") == 0) cursor += 4;
-    else {
-        const auto end = objectEnd(json, cursor, cancellation);
-        if (end == std::string_view::npos) return false;
-        json_detail::JsonReader<Allocator, String> reader(json.substr(cursor, end - cursor + 1), 32, true, cancellation);
-        const auto fields = reader.read();
-        if (!fields || !exactKeys(*fields, {"server_origin", "actor_user_id", "workspace_id", "session_fingerprint"})) return false;
-        auto origin = stringField<String>(*fields, "server_origin", cancellation);
-        auto actor = stringField<String>(*fields, "actor_user_id", cancellation);
-        auto workspace = stringField<String>(*fields, "workspace_id", cancellation);
-        auto fingerprint = stringField<String>(*fields, "session_fingerprint", cancellation);
-        if (!origin || !actor || !workspace || !fingerprint) return false;
-        typename Context::value_type decoded{std::move(*origin), std::move(*actor), std::move(*workspace), std::move(*fingerprint)};
-        if (!validAuthenticatedContext(decoded)) return false;
-        context = std::move(decoded); cursor = end + 1;
-    }
-    while (cursor < json.size() && std::string_view(" \r\n\t").find(json[cursor]) != std::string_view::npos) {
-        if ((cursor & 4095) == 0) json_detail::checkCancellation(cancellation);
-        ++cursor;
-    }
-    if (cursor + 1 != json.size() || json[cursor] != '}') return false;
     json_detail::checkCancellation(cancellation);
     return true;
 }
@@ -962,7 +993,7 @@ CustodyFileResult<std::shared_ptr<const ProtectedUploadQueueValue>> ProtectedUpl
         CustodyAllocator<ProtectedUploadQueueValue>{}.deallocate(const_cast<ProtectedUploadQueueValue*>(p), 1);
     }, allocator};
     if (!decodeQueueLedger<CustodyAllocator, CustodyString>(json, raw->items_, raw->operations_, raw->acknowledgements_,
-        raw->updatedAtMs_, raw->context_, DesktopUploadQueueService::validSafeReason, cancellation))
+        raw->updatedAtMs_, raw->legacy_, raw->context_, DesktopUploadQueueService::validSafeReason, cancellation))
         return {std::nullopt, CustodyFileError::invalidContent, 0};
     json_detail::checkCancellation(cancellation);
     return {std::move(value), CustodyFileError::none, 0};
@@ -1019,7 +1050,7 @@ bool ProtectedUploadQueueValue::canPurgeServerLocalRow(const Item& row,
 
 bool ProtectedUploadQueueValue::markCalendarReplayRequired(std::size_t index, std::uint64_t now,
     const std::atomic<bool>* cancellation) {
-    if (!cancellation || index >= items_.size() || now < updatedAtMs_) return false;
+    if (!cancellation || index >= items_.size() || now < updatedAtMs_ || legacy_) return false;
     json_detail::checkCancellation(cancellation);
     auto& row = items_[index];
     if (row.safeReason != calendarMatchRequired || !validCalendarMarkerShape(row) ||
@@ -1032,7 +1063,7 @@ bool ProtectedUploadQueueValue::markCalendarReplayRequired(std::size_t index, st
 
 bool ProtectedUploadQueueValue::markCalendarReceiptConfirmed(std::size_t index, std::string_view meetingId,
     std::uint64_t now, const std::atomic<bool>* cancellation) {
-    if (!cancellation || index >= items_.size() || now < updatedAtMs_ ||
+    if (!cancellation || index >= items_.size() || now < updatedAtMs_ || legacy_ ||
         !DesktopApiClient::accountId(meetingId)) return false;
     json_detail::checkCancellation(cancellation);
     auto& row = items_[index];
@@ -1358,9 +1389,9 @@ CustodyFileResult<CustodyBytes> ProtectedUploadQueueValue::serialize(
     return {std::nullopt, CustodyFileError::allocationFailed, 0};
 }
 
-bool DesktopUploadQueueService::decodeLedger(std::string_view json) {
+bool DesktopUploadQueueService::decodeLedger(std::string_view json, bool& legacy) {
     return decodeQueueLedger<std::allocator, std::string>(json, items_, deletionOperations_,
-        purgeAcknowledgements_, updatedAtMs_, context_, validSafeReason);
+        purgeAcknowledgements_, updatedAtMs_, legacy, context_, validSafeReason);
 }
 
 bool DesktopUploadQueueService::enqueue(UploadCustodyItem item) {

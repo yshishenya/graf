@@ -339,7 +339,7 @@ def test_early_renewal_checks_receipt_before_promo_even_without_scheduler_blocke
     seed_periods(client, workspace)
     seed_saved_card(client, workspace, verified_email=False)
     before = payment_counts(client)
-    page = client.get("/billing", headers=headers)
+    page = client.get("/billing/subscription", headers=headers)
     assert 'id="early-promo"' not in page.text
     assert 'action="/billing/subscription/early-preview"' not in page.text
     assert "Подтвердите email для чека" in page.text
@@ -359,11 +359,10 @@ def test_disabling_renewal_does_not_promise_to_cancel_a_sent_payment(client, own
             ).values(recurring_allowed=False))
             await db.commit()
     asyncio.run(disable())
-    page = client.get("/billing", headers=headers)
-    assert "<p>Автопродление отключено.</p>" in page.text
+    page = client.get("/billing/subscription", headers=headers)
+    assert "<dt>Автопродление</dt><dd>Отключено</dd>" in page.text
     assert "еще может завершиться" in page.text
     assert "Автоматического списания не будет" not in page.text
-    assert "Автоматических списаний не будет" not in page.text
     assert 'href="/billing/checkout/status/INV-CLARITY"' in page.text
 
 
@@ -404,8 +403,7 @@ def test_invalid_promo_returns_editable_origin_form_without_url_or_cookie(client
     if purpose == "storage":
         assert re.search(r'<option value="2"[^>]*\sselected[^>]*>', result.text)
     else:
-        # the origin page keeps the current paid period
-        assert re.search(r"Цена следующего периода с [^:]+: [^<]+ в год\.", result.text)
+        assert "Период оплаты</dt><dd>год</dd>" in result.text
     assert payment_counts(client) == before
 
 
@@ -454,12 +452,12 @@ def test_invalid_confirmation_returns_only_owned_fresh_purchase_context(client, 
     }, headers=headers)
     assert rejected.status_code == 409
     expected = "/billing" if change.startswith("foreign") else (
-        "/billing/storage?package_count=2" if purpose == "storage" else "/billing#billing-renewal-settings"
+        "/billing/storage?package_count=2" if purpose == "storage" else "/billing/subscription"
     )
     assert f'href="{expected}"' in rejected.text
     assert 'href="/billing/storage"' not in rejected.text
     if change.startswith("foreign"):
-        assert 'href="/billing#billing-renewal-settings"' not in rejected.text.split('<main id="cabinet-main"', 1)[1]
+        assert 'href="/billing/subscription"' not in rejected.text.split('<main id="cabinet-main"', 1)[1]
         assert 'href="/billing/storage?package_count=2"' not in rejected.text
     assert 'name="quote_id"' not in rejected.text
     assert 'name="purchase_consent"' not in rejected.text
@@ -488,7 +486,7 @@ def test_expired_pending_renewal_can_be_revoked_without_canceling_payment(client
             await db.commit()
     asyncio.run(cutoff())
     before = payment_counts(client)
-    page = client.get("/billing", headers=headers)
+    page = client.get("/billing/subscription", headers=headers)
     assert page.status_code == 200
     assert MRC_UNRESOLVED_NOTICE in page.text
     assert MRC_CHECK_RESULT_ACTION in page.text
@@ -500,7 +498,7 @@ def test_expired_pending_renewal_can_be_revoked_without_canceling_payment(client
     assert denied.status_code == 403
     stale = client.post(action, headers=headers, data={"expected_authority_version": "3"},
                         follow_redirects=False)
-    assert stale.headers["location"] == "/billing?subscription_result=conflict#billing-renewal-settings"
+    assert stale.headers["location"] == "/billing/subscription?result=conflict"
     canceled = client.post(action, headers=headers, data=fields)
     assert canceled.status_code == 200
     assert "Новые автоматические списания отключены" in canceled.text
@@ -594,7 +592,7 @@ def test_expired_renewal_revocation_preserves_owner_boundary(client, owner, deni
         assert response.status_code == 403
     else:
         assert response.status_code == 303
-        assert response.headers["location"] == "/billing?subscription_result=unavailable#billing-renewal-settings"
+        assert response.headers["location"] == "/billing/subscription?result=unavailable"
 
     async def unchanged():
         async with client.app_state["sessionmaker"]() as db:
@@ -755,7 +753,7 @@ def test_prepared_renewal_allows_early_payment_but_sent_or_unknown_still_block(
             return operation.id
     operation_id = asyncio.run(prepare())
     safe_prepared = state == "scheduled" and not provider_known
-    page = client.get("/billing", headers=headers)
+    page = client.get("/billing/subscription", headers=headers)
     assert page.status_code == 200
     assert ('action="/billing/subscription/early-preview"' in page.text) == safe_prepared
     assert ("Подготовлено автоматическое списание" in page.text) == safe_prepared

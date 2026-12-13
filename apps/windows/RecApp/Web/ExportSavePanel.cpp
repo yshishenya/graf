@@ -453,7 +453,7 @@ struct ExportSavePanel::State : std::enable_shared_from_this<State> {
             return;
         }
         if (worker->create(std::move(name))) {
-            setStatus(L"Создаем папку…");
+            setStatus(L"Создаём папку…");
             updateSave();
         }
     }
@@ -486,7 +486,7 @@ struct ExportSavePanel::State : std::enable_shared_from_this<State> {
                 (void)view->Refresh();
         }
         if (!active() || navigating || folderRevision != revision || confirmedFolder != folder) return;
-        if (state == Status::created) setStatus(L"Папка создана. Откройте ее в списке.");
+        if (state == Status::created) setStatus(L"Папка создана. Откройте её в списке.");
         else if (!error(state == Status::conflict ? L"Это имя уже занято. Выберите другое." :
             L"Не удалось создать папку. Выберите другое место.")) return;
         if (active() && !navigating && revision == folderRevision) SetFocus(control(newFolderId));
@@ -645,7 +645,7 @@ struct ExportSavePanel::State : std::enable_shared_from_this<State> {
                     }
                     return 0;
                 }
-            } catch (...) { self->error(L"Не удалось выполнить действие. Попробуйте еще раз."); }
+            } catch (...) { self->error(L"Не удалось выполнить действие. Попробуйте ещё раз."); }
         }
         return DefWindowProcW(window, message, w, l);
     }

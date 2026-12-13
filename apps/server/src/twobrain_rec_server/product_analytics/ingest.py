@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import os
 import re
 from collections.abc import Awaitable, Callable, Mapping
@@ -24,7 +23,6 @@ from twobrain_rec_server.auth.sessions import is_session_token_valid, session_de
 from twobrain_rec_server.cabinet.result_projection_session import (
     ResultAdmissionSession,
     ResultInspectionSession,
-    default_result_deadlines,
     result_admission_session,
     result_inspection_session,
     validate_result_deadlines,
@@ -69,8 +67,6 @@ from twobrain_rec_server.product_analytics.yandex_offline import YandexOfflineCo
 
 if TYPE_CHECKING:
     from twobrain_rec_server.cabinet.result_visibility import ResultViewBinding
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -541,9 +537,8 @@ class ProductAnalyticsIngestService:
             return False
         try:
             if work_deadline is None and cleanup_deadline is None:
-                work_deadline, cleanup_deadline = default_result_deadlines(
-                    asyncio.get_running_loop().time()
-                )
+                cleanup_deadline = asyncio.get_running_loop().time() + 2
+                work_deadline = cleanup_deadline - 0.5
             validate_result_deadlines(work_deadline, cleanup_deadline)
             async with asyncio.timeout_at(cleanup_deadline):
                 async with self._account_transaction(
@@ -586,10 +581,7 @@ class ProductAnalyticsIngestService:
                             source_kind="browser" if surface == "cabinet_web" else "desktop",
                         )
             return True
-        except Exception as error:
-            # The caller only needs a refusal; the operator needs the reason class
-            # (for example a spent time budget). Never log the message or any data.
-            logger.info("result_view_admission_refused reason=%s", type(error).__name__)
+        except Exception:
             return False
 
     async def _inspect_result_view(
@@ -614,8 +606,7 @@ class ProductAnalyticsIngestService:
                     result = await inspect_view(context.db, context.started_at, context.owner)
                     self._check_admission(context)
             return result
-        except Exception as error:
-            logger.info("result_view_inspection_refused reason=%s", type(error).__name__)
+        except Exception:
             return None
 
     async def issue_result_view_proofs(

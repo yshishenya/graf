@@ -416,7 +416,7 @@ final class CaptureControlTests: XCTestCase {
                 failureCode: "render_reference_missing", hasPlayableFragment: hasFragment)
             XCTAssertEqual(detail, hasFragment
                 ? "Запись остановлена: не удалось получить опорный звук. Доступная часть сохранена локально."
-                : "Запись остановлена: не удалось получить опорный звук. Сохраненного фрагмента нет.")
+                : "Запись остановлена: не удалось получить опорный звук. Сохранённого фрагмента нет.")
         }
     }
 

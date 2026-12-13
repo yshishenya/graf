@@ -240,6 +240,7 @@ public:
     [[nodiscard]] const CustodyVector<Operation>& deletionOperations() const noexcept { return operations_; }
     [[nodiscard]] const CustodyVector<PurgeAcknowledgement>& purgeAcknowledgements() const noexcept { return acknowledgements_; }
     [[nodiscard]] std::uint64_t updatedAtMs() const noexcept { return updatedAtMs_; }
+    [[nodiscard]] bool legacy() const noexcept { return legacy_; }
     [[nodiscard]] const std::optional<AuthenticatedContext>& lastAuthenticatedContext() const noexcept { return context_; }
     // Private value staging only. The native caller must supply fresh proof and
     // commit/readback/adopt before using this as cached local matching data.
@@ -311,6 +312,7 @@ private:
     CustodyVector<Operation> operations_;
     CustodyVector<PurgeAcknowledgement> acknowledgements_;
     std::uint64_t updatedAtMs_ = 0;
+    bool legacy_ = false;
     std::optional<AuthenticatedContext> context_;
 };
 
@@ -355,6 +357,7 @@ public:
     [[nodiscard]] const CustodyVector<PurgeAcknowledgement>& purgeAcknowledgements() const noexcept { return value_->purgeAcknowledgements(); }
     [[nodiscard]] const std::shared_ptr<const ProtectedCustodyQueueInput>& input() const noexcept { return input_; }
     [[nodiscard]] std::uint64_t updatedAtMs() const noexcept { return value_->updatedAtMs(); }
+    [[nodiscard]] bool legacy() const noexcept { return value_->legacy(); }
     ProtectedUploadQueueCandidate(const ProtectedUploadQueueCandidate&) = delete;
     ~ProtectedUploadQueueCandidate() = default;
 private:
@@ -628,7 +631,7 @@ private:
     static void applyServerTruth(UploadCustodyItem& item, const UploadServerTruth& truth);
     [[nodiscard]] bool persist();
     // Validation only on a fresh private candidate, without I/O or publication.
-    [[nodiscard]] bool decodeLedger(std::string_view json);
+    [[nodiscard]] bool decodeLedger(std::string_view json, bool& legacy);
     // One canonical empty birth value, shared with the existing serializer.
     static constexpr std::string_view emptyLedgerJson = R"({"schema_version":"desktop-upload-queue.v4","items":[],"updated_at_ms":0,"deletion_operations":[],"purge_acknowledgements":[],"last_authenticated_context":null})";
     [[nodiscard]] static std::string serialize(const std::vector<UploadCustodyItem>& items,

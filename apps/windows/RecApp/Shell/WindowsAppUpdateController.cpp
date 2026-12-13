@@ -368,26 +368,26 @@ std::wstring appUpdateDetail(AppUpdateResult result, bool operationPending) {
     if (result.state == AppUpdateState::error && result.reason == AppUpdateReason::none && operationPending)
         return L"Не удалось получить состояние проверки. Ожидаем завершения запроса Windows; затем можно будет повторить.";
     switch (result.reason) {
-    case AppUpdateReason::noPackage: return L"Проверка работает только в установленном приложении GRAF. Запустите установленную версию и повторите проверку.";
-    case AppUpdateReason::noAssociation: return L"Эта установка не умеет проверять обновления сама. Чтобы получить новую версию, установите ее так же, как вы ставили GRAF.";
-    case AppUpdateReason::invalidSource: return L"Источник обновлений не прошел проверку безопасности, обновление не выполнено. Чтобы получить новую версию, установите ее так же, как вы ставили GRAF.";
-    case AppUpdateReason::unsupported: return L"Windows не позволяет проверить обновления на этом компьютере. Чтобы получить новую версию, установите ее так же, как вы ставили GRAF.";
+    case AppUpdateReason::noPackage: return L"Проверка доступна в установленном пакете GRAF. Запустите установленное приложение и повторите проверку.";
+    case AppUpdateReason::noAssociation: return L"Для этой установки не настроен источник обновлений. Узнать, есть ли новая версия, пока нельзя. Обратитесь к поставщику приложения.";
+    case AppUpdateReason::invalidSource: return L"Источник обновлений не соответствует требованиям безопасности. Обратитесь к поставщику приложения.";
+    case AppUpdateReason::unsupported: return L"Системная проверка обновлений недоступна. Обратитесь к поставщику приложения.";
     case AppUpdateReason::timeout: return L"Проверка или подготовка обновления не завершилась вовремя. Повторите попытку после завершения текущего запроса.";
-    case AppUpdateReason::noApprovedRelease: return L"Установить обновление из приложения пока нельзя. Чтобы получить новую версию, установите ее так же, как вы ставили GRAF.";
-    case AppUpdateReason::captureActive: return L"Обновление не начато: сначала остановите запись и дождитесь ее сохранения.";
+    case AppUpdateReason::noApprovedRelease: return L"Канал установки обновлений ещё не утверждён. Проверка обновлений не разрешает установку.";
+    case AppUpdateReason::captureActive: return L"Обновление не начато: сначала остановите запись и дождитесь её сохранения.";
     case AppUpdateReason::custodyUnhealthy: return L"Обновление не начато: сначала устраните ошибку локального хранилища.";
-    case AppUpdateReason::notReady: return L"Условия установки изменились или приложение еще не готово. Обновление не начато.";
+    case AppUpdateReason::notReady: return L"Условия установки изменились или приложение ещё не готово. Обновление не начато.";
     case AppUpdateReason::restartFailed: return L"Не удалось подготовить перезапуск приложения. Обновление не начато.";
     case AppUpdateReason::none: break;
     }
     switch (result.state) {
     case AppUpdateState::idle: return L"Проверьте, есть ли обновление GRAF.";
     case AppUpdateState::checking: return L"Проверяем обновления через Windows… Запись продолжает работать.";
-    case AppUpdateState::current: return L"Обновлений нет: у вас последняя версия GRAF.";
-    case AppUpdateState::available: return L"Доступна новая версия GRAF. Запись не прерывается. Если в окне нет кнопки «Установить обновление», установите новую версию так же, как вы ставили GRAF.";
-    case AppUpdateState::required: return L"Вышло обязательное обновление GRAF. Запись не прерывается. Если в окне нет кнопки «Установить обновление», установите новую версию так же, как вы ставили GRAF.";
+    case AppUpdateState::current: return L"В зарегистрированном источнике нет обновлений для этой версии GRAF.";
+    case AppUpdateState::available: return L"Доступно обновление GRAF. Установка требует утверждённого канала и отдельного подтверждения; запись не прерывается.";
+    case AppUpdateState::required: return L"Источник сообщает об обязательном обновлении GRAF. Установка требует утверждённого канала и отдельного подтверждения; запись не прерывается.";
     case AppUpdateState::unknown: return L"Windows не смогла определить наличие обновлений. Повторите проверку позже.";
-    case AppUpdateState::unavailable: return L"Проверка обновлений сейчас недоступна. Повторите ее позже.";
+    case AppUpdateState::unavailable: return L"Проверка обновлений недоступна. Обратитесь к поставщику приложения.";
     case AppUpdateState::error: return L"Не удалось выполнить операцию обновления. Проверьте подключение к интернету и повторите попытку.";
     case AppUpdateState::preparing: return L"Готовимся к обновлению: завершаем операции с файлами. Новая запись временно недоступна. Подготовку можно отменить.";
     case AppUpdateState::installing: return L"Windows выполняет обновление или завершает его отмену. Новая запись недоступна до завершения операции. Перезапуск приложения не гарантирован.";

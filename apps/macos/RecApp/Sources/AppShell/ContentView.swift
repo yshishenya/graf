@@ -2446,8 +2446,8 @@ struct ContentView: View {
             Task { await refreshPermissionOnboardingWithFunctionalProbe(reason: "recording_start_failed") }
             let message: String = error is MeetingDetectionStartCancellation
                 ? (cancellationCleanupFailed
-                    ? "Запуск отменен. Не удалось завершить проверку локального фрагмента; он не отправлен."
-                    : "Запуск записи отменен: состояние встречи или сеанса изменилось.")
+                    ? "Запуск отменён. Не удалось завершить проверку локального фрагмента; он не отправлен."
+                    : "Запуск записи отменён: состояние встречи или сеанса изменилось.")
                 : "Запись не началась: \(recordingStartFailureMessage(for: error))"
             recordingBlocker = .init(kind: error is MeetingDetectionStartCancellation ? .capture : .capture, message: message)
             AppLog.writeRaw(
@@ -3352,7 +3352,7 @@ struct ContentView: View {
         case "refresh_local_audio_status":
             return "Обновите состояние звука"
         case "select_physical_microphone":
-            return "Выберите микрофон Mac или подключенный микрофон"
+            return "Выберите микрофон Mac или подключённый микрофон"
         case "select_physical_speaker":
             return "Выберите динамики или наушники Mac"
         case "grant_microphone":

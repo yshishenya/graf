@@ -9,12 +9,12 @@ final class DesktopNotificationAccessibilityTests: XCTestCase {
                         "5 секунд", "6 секунд", "7 секунд", "8 секунд"]
         for (seconds, phrase) in expected.enumerated() {
             XCTAssertEqual(F277CardTestSupport.prompt(seconds: seconds).accessibilitySummary,
-                "Встреча в Zoom. Запись начнется через \(phrase). Отсчет стоит, пока вы на карточке.")
+                "Встреча в Zoom. Запись начнётся через \(phrase). Отсчёт стоит, пока вы на карточке.")
         }
         for (seconds, phrase) in [(11, "11 секунд"), (14, "14 секунд"), (20, "20 секунд"),
                                   (21, "21 секунду"), (22, "22 секунды"), (25, "25 секунд")] {
             XCTAssertEqual(F277CardTestSupport.prompt(seconds: seconds).accessibilitySummary,
-                "Встреча в Zoom. Запись начнется через \(phrase). Отсчет стоит, пока вы на карточке.")
+                "Встреча в Zoom. Запись начнётся через \(phrase). Отсчёт стоит, пока вы на карточке.")
         }
     }
 
@@ -25,7 +25,7 @@ final class DesktopNotificationAccessibilityTests: XCTestCase {
             XCTAssertTrue(summary.contains("7 секунд"))
             XCTAssertFalse(summary.contains("процент"))
             XCTAssertFalse(summary.contains("%"))
-            XCTAssertFalse(summary.contains("выбор сохранен"), "Флажок еще не является сохранением правила")
+            XCTAssertFalse(summary.contains("выбор сохранён"), "Флажок ещё не является сохранением правила")
         }
     }
 
@@ -255,7 +255,7 @@ final class DesktopNotificationAccessibilityTests: XCTestCase {
         XCTAssertTrue(presenter.present(.shortRecording, onAction: { _ in }))
         let window = try XCTUnwrap(presenter.window)
         XCTAssertTrue(presenter.focus())
-        XCTAssertFalse(window.isKeyWindow, "Проверка требует еще не завершенной активации")
+        XCTAssertFalse(window.isKeyWindow, "Проверка требует ещё не завершённой активации")
         XCTAssertTrue(window.canBecomeKey)
         // Exercise the actual one-shot expiry while the OS boundary declines
         // both immediate and deferred focus attempts.
@@ -265,7 +265,7 @@ final class DesktopNotificationAccessibilityTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(completedRequests, 1)
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         try await Task.sleep(for: .milliseconds(30))
-        XCTAssertEqual(requests, completedRequests, "Истекший запрос не реагирует на позднюю активацию")
+        XCTAssertEqual(requests, completedRequests, "Истёкший запрос не реагирует на позднюю активацию")
         XCTAssertFalse(window.isKeyWindow)
         XCTAssertTrue(window.isVisible, "Отказ в фокусе не удаляет само уведомление")
     }

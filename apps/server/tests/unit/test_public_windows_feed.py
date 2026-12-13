@@ -158,7 +158,7 @@ def test_download_page_keeps_the_planned_card_without_a_release() -> None:
     )
 
     assert 'data-platform-status="planned"' in html
-    assert "Версии для Windows пока нет" in html
+    assert "Готовим версию для Windows" in html
     assert "Скачать установщик ГРАФ для Windows" not in html
 
 

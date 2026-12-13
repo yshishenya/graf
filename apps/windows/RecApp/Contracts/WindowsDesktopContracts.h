@@ -11,9 +11,13 @@ inline constexpr std::string_view kCanonicalMixProfile = "canonical-mix.v1";
 inline constexpr std::string_view kV5SourceKind = "initial_mixed_recording";
 inline constexpr std::string_view kV5MediaScribeSourceMode = "single_wav_v1";
 inline constexpr std::string_view kQueueSchemaVersion = "desktop-upload-queue.v4";
-// The ledger file keeps its historical name; the version that matters is the one
-// written inside the file. Only the current version is read: no older ledger was
-// ever released, so there is no data in another format to carry forward.
+inline constexpr std::string_view kQueueSchemaVersionV3 = "desktop-upload-queue.v3";
+// Version 2 has no timestamps and no deletion requests. It is still readable:
+// refusing it would drop a pending upload that exists only on this computer.
+inline constexpr std::string_view kQueueSchemaVersionV2 = "desktop-upload-queue.v2";
+// The ledger file keeps the name it was created under. An installed app reads
+// exactly this path, and moving it would orphan a queue that holds recordings the
+// user has not sent yet. The version that matters is written inside the file.
 inline constexpr std::string_view kQueueLedgerFileName = "desktop-upload-queue.v2";
 inline constexpr std::string_view kBridgeProtocol = "graf.desktop.bridge";
 inline constexpr std::uint32_t kBridgeProtocolVersion = 1;

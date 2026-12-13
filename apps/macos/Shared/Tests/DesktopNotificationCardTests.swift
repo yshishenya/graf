@@ -11,7 +11,7 @@ final class DesktopNotificationCardTests: XCTestCase {
             ("meeting", .meeting(title: "Встреча команды", startText: "Начало в 14:30", hasJoinLink: true)),
             ("prompt", F277CardTestSupport.prompt(seconds: 7)),
             ("problem", .problem(title: "Запись требует вашего внимания",
-                                 message: "Откройте запись в GRAF, чтобы проверить ее сохранность и отправку.",
+                                 message: "Откройте запись в GRAF, чтобы проверить её сохранность и отправку.",
                                  actionTitle: "Открыть запись", sessionID: "synthetic-session")),
             ("short", .shortRecording),
             ("preview", .preview(title: "Проверка уведомлений GRAF", message: "Так выглядит напоминание о встрече."))

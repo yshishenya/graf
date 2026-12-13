@@ -253,7 +253,7 @@ void testReceiptsMustMatch() {
     assert(queue.findDeletionOperation(local)->receiptRequestId == kRequest);
 }
 
-void testLedgerRoundTripAndOlderFormatRefusal() {
+void testLedgerRoundTripAndLegacyUpgrade() {
     const auto root = freshRoot("roundtrip");
     std::string operationId;
     {
@@ -281,8 +281,8 @@ void testLedgerRoundTripAndOlderFormatRefusal() {
     assert(text.find("\"deletion_operations\":[") != std::string::npos);
     assert(text.find("\"updated_at_ms\"") != std::string::npos);
 
-    // A version-2 ledger is not read: no such ledger was ever released, so it is
-    // isolated like any other malformed file instead of being upgraded.
+    // A version-2 ledger is still readable and is upgraded on the next write: a
+    // pending upload exists only on this computer, so refusing it would lose it.
     const auto legacyRoot = freshRoot("legacy");
     const auto legacyPath = legacyRoot / "queue.json";
     {
@@ -293,10 +293,15 @@ void testLedgerRoundTripAndOlderFormatRefusal() {
             << "\",\"status\":0,\"accepted_bytes\":[0,0,0],\"attempts\":0,\"safe_reason\":\"\","
                "\"owner_user_id\":\"\",\"owner_workspace_id\":\"\",\"meeting_id\":\"\"}]}";
     }
-    DesktopUploadQueueService refused(legacyPath, legacyRoot);
-    refused.setClock([] { return nowMs; });
-    assert(!refused.load() && refused.quarantined() && refused.items().empty());
-    assert(std::filesystem::exists((std::filesystem::path(legacyPath) += ".quarantine")));
+    DesktopUploadQueueService upgraded(legacyPath, legacyRoot);
+    upgraded.setClock([] { return nowMs; });
+    assert(upgraded.load());
+    assert(upgraded.items().size() == 1 && upgraded.items()[0].localRecordingId == "legacy");
+    assert(upgraded.deletionOperations().empty());
+    assert(upgraded.items()[0].updatedAtMs == nowMs);
+    std::ifstream rewritten(legacyPath, std::ios::binary);
+    const std::string rewrittenText((std::istreambuf_iterator<char>(rewritten)), std::istreambuf_iterator<char>());
+    assert(rewrittenText.find("desktop-upload-queue.v4") != std::string::npos);
 
     // An accepted operation without the receipt that proved it is not believed:
     // a hand-edited ledger cannot turn a rejection into a deletion.
@@ -1087,7 +1092,7 @@ int main() {
     testPhaseTransitions();
     testTimeNeverGoesBackwards();
     testReceiptsMustMatch();
-    testLedgerRoundTripAndOlderFormatRefusal();
+    testLedgerRoundTripAndLegacyUpgrade();
     testServerOriginValidation();
     testNothingIsSentBeforeTheServerDeclaresSupport();
     testSelectionIsStoredAndSent();

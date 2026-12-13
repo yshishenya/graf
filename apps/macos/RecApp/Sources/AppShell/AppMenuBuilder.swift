@@ -7,38 +7,6 @@ enum AppMenuBuilder {
         let menu = makeMenu(zoomTarget: zoomTarget)
         app.mainMenu = menu
         app.windowsMenu = menu.items.first { $0.submenu?.title == "Окно" }?.submenu
-        app.helpMenu = menu.items.first { $0.submenu?.title == helpMenuTitle }?.submenu
-    }
-
-    static let helpMenuTitle = "Справка"
-
-    /// Меню значка в Dock: те же действия, что в меню «Запись». Состояние пунктов
-    /// берется из `RecordingMenuState`, поэтому остановка доступна, только пока идет запись.
-    static func makeDockMenu(target: AnyObject, state: RecordingMenuState) -> NSMenu {
-        let menu = NSMenu(title: "GRAF")
-        menu.autoenablesItems = false
-        let start = menu.addItem(
-            withTitle: RecordingMenuState.startTitle,
-            action: #selector(AppLifecycleDelegate.startRecordingFromMenu(_:)),
-            keyEquivalent: ""
-        )
-        start.target = target
-        start.isEnabled = state.canStart
-        let stop = menu.addItem(
-            withTitle: RecordingMenuState.stopTitle,
-            action: #selector(AppLifecycleDelegate.stopRecordingFromMenu(_:)),
-            keyEquivalent: ""
-        )
-        stop.target = target
-        stop.isEnabled = state.canStop
-        let microphone = menu.addItem(
-            withTitle: state.microphoneTitle,
-            action: #selector(AppLifecycleDelegate.toggleMicrophoneFromMenu(_:)),
-            keyEquivalent: ""
-        )
-        microphone.target = target
-        microphone.isEnabled = state.canToggleMicrophone
-        return menu
     }
 
     static func makeMenu(zoomTarget: AnyObject) -> NSMenu {
@@ -200,24 +168,6 @@ enum AppMenuBuilder {
             withTitle: "Масштаб",
             action: #selector(NSWindow.zoom(_:)),
             keyEquivalent: ""
-        )
-
-        // Справка ведет только на страницы, которые уже есть на сайте GRAF.
-        let helpMenuItem = NSMenuItem()
-        mainMenu.addItem(helpMenuItem)
-        let helpMenu = NSMenu(title: helpMenuTitle)
-        helpMenuItem.submenu = helpMenu
-        addItem(
-            to: helpMenu,
-            title: HelpDestination.help.title,
-            action: #selector(AppLifecycleDelegate.openHelp(_:)),
-            target: zoomTarget
-        )
-        addItem(
-            to: helpMenu,
-            title: HelpDestination.oneSidedAudio.title,
-            action: #selector(AppLifecycleDelegate.openOneSidedAudioHelp(_:)),
-            target: zoomTarget
         )
 
         return mainMenu

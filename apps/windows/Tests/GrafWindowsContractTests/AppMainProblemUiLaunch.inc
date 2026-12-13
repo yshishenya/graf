@@ -215,7 +215,7 @@ stateTimer_.Tick([this, state](auto const&, auto const&) {
             if (pendingLocalRemoval_) return;
             std::fprintf(stderr, "PROBLEM_UI completion_observation complete=%u rows=%zu account_calls=%u\n",
                 observation.complete ? 1U : 0U, observation.value ? observation.value->items().size() : 0U, state->accountCalls);
-            requireProblemUi(localActionNotice_ == L"Локальная копия больше не хранится в GRAF. Если файл был на диске, он перемещен в Корзину Windows. Запись на сервере не изменена.",
+            requireProblemUi(localActionNotice_ == L"Локальная копия больше не хранится в GRAF. Если файл был на диске, он перемещён в Корзину Windows. Запись на сервере не изменена.",
                 "positive_production_notice");
             requireProblemUi(!capture_->takeProtectedDeletionCompletion(state->removalTicket), "completion_consumed_once");
             state->phase = 16;

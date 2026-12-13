@@ -88,7 +88,7 @@ def test_invoice_detail_ui_exposes_only_safe_copy_and_mailto_actions() -> None:
     assert "Данные карты отправлять не нужно" in template
     assert "Результат возврата уточняйте у поддержки: GRAF не показывает его статус" in template
     assert "Возврат не отключает автопродление" in template
-    assert 'href="/billing#billing-renewal-settings"' in template
+    assert 'href="/billing/subscription"' in template
     assert 'href="{{ invoice.refund_mailto }}"' in template
     assert 'href="{{ invoice.question_mailto }}"' in template
     assert 'href="mailto:{{ support_email }}"' not in template

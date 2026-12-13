@@ -812,20 +812,20 @@ void testV4CodecAndDomain(const std::filesystem::path& root) {
         reject(replace(records, "\"acknowledged_at_ms\":1000", "\"acknowledged_at_ms\":1000,\"acknowledged_at_ms\":1000"));
         reject(replace(records, "\"deletion_operations\":[", "\"deletion_operations\":[,"));
         reject(replace(records, "\"purge_acknowledgements\":[", "\"purge_acknowledgements\":[,"));
-        // Same ledger without access truth or an authenticated context (both stored as null).
-        auto base = replace(fixture, ",\"access_state\":\"access_revoked\"", ",\"access_state\":null");
-        base = base.substr(0, base.find(",\"last_authenticated_context\":")) + ",\"last_authenticated_context\":null}";
-        const auto old = decode(base); assert(old.ok());
-        assert(!(*old.value)->items()[0].accessState && !(*old.value)->lastAuthenticatedContext());
-        // Only the current ledger is read. Older versions were never released,
-        // so the same bytes under the v3 or v2 name are refused, not upgraded.
+        // V2/v3 are inputs to the real current codec, never an emulated old reader.
         auto v3 = replace(fixture, "desktop-upload-queue.v4", "desktop-upload-queue.v3");
         v3 = replace(v3, ",\"access_state\":\"access_revoked\"", "");
         v3.erase(v3.find(",\"last_authenticated_context\":")); v3 += "}";
-        reject(v3);
+        const auto v3Before = v3;
+        const auto old = decode(v3); assert(old.ok() && v3 == v3Before && !(*old.value)->legacy());
+        assert(!(*old.value)->items()[0].accessState && !(*old.value)->lastAuthenticatedContext());
         auto v2 = v3.substr(0, v3.find("],\"updated_at_ms\":") + 1) + "}";
         v2 = replace(v2, "desktop-upload-queue.v3", "desktop-upload-queue.v2");
-        reject(v2);
+        const auto v2Before = v2;
+        const auto legacy = decode(v2); assert(legacy.ok() && (*legacy.value)->legacy() && v2 == v2Before);
+        assert(!(*legacy.value)->items()[0].accessState && !(*legacy.value)->lastAuthenticatedContext());
+        const auto upgraded = (*legacy.value)->serialize(cancel); assert(upgraded.ok());
+        assert(text(*upgraded.value).find("desktop-upload-queue.v4") != std::string::npos);
         // Same row except access must fail before an old upload result can mutate it.
         auto expected = copy.items()[0]; expected.accessState = "owner";
         BasicDesktopTransportResult<CustodyString> answer; answer.status = DesktopTransportStatus::uploaded;
@@ -967,7 +967,7 @@ void testProtectedQueueValue(std::string_view source) {
     {
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         auto decoded = ProtectedUploadQueueValueTestPeer::decode(source, cancel.get());
-        assert(decoded.ok());
+        assert(decoded.ok() && !(*decoded.value)->legacy());
         const auto& published = **decoded.value;
         auto bytes = published.serialize(cancel);
         assert(bytes.ok());
@@ -1065,8 +1065,12 @@ void testProtectedQueueValue(std::string_view source) {
         auto unchanged = copy.serialize(cancel);
         assert(unchanged.ok() && *unchanged.value == *changed.value);
         auto legacy = std::string(source.substr(0, source.find("],\"updated_at_ms\":") + 1)) + "}";
-        legacy.replace(legacy.find("desktop-upload-queue.v4"), 23, "desktop-upload-queue.v2");
-        assert(!ProtectedUploadQueueValueTestPeer::decode(legacy, cancel.get()).ok()); // Older ledgers are refused.
+        legacy.replace(legacy.find("desktop-upload-queue.v3"), 23, "desktop-upload-queue.v2");
+        auto v2 = ProtectedUploadQueueValueTestPeer::decode(legacy, cancel.get());
+        assert(v2.ok() && (*v2.value)->legacy() && (*v2.value)->deletionOperations().empty());
+        auto v3 = (*v2.value)->serialize(cancel);
+        assert(v3.ok() && std::string_view(reinterpret_cast<const char*>(v3.value->data()), v3.value->size()).find(
+            "desktop-upload-queue.v4") != std::string_view::npos);
         ProtectedUploadQueueValueTestPeer::escapedPath(copy);
         auto escaped = copy.serialize(cancel);
         assert(escaped.ok());
@@ -1097,6 +1101,21 @@ void testProtectedQueueValue(std::string_view source) {
     assert(CustodyOwnedMemory::usedBytes() == baseline);
 }
 
+// Retain the pre-v4 decode fixtures used by the existing legacy tests. This
+// constructs test bytes only; it is not an old reader or a production option.
+std::string v3DecodeFixture(std::string bytes) {
+    const std::string_view current = "desktop-upload-queue.v4";
+    const auto schema = bytes.find(current); assert(schema != std::string::npos);
+    bytes.replace(schema, current.size(), "desktop-upload-queue.v3");
+    const std::string_view access = ",\"access_state\":null";
+    for (auto at = bytes.find(access); at != std::string::npos; at = bytes.find(access)) bytes.erase(at, access.size());
+    assert(bytes.find("\"access_state\":") == std::string::npos);
+    const std::string_view context = ",\"last_authenticated_context\":null";
+    const auto at = bytes.find(context); assert(at != std::string::npos);
+    bytes.erase(at, context.size());
+    return bytes;
+}
+
 void testOwners(const std::filesystem::path& root) {
     using namespace graf::windows;
     const DesktopAccountIdentity owner{
@@ -1109,8 +1128,11 @@ void testOwners(const std::filesystem::path& root) {
         std::ifstream file(path, std::ios::binary);
         return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     };
-    const auto legacy = read(); // A row stored without an owner pair: both owner fields are empty strings.
-    assert(legacy.find(R"("owner_user_id":"","owner_workspace_id":"")") != std::string::npos);
+    auto legacy = v3DecodeFixture(read());
+    const std::string emptyOwners = R"(,"owner_user_id":"","owner_workspace_id":"")";
+    const auto at = legacy.find(emptyOwners);
+    assert(at != std::string::npos);
+    legacy.erase(at, emptyOwners.size());
     assert(AtomicFileStore::writeWithinRoot(root, path, legacy).ok());
     assert(queue.load());
     assert(queue.items()[0].ownerUserId.empty() && queue.items()[0].ownerWorkspaceId.empty());
@@ -1276,7 +1298,7 @@ void testLoadCandidate(const std::filesystem::path& root) {
         UploadQueueStatus::uploaded, {11, 22, 33}, 3, "", owner.userId, owner.workspaceId}));
     std::string operation;
     assert(queue.requestDeletion(DeletionTarget::meeting, meetingId, owner, "https://example.test", operation));
-    const auto withoutAck = read(path);
+    const auto withoutAck = v3DecodeFixture(read(path));
     auto withAck = withoutAck;
     const std::string marker = "\"purge_acknowledgements\":[";
     const auto ackStart = withAck.find(marker);
@@ -1322,7 +1344,7 @@ void testLoadCandidate(const std::filesystem::path& root) {
         bytes.replace(at, old.size(), value);
         return bytes;
     };
-    // The current ledger has an exact shape: unknown fields, nested or not, are refused.
+    // Unknown nested fields never replace the values of their containing row.
     auto shadow = withAck;
     shadow.insert(shadow.find("\"items\":[{") + 10,
         R"("extra":{"local_recording_id":"shadow","status":0,"accepted_bytes":[1,2,3],"meeting_id":"shadow"},)");
@@ -1331,10 +1353,14 @@ void testLoadCandidate(const std::filesystem::path& root) {
     shadow.insert(shadow.find("\"purge_acknowledgements\":[{") + marker.size() + 1,
         "\"extra\":{\"task_id\":\"" + meetingId + "\",\"acknowledged_at_ms\":1},");
     write(shadow);
-    assert(!queue.load());
-    assertRetained();
-    assert(read((std::filesystem::path(path) += ".quarantine")) == shadow);
-    assert(std::filesystem::remove((std::filesystem::path(path) += ".quarantine")));
+    assert(queue.load() && queue.items()[0].localRecordingId == "retained");
+    assert(queue.items()[0].status == UploadQueueStatus::uploaded);
+    assert((queue.items()[0].acceptedBytes == std::array<std::uint64_t, 3>{11, 22, 33}));
+    assert(queue.items()[0].meetingId.empty() && queue.deletionOperations()[0].targetId == meetingId);
+    assert(queue.deletionOperations()[0].phase == DeletionOperationPhase::queued);
+    assert(queue.localPurgeAcknowledgements()[0].taskId == taskId &&
+        queue.localPurgeAcknowledgements()[0].acknowledgedAtMs == 900);
+    assert(read(path) == shadow);
     write(withAck);
     assert(queue.load());
 
@@ -1369,13 +1395,15 @@ void testLoadCandidate(const std::filesystem::path& root) {
             write(withAck);
             assert(queue.load());
         }
-        // Omission is refused too: a value hidden in a nested object cannot stand in for the field.
+        // Legacy omission is still valid; a nested optional value stays ignored.
         const auto nested = key == std::string_view("updated_at_ms") ? old : std::string("\"") + key + "\":\"spoof\"";
         const auto omitted = replace(withAck, old, std::string("\"extra\":{") + nested + "}");
         write(omitted);
-        assert(!queue.load());
-        assertRetained();
-        assert(std::filesystem::remove((std::filesystem::path(path) += ".quarantine")));
+        assert(queue.load());
+        if (key == std::string_view("updated_at_ms")) assert(queue.items()[0].updatedAtMs == 0);
+        else assert(queue.items()[0].meetingId.empty() && queue.items()[0].mediaRevisionId.empty() &&
+            queue.items()[0].uploadSessionId.empty() && queue.items()[0].serverStatus.empty() &&
+            queue.items()[0].processingStatus.empty() && queue.items()[0].mediaRevisionStatus.empty());
         write(withAck);
         assert(queue.load());
     }
@@ -1533,18 +1561,20 @@ void testLoadCandidate(const std::filesystem::path& root) {
         assert(queue.load());
     }
 
-    // An older ledger version is malformed input: it is isolated, never read or upgraded.
-    {
-        auto older = withoutAck.substr(0, withoutAck.find("],\"updated_at_ms\":") + 1) + "}";
-        const auto schema = older.find(std::string(kQueueSchemaVersion));
-        assert(schema != std::string::npos);
-        older.replace(schema, std::string(kQueueSchemaVersion).size(), "desktop-upload-queue.v2");
-        const auto oldPath = root / "old-format.json";
-        assert(AtomicFileStore::writeWithinRoot(root, oldPath, older).ok());
-        DesktopUploadQueueService oldQueue(oldPath, root);
-        assert(!oldQueue.load() && oldQueue.quarantined() && oldQueue.items().empty());
-        assert(read((std::filesystem::path(oldPath) += ".quarantine")) == older);
-    }
+    // v2 still upgrades through the same writer; failure cannot publish half an upgrade.
+    auto v2 = withoutAck.substr(0, withoutAck.find("],\"updated_at_ms\":") + 1) + "}";
+    const auto schema = v2.find(std::string(kQueueSchemaVersionV3));
+    assert(schema != std::string::npos);
+    v2.replace(schema, std::string(kQueueSchemaVersionV3).size(), std::string(kQueueSchemaVersionV2));
+    failure = 1;
+    write(v2);
+    assert(!queue.load());
+    assertRetained();
+    assert(read(path) == v2);
+    failure = 0;
+    assert(queue.load() && queue.items().size() == 1);
+    assert(queue.deletionOperations().empty() && queue.localPurgeAcknowledgements().empty());
+    assert(read(path).find(std::string(kQueueSchemaVersion)) != std::string::npos);
 
     // A previously observed ledger is not virgin after an unexplained disappearance.
     write(withAck);
@@ -1575,9 +1605,8 @@ void testLoadCandidate(const std::filesystem::path& root) {
 
     // Even a known empty ledger with a zero stamp cannot silently disappear.
     const auto emptyPath = root / "empty.json";
-    const auto empty = "{\"schema_version\":\"" + std::string(kQueueSchemaVersion) +
-        "\",\"items\":[],\"updated_at_ms\":0,\"deletion_operations\":[],\"purge_acknowledgements\":[],"
-        "\"last_authenticated_context\":null}";
+    const auto empty = "{\"schema_version\":\"" + std::string(kQueueSchemaVersionV3) +
+        "\",\"items\":[],\"updated_at_ms\":0,\"deletion_operations\":[],\"purge_acknowledgements\":[]}";
     assert(AtomicFileStore::writeWithinRoot(root, emptyPath, empty).ok());
     DesktopUploadQueueService knownEmpty(emptyPath, root);
     assert(knownEmpty.load());
@@ -1701,7 +1730,7 @@ int main() {
     std::filesystem::remove(path);
     {
         std::ofstream malformed(path, std::ios::binary);
-        malformed << "{\"schema_version\":\"desktop-upload-queue.v4\",\"items\":[{\"local_recording_id\":\"broken\"";
+        malformed << "{\"schema_version\":\"desktop-upload-queue.v2\",\"items\":[{\"local_recording_id\":\"broken\"";
     }
     DesktopUploadQueueService quarantined(path, root);
     assert(!quarantined.load() && quarantined.quarantined() && quarantined.items().empty());
@@ -1709,7 +1738,7 @@ int main() {
     std::filesystem::remove((std::filesystem::path(path) += ".quarantine"));
     {
         std::ofstream malformedNumber(path, std::ios::binary);
-        malformedNumber << "{\"schema_version\":\"desktop-upload-queue.v4\",\"items\":[{\"local_recording_id\":\"bad\",\"directory_id\":\"directory\",\"session_id\":\"session\",\"package_directory\":\"" << package.u8string() << "\",\"status\":1x,\"accepted_bytes\":[0,0,0],\"attempts\":0,\"safe_reason\":\"\"}]}";
+        malformedNumber << "{\"schema_version\":\"desktop-upload-queue.v2\",\"items\":[{\"local_recording_id\":\"bad\",\"directory_id\":\"directory\",\"session_id\":\"session\",\"package_directory\":\"" << package.u8string() << "\",\"status\":1x,\"accepted_bytes\":[0,0,0],\"attempts\":0,\"safe_reason\":\"\"}]}";
     }
     DesktopUploadQueueService malformedNumberQueue(path, root);
     assert(!malformedNumberQueue.load() && malformedNumberQueue.quarantined());

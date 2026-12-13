@@ -386,26 +386,12 @@ class ResultAdmissionSession(ResultInspectionSession):
             self._refuse()
 
 
-# Product contract of one result-view operation: the whole operation, cleanup included,
-# ends within RESULT_CLEANUP_SECONDS and real work stops RESULT_CLEANUP_RESERVE_SECONDS
-# earlier. Production never changes these; tests that exercise the happy path on a slow or
-# loaded runner widen RESULT_CLEANUP_SECONDS (a module attribute read at call time).
-RESULT_CLEANUP_SECONDS = 2.0
-RESULT_CLEANUP_RESERVE_SECONDS = 0.5
-
-
-def default_result_deadlines(now):
-    """Return (work_deadline, cleanup_deadline) for an operation that starts at ``now``."""
-    cleanup_deadline = now + RESULT_CLEANUP_SECONDS
-    return cleanup_deadline - RESULT_CLEANUP_RESERVE_SECONDS, cleanup_deadline
-
-
 def validate_result_deadlines(work_deadline, cleanup_deadline):
     now = asyncio.get_running_loop().time()
     if (any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
             for value in (work_deadline, cleanup_deadline))
-            or work_deadline <= now or cleanup_deadline > now + RESULT_CLEANUP_SECONDS
-            or cleanup_deadline - work_deadline < RESULT_CLEANUP_RESERVE_SECONDS - 1e-9):
+            or work_deadline <= now or cleanup_deadline > now + 2
+            or cleanup_deadline - work_deadline < 0.5 - 1e-9):
         raise ProjectionBudgetExceeded
 
 
@@ -445,12 +431,11 @@ async def _result_session_context(sessionmaker, owner_type, *, work_deadline, cl
 @asynccontextmanager
 async def result_projection_session(sessionmaker, *, deadline=None):
     """Own one fresh read-only RR snapshot; deadline remains the cleanup end."""
-    end = default_result_deadlines(asyncio.get_running_loop().time())[1]
+    end = asyncio.get_running_loop().time() + 2
     if deadline is not None:
         end = min(end, deadline)
     async with _result_session_context(
-        sessionmaker, ResultProjectionSession,
-        work_deadline=end - RESULT_CLEANUP_RESERVE_SECONDS, cleanup_deadline=end,
+        sessionmaker, ResultProjectionSession, work_deadline=end - 0.5, cleanup_deadline=end,
     ) as owner:
         yield owner
 

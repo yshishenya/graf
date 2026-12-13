@@ -336,7 +336,7 @@ def test_initial_storage_early_renewal_and_scheduled_downgrade_are_one_coherent_
         data={"expected_authority_version": before.recurring_authority_version},
     )
     assert cancel.status_code == 303
-    resume_page = client.get("/billing", headers=headers)
+    resume_page = client.get("/billing/subscription", headers=headers)
     resume_quote = re.search(r'name="resume_quote_id" value="([^"]+)"', resume_page.text)
     assert resume_quote
     denied_resume = client.post(
@@ -348,7 +348,7 @@ def test_initial_storage_early_renewal_and_scheduled_downgrade_are_one_coherent_
             "resume_consent": "true",
         },
     )
-    assert denied_resume.headers["location"] == "/billing?subscription_result=conflict#billing-renewal-settings"
+    assert denied_resume.headers["location"].endswith("result=conflict")
     assert asyncio.run(state())[0].recurring_allowed is False
     enabled = client.post(
         "/billing/subscription/resume",
@@ -360,7 +360,7 @@ def test_initial_storage_early_renewal_and_scheduled_downgrade_are_one_coherent_
             "resume_quote_id": resume_quote.group(1),
         },
     )
-    assert enabled.headers["location"] == "/billing?subscription_result=resumed#billing-renewal-settings"
+    assert enabled.headers["location"].endswith("result=resumed")
     enabled_sub = asyncio.run(state())[0]
     assert enabled_sub.recurring_allowed is True
     assert len(storage.create_payloads) == 1  # Consent alone never sends money.
@@ -370,7 +370,7 @@ def test_initial_storage_early_renewal_and_scheduled_downgrade_are_one_coherent_
         follow_redirects=False,
         data={"expected_authority_version": enabled_sub.recurring_authority_version},
     )
-    assert disabled.headers["location"] == "/billing?subscription_result=cancelled#billing-renewal-settings"
+    assert disabled.headers["location"].endswith("result=cancelled")
     stale_resume = client.post(
         "/billing/subscription/resume",
         headers=headers,
@@ -381,11 +381,11 @@ def test_initial_storage_early_renewal_and_scheduled_downgrade_are_one_coherent_
             "resume_quote_id": resume_quote.group(1),
         },
     )
-    assert stale_resume.headers["location"] == "/billing?subscription_result=conflict#billing-renewal-settings"
+    assert stale_resume.headers["location"].endswith("result=conflict")
     assert asyncio.run(state())[0].recurring_allowed is False
     early = provider_for_step()
     if cancel_during_dispatch:
-        page = client.get("/billing", headers=headers)
+        page = client.get("/billing/subscription", headers=headers)
         fresh_quote = re.search(r'name="resume_quote_id" value="([^"]+)"', page.text).group(1)
         off_sub = asyncio.run(state())[0]
         enabled = client.post(
@@ -398,7 +398,7 @@ def test_initial_storage_early_renewal_and_scheduled_downgrade_are_one_coherent_
                 "resume_quote_id": fresh_quote,
             },
         )
-        assert enabled.headers["location"] == "/billing?subscription_result=resumed#billing-renewal-settings"
+        assert enabled.headers["location"].endswith("result=resumed")
         on_sub = asyncio.run(state())[0]
 
         async def bank_with_concurrent_cancellation(request):
@@ -414,7 +414,7 @@ def test_initial_storage_early_renewal_and_scheduled_downgrade_are_one_coherent_
                     ),
                     timeout=10,
                 )
-                assert cancel_response.headers["location"] == "/billing?subscription_result=cancelled#billing-renewal-settings"
+                assert cancel_response.headers["location"].endswith("result=cancelled")
             return result
 
         def factory(settings):

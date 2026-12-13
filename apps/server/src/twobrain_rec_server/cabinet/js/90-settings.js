@@ -472,26 +472,10 @@
     document.querySelectorAll("[data-confirm]").forEach((button) => {
       if (button.dataset.confirmReady === "true") return;
       button.dataset.confirmReady = "true";
-      button.addEventListener("click", async (event) => {
-        // The re-dispatched click below already has the answer.
-        if (button.dataset.confirmAnswered === "true") {
-          delete button.dataset.confirmAnswered;
-          return;
+      button.addEventListener("click", (event) => {
+        if (!window.confirm(button.dataset.confirm || "Подтвердить действие?")) {
+          event.preventDefault();
         }
-        event.preventDefault();
-        const confirmed = await askToConfirm({
-          title: button.dataset.confirm || "Подтвердить действие?",
-          message: button.dataset.confirmDetail || "",
-          confirmLabel: button.dataset.confirmLabel || "Подтвердить",
-          tone: button.dataset.confirmTone || "default"
-        });
-        if (!confirmed || !button.isConnected) return;
-        if (button.form && button.type === "submit") {
-          button.form.requestSubmit(button);
-          return;
-        }
-        button.dataset.confirmAnswered = "true";
-        button.click();
       });
     });
   };

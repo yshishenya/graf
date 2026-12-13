@@ -65,7 +65,7 @@
       {% if account_surface.providers %}
       <ul class="settings-list" aria-label="Подключенные способы входа">
         {% for provider in account_surface.providers %}
-        <li class="settings-list-item"><div class="settings-list-item__content"><span class="settings-list-item__title">{{ provider.label }}</span><span class="settings-list-item__desc">{{ provider.status_label }}{% if provider.primary %} · Основной{% endif %}</span></div>{% if provider.can_unlink and provider.identity_id %}<form action="{{ '/desktop/settings/account/providers/' if embedded else '/settings/account/providers/' }}{{ provider.identity_id }}/unlink" method="post">{{ sections.csrf_field(csrf_token) }}<button class="button quiet" type="submit" data-confirm="Отключить этот способ входа?" data-confirm-label="Отключить" data-confirm-tone="danger">Отключить</button></form>{% endif %}</li>
+        <li class="settings-list-item"><div class="settings-list-item__content"><span class="settings-list-item__title">{{ provider.label }}</span><span class="settings-list-item__desc">{{ provider.status_label }}{% if provider.primary %} · Основной{% endif %}</span></div>{% if provider.can_unlink and provider.identity_id %}<form action="{{ '/desktop/settings/account/providers/' if embedded else '/settings/account/providers/' }}{{ provider.identity_id }}/unlink" method="post">{{ sections.csrf_field(csrf_token) }}<button class="button quiet" type="submit" data-confirm="Отключить этот способ входа?">Отключить</button></form>{% endif %}</li>
         {% endfor %}
       </ul>
       {% else %}<p class="settings-empty-state" role="status">Подключенных способов входа пока нет.</p>{% endif %}

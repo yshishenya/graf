@@ -19,7 +19,7 @@
       </dl>
       {% if purchase.timeline|default([]) %}<details class="billing-coupon"{% if purchase.timeline|map(attribute="capacity")|unique|list|length > 1 %} open{% endif %}><summary>Расчет по периодам</summary><ul class="billing-storage-periods">{% for period in purchase.timeline %}<li><span><strong>{{ period.capacity }} всего</strong>{% if period.bonus %} · бонусный срок{% endif %}</span><span class="muted">{{ period.start }} — {{ period.end }}</span></li>{% endfor %}</ul><p>После оплаченных периодов: {{ purchase.capacity_label }} всего.</p></details>{% endif %}
       {% if purchase.deferred %}<p>Сейчас ничего не списывается. Новый объем применится при оплате следующего неоплаченного периода. До этого сохранится уже оплаченный объем. Файлы автоматически не удаляются.</p>
-      {% elif purchase.purpose == "storage_upgrade" %}<p>Доплата за оставшееся оплаченное время. Срок тарифа не продлевается; уже оплаченный больший объем сохраняется.</p>
+      {% elif purchase.purpose == "storage_upgrade" %}<p>Доплата за оставшееся оплаченное время. Подписка не продлевается; уже оплаченный больший объем сохраняется.</p>
       {% else %}<p>Полный {{ purchase.cycle_label }} добавится после уже оплаченного времени.</p>{% endif %}
       {% if purchase.base_label|default(None) %}<details class="billing-coupon"><summary>Состав цены</summary><dl class="billing-order-summary"><div><dt>Тариф · 5 ГБ включено</dt><dd>{{ purchase.base_label }} за {{ purchase.cycle_label }}</dd></div><div><dt>Дополнительное хранение</dt><dd>{{ purchase.storage_label }} за {{ purchase.cycle_label }}</dd></div>{% if purchase.has_discount|default(False) %}<div><dt>Эта покупка без скидки</dt><dd>{{ purchase.list_label }}</dd></div>{% endif %}</dl></details>{% endif %}
       {% if not receipt_contact_ready|default(True) %}<p class="notice notice--warning" role="status">{{ receipt_contact_message }}</p><a class="button primary" href="{{ receipt_contact_action_url }}">Подтвердить почту</a>{% else %}
@@ -33,6 +33,6 @@
       {% endif %}
       {% endif %}
     </section>
-    <div class="billing-page__footer"><a class="button quiet" href="{% if not purchase %}/billing{% elif purchase.return_to|default('') == 'overview' %}/billing?package_count={{ purchase.package_count|default(0) }}#billing-storage-title{% elif purchase.purpose == 'early_renewal' %}/billing#billing-renewal-settings{% else %}/billing/storage{% if purchase.package_count|default(None) is not none %}?package_count={{ purchase.package_count }}{% endif %}{% endif %}">{{ "Назад" if purchase else "К тарифу и оплате" }}</a><a href="/billing/history#billing-help">Нужна помощь с оплатой?</a></div>
+    <div class="billing-page__footer"><a class="button quiet" href="{% if not purchase %}/billing{% elif purchase.return_to|default('') == 'overview' %}/billing?package_count={{ purchase.package_count|default(0) }}#billing-storage-title{% elif purchase.purpose == 'early_renewal' %}/billing/subscription{% else %}/billing/storage{% if purchase.package_count|default(None) is not none %}?package_count={{ purchase.package_count }}{% endif %}{% endif %}">{{ "Назад" if purchase else "К тарифу и оплате" }}</a><a href="/billing/history#billing-help">Нужна помощь с оплатой?</a></div>
   </div></div>
 </main>

@@ -16,27 +16,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       const link=()=>!savedLink?{state:'absent',grant_id:null,version:0,content_scope:'summary_only'}:audience==='link'?{state:'active',grant_id:'synthetic-link',version,content_scope:scope,share_url:'https://graf.test/synthetic-reader',expires_at:'2026-12-01T00:00:00Z'}:{state:width===320?'expired':'replacement_required',grant_id:'old-link',version,content_scope:'summary_only'};
       const general=()=>({audience,content_scope:scope,fingerprint:fingerprint(),capabilities:{workspace:workspaceEnabled,link:linkEnabled},link:link()});
       page.on('pageerror',e=>errors.push(e.message));
-      // Light runs exercise the native prompt fallback; dark runs exercise the shared confirmation dialog.
-      const useDialog=colorScheme==='dark',confirmTexts=[];
-      const answer=async accept=>{
-        if(useDialog){await page.evaluate(value=>{window.__grafConfirmAnswer=value;},accept);return;}
-        page.removeAllListeners('dialog');page.on('dialog',dialog=>{confirmTexts.push(dialog.message());return accept?dialog.accept():dialog.dismiss();});
-      };
-      if(useDialog){
-        page.on('dialog',dialog=>{errors.push('Native prompt shown instead of the confirmation dialog: '+dialog.message());dialog.dismiss();});
-        await page.addInitScript(()=>{
-          window.__grafConfirmAnswer=true;window.__grafConfirmTexts=[];
-          new MutationObserver(()=>document.querySelectorAll('dialog[data-graf-confirm-dialog]:not([data-answered])').forEach(dialog=>{
-            dialog.dataset.answered='true';window.__grafConfirmTexts.push(dialog.textContent);
-            dialog.querySelector(window.__grafConfirmAnswer?'[data-confirm-accept]':'[data-confirm-cancel]').click();
-          })).observe(document,{childList:true,subtree:true});
-        });
-      }else await answer(true);
-      const loadSharing=async()=>{
-        if(useDialog)await page.addScriptTag({path:path.join(assets,'confirm-dialog.js')});
-        await page.addScriptTag({path:path.join(assets,'summary-sharing.js')});
-      };
-      const shownConfirmTexts=async()=>useDialog?page.evaluate(()=>window.__grafConfirmTexts):confirmTexts;
+      page.on('dialog',dialog=>dialog.accept());
       await page.route('**/*',async route=>{
         const request=route.request(), url=new URL(request.url());
         if(url.pathname==='/share')return route.fulfill({contentType:'text/html',body:'<meta charset="utf-8"><meta name="graf-time-user" content="owner"><meta name="graf-workspace" content="workspace"><link rel="stylesheet" href="/cabinet.css">'+'<div class="app-shell desktop-embedded"><main class="main detail-page-main"><div class="meeting-detail-header">'+fs.readFileSync(process.argv[2],'utf8')+'</div></main><section class="playback-bar" style="height:180px">Проигрыватель</section></div><button hidden data-export-dialog-open onclick="window.exportOpened=true;window.exportReturnsToShare=this.exportReturnFocus?.hasAttribute(\'data-share-dialog-open\')===true">Экспорт</button><dialog data-content-export-dialog><form data-content-export-form><label>Формат<select><option>TXT</option></select></label></form></dialog>'});
@@ -68,7 +48,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       });
       await page.goto('https://graf.test/share');
       await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}}));
-      await loadSharing();
+      await page.addScriptTag({path:path.join(assets,'summary-sharing.js')});
       assert.equal(await page.locator('[data-sharing-access-summary]').textContent(),'Загрузка…');
       assert.equal(await page.locator('[data-sharing-access-details]').evaluate(el=>el.open),false);
       assert.equal(await page.locator('[data-sharing-scope]').isDisabled(),true);
@@ -111,12 +91,11 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       assert.equal(mutations.length,0,'Copying an invitation-only link must not publish');
       assert.equal(audience,'invite_only');
       assert.equal(await page.evaluate(()=>window.copied),'https://graf.test/shared-meetings/synthetic-meeting?workspace_id=workspace');
-      await answer(false);
+      page.removeAllListeners('dialog');page.on('dialog',dialog=>{if(width===320)assert(dialog.message().includes('Ссылка снова будет действовать 30 дней.'));dialog.dismiss();});
       await page.getByRole('combobox',{name:'Общий доступ',exact:true}).selectOption('link');
       await page.locator('[data-summary-share-dialog][aria-busy=false]').waitFor();
       assert.equal(audience,'invite_only');assert.equal(mutations.length,0,'Cancelled publication must not mutate');
-      if(width===320)assert((await shownConfirmTexts()).some(text=>text.includes('Ссылка снова будет действовать 30 дней.')),'The renewal note must be part of the confirmation text');
-      await answer(true);
+      page.removeAllListeners('dialog');page.on('dialog',dialog=>dialog.accept());
       workspaceEnabled=true;
       await page.getByRole('combobox',{name:'Общий доступ',exact:true}).selectOption('link');
       await page.getByText('Общий доступ сохранён',{exact:true}).waitFor();
@@ -218,7 +197,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       audience='invite_only';scope='summary_only';grants=[];savedLink=false;mutations.length=0;linkEnabled=true;
       await page.reload();
       await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}}));
-      await loadSharing();
+      await page.addScriptTag({path:path.join(assets,'summary-sharing.js')});
       await page.locator('[data-sharing-audience]:enabled').waitFor();
       assert.equal(await page.locator('[data-sharing-invite-role]').inputValue(),'viewer');
       assert.equal(await page.locator('[data-sharing-scope]').inputValue(),'full_meeting');
@@ -281,18 +260,18 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       for(const target of ['workspace','link']){
         audience='invite_only';scope='summary_only';grants=[];savedLink=false;mutations.length=0;
         await page.reload();
-        await loadSharing();
+        await page.addScriptTag({path:path.join(assets,'summary-sharing.js')});
         await page.locator('[data-sharing-scope]:enabled').waitFor();
         assert.equal(await page.locator('[data-sharing-scope]').isVisible(),true);
         assert.equal(await page.locator('[data-sharing-scope]').inputValue(),'full_meeting');
         await page.locator('[data-sharing-scope]').selectOption('summary_only');
         assert.equal(mutations.length,0,'Choosing materials before publication must only change the draft');
-        await answer(false);
+        page.removeAllListeners('dialog');page.on('dialog',dialog=>dialog.dismiss());
         await page.locator('[data-sharing-audience]').selectOption(target);
         await page.locator('[data-summary-share-dialog][aria-busy=false]').waitFor();
         assert.equal(audience,'invite_only');assert.equal(mutations.length,0);
         assert.equal(await page.locator('[data-sharing-scope]').inputValue(),'summary_only','Cancelled publication must retain the chosen materials');
-        await answer(true);
+        page.removeAllListeners('dialog');page.on('dialog',dialog=>dialog.accept());
         await page.locator('[data-sharing-audience]').selectOption(target);
         await page.getByText('Общий доступ сохранён',{exact:true}).waitFor();
         assert.equal(mutations.length,1,'Summary sharing must not require a temporary full-meeting grant');
@@ -309,7 +288,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
           display_label:index===0?'long-address@'+'verylongdomain'.repeat(10)+'.example.test':`person-${index}@department.example.test`,
           content_scope:index===1?'summary_only':'full_meeting',status:index===2?'outcome_unknown':'pending'}));
         await page.reload();
-        await loadSharing();
+        await page.addScriptTag({path:path.join(assets,'summary-sharing.js')});
         await page.locator('[data-sharing-access-list] .share-viewer-row').nth(pendingCount).waitFor({state:'attached'});
         assert.equal(await page.locator('[data-sharing-access-details]').evaluate(el=>el.open),false);
         assert.equal(await page.locator('[data-sharing-access-summary]').textContent(),`Вы · Доступ: 1 · Приглашения: ${pendingCount}`);
@@ -426,17 +405,17 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
         await page.setViewportSize({width,height:800});
       }
       accessFailed=true;
-      await page.reload();await loadSharing();
+      await page.reload();await page.addScriptTag({path:path.join(assets,'summary-sharing.js')});
       await page.getByText('Не удалось загрузить',{exact:true}).waitFor();
       assert.equal(await page.locator('[data-sharing-access-summary]').textContent(),'Не удалось загрузить');
       assert.equal(await page.locator('[data-share-status]').getAttribute('data-tone'),'error');
       accessFailed=false;generalFailed=true;
-      await page.reload();await loadSharing();
+      await page.reload();await page.addScriptTag({path:path.join(assets,'summary-sharing.js')});
       await page.getByText('Не удалось загрузить',{exact:true}).waitFor();
       assert.equal(await page.locator('[data-sharing-access-summary]').textContent(),'Не удалось загрузить','General-access failure must also end loading');
       assert.equal(await page.locator('[data-share-status]').getAttribute('data-tone'),'error');
       generalFailed=false;
-      await page.reload();await loadSharing();
+      await page.reload();await page.addScriptTag({path:path.join(assets,'summary-sharing.js')});
       await page.locator('[data-sharing-access-list] .share-viewer-row').first().waitFor({state:'attached'});
       assert.equal(await page.locator('[data-sharing-access-details]').evaluate(el=>el.open),false,'Opening afresh must collapse access management');
       await page.getByText('Отправить итоги по почте',{exact:true}).click();

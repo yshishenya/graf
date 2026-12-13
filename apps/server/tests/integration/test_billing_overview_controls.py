@@ -55,11 +55,8 @@ def test_overview_reuses_storage_choices_without_preparing_quotes(client, owner,
     set_subscription(client, workspace, next_capacity_bytes=15_000_000_000)
 
     async def quote_count():
-        # F306: the merged page may prepare its own resume quote (payer, saved card, renewal off);
-        # storage choices themselves must never prepare a quote.
         async with client.app_state["sessionmaker"]() as db:
-            return await db.scalar(select(func.count()).select_from(BillingPurchaseQuote).where(
-                BillingPurchaseQuote.purpose != "resume_renewal"))
+            return await db.scalar(select(func.count()).select_from(BillingPurchaseQuote))
 
     seed_saved_card(client, workspace)
     before = (asyncio.run(quote_count()), payment_counts(client))
@@ -105,8 +102,8 @@ def test_storage_preview_error_preserves_editor_and_only_fixed_return_marker(
 
 @pytest.mark.parametrize("marker,location", [
     ("overview", "/billing?subscription_result=cancelled#billing-renewal-settings"),
-    ("", "/billing?subscription_result=cancelled#billing-renewal-settings"),
-    ("https://wrong.test", "/billing?subscription_result=cancelled#billing-renewal-settings"),
+    ("", "/billing/subscription?result=cancelled"),
+    ("https://wrong.test", "/billing/subscription?result=cancelled"),
 ])
 def test_cancel_renewal_returns_to_origin_without_changing_paid_access(client, owner, marker, location):
     workspace, headers = owner

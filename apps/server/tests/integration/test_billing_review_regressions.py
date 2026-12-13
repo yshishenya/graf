@@ -737,7 +737,7 @@ def test_resume_rejects_closed_scope_or_exhausted_attempts(client, tmp_path, res
             await db.commit()
 
     asyncio.run(seed())
-    page = client.get("/billing", headers=headers)
+    page = client.get("/billing/subscription", headers=headers)
     match = re.search(r'name="resume_quote_id" value="([^"]+)"', page.text)
     assert match
     if resume_state == "scope_closed":
@@ -767,7 +767,7 @@ def test_resume_rejects_closed_scope_or_exhausted_attempts(client, tmp_path, res
                 await db.commit()
 
         asyncio.run(exhaust())
-    new_page = client.get("/billing", headers=headers)
+    new_page = client.get("/billing/subscription", headers=headers)
     assert 'name="resume_quote_id"' not in new_page.text
     response = client.post(
         "/billing/subscription/resume",
@@ -1622,7 +1622,7 @@ def test_subscription_existing_payment_of_every_kind_blocks_new_actions_without_
     before = asyncio.run(snapshot())
     create = AsyncMock(side_effect=AssertionError("subscription GET must not create a provider payment"))
     monkeypatch.setattr(YooKassaClient, "create_payment", create)
-    response = client.get("/billing", headers=headers)
+    response = client.get("/billing/subscription", headers=headers)
     assert response.status_code == 200
     after = asyncio.run(snapshot())
     if state in {"observation_expired", "provider_key_expired"}:
@@ -1642,22 +1642,21 @@ def test_subscription_existing_payment_of_every_kind_blocks_new_actions_without_
         assert 'name="resume_quote_id"' not in response.text
         assert after == before
         assert "Результат платежа" in response.text
-        tariff = response.text.split('<section id="billing-storage-title"', 1)[0]  # F306: card text lives below
-        assert "Уже отправленный" not in tariff
+        assert "Уже отправленный" not in response.text
         assert "еще может завершиться" in response.text
         if kind == "method_required":
             # Both existing-payment review and safe card repair must stay reachable.
             card = re.search(r'<a[^>]*href="/billing/payment-method"[^>]*>Проверить способ оплаты</a>', response.text)
             assert card is not None
             assert card[0] in re.sub(r"<details\b.*?</details>", "", response.text, flags=re.S)
-            assert "Уже отправленный платеж" not in tariff
+            assert "Уже отправленный платеж" not in response.text
         if kind.startswith("restriction_"):
             reason = kind.removeprefix("restriction_")
             visible = re.sub(r"<details\b.*?</details>", "", response.text, flags=re.S)
             assert response.text.count("data-billing-primary") == 1
             assert "Подтверждение оплаты получено" not in response.text
             if reason == "price_changed":
-                assert "Цена тарифа или хранения изменилась" in visible
+                assert "Цена подписки или хранения изменилась" in visible
                 assert 'href="/billing/storage">Проверить новую цену</a>' in visible
             elif reason == "receipt_contact_required":
                 assert "нужен адрес для чека" in visible
@@ -1716,17 +1715,15 @@ def test_subscription_real_get_period_is_only_a_truthful_active_paid_fact(client
     before = asyncio.run(snapshot())
     create = AsyncMock(side_effect=AssertionError("subscription GET must not create a provider payment"))
     monkeypatch.setattr(YooKassaClient, "create_payment", create)
-    response = client.get("/billing", headers=headers)
+    response = client.get("/billing/subscription", headers=headers)
     assert response.status_code == 200
     assert asyncio.run(snapshot()) == before and create.await_count == 0
-    body = response.text.split('<section id="billing-storage-title"', 1)[0]
+    period = re.search(r"<dt>Период оплаты</dt><dd>(.*?)</dd>", response.text, re.S)
     if active and cycle in {"month", "year"}:
-        expected = "в месяц" if cycle == "month" else "в год"
-        other = "в год" if cycle == "month" else "в месяц"
-        assert expected in body and other not in body
+        assert period and period[1] == ("месяц" if cycle == "month" else "год")
     else:
-        assert "в месяц" not in body and "в год" not in body
-    assert "за месяц" not in body and "за год" not in body
+        assert period is None
+        assert "за месяц" not in response.text and "за год" not in response.text
 
 
 def test_resume_inside_window_saves_due_now_confirmation_after_cancel(client, tmp_path, monkeypatch):
@@ -1767,20 +1764,20 @@ def test_resume_inside_window_saves_due_now_confirmation_after_cancel(client, tm
             await db.commit()
 
     asyncio.run(seed())
-    page = client.get("/billing", headers=headers)
+    page = client.get("/billing/subscription", headers=headers)
     match = re.search(r'name="resume_quote_id" value="([^"]+)"', page.text)
     assert page.status_code == 200 and match
     values = {"expected_authority_version": "2", "resume_consent": "true",
               "resume_quote_id": match[1]}
     enabled = client.post("/billing/subscription/resume", headers=headers, data=values,
                           follow_redirects=False)
-    assert enabled.headers["location"]== "/billing?subscription_result=resumed#billing-renewal-settings"
+    assert enabled.headers["location"].endswith("result=resumed")
     duplicate = client.post("/billing/subscription/resume", headers=headers, data=values,
                             follow_redirects=False)
-    assert duplicate.headers["location"]== "/billing?subscription_result=already_active#billing-renewal-settings"
+    assert duplicate.headers["location"].endswith("result=already_active")
     canceled = client.post("/billing/subscription/cancel", headers=headers,
                           data={"expected_authority_version": "3"}, follow_redirects=False)
-    assert canceled.headers["location"]== "/billing?subscription_result=cancelled#billing-renewal-settings"
+    assert canceled.headers["location"].endswith("result=cancelled")
 
     async def persisted():
         async with client.app_state["sessionmaker"]() as db:

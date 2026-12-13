@@ -35,7 +35,7 @@ public struct RecordingBlockerPresentation: Equatable, Sendable {
         case .source:
             return "Проверьте источник"
         case .alreadyRecording:
-            return "Запись уже идет"
+            return "Запись уже идёт"
         case .unknown:
             return "Что-то пошло не так"
         }

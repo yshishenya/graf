@@ -203,7 +203,7 @@ public enum CalendarMeetingOpener {
         return await recoverInBrowser(confirm: {
             let alert = NSAlert()
             alert.messageText = "Не удалось открыть приложение встречи"
-            alert.informativeText = "Можно открыть встречу в браузере. Перед переходом GRAF еще раз проверит доступность ссылки."
+            alert.informativeText = "Можно открыть встречу в браузере. Перед переходом GRAF ещё раз проверит доступность ссылки."
             alert.addButton(withTitle: "Открыть в браузере")
             alert.addButton(withTitle: "Отмена")
             return alert.runModal() == .alertFirstButtonReturn

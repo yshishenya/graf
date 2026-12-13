@@ -14,7 +14,7 @@ final class LocalCacheSurfaceTests: XCTestCase {
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.confirmationBody,
-            "Будет удален только файл транскрипции этой записи. Аудио для прослушивания и описание записи " +
+            "Будет удалён только файл транскрипции этой записи. Аудио для прослушивания и описание записи " +
             "останутся на Mac. Встреча на сервере не удалится."
         )
         XCTAssertEqual(LocalCacheCleanupCopy.spaceLine(size: "1,2 ГБ"), "Освободится: 1,2 ГБ.")
@@ -31,7 +31,7 @@ final class LocalCacheSurfaceTests: XCTestCase {
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.accessibilityAction,
-            "Освободить место. Будет удален только локальный файл транскрипции. Аудио и описание записи останутся."
+            "Освободить место. Будет удалён только локальный файл транскрипции. Аудио и описание записи останутся."
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.accessibilityConfirmation,
@@ -44,7 +44,7 @@ final class LocalCacheSurfaceTests: XCTestCase {
         XCTAssertEqual(LocalCacheCleanupCopy.cacheTitle, "Локальные копии")
         XCTAssertEqual(
             LocalCacheCleanupCopy.cacheExplanation,
-            "GRAF может автоматически удалять только локальные файлы транскрипции подтвержденных записей. " +
+            "GRAF может автоматически удалять только локальные файлы транскрипции подтверждённых записей. " +
             "Аудио для прослушивания и описание записи остаются."
         )
         XCTAssertEqual(
@@ -69,7 +69,7 @@ final class LocalCacheSurfaceTests: XCTestCase {
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.cacheWarning,
-            "Локальные копии занимают много места. Старые подтвержденные файлы транскрипции будут удалены автоматически."
+            "Локальные копии занимают много места. Старые подтверждённые файлы транскрипции будут удалены автоматически."
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.statusLine(used: "4,1 ГБ", budget: "5 ГБ"),
@@ -84,7 +84,7 @@ final class LocalCacheSurfaceTests: XCTestCase {
     func testReasonCopyIsUserFacingAndNeverLeaksInternalCodes() {
         XCTAssertEqual(
             LocalCacheCleanupCopy.reason(.proofMissing),
-            "Серверная копия еще не подтверждена. Запись оставлена на Mac."
+            "Серверная копия ещё не подтверждена. Запись оставлена на Mac."
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.reason(.proofStale),
@@ -108,7 +108,7 @@ final class LocalCacheSurfaceTests: XCTestCase {
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.reason(.retentionUnsafe),
-            "Срок хранения на сервере скоро истечет. Запись оставлена на Mac."
+            "Срок хранения на сервере скоро истечёт. Запись оставлена на Mac."
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.reason(.deletionOperationOpen),

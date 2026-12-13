@@ -1853,7 +1853,7 @@ public:
 
     [[nodiscard]] std::wstring custodySummary() const {
         const auto observation = localObservation();
-        if (!observation.value) return L"Защищенное локальное хранилище недоступно. Записи не изменены.";
+        if (!observation.value) return L"Защищённое локальное хранилище недоступно. Записи не изменены.";
         if (!observation.complete) return L"Проверяем состояние локальных записей. Записи не изменены.";
         std::size_t pending = 0;
         std::size_t needsAuth = 0;
@@ -1941,7 +1941,7 @@ public:
 
     [[nodiscard]] std::wstring readinessSummary() const {
         const auto inputs = readiness();
-        if (!inputs.storageWritable) return L"Защищенное локальное хранилище недоступно. Записи не изменены.";
+        if (!inputs.storageWritable) return L"Защищённое локальное хранилище недоступно. Записи не изменены.";
         const auto gate = graf::windows::WindowsReadinessGate::evaluate(inputs);
         if (gate.recordingReady) return L"Микрофон и системный звук готовы";
         for (std::size_t index = 0; index < gate.blockerCount; ++index) {
@@ -1950,7 +1950,7 @@ public:
             case graf::windows::ReasonCode::microphoneEndpointUnavailable: return L"Микрофон не найден или недоступен";
             case graf::windows::ReasonCode::renderEndpointUnavailable: return L"Устройство вывода не найдено";
             case graf::windows::ReasonCode::formatNormalizationUnavailable: return L"Формат устройства пока не поддерживается";
-            case graf::windows::ReasonCode::aecUnavailable: return L"Обработка эха еще не установлена";
+            case graf::windows::ReasonCode::aecUnavailable: return L"Обработка эха ещё не установлена";
             case graf::windows::ReasonCode::storageUnavailable: return L"Нет доступа к локальному хранилищу";
             case graf::windows::ReasonCode::aacEncoderUnavailable: return L"Недоступен кодировщик AAC. Для Windows N установите Media Feature Pack и перезапустите GRAF.";
             default: break;
@@ -2380,7 +2380,7 @@ private:
         const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto& item) {
             return item.localRecordingId == scope.recordingId;
         });
-        if (row == rows.end() || !isSealedCalendarHold(*row) || row->safeReason != reason ||
+        if (value.legacy() || row == rows.end() || !isSealedCalendarHold(*row) || row->safeReason != reason ||
             row->ownerUserId != scope.userId || row->ownerWorkspaceId != scope.workspaceId ||
             hasUploadServerIdentity(*row) || uploadAccessBlocks(*row) || value.deletionBlocks(*row)) return nullptr;
         return &*row;
@@ -2655,7 +2655,7 @@ private:
         try {
             if (!work->cancellation->load())
                 calendarJournal = CalendarMatchJournal::prepare(work->root.parent_path());
-            auto opened = ProtectedCustodyStoreOwner::open(work->root, work->cancellation);
+            auto opened = ProtectedCustodyMigration::open(work->root, work->cancellation);
             error = opened.error; nativeError = opened.nativeError;
             if (opened.ok()) {
                 owner = std::move(*opened.value);

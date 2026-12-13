@@ -732,11 +732,6 @@
         const rect = track.getBoundingClientRect();
         if (rect.width) seekTo(playbackDuration() * Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)));
       });
-      const shortcutsDialog = shell.querySelector("[data-playback-shortcuts-dialog]");
-      if (shortcutsDialog) closeOnBackdropClick(shortcutsDialog, () => shortcutsDialog.close());
-      shell.querySelector("[data-playback-shortcuts-open]")?.addEventListener("click", () => {
-        if (shortcutsDialog && typeof shortcutsDialog.showModal === "function" && !shortcutsDialog.open) shortcutsDialog.showModal();
-      });
       shell.addEventListener("keydown", (event) => {
         if (!event.target.matches("[data-timeline-track]") || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
         event.preventDefault(); event.stopPropagation();
