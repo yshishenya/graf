@@ -78,14 +78,14 @@ void testDeviceProblemsNameTheDevice() {
     assert(contains(recordingFailureText(ReasonCode::endpointInvalidated, false), L"отключилось"));
     assert(contains(recordingFailureText(ReasonCode::aacEncoderUnavailable, false), L"кодирование"));
     assert(contains(recordingFailureText(ReasonCode::storageUnavailable, false), L"место на диске"));
-    assert(contains(recordingFailureText(ReasonCode::activeSessionExists, false), L"уже идёт"));
+    assert(contains(recordingFailureText(ReasonCode::activeSessionExists, false), L"уже идет"));
 }
 
 void testUnknownReasonKeepsTheOldCopy() {
     const auto generic = recordingFailureText(ReasonCode::none, false);
     assert(generic == L"Не удалось сохранить запись. Проверьте устройство и свободное место перед новой попыткой.");
     const auto retained = recordingFailureText(ReasonCode::finalizationFailed, true);
-    assert(contains(retained, L"Подтверждённый фрагмент"));
+    assert(contains(retained, L"Подтвержденный фрагмент"));
     // Один и тот же код причины даёт разные тексты только по сохранённому фрагменту.
     assert(retained != recordingFailureText(ReasonCode::finalizationFailed, false));
     // Осмысленная причина важнее общего текста про фрагмент.
@@ -97,8 +97,8 @@ void testEchoFailureExplainsWhetherPrefixWasKept() {
     for (const bool retained : {false, true}) {
         const auto text = recordingFailureText(ReasonCode::aecUnavailable, retained);
         assert(contains(text, L"Сбой обработки эха"));
-        assert(contains(text, L"сохранён локально, но не отправлен") == retained);
-        assert(contains(text, L"Фрагмент записи не сохранён") == !retained);
+        assert(contains(text, L"сохранен локально, но не отправлен") == retained);
+        assert(contains(text, L"Фрагмент записи не сохранен") == !retained);
     }
 }
 

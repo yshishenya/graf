@@ -690,7 +690,7 @@ public:
                 if (alive->load()) beginMenuCalendarJoin(std::move(row));
             });
         } catch (...) {
-            trayFailureText_.Text(L"Значок GRAF недоступен. Управляйте записью в этом окне; кнопка «Остановить» остаётся доступной.");
+            trayFailureText_.Text(L"Значок GRAF недоступен. Управляйте записью в этом окне; кнопка «Остановить» остается доступной.");
             trayFailureText_.Visibility(Visibility::Visible);
             inspectorExpanded_ = true;
             window_.Activate();
@@ -905,7 +905,7 @@ private:
         const bool available = tray_ && tray_->available();
         if (trayFailureText_) {
             trayFailureText_.Text(available ? L"" :
-                L"Значок GRAF недоступен. Окно остаётся открытым для управления записью. Для выхода выберите «Закрыть GRAF».");
+                L"Значок GRAF недоступен. Окно остается открытым для управления записью. Для выхода выберите «Закрыть GRAF».");
             trayFailureText_.Visibility(available ? Visibility::Collapsed : Visibility::Visible);
         }
         if (trayExitButton_) {
@@ -962,7 +962,7 @@ private:
         recordingStripText_ = TextBlock();
         styleText(recordingStripText_, 13, FontWeights::SemiBold());
         recordingStripText_.VerticalAlignment(VerticalAlignment::Center);
-        setAccessible(recordingStripText_, L"Идёт запись", L"Нативный индикатор записи GRAF");
+        setAccessible(recordingStripText_, L"Идет запись", L"Нативный индикатор записи GRAF");
         row.Children().Append(recordingStripText_);
         recordingStripStop_ = styledButton(L"Остановить");
         recordingStripStop_.MinHeight(32);
@@ -990,7 +990,7 @@ private:
             cancelPendingSharedActivation();
             if (cabinet_) cabinet_->webView().back();
         });
-        forwardButton_ = iconButton(Symbol::Forward, L"Вперёд в кабинете");
+        forwardButton_ = iconButton(Symbol::Forward, L"Вперед в кабинете");
         forwardButton_.Click([this](auto const&, auto const&) {
             cancelPendingSharedActivation();
             if (cabinet_) cabinet_->webView().forward();
@@ -1068,7 +1068,7 @@ private:
             cabinet_->attach(webView_);
             webViewAttached_ = true;
         } catch (...) {
-            showCabinetFallback(L"Не удалось открыть кабинет", L"Повторите загрузку. Нативная запись остаётся доступной.");
+            showCabinetFallback(L"Не удалось открыть кабинет", L"Повторите загрузку. Нативная запись остается доступной.");
         }
     }
 
@@ -1132,8 +1132,8 @@ private:
         styleText(readinessText_, 12);
         captureCard.Children().Append(readinessText_);
         diagnosticsButton_ = styledButton(L"Скопировать безопасную сводку");
-        setAccessible(diagnosticsButton_, L"Скопировать безопасную сводку последней завершённой записи",
-            L"Только технические состояния и счётчики, без аудио, текста встреч, путей и токенов");
+        setAccessible(diagnosticsButton_, L"Скопировать безопасную сводку последней завершенной записи",
+            L"Только технические состояния и счетчики, без аудио, текста встреч, путей и токенов");
         diagnosticsButton_.Visibility(Visibility::Collapsed);
         diagnosticsButton_.Click([this](auto const&, auto const&) {
             if (!capture_ || capture_->diagnostics().empty()) return;
@@ -1142,7 +1142,7 @@ private:
                 package.SetText(winrt::to_hstring(capture_->diagnostics()));
                 winrt::Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
                 winrt::Windows::ApplicationModel::DataTransfer::Clipboard::Flush();
-                localActionNotice_ = L"Безопасная сводка последней завершённой записи скопирована. Аудио и текст встреч в неё не входят.";
+                localActionNotice_ = L"Безопасная сводка последней завершенной записи скопирована. Аудио и текст встреч в нее не входят.";
             } catch (...) { localActionNotice_ = L"Не удалось скопировать сводку. Повторите действие."; }
             refreshNativeState();
         });
@@ -1244,7 +1244,7 @@ private:
         custodyTitle.Text(L"Запись сначала сохраняется на этом компьютере");
         styleText(custodyTitle, 13, FontWeights::SemiBold());
         auto custodyDetail = TextBlock();
-        custodyDetail.Text(L"После финализации отправим её автоматически. Если сеть или вход недоступны, пакет останется в очереди.");
+        custodyDetail.Text(L"После финализации отправим ее автоматически. Если сеть или вход недоступны, пакет останется в очереди.");
         styleText(custodyDetail, 12);
         custodyStatus_ = TextBlock();
         custodyStatus_.Text(L"Локальная очередь загружается…");
@@ -1668,7 +1668,7 @@ private:
             if (capture_->authSessionToken().empty()) {
                 cancelPendingSharedActivation();
                 (void)cabinet_->open(cabinet_->webView().signInUrl());
-                localActionNotice_ = L"Войдите в GRAF — запись остаётся на этом компьютере.";
+                localActionNotice_ = L"Войдите в GRAF — запись остается на этом компьютере.";
             } else if (!capture_->currentAccount()) {
                 localActionNotice_ = L"Сервер пока не подтвердил текущий аккаунт. Отправка приостановлена, запись сохранена локально.";
             } else {
@@ -1685,22 +1685,21 @@ private:
                         !cabinet_->webView().localRecordingActionAllowed("send", request.id)) return;
                     const auto current = capture_->localObservation();
                     if (!current.complete || current.value != snapshot) {
-                        localActionNotice_ = L"Состояние записи изменилось. Подтвердите отправку ещё раз."; return;
+                        localActionNotice_ = L"Состояние записи изменилось. Подтвердите отправку еще раз."; return;
                     }
                     PendingLocalAction pending{request, epoch, 0};
                     const auto ticket = capture_->requestProtectedManualSend(current.value, request.id, epoch, claim);
                     if (ticket) {
                         pending.ticket = ticket->id;
                         pendingManualSend_ = std::move(pending);
-                        localActionNotice_ = L"Сохраняем запрос отправки… Запись остаётся на этом компьютере.";
+                        localActionNotice_ = L"Сохраняем запрос отправки… Запись остается на этом компьютере.";
                     } else localActionNotice_ = L"Аккаунт или состояние записи изменились либо отправка приостановлена. Дождитесь завершения текущего действия и повторите отправку.";
                 };
                 if (claim) {
-                    const auto& account = *capture_->currentAccount();
                     confirmLocalAction(L"Назначить и отправить запись?",
-                        L"Эта запись сделана без входа. Она будет закреплена за текущим аккаунтом " + winrt::to_hstring(account.userId) +
-                        L" и отправлена в его рабочее пространство " + winrt::to_hstring(account.workspaceId) +
-                        L". Отмена оставит запись только на этом компьютере без назначения владельца.",
+                        L"Эта запись сделана без входа. Она будет закреплена за аккаунтом, в который вы сейчас вошли в GRAF, "
+                        L"и отправлена в его рабочее пространство. Отмена оставит запись только на этом компьютере "
+                        L"без назначения владельца.",
                         L"Назначить и отправить", std::move(send));
                 } else send();
             }
@@ -1727,7 +1726,7 @@ private:
                         pending.ticket = ticket->id;
                         pendingLocalRemoval_ = std::move(pending);
                         localActionNotice_ = L"Удаляем локальную копию… Запись на сервере не изменяется.";
-                    } else localActionNotice_ = L"Состояние записи изменилось. Обновите список и подтвердите удаление ещё раз.";
+                    } else localActionNotice_ = L"Состояние записи изменилось. Обновите список и подтвердите удаление еще раз.";
                 });
         }
     }
@@ -1737,15 +1736,15 @@ private:
         const auto request = std::get_if<graf::windows::WebView2Host::LocalRecordingRequest>(&pendingManualSend_->source);
         if (!request || !playbackDocumentCurrent(*request, pendingManualSend_->epoch)) {
             if (capture_) capture_->cancelProtectedManualSend(pendingManualSend_->ticket);
-            if (localActionNotice_ == L"Сохраняем запрос отправки… Запись остаётся на этом компьютере.")
+            if (localActionNotice_ == L"Сохраняем запрос отправки… Запись остается на этом компьютере.")
                 localActionNotice_.clear(); // Preserve a newer notice from another action; storage truth is still pending.
             pendingManualSend_.reset(); return; // Storage still adopts truth; stale UI has no capability.
         }
         const auto ticket = capture_->protectedManualSendTicket(pendingManualSend_->ticket);
         if (!ticket || ticket->state == NativeCapture::QueueTicketState::pending) return;
         localActionNotice_ = ticket->state == NativeCapture::QueueTicketState::committed && ticket->error == graf::windows::CustodyFileError::none
-            ? L"Запрос отправки сохранён. GRAF отправит запись с учётом ответа сервера."
-            : L"Не удалось подтвердить сохранение запроса отправки. Запись остаётся на компьютере; проверьте состояние хранилища.";
+            ? L"Запрос отправки сохранен. GRAF отправит запись с учетом ответа сервера."
+            : L"Не удалось подтвердить сохранение запроса отправки. Запись остается на компьютере; проверьте состояние хранилища.";
         pendingManualSend_.reset();
     }
 
@@ -1766,10 +1765,10 @@ private:
         if (current) localActionNotice_ = result->unknown
             ? L"Результат удаления пока неизвестен. Проверьте состояние хранилища после перезапуска GRAF."
             : !result->saved
-            ? L"Не удалось сохранить запрос удаления. Локальная копия не удалена. Обновите список и подтвердите удаление ещё раз."
+            ? L"Не удалось сохранить запрос удаления. Локальная копия не удалена. Обновите список и подтвердите удаление еще раз."
             : result->accepted == 1 && result->pending == 0
-            ? L"Локальная копия больше не хранится в GRAF. Если файл был на диске, он перемещён в Корзину Windows. Запись на сервере не изменена."
-            : L"Удаление локальной копии ещё не завершено. Намерение сохранено; GRAF повторит удаление после восстановления доступа. Проверьте очередь и Корзину.";
+            ? L"Локальная копия больше не хранится в GRAF. Если файл был на диске, он перемещен в Корзину Windows. Запись на сервере не изменена."
+            : L"Удаление локальной копии еще не завершено. Намерение сохранено; GRAF повторит удаление после восстановления доступа. Проверьте очередь и Корзину.";
     }
 
     // The shell retains only the charged reply address. NativeCapture owns the
@@ -1934,12 +1933,12 @@ private:
         }
         if (settings.applications.empty()) {
             auto empty = TextBlock();
-            empty.Text(L"Список появится после загрузки проверенного реестра приложений. Сейчас автозапись недоступна; ручная запись остаётся доступной.");
+            empty.Text(L"Список появится после загрузки проверенного реестра приложений. Сейчас автозапись недоступна; ручная запись остается доступной.");
             styleText(empty, 13);
             body.Children().Append(empty);
         }
         auto rules = TextBlock();
-        rules.Text(L"«Спрашивать»: запись начнётся через 8 секунд. «Записать сейчас» и «Не записывать» действуют на текущую встречу. «Запомнить выбор» сохраняет «Всегда» или «Никогда» только после нажатия.");
+        rules.Text(L"«Спрашивать»: запись начнется через 8 секунд. «Записать сейчас» и «Не записывать» действуют на текущую встречу. «Запомнить выбор» сохраняет «Всегда» или «Никогда» только после нажатия.");
         styleText(rules, 12);
         body.Children().Append(rules);
         automaticSettingsError_ = TextBlock();
@@ -2359,7 +2358,7 @@ private:
         case graf::windows::TargetDetectionStatus::ready:
             autoRecordDetail_.Text(automaticPolicy_.state() == graf::windows::AutomaticPromptState::countdown
                 ? L"Обнаружена встреча — ожидаем ваш выбор"
-                : capture_->indicator().visible ? L"Идёт запись. Остановить её можно в панели записи."
+                : capture_->indicator().visible ? L"Идет запись. Остановить ее можно в панели записи."
                 : automaticPrerequisites().allowsStart() ? L"Ожидаем встречу. Действует выбранный режим автозаписи."
                 : L"Автозапись приостановлена. Проверьте готовность записи в панели управления.");
             break;
@@ -2368,7 +2367,7 @@ private:
             break;
         }
         if (automaticPreferenceError_) autoRecordDetail_.Text(
-            std::wstring(autoRecordDetail_.Text().c_str()) + L" Выбор не сохранён. Предыдущая настройка продолжает действовать.");
+            std::wstring(autoRecordDetail_.Text().c_str()) + L" Выбор не сохранен. Предыдущая настройка продолжает действовать.");
         updateAutomaticPrompt();
     }
 
@@ -2623,9 +2622,13 @@ private:
         ContentDialog dialog;
         dialog.XamlRoot(root_.XamlRoot());
         dialog.Title(box_value(L"Разрешите запись звука"));
-        dialog.Content(box_value(L"Для записи встречи GRAF нужен доступ к микрофону. Системный звук захватывается через общий микс Windows без виртуального драйвера."));
+        dialog.Content(box_value(L"Чтобы вас было слышно в записи, GRAF нужен доступ к микрофону.\n\n"
+            L"1. Нажмите «Открыть настройки».\n"
+            L"2. Включите доступ к микрофону вообще и для GRAF в списке приложений.\n"
+            L"3. Вернитесь сюда и нажмите «Проверить еще раз».\n\n"
+            L"Если переключатель нельзя включить, возможно, доступ ограничил администратор компьютера."));
         dialog.PrimaryButtonText(L"Открыть настройки");
-        dialog.SecondaryButtonText(L"Повторить проверку");
+        dialog.SecondaryButtonText(L"Проверить еще раз");
         dialog.CloseButtonText(L"Позже");
         const auto dispatcher = root_.DispatcherQueue();
         const auto alive = alive_;
@@ -2962,7 +2965,7 @@ private:
         };
         presentedProblem_ = target;
         if (!card.present({graf::windows::NoticeKind::problem, target.incidentId, L"Запись требует вашего внимания",
-                L"Откройте запись в GRAF, чтобы проверить её сохранность и отправку.",
+                L"Откройте запись в GRAF, чтобы проверить ее сохранность и отправку.",
                 {{L"Открыть запись", graf::windows::NoticeAction::openRecording}}}, now, now + std::chrono::seconds(20),
             [this, alive, target](graf::windows::NoticeAction action) {
                 if (alive->load() && action == graf::windows::NoticeAction::openRecording && problemActionCurrent(target))
@@ -3026,7 +3029,7 @@ private:
             L"Переместить в Корзину", [this, target, revision, localId, snapshot = observation.value] {
                 if (!nativeLocalRemovalContextCurrent(target, revision)) return;
                 if (!selectedLocalRemovalAllowed(target, revision, localId, snapshot)) {
-                    localActionNotice_ = L"Состояние записи изменилось. Откройте запись и подтвердите удаление ещё раз.";
+                    localActionNotice_ = L"Состояние записи изменилось. Откройте запись и подтвердите удаление еще раз.";
                     return;
                 }
                 PendingLocalAction pending{target, target.authGeneration, 0, revision};
@@ -3035,7 +3038,7 @@ private:
                     pending.ticket = ticket->id;
                     pendingLocalRemoval_ = std::move(pending);
                     localActionNotice_ = L"Удаляем локальную копию… Запись на сервере не изменяется.";
-                } else localActionNotice_ = L"Состояние записи изменилось. Откройте запись и подтвердите удаление ещё раз.";
+                } else localActionNotice_ = L"Состояние записи изменилось. Откройте запись и подтвердите удаление еще раз.";
             });
     }
 
@@ -3080,7 +3083,7 @@ private:
             if (!detail.empty()) detail += L"\n";
             detail += L"Локальная копия сейчас недоступна.";
         }
-        if (detail.empty()) detail = L"Состояние записи уточняется. Это не подтверждение её отправки.";
+        if (detail.empty()) detail = L"Состояние записи уточняется. Это не подтверждение ее отправки.";
         const auto revision = selectedRecordingRevision_;
         const auto key = target.sessionId + "\n" + target.incidentId + "\n" + localId + "\n" + std::to_string(revision);
         if (key != selectedRecordingDisplayKey_) {
@@ -3556,7 +3559,7 @@ private:
                     if (intent) {
                         if (intent->action == graf::windows::NoticeAction::record &&
                             reminders_->completeAction(intent->target, intent->action, reminderWallTime(), capture_->indicator().visible)) recordCapture();
-                        else localActionNotice_ = L"Встреча изменилась или запись уже идёт. Проверьте календарь GRAF.";
+                        else localActionNotice_ = L"Встреча изменилась или запись уже идет. Проверьте календарь GRAF.";
                     }
                 } else {
                     reminders_->calendarFailed(response.temporarilyUnavailable(), reminderWallTime());
@@ -3601,7 +3604,7 @@ private:
             snapshot.reason == graf::windows::ReasonCode::microphoneEndpointUnavailable;
         captureStatus_.Text(winrt::to_hstring(snapshot.statusText));
         recordingStripText_.Text(winrt::to_hstring(snapshot.statusText +
-            (microphoneLost ? " · Микрофон отключён · Только системный звук" : paused ? " · Системный звук записывается"
+            (microphoneLost ? " · Микрофон отключен · Только системный звук" : paused ? " · Системный звук записывается"
                     : " · Системный звук и микрофон")));
         if (active && recordingStartedAt_ != 0) {
             const auto seconds = (GetTickCount64() - recordingStartedAt_) / 1000;
@@ -3740,7 +3743,7 @@ private:
         const bool microphoneLost = snapshot.state == graf::windows::SessionState::degraded &&
             snapshot.reason == graf::windows::ReasonCode::microphoneEndpointUnavailable;
         const auto privacySummary = capture_->privacyActionSummary();
-        std::wstring readinessText = microphoneLost ? L"Микрофон отключён. Продолжается только системный звук. Запись будет сохранена с ограничением." :
+        std::wstring readinessText = microphoneLost ? L"Микрофон отключен. Продолжается только системный звук. Запись будет сохранена с ограничением." :
             active && !privacySummary.empty() ? privacySummary : active ? (paused ? L"Микрофон на паузе. Системный звук продолжает записываться."
                                                              : L"Общий системный звук и локальный микрофон")
                                    : capture_->readinessSummary();

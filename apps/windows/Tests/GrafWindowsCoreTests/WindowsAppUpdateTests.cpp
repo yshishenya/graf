@@ -397,6 +397,41 @@ void testInstall() {
     }
 }
 
+// Тексты окна обновлений читает обычный человек, а не приемка выпуска. Внутренние слова
+// («канал утвержден», «поставщик», «зарегистрированный источник») не должны попадать на экран,
+// у каждого исхода должен быть текст, а буква «ё» по решению владельца не пишется.
+void testUpdateDetailIsPlainLanguage() {
+    const std::wstring forbidden[] = {L"утвержд", L"поставщик", L"зарегистрирован", L"канал", L"источник сообщает",
+                                      L"пакет"};
+    const AppUpdateReason reasons[] = {
+        AppUpdateReason::none, AppUpdateReason::noPackage, AppUpdateReason::noAssociation,
+        AppUpdateReason::invalidSource, AppUpdateReason::unsupported, AppUpdateReason::timeout,
+        AppUpdateReason::noApprovedRelease, AppUpdateReason::captureActive, AppUpdateReason::custodyUnhealthy,
+        AppUpdateReason::notReady, AppUpdateReason::restartFailed};
+    const AppUpdateState states[] = {
+        AppUpdateState::idle, AppUpdateState::checking, AppUpdateState::current, AppUpdateState::available,
+        AppUpdateState::required, AppUpdateState::unknown, AppUpdateState::unavailable, AppUpdateState::error,
+        AppUpdateState::preparing, AppUpdateState::installing, AppUpdateState::installed, AppUpdateState::cancelled};
+    for (const auto state : states) {
+        for (const auto reason : reasons) {
+            for (const bool pending : {false, true}) {
+                const auto text = appUpdateDetail(AppUpdateResult{state, reason}, pending);
+                assert(!text.empty());
+                assert(text.find(L'ё') == std::wstring::npos && text.find(L'Ё') == std::wstring::npos);
+                for (const auto& word : forbidden) assert(text.find(word) == std::wstring::npos);
+            }
+        }
+    }
+    // Когда установить из приложения нельзя, человеку говорят, что делать, а не к кому обращаться.
+    const auto manual = appUpdateDetail(AppUpdateResult{AppUpdateState::unavailable, AppUpdateReason::noApprovedRelease});
+    assert(manual.find(L"пока нельзя") != std::wstring::npos && manual.find(L"установите") != std::wstring::npos);
+    // Доступное обновление не обещает кнопку, которой может не быть.
+    const auto available = appUpdateDetail(AppUpdateResult{AppUpdateState::available});
+    assert(available.find(L"Доступна новая версия") != std::wstring::npos);
+    assert(available.find(L"Запись не прерывается") != std::wstring::npos);
+    assert(available.find(L"Если в окне нет кнопки") != std::wstring::npos);
+}
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
     if (argc == 2 && std::string_view(argv[1]) == "--native-no-package") {
@@ -489,5 +524,6 @@ int main(int argc, char** argv) {
     testCheckPollReentrancy();
     testCheckPollException();
     testInstall();
+    testUpdateDetailIsPlainLanguage();
     return 0;
 }

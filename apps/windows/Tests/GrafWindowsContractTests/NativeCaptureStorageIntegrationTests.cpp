@@ -4351,7 +4351,7 @@ void allocationFailurePreservesProjection() {
     assert(snapshot(fixture.root) == disk && !capture.localQueueComplete());
     assert(waitFor([&] { return capture.updateWorkDrained(); }));
     const bool failedAfterAck = !capture.localObservation().value && !capture.localObservation().complete;
-    const bool failedSummary = capture.custodySummary() == L"Защищённое локальное хранилище недоступно. Записи не изменены." &&
+    const bool failedSummary = capture.custodySummary() == L"Защищенное локальное хранилище недоступно. Записи не изменены." &&
         capture.custodyAttentionCount() == 1;
     capture.shutdown();
     assert(waitFor([&] { return NativeCaptureStorageTestPeer::released(capture); }));

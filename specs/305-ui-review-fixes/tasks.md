@@ -27,6 +27,10 @@ Feature: 305. Lane: high-risk. Source: [spec.md](spec.md), [plan.md](plan.md). U
 ## Phase 5: Windows
 
 - [X] T008 [US5] Строки индикатора, трея и кнопки микрофона (без сборки). FR-013. (Issue #8317)
+- [X] T012 [US5] Windows: правило «е вместо ё» во всех видимых строках (решение владельца 2026-12-13), понятные тексты окна обновлений вместо языка приемки (Д7), подтверждение «Назначить и отправить запись?» без сырых ID (тоже Д7), пошаговый текст окна доступа к микрофону (Д6, только текст). Файлы: `apps/windows/RecApp/**` (строки), тесты `apps/windows/Tests/GrafWindowsCoreTests/WindowsAppUpdateTests.cpp`, `RecordingOutcomeTextTests.cpp`, `apps/windows/Tests/GrafWindowsPackageTests/RecordingIndicatorTests.cpp`, `apps/server/tests/contract/test_windows_ui_text_contract.py`. Проверено переносимой сборкой CMake на macOS, на Windows не запускалось. FR-013. (Отдельного issue нет: закрывается через umbrella #8309)
+- [ ] T013 [US5] Windows: разные значки трея для состояний «идет запись», «микрофон выключен», «проблема» (Д5). Нужны ресурсы значков и проверка `Shell_NotifyIcon` на Windows; не делать без Windows-хоста.
+- [ ] T014 [US5] Windows: первый запуск с проверкой микрофона и автоматической повторной проверкой при возврате в окно (Д6, логика). Нужна проверка разрешений Windows на живой системе.
+- [ ] T015 [US5] Windows: защита от выключения системы во время записи (`WM_QUERYENDSESSION`, `ShutdownBlockReasonCreate`), запуск при входе в систему (`StartupTask` в манифесте и включение в настройках), кнопка микрофона в компактной панели (Н5). Нужна проверка на Windows; показ имени аккаунта и рабочего пространства вместо ID в подтверждении «Назначить и отправить» требует нового поля от сервера.
 
 ## Phase 6: Проверка и закрытие
 
@@ -36,7 +40,7 @@ Feature: 305. Lane: high-risk. Source: [spec.md](spec.md), [plan.md](plan.md). U
 
 ## Dependencies
 
-T001–T008 независимы по файлам. T009 после T001–T008. T010 после T009 и разрешённого обновления стенда. T011 после push.
+T001–T008 и T012 независимы по файлам. T013–T015 ждут Windows-хост. T009 после T001–T008. T010 после T009 и разрешённого обновления стенда. T011 после push.
 
 ## GitHub owners
 
@@ -49,5 +53,6 @@ T001–T008 независимы по файлам. T009 после T001–T008.
 - T007: https://github.com/yshishenya/graf/issues/8316
 - T008: https://github.com/yshishenya/graf/issues/8317
 - T010: https://github.com/yshishenya/graf/issues/8318
+- T012: отдельного issue нет, закрывается через umbrella #8309. T013–T015: issue ещё не заведены (нужен Windows-хост для проверки); до этого следить по этому списку.
 - Umbrella: https://github.com/yshishenya/graf/issues/8309
 - T009 и T011 отдельных issues не имеют: закрываются через umbrella #8309 и PR.

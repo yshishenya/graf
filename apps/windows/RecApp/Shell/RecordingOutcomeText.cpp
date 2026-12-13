@@ -27,10 +27,10 @@ std::wstring recordingFailureText(ReasonCode reason, bool trustedPrefixRetained)
             return L"Не удалось подготовить звук к записи. Проверьте устройство и повторите попытку.";
         case ReasonCode::aecUnavailable:
             if (trustedPrefixRetained) {
-                return L"Сбой обработки эха. Подтверждённый фрагмент сохранён локально, но не отправлен. "
+                return L"Сбой обработки эха. Подтвержденный фрагмент сохранен локально, но не отправлен. "
                        L"Повторите запись.";
             }
-            return L"Сбой обработки эха. Фрагмент записи не сохранён. Повторите запись.";
+            return L"Сбой обработки эха. Фрагмент записи не сохранен. Повторите запись.";
         case ReasonCode::aacEncoderUnavailable:
             return L"Не удалось запустить кодирование звука. Перезапустите GRAF и повторите запись.";
         case ReasonCode::storageUnavailable:
@@ -43,12 +43,12 @@ std::wstring recordingFailureText(ReasonCode reason, bool trustedPrefixRetained)
             return L"Нарушилась синхронизация звука. Скопируйте безопасную сводку, "
                    L"проверьте устройство звука и повторите запись.";
         case ReasonCode::activeSessionExists:
-            return L"Запись уже идёт. Остановите текущую запись перед новой.";
+            return L"Запись уже идет. Остановите текущую запись перед новой.";
         default:
             break;
     }
     if (trustedPrefixRetained) {
-        return L"Запись прервана. Подтверждённый фрагмент сохранён локально, но не отправлен. "
+        return L"Запись прервана. Подтвержденный фрагмент сохранен локально, но не отправлен. "
                L"Проверьте устройство перед новой записью.";
     }
     return L"Не удалось сохранить запись. Проверьте устройство и свободное место перед новой попыткой.";
