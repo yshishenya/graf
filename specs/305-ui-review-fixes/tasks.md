@@ -19,8 +19,8 @@ Feature: 305. Lane: high-risk. Source: [spec.md](spec.md), [plan.md](plan.md). U
 
 - [X] T005 [US3] Шрифты и контраст, тексты про пробный период и автопродление, «Оплата временно недоступна», скачивание без Linux. Файлы: `apps/server/src/twobrain_rec_server/public/**`. FR-009. (Issue #8314)
 
-- [X] T012 [US3] Находка Д17: иллюстрация продукта в первом экране лендинга (рисунок в HTML/CSS/SVG, вымышленные данные, текстовое описание и подпись). Файлы: `public/templates/public/landing.html`, `public/static/public/landing.css`, тесты `tests/contract/test_public_landing_contract.py`, `tests/unit/test_public_landing.py`. FR-015. (Umbrella #8309)
-- [X] T013 [US3] Находка Д20: версия и размер установщика macOS на странице скачивания из самого `graf.pkg` (`public/macos_installer.py`), честный текст про Windows. Файлы: `public/templates/public/download.html`, `public/web.py`, тесты `tests/unit/test_public_macos_installer.py`, `tests/unit/test_public_windows_feed.py`. FR-016. (Umbrella #8309)
+- [X] T020 [US3] Находка Д17: иллюстрация продукта в первом экране лендинга (рисунок в HTML/CSS/SVG, вымышленные данные, текстовое описание и подпись). Файлы: `public/templates/public/landing.html`, `public/static/public/landing.css`, тесты `tests/contract/test_public_landing_contract.py`, `tests/unit/test_public_landing.py`. FR-015. (Umbrella #8309)
+- [X] T021 [US3] Находка Д20: версия и размер установщика macOS на странице скачивания из самого `graf.pkg` (`public/macos_installer.py`), честный текст про Windows. Файлы: `public/templates/public/download.html`, `public/web.py`, тесты `tests/unit/test_public_macos_installer.py`, `tests/unit/test_public_windows_feed.py`. FR-016. (Umbrella #8309)
 
 ## Phase 4: macOS
 
@@ -39,7 +39,7 @@ Feature: 305. Lane: high-risk. Source: [spec.md](spec.md), [plan.md](plan.md). U
 
 ## Dependencies
 
-T001–T008, T012, T013 независимы по файлам. T009 после T001–T008. T010 после T009 и разрешённого обновления стенда. T011 после push.
+T001–T008, T020, T021 независимы по файлам. T009 после T001–T008. T010 после T009 и разрешённого обновления стенда. T011 после push.
 
 ## GitHub owners
 
@@ -52,6 +52,6 @@ T001–T008, T012, T013 независимы по файлам. T009 после 
 - T007: https://github.com/yshishenya/graf/issues/8316
 - T008: https://github.com/yshishenya/graf/issues/8317
 - T010: https://github.com/yshishenya/graf/issues/8318
-- T012 и T013 отдельных issues не имеют: учитываются под umbrella #8309.
+- T020 и T021 отдельных issues не имеют: учитываются под umbrella #8309.
 - Umbrella: https://github.com/yshishenya/graf/issues/8309
 - T009 и T011 отдельных issues не имеют: закрываются через umbrella #8309 и PR.
