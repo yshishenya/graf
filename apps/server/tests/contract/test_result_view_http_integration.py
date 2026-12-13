@@ -940,12 +940,11 @@ def test_rendered_large_text_is_refused_before_extra_digest_even_if_fresh_db_tex
     _run(postgres_seeded_database_url, scenario, pool_size=3)
 
 
-@pytest.mark.parametrize("envelope", [
-    "field_exact", "field_above",
-    # This case also covers refusal by the real 2 s budget under size pressure.
-    pytest.param("hour_near_total", marks=pytest.mark.exact_result_budget),
-    "hour_above_total",
-])
+# hour_near_total reads about 8 MB across three HTTP operations (page, renewal, admission).
+# It proves the size limits on the happy path, so it runs with the widened budget ceiling:
+# on a slow runner the real 2 s budget can refuse the renewal after the page was served.
+# Refusal by the real 2 s budget under size pressure is covered by the exact-budget tests.
+@pytest.mark.parametrize("envelope", ["field_exact", "field_above", "hour_near_total", "hour_above_total"])
 def test_http_inspection_renewal_and_pair_keep_original_size_limits(
     postgres_seeded_database_url, http_period, monkeypatch, envelope,
 ):
