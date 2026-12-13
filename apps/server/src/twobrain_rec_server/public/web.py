@@ -50,6 +50,7 @@ from twobrain_rec_server.public.content import (
     ContentSection,
     content_for_section,
 )
+from twobrain_rec_server.public.macos_installer import load_macos_installer
 from twobrain_rec_server.public.offers import build_public_offer_view
 from twobrain_rec_server.public.templates import (
     DEFAULT_PUBLIC_BASE_URL,
@@ -212,6 +213,9 @@ async def public_download_page(
     windows_release = load_windows_release()
     # The Store card is switched on only by a confirmed publication (store.json).
     windows_store = load_windows_store_release()
+    # Version and size come from the installer file itself; with no proof the
+    # page says nothing about them (public/macos_installer.py).
+    macos_installer = load_macos_installer()
     return await public_page_response(
         request,
         "public/download.html",
@@ -221,6 +225,7 @@ async def public_download_page(
         start_url="/login?next=/meetings",
         windows_release=windows_release,
         windows_store=windows_store,
+        macos_installer=macos_installer,
     )
 
 
