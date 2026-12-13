@@ -44,6 +44,10 @@ def test_guard_pinned_protection_path_is_explicit(tmp_path):
     )
 
 
+# Native ownership, ACL and /proc boundaries need a real root on Linux; elsewhere they are mocked.
+NATIVE_ROOT = sys.platform == "linux" and os.geteuid() == 0
+
+
 @pytest.mark.skipif(
     sys.platform != "linux" or os.geteuid() != 0, reason="Linux root/proc/memfd boundary"
 )
@@ -1706,7 +1710,7 @@ def test_actual_runtime_settings_use_bound_files_and_canonical_validators(
         path = directory / name
         path.write_bytes(raw)
         path.chmod(0o640)
-        os.chown(path, -1, 101 if sys.platform == "linux" else os.getgid())
+        os.chown(path, -1, 101 if NATIVE_ROOT else os.getgid())
         files[name] = path
     environment = {
         "TWOBRAIN_ENV": "production",
@@ -1726,7 +1730,7 @@ def test_actual_runtime_settings_use_bound_files_and_canonical_validators(
     proc = directory / "proc/123"
     proc.mkdir(parents=True)
     (proc / "root").symlink_to("/", target_is_directory=True)
-    if sys.platform == "linux":
+    if NATIVE_ROOT:
         # Native tests use /owned as basetemp, never a world-writable host ancestor.
         for parent in (directory, *directory.parents):
             if str(parent).startswith("/owned"):
@@ -1936,7 +1940,7 @@ def test_settings_source_ancestry_is_protected(monkeypatch, case):
             operator._settings_source_ancestors(Path("/synthetic/file"))
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux native FD lifetime")
+@pytest.mark.skipif(not NATIVE_ROOT, reason="Linux native FD lifetime needs root")
 def test_runtime_settings_closes_fds_after_success_and_failures(tmp_path, monkeypatch):
     before = set(os.listdir("/proc/self/fd"))
     for case in ("good", "empty", "changed", "placeholder_enabled"):
@@ -1985,7 +1989,7 @@ def test_settings_reject_extended_acl_on_pinned_files_and_directories(tmp_path, 
 def _policy_sample(tmp_path, monkeypatch):
     root = tmp_path.resolve()
     monkeypatch.setattr(operator, "INSTALLATION_UID", os.getuid())
-    if sys.platform != "linux":
+    if not NATIVE_ROOT:
         monkeypatch.setattr(operator, "_settings_source_ancestors", lambda p: [])
         monkeypatch.setattr(operator, "_settings_no_acl", lambda fd: None)
     secret = root / "shared-secret"

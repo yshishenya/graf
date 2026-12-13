@@ -11,6 +11,8 @@ from twobrain_rec_server.api.admin import router as admin_api_router
 from twobrain_rec_server.api.auth import router as auth_router
 from twobrain_rec_server.api.billing import router as billing_router
 from twobrain_rec_server.api.cabinet import router as cabinet_api_router
+from twobrain_rec_server.api.cabinet_comments import router as cabinet_comments_router
+from twobrain_rec_server.api.cabinet_summary import router as cabinet_summary_router
 from twobrain_rec_server.api.calendar import router as calendar_router
 from twobrain_rec_server.api.health import router as health_router
 from twobrain_rec_server.api.ingest import router as ingest_router
@@ -111,6 +113,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(support_incidents_router)
     app.include_router(admin_api_router)
     app.include_router(cabinet_api_router)
+    app.include_router(cabinet_summary_router)
+    app.include_router(cabinet_comments_router)
     app.include_router(summary_sharing_router)
     app.include_router(summary_autosend_router)
     app.include_router(admin_web_router)

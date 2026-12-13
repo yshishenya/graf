@@ -28,8 +28,8 @@ struct LocalCacheStatusCardView: View {
                 }
                 .buttonStyle(.borderless)
                 .frame(minWidth: 40, minHeight: 40)
-                .help("Обновить состояние локального кэша")
-                .accessibilityLabel("Обновить состояние локального кэша")
+                .help("Обновить состояние локальных копий")
+                .accessibilityLabel("Обновить состояние локальных копий")
                 .accessibilityIdentifier("local-cache-status-refresh")
             }
 
@@ -104,7 +104,7 @@ struct LocalCacheStatusCardView: View {
                     .accessibilityIdentifier("local-cache-last-freed")
                 }
             } else {
-                Text("Состояние локального кэша недоступно.")
+                Text("Состояние локальных копий пока недоступно.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -234,7 +234,7 @@ struct LocalCachePanelView: View {
                 .buttonStyle(.borderless)
                 .frame(minWidth: 40, minHeight: 40)
                 .help("Закрыть")
-                .accessibilityLabel("Закрыть локальный кэш")
+                .accessibilityLabel("Закрыть локальные копии")
                 .accessibilityIdentifier("local-cache-panel-close")
             }
 

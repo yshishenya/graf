@@ -1,7 +1,8 @@
 {% extends "admin/base.html" %}
+{% from "admin/_macros.html" import date_order_warning %}
 
 {% block subtitle %}
-  <p class="admin-subtitle">{{ view.workspace_name }} · роль: {{ view.actor_role }}</p>
+  <p class="admin-subtitle">{{ view.workspace_name }} · роль: {{ role_labels.get(view.actor_role, view.actor_role) }}</p>
 {% endblock %}
 
 {% block content %}
@@ -14,37 +15,88 @@
       <label>По дату
         <input name="date_to" type="date" value="{{ view.filters.date_to or '' }}">
       </label>
-      <label>Пользователь
-        <input name="user_id" type="text" value="{{ view.filters.user_id or '' }}">
+      <label>Кто сделал
+        <select name="user_id">
+          <option value="">Все</option>
+          {% set user_ids = view.user_options | map(attribute="id") | list %}
+          {% for option in view.user_options %}
+            <option value="{{ option.id }}"{% if view.filters.user_id == option.id %} selected{% endif %}>{{ option.name }}</option>
+          {% endfor %}
+          {% if view.filters.user_id and view.filters.user_id not in user_ids %}
+            <option value="{{ view.filters.user_id }}" selected>{{ view.filters.user_id }}</option>
+          {% endif %}
+        </select>
       </label>
       <label>Действие
-        <input name="action" type="text" value="{{ view.filters.action or '' }}">
+        <select name="action">
+          <option value="">Все</option>
+          {% for code, title in audit_action_labels.items() %}
+            <option value="{{ code }}"{% if view.filters.action == code %} selected{% endif %}>{{ title }}</option>
+          {% endfor %}
+          {% if view.filters.action and view.filters.action not in audit_action_labels %}
+            <option value="{{ view.filters.action }}" selected>{{ view.filters.action }}</option>
+          {% endif %}
+        </select>
       </label>
-      <label>Объект
-        <input name="object_kind" type="text" value="{{ view.filters.object_kind or '' }}">
+      <label>Над чем
+        <select name="object_kind">
+          <option value="">Все</option>
+          {% for code in audit_object_codes %}
+            <option value="{{ code }}"{% if view.filters.object_kind == code %} selected{% endif %}>{{ admin_label("audit_object", code) }}</option>
+          {% endfor %}
+          {% if view.filters.object_kind and view.filters.object_kind not in audit_object_codes %}
+            <option value="{{ view.filters.object_kind }}" selected>{{ view.filters.object_kind }}</option>
+          {% endif %}
+        </select>
       </label>
       <label>Результат
-        <input name="outcome" type="text" value="{{ view.filters.outcome or '' }}">
+        <select name="outcome">
+          <option value="">Все</option>
+          {% for code in audit_outcome_codes %}
+            <option value="{{ code }}"{% if view.filters.outcome == code %} selected{% endif %}>{{ admin_label("audit_outcome", code) }}</option>
+          {% endfor %}
+          {% if view.filters.outcome and view.filters.outcome not in audit_outcome_codes %}
+            <option value="{{ view.filters.outcome }}" selected>{{ view.filters.outcome }}</option>
+          {% endif %}
+        </select>
       </label>
       <button type="submit">Применить</button>
+      <a class="admin-reset-link" href="/admin/audit">Сбросить</a>
     </form>
+    {{ date_order_warning(view.filters.date_from, view.filters.date_to) }}
     {% if view.audit.entries %}
       <table class="admin-table">
-        <thead><tr><th>Дата и время</th><th>Источник</th><th>Действие</th><th>Объект</th><th>Результат</th></tr></thead>
+        <caption class="sr-only">Журнал аудита: последние события рабочей области</caption>
+        <thead><tr><th scope="col">Дата и время</th><th scope="col">Кто</th><th scope="col">Действие</th><th scope="col">Над чем</th><th scope="col">Результат</th><th scope="col">Причина</th><th scope="col">Источник</th></tr></thead>
         <tbody>
           {% for entry in view.audit.entries %}
             <tr>
               <td>{{ user_time_element(entry.created_at, show_zone=True) }}</td>
-              <td>{{ entry.source }}</td>
-              <td>{{ entry.action }}</td>
-              <td>{{ entry.object_kind }}</td>
-              <td>{{ entry.outcome }}</td>
+              <td>{% if entry.actor_user_id %}<a href="/admin/users/{{ entry.actor_user_id }}">{{ name_or_id(view.user_names, entry.actor_user_id) }}</a>{% else %}Система{% endif %}</td>
+              <td>{{ admin_label("audit_action", entry.action) }}</td>
+              <td>
+                {%- if entry.object_kind == "user" and entry.object_id -%}
+                  <a href="/admin/users/{{ entry.object_id }}">{{ name_or_id(view.user_names, entry.object_id) }}</a>
+                {%- elif entry.object_kind == "meeting" and entry.object_id -%}
+                  <a href="/admin/files/{{ entry.object_id }}">{{ view.meeting_titles.get(entry.object_id) or "Встреча" }}</a>
+                {%- elif entry.object_kind == "auth" and entry.object_id -%}
+                  {{ admin_label("audit_object", "auth") }}: {{ admin_label("provider", entry.object_id) }}
+                {%- else -%}
+                  {{ admin_label("audit_object", entry.object_kind) }}
+                {%- endif -%}
+              </td>
+              <td>{{ admin_label("audit_outcome", entry.outcome) }}</td>
+              <td>{{ reason_label(entry.reason_code) if entry.reason_code else "—" }}</td>
+              <td>{{ admin_label("audit_source", entry.source) }}</td>
             </tr>
           {% endfor %}
         </tbody>
       </table>
+      <p class="admin-count">
+        {% if view.audit.truncated %}Показаны последние {{ view.audit.entries | length }} событий. Есть более ранние: сузьте период или добавьте фильтры, чтобы найти нужное.{% else %}Показано {{ view.audit.entries | length }} из {{ view.audit.entries | length }}{% endif %}
+      </p>
     {% else %}
-      <p class="admin-empty">Пока нет событий аудита.</p>
+      <p class="admin-empty">Событий не найдено.{% if view.filters.date_from or view.filters.date_to or view.filters.user_id or view.filters.action or view.filters.object_kind or view.filters.outcome %} Попробуйте расширить период или нажмите «Сбросить».{% else %} Пока нет событий аудита.{% endif %}</p>
     {% endif %}
   </section>
 {% endblock %}

@@ -29,7 +29,7 @@ def test_settings_overview_exposes_supported_categories_in_primary_sidebar() -> 
         assert f'href="{prefix}/workspace"' in page
         assert f'href="{prefix}/account"' in page
         assert page.count("data-settings-primary-nav>") == 1
-        assert page.count("data-settings-primary-nav-item") == 8
+        assert page.count("data-settings-primary-nav-item") == 10
         assert '<span class="cabinet-sidebar-nav__section-label">Личное</span>' in page
         assert f'<a href="{prefix}/account">Настройки</a>' not in page
         assert 'class="settings-navigation"' not in page
@@ -38,7 +38,7 @@ def test_settings_overview_exposes_supported_categories_in_primary_sidebar() -> 
 
 
 def test_settings_sidebar_exposes_canonical_links_and_active_state() -> None:
-    expected_ids = ("meetings", "account", "workspace", "billing", "recording", "summaries", "calendar", "notifications")
+    expected_ids = ("meetings", "account", "referrals", "fair-use", "workspace", "billing", "recording", "summaries", "calendar", "notifications")
     expected_icons = {
         "recording": "video",
         "summaries": "transcript",
@@ -178,7 +178,7 @@ def test_settings_overview_keeps_navigation_primary_and_copy_compact() -> None:
     page = render_settings_page()
 
     assert 'data-settings-category="' not in page
-    assert page.count('data-settings-primary-nav-item="') == 8
+    assert page.count('data-settings-primary-nav-item="') == 10
     assert 'account-notifications-title' not in page
 
 
@@ -220,7 +220,7 @@ def test_profile_menu_uses_semantic_disabled_actions_and_native_quit_marker() ->
         encoding="utf-8"
     )
 
-    assert 'disabled aria-disabled="true"' in template
+    assert 'aria-disabled="true"' not in template
     assert 'data-graf-app-quit' in template
     assert 'data-settings-autosave' in template
     assert '.sidebar-profile-menu__item--disabled' in css
@@ -286,7 +286,7 @@ def test_settings_account_close_phrase_is_described_to_confirmation_field() -> N
     page = render_settings_page(category="account")
 
     assert 'for="account-close-confirm">Введите «Закрыть аккаунт»</label>' in page
-    assert 'aria-describedby="account-close-help"' in page
+    assert 'aria-describedby="account-close-help account-close-effects"' in page
     assert 'id="account-close-access"' in page
 
 

@@ -90,7 +90,7 @@
 
 .admin-list li {
   margin: 8px 0;
-  color: #d6dae1;
+  color: var(--text);
 }
 
 .admin-table {
@@ -120,7 +120,81 @@
 
 .admin-table a,
 .admin-panel a:not(.admin-button) {
-  color: #dcd7ff;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.admin-table caption {
+  caption-side: top;
+}
+
+.admin-table--compact {
+  min-width: 0;
+}
+
+.admin-nav__back {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.admin-flash {
+  max-width: 980px;
+  margin: 0 0 14px;
+}
+
+.admin-hint,
+.admin-count {
+  margin: 8px 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.admin-form .admin-hint {
+  flex-basis: 100%;
+}
+
+.admin-panel__more {
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+
+.admin-reset-link {
+  align-self: center;
+  font-size: 13px;
+}
+
+.admin-row-actions {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+.admin-stacked-form {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.admin-panel--danger {
+  border-color: var(--danger-border);
+  background: var(--danger-surface);
+}
+
+.admin-panel--danger h2,
+.admin-danger-text {
+  color: var(--danger-text);
+}
+
+.admin-danger-text {
+  margin: 0 0 12px;
+  line-height: 1.5;
+}
+
+.admin-denied__actions {
+  margin-top: 14px;
 }
 
 .admin-denied {
@@ -168,6 +242,11 @@
   min-width: 240px;
 }
 
+.admin-checkbox--inline {
+  min-width: 0;
+  font-weight: 500;
+}
+
 .admin-button {
   min-height: 32px;
   border: 1px solid var(--accent-solid);
@@ -182,9 +261,23 @@
   font-weight: 700;
 }
 
+.admin-panel a.admin-button--secondary {
+  border-color: var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+  text-decoration: none;
+}
+
+button.admin-button--danger {
+  border-color: var(--danger-border);
+  background: var(--danger-surface);
+  color: var(--danger-text);
+}
+
 .admin-button:focus-visible,
-.admin-nav__link:focus-visible {
-  outline: 2px solid #b6aaff;
+.admin-nav__link:focus-visible,
+.admin-nav__back:focus-visible {
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 

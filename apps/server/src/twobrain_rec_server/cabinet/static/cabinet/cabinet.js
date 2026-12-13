@@ -13,6 +13,18 @@
   window.GRAFPlatform = {refresh: () => applyPlatformCopy()};
   applyPlatformCopy();
 
+  // A backdrop click closes a dialog only when the press also started on the
+  // backdrop: releasing the mouse after selecting text must not discard the form.
+  const closeOnBackdropClick = (dialog, close) => {
+    let pressedOnBackdrop = null;
+    dialog.addEventListener("mousedown", (event) => { pressedOnBackdrop = event.target === dialog; });
+    dialog.addEventListener("click", (event) => {
+      const startedOnBackdrop = pressedOnBackdrop !== false;
+      pressedOnBackdrop = null;
+      if (event.target === dialog && startedOnBackdrop) close();
+    });
+  };
+
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
   let pendingDeleteRows = [];
   let deleteReturnFocus = null;
@@ -397,6 +409,7 @@
         send.className = "button quiet upload-activity-action";
         send.type = "button";
         send.textContent = "Отправить";
+        send.setAttribute("aria-label", `Отправить запись ${displayTitle}`);
         send.dataset.grafLocalRecordingAction = "send";
         send.dataset.grafLocalRecordingId = item.id;
         actions.append(send);
@@ -1745,6 +1758,8 @@
           ? details
           : document.querySelector("[data-filter-disclosure][open], [data-sort-disclosure][open]");
         if (!openDisclosure) return;
+        // Mark the key as handled so the sidebar does not fold on the same press.
+        event.preventDefault();
         openDisclosure.open = false;
         openDisclosure.querySelector("summary")?.focus({ preventScroll: true });
       });
@@ -2905,7 +2920,7 @@
     return {
       state: "active",
       title: "Обработка записи",
-      copy: "Спикеры еще определяются. Расшифровка появится после завершения диаризации.",
+      copy: "Мы еще определяем, кто говорит. Расшифровка появится, когда это закончится.",
       canCheck: false,
       canStartNewAttempt: false,
       showRefresh: false,
@@ -3983,9 +3998,7 @@
       event.preventDefault();
       closeDialog(true);
     });
-    dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) closeDialog(true);
-    });
+    closeOnBackdropClick(dialog, () => closeDialog(true));
     const keepFocusInsideDialog = (event) => trapModalFocus(dialog, event);
     dialog.addEventListener("keydown", keepFocusInsideDialog);
     dialog.querySelector("[data-processing-reprocess-form]")?.addEventListener("submit", (event) => {
@@ -4483,11 +4496,6 @@
           throw error;
         }
         return payload;
-      };
-      const dismissStatus = () => {
-        setBusy(false);
-        if (status) status.hidden = true;
-        button.focus({ preventScroll: true });
       };
       const renderCandidate = (candidate, generation = candidateRequestGeneration) => {
         if (generation !== candidateRequestGeneration) return false;
@@ -4991,7 +4999,22 @@
         const icon = document.createElement("span");
         icon.className = "summary-format-icon";
         icon.setAttribute("aria-hidden", "true");
-        icon.textContent = "▤";
+        // Same neutral document icon the server renders for formats without their own icon.
+        const svgNamespace = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNamespace, "svg");
+        svg.setAttribute("class", "ui-icon");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("stroke", "currentColor");
+        svg.setAttribute("stroke-width", "2");
+        svg.setAttribute("stroke-linecap", "round");
+        svg.setAttribute("stroke-linejoin", "round");
+        for (const pathData of ["M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8l6 6v12a2 2 0 0 1-2 2z", "M14 2v6h6"]) {
+          const path = document.createElementNS(svgNamespace, "path");
+          path.setAttribute("d", pathData);
+          svg.appendChild(path);
+        }
+        icon.appendChild(svg);
         const name = document.createElement("span");
         name.className = "summary-format-name";
         name.textContent = safeName;
@@ -5452,9 +5475,7 @@
         event.preventDefault();
         closeDialog();
       });
-      dialog?.addEventListener("click", (event) => {
-        if (event.target === dialog) closeDialog();
-      });
+      if (dialog) closeOnBackdropClick(dialog, () => closeDialog());
       dialog?.addEventListener("keydown", (event) => trapModalFocus(dialog, event));
       form?.addEventListener("keydown", event => {
         if(event.key==='Enter' && event.target instanceof HTMLInputElement && !event.isComposing){
@@ -5818,7 +5839,7 @@
       );
       const live = document.querySelector("[data-playback-live-status]");
       if (!target) {
-        if (live) live.textContent = "Источник этой ревизии недоступен в текущей расшифровке.";
+        if (live) live.textContent = "Источник этой версии недоступен в текущей расшифровке.";
         return;
       }
       // Exact segment identity only: a newer transcript must not resolve by guessed time.
@@ -6176,7 +6197,7 @@
       }));
       player.addEventListener("ratechange", () => {
         scheduleSelectionBoundary();
-        if (speedToggle) speedToggle.textContent = `${player.playbackRate}x`;
+        if (speedToggle) speedToggle.textContent = `${player.playbackRate}×`;
         shell.querySelectorAll("[data-playback-speed-option]").forEach((button) => button.setAttribute("aria-checked", String(Number(button.dataset.playbackSpeedOption) === player.playbackRate)));
       });
       shell.addEventListener("change", (event) => {
@@ -6458,9 +6479,7 @@
         event.preventDefault();
         closeCalendarDialog(dialog);
       });
-      dialog.addEventListener("click", (event) => {
-        if (event.target === dialog) closeCalendarDialog(dialog);
-      });
+      closeOnBackdropClick(dialog, () => closeCalendarDialog(dialog));
     });
     document.querySelectorAll("[data-calendar-disconnect-cancel]").forEach((button) => {
       if (button.dataset.calendarCancelReady === "true") return;
@@ -7092,18 +7111,48 @@
     "meeting_not_accepting_uploads",
     "idempotency_conflict"
   ].includes(code);
-  const uploadFailureMessage = (code) => ({
-    empty_media_upload: "Файл пустой",
-    upload_part_bytes_exceeded: "Файл слишком большой",
-    unsafe_meeting_title: "Измените название"
-  })[code] || "Не удалось загрузить";
+  const manualUploadLimits = () => {
+    const dialog = document.querySelector("[data-manual-upload-dialog]");
+    const number = (value) => {
+      const parsed = Number.parseInt(value || "", 10);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    };
+    return {
+      bytes: number(dialog?.dataset.uploadMaxBytes),
+      bytesLabel: dialog?.dataset.uploadMaxBytesLabel || "",
+      duration: number(dialog?.dataset.uploadMaxDuration),
+      durationLabel: dialog?.dataset.uploadMaxDurationLabel || ""
+    };
+  };
+  const uploadFailureMessage = (code) => {
+    const limits = manualUploadLimits();
+    return ({
+      empty_media_upload: "Файл пустой",
+      upload_part_bytes_exceeded: limits.bytesLabel
+        ? `Файл больше ${limits.bytesLabel}`
+        : "Файл слишком большой",
+      recording_duration_exceeded: limits.durationLabel
+        ? `Запись длиннее ${limits.durationLabel}`
+        : "Запись слишком длинная",
+      unsafe_meeting_title: "Измените название"
+    })[code] || "Не удалось загрузить. Повторите попытку";
+  };
 
+  // Decimal units (base 1000) and Russian names, like the rest of the cabinet.
   const formatBytes = (value) => {
     if (!Number.isFinite(value) || value <= 0) return "";
-    if (value < 1024) return `${value} B`;
-    if (value < 1024 * 1024) return `${Math.round(value / 1024)} KB`;
-    return `${(value / 1024 / 1024).toFixed(value < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+    const decimal = (amount, digits) => {
+      const text = amount.toFixed(digits);
+      return (text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text).replace(".", ",");
+    };
+    if (value < 1000) return `${value} байт`;
+    if (value < 1000 * 1000) return `${Math.round(value / 1000)} КБ`;
+    if (value < 1000 * 1000 * 1000) return `${decimal(value / 1e6, value < 1e7 ? 1 : 0)} МБ`;
+    return `${decimal(value / 1e9, 2)} ГБ`;
   };
+  const formatUploadDuration = (seconds) => window.GRAFTime?.formatDuration
+    ? window.GRAFTime.formatDuration(seconds)
+    : `${Math.floor(seconds / 60)} мин`;
 
   const readMediaDuration = (file) => new Promise((resolve) => {
     const url = URL.createObjectURL(file);
@@ -7172,6 +7221,7 @@
     const form = dialog.querySelector("[data-manual-upload-form]");
     const dropZone = dialog.querySelector("[data-manual-upload-dropzone]");
     const dropTitle = dialog.querySelector("[data-manual-upload-drop-title]");
+    const dropHint = dialog.querySelector("[data-manual-upload-drop-hint]");
     const fileInput = dialog.querySelector("[data-manual-upload-file]");
     const fileCard = dialog.querySelector("[data-manual-upload-file-card]");
     const fileName = dialog.querySelector("[data-manual-upload-file-name]");
@@ -7218,6 +7268,7 @@
       if (fileMeta) fileMeta.textContent = "";
       if (fileDuration) fileDuration.textContent = "";
       if (dropTitle) dropTitle.textContent = "Перетащите файл";
+      if (dropHint) dropHint.hidden = false;
       dropZone?.classList.remove("has-file");
     };
 
@@ -7421,7 +7472,7 @@
       };
       if (activity.titleLabel) activity.titleLabel.textContent = displayTitle;
       if (activity.meta) {
-        activity.meta.textContent = `${file.name || "Файл"} · ${formatBytes(file.size)} · ${duration} сек.`;
+        activity.meta.textContent = `${file.name || "Файл"} · ${formatBytes(file.size)} · ${formatUploadDuration(duration)}`;
       }
       activeUploadActivities.add(activity);
       row.addEventListener("click", (event) => {
@@ -7504,8 +7555,8 @@
             activity,
             "accepted",
             workflowStarted
-              ? "На сервере · Обрабатываем"
-              : "На сервере · Ждет обработки",
+              ? "Загружено · Обрабатываем"
+              : "Загружено · В очереди на обработку",
             workflowStarted ? "success" : "warning"
           );
           clearUploadActivityPayload(activity);
@@ -7530,7 +7581,7 @@
       };
       xhr.onerror = () => {
         activity.xhr = null;
-        setActivityState(activity, "failed", "Не удалось загрузить", "error");
+        setActivityState(activity, "failed", "Нет связи с сервером. Проверьте интернет и повторите", "error");
       };
       xhr.onabort = () => {
         activity.xhr = null;
@@ -7541,6 +7592,14 @@
       xhr.open("POST", dialog.dataset.uploadEndpoint || "/api/v1/cabinet/media-uploads");
       xhr.setRequestHeader("X-CSRF-Token", csrfToken);
       xhr.send(data);
+    };
+
+    const manualUploadFormatAccepted = (file, accept) => {
+      const tokens = accept.split(",").map((token) => token.trim().toLowerCase()).filter(Boolean);
+      if (!tokens.length) return true;
+      const name = (file.name || "").toLowerCase();
+      const type = (file.type || "").toLowerCase();
+      return tokens.some((token) => token.startsWith(".") ? name.endsWith(token) : token === type);
     };
 
     const setSelectedFile = async (file) => {
@@ -7560,19 +7619,57 @@
       if (fileMeta) fileMeta.textContent = formatBytes(selectedFile.size);
       if (fileDuration) fileDuration.textContent = "Проверяем…";
       if (dropTitle) dropTitle.textContent = "Файл выбран";
+      if (dropHint) dropHint.hidden = true;
       dropZone?.classList.add("has-file");
       setValidation();
+
+      const limits = manualUploadLimits();
+      const rejectFile = (message) => {
+        if (fileDuration) fileDuration.textContent = "";
+        setValidation(message, "error");
+        syncReady();
+      };
+      if (!selectedFile.size) {
+        rejectFile("Файл пустой. Выберите другой аудио- или видеофайл.");
+        return;
+      }
+      if (!manualUploadFormatAccepted(selectedFile, fileInput?.accept || "")) {
+        const extension = (selectedFile.name || "").includes(".")
+          ? (selectedFile.name || "").split(".").pop().toUpperCase()
+          : "";
+        rejectFile(
+          `${extension ? `Формат ${extension} не поддерживается.` : "Этот формат не поддерживается."} `
+          + "Выберите WAV, MP3, M4A, MP4 или другой аудио- или видеофайл."
+        );
+        return;
+      }
+      if (limits.bytes && selectedFile.size > limits.bytes) {
+        rejectFile(
+          `Файл больше допустимого: ${formatBytes(selectedFile.size)}, максимум ${limits.bytesLabel}. `
+          + "Сожмите запись или разделите на части."
+        );
+        return;
+      }
 
       const activeFile = selectedFile;
       const duration = await readMediaDuration(selectedFile);
       if (activeFile !== selectedFile) return;
+      if (duration && limits.duration && duration > limits.duration) {
+        rejectFile(
+          `Запись длиннее допустимого: ${formatUploadDuration(duration)}, максимум ${limits.durationLabel}.`
+        );
+        return;
+      }
       if (duration && durationInput) {
         durationInput.value = String(duration);
-        if (fileDuration) fileDuration.textContent = `${duration} сек.`;
+        if (fileDuration) fileDuration.textContent = formatUploadDuration(duration);
         setValidation();
       } else {
         if (fileDuration) fileDuration.textContent = "Длительность не прочитана";
-        setValidation("Не удалось прочитать длительность файла. Выберите другой аудио- или видеофайл.", "error");
+        setValidation(
+          "Браузер не смог прочитать длительность этой записи. Попробуйте тот же звук в формате MP3, M4A или WAV.",
+          "error"
+        );
       }
       syncReady();
     };
@@ -7690,7 +7787,10 @@
       }
       const duration = Number.parseInt(durationInput.value || "0", 10);
       if (!Number.isFinite(duration) || duration <= 0) {
-        setValidation("Не удалось прочитать длительность файла. Выберите другой аудио- или видеофайл.", "error");
+        setValidation(
+          "Браузер не смог прочитать длительность этой записи. Попробуйте тот же звук в формате MP3, M4A или WAV.",
+          "error"
+        );
         syncReady();
         return;
       }
@@ -7708,9 +7808,7 @@
       resetDraft();
     });
 
-    dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) closeDialog();
-    });
+    closeOnBackdropClick(dialog, () => closeDialog());
 
     if (window.location.hash === "#manual-upload") {
       const trigger = document.querySelector("[data-manual-upload-open]");
@@ -7776,10 +7874,22 @@
         toggle.focus({ preventScroll: true });
       });
       document.addEventListener("keydown", (event) => {
-        const openOverlay = document.querySelector(
-          "dialog[open], [data-profile-menu]:not([hidden])"
-        );
-        if (event.key === "Escape" && !openOverlay && !(settingsRail && expandedMedia.matches)) {
+        // Escape belongs to whatever was open first: dialogs, menus, panels,
+        // disclosures and text editing must be able to close without folding the rail.
+        const escapeBelongsToAnotherControl = event.defaultPrevented
+          || event.isComposing
+          || Boolean(document.querySelector([
+            "dialog[open]",
+            "[data-profile-menu]:not([hidden])",
+            "[data-notification-panel]:not([hidden])",
+            "[data-filter-disclosure][open]",
+            "[data-sort-disclosure][open]",
+            "details.summary-format-info[open]",
+            "[role='menu']:not([hidden])",
+          ].join(", ")))
+          || (typeof Element !== "undefined" && event.target instanceof Element
+            && Boolean(event.target.closest("input, textarea, select, [contenteditable='true'], [contenteditable='']")));
+        if (event.key === "Escape" && !escapeBelongsToAnotherControl && !(settingsRail && expandedMedia.matches)) {
           const focusWasInSidebar = settingsRail && sidebar.contains(document.activeElement);
           setManualRailState(false);
           if (focusWasInSidebar) toggle.focus({ preventScroll: true });
@@ -7987,7 +8097,7 @@
         }
       });
       document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape" && !menu.hidden) setOpen(false, true);
+        if (event.key === "Escape" && !menu.hidden) { event.preventDefault(); setOpen(false, true); }
       });
       document.addEventListener("click", (event) => {
         if (!menu.hidden && event.target instanceof Node && !root.contains(event.target)) setOpen(false);
@@ -8602,7 +8712,9 @@
         directCopy.hidden = false;
         directCopy.disabled = submitting || !allowed;
         directCopy.setAttribute("aria-busy", submitting ? "true" : "false");
-        directCopy.title = detailScope() === "summary" ? "Копировать итоги" : "Копировать расшифровку";
+        const copyLabel = detailScope() === "summary" ? "Копировать итоги" : "Копировать расшифровку";
+        directCopy.title = copyLabel;
+        directCopy.textContent = copyLabel;
         if (!allowed && !submitting) setStatus("Содержимое этой вкладки пока недоступно для копирования.", "unavailable", directStatus);
         else if (directStatus?.dataset.state === "unavailable") setStatus("", "", directStatus);
       }
@@ -8672,9 +8784,7 @@
       event.preventDefault();
       close();
     });
-    dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) close();
-    });
+    closeOnBackdropClick(dialog, () => close());
     dialog.addEventListener("keydown", (event) => trapModalFocus(dialog, event));
     scope?.addEventListener("change", updateFormats);
     format?.addEventListener("change", updateOptions);
@@ -8722,11 +8832,11 @@
       export_revision_stale: "Данные изменились. Закройте окно, обновите встречу и повторите.",
       meeting_deletion_active: "Экспорт недоступен: встреча удаляется.",
       meeting_not_found: "Доступ к встрече изменился. Обновите страницу.",
-      export_policy_denied: "Политика доступа к этому составу изменилась.",
-      export_unavailable: "Этот состав сейчас недоступен по готовности или политике.",
+      export_policy_denied: "Права на эту часть встречи изменились. Обновите страницу.",
+      export_unavailable: "Эта часть встречи сейчас недоступна: она еще не готова или закрыта правами доступа.",
       subtitle_timing_unavailable: "Не удалось подготовить субтитры: у одного из фрагментов нет корректного времени. Выберите другой формат, чтобы сохранить весь текст.",
       export_generation_failed: "Не удалось собрать файл. Повторите экспорт.",
-      audit_unavailable: "Экспорт остановлен: не удалось сохранить обязательную запись аудита. Повторите позже.",
+      audit_unavailable: "Экспорт остановлен: не удалось записать его в журнал действий. Повторите позже.",
       unsupported_export_combination: "Выберите совместимый формат.",
       clipboard_unavailable: "Не удалось скопировать текст. Используйте скачивание TXT."
     }[code] || "Не удалось подготовить файл. Попробуйте еще раз.");
@@ -8841,546 +8951,8 @@
       event.preventDefault();
       close();
     });
-    dialog.addEventListener("click", (event) => {
-      if (event.target === dialog) close();
-    });
+    closeOnBackdropClick(dialog, () => close());
     dialog.addEventListener("keydown", (event) => trapModalFocus(dialog, event, { cycleAll: true }));
-  };
-
-  const initShareDialogs = () => {
-    document.querySelectorAll("[data-share-dialog]").forEach((dialog) => {
-      if (!(dialog instanceof HTMLDialogElement) || dialog.hasAttribute("data-summary-share-dialog") || dialog.dataset.shareReady === "true") return;
-      dialog.dataset.shareReady = "true";
-      const opener = document.querySelector(`[aria-controls="${dialog.id}"]`);
-      const status = dialog.querySelector("[data-share-status]");
-      const form = dialog.querySelector("[data-share-recipient-form]");
-      const results = dialog.querySelector("[data-share-recipient-results]");
-      const confirmationHost = dialog.querySelector("[data-share-recipient-confirmation]");
-      const viewers = dialog.querySelector("[data-share-viewers]");
-      const recipientInput = form?.querySelector("[data-share-recipient-input]");
-      const meetingId = form?.dataset.meetingId || "";
-      const shareRequestUrl = (path) => {
-        const url = new URL(path, window.location.origin);
-        if (dialog.dataset.shareWorkspaceId) url.searchParams.set("workspace_id", dialog.dataset.shareWorkspaceId);
-        return url;
-      };
-      const collaborationRole = dialog.querySelector("[data-share-comment-role]");
-      const rolePermissions = (role) => ({ can_comment: role === "commenter" || role === "editor", can_edit: role === "editor" });
-      const roleLabel = (grant) => grant?.can_edit ? "Редактирование" : grant?.can_comment ? "Комментирование" : "Просмотр";
-      const externalInvitationsEnabled = dialog.dataset.shareExternalInvitations === "available";
-      const setResultsVisible = (visible) => {
-        if (results) results.hidden = !visible;
-        recipientInput?.setAttribute("aria-expanded", visible ? "true" : "false");
-        if (!visible) recipientInput?.removeAttribute("aria-activedescendant");
-      };
-      const setConfirmationVisible = (visible) => {
-        if (confirmationHost) confirmationHost.hidden = !visible;
-      };
-      const focusResult = (option) => {
-        if (!(option instanceof HTMLElement)) return;
-        results?.querySelectorAll('[role="option"]').forEach((item) => {
-          item.setAttribute("aria-selected", item === option ? "true" : "false");
-        });
-        recipientInput?.setAttribute("aria-activedescendant", option.id);
-        recipientInput?.focus({ preventScroll: true });
-      };
-      const focusResultOption = (current, offset) => {
-        const options = Array.from(results?.querySelectorAll('[role="option"]') || []);
-        if (!options.length) return;
-        const currentIndex = options.indexOf(current);
-        const index = currentIndex === -1 ? (offset > 0 ? -1 : 0) : currentIndex;
-        focusResult(options[(index + offset + options.length) % options.length]);
-      };
-      const setStatus = (message, tone = "neutral") => {
-        if (!status) return;
-        status.textContent = message;
-        status.dataset.tone = tone;
-      };
-      const shareErrorMessage = (code) => ({
-        comment_permission_forbidden: "Право менять роли больше недоступно. Обновите список доступа.",
-        invalid_comment_permission: "Эта роль недоступна для выбранного состава встречи.",
-        share_invitations_disabled: "Внешние приглашения пока отключены. Выберите участника рабочей области.",
-        meeting_not_found: "Доступ к встрече изменился. Обновите страницу.",
-        invalid_invitation: "Проверьте адрес электронной почты.",
-        invalid_invitation_ttl: "Срок действия приглашения недоступен. Попробуйте еще раз.",
-        external_share_scope_invalid: "Внешний доступ возможен только к итогам без скачивания.",
-        grantee_not_found: "Не удалось подтвердить участника. Попробуйте найти его заново.",
-        grantee_already_has_access: "У этого участника уже есть доступ к встрече.",
-        share_policy_blocked: "Этот способ доступа пока недоступен по политике.",
-        share_not_found: "Ссылка больше недоступна. Обновите список доступов.",
-        share_grant_not_found: "Доступ уже отозван или истек.",
-        auth_session_expired: "Сессия истекла. Обновите страницу и войдите снова.",
-        csrf_token_missing: "Сессия страницы устарела. Обновите страницу.",
-        csrf_token_invalid: "Сессия страницы устарела. Обновите страницу.",
-        cabinet_store_unavailable: "Сервис доступа временно недоступен. Попробуйте позже.",
-        postal_config_missing: "Почтовая доставка пока не настроена. Выберите участника рабочей области.",
-        postal_delivery_disabled: "Почтовая доставка пока отключена. Выберите участника рабочей области.",
-        postal_timeout: "Почтовый сервис не подтвердил доставку. Повторите позже.",
-        postal_request_failed: "Не удалось связаться с почтовым сервисом. Повторите позже.",
-        postal_malformed_response: "Почтовый сервис не подтвердил доставку. Повторите позже.",
-        postal_delivery_outcome_unknown: "Доставка не подтверждена. Не отправляйте повторно сразу — проверьте позже.",
-        share_team_audience_unavailable: "Командный доступ пока не настроен.",
-        rate_limited: "Слишком много запросов. Попробуйте позже.",
-        clipboard_unavailable: "Не удалось скопировать ссылку. Скопируйте ее из адресной строки."
-      }[code] || "Не удалось изменить доступ. Попробуйте еще раз.");
-      const recipientSourceLabel = (item) => {
-        let source = item.source === "workspace_calendar"
-          ? "Календарь и рабочая область"
-          : item.source === "calendar"
-            ? "Календарь"
-            : "Рабочая область";
-        if (item.freshness === "stale") source += " · данные могут устареть";
-        if (item.freshness === "unknown") source += " · источник недоступен";
-        return source;
-      };
-      const maskInvitationAddress = (address) => {
-        const [local, domain] = String(address || "").trim().toLowerCase().split("@");
-        if (!local || !domain) return "Приглашение";
-        const maskedLocal = local.length <= 2 ? `${local[0]}*` : `${local[0]}***${local[local.length - 1]}`;
-        return `${maskedLocal}@${domain}`;
-      };
-      const isLikelyEmail = (address) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address);
-      const mutate = async (url, options) => {
-        const response = await fetch(shareRequestUrl(url), {
-          credentials: "same-origin",
-          cache: "no-store",
-          ...options,
-          headers: {
-            "Content-Type": "application/json",
-            ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
-            ...(options?.headers || {})
-          }
-        });
-        if (await recoverMeetingDetailFromResponse(response, { actionProblemCodes: sharingActionProblemCodes })) {
-          throw meetingDetailRecoveredError();
-        }
-        if (!response.ok) {
-          const problem = await response.json().catch(() => ({}));
-          throw new Error(problem.code || String(response.status));
-        }
-        return response.status === 204 ? null : response.json();
-      };
-      const copyShareUrl = async (shareUrl) => {
-        if (!shareUrl) throw new Error("clipboard_unavailable");
-        const absoluteUrl = new URL(shareUrl, window.location.origin).href;
-        if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(absoluteUrl);
-          return;
-        }
-        const fallback = document.createElement("textarea");
-        fallback.value = absoluteUrl;
-        fallback.readOnly = true;
-        fallback.setAttribute("aria-hidden", "true");
-        fallback.style.position = "fixed";
-        fallback.style.opacity = "0";
-        document.body.append(fallback);
-        try {
-          fallback.select();
-          if (!document.execCommand("copy")) throw new Error("clipboard_unavailable");
-        } finally {
-          fallback.remove();
-        }
-      };
-      const showEmptyViewers = () => {
-        if (!viewers || viewers.querySelector("[data-share-viewer-row]")) return;
-        const empty = document.createElement("p");
-        empty.className = "muted";
-        empty.dataset.shareEmpty = "true";
-        empty.textContent = "Пока доступ есть только у владельца.";
-        viewers.append(empty);
-      };
-      const bindViewerRow = (row, shareUrl = "") => {
-        const role = row.querySelector("[data-share-existing-role]");
-        let savedRole = role?.value;
-        const copy = row.querySelector("[data-share-copy-button]");
-        const rotateUrl = row.querySelector("[data-share-rotate-url]")?.dataset.shareRotateUrl || "";
-        const revoke = row.querySelector("[data-share-revoke-url]");
-        let rowBusy = false;
-        const setRowBusy = (busy) => {
-          rowBusy = busy;
-          [copy, revoke, role].forEach((control) => {
-            if (control) control.disabled = busy;
-          });
-        };
-        role?.addEventListener("change", async () => {
-          if (rowBusy) return;
-          setRowBusy(true);
-          try {
-            const grant = await mutate(role.dataset.sharePermissionsUrl, { method: "PATCH", body: JSON.stringify(rolePermissions(role.value)) });
-            savedRole = role.value;
-            const label = row.querySelector("[data-share-role-label]");
-            if (label) label.textContent = roleLabel(grant);
-            const scope = row.querySelector("[data-share-scope-label]");
-            if (scope) scope.textContent = grant.content_scope === "full_meeting" ? "Запись" : "Итоги";
-            setStatus("Права получателя изменены.", "success");
-          } catch (error) {
-            role.value = savedRole;
-            setStatus(shareErrorMessage(error?.code || error?.message), "error");
-          } finally { setRowBusy(false); }
-        });
-        copy?.addEventListener("click", async () => {
-          if (rowBusy) return;
-          setRowBusy(true);
-          try {
-            let resolvedUrl = shareUrl;
-            if (!resolvedUrl && rotateUrl) {
-              const payload = await mutate(rotateUrl, { method: "POST" });
-              resolvedUrl = payload?.share_url || "";
-              shareUrl = resolvedUrl;
-              setStatus("Создана новая ссылка — прежняя больше не работает.", "progress");
-            }
-            await copyShareUrl(resolvedUrl);
-            setStatus("Ссылка скопирована.", "success");
-          } catch (error) {
-            setStatus(shareErrorMessage(error?.code || error?.message), "error");
-          } finally {
-            setRowBusy(false);
-          }
-        });
-        revoke?.addEventListener("click", async () => {
-          if (rowBusy) return;
-          setRowBusy(true);
-          try {
-            await mutate(revoke.dataset.shareRevokeUrl, { method: "DELETE" });
-            row.remove();
-            showEmptyViewers();
-            setStatus("Доступ отозван.", "success");
-          } catch (error) {
-            setStatus(shareErrorMessage(error?.code || error?.message), "error");
-          } finally {
-            setRowBusy(false);
-          }
-        });
-      };
-      const appendViewerRow = (label, payload) => {
-        if (!viewers) return;
-        viewers.querySelector("[data-share-empty]")?.remove();
-        const row = document.createElement("div");
-        row.className = "share-viewer-row";
-        row.dataset.shareViewerRow = "true";
-        const identity = document.createElement("span");
-        const name = document.createElement("strong");
-        name.textContent = label;
-        const scope = document.createElement("small");
-        scope.className = "muted";
-        scope.dataset.shareScopeLabel = "true";
-        scope.textContent = payload?.grant?.content_scope === "full_meeting" ? "Запись" : "Итоги";
-        const roleText = document.createElement("small");
-        roleText.dataset.shareRoleLabel = "true";
-        roleText.textContent = roleLabel(payload?.grant);
-        identity.append(name, scope, roleText);
-        const actions = document.createElement("span");
-        actions.className = "share-viewer-row__actions";
-        if (dialog.dataset.shareCanManageRoles === "true" && payload?.grant?.grant_id) {
-          const role = document.createElement("select");
-          role.dataset.shareExistingRole = "true";
-          role.dataset.sharePermissionsUrl = `/api/v1/cabinet/meetings/${meetingId}/shares/${payload.grant.grant_id}/permissions`;
-          role.setAttribute("aria-label", `Права ${label}`);
-          for (const [value, text] of [["viewer", "Просмотр"], ["commenter", "Комментирование"], ["editor", "Редактирование"]]) {
-            const option = document.createElement("option"); option.value = value; option.textContent = text; role.append(option);
-          }
-          role.value = payload.grant.can_edit ? "editor" : payload.grant.can_comment ? "commenter" : "viewer";
-          actions.append(role);
-        }
-        const copy = document.createElement("button");
-        copy.type = "button";
-        copy.dataset.shareCopyButton = "true";
-        copy.textContent = "Скопировать ссылку";
-        const revoke = document.createElement("button");
-        revoke.type = "button";
-        revoke.dataset.shareRevokeUrl = `/api/v1/cabinet/meetings/${meetingId}/shares/${payload?.grant?.grant_id || ""}`;
-        revoke.textContent = "Отозвать";
-        actions.append(copy, revoke);
-        row.append(identity, actions);
-        viewers.append(row);
-        bindViewerRow(row, payload?.share_url || "");
-        return row;
-      };
-      const bindInvitationRow = (row) => {
-        const revoke = row.querySelector("[data-share-invitation-revoke-url]");
-        revoke?.addEventListener("click", async () => {
-          revoke.disabled = true;
-          try {
-            await mutate(revoke.dataset.shareInvitationRevokeUrl, { method: "DELETE" });
-            row.remove();
-            showEmptyViewers();
-            setStatus("Приглашение отменено.", "success");
-          } catch (error) {
-            revoke.disabled = false;
-            setStatus(shareErrorMessage(error?.code || error?.message), "error");
-          }
-        });
-      };
-      const appendInvitationRow = (payload, displayLabel = "Приглашение") => {
-        const invitation = payload?.invitation || payload;
-        if (!viewers || !invitation?.invitation_id) return;
-        viewers.querySelector("[data-share-empty]")?.remove();
-        const row = document.createElement("div");
-        row.className = "share-viewer-row share-viewer-row--invitation";
-        row.dataset.shareInvitationRow = "true";
-        const identity = document.createElement("span");
-        const label = document.createElement("strong");
-        label.textContent = displayLabel || invitation.display_label || "Приглашение";
-        const status = document.createElement("small");
-        status.className = "muted";
-        const expiresAt = invitation.expires_at ? new Date(invitation.expires_at) : null;
-        const statusLabel = {
-          pending: "Письмо готовится к отправке",
-          sending: "Письмо отправляется",
-          sent: "Письмо передано в отправку",
-          outcome_unknown: "Письмо не подтверждено — не отправляйте повторно сразу"
-        }[invitation.status] || invitation.status || "Готовится к отправке";
-        const scopeLabel = invitation.content_scope === "full_meeting" ? "запись" : "итоги";
-        status.textContent = `${statusLabel} · ${scopeLabel} · ${roleLabel(invitation)}${expiresAt && !Number.isNaN(expiresAt.valueOf()) ? ` · до ${window.GRAFTime.format(invitation.expires_at, { showZone: true })}` : ""}`;
-        identity.append(label, status);
-        const revoke = document.createElement("button");
-        revoke.type = "button";
-        revoke.dataset.shareInvitationRevokeUrl = `/api/v1/cabinet/meetings/${meetingId}/share-invitations/${invitation.invitation_id}`;
-        revoke.textContent = "Отменить";
-        row.append(identity, revoke);
-        viewers.append(row);
-        bindInvitationRow(row);
-      };
-      const grantRecipient = async (userId, label, button) => {
-        if (button?.disabled) return;
-        if (button) button.disabled = true;
-        try {
-          const payload = await mutate(`/api/v1/cabinet/meetings/${meetingId}/shares`, {
-            method: "POST",
-            body: JSON.stringify({
-              audience_type: "user",
-              audience_id: userId,
-              content_scope: collaborationRole ? "full_meeting" : "summary_only",
-              can_download: false,
-              can_export: false,
-              ...(collaborationRole ? rolePermissions(collaborationRole.value) : {})
-            })
-          });
-          setResultsVisible(false);
-          setConfirmationVisible(false);
-          recipientInput?.focus({ preventScroll: true });
-          appendViewerRow(label, payload);
-          const notificationMessage = {
-            sent: " Участнику также отправлено письмо.",
-            failed: " Письмо не отправлено — скопируйте ссылку вручную.",
-            outcome_unknown: " Статус письма не подтвержден — скопируйте ссылку вручную.",
-            not_available: " Письмо не отправлено: у участника нет подтвержденного email."
-          }[payload?.notification_status] || "";
-          setStatus(`Доступ открыт: ${label}. ${roleLabel(payload?.grant)}. Ссылка готова для копирования.${notificationMessage}`, "success");
-        } catch (error) {
-          if (isMeetingDetailRecoveredError(error)) return;
-          setStatus("Не удалось открыть доступ. Попробуйте еще раз.", "error");
-        }
-      };
-      const close = () => {
-        dialog.close();
-        opener?.setAttribute("aria-expanded", "false");
-        if (opener instanceof HTMLElement) opener.focus({ preventScroll: true });
-      };
-      dialog.querySelector("[data-share-dialog-close]")?.addEventListener("click", close);
-      dialog.addEventListener("cancel", (event) => {
-        event.preventDefault();
-        close();
-      });
-      dialog.addEventListener("click", (event) => {
-        if (event.target === dialog) close();
-      });
-      dialog.addEventListener("keydown", (event) => trapModalFocus(dialog, event));
-      let searchSequence = 0;
-      let searchController = null;
-      const sendExternalInvitation = async (address, button) => {
-        if (button?.disabled) return;
-        if (button) button.disabled = true;
-        try {
-          const invitation = await mutate(`/api/v1/cabinet/meetings/${meetingId}/share-invitations`, {
-            method: "POST",
-            body: JSON.stringify({
-              address,
-              content_scope: "full_meeting",
-              can_download: true,
-              can_export: true,
-              ...(collaborationRole ? rolePermissions(collaborationRole.value) : {})
-            })
-          });
-          setResultsVisible(false);
-          setConfirmationVisible(false);
-          recipientInput?.focus({ preventScroll: true });
-          appendInvitationRow(invitation, maskInvitationAddress(address));
-          setStatus("Приглашение к записи создано. Письмо поставлено в отправку — доставка может занять несколько минут; получатель откроет одноразовую ссылку из email.", "success");
-        } catch (error) {
-          setStatus(shareErrorMessage(error?.code || error?.message), "error");
-          if (button?.isConnected) button.disabled = false;
-        }
-      };
-      const renderExternalInvitationConfirmation = (address) => {
-        if (!confirmationHost) return;
-        setResultsVisible(false);
-        confirmationHost.replaceChildren();
-        const prompt = document.createElement("div");
-        prompt.className = "share-recipient-confirmation";
-        const title = document.createElement("strong");
-        title.textContent = `Отправить приглашение на ${maskInvitationAddress(address)}?`;
-        const note = document.createElement("small");
-        note.className = "muted";
-        note.textContent = "Получатель откроет одноразовую ссылку из письма. Если аккаунта GRAF еще нет, он создастся автоматически — будут доступны саммари, расшифровка и скачивание аудио.";
-        const actions = document.createElement("span");
-        actions.className = "share-viewer-row__actions";
-        const confirm = document.createElement("button");
-        confirm.type = "button";
-        confirm.id = `share-external-send-${meetingId}`;
-        confirm.textContent = "Отправить приглашение";
-        confirm.addEventListener("click", () => sendExternalInvitation(address, confirm));
-        const cancel = document.createElement("button");
-        cancel.type = "button";
-        cancel.textContent = "Изменить адрес";
-        cancel.addEventListener("click", () => {
-          setConfirmationVisible(false);
-          setResultsVisible(false);
-          recipientInput?.focus({ preventScroll: true });
-        });
-        actions.append(confirm, cancel);
-        prompt.append(title, note, actions);
-        confirmationHost.append(prompt);
-        setConfirmationVisible(true);
-        setStatus("Проверьте адрес перед отправкой.");
-        confirm.focus({ preventScroll: true });
-      };
-      form?.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        const query = recipientInput?.value.trim() || "";
-        if (query.length === 1) {
-          setStatus("Введите имя или email.", "error");
-          return;
-        }
-        setConfirmationVisible(false);
-        setResultsVisible(false);
-        setStatus("Ищем…");
-        const sequence = ++searchSequence;
-        searchController?.abort();
-        searchController = new AbortController();
-        try {
-          const searchUrl = shareRequestUrl(form.action);
-          searchUrl.searchParams.set("query", query);
-          const response = await fetch(searchUrl, {
-            credentials: "same-origin",
-            cache: "no-store",
-            signal: searchController.signal
-          });
-          if (await recoverMeetingDetailFromResponse(response, { actionProblemCodes: sharingActionProblemCodes })) {
-            throw meetingDetailRecoveredError();
-          }
-          if (!response.ok) throw new Error(String(response.status));
-          const payload = await response.json();
-          if (sequence !== searchSequence) return;
-          const items = Array.isArray(payload.items) ? payload.items : [];
-          if (items.length && results) {
-            results.replaceChildren();
-            items.forEach((item) => {
-              const button = document.createElement("button");
-              button.type = "button";
-              button.tabIndex = -1;
-              button.id = `share-recipient-option-${meetingId}-${item.user_id}`;
-              button.setAttribute("role", "option");
-              button.setAttribute("aria-selected", "false");
-              const label = document.createElement("strong");
-              label.textContent = item.display_label;
-              const source = document.createElement("small");
-              source.className = "muted";
-              source.textContent = recipientSourceLabel(item);
-              const action = document.createElement("span");
-              action.className = "share-recipient-option__action";
-              action.textContent = "Открыть доступ к итогам";
-              button.append(label, source, action);
-              button.setAttribute("aria-label", `${action.textContent}: ${item.display_label}, ${source.textContent}`);
-              button.addEventListener("click", () => grantRecipient(item.user_id, item.display_label, button));
-              results.append(button);
-            });
-            setResultsVisible(true);
-            setStatus("Выберите человека.");
-            focusResult(results.querySelector("button"));
-            return;
-          }
-          if (query.includes("@")) {
-            if (!externalInvitationsEnabled) {
-              setStatus(shareErrorMessage("share_invitations_disabled"), "error");
-              return;
-            }
-            if (!isLikelyEmail(query)) {
-              setStatus("Проверьте адрес электронной почты.", "error");
-              return;
-            }
-            renderExternalInvitationConfirmation(query);
-            return;
-          }
-          setStatus(query ? "Никого не нашли. Проверьте имя." : "Выберите участника или начните вводить имя.", query ? "error" : "neutral");
-        } catch (error) {
-          if (isMeetingDetailRecoveredError(error)) return;
-          setStatus("Не удалось пригласить. Попробуйте еще раз.", "error");
-        }
-      });
-      recipientInput?.addEventListener("input", () => {
-        searchSequence += 1;
-        searchController?.abort();
-        searchController = null;
-        setConfirmationVisible(false);
-        setResultsVisible(false);
-        setStatus(recipientInput.value.trim() ? "Нажмите «Найти»." : "");
-      });
-      recipientInput?.addEventListener("focus", () => {
-        if (results && !recipientInput.value.trim() && !results.dataset.initialSuggestionsLoaded) {
-          results.dataset.initialSuggestionsLoaded = "true";
-          form?.requestSubmit();
-        }
-      }, { once: true });
-      recipientInput?.addEventListener("keydown", (event) => {
-        if (!results || results.hidden) return;
-        const activeId = recipientInput.getAttribute("aria-activedescendant") || "";
-        const active = activeId ? document.getElementById(activeId) : null;
-        if (event.key === "ArrowDown") {
-          event.preventDefault();
-          focusResultOption(active, 1);
-        } else if (event.key === "ArrowUp") {
-          event.preventDefault();
-          focusResultOption(active, -1);
-        } else if (event.key === "Home") {
-          event.preventDefault();
-          focusResult(results.querySelector('[role="option"]'));
-        } else if (event.key === "End") {
-          event.preventDefault();
-          const options = results.querySelectorAll('[role="option"]');
-          focusResult(options[options.length - 1]);
-        } else if (event.key === "Enter" && active) {
-          event.preventDefault();
-          active.click();
-        } else if (event.key === "Escape" && !results?.hidden) {
-          event.preventDefault();
-          event.stopPropagation();
-          setResultsVisible(false);
-        }
-      });
-      results?.addEventListener("keydown", (event) => {
-        const option = event.target.closest?.('[role="option"]');
-        if (!option) return;
-        if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
-          event.preventDefault();
-          if (event.key === "Home") focusResult(results.querySelector('[role="option"]'));
-          else if (event.key === "End") {
-            const options = results.querySelectorAll('[role="option"]');
-            focusResult(options[options.length - 1]);
-          }
-          else focusResultOption(option, event.key === "ArrowDown" ? 1 : -1);
-        } else if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          setResultsVisible(false);
-          recipientInput?.focus({ preventScroll: true });
-        }
-      });
-      dialog.querySelectorAll("[data-share-viewer-row]").forEach((row) => bindViewerRow(row));
-      dialog.querySelectorAll("[data-share-invitation-row]").forEach((row) => bindInvitationRow(row));
-      if (!dialog.open) dialog.showModal();
-      recipientInput?.focus({ preventScroll: true });
-    });
   };
 
   const copyBillingText = async (value) => {
@@ -9712,7 +9284,26 @@
     event.returnValue = "";
   });
 
+  // The list keeps its search, filters and sort in the URL; remember it so the
+  // "back" arrow on a meeting returns to the same view instead of the bare list.
+  const MEETING_LIST_RETURN_KEY = "graf-meeting-list-return";
+  const initMeetingListReturn = () => {
+    try {
+      const path = window.location.pathname.replace(/\/+$/, "");
+      if (path === "/meetings" || path === "/desktop/meetings") {
+        sessionStorage.setItem(MEETING_LIST_RETURN_KEY, `${path}${window.location.search}`);
+        return;
+      }
+      const back = document.querySelector(".meeting-detail-back");
+      const saved = sessionStorage.getItem(MEETING_LIST_RETURN_KEY);
+      if (!back || !saved) return;
+      const base = new URL(back.getAttribute("href") || "", window.location.href).pathname.replace(/\/+$/, "");
+      if (saved.split("?")[0] === base) back.setAttribute("href", saved);
+    } catch (_) { /* Without storage the arrow opens the plain list. */ }
+  };
+
   const initCabinet = ({ deferBillingStatus = false } = {}) => {
+    initMeetingListReturn();
     initMeetingTitleEditor();
     initAuthTransition();
     initCabinetRail();
@@ -9736,7 +9327,6 @@
     initSummaryTemplateSettings();
     initMeetingContextPanels();
     initProcessingReprocess();
-    initShareDialogs();
     initSourceNavigation();
     initPlayback();
     initSpeakerTimelineResize();
@@ -9754,17 +9344,7 @@
     initAccountPreferences();
     initSettingsComboboxes();
     initSettingsConfirmations();
-    initShareInvitationAutoAccept();
     initBillingCopyControls();
-  };
-
-  const initShareInvitationAutoAccept = () => {
-    const form = document.querySelector("form[data-share-invitation-auto-accept-form]");
-    if (!form || form.dataset.submitted === "true") return;
-    form.dataset.submitted = "true";
-    form.hidden = true;
-    if (typeof form.requestSubmit === "function") form.requestSubmit();
-    else form.submit();
   };
 
   // Keep meeting-list fencing listeners ahead of feature-specific HTMX listeners.
@@ -9881,450 +9461,4 @@
     if (!csrfToken || !["POST", "PUT", "PATCH", "DELETE"].includes(verb)) return;
     detail.headers["X-CSRF-Token"] = csrfToken;
   });
-})();
-
-// Server events only. No browser push, sound, toasts or native event forwarding.
-(() => {
-  const root = document.querySelector('[data-notification-inbox]');
-  if (!root) return;
-  const bell = root.querySelector('[data-notification-bell]');
-  const panel = root.querySelector('[data-notification-panel]');
-  const heading = panel.querySelector('h2');
-  const dot = root.querySelector('[data-notification-dot]');
-  const list = panel.querySelector('[data-notification-items]');
-  const status = panel.querySelector('[data-notification-status]');
-  const more = panel.querySelector('[data-notification-more]');
-  // Keep the inbox outside the scrolling sidebar and the replaceable meeting content.
-  document.body.append(panel);
-  const sidebarFoot = root.parentElement;
-  const mobileNav = root.closest('[data-cabinet-shell]')?.querySelector('.cabinet-mobile-nav');
-  const mobileMedia = window.matchMedia('(max-width: 980px)');
-  const syncLocation = () => {
-    const target = mobileNav && mobileMedia.matches ? mobileNav : sidebarFoot;
-    const profile = target.querySelector('[data-profile-menu-root]');
-    target.insertBefore(root, profile);
-  };
-  syncLocation();
-  mobileMedia.addEventListener('change', syncLocation);
-  const positionPanel = () => {
-    const rect = bell.getBoundingClientRect();
-    const scale = panel.offsetWidth ? panel.getBoundingClientRect().width / panel.offsetWidth : 1;
-    panel.style.width = Math.min(400, (window.innerWidth - 24) / scale) + 'px';
-    const width = panel.getBoundingClientRect().width;
-    const bottom = Math.max(12, Math.min(window.innerHeight - rect.bottom, window.innerHeight - Math.min(480 * scale, window.innerHeight - 24) - 12));
-    panel.style.left = Math.max(12, Math.min(rect.right + 12, window.innerWidth - width - 12)) / scale + 'px';
-    panel.style.bottom = bottom / scale + 'px';
-    panel.style.maxHeight = (window.innerHeight - bottom - 12) / scale + 'px';
-  };
-  const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
-  const embedded = bell.pathname.startsWith('/desktop/');
-  const openedNoticeKey = 'graf-notification-open';
-  const consumeOpenedNotice = async () => {
-    let pending;
-    try {
-      const stored = sessionStorage.getItem(openedNoticeKey);
-      sessionStorage.removeItem(openedNoticeKey);
-      pending = JSON.parse(stored || 'null');
-    } catch (_) { return; }
-    if (!pending || !/^[0-9a-f-]{36}$/.test(pending.id) || !Number.isSafeInteger(pending.revision)
-        || pending.revision < 1 || typeof pending.csrf !== 'string' || !pending.csrf
-        || !Number.isFinite(pending.createdAt) || Date.now() - pending.createdAt < 0
-        || Date.now() - pending.createdAt > 30000
-        || pending.target !== location.pathname + location.search) return;
-    const route = location.pathname.match(/^\/(?:desktop\/)?(?:meetings|shared-meetings)\/([0-9a-f-]{36})$/);
-    const detail = document.querySelector('main#cabinet-main[data-meeting-id]');
-    const shared = location.pathname.startsWith('/shared-meetings/')
-      && document.querySelector('main#cabinet-main .shared-summary');
-    if (!route || !(detail?.dataset.meetingId === route[1] || shared)) return;
-    try {
-      // The source page's token binds this intent to its authenticated session.
-      // The existing endpoint rechecks recipient, workspace and current object access.
-      const response = await fetch('/api/v1/notifications/' + pending.id + '/read', {
-        method:'POST', credentials:'same-origin', headers:{Accept:'application/json','X-CSRF-Token':pending.csrf},
-        body:new URLSearchParams({revision:String(pending.revision)})
-      });
-      if (response.ok && !response.redirected && root.isConnected) await load(false, true);
-    } catch (_) { /* An unconfirmed read remains available through “Просмотрено”. */ }
-  };
-  let filter = 'important', next = null, epoch = 0, scopeEpoch = 0, controller = null, pageCount = 1;
-  const setDot = value => {
-    dot.hidden = !value;
-    bell.setAttribute('aria-label', value ? 'Уведомления: есть новое важное' : 'Уведомления');
-  };
-  const clear = () => {
-    epoch++; scopeEpoch++; controller?.abort(); list.replaceChildren(); setDot(false);
-    next = null; more.hidden = true; pageCount = 1; status.textContent = '';
-  };
-  const close = (restore = false) => { panel.hidden = true; bell.setAttribute('aria-expanded', 'false'); if (restore) bell.focus(); };
-  const text = (tag, value) => { const node = document.createElement(tag); node.textContent = value; return node; };
-  bell.setAttribute('aria-controls', panel.id); bell.setAttribute('aria-expanded', 'false');
-  const cardFor = item => {
-    const url = new URL(item.href, location.origin);
-    if (url.origin !== location.origin || !/^\/(meetings|shared-meetings)\/[0-9a-f-]+$/.test(url.pathname)) return null;
-    const card = text('article', ''); card.className = 'notification-card';
-    card.dataset.id = item.id; card.dataset.content = JSON.stringify(item);
-    card.append(text('h3', item.title), text('p', item.meeting_title), text('p', item.body));
-    const date = new Date(item.updated_at);
-    if (Number.isFinite(date.getTime())) {
-      const time = text('time', date.toLocaleString('ru-RU', {day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}));
-      time.dateTime = item.updated_at; card.append(time);
-    }
-    if (item.personal) card.append(text('p', 'Лично вам'));
-    if (item.resolved) card.append(text('p', 'Проблема решена'));
-    const link = text('a', 'Открыть встречу'); link.href = (embedded && url.pathname.startsWith('/meetings/') ? '/desktop' : '') + url.pathname + url.search; card.append(link);
-    link.onclick = event => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      try {
-        sessionStorage.removeItem(openedNoticeKey);
-        if (item.unseen && csrf && card.isConnected) sessionStorage.setItem(openedNoticeKey, JSON.stringify({
-          id:item.id, revision:item.revision, target:link.pathname + link.search, createdAt:Date.now(), csrf
-        }));
-      } catch (_) { /* Navigation remains available when storage is disabled. */ }
-    };
-    if (item.requires_action && item.unseen) {
-      const read = text('button', 'Просмотрено'); read.type = 'button';
-      read.onclick = async () => {
-        const scope = scopeEpoch; read.disabled = true;
-        try {
-          const response = await fetch('/api/v1/notifications/' + item.id + '/read', {
-            method:'POST', credentials:'same-origin', headers:{Accept:'application/json','X-CSRF-Token':csrf},
-            body:new URLSearchParams({revision:String(item.revision)})
-          });
-          if (scope !== scopeEpoch || !card.isConnected) return;
-          if (response.redirected || [401,403,404,410].includes(response.status)) {
-            clear();
-            status.textContent = 'Доступ изменился. Откройте уведомления заново.';
-            heading.focus({preventScroll:true});
-            return;
-          }
-          if (!response.ok) throw new Error('read_failed');
-          link.focus({preventScroll:true}); await load();
-        } catch (_) {
-          if (scope === scopeEpoch && card.isConnected) { status.textContent = 'Не удалось сохранить просмотр. Повторите попытку.'; read.disabled = false; }
-        }
-      }; card.append(read);
-    } else if (item.requires_action) card.append(text('p', 'Просмотрено · Требует действия'));
-    return card;
-  };
-  // Revalidate every loaded page and reuse unchanged nodes, preserving keyboard focus.
-  const render = items => {
-    const existing = new Map(Array.from(list.children).map(node => [node.dataset.id, node]));
-    const keep = new Set();
-    let index = 0;
-    for (const item of items) {
-      const old = existing.get(item.id);
-      const node = old?.dataset.content === JSON.stringify(item) ? old : cardFor(item);
-      if (!node || keep.has(item.id)) continue;
-      keep.add(item.id);
-      const hadFocus = old?.contains(document.activeElement);
-      const position = list.children[index] || null;
-      if (node !== position) list.insertBefore(node, position);
-      index++;
-      if (old && old !== node) { old.remove(); if (hadFocus) node.querySelector('a').focus({preventScroll:true}); }
-    }
-    Array.from(list.children).forEach(node => {
-      if (!keep.has(node.dataset.id)) { const focused = node.contains(document.activeElement); node.remove(); if (focused) heading.focus({preventScroll:true}); }
-    });
-    if (!keep.size) list.append(text('p', filter === 'important'
-      ? 'Сейчас ничего не требует вашего действия. Готовые результаты — в списке встреч и истории.'
-      : 'Здесь появятся готовые результаты и встречи, которыми с вами поделились.'));
-  };
-  const load = async (append = false, background = false) => {
-    const generation = ++epoch;
-    controller?.abort(); controller = new AbortController();
-    const wanted = pageCount + (append ? 1 : 0);
-    if (!background && !panel.hidden) status.textContent = 'Проверяем…';
-    try {
-      const items = []; let cursor = null, data, fetched = 0;
-      do {
-        const params = new URLSearchParams({filter: panel.hidden ? 'important' : filter, limit: panel.hidden ? '1' : '30'});
-        if (cursor) params.set('cursor', cursor);
-        const response = await fetch('/api/v1/notifications?' + params, {credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{Accept:'application/json'}});
-        if (!response.ok || response.redirected) throw new Error('unavailable');
-        data = await response.json();
-        if (generation !== epoch) return;
-        items.push(...data.items); cursor = data.next_cursor; fetched++;
-      } while (!panel.hidden && cursor && fetched < wanted);
-      setDot(data.has_unseen_action_required); status.textContent = '';
-      if (!panel.hidden) { render(items); next = cursor; pageCount = fetched; more.hidden = !next; }
-    } catch (error) {
-      if (generation !== epoch || error.name === 'AbortError') return;
-      // Unverified private content never remains visible after an access/network failure.
-      clear();
-      if (!panel.hidden) {
-        status.textContent = 'Не удалось проверить уведомления.';
-        const retry = text('button', 'Повторить'); retry.type = 'button'; retry.onclick = () => load(); list.append(retry);
-        if (!panel.contains(document.activeElement)) heading.focus({preventScroll:true});
-      }
-    }
-  };
-  bell.onclick = event => {
-    event.preventDefault(); if (!panel.hidden) { close(true); return; }
-    clear(); filter = 'important';
-    panel.querySelectorAll('[data-notification-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.notificationFilter === filter)));
-    panel.hidden = false; bell.setAttribute('aria-expanded','true'); positionPanel(); heading.focus({preventScroll:true}); load();
-  };
-  panel.querySelector('[data-notification-close]').onclick = () => close(true);
-  panel.querySelectorAll('[data-notification-filter]').forEach(button => button.onclick = () => {
-    if (filter === button.dataset.notificationFilter) return;
-    clear(); filter = button.dataset.notificationFilter;
-    panel.querySelectorAll('[data-notification-filter]').forEach(b => b.setAttribute('aria-pressed', String(b === button))); load();
-  });
-  more.onclick = () => load(true);
-  document.addEventListener('keydown', event => { if (event.key === 'Escape' && !panel.hidden) { close(true); event.stopPropagation(); } });
-  document.addEventListener('click', event => { if (!root.contains(event.target) && !panel.contains(event.target)) close(); });
-  window.addEventListener('resize', () => { if (!panel.hidden) close(panel.contains(document.activeElement)); });
-  document.addEventListener('scroll', event => { if (!panel.hidden && !panel.contains(event.target)) positionPanel(); }, true);
-  document.addEventListener('visibilitychange', () => { clear(); if (!document.hidden) load(); });
-  window.addEventListener('pageshow', () => { clear(); load(); consumeOpenedNotice(); });
-  window.addEventListener('pagehide', clear);
-  document.addEventListener('htmx:afterRequest', event => {
-    const code = event.detail?.xhr?.status;
-    if ([401,403,404,410].includes(code)) { clear(); if (!document.hidden) load(); }
-  });
-  document.addEventListener('htmx:afterSwap', () => { if (root.isConnected && !document.hidden) load(false, true); });
-  document.addEventListener('htmx:afterSettle', consumeOpenedNotice);
-  window.setInterval(() => { if (root.isConnected && !document.hidden) load(false, true); }, 30000);
-  load();
-  consumeOpenedNotice();
-})();
-
-// Storage packages use server-rendered prices; this only previews the selected option.
-(() => {
-  const setup = () => {
-    document.querySelectorAll('[data-storage-packages]').forEach(root => {
-      if (root.dataset.ready) return;
-      root.dataset.ready = 'true';
-      const select = root.querySelector('select');
-      const output = document.getElementById('storage-package-summary');
-      const buttons = root.querySelectorAll('[data-package-step]');
-      const render = () => {
-        if (output) {
-          output.textContent = select.selectedOptions[0]?.dataset.summary || 'Цена временно недоступна.';
-          output.hidden = false;
-        }
-        buttons.forEach(button => {
-          button.hidden = false;
-          button.disabled = !select.options.length || (Number(button.dataset.packageStep) < 0 ? select.selectedIndex <= 0 : select.selectedIndex >= select.options.length - 1);
-        });
-      };
-      select.addEventListener('change', render);
-      buttons.forEach(button => button.addEventListener('click', () => {
-        select.selectedIndex = Math.max(0, Math.min(select.options.length - 1, select.selectedIndex + Number(button.dataset.packageStep)));
-        render();
-      }));
-      render();
-    });
-  };
-  setup();
-  document.addEventListener('htmx:afterSwap', setup);
-})();
-
-// A result body is observed independently of polling, headings and native recording controls.
-(() => {
-  if (window !== window.top || !window.IntersectionObserver || !window.MutationObserver) return;
-  const states = new Map();
-  const selector = 'div.text[data-result-view-proof],p.outcome-item-text[data-result-view-proof]';
-  const validProof = value => typeof value === 'string' && value.length <= 1536 && /^[A-Za-z0-9_-]+\.[a-f0-9]{64}$/.test(value);
-  const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || '';
-  let active = true, queued = false, nativeNonce = null, nativeReady = null, nativeRevision = 0;
-  const root = () => {
-    const match = /^\/(desktop\/)?meetings\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.exec(location.pathname);
-    const node = document.querySelector('main#cabinet-main[data-meeting-id]');
-    return match && node?.dataset.meetingId === match[2]
-      && node.dataset.cabinetEmbedded === String(Boolean(match[1])) ? node : null;
-  };
-  const current = (state, generation, proof = state.proof, token = state.csrf) => active
-    && states.get(state.node) === state && state.generation === generation
-    && state.node.isConnected && state.root === root() && state.root.contains(state.node)
-    && state.path === location.pathname && state.query === location.search
-    && state.node.dataset.resultViewProof === proof && csrf() === token;
-  const bodyVisible = state => {
-    if (!active || document.visibilityState !== 'visible' || document.prerendering || !document.hasFocus()
-      || !state.intersects || !state.node.textContent.trim() || !state.node.getClientRects().length) return false;
-    for (let node = state.node; node; node = node.parentElement) {
-      if (node.hidden || node.inert || node.getAttribute('aria-hidden') === 'true'
-        || (node.tagName === 'DETAILS' && !node.open)) return false;
-      const style = getComputedStyle(node);
-      if (style.display === 'none' || ['hidden', 'collapse'].includes(style.visibility)
-        || Number(style.opacity) === 0 || style.contentVisibility === 'hidden') return false;
-    }
-    const rect = state.node.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0
-      && rect.left < innerWidth && rect.top < innerHeight;
-  };
-  const stop = (state, hidden = false) => {
-    state.generation++;
-    state.controller?.abort(); state.controller = null;
-    if (hidden) { state.visible = false; state.attempted = false; state.renewed = false; }
-  };
-  const nativeCheck = async (nonce, signal) => {
-    const handler = window.webkit?.messageHandlers?.grafResultVisibility;
-    if (!nonce || !handler?.postMessage || signal.aborted) return null;
-    let abort;
-    const cancelled = new Promise((_, reject) => {
-      abort = () => reject(new Error('unavailable'));
-      signal.addEventListener('abort', abort, { once: true });
-    });
-    try {
-      const reply = await Promise.race([handler.postMessage({ version: 1, nonce }), cancelled]);
-      return reply && Object.keys(reply).sort().join(',') === 'ready,version'
-        && reply.version === 1 && typeof reply.ready === 'boolean' ? reply.ready : null;
-    } catch { return null; }
-    finally { signal.removeEventListener('abort', abort); }
-  };
-  const refreshNative = async () => {
-    if (!nativeNonce || ![...states.values()].some(state => state.embedded)) return;
-    const nonce = nativeNonce, revision = ++nativeRevision;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 2000);
-    try {
-      const ready = await nativeCheck(nonce, controller.signal);
-      if (active && nonce === nativeNonce && revision === nativeRevision) {
-        nativeReady = ready;
-        schedule();
-      }
-    } finally { clearTimeout(timeout); }
-  };
-  const observeResponse = async (response, state, generation, proof, token, signal) => {
-    if (response.status !== 200 || response.redirected
-      || response.headers.get('content-type')?.split(';')[0] !== 'application/json' || !response.body) return null;
-    const reader = response.body.getReader();
-    const chunks = [];
-    let size = 0;
-    try {
-      while (true) {
-        const chunk = await reader.read();
-        if (signal.aborted || !current(state, generation, proof, token) || !bodyVisible(state)) return null;
-        if (chunk.done) break;
-        size += chunk.value.length;
-        if (size > 2048) return null;
-        chunks.push(chunk.value);
-      }
-      const bytes = new Uint8Array(size);
-      let offset = 0;
-      for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-      return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    } finally { await reader.cancel().catch(() => {}); }
-  };
-  const attempt = (state, generation) => {
-    requestAnimationFrame(() => {
-      if (!current(state, generation) || !bodyVisible(state)) return;
-      requestAnimationFrame(async () => {
-        if (!current(state, generation) || !bodyVisible(state)) return;
-        const proof = state.proof, token = state.csrf, nonce = nativeNonce;
-        const controller = new AbortController(); state.controller = controller;
-        const timeout = setTimeout(() => controller.abort(), 2000);
-        try {
-          if (state.embedded) {
-            const ready = await nativeCheck(nonce, controller.signal);
-            if (!current(state, generation, proof, token) || nativeNonce !== nonce || !bodyVisible(state)) return;
-            nativeReady = ready;
-            if (ready !== true) { schedule(); return; }
-          }
-          if (controller.signal.aborted || !current(state, generation, proof, token) || !bodyVisible(state)) return;
-          const target = new URL(state.path + '/result-viewed', location.origin);
-          const selection = new URLSearchParams(state.query);
-          const keys = state.embedded ? ['summary_format'] : ['summary_format', 'source_result_id'];
-          for (const key of keys) {
-            // Match the detail route's last-value query selection without forwarding unrelated data.
-            const value = selection.getAll(key).at(-1);
-            if (value !== undefined) target.searchParams.set(key, value);
-          }
-          const response = await fetch(target.href, {
-            method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal,
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': token },
-            body: JSON.stringify({ proof }),
-          });
-          if (!current(state, generation, proof, token) || !bodyVisible(state) || (state.embedded && nativeNonce !== nonce)) return;
-          const result = await observeResponse(response, state, generation, proof, token, controller.signal);
-          if (!current(state, generation, proof, token) || !bodyVisible(state) || (state.embedded && nativeNonce !== nonce)) return;
-          if (result?.status === 'accepted' && Object.keys(result).join(',') === 'status') state.done = true;
-          else if (result?.status === 'renewed' && Object.keys(result).sort().join(',') === 'proof,status'
-            && !state.renewed && validProof(result.proof) && result.proof !== proof) {
-            state.renewed = true;
-            state.proof = result.proof; state.node.dataset.resultViewProof = result.proof;
-            attempt(state, generation);
-          }
-        } catch { /* An uncertain delivery waits for a real new visibility transition. */ }
-        finally {
-          clearTimeout(timeout);
-          if (state.controller === controller) state.controller = null;
-        }
-      });
-    });
-  };
-  const evaluate = state => {
-    if (!state.csrf || !current(state, state.generation)) return;
-    if (!bodyVisible(state) || (state.embedded && nativeReady === false)) {
-      if (state.visible || state.controller) stop(state, true);
-      return;
-    }
-    // An unknown/disconnected bridge suspends observation without inventing a transition.
-    if (state.embedded && (!nativeNonce || nativeReady !== true)) return;
-    state.visible = true;
-    if (!state.done && !state.attempted) { state.attempted = true; attempt(state, state.generation); }
-  };
-  const observer = new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      const state = states.get(entry.target);
-      if (state) {
-        state.intersects = entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0;
-        evaluate(state);
-      }
-    }
-  });
-  const scan = () => {
-    queued = false;
-    if (!active) return;
-    const detail = root();
-    for (const [node, state] of states) {
-      if (state.root === detail && state.query !== location.search) {
-        stop(state); state.query = location.search; state.attempted = true;
-      }
-      if (state.csrf !== csrf()) {
-        stop(state); state.csrf = csrf(); state.attempted = true;
-      }
-      if (!current(state, state.generation) || !validProof(node.dataset.resultViewProof)) {
-        stop(state); observer.unobserve(node); states.delete(node);
-      }
-    }
-    let addedEmbedded = false;
-    if (detail && csrf()) for (const node of detail.querySelectorAll(selector)) {
-      if (!states.has(node) && validProof(node.dataset.resultViewProof)) {
-        const state = { node, root: detail, proof: node.dataset.resultViewProof, csrf: csrf(), path: location.pathname,
-          query: location.search, embedded: detail.dataset.cabinetEmbedded === 'true', generation: 0,
-          intersects: false, visible: false, attempted: false, done: false, renewed: false, controller: null };
-        states.set(node, state); observer.observe(node); addedEmbedded ||= state.embedded;
-      }
-    }
-    if (addedEmbedded) refreshNative();
-    for (const state of states.values()) evaluate(state);
-  };
-  function schedule() {
-    if (!queued && active) { queued = true; queueMicrotask(scan); }
-  }
-  window.GRAFResultVisibility = {
-    connect(nonce) {
-      if (typeof nonce !== 'string' || !/^[a-f0-9-]{36}$/i.test(nonce)) return;
-      nativeNonce = nonce; nativeRevision++;
-      for (const state of states.values()) if (state.embedded) stop(state);
-      refreshNative();
-    },
-    disconnect() {
-      nativeNonce = null; nativeReady = null; nativeRevision++;
-      for (const state of states.values()) if (state.embedded) stop(state);
-    },
-    refresh: refreshNative,
-  };
-  new MutationObserver(schedule).observe(document.documentElement, {
-    subtree: true, childList: true, characterData: true, attributes: true,
-    attributeFilter: ['data-result-view-proof', 'data-meeting-id', 'data-cabinet-embedded', 'hidden', 'inert', 'aria-hidden', 'class', 'style', 'open', 'content'],
-  });
-  for (const name of ['htmx:afterSwap', 'htmx:afterSettle', 'toggle', 'scroll']) document.addEventListener(name, schedule, true);
-  for (const name of ['resize', 'blur']) window.addEventListener(name, schedule);
-  for (const name of ['focus', 'visibilitychange']) (name === 'focus' ? window : document).addEventListener(name, () => { schedule(); refreshNative(); });
-  window.addEventListener('pagehide', () => { active = false; nativeRevision++; observer.disconnect(); for (const state of states.values()) stop(state, true); });
-  window.addEventListener('pageshow', () => { active = true; queued = false; for (const state of states.values()) observer.observe(state.node); schedule(); refreshNative(); });
-  scan();
 })();

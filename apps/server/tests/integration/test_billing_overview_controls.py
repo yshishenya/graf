@@ -68,7 +68,7 @@ def test_overview_reuses_storage_choices_without_preparing_quotes(client, owner,
         assert current["storage_options"] == legacy["storage_options"]
         assert current["selected_package_count"] == 1
         assert current["subscription"].next_capacity_bytes == 15_000_000_000
-        assert current["next_capacity_label"] == "15 GB"
+        assert current["next_capacity_label"] == "15 ГБ"
         assert current["storage_return_to"] == "overview"
         assert current["request_storage_editor_open"] is True
         assert current["paid_through_short_label"]

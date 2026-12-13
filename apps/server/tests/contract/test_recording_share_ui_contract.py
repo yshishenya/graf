@@ -13,8 +13,20 @@ def test_share_fragment_exposes_explicit_materials_and_personal_roles_accessibly
         "cabinet/fragments/meeting_share.html", meeting_id="synthetic-meeting",
         share_workspace_id=None, share=SimpleNamespace(),
     )
-    for text in ("Поделиться встречей", "Экспорт", "Кого пригласить", "Настройки ссылки", "Отправить итоги", "Скопировать ссылку", "Отправить"):
+    for text in ("Поделиться встречей", "Кто видит", "Ссылка", "Кого пригласить", "Срок ссылки", "Отправить итоги", "Скопировать ссылку", "Экспорт и файлы"):
         assert text in html
+    # Two plain blocks plus one flat disclosure: no tabs, no "advanced settings", no nested details.
+    assert 'role="tablist"' not in html and 'role="tab"' not in html
+    assert "Дополнительные настройки" not in html
+    assert html.count('data-sharing-block="access"') == 1 and html.count('data-sharing-block="link"') == 1
+    assert 'data-sharing-send' in html and 'data-summary-autosend-controls' in html
+    assert html.index('data-summary-share-expiry') < html.index('data-summary-share-copy') < html.index('data-summary-link-controls')
+    assert 'data-summary-share-url' in html
+    # The close control is the shared "x" icon, not a text glyph; one name per action.
+    assert 'data-icon="x"' in html and "×" not in html
+    assert "Отменить автоотправку" in html and html.count("Отменить отправку") == 1
+    assert "Обновить итоги по ссылке" in html and ">Обновить итоги<" not in html
+    assert "/downloads/audio" not in html
     assert 'aria-modal="false"' in html
     assert 'role="combobox"' in html
     assert 'role="listbox"' in html
@@ -32,9 +44,8 @@ def test_share_fragment_exposes_explicit_materials_and_personal_roles_accessibly
 
 
 def test_only_one_sharing_handler_owns_dialog() -> None:
-    legacy = (STATIC / "cabinet.js").read_text()
     script = (STATIC / "summary-sharing.js").read_text()
-    assert 'dialog.hasAttribute("data-summary-share-dialog")' in legacy
+    assert "initShareDialogs" not in (STATIC / "cabinet.js").read_text()
     assert "dialog.show()" in script and "opener?.focus" in script
     assert "navigator.clipboard.writeText" in script
     assert "data-summary-share-url" in script

@@ -26,7 +26,6 @@ from twobrain_rec_server.mediascribe.schemas import (
     MediaScribeResponseHeaders,
     MediaScribeResult,
     MediaScribeSubmitResponse,
-    MediaScribeSummaryResponse,
     MediaScribeVersionResponse,
 )
 from twobrain_rec_server.processing.lifecycle import classify_mediascribe_error
@@ -309,37 +308,6 @@ class MediaScribeClient:
             return result
         except MediaScribeClientError:
             raise
-        except ValidationError as exc:
-            raise _malformed_response_error(
-                status_code=response.status_code,
-                headers=response.headers,
-                egress_state="not_sent",
-            ) from exc
-
-    async def get_summary(
-        self,
-        external_job_id: str,
-        *,
-        request_id: str | None = None,
-    ) -> MediaScribeSummaryResponse:
-        response = await self._request_json(
-            "GET",
-            f"{_job_path(external_job_id)}/summary",
-            request_id=request_id,
-            _provider_job_id=external_job_id,
-        )
-        payload = _require_json_payload(response)
-        summary_payload = (
-            payload.get("summary") if isinstance(payload.get("summary"), dict) else payload
-        )
-        try:
-            return MediaScribeSummaryResponse.model_validate(
-                {
-                    **summary_payload,
-                    "headers": response.headers,
-                    "http_status": response.status_code,
-                }
-            )
         except ValidationError as exc:
             raise _malformed_response_error(
                 status_code=response.status_code,

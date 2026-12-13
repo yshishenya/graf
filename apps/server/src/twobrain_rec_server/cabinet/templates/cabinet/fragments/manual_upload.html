@@ -4,12 +4,14 @@
 <dialog class="manual-upload-dialog" data-manual-upload-dialog aria-labelledby="manual-upload-heading"
   data-upload-endpoint="{{ upload_endpoint }}"
   data-upload-detail-base="{{ detail_base_path }}"
+  {%- if upload_max_bytes %} data-upload-max-bytes="{{ upload_max_bytes }}" data-upload-max-bytes-label="{{ upload_max_bytes_label }}"{% endif %}
+  {%- if upload_max_duration_seconds %} data-upload-max-duration="{{ upload_max_duration_seconds }}" data-upload-max-duration-label="{{ upload_max_duration_label }}"{% endif %}
   data-upload-available="{{ 'true' if upload_available else 'false' }}"
   data-upload-surface="{{ 'desktop_embedded' if embedded else 'standalone_browser' }}">
   <form class="manual-upload-sheet" method="dialog" data-manual-upload-form novalidate>
     <div class="manual-upload-head">
       <div class="manual-upload-title">
-        <h2 id="manual-upload-heading">Загрузить файл</h2>
+        <h2 id="manual-upload-heading">Загрузить запись</h2>
         <p>Аудио или видео с аудиодорожкой.</p>
       </div>
       <button class="icon-button" type="button" data-manual-upload-close aria-label="Закрыть">{{ icons.icon("x") }}</button>
@@ -22,8 +24,11 @@
         <span class="manual-upload-dropzone__icon" aria-hidden="true">{{ icons.icon("upload") }}</span>
         <span class="manual-upload-dropzone__copy">
           <strong data-manual-upload-drop-title>Перетащите файл</strong>
-          <span id="manual-upload-drop-hint">или выберите на компьютере</span>
+          <span id="manual-upload-drop-hint" data-manual-upload-drop-hint>или выберите на компьютере</span>
           <span class="manual-upload-dropzone__types">WAV, MP3, M4A, MP4 и другие</span>
+          {%- if upload_limits_label %}
+          <span class="manual-upload-dropzone__limits" data-manual-upload-limits>{{ upload_limits_label }}</span>
+          {%- endif %}
         </span>
         <span class="manual-upload-browse" data-manual-upload-browse>Выбрать</span>
       </label>
@@ -51,7 +56,7 @@
     </div>
     {% else %}
     <div class="manual-upload-unavailable" data-manual-upload-unavailable>
-      <p>Сессия закончилась. Войдите снова, чтобы загрузить файл.</p>
+      <p>Сессия закончилась. Войдите снова, чтобы загрузить запись.</p>
       <a class="button primary" href="{{ login_href }}">Войти</a>
     </div>
     {% endif %}

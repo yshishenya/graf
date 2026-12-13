@@ -1,7 +1,8 @@
 {% extends "admin/base.html" %}
+{% from "admin/_macros.html" import date_order_warning %}
 
 {% block subtitle %}
-  <p class="admin-subtitle">{{ view.workspace_name }} · роль: {{ view.actor_role }}</p>
+  <p class="admin-subtitle">{{ view.workspace_name }} · роль: {{ role_labels.get(view.actor_role, view.actor_role) }}</p>
 {% endblock %}
 
 {% block content %}
@@ -12,13 +13,22 @@
         <input name="search" type="search" value="{{ view.filters.q or '' }}" autocomplete="off">
       </label>
       <label>Владелец
-        <input name="owner_user_id" type="text" value="{{ view.filters.owner_user_id or '' }}">
+        <select name="owner_user_id">
+          <option value="">Все</option>
+          {% set owner_ids = view.user_options | map(attribute="id") | list %}
+          {% for option in view.user_options %}
+            <option value="{{ option.id }}"{% if view.filters.owner_user_id == option.id %} selected{% endif %}>{{ option.name }}</option>
+          {% endfor %}
+          {% if view.filters.owner_user_id and view.filters.owner_user_id not in owner_ids %}
+            <option value="{{ view.filters.owner_user_id }}" selected>{{ view.filters.owner_user_id }}</option>
+          {% endif %}
+        </select>
       </label>
       <label>Тип
         <select name="type">
           <option value="">Все</option>
-          {% for item in ["audio", "transcript", "summary", "meeting"] %}
-            <option value="{{ item }}"{% if view.filters.type == item %} selected{% endif %}>{{ item }}</option>
+          {% for item in file_type_codes %}
+            <option value="{{ item }}"{% if view.filters.type == item %} selected{% endif %}>{{ admin_label("artifact", item) }}</option>
           {% endfor %}
         </select>
       </label>
@@ -29,34 +39,59 @@
         <input name="date_to" type="date" value="{{ view.filters.date_to or '' }}">
       </label>
       <label>Обработка
-        <input name="processing_state" type="text" value="{{ view.filters.processing_state or '' }}">
+        <select name="processing_state">
+          <option value="">Любая</option>
+          {% for item in processing_filter_codes %}
+            <option value="{{ item }}"{% if view.filters.processing_state == item %} selected{% endif %}>{{ admin_label("processing", item) }}</option>
+          {% endfor %}
+        </select>
       </label>
       <label>Удаление
-        <input name="deletion_state" type="text" value="{{ view.filters.deletion_state or '' }}">
+        <select name="deletion_state">
+          <option value="">Любое</option>
+          {% for item in deletion_filter_codes %}
+            <option value="{{ item }}"{% if view.filters.deletion_state == item %} selected{% endif %}>{{ admin_label("deletion", item) }}</option>
+          {% endfor %}
+        </select>
       </label>
-      <label>Мин. размер
-        <input name="min_size" type="number" min="0" value="{{ view.filters.min_size or '' }}">
+      <label>Мин. размер, байт
+        <input name="min_size" type="number" min="0" value="{{ view.filters.min_size if view.filters.min_size is not none else '' }}">
       </label>
-      <label>Мин. длительность
-        <input name="min_duration" type="number" min="0" value="{{ view.filters.min_duration or '' }}">
+      <label>Мин. длительность, сек
+        <input name="min_duration" type="number" min="0" value="{{ view.filters.min_duration if view.filters.min_duration is not none else '' }}">
       </label>
       <button type="submit">Применить</button>
+      <a class="admin-reset-link" href="/admin/files">Сбросить</a>
     </form>
-    <table class="admin-table">
-      <thead><tr><th>Встреча</th><th>Владелец</th><th>Длительность</th><th>Размер</th><th>Обработка</th><th>Удаление</th><th>Доступ</th></tr></thead>
-      <tbody>
-        {% for file in view.files.files %}
-          <tr>
-            <td><a href="/admin/files/{{ file.meeting_id }}">{{ file.title or file.meeting_id }}</a></td>
-            <td>{{ file.owner_user_id }}</td>
-            <td>{{ file.duration_seconds }}</td>
-            <td>{{ file.total_size_bytes }}</td>
-            <td>{{ file.processing_state }}</td>
-            <td>{{ file.deletion_state }}</td>
-            <td>{{ file.access.outcome }}</td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    {{ date_order_warning(view.filters.date_from, view.filters.date_to) }}
+    {% if view.files.files %}
+      <table class="admin-table">
+        <caption class="sr-only">Файлы и встречи рабочей области</caption>
+        <thead><tr><th scope="col">Встреча</th><th scope="col">Владелец</th><th scope="col">Длительность</th><th scope="col">Размер</th><th scope="col">Обработка</th><th scope="col">Удаление</th><th scope="col">Доступ</th></tr></thead>
+        <tbody>
+          {% for file in view.files.files %}
+            <tr>
+              <td><a href="/admin/files/{{ file.meeting_id }}">{{ file.title or file.meeting_id }}</a></td>
+              <td><a href="/admin/users/{{ file.owner_user_id }}">{{ name_or_id(view.user_names, file.owner_user_id) }}</a></td>
+              <td>{{ format_duration(file.duration_seconds) }}</td>
+              <td>{{ format_bytes(file.total_size_bytes) }}</td>
+              <td>{{ admin_label("processing", file.processing_state) }}</td>
+              <td>{{ admin_label("deletion", file.deletion_state) }}</td>
+              <td>{{ admin_label("access", file.access.outcome) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% set shown = view.files.files | length %}
+      {% if view.files.total is not none %}
+        <p class="admin-count">Показано {{ shown }} из {{ view.files.total }}{% if view.files.total > shown %}. Уточните поиск или фильтры, чтобы увидеть остальные.{% endif %}</p>
+      {% elif view.files.has_more %}
+        <p class="admin-count">Показано {{ shown }}, есть еще подходящие встречи. Уточните поиск или фильтры, чтобы увидеть остальные.</p>
+      {% else %}
+        <p class="admin-count">Показано {{ shown }} из {{ shown }}</p>
+      {% endif %}
+    {% else %}
+      <p class="admin-empty">Ничего не найдено.{% if view.filters.q or view.filters.owner_user_id or view.filters.type or view.filters.date_from or view.filters.date_to or view.filters.processing_state or view.filters.deletion_state or view.filters.min_size is not none or view.filters.min_duration is not none %} Попробуйте расширить период или нажмите «Сбросить».{% endif %}</p>
+    {% endif %}
   </section>
 {% endblock %}

@@ -55,8 +55,8 @@ Response:
 
 Contract rules:
 
-- the meeting-bound route always carries `meeting_id`; the legacy
-  `/cabinet/share-recipients` route remains inert without it;
+- the route always carries `meeting_id`; the legacy workspace-wide
+  `/cabinet/share-recipients` route was removed (now 404);
 - no share authorization means bounded empty/denied response;
 - query length is at least 2/3 characters according to the rollout policy;
 - wildcard characters are treated as text, not as search operators;

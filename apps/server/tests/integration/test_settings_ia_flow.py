@@ -91,18 +91,22 @@ def test_settings_related_surfaces_keep_one_outer_navigation(client) -> None:
         assert 'class="settings-navigation"' not in response.text
 
 
-def test_account_center_aliases_are_reachable_from_cabinet_navigation(client) -> None:
-    for path in (
-        "/account",
-        "/account/profile",
-        "/account/security",
-        "/account/notifications",
-        "/desktop/account",
-        "/desktop/account/profile",
-        "/desktop/account/security",
-        "/desktop/account/notifications",
-    ):
-        response = client.get(path, headers=auth_headers())
+def test_account_center_aliases_redirect_to_the_single_account_page(client) -> None:
+    targets = {
+        "/account": "/settings/account",
+        "/account/profile": "/settings/account",
+        "/account/security": "/settings/account",
+        "/account/notifications": "/settings/notifications",
+        "/desktop/account": "/desktop/settings/account",
+        "/desktop/account/profile": "/desktop/settings/account",
+        "/desktop/account/security": "/desktop/settings/account",
+        "/desktop/account/notifications": "/desktop/settings/notifications",
+    }
+    for path, target in targets.items():
+        alias = client.get(path, headers=auth_headers(), follow_redirects=False)
+        assert alias.status_code == 307, path
+        assert alias.headers["location"] == target
+        response = client.get(target, headers=auth_headers())
         assert response.status_code == 200, path
         if "notifications" in path:
             assert "Письма и подсказки" in response.text
@@ -112,14 +116,8 @@ def test_account_center_aliases_are_reachable_from_cabinet_navigation(client) ->
         else:
             assert 'data-settings-primary-nav-item="account"' in response.text
             assert "Аккаунт и безопасность" in response.text
-            assert "account-navigation__logout" in response.text
-            account_group = re.search(
-                r'<div class="account-navigation" role="group".*?</div>',
-                response.text,
-                flags=re.DOTALL,
-            )
-            assert account_group is not None
-            assert account_group.group(0).count('aria-current="page"') == 1
+            # One navigation only: the account page has no second link strip of its own.
+            assert "account-navigation" not in response.text
         assert response.text.count('aria-label="Навигация кабинета"') == 1
         primary_sidebar = re.search(
             r'<nav class="cabinet-sidebar-nav cabinet-sidebar-nav--settings".*?</nav>',
@@ -128,6 +126,10 @@ def test_account_center_aliases_are_reachable_from_cabinet_navigation(client) ->
         )
         assert primary_sidebar is not None
         assert primary_sidebar.group(0).count('aria-current="page"') == 1
+        # The two pages that used to be reachable only from the second strip are in the sidebar.
+        fair_use = "/desktop/account/fair-use" if path.startswith("/desktop/") else "/account/fair-use"
+        assert f'href="{fair_use}"' in primary_sidebar.group(0)
+        assert 'href="/referrals"' in primary_sidebar.group(0)
 
 
 def test_settings_sidebar_is_present_and_calendar_maps_to_parent_category(client) -> None:
@@ -138,6 +140,8 @@ def test_settings_sidebar_is_present_and_calendar_maps_to_parent_category(client
         "calendar",
         "workspace",
         "account",
+        "referrals",
+        "fair-use",
         "notifications",
         "billing",
     )

@@ -26,7 +26,6 @@ const {chromium} = require(require.resolve('playwright',{paths:[process.env.GRAF
     facts.push('existing_dev_owner_login');
     await page.locator('[data-share-dialog-open]').click();
     await page.locator('[data-summary-share-dialog][open]').waitFor();
-    await page.getByText('Дополнительные настройки', {exact:true}).click();
     await page.locator('[data-sharing-scope]:enabled').waitFor();
     await page.getByRole('button',{name:'Скопировать ссылку',exact:true}).click();
     await page.getByText('Ссылка скопирована',{exact:true}).waitFor();
@@ -50,14 +49,15 @@ const {chromium} = require(require.resolve('playwright',{paths:[process.env.GRAF
     await page.screenshot({path:path.join(output,'owner.png'),mask:[page.locator('[data-summary-share-url]')]});
     facts.push('owner_open_explicit_full_stable_copy');
     stage='owner_export';
-    await page.getByRole('tab',{name:'Экспорт',exact:true}).click();
+    await page.getByRole('button',{name:'Экспорт и файлы…',exact:true}).click();
     await page.locator('[data-export-scope]').selectOption('transcript');
     await page.locator('[data-export-format]').selectOption('txt');
     const downloading=page.waitForEvent('download');
     await page.getByRole('button',{name:'Скачать файл',exact:true}).click();
     const download=await downloading;assert.equal(await download.failure(),null);
     assert(fs.statSync(await download.path()).size>0);
-    await page.getByRole('tab',{name:'Поделиться',exact:true}).click();
+    await page.locator('[data-share-dialog-open]').click();
+    await page.locator('[data-summary-share-dialog][open]').waitFor();
     facts.push('existing_owner_export_downloads_transcript');
     const guest=await browser.newContext({permissions:['clipboard-read','clipboard-write'],viewport:{width:1440,height:1000}});
     const reader=await guest.newPage();activePage=reader;stage="recipient";reader.setDefaultTimeout(10000);

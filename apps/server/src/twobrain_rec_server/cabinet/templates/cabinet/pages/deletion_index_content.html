@@ -2,7 +2,7 @@
   <div class="cabinet-workspace deletion-index">
     <header class="cabinet-topbar">
       <div class="page-title">
-        <h1>Удаления</h1>
+        <h1>Отчеты об удалении</h1>
       </div>
       <a class="cabinet-link cabinet-link--quiet" href="{{ base_path }}/meetings">К списку встреч</a>
     </header>
@@ -11,8 +11,8 @@
     <ol class="deletion-index__list" role="list">
       {% for row in rows %}
       <li class="cabinet-card deletion-index__item">
-        <a class="cabinet-link" href="{{ base_path }}/meetings/{{ row.meeting_id }}/deletion-report">Состояние удаления</a>
-        {{ user_time_element(row.created_at) }}
+        <a class="cabinet-link" href="{{ base_path }}/meetings/{{ row.meeting_id }}/deletion-report">Отчет об удалении встречи</a>
+        <span class="muted">от {{ user_time_element(row.created_at) }}</span>
       </li>
       {% endfor %}
     </ol>

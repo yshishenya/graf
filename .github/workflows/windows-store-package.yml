@@ -99,6 +99,11 @@ jobs:
           $identity = '<Identity Name="2brain.pro.GRAF.REC" Publisher="CN=BE57B037-6793-4CC8-A7C2-83C839A8B8EA" Version="' + $env:PACKAGE_VERSION + '" ProcessorArchitecture="x64" />'
           $updated = [regex]::Replace($text, '<Identity\s[^>]*?/>', $identity, 1)
           $updated = [regex]::Replace($updated, '<PublisherDisplayName>[^<]*</PublisherDisplayName>', '<PublisherDisplayName>2brain.pro</PublisherDisplayName>', 1)
+          # Partner Center rejects a package whose Properties/DisplayName is not a
+          # name reserved for this product. Only GRAF.REC is reserved ("GRAF" is
+          # taken), so stamp it here; the committed tester manifest keeps "GRAF".
+          $updated = [regex]::Replace($updated, '<DisplayName>[^<]*</DisplayName>', '<DisplayName>GRAF.REC</DisplayName>', 1)
+          if ($updated -notmatch '<DisplayName>GRAF\.REC</DisplayName>') { throw 'display name stamp failed' }
           if ($updated -notmatch [regex]::Escape($identity)) { throw 'identity stamp failed' }
           if ($updated -notmatch '<PublisherDisplayName>2brain\.pro</PublisherDisplayName>') { throw 'publisher display name stamp failed' }
           [IO.File]::WriteAllText((Resolve-Path $manifest).Path, $updated)

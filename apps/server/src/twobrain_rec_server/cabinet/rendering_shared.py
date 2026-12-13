@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from twobrain_rec_server.cabinet import view_models as cabinet_view_models
 from twobrain_rec_server.cabinet.templates import render_template, trusted_component_html
 from twobrain_rec_server.domain.speaker_turns import UNKNOWN_SPEAKER_LABEL
@@ -127,7 +129,7 @@ UI_TEXT: dict[str, str] = {
     "Risks": "Риски",
     "Share": "Поделиться",
     "Sharing is unavailable for this meeting.": "Поделиться этой встречей сейчас нельзя.",
-    "Speaker lanes are reserved until diarization is available.": "Спикеры появятся после диаризации.",
+    "Speaker lanes are reserved until diarization is available.": "Спикеры появятся, когда мы определим, кто говорит.",
     "Star": "Избранное",
     "Submitted": "Загружено",
     "Summary": "Кратко",
@@ -194,6 +196,47 @@ UI_TEXT: dict[str, str] = {
     "confirm_local_expiry": "подтвердить локальное истечение",
     "Server audio purge requested": "Очистка серверного аудио запрошена",
     "unreachable": "недоступно",
+    "none": "не запрошено",
+    "requested": "запрошено",
+    "deleting": "удаляется",
+    "active purge complete": "данные на сервере удалены",
+    "pending backup expiry": "ждем окончания срока резервных копий",
+    "complete": "завершено",
+    "retryable failed": "нужна повторная попытка",
+    "terminal failed": "не удалось удалить",
+    "post egress limit": "остались копии вне GRAF",
+    "local purge unverified": "очистка на устройстве не подтверждена",
+    "not started": "не начато",
+    "purge requested": "очистка запрошена",
+    "purged": "очищено",
+    "metadata retained": "остались только служебные данные",
+    "observability retained": "остались только служебные записи",
+    "pending expiry": "ждем окончания срока хранения",
+    "delete confirmed": "удаление подтверждено",
+    "delete not supported": "удаление не поддерживается",
+    "unknown": "состояние неизвестно",
+    "not applicable": "не применимо",
+    "local pending": "ждем очистки на устройстве",
+    "local acknowledged": "очищено на устройстве",
+    "local unreachable": "устройство недоступно",
+    "local expiry relied upon": "ждем окончания срока хранения на устройстве",
+    "outside 2brain control": "копии вне GRAF",
+    "Deletion requested": "Удаление запрошено",
+    "Deleting": "Удаляется",
+    "Waiting for backup expiry": "Ждем окончания срока резервных копий",
+    "Deletion complete": "Удаление завершено",
+    "Server purge complete": "Данные на сервере удалены",
+    "Deletion needs retry": "Удаление нужно повторить",
+    "Deletion failed": "Не удалось удалить",
+    "Deletion blocked by policy": "Удаление запрещено правилами",
+    "Post-egress limits remain": "Остались копии вне GRAF",
+    "Local purge unverified": "Очистка на устройстве не подтверждена",
+    "claimed": "взято в работу",
+    "failed": "не удалось",
+    "expired": "срок истек",
+    "denied": "отказано",
+    "skipped": "пропущено",
+    "blocked": "заблокировано",
     "Workspace policy disables this artifact egress.": "Политика рабочего пространства запрещает выгрузку этого файла.",
     "You": "Вы",
 }
@@ -222,6 +265,20 @@ def _ui_text(value: str | None) -> str:
         return _copy_convention(normalized)
     # Остальное — пользовательские данные (имя спикера, название встречи).
     return normalized
+
+
+UI_UNKNOWN_STATE = "Состояние неизвестно"
+_INTERNAL_IDENTIFIER = re.compile(r"^[A-Za-z0-9_.:/ \-]+$")
+
+
+def _ui_state_text(value: str | None) -> str:
+    """Подпись внутреннего состояния; неизвестное английское значение не показываем."""
+    if value is None or value == "":
+        return UI_UNKNOWN_STATE
+    text = _ui_text(value)
+    if _INTERNAL_IDENTIFIER.match(text) and text.casefold() == value.replace("_", " ").casefold():
+        return UI_UNKNOWN_STATE
+    return text
 
 
 def _base_path(embedded: bool) -> str:

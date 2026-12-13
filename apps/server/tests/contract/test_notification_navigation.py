@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 def test_navigation_acknowledges_only_the_opened_revision():
-    script = Path(__file__).resolve().parents[2] / 'src/twobrain_rec_server/cabinet/static/cabinet/cabinet.js'
+    script = Path(__file__).resolve().parents[2] / 'src/twobrain_rec_server/cabinet/static/cabinet/notification-inbox.js'
     harness = r"""
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -97,7 +97,7 @@ const source = require('node:fs').readFileSync(process.argv[1], 'utf8');
 
 
 def test_inbox_clears_revoked_content_and_reopens_important():
-    script = Path(__file__).resolve().parents[2] / 'src/twobrain_rec_server/cabinet/static/cabinet/cabinet.js'
+    script = Path(__file__).resolve().parents[2] / 'src/twobrain_rec_server/cabinet/static/cabinet/notification-inbox.js'
     harness = r"""
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -137,7 +137,7 @@ const source = require('node:fs').readFileSync(process.argv[1], 'utf8');
 
 
 def test_notification_panel_stays_inside_viewport():
-    script = Path(__file__).resolve().parents[2] / 'src/twobrain_rec_server/cabinet/static/cabinet/cabinet.js'
+    script = Path(__file__).resolve().parents[2] / 'src/twobrain_rec_server/cabinet/static/cabinet/notification-inbox.js'
     harness = r"""
 const assert = require('node:assert/strict'), vm = require('node:vm');
 const source = require('node:fs').readFileSync(process.argv[1], 'utf8');

@@ -785,6 +785,97 @@ def _capacity_inputs():
     return capacity, sample, budget, now
 
 
+@pytest.mark.parametrize(
+    ("elapsed", "change", "expected", "reason"),
+    [
+        (86400, "unchanged", "within_limits", None),
+        (86400, "daily_limit", "within_limits", None),
+        (86400, "above_daily_limit", "outside_limits", "daily_growth"),
+        (86400, "forecast_equals_budget", "outside_limits", "headroom_90_days"),
+        (86400, "disk_below_threshold", "outside_limits", "analytics_storage"),
+        (86400, "disk_at_threshold", "within_limits", None),
+        (86400, "archive_decrease", "unknown", "decrease_requires_review"),
+        (86399, "unchanged", "unknown", "interval_under_24h"),
+        (86400, "inventory_changed", "unknown", "samples_not_comparable"),
+        (86400, "filesystem_changed", "unknown", "samples_not_comparable"),
+        (86400, "scope_changed", "unknown", "sample_incomplete"),
+        (86400, "future_sample", "unknown", "sample_time_unverified"),
+    ],
+)
+def test_growth_review_requires_complete_comparable_samples(elapsed, change, expected, reason):
+    capacity, old, _, now = _capacity_inputs()
+    old["measurement_scope"] = "graf-local"
+    old["classes"]["backup_artifacts"] = 100
+    old["analytics_storage_bytes"] = sum(old["classes"].values())
+    new = json.loads(json.dumps(old))
+    new["recorded_at_epoch"] = now + elapsed
+    budget = capacity.INITIAL_CEILING
+    if change == "inventory_changed":
+        new["inventory_version"] = "b" * 64
+    if change == "filesystem_changed":
+        new["filesystems"][0]["identity"] = "c" * 64
+    if change == "scope_changed":
+        new["measurement_scope"] = "posthog"
+    if change == "future_sample":
+        new["recorded_at_epoch"] += 1
+    if change == "disk_below_threshold":
+        new["filesystems"][0]["available_bytes"] = 199
+    if change == "disk_at_threshold":
+        new["filesystems"][0]["available_bytes"] = 200
+    if change == "daily_limit":
+        new["classes"]["events"] += 536870912
+    if change == "above_daily_limit":
+        new["classes"]["events"] += 536870913
+    if change == "forecast_equals_budget":
+        new["classes"]["events"] += 1
+        budget = sum(new["classes"].values()) + 90
+    if change == "archive_decrease":
+        new["classes"]["events"] += 101
+        new["classes"]["backup_artifacts"] -= 100
+    new["analytics_storage_bytes"] = sum(new["classes"].values())
+    result = capacity.review_growth(old, new, now=now + elapsed, expected_scope="graf-local",
+                                    budget_bytes=budget)
+    assert result["growth_review"] == expected
+    assert "capacity_ready" not in result and "budget_accepted" not in result
+    if expected == "unknown":
+        assert result["reason"] == reason
+        assert "daily_growth_bytes" not in result
+    elif expected == "outside_limits":
+        assert reason in result["reasons"]
+    else:
+        assert result["reasons"] == []
+
+
+def test_growth_review_cli_reports_exact_rational_and_does_not_change_samples(tmp_path):
+    _, old, _, now = _capacity_inputs()
+    old["measurement_scope"] = "graf-local"
+    new = json.loads(json.dumps(old))
+    new["recorded_at_epoch"] = now + 86401
+    new["classes"]["events"] += 1
+    new["analytics_storage_bytes"] += 1
+    samples = (tmp_path / "first.json", tmp_path / "last.json")
+    for path, value in zip(samples, (old, new), strict=True):
+        path.write_text(json.dumps(value))
+    original = [path.read_bytes() for path in samples]
+    command = [sys.executable, str(REPO_ROOT / "infra/scripts/posthog-capacity.py"),
+               "--scope", "graf-local", "--growth-baseline", str(samples[0]), "--sample", str(samples[1]),
+               "--growth-budget-bytes", str(128 * 1024**3)]
+    result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=10)
+    assert result.returncode == 0 and result.stderr == ""
+    output = json.loads(result.stdout)
+    assert output["growth_review"] == "within_limits"
+    assert output["daily_growth_bytes"] == {"numerator": 86400, "denominator": 86401}
+    assert output["projected_90_day_bytes"]["denominator"] == 86401
+    assert output["baseline_sha256"] == hashlib.sha256(original[0]).hexdigest()
+    assert output["latest_sha256"] == hashlib.sha256(original[1]).hexdigest()
+    assert [path.read_bytes() for path in samples] == original
+
+    protection = tmp_path / "protection.json"
+    result = subprocess.run([*command, "--protection-state", str(protection)],
+                            capture_output=True, text=True, check=False, timeout=10)
+    assert result.returncode == 2 and not protection.exists()
+
+
 @pytest.mark.parametrize(('available', 'disable', 'host'), [
     (200, False, False), (199, True, False), (100, True, False), (99, True, True),
 ])

@@ -35,7 +35,7 @@ def test_summary_template_and_candidate_routes_are_explicit_and_csrf_protected(c
             "/api/v1/cabinet/meetings/{meeting_id}/summary-candidates/"
             f"{{candidate_id}}/{suffix}"
         )
-        assert schema["paths"][path]["get" if suffix == "preview" else "post"]["deprecated"] is True
+        assert path not in schema["paths"]
 
 
 def test_type_scoped_summary_routes_have_one_click_ensure_and_no_private_controls(client) -> None:

@@ -165,7 +165,7 @@ struct DesktopSupportIncidentActionStrip: View {
                     .font(.caption)
                     .buttonStyle(DesktopWebButtonStyle(.secondary))
                     .accessibilityLabel(DesktopSupportIncidentActionCopy.copyTitle)
-                    .help("Скопировать только безопасную metadata-only сводку.")
+                    .help("Скопировать краткую сводку без звука, текста встречи и личных данных.")
                 }
             }
             .padding(.leading, leadingPadding)

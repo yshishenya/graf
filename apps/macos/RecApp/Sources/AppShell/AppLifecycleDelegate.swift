@@ -187,7 +187,47 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         interfacePreferences.saveWindowFrame(window.frame)
     }
 
+    /// Кто просит завершить приложение: пользователь или система (выход из
+    /// учётной записи, перезагрузка, выключение). Система ответа не ждёт.
+    private var currentQuitOrigin: ApplicationQuitOrigin {
+        let code = NSAppleEventManager.shared().currentAppleEvent?
+            .attributeDescriptor(forKeyword: AEKeyword(ApplicationQuitOrigin.quitReasonKeyword))?
+            .enumCodeValue
+        return ApplicationQuitOrigin.resolve(quitReasonCode: code)
+    }
+
+    /// Спрашивает, завершать ли идущую запись. true — можно выходить.
+    private func confirmQuitDuringRecording() -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = QuitConfirmationPolicy.title
+        alert.informativeText = QuitConfirmationPolicy.message
+        for button in QuitConfirmationPolicy.buttons {
+            let item = alert.addButton(withTitle: button.title)
+            if button.choice == .finishAndQuit { item.hasDestructiveAction = true }
+        }
+        let response = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        let choice = QuitConfirmationPolicy.choice(forAlertResponseIndex: response)
+        AppLog.writeRaw(
+            event: "app_quit_confirmation_answered",
+            detail: "choice=\(choice == .finishAndQuit ? "finish_and_quit" : "keep_recording")"
+        )
+        return QuitConfirmationPolicy.shouldTerminate(after: choice)
+    }
+
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        // Выход во время записи без вопроса остановил бы её молча. Выход по
+        // просьбе системы (выход из учётной записи, перезагрузка) не блокируется.
+        if !terminationReplyPending,
+           QuitConfirmationPolicy.decision(
+               recordingState: trayRecordingState,
+               origin: currentQuitOrigin,
+               relaunchRequested: relaunchAfterTermination
+           ) == .askToFinishRecording {
+            AppLog.writeRaw(event: "app_quit_confirmation_requested", detail: "state=\(trayRecordingState)")
+            guard confirmQuitDuringRecording() else { return .terminateCancel }
+        }
         // Карточка живёт в отдельной панели и иначе остаётся поверх экрана,
         // пока асинхронное завершение приложения ещё не закончено.
         DesktopNotificationPresenter.shared.dismissAllCards()
@@ -392,11 +432,26 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         presentSettingsWindow(reason: "cabinet_unavailable", section: section)
     }
 
+    @objc func startRecordingFromMenu(_: Any?) {
+        guard RecordingMenuState.resolve(DesktopControlModel.shared.snapshot).canStart else { return }
+        AppLog.writeRaw(event: "capture_control.action_dispatched", detail: "source=application_menu action=start")
+        captureCommandFromTray(.start)
+    }
+
     @objc func stopRecordingFromMenu(_: Any?) {
-        let snapshot = DesktopControlModel.shared.snapshot
-        guard !snapshot.stopping, snapshot.active || snapshot.transitioning else { return }
+        guard RecordingMenuState.resolve(DesktopControlModel.shared.snapshot).canStop else { return }
         AppLog.writeRaw(event: "capture_control.action_dispatched", detail: "source=application_menu action=stop")
         _ = DesktopControlModel.shared.send(.stop)
+    }
+
+    @objc func toggleMicrophoneFromMenu(_: Any?) {
+        let state = RecordingMenuState.resolve(DesktopControlModel.shared.snapshot)
+        guard state.canToggleMicrophone else { return }
+        AppLog.writeRaw(
+            event: "capture_control.action_dispatched",
+            detail: "source=application_menu action=\(state.microphoneAction)"
+        )
+        _ = DesktopControlModel.shared.send(state.microphoneAction)
     }
 
     @objc func openGrafMenu(_: Any?) {
@@ -414,7 +469,7 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             presentMainWindow(reason: "capture_control_unavailable")
             let alert = NSAlert()
             alert.messageText = "Управление записью еще не готово"
-            alert.informativeText = "Команда не выполнена. Повторите попытку, когда GRAF откроется."
+            alert.informativeText = "Команда не выполнена. Подождите несколько секунд и повторите."
             alert.addButton(withTitle: "Понятно")
             if let mainWindow { alert.beginSheetModal(for: mainWindow) }
             return
@@ -435,7 +490,7 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             alert.alertStyle = .informational
             alert.messageText = "Проверка обновлений недоступна"
             alert.informativeText = appUpdateController.presentation.message
-                ?? "Эта сборка GRAF не содержит полной доверенной конфигурации обновлений."
+                ?? "Эта сборка GRAF не умеет проверять обновления. Установите свежую версию GRAF вручную."
             alert.addButton(withTitle: "Понятно")
             if let mainWindow {
                 alert.beginSheetModal(for: mainWindow)
@@ -451,9 +506,16 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         if menuItem.action == #selector(focusNotification(_:)) {
             return DesktopNotificationPresenter.shared.card.isVisible
         }
+        if menuItem.action == #selector(startRecordingFromMenu(_:)) {
+            return RecordingMenuState.resolve(DesktopControlModel.shared.snapshot).canStart
+        }
         if menuItem.action == #selector(stopRecordingFromMenu(_:)) {
-            let snapshot = DesktopControlModel.shared.snapshot
-            return !snapshot.stopping && (snapshot.active || snapshot.transitioning)
+            return RecordingMenuState.resolve(DesktopControlModel.shared.snapshot).canStop
+        }
+        if menuItem.action == #selector(toggleMicrophoneFromMenu(_:)) {
+            let state = RecordingMenuState.resolve(DesktopControlModel.shared.snapshot)
+            menuItem.title = state.microphoneTitle
+            return state.canToggleMicrophone
         }
         guard menuItem.action == #selector(checkForUpdates(_:)) else { return true }
         menuItem.title = appUpdateController.presentation.menuItemTitle

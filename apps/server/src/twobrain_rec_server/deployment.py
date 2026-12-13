@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -315,13 +314,6 @@ class SmokeEvidenceRecord(BaseModel):
         if contains_forbidden_evidence_content(markdown):
             raise ValueError("evidence markdown contains forbidden content")
         return markdown
-
-    def write_safe_markdown(self, path: Path) -> Path:
-        markdown = self.safe_markdown()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(markdown, encoding="utf-8")
-        return path
-
 
 def validate_readiness_verdict(verdict: str) -> ReadinessVerdict:
     if verdict in FORBIDDEN_READINESS_VERDICTS:

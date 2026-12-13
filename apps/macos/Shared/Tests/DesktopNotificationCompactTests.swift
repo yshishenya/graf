@@ -298,7 +298,7 @@ final class DesktopNotificationCompactTests: XCTestCase {
         }
         let labels = F277CardTestSupport.labels(view).map(\.stringValue)
         XCTAssertTrue(labels.contains("Встреча в Zoom"))
-        XCTAssertTrue(labels.contains("Запись начнётся через 7 секунд"))
+        XCTAssertTrue(labels.contains("Запись начнётся через 7 секунд. Отсчёт стоит, пока вы на карточке."))
         XCTAssertFalse(labels.joined().contains("%"))
     }
 
@@ -313,7 +313,7 @@ final class DesktopNotificationCompactTests: XCTestCase {
             let label = try XCTUnwrap(F277CardTestSupport.labels(view).first {
                 $0.identifier?.rawValue == "graf.notification.message"
             })
-            XCTAssertEqual(label.stringValue, "Запись начнётся через 7 секунд")
+            XCTAssertEqual(label.stringValue, "Запись начнётся через 7 секунд. Отсчёт стоит, пока вы на карточке.")
             let font = try XCTUnwrap(label.font)
             XCTAssertGreaterThanOrEqual(font.pointSize, 22.4)
             let cell = try XCTUnwrap(label.cell)

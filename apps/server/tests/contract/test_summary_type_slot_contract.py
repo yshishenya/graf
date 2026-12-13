@@ -26,6 +26,7 @@ QUERY_OWNER_CLASSES = {
     "apps/server/scripts/cleanup_smoke_artifacts.py": "test_cleanup",
     "apps/server/src/twobrain_rec_server/cli/summary_slots.py": "operator_metadata_reconciliation",
     "apps/server/src/twobrain_rec_server/api/cabinet.py": "api_read_and_candidate_compatibility",
+    "apps/server/src/twobrain_rec_server/api/cabinet_summary.py": "api_read_and_candidate_compatibility",
     "apps/server/src/twobrain_rec_server/api/schemas.py": "api_contract",
     "apps/server/src/twobrain_rec_server/cabinet/egress.py": "egress_read",
     "apps/server/src/twobrain_rec_server/cabinet/summary_autosend.py": "explicit_auto_current_slot_readiness",
@@ -161,7 +162,7 @@ def test_summary_lifecycle_keeps_result_generation_source_and_catalog_orthogonal
 
 
 def test_summary_contract_has_no_mandatory_accept_or_reject_surface() -> None:
-    cabinet_source = (RUNTIME_ROOT / "api/cabinet.py").read_text(encoding="utf-8")
+    cabinet_source = (RUNTIME_ROOT / "api/cabinet_summary.py").read_text(encoding="utf-8")
     browser_source = (
         RUNTIME_ROOT / "cabinet/static/cabinet/cabinet.js"
     ).read_text(encoding="utf-8")
@@ -169,9 +170,8 @@ def test_summary_contract_has_no_mandatory_accept_or_reject_surface() -> None:
         RUNTIME_ROOT / "cabinet/templates/cabinet/pages/meeting_detail_content.html"
     ).read_text(encoding="utf-8")
 
-    assert 'operation_id="deprecatedAcceptSummaryCandidate"' in cabinet_source
-    assert 'operation_id="deprecatedRejectSummaryCandidate"' in cabinet_source
-    assert 'code="summary_candidate_deprecated"' in cabinet_source
+    assert "summary-candidates/{candidate_id}/accept" not in cabinet_source
+    assert "summary-candidates/{candidate_id}/reject" not in cabinet_source
     assert '/summary-candidates/${candidate.candidate_id}/${accept ? "accept" : "reject"}' not in browser_source
     assert "data-summary-candidate-preview" not in meeting_template
     assert 'text: "Использовать"' not in browser_source

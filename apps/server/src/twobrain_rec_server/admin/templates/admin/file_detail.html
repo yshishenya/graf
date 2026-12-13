@@ -1,21 +1,23 @@
 {% extends "admin/base.html" %}
 
 {% block subtitle %}
-  <p class="admin-subtitle">{{ view.workspace_name }} · роль: {{ view.actor_role }}</p>
+  <p class="admin-subtitle">{{ view.workspace_name }} · роль: {{ role_labels.get(view.actor_role, view.actor_role) }}</p>
 {% endblock %}
 
 {% block content %}
+  {% set owner_name = name_or_id(view.user_names, view.file.owner_user_id) %}
+  {% set meeting_title = view.file.title or "Без названия" %}
   <section class="admin-panel">
     <h2>Файл встречи</h2>
     <dl class="admin-metrics">
-      <div><dt>Встреча</dt><dd>{{ view.file.meeting_id }}</dd></div>
-      <div><dt>Владелец</dt><dd>{{ view.file.owner_user_id }}</dd></div>
-      <div><dt>Название</dt><dd>{{ view.file.title or "Без названия" }}</dd></div>
-      <div><dt>Длительность, сек</dt><dd>{{ view.file.duration_seconds }}</dd></div>
-      <div><dt>Размер, байт</dt><dd>{{ view.file.total_size_bytes }}</dd></div>
-      <div><dt>Обработка</dt><dd>{{ view.file.processing_state }}</dd></div>
-      <div><dt>Удаление</dt><dd>{{ view.file.deletion_state }}</dd></div>
-      <div><dt>Доступ</dt><dd>{{ view.file.access.outcome }}</dd></div>
+      <div><dt>Название</dt><dd>{{ meeting_title }}</dd></div>
+      <div><dt>Идентификатор встречи</dt><dd>{{ view.file.meeting_id }}</dd></div>
+      <div><dt>Владелец</dt><dd><a href="/admin/users/{{ view.file.owner_user_id }}">{{ owner_name }}</a></dd></div>
+      <div><dt>Длительность</dt><dd>{{ format_duration(view.file.duration_seconds) }}</dd></div>
+      <div><dt>Размер</dt><dd>{{ format_bytes(view.file.total_size_bytes) }}</dd></div>
+      <div><dt>Обработка</dt><dd>{{ admin_label("processing", view.file.processing_state) }}</dd></div>
+      <div><dt>Удаление</dt><dd>{{ admin_label("deletion", view.file.deletion_state) }}</dd></div>
+      <div><dt>Доступ</dt><dd>{{ admin_label("access", view.file.access.outcome) }}</dd></div>
     </dl>
   </section>
   <section class="admin-panel">
@@ -24,14 +26,14 @@
       {% if view.file.actions.review %}
         <form method="post" action="/admin/files/{{ view.file.meeting_id }}/review-access">
           <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
-          <button type="submit">Открыть review</button>
+          <button type="submit">Открыть просмотр встречи</button>
         </form>
       {% else %}
-        <button type="button" disabled>Review недоступен</button>
+        <button type="button" disabled>Просмотр недоступен</button>
       {% endif %}
       {% for state in view.file.egress %}
         {% if state.action == "download" and state.state == "available" %}
-          <a class="admin-button" href="/api/v1/admin/files/{{ view.file.meeting_id }}/downloads/{{ state.artifact_class }}">Скачать {{ state.artifact_class }}</a>
+          <a class="admin-button" href="/api/v1/admin/files/{{ view.file.meeting_id }}/downloads/{{ state.artifact_class }}">Скачать: {{ admin_label("artifact", state.artifact_class) | lower }}</a>
         {% endif %}
       {% endfor %}
       {% if view.file.actions.export %}
@@ -42,47 +44,52 @@
               <input type="hidden" name="artifact_classes" value="{{ state.artifact_class }}">
             {% endif %}
           {% endfor %}
-          <button type="submit">Создать export</button>
+          <button type="submit">Собрать пакет для выгрузки</button>
         </form>
       {% else %}
-        <button type="button" disabled>Export недоступен</button>
+        <button type="button" disabled>Выгрузка недоступна</button>
       {% endif %}
     </div>
   </section>
-  <section class="admin-panel">
-    <h2>Удаление</h2>
+  <section class="admin-panel admin-panel--danger" aria-labelledby="file-delete-title">
+    <h2 id="file-delete-title">Опасная зона: удаление встречи</h2>
     <p class="admin-empty">Удаление касается только данных, которыми управляет GRAF.</p>
     {% if view.file.actions.delete %}
+      <p class="admin-danger-text" id="file-delete-consequences">
+        Встреча «{{ meeting_title }}» (владелец: {{ owner_name }}, размер: {{ format_bytes(view.file.total_size_bytes) }}) будет удалена без возможности восстановления.
+        Резервные копии на сервере исчезнут только после окончания срока их хранения. Копии на устройствах GRAF попросит удалить, но подтвердить это может только само устройство.
+      </p>
       <form class="admin-form admin-form--inline" method="post" action="/admin/files/{{ view.file.meeting_id }}/deletion-requests">
         <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
         <label>Причина
           <select name="reason_code" required>
-            <option value="user_request">user_request</option>
-            <option value="retention_expired">retention_expired</option>
-            <option value="policy_blocked">policy_blocked</option>
+            {% for code, title in deletion_reason_choices %}
+              <option value="{{ code }}">{{ title }}</option>
+            {% endfor %}
           </select>
         </label>
         <label class="admin-checkbox">
-          <input type="checkbox" name="confirm" value="true" required>
+          <input type="checkbox" name="confirm" value="true" required aria-describedby="file-delete-consequences">
           Подтверждаю удаление в границах GRAF
         </label>
-        <button type="submit">Запросить удаление</button>
+        <button type="submit" class="admin-button--danger">Удалить встречу</button>
       </form>
     {% else %}
       <p class="admin-empty">Удаление уже активно или недоступно для этой встречи.</p>
     {% endif %}
   </section>
   <section class="admin-panel">
-    <h2>Состояния артефактов</h2>
+    <h2>Состояния файлов</h2>
     <table class="admin-table">
-      <thead><tr><th>Артефакт</th><th>Состояние</th><th>Действие</th><th>Причина</th></tr></thead>
+      <caption class="sr-only">Состояния файлов встречи</caption>
+      <thead><tr><th scope="col">Файл</th><th scope="col">Состояние</th><th scope="col">Действие</th><th scope="col">Причина</th></tr></thead>
       <tbody>
         {% for state in view.file.egress %}
           <tr>
-            <td>{{ state.artifact_class }}</td>
-            <td>{{ state.state }}</td>
-            <td>{{ state.action }}</td>
-            <td>{{ state.reason or "" }}</td>
+            <td>{{ admin_label("artifact", state.artifact_class) }}</td>
+            <td>{{ admin_label("egress_state", state.state) }}</td>
+            <td>{{ admin_label("egress_action", state.action) }}</td>
+            <td>{{ reason_label(state.reason) if state.reason else "" }}</td>
           </tr>
         {% endfor %}
       </tbody>

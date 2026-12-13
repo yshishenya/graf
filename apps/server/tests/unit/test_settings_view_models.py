@@ -258,7 +258,9 @@ def test_session_compact_time_uses_local_calendar_without_claiming_online() -> N
 def test_settings_navigation_groups_have_one_canonical_home() -> None:
     from twobrain_rec_server.cabinet.view_models import settings_category_navigation
     items = settings_category_navigation(embedded=True)
-    assert [item.id for item in items] == ["account", "workspace", "billing", "recording", "summaries", "calendar", "notifications"]
-    assert [item.group_label for item in items] == ["Личное", "Рабочее пространство", "Рабочее пространство", "Встречи", "Встречи", "Встречи", "Приложение"]
+    assert [item.id for item in items] == ["account", "referrals", "fair-use", "workspace", "billing", "recording", "summaries", "calendar", "notifications"]
+    assert [item.group_label for item in items] == ["Личное", "Личное", "Личное", "Рабочее пространство", "Рабочее пространство", "Встречи", "Встречи", "Встречи", "Приложение"]
     assert items[0].href == "/desktop/settings/account"
-    assert items[2].href == "/billing"
+    assert items[1].href == "/referrals"
+    assert items[2].href == "/desktop/account/fair-use"
+    assert items[4].href == "/billing"
