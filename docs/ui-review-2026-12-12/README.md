@@ -192,7 +192,7 @@ Windows-среде.
 
 ## 9. Что исправлено после ревью (2026-12-12)
 
-Правки лежат в рабочей копии, не закоммичены. Каждая часть проверена своими тестами; живая проверка в приложениях ещё нужна (см. ниже).
+Правки слиты в master в PR 8319 (Feature 305, коммит слияния `0f3329dbb`). Каждая часть проверена своими тестами; часть живой проверки в GRAF Dev сделана (журнал в `specs/305-ui-review-fixes/validation.md`), остальное см. ниже. Построчный статус каждой находки ревью — в разделе 10.
 
 ### Админка (`apps/server/.../admin/**`)
 Исправлены B1–B18, B20, B22, B24:
@@ -226,17 +226,101 @@ Windows-среде.
 
 ### Приложение macOS (`apps/macos/**`)
 Русская локализация меню системы (`CFBundleLocalizations`), новое меню «Запись» (⇧⌘R, ⇧⌘S, ⇧⌘M), ⌘W, тексты «Нужна помощь», «Биллинг» → «Оплата», «Локальный кэш» → «Локальные копии», склонения числительных, «Записывать после отсчёта» вместо «Спрашивать», отдельное состояние «сервер недоступен», таймер ч:мм:сс, контраст значка остановки.
-Не сделано: отсчёт не ставится на паузу при наведении, подтверждение ⌘Q во время записи, значок в Dock, замена NativeSettingsComboBox.
+Также сделано: подтверждение при ⌘Q во время записи (`QuitConfirmationPolicy`), пауза отсчёта «Записывать после отсчёта» при наведении и фокусе (срок 8 секунд не менялся).
+Не сделано: значок в Dock, меню «Справка» (пока некуда вести), замена NativeSettingsComboBox.
 
 ### Приложение Windows (`apps/windows/**`)
 Только тексты: при выключенном микрофоне — «Идёт запись · микрофон выключен»; кнопки и пункты меню «Включить/Выключить микрофон». Собрать и проверить на Windows здесь нельзя; длинная подпись кнопки может не поместиться в панели.
 
 ### Что нужно проверить глазами после установки
-1. macOS: русское системное меню, меню «Запись» в разных состояниях, ⌘W, текст при недоступном сервере (установка только через `dev-harness` в GRAF Dev).
+1. macOS: русское системное меню, меню «Запись», ⌘W, ⌘Q во время записи и выключение микрофона проверены в GRAF Dev (`validation.md`). Не проверено вживую: карточка «Записывать после отсчёта» (пауза при наведении, подсказка у флажка) и текст при недоступном сервере (установка только через `dev-harness` в GRAF Dev).
 2. Windows: подписи кнопки и трея.
-3. Кабинет и админка в браузере: браузерные тесты (Playwright) не запускались, JS-тесты правились без запуска.
+3. Кабинет и админка в браузере: браузерные тесты (Playwright) позже прогнаны с установленным Playwright и прошли (`validation.md`), но взглядом в браузере окно «Поделиться», окно загрузки и стрелка «назад» не проверены.
 
 ### Конфликты со спецификациями и решения владельца
 - Спецификация F294 всё ещё называет состояние `failed` «Нужна помощь», в коде теперь «Запись остановилась с ошибкой».
-- Веб-кабинет ещё пишет «Биллинг», приложение macOS — «Оплата».
+- Слово «Биллинг» убрано: и в веб-кабинете, и в приложении macOS теперь «Оплата» (поиск по коду на master пуст).
 - Не менялись по решению владельца: 8-секундный отсчёт, предзаполненное согласие на автосписание, написание «ГРАФ/GRAF».
+
+---
+
+## 10. Статус находок
+
+Проверено по коду и тестам master на коммите `da49fcef3` (после слияния PR 8319). Раздел 9 не принимался на веру:
+каждая строка ниже подтверждена поиском по коду. Единица счёта — каждая пронумерованная строка таблицы раздела 1
+(П1–П12) и каждый пункт разделов 2–5 (Д, У, Х, Н). Раздел 6 (решения владельца) и раздел 7 («в порядке») находками не считаются.
+
+Статусы:
+- «исправлено» — есть место в коде и тест (или явно «тест не нужен: только текст»);
+- «отложено по решению владельца» — владелец решил так сам;
+- «ждёт проверки владельцем» — исправление есть в коде, но подтвердить его можно только на реальной системе (Windows, карточка отсчёта вживую, глазами в браузере);
+- «не сделано, решения владельца нет» — не сделано и владелец это не откладывал. Пометка «частично» в таблице значит, что часть пункта сделана, а названная часть — нет.
+
+### а) Итог
+
+| Статус | Число |
+|---|---|
+| исправлено | 26 |
+| отложено по решению владельца | 2 |
+| ждёт проверки владельцем | 5 |
+| не сделано, решения владельца нет | 19 |
+| **Всего находок** | **52** |
+
+### б) По каждой находке
+
+Префиксы: П — раздел 1, Д — «Доработать», У — «Упростить», Х — «Убрать», Н — «Добавить». Пути без начала `apps/server/src/twobrain_rec_server/` даны от него; тесты сервера — от `apps/server/`, тесты macOS — от `apps/macos/`.
+
+| № | Находка | Статус | Доказательство (файл:строка / тест) |
+|---|---|---|---|
+| П1 | Админка: «Сохранить» роль и статус падает с 500 | исправлено | `admin/web.py:780` (`target_user_id=user_id`); тест `tests/integration/test_admin_web_forms.py:114` |
+| П2 | Админка: «Не ВКС» и «Проверить» без CSRF-токена | исправлено | `admin/templates/admin/meeting_detection.html:45,54`; тест `tests/integration/test_admin_web_forms.py:130` |
+| П3 | Список встреч молча обрывается на 50 | исправлено | `cabinet/rendering.py:87-88,980-1005`; тест `tests/unit/test_cabinet_web_shell.py:924` |
+| П4 | Windows: «Запись на паузе», хотя системный звук идёт | ждёт проверки владельцем | Только строки: `apps/windows/RecApp/Shell/RecordingIndicator.cpp:13`, `AppMain.cpp:1117-1118,3808-3810`, `Shell/WindowsTray.cpp:514,583`. Windows здесь не собирается и не запускается (`specs/305-ui-review-fixes/validation.md`) |
+| П5 | Оплата: галка автосписаний отмечена заранее; мелкий бледный текст условий | отложено по решению владельца | Галка осталась по решению владельца: `cabinet/templates/cabinet/pages/billing_checkout_content.html:80`. Подача на лендинге исправлена: `public/templates/public/landing.html:324`, `public/static/public/landing.css:223`; тесты `tests/contract/test_public_landing_contract.py:207,214` |
+| П6 | macOS без русской локализации | исправлено | `apps/macos/Scripts/build-dev-app.sh:112-117`, `apps/macos/Installer/Scripts/build-local-installer.sh:397-402`; тест `Shared/Tests/DevChannelPackagingTests.swift:88-96`; живая проверка меню в GRAF Dev записана в `validation.md` |
+| П7 | Админка: блокировка и понижение владельца без подтверждения | исправлено | `admin/templates/admin/user_detail.html:17-60`, `admin/web.py:765-775`; тесты `tests/integration/test_admin_web_forms.py:293,308` |
+| П8 | Админка: нет результата действия, JSON-ошибки, аудит без «кто», светлая тема | исправлено | `admin/presentation.py`, `admin/templates/admin/audit.html:70`; тесты `tests/integration/test_admin_web_forms.py:308,332,512`, `tests/unit/test_admin_presentation.py:113` |
+| П9 | Закрытие аккаунта не говорит, что будет с данными | исправлено | `cabinet/templates/cabinet/pages/settings_account_content.html:151-152`; тест не нужен: только текст (привязка текста к полю: `tests/contract/test_settings_ui_contract.py:285-289`) |
+| П10 | Окно «Поделиться» в три уровня раскрытий | исправлено | `cabinet/templates/cabinet/fragments/meeting_share.html:31-60` (два блока, срок ссылки виден сразу); тест `tests/contract/test_recording_share_ui_contract.py:16-23` |
+| П11 | Меню профиля: десять отключённых пунктов | исправлено | `cabinet/templates/cabinet/components/sections.html:56-80`; тест `tests/unit/test_cabinet_web_shell.py:1676-1695` (в `test_feature_159_download_and_profile_surface_contract_is_surface_aware`) |
+| П12 | Вход: «скоро»-кнопки, неработающий «SSO», подпись про Яндекс и VK | исправлено | `cabinet/templates/cabinet/auth/login.html:34,54`, `auth/_providers.html:12-15`, `cabinet/auth_rendering.py:92`; тесты `tests/unit/test_cabinet_web_shell.py:2320-2338,2341` |
+| Д1 | Единый красный индикатор записи | не сделано, решения владельца нет | Правок нет: активная запись по-прежнему зелёная (`apps/macos/RecApp/Sources/Capture/CaptureStatusItem.swift:143-149`), точка в строке меню красная (`Calendar/CalendarTray.swift:594`) |
+| Д2 | Меню-бар не говорит об ограничении записи | исправлено | `apps/macos/RecApp/Sources/Calendar/CalendarTray.swift:32-39`; тест `Shared/Tests/AppShellBehaviorTests.swift:85-99` |
+| Д3 | «Нужна помощь» для четырёх разных ситуаций | исправлено | `apps/macos/RecApp/Sources/Capture/RecordingBlockerPresentation.swift:23-43`; тест `Shared/Tests/CaptureStatusPresentationTests.swift:23-38` |
+| Д4 | Запись короче 30 секунд молча удаляется | не сделано, решения владельца нет | Сообщение по-прежнему приходит только после остановки: `apps/macos/RecApp/Sources/AppShell/ContentView.swift:2783`, `Notifications/DesktopNotificationPresenter.swift:41`; предупреждения во время записи нет |
+| Д5 | Windows: один значок в трее для всех состояний | не сделано, решения владельца нет | `apps/windows/RecApp/Shell/WindowsTray.cpp:644`, `apps/windows/RecApp/GrafWindowsApp.rc:3` (один ресурс значка) |
+| Д6 | Windows: нет первого запуска для доступа к микрофону | не сделано, решения владельца нет | Окно открывается только по кнопке: `apps/windows/RecApp/AppMain.cpp:1215,2620` |
+| Д7 | Windows: тексты обновлений на языке приёмки, сырые ID | не сделано, решения владельца нет | `apps/windows/RecApp/Shell/WindowsAppUpdateController.cpp:376,387-388`; `apps/windows/RecApp/AppMain.cpp:1700-1704` без изменений |
+| Д8 | Автозапись: название «Спрашивать», пауза отсчёта, время для VoiceOver | ждёт проверки владельцем | Сделано: `apps/macos/Shared/Sources/MeetingDetection/MeetingDetectionModels.swift:477`, `RecApp/Sources/Notifications/DesktopNotificationCardPresenter.swift:85-97,183-188,475-486`; тесты `Shared/Tests/DesktopNotificationPromptLifecycleTests.swift:119,148,192`. Живая карточка не проверялась (`validation.md`). Срок 8 секунд, а с ним и удлинение для VoiceOver, не менялись по решению владельца |
+| Д9 | «Для всех приложений: Всегда» без пояснения | исправлено | `apps/macos/RecApp/Sources/MeetingDetection/MeetingDetectionSettingsView.swift:11-24,115-123`; тест `Shared/Tests/AppControlAccessibilityTests.swift:491-511` |
+| Д10 | Флажок «Запомнить выбор» не говорит, что запомнится | ждёт проверки владельцем | `apps/macos/RecApp/Sources/Notifications/DesktopNotificationCardPresenter.swift:70-78` (подсказка `checkboxHelp`); видна только на живой карточке, отдельного теста нет |
+| Д11 | macOS: любая ошибка как «Проверьте интернет»; пусто вместо «Загружаем…» | исправлено | `apps/macos/RecApp/Sources/Cabinet/DesktopCabinetState.swift:10,32,149,382-388`, `Cabinet/DesktopCabinetWorkspaceView.swift:8,148`; тесты `Shared/Tests/DesktopCabinetWorkspaceTests.swift:2214,2236` |
+| Д12 | Escape сворачивает боковую панель, закрывая другое окно | исправлено | `cabinet/static/cabinet/cabinet.js:7876-7892`; тест `tests/contract/test_cabinet_static_assets_contract.py:5233` (проверки на строках 5265-5268) |
+| Д13 | Список опрашивается раз в секунду, поиск мигает | не сделано, решения владельца нет | Частично: опрос реже, 1, 3, 10 с (`cabinet/rendering.py:94-99,1175`), теста на смену интервала нет. Мигание поиска не трогали (`cabinet/templates/cabinet/pages/meeting_list_content.html:17`) |
+| Д14 | Загрузка файла: «B/KB/MB», секунды, ошибки без причины и лимита | ждёт проверки владельцем | `cabinet/static/cabinet/cabinet.js:7142-7155,7625-7650`, `cabinet/rendering.py:1119-1143`, `cabinet/templates/cabinet/fragments/manual_upload.html:29-30`. Поведение в браузере тестами не закрыто, есть только проверка наличия текста: `tests/contract/test_cabinet_static_assets_contract.py:4607,4673`. Основание 1000 — решение владельца |
+| Д15 | «‹» на странице встречи теряет поиск и фильтр | ждёт проверки владельцем | `cabinet/static/cabinet/cabinet.js:9287-9305`; автотеста нет, нужна проверка в браузере |
+| Д16 | Опасные действия через системный `window.confirm` | не сделано, решения владельца нет | Остался: `cabinet/static/cabinet/summary-sharing.js:139,150,275,282`, `cabinet.js:5337,7094`, `settings-autosave.js:218` |
+| Д17 | Лендинг: в первом экране нет снимка продукта | не сделано, решения владельца нет | `public/templates/public/landing.html:158-165` — по-прежнему три текстовых пункта |
+| Д18 | Лендинг: «Скачать» рядом с «Оплата временно недоступна», непонятный «Личный» | исправлено | `public/templates/public/landing.html:312-324`; тест `tests/unit/test_public_landing.py:321` (строки 346-353) |
+| Д19 | Лендинг: первым идёт юридический ответ про Google Calendar | исправлено | `public/templates/public/landing.html:337-344` (вопрос стал последним); тест `tests/unit/test_public_landing.py:207-225` |
+| Д20 | Страница скачивания: установщик, «Открыть приложение», разрешения, версия и размер, «скоро» | не сделано, решения владельца нет | Частично. Сделано: «Скачать для macOS», пояснение к «Открыть приложение», блок про разрешения, Linux убран (`public/templates/public/download.html`; тест `tests/contract/test_public_landing_contract.py:84`). Нет версии и размера (сервер их не отдаёт); «Windows — скоро» остался (`download.html:155-159`) |
+| Д21 | Лендинг: мелкий текст 3,5:1 и 9 px | исправлено | `public/static/public/landing.css:217,223,240`; тесты `tests/contract/test_public_landing_contract.py:207,214` |
+| У1 | Состояние записи в пяти местах вместо трёх | не сделано, решения владельца нет | Правок нет: оформление в `CaptureStatusItem.swift`, `Calendar/CalendarTray.swift`, `Cabinet/DesktopMeetingShellView.swift` не объединялось |
+| У2 | «Профиль» и «Безопасность» — одна страница | исправлено | `cabinet/web_routes/settings.py:1345-1349`; тест `tests/integration/test_settings_ia_flow.py:94-102` |
+| У3 | «Тариф и оплата» и «Подписка» дублируют друг друга | отложено по решению владельца | `specs/305-ui-review-fixes/tasks.md:16` (T004, issue 8313): отдельная фича F306, PR 8339. В master обе страницы на месте: `cabinet/templates/cabinet/pages/billing_overview_content.html`, `billing_subscription_content.html` |
+| У4 | Четыре пути к экспорту и скачиванию | исправлено | `cabinet/templates/cabinet/fragments/meeting_governance.html:11,94`, `meeting_share.html:88`; тесты `tests/unit/test_cabinet_web_shell.py:3680-3711`, `tests/contract/test_meeting_sharing_contract.py:67,96` |
+| У5 | Выпадающий список на 579 строк | не сделано, решения владельца нет | `apps/macos/RecApp/Sources/Settings/NativeSettingsComboBox.swift` — по-прежнему 579 строк; используется в `MeetingDetection/MeetingDetectionSettingsView.swift:124` |
+| У6 | Логика оплаты размазана по условиям шаблона | не сделано, решения владельца нет | `cabinet/templates/cabinet/pages/billing_overview_content.html` — по-прежнему 133 строки с ветвлениями; код F306 в master не вошёл |
+| У7 | Админка: форма приглашения, фильтры по кодам, байты и секунды | исправлено | `admin/templates/admin/users.html:69-70`, `admin/templates/admin/files.html`, `admin/presentation.py`; тесты `tests/integration/test_admin_web_forms.py:349,491,538,554`, `tests/unit/test_admin_presentation.py:47-71` |
+| Х1 | Десять заглушек в меню профиля; «скоро» на входе | исправлено | Как П11 и П12: `cabinet/templates/cabinet/components/sections.html:56-80`, `auth/_providers.html:12-15`; тесты `tests/unit/test_cabinet_web_shell.py:1676-1695,2320-2338` |
+| Х2 | Мёртвый «SSO» | исправлено | `cabinet/templates/cabinet/auth/login.html`; тест `tests/unit/test_cabinet_web_shell.py:2330` («SSO» нет на странице) |
+| Х3 | macOS: ветка `.card`, шапка, `NativeShellInvariant` | не сделано, решения владельца нет | Частично. `.card` и шапка удалены (`apps/macos/RecApp/Sources/Cabinet/DesktopCabinetWorkspaceView.swift`, PR 8319). `NativeShellInvariant` остался: `Cabinet/DesktopCabinetState.swift:190` |
+| Х4 | Кабинет: ~40 неиспользуемых CSS-классов, JS-переменные, `calendar-quick-stats`, дубль светлой палитры | не сделано, решения владельца нет | Частично. Из `cabinet.css` убрано 371 строка (PR 8319), но `calendar-quick-stats` остался (`cabinet/templates/cabinet/fragments/calendar_settings.html:91`, `cabinet/static/cabinet/cabinet.css:3436`), светлая палитра `cabinet.css:95-162` на месте |
+| Х5 | Постоянное «всё готово» и дубль совета про микрофон | исправлено | `apps/macos/RecApp/Sources/Capture/CaptureControlViewCore.swift:126,316-330`; тесты `Shared/Tests/InterfaceCopyReviewTests.swift` (`testReadinessLineIsShownOnlyWhenSomethingNeedsFixing`, `testMicrophoneAdviceIsNotRepeatedWhenTheErrorBannerAlreadyHasIt`) |
+| Н1 | «Показать ещё» и подпись «Показаны последние 50» | исправлено | `cabinet/rendering.py:980-1005`; тесты `tests/unit/test_cabinet_web_shell.py:924`, `tests/contract/test_notifications_ui_contract.py:87` |
+| Н2 | macOS: меню «Запись», ⌘W, «Справка», ⌘Q при записи, значок в Dock | не сделано, решения владельца нет | Частично. Сделано: `apps/macos/RecApp/Sources/AppShell/AppMenuBuilder.swift:83-110,160`, `AppShell/QuitConfirmationPolicy.swift`, `AppShell/AppLifecycleDelegate.swift:200-210`; тесты `Shared/Tests/AppMenuBuilderTests.swift:36,59`, `QuitConfirmationPolicyTests.swift:7`. Нет меню «Справка» (осознанно: `AppMenuBuilderTests.swift:78`, некуда вести) и значка в Dock |
+| Н3 | Поиск по расшифровке; переименование спикера прямо в тексте | не сделано, решения владельца нет | В коде нет: на странице встречи поиска по расшифровке нет, спикера можно переименовать только в отдельной форме (`cabinet/web_routes/speakers.py`) |
+| Н4 | Единый диалог подтверждения; справка по горячим клавишам плеера | не сделано, решения владельца нет | `window.confirm` остался (см. Д16); справки по клавишам в шаблонах и скриптах нет |
+| Н5 | Windows: защита от выключения, запуск при входе, кнопка микрофона в компактной панели | не сделано, решения владельца нет | Поиск по `apps/windows` и `apps/macos` на `WM_QUERYENDSESSION`, `ShutdownBlockReasonCreate`, `startupTask`, `SMAppService` пуст; компактная панель без микрофона: `apps/windows/RecApp/AppMain.cpp:1292-1295` |
+| Н6 | Админка: сообщения, пустые состояния, «Показано N из M», «Сбросить», «В кабинет», «Выйти» | не сделано, решения владельца нет | Частично. Сделано: `admin/templates/admin/base.html:49,53`, `files.html:87-91`, `audit.html:96`; тесты `tests/integration/test_admin_web_forms.py:211,491,512`. Нет «Выйти» |
+| Н7 | «Опасная зона» при удалении встречи | исправлено | `admin/templates/admin/file_detail.html:54-74`; тест `tests/integration/test_admin_web_forms.py:451` |
