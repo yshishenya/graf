@@ -233,6 +233,35 @@ class ResultInspectionSession(ResultProjectionSession):
         super().__init__(db, deadline)
         self._account_source = None
         self._ready = False
+        self._binding_read = False
+
+    async def read_runtime_binding(self):
+        """Read the actual cluster, database, schema and clock from this snapshot.
+
+        One fixed statement, once, before any account is bound. The server compares
+        it to its own expectations and the operator receipt; it is never an input.
+        """
+        self.checkpoint()
+        if not self._ready or self._binding_read or self._account_source is not None:
+            self._refuse()
+        self._binding_read = True
+        statement = text("""
+            SELECT pg_catalog.current_database() AS db_name, d.oid::bigint AS db_oid,
+                   c.system_identifier::text AS cluster_id, a.version_num AS schema_revision,
+                   pg_catalog.clock_timestamp() AS db_now
+            FROM pg_catalog.pg_database AS d
+            CROSS JOIN pg_catalog.pg_control_system() AS c
+            CROSS JOIN public.alembic_version AS a
+            WHERE d.datname = pg_catalog.current_database()
+        """)
+        await self.db.run_sync(lambda _: self._limit_statement())
+        with self._permit(statement):
+            result = await self._async_connection.execute(statement)
+        rows = result.mappings().all()
+        self.checkpoint()
+        if len(rows) != 1:
+            self._refuse()
+        return dict(rows[0])
 
     async def start(self):
         await super().start()

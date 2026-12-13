@@ -233,7 +233,10 @@ def test_get_never_signs_a_fresh_version_for_the_previous_render(
     _run(postgres_seeded_database_url, scenario, pool_size=3)
 
 
-def test_real_closed_period_keeps_the_page_and_refuses_both_post_branches(postgres_seeded_database_url):
+def test_real_closed_period_keeps_the_page_and_refuses_both_post_branches(postgres_seeded_database_url, monkeypatch):
+    # No operator receipt location: the real period context cannot open.
+    monkeypatch.delenv("GRAF_PRODUCT_ACTIVATION_STATE_FILE")
+
     async def scenario(engine):
         from dataclasses import replace
 

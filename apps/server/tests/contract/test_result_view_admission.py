@@ -161,9 +161,15 @@ def test_unowned_period_session_is_refused_before_verifier(postgres_seeded_datab
     _run(postgres_seeded_database_url, scenario)
 
 
-def test_real_context_is_absent_even_if_test_legal_gate_is_open(
-    postgres_seeded_database_url,
+@pytest.mark.parametrize("missing", [
+    "GRAF_PRODUCT_ACTIVATION_STATE_FILE", "GRAF_PRODUCT_ACTIVATION_OWNER_UID",
+    "GRAF_DEV_SOURCE_SHA", "GRAF_PRODUCT_ACTIVATION_IMAGE_ID",
+])
+def test_real_context_is_closed_without_the_operator_binding_even_if_test_legal_gate_is_open(
+    postgres_seeded_database_url, monkeypatch, missing,
 ):
+    monkeypatch.delenv(missing)
+
     async def scenario(sessions):
         called = False
 
