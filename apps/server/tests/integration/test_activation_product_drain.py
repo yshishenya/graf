@@ -1007,13 +1007,20 @@ def test_native_runtime_database_preflight_full_schema(
                     (operator.ActivationHold, ReplayHold, LegalBasisLifecycleError, RuntimeError)
                 ):
                     await operation()
-            assert (
-                await admin.fetchval(
-                    "SELECT count(*) FROM pg_stat_activity "
-                    "WHERE application_name='graf-activation-preflight'"
+            # The server finishes a cancelled or closed session asynchronously, so wait
+            # for the condition itself (bounded) instead of reading it once.
+            # (So this proves the session goes away shortly after the operator returns.)
+            settle_until = time.monotonic() + 10
+            while True:
+                leftover = await admin.fetch(
+                    "SELECT state, wait_event_type, left(query, 60) AS query "
+                    "FROM pg_stat_activity WHERE application_name='graf-activation-preflight'"
                 )
-                == 0
-            )
+                if not leftover or time.monotonic() >= settle_until:
+                    break
+                await asyncio.sleep(0.05)
+            # A leftover row is shown with its state, so a stuck backend is visible.
+            assert not leftover, [dict(row) for row in leftover]
         finally:
             if locker is not None:
                 try:
