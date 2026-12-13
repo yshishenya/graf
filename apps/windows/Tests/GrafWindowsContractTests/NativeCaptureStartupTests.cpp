@@ -150,18 +150,18 @@ void rootMatrix() {
         if (scenario == 2) inputRoot.clear();
         if (scenario == 3) {
             assert(CreateDirectoryW((fixture.root / L"recording").c_str(), nullptr));
-            const std::string legacy = R"({"schema_version":"desktop-upload-queue.v2","items":[{"local_recording_id":"generated-recording","directory_id":"directory","session_id":"session","package_directory":")" +
+            const std::string current = R"({"schema_version":"desktop-upload-queue.v4","items":[{"local_recording_id":"generated-recording","directory_id":"directory","session_id":"session","package_directory":")" +
                 (fixture.root / L"recording").generic_u8string() +
-                R"(","status":0,"accepted_bytes":[0,0,0],"attempts":0,"safe_reason":"","owner_user_id":"","owner_workspace_id":"","meeting_id":""}]})";
-            // Validate the generated legacy shape on a separate test-owned file.
-            const auto control = fixture.root / L"legacy-control";
-            writeFixture(control, legacy);
+                R"(","status":0,"accepted_bytes":[0,0,0],"attempts":0,"safe_reason":"","owner_user_id":"","owner_workspace_id":"","meeting_id":"","media_revision_id":"","upload_session_id":"","server_status":"","processing_status":"","media_revision_status":"","updated_at_ms":1,"access_state":null}],"updated_at_ms":1,"deletion_operations":[],"purge_acknowledgements":[],"last_authenticated_context":null})";
+            // Validate the generated ledger shape on a separate test-owned file.
+            const auto control = fixture.root / L"ledger-control";
+            writeFixture(control, current);
             { DesktopUploadQueueService parser(control, fixture.root);
               assert(parser.load() && parser.items().size() == 1); }
             assert(std::filesystem::remove(control));
-            writeFixture(ledger, legacy);
+            writeFixture(ledger, current);
         }
-        if (scenario == 4) writeFixture(ledger, "{\"schema_version\":\"desktop-upload-queue.v2\",\"items\":[");
+        if (scenario == 4) writeFixture(ledger, "{\"schema_version\":\"desktop-upload-queue.v4\",\"items\":[");
         if (scenario == 5) {
             // Raw synthetic reserved/prepared traces, NOT genuine protected envelopes.
             const auto custody = fixture.root / L".custody-v1";
