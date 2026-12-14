@@ -826,7 +826,7 @@ capacity, actual rights, legal/provider/browser readback и операционн
 
 ## Закрытый отчёт T123
 
-- [X] T123 [US3] [#8114](https://github.com/yshishenya/graf/issues/8114)
+- [X] T123 [US3] Закрытый отчёт по аккаунтам и использованию GRAF. (Issue #8114)
   Подготовить `infra/scripts/product-analytics-monitor.py` и соседний
   `infra/scripts/product-analytics-monitor.sql`. Покрыть MON-001–MON-007
   в `apps/server/tests/unit/test_product_analytics_monitor.py` и
