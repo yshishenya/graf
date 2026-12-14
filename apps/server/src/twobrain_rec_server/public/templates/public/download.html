@@ -124,13 +124,21 @@
               Установка и обновления через Microsoft Store.
             </p>
             <div class="platform-download-actions">
+              {# Официальный установщик Microsoft: маленький файл, который сам
+                 ставит ГРАФ из Microsoft Store. Ссылка ведёт на сервер Microsoft. #}
               <a
                 class="primary-cta platform-download-action"
-                href="{{ windows_store.store_url }}"
+                href="{{ windows_store.installer_url }}"
                 rel="noopener"
                 data-analytics-cta="download_page_installer"
                 data-analytics-target="installer_package"
-              >Открыть ГРАФ в Microsoft Store</a>
+              >Скачать для Windows</a>
+              <a
+                class="button button-ghost platform-download-handoff"
+                href="{{ windows_store.store_url }}"
+                rel="noopener"
+              >Открыть в Microsoft Store</a>
+              <p class="platform-action-note">Скачается небольшой установщик Microsoft: он сам установит ГРАФ из Microsoft Store.</p>
             </div>
           </article>
           {% elif windows_release %}
@@ -179,7 +187,7 @@
           </div>
           <div>
             <ol>
-              <li><span>01</span><strong>Установите</strong><small>{% if windows_store %}На Mac откройте скачанный пакет, на Windows — страницу в Microsoft Store.{% elif windows_release %}На Mac откройте скачанный пакет, на Windows — файл App Installer.{% else %}Откройте скачанный пакет.{% endif %}</small></li>
+              <li><span>01</span><strong>Установите</strong><small>{% if windows_store %}На Mac откройте скачанный пакет, на Windows запустите скачанный установщик.{% elif windows_release %}На Mac откройте скачанный пакет, на Windows — файл App Installer.{% else %}Откройте скачанный пакет.{% endif %}</small></li>
               <li><span>02</span><strong>Войдите</strong><small>Используйте аккаунт ГРАФ.</small></li>
               <li><span>03</span><strong>Начните запись</strong><small>Ручной старт всегда доступен.</small></li>
             </ol>
