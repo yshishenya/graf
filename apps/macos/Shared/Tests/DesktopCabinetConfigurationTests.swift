@@ -166,20 +166,6 @@ final class DesktopCabinetConfigurationTests: XCTestCase {
         XCTAssertEqual(configuration.source, DesktopCabinetConfiguration.baseURLEnvironmentKey)
     }
 
-    func testConfiguredAcceptsLegacyTwoBrainCabinetOrigin() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "DesktopCabinetConfigurationTests.legacy-env"))
-        defaults.removePersistentDomain(forName: "DesktopCabinetConfigurationTests.legacy-env")
-
-        let configuration = try XCTUnwrap(DesktopCabinetConfiguration.configured(
-            from: [DesktopCabinetConfiguration.legacyBaseURLEnvironmentKey: "https://legacy.rec.example"],
-            defaults: defaults,
-            includePackagedDefault: false
-        ))
-
-        XCTAssertEqual(configuration.baseURL.absoluteString, "https://legacy.rec.example")
-        XCTAssertEqual(configuration.source, DesktopCabinetConfiguration.legacyBaseURLEnvironmentKey)
-    }
-
     func testUnavailableMessagesDoNotExposeSecretsOrLivePaths() {
         let message = DesktopCabinetState.expiredSession.userMessage
 

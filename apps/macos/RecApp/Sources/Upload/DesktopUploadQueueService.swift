@@ -172,20 +172,10 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             fileManager: fileManager,
             applicationSupportURL: applicationSupportURL
         )
-        let current = base
+        return base
             .appendingPathComponent(channel.applicationSupportFolderName, isDirectory: true)
             .appendingPathComponent("UploadQueue", isDirectory: true)
             .appendingPathComponent("upload-queue.json")
-        let legacy = base
-            .appendingPathComponent("2brain Rec", isDirectory: true)
-            .appendingPathComponent("UploadQueue", isDirectory: true)
-            .appendingPathComponent("upload-queue.json")
-        if channel != .installedDev,
-           !fileManager.fileExists(atPath: current.path),
-           fileManager.fileExists(atPath: legacy.path) {
-            return legacy
-        }
-        return current
     }
 
     public func loadItems() throws -> [DesktopUploadQueueItem] {
