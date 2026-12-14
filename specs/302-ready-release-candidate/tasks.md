@@ -1,12 +1,12 @@
 # F302 — задачи
 
 - [X] T001 [US1] Зафиксировать снимок готового кандидата и политику свежести в `scripts/release_candidate_state.py`; тесты `tests/governance/test_release_ready_candidate.py` покрывают отсутствие, истечение, подмену SHA/кандидата/доказательства/digest. (FR-001, FR-003, SC-002) (Issue #8238)
-- [X] T002 [US1] Разделить `scripts/release.sh` на `prepare` и `deploy` с общими функциями; старый путь `--deploy` остаётся композицией. (FR-002, FR-004, FR-007, SC-001, SC-004)
-- [X] T003 [P] [US2] Подтверждение кеша серверных образов по точному SHA в `infra/scripts/release-images.py` и приём снимка в `infra/scripts/cd-remote.sh` без пересборки. (FR-002, FR-004)
-- [X] T004 [US2] Раздельные метки времени подготовки и выкладки в `scripts/release_timing.py` и отчёте `scripts/release_metrics.py`. (FR-005)
-- [X] T005 [US2] Приёмка: три последовательных серверных выпуска готового кандидата, замер p95 ≤ 5 минут, откат пути при превышении; публикация и лента проверяются как сегодня. (FR-006, SC-003)
-- [X] T006 [P] Документация: `docs/agent-guidance/release-and-validation.md` — два режима, границы, когда кандидат `stale`. (FR-003, FR-007)
-- [X] T008 [US2] `scripts/validate-pr-checks.py`: повторять чтение GitHub (`gh api`, скачивание архива доказательства) до трёх попыток при сбое транспорта; тест в `tests/governance/test_pr_checks.py`. Найдено в журнале дефектов выпуска `.8` (пункт 20). (FR-006)
+- [X] T002 [US1] Разделить `scripts/release.sh` на `prepare` и `deploy` с общими функциями; старый путь `--deploy` остаётся композицией. (FR-002, FR-004, FR-007, SC-001, SC-004) (Issue #8238)
+- [X] T003 [P] [US2] Подтверждение кеша серверных образов по точному SHA в `infra/scripts/release-images.py` и приём снимка в `infra/scripts/cd-remote.sh` без пересборки. (FR-002, FR-004) (Issue #8238)
+- [X] T004 [US2] Раздельные метки времени подготовки и выкладки в `scripts/release_timing.py` и отчёте `scripts/release_metrics.py`. (FR-005) (Issue #8238)
+- [X] T005 [US2] Приёмка: три последовательных серверных выпуска готового кандидата, замер p95 ≤ 5 минут, откат пути при превышении; публикация и лента проверяются как сегодня. (FR-006, SC-003) (Issue #8210)
+- [X] T006 [P] Документация: `docs/agent-guidance/release-and-validation.md` — два режима, границы, когда кандидат `stale`. (FR-003, FR-007) (Issue #8238)
+- [X] T008 [US2] `scripts/validate-pr-checks.py`: повторять чтение GitHub (`gh api`, скачивание архива доказательства) до трёх попыток при сбое транспорта; тест в `tests/governance/test_pr_checks.py`. Найдено в журнале дефектов выпуска `.8` (пункт 20). (FR-006) (Issue #8210)
 - [X] T007 [US2] Перенести непубличную часть `app-attach` (подпись Sparkle и загрузку в черновой выпуск) в `scripts/release.sh prepare`; digest файлов черновика — в снимок (`scripts/release_candidate_state.py`), сверка в `require_ready_state` и перед снятием черновика; удаление черновика при провале выкладки; идемпотентная повторная подготовка; тест порядка `tests/governance/test_release_draft_attach.py`; шаг `app-attach` в `release_timing.py` и `release_metrics.py`; документация. (FR-008–FR-012, SC-005, SC-006) (Issue #8259)
 
 Примечание к приёмке: новый SHA вводится, чтобы проверки запускались одним прогоном без дублей. Содержимое спецификации не меняется.
