@@ -77,8 +77,6 @@ remove privileged audio components and do not restart Core Audio services.
 ## Recording Compatibility
 
 - New recordings use the current GRAF application-support directory.
-- Existing recordings under the former application-support directory remain
-  readable.
 - Historical v3/v4 manifests and queue documents v1/v2/v3 remain readable
   for local playback, existing server status and deletion. Their original
   paths, identities and deletion operations are retained; no automatic
