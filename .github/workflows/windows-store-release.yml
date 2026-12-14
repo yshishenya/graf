@@ -188,11 +188,25 @@ jobs:
           msstore submission status $env:STORE_ID
           if ($LASTEXITCODE -ne 0) { throw 'Cannot read the current submission status' }
 
+      - name: Recheck that master has not moved since the plan
+        if: ${{ inputs.mode == 'publish' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The package was built from GITHUB_SHA; a newer master commit must not be
+          # released by a run that started before it.
+          $head = (gh api "repos/$env:GITHUB_REPOSITORY/commits/master" --jq .sha).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read the current master commit' }
+          if ($head -ne $env:GITHUB_SHA) { throw "master moved to $head after this run started for $env:GITHUB_SHA. Nothing was sent; start the release again." }
+
       - name: Send the package for certification
         if: ${{ inputs.mode == 'publish' }}
         shell: pwsh
         run: |
-          $arguments = @('publish', $env:MSIX_PATH, '-id', $env:STORE_ID)
+          # The first argument is the project folder (here only the folder with the
+          # package); the package itself is passed with -i, as the CLI expects.
+          $arguments = @('publish', (Split-Path -Parent $env:MSIX_PATH), '-i', $env:MSIX_PATH, '-id', $env:STORE_ID)
           if ([int]$env:ROLLOUT_PERCENT -lt 100) { $arguments += @('--packageRolloutPercentage', $env:ROLLOUT_PERCENT) }
           msstore @arguments
           if ($LASTEXITCODE -ne 0) { throw 'msstore publish failed: nothing was sent, or the submission is incomplete. Check Partner Center before retrying.' }
