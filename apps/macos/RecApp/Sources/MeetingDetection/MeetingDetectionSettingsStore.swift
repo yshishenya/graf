@@ -28,7 +28,6 @@ public struct MeetingDetectionSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case uploadMode
         case unknownIdentityUploadAllowed
-        case autoRecordTargetIds
         case automaticRecordingRules
     }
 
@@ -42,19 +41,10 @@ public struct MeetingDetectionSettings: Codable, Equatable, Sendable {
             Bool.self,
             forKey: .unknownIdentityUploadAllowed
         ) ?? true
-        let decodedRules = try container.decodeIfPresent(
+        automaticRecordingRules = try container.decodeIfPresent(
             [String: AutomaticRecordingRule].self,
             forKey: .automaticRecordingRules
         ) ?? [:]
-        let legacyTargetIDs = try container.decodeIfPresent(
-            Set<String>.self,
-            forKey: .autoRecordTargetIds
-        ) ?? []
-        // ponytail: legacy keys are read once as safe `ask`; remove this decoder
-        // only after supported installs can no longer contain the old document.
-        automaticRecordingRules = decodedRules.isEmpty
-            ? Dictionary(uniqueKeysWithValues: legacyTargetIDs.map { ($0, .ask) })
-            : decodedRules
     }
 
     public func encode(to encoder: Encoder) throws {

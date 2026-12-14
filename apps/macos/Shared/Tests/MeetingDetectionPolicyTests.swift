@@ -56,29 +56,6 @@ final class MeetingDetectionPolicyTests: XCTestCase {
         XCTAssertEqual(settings.recordingRule(for: "yandex_telemost"), .never)
     }
 
-    func testLegacyTargetSelectionMigratesToAskWithoutGlobalPermission() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("meeting-settings-rule-migration-\(UUID().uuidString)", isDirectory: true)
-        let url = root.appendingPathComponent("settings.json")
-        defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try Data(
-            """
-            {
-              "detectionMode": "detect_and_ask",
-              "uploadMode": "automatic_candidate_upload",
-              "unknownIdentityUploadAllowed": true,
-              "targetScopedAutoRecordEnabled": true,
-              "autoRecordTargetIds": ["zoom"]
-            }
-            """.utf8
-        ).write(to: url)
-
-        let loaded = try MeetingDetectionSettingsStore(settingsURL: url).load()
-        XCTAssertEqual(loaded.recordingRule(for: "zoom"), .ask)
-        XCTAssertEqual(loaded.recordingRule(for: "teams"), .ask)
-    }
-
     func testDefaultsAddEveryNewTargetAsAskAndPreserveExplicitRules() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("meeting-settings-defaults-\(UUID().uuidString)", isDirectory: true)
@@ -99,56 +76,6 @@ final class MeetingDetectionPolicyTests: XCTestCase {
         try store.save(edited)
         XCTAssertNil(try store.applyFirstInstallDefaults(targetIDs: ["zoom", "teams"]))
         XCTAssertEqual(try store.load().recordingRule(for: "zoom"), .always)
-    }
-
-    func testLegacySettingsWithoutRulesReceiveSafeAskDefaults() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("meeting-settings-legacy-\(UUID().uuidString)", isDirectory: true)
-        let url = root.appendingPathComponent("settings.json")
-        defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try Data(
-            """
-            {
-              "detectionMode": "detect_only",
-              "uploadMode": "automatic_candidate_upload",
-              "unknownIdentityUploadAllowed": true,
-              "targetScopedAutoRecordEnabled": false,
-              "autoRecordTargetIds": []
-            }
-            """.utf8
-        ).write(to: url)
-        let store = MeetingDetectionSettingsStore(settingsURL: url)
-
-        XCTAssertEqual(try store.load().recordingRule(for: "zoom"), .ask)
-        let applied = try XCTUnwrap(store.applyFirstInstallDefaults(targetIDs: ["zoom"]))
-        XCTAssertEqual(applied.automaticRecordingRules, ["zoom": .ask])
-    }
-
-    func testLegacySettingsAreRewrittenWithoutObsoleteFields() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("meeting-settings-\(UUID().uuidString)", isDirectory: true)
-        let url = root.appendingPathComponent("settings.json")
-        defer { try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try Data(
-            """
-            {
-              "detectionMode": "detect_and_ask",
-              "uploadMode": "automatic_candidate_upload",
-              "unknownIdentityUploadAllowed": true,
-              "targetScopedAutoRecordEnabled": true,
-              "autoRecordTargetIds": ["zoom"]
-            }
-            """.utf8
-        ).write(to: url)
-        let store = MeetingDetectionSettingsStore(settingsURL: url)
-
-        let loaded = try store.load()
-        XCTAssertEqual(loaded.automaticRecordingRules, ["zoom": .ask])
-        try store.save(loaded)
-        let persisted = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        XCTAssertEqual(Set(persisted.keys), ["automaticRecordingRules", "unknownIdentityUploadAllowed", "uploadMode"])
     }
 
     func testCurrentSettingsUseOnlyTargetRule() {

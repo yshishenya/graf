@@ -54,7 +54,6 @@ def test_local_ci_evidence_uses_compiled_products_not_the_build_cache() -> None:
     for name in (
         "macos-product-two-brain-rec-app",
         "macos-product-contract-validation",
-        "macos-product-meeting-mute-truth",
         "macos-tests",
     ):
         assert name in text

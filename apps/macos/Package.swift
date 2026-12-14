@@ -24,10 +24,6 @@ let package = Package(
             name: "ContractValidation",
             targets: ["ContractValidation"]
         ),
-        .executable(
-            name: "MeetingMuteTruthRuntimeProof",
-            targets: ["MeetingMuteTruthRuntimeProof"]
-        ),
     ],
     dependencies: [
         .package(
@@ -71,11 +67,6 @@ let package = Package(
             name: "ContractValidation",
             dependencies: ["TwoBrainRecShared", "TwoBrainRecAppCore"],
             path: "Shared/Tools/ContractValidation"
-        ),
-        .executableTarget(
-            name: "MeetingMuteTruthRuntimeProof",
-            dependencies: ["TwoBrainRecShared", "TwoBrainRecAppCore"],
-            path: "Shared/Tools/MeetingMuteTruthRuntimeProof"
         ),
         .testTarget(
             name: "TwoBrainRecSharedTests",

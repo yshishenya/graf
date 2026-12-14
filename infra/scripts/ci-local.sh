@@ -401,7 +401,6 @@ main() (
       for entry in \
         "macos-product-two-brain-rec-app:TwoBrainRecApp" \
         "macos-product-contract-validation:ContractValidation" \
-        "macos-product-meeting-mute-truth:MeetingMuteTruthRuntimeProof" \
         "macos-tests:TwoBrainRecMacOSPackageTests.xctest"; do
         artifact_name="${entry%%:*}"
         artifact_path="$repo_root/apps/macos/.build/debug/${entry#*:}"

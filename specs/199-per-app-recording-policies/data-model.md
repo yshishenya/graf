@@ -11,8 +11,8 @@
 ## Codable migration
 
 - Add a new target-to-rule field with a backward-compatible default.
-- Read old `autoRecordTargetIds` only as a migration source; do not keep using it
-  as the authoritative decision after the new field is materialized.
+- Обновлено 2026-12-14: чтение старого `autoRecordTargetIds` удалено вместе с
+  миграцией (старых установок нет); старое поле при чтении игнорируется.
 - Legacy selected targets become `ask` unless a future migration record contains
   explicit target-specific user intent. Legacy global acknowledgement is retained
   only for workspace policy compatibility and cannot upgrade every target to

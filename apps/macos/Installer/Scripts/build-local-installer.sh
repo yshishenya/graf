@@ -9,10 +9,9 @@ REPO_ROOT=$(git -C "$MACOS_DIR" rev-parse --show-toplevel 2>/dev/null || true)
 if [ -z "$REPO_ROOT" ]; then
   REPO_ROOT=$(CDPATH='' cd -- "$MACOS_DIR/../.." && pwd)
 fi
-BUILD_DIR="${GRAF_INSTALLER_BUILD_DIR:-${TWO_BRAIN_REC_INSTALLER_BUILD_DIR:-"$MACOS_DIR/.build/installer"}}"
+BUILD_DIR="${GRAF_INSTALLER_BUILD_DIR:-"$MACOS_DIR/.build/installer"}"
 STAGE_DIR="$BUILD_DIR/stage"
 COMPONENT_DIR="$BUILD_DIR/components"
-SCRIPTS_DIR="$BUILD_DIR/scripts"
 APP_BUNDLE="$MACOS_DIR/RecApp/.build/GRAF.app"
 APP_ICON="$MACOS_DIR/RecApp/Resources/AppIcon.icns"
 AEC3_NOTICE="$MACOS_DIR/RecApp/Resources/AEC3-THIRD-PARTY-NOTICES.txt"
@@ -24,13 +23,13 @@ WORDMARK_DARK_2X="$MACOS_DIR/RecApp/Resources/GrafWordmarkDark@2x.png"
 WORDMARK_LIGHT="$MACOS_DIR/RecApp/Resources/GrafWordmarkLight.png"
 WORDMARK_LIGHT_2X="$MACOS_DIR/RecApp/Resources/GrafWordmarkLight@2x.png"
 OUTPUT_PKG="${1:-"$BUILD_DIR/graf.pkg"}"
-APP_SIGN_IDENTITY="${GRAF_APP_SIGN_IDENTITY:-${TWO_BRAIN_REC_APP_SIGN_IDENTITY:-${DEVELOPER_ID_APPLICATION_IDENTITY:-}}}"
+APP_SIGN_IDENTITY="${GRAF_APP_SIGN_IDENTITY:-${DEVELOPER_ID_APPLICATION_IDENTITY:-}}"
 UPDATE_FEED_URL="${GRAF_UPDATE_FEED_URL:-}"
 SPARKLE_PUBLIC_ED_KEY="${GRAF_SPARKLE_PUBLIC_ED_KEY:-}"
 UPDATE_SIGNING_MANIFEST="$INSTALLER_DIR/UpdateSigningKey.json"
 RELEASE_SIGNING_COMMON="$SCRIPT_DIR/release-signing-common.sh"
-ALLOW_ADHOC_APP_SIGNING="${GRAF_ALLOW_ADHOC_APP_SIGNING:-${TWO_BRAIN_REC_ALLOW_ADHOC_APP_SIGNING:-0}}"
-ALLOW_LOCAL_SELF_SIGNED_APP_SIGNING="${GRAF_ALLOW_LOCAL_SELF_SIGNED_APP_SIGNING:-${TWO_BRAIN_REC_ALLOW_LOCAL_SELF_SIGNED_APP_SIGNING:-0}}"
+ALLOW_ADHOC_APP_SIGNING="${GRAF_ALLOW_ADHOC_APP_SIGNING:-0}"
+ALLOW_LOCAL_SELF_SIGNED_APP_SIGNING="${GRAF_ALLOW_LOCAL_SELF_SIGNED_APP_SIGNING:-0}"
 REQUIRE_PUBLIC_TRUST="${GRAF_REQUIRE_PUBLIC_UPDATE_TRUST:-0}"
 DEVELOPER_ID_INSTALLER_IDENTITY="${DEVELOPER_ID_INSTALLER_IDENTITY:-}"
 ARTIFACTS="$SCRIPT_DIR/release-artifacts.py"
@@ -97,7 +96,7 @@ default_product_version() {
   fi
 }
 
-VERSION="${GRAF_VERSION:-${TWO_BRAIN_REC_VERSION:-$(default_product_version)}}"
+VERSION="${GRAF_VERSION:-$(default_product_version)}"
 case "$VERSION" in
   [0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9]*)
     ;;
@@ -187,7 +186,6 @@ esac
 rm -rf "$BUILD_DIR"
 mkdir -p "$STAGE_DIR/app/Applications"
 mkdir -p "$COMPONENT_DIR"
-mkdir -p "$SCRIPTS_DIR/desktop-app"
 
 # Package the signed (and, for public releases, already stapled) app bundle.
 # The app must be stapled before this step: the notarization ticket is stored in
@@ -196,24 +194,11 @@ mkdir -p "$SCRIPTS_DIR/desktop-app"
 package_installer() {
 ditto --norsrc --noextattr --noqtn "$APP_BUNDLE" "$STAGE_DIR/app/Applications/GRAF.app"
 xattr -cr "$STAGE_DIR/app" 2>/dev/null || true
-cat > "$SCRIPTS_DIR/desktop-app/preinstall" <<'EOF'
-#!/usr/bin/env sh
-set -eu
-
-LEGACY_APP="/Applications/2brain Rec.app"
-if [ -d "$LEGACY_APP" ]; then
-  rm -rf "$LEGACY_APP" || true
-fi
-exit 0
-EOF
-chmod 755 "$SCRIPTS_DIR/desktop-app/preinstall"
-
 pkgbuild \
   --root "$STAGE_DIR/app" \
   --identifier "pro.2brain.graf.desktop-app" \
   --version "$VERSION" \
   --install-location "/" \
-  --scripts "$SCRIPTS_DIR/desktop-app" \
   --ownership recommended \
   "$COMPONENT_DIR/graf-desktop-app.pkg"
 

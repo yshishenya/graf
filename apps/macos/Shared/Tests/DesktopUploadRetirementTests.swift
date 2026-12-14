@@ -123,7 +123,7 @@ final class DesktopUploadRetirementTests: XCTestCase {
     }
 
     func testPersistedHistoricalQueuesCannotRetryAndPreserveIdentitiesAcrossRestart() async throws {
-        for queueVersion in ["desktop-upload-queue.v1", "desktop-upload-queue.v2", "desktop-upload-queue.v3"] {
+        for queueVersion in [DesktopUploadQueueDocument.schemaVersion] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: root) }
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

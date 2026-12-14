@@ -173,15 +173,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <string>dev</string>
     <key>GRAF_UPLOAD_BEARER_TOKEN</key>
     <string></string>
-    <key>TWO_BRAIN_REC_UPLOAD_BEARER_TOKEN</key>
-    <string></string>
     <key>GRAF_USER_ID</key>
     <string></string>
     <key>GRAF_WORKSPACE_ID</key>
-    <string></string>
-    <key>TWO_BRAIN_REC_USER_ID</key>
-    <string></string>
-    <key>TWO_BRAIN_REC_WORKSPACE_ID</key>
     <string></string>
   </dict>
   <key>NSMicrophoneUsageDescription</key>
