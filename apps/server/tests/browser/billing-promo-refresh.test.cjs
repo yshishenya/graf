@@ -508,7 +508,7 @@ async function run() {
           assert.equal(text.includes('Автопродление недоступно'), specific, 'only the exact rejection gets a precise hint');
           assert.equal(text.includes('снимите галочку'), specific, 'only the exact rejection explains manual False');
           const primary = page.locator('[data-billing-primary]');
-          assert.equal(await primary.innerText(), uncertain ? 'Проверить статус' : specific ? 'Вернуться к оплате' : 'Попробовать снова');
+          assert.equal(await primary.innerText(), uncertain ? 'Проверить оплату' : specific ? 'Вернуться к оплате' : 'Попробовать снова');
           assert.equal(starts, 1, 'status GET and reload never create another payment');
         }
         await screenshot('provider-status');
