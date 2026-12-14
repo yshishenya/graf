@@ -4232,8 +4232,9 @@
         const row = option.getBoundingClientRect();
         const list = listbox.getBoundingClientRect();
         const scale = list.height / listbox.offsetHeight || 1;
-        if (row.top < list.top) listbox.scrollTop -= (list.top - row.top) / scale;
-        else if (row.bottom > list.bottom) listbox.scrollTop += (row.bottom - list.bottom) / scale;
+        // WebKit can truncate fractional scroll offsets at increased zoom.
+        if (row.top < list.top) listbox.scrollTop -= Math.ceil((list.top - row.top) / scale);
+        else if (row.bottom > list.bottom) listbox.scrollTop += Math.ceil((row.bottom - list.bottom) / scale);
       };
       const focusCurrentFormat = () => {
         const items = visibleOptions();
