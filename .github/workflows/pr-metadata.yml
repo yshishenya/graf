@@ -4,7 +4,7 @@ name: pr-metadata
 on:
   pull_request_target:
     branches: [master]
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review, edited, closed]
 
 permissions:
   contents: read

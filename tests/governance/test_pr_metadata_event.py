@@ -267,7 +267,7 @@ def test_metadata_workflow_is_trusted_read_only_and_bounded() -> None:
     source = (ROOT / ".github/workflows/pr-metadata.yml").read_text()
     for marker in (
         "name: pr-metadata", "pull_request_target:", "branches: [master]",
-        "types: [opened, synchronize, reopened, ready_for_review, edited]",
+        "types: [opened, synchronize, reopened, ready_for_review, edited, closed]",
         "contents: read", "pull-requests: read", "timeout-minutes: 5",
         "group: graf-pr-metadata-${{ github.event.pull_request.number }}",
         "cancel-in-progress: true", "fetch-depth: 0", "persist-credentials: false",
