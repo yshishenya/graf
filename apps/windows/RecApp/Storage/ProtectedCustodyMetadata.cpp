@@ -2553,7 +2553,8 @@ CustodyFileResult<bool> ProtectedCustodyStoreOwner::validate(
         if (!absent.ok()) return reject(absent.error,absent.nativeError);
     }
     // The store never carries migration history: Windows was never released, so no
-    // older format exists and nothing writes one. Any such scope is refused.
+    // older format exists and nothing writes one. Such a root scope is refused;
+    // package scopes are refused only by cold admission, as before.
     if (migrationScopes) for (const auto& directory : *migrationScopes) {
         // Root queue admission does not reopen an active package-state owner.
         if (!coldAdmission && !directory.empty()) continue;

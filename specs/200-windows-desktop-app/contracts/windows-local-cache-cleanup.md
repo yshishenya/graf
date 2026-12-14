@@ -276,7 +276,7 @@ Receipt не proof слышимости и не обход T116–T118/T088/T110
 | LocalRecordingPackage / protected player | Общие manifest/playback primitives, отдельный partial proof/overload; display `authorizedPartial`, не `valid`. Codec-only playback не shortcut authority. |
 | NativeCapture playback/display | Full/partial выбираются по доказанной pair classification; текущие session/account/command fences, timing/capabilities без WAV/send availability. |
 | Startup/queue/recovery/repair/upload/calendar preflight/replay | Recognized partial до generic malformed/quarantine/retry; item/revision/serialized queue bytes сохраняются, WAV не reencode/repair. Нет нового upload/revision или подмены uploaded row; WAV-required path честно unavailable. |
-| readPackage/validateMigrationPackageHistory, cold admission/recycle | Явная full/partial closure ветка, exact history/stamps/barriers/original absence. Partial proof не даёт purge/recycle permission; openUnfinished не достраивает media. |
+| readPackage, cold admission/recycle | Явная full/partial closure ветка, exact stamps/barriers. Проверка истории переноса удалена 2026-12-14: Windows не выпускался, истории нет. Partial proof не даёт purge/recycle permission; openUnfinished не достраивает media. |
 | DesktopHttpTransport/network | Fresh sync GET до/без loadTracks и после cleanup; historical receipt не grant. UploadProtected по-прежнему full private proof и все3 tracks. |
 | Account/delete/purge | Stale callbacks не действуют; смена аккаунта не выдаёт content/cleanup; настоящий deletion/purge сильнее cache noop. |
 
