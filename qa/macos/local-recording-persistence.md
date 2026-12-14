@@ -13,8 +13,8 @@ app-owned system-audio sample source explicitly.
   degraded or failed, never complete.
 - [ ] The app exposes the local recording location after finalization.
 - [ ] Current recordings use the GRAF application-support root.
-- [ ] Existing recordings under the former application-support directory
-  remain readable without becoming the preferred write location.
+- [ ] Recordings are read and written only under the GRAF application-support
+  root of the current channel; the former `2brain Rec` directory is not read.
 - [ ] Unknown historical manifest keys remain safely ignorable.
 - [ ] No upload, transcription, dashboard publication, or external egress is
   triggered by local finalization.
