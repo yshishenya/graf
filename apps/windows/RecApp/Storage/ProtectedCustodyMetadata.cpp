@@ -2553,8 +2553,12 @@ CustodyFileResult<bool> ProtectedCustodyStoreOwner::validate(
         if (!absent.ok()) return reject(absent.error,absent.nativeError);
     }
     // The store never carries migration history: Windows was never released, so no
-    // older format exists and nothing writes one. Unexpected history is refused.
-    if (migrationScopes) return reject(CustodyFileError::recoveryRequired);
+    // older format exists and nothing writes one. Any such scope is refused.
+    if (migrationScopes) for (const auto& directory : *migrationScopes) {
+        // Root queue admission does not reopen an active package-state owner.
+        if (!coldAdmission && !directory.empty()) continue;
+        return reject(CustodyFileError::recoveryRequired);
+    }
     if (cancellation->load()) return reject(CustodyFileError::ioFailed, ERROR_OPERATION_ABORTED);
     auto absent=root_->validateQueueAbsences(absentPackages,cancellation);
     if (!absent.ok()) return reject(absent.error,absent.nativeError);
