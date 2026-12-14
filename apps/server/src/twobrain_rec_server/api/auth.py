@@ -254,15 +254,6 @@ class AuthDeviceRevokeResponse(BaseModel):
     revoked_at: datetime
 
 
-class AuthLinkRequest(BaseModel):
-    candidate_provider: str = Field(min_length=1)
-    candidate_provider_subject: str = Field(min_length=1, max_length=240)
-    candidate_display_name: str | None = None
-    candidate_email: str | None = None
-    candidate_phone: str | None = None
-    expected_workspace_id: UUID
-
-
 class LinkedProvider(BaseModel):
     provider: str
     provider_subject: str
@@ -1683,44 +1674,6 @@ async def callback(
                 samesite="lax",
             )
     return payload
-
-
-@router.post("/link", status_code=409, deprecated=True, dependencies=[WebCSRFDependency])
-async def link_provider(
-    request: Request,
-    payload: AuthLinkRequest,
-    principal: AuthenticatedPrincipal = PrincipalDependency,
-    db: AsyncSession | None = AuthDbDependency,
-):
-    if db is None:
-        raise ProblemDetail(
-            status=503,
-            code="auth_dependency_unavailable",
-            title="Authentication DB dependency unavailable",
-        )
-    await _require_active_customer_membership(
-        db,
-        request=request,
-        workspace_id=payload.expected_workspace_id,
-        principal=principal,
-    )
-    await _record_auth_audit(
-        db,
-        request=request,
-        workspace_id=payload.expected_workspace_id,
-        event_type="provider_link_rejected",
-        outcome="failure",
-        actor_user_id=principal.user_id,
-        provider=payload.candidate_provider,
-        metadata={"error_code": "provider_link_requires_verified_callback"},
-    )
-    await db.commit()
-    raise ProblemDetail(
-        status=409,
-        code="provider_link_requires_verified_callback",
-        title="Provider link requires verified callback",
-        detail="Direct provider subject linking is disabled; use the verified provider callback flow.",
-    )
 
 
 @router.post(
