@@ -1,14 +1,21 @@
 name: windows-store-package
 
-# Manual build of the package that is uploaded to Microsoft Partner Center
-# (product GRAF.REC, Store ID 9PLTQD4KRC8L). It is not signed here: Microsoft
-# signs the package after certification. The package carries the identity that
-# Partner Center issued, so it is a different package family from the tester
-# build (com.graf.desktop, CN=GRAF). Nothing in this workflow uploads to the
-# Store or publishes anything; the owner submits the artifact in Partner Center.
+# Build of the package that is uploaded to Microsoft Partner Center (product
+# GRAF.REC, Store ID 9PLTQD4KRC8L). It is not signed here: Microsoft signs the
+# package after certification. The package carries the identity that Partner
+# Center issued, so it is a different package family from the tester build
+# (com.graf.desktop, CN=GRAF). This workflow only builds and uploads an artifact.
+# It is started by hand or called by windows-store-release, which sends the
+# artifact to the Store after the owner's confirmation.
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Package version as four numbers, for example 2026.12.12.1"
+        required: true
+        type: string
+  workflow_call:
     inputs:
       version:
         description: "Package version as four numbers, for example 2026.12.12.1"
@@ -230,7 +237,7 @@ jobs:
             "GrafWindowsApp.exe SHA-256: $env:exe_sha256"
             "Source: $env:GITHUB_SHA ($env:GITHUB_REF)"
             "Not signed here: Microsoft signs the package after certification."
-            "Upload it in Partner Center yourself; this workflow publishes nothing."
+            "This workflow publishes nothing: send the package with windows-store-release or upload it in Partner Center."
           )
           if ($env:FROM_MASTER -ne 'True') { $lines += "WARNING: not built from master. Do not upload this package for a public release." }
           $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

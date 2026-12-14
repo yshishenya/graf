@@ -1,0 +1,76 @@
+name: windows-store-status
+
+# Read-only check of the GRAF.REC submission in Microsoft Store (Store ID
+# 9PLTQD4KRC8L): prints the current submission status into the log. It changes
+# nothing. Use it after windows-store-release to see whether Microsoft has
+# finished certification.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-store-status
+  cancel-in-progress: false
+
+env:
+  STORE_ID: 9PLTQD4KRC8L
+
+jobs:
+  status:
+    name: Read submission status
+    runs-on: windows-2022
+    timeout-minutes: 15
+    environment: microsoft-store
+    steps:
+      - name: Run only from master
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/master') { throw "Run this workflow from master (got $env:GITHUB_REF)." }
+
+      - name: Install Microsoft Store Developer CLI (pinned version, checked hash)
+        shell: pwsh
+        env:
+          MSSTORE_CLI_VERSION: v0.4.5
+          MSSTORE_CLI_SHA256: a47aac4fc8e48ea7a46d9ac6e99988a881000eb9750ecdc9632b90cd05389060
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'MSStoreCLI-win-x64.zip'
+          $url = "https://github.com/microsoft/msstore-cli/releases/download/$env:MSSTORE_CLI_VERSION/MSStoreCLI-win-x64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:MSSTORE_CLI_SHA256) { throw "msstore CLI archive hash mismatch: $hash" }
+          $dir = Join-Path $env:RUNNER_TEMP 'msstore-cli'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+          $exe = Get-ChildItem -Path $dir -Recurse -Filter 'msstore.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'msstore.exe is not in the CLI archive' }
+          $exe.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & $exe.FullName --version
+
+      - name: Sign in to the Store account
+        shell: pwsh
+        env:
+          AZURE_AD_TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+          SELLER_ID: ${{ secrets.SELLER_ID }}
+          AZURE_AD_APPLICATION_CLIENT_ID: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          AZURE_AD_APPLICATION_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+        run: |
+          foreach ($name in 'AZURE_AD_TENANT_ID', 'SELLER_ID', 'AZURE_AD_APPLICATION_CLIENT_ID', 'AZURE_AD_APPLICATION_SECRET') {
+            if ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($name))) {
+              throw "Secret $name is not set in the 'microsoft-store' environment. See specs/200-windows-desktop-app/store-release-automation-ru.md."
+            }
+          }
+          msstore reconfigure --tenantId $env:AZURE_AD_TENANT_ID --sellerId $env:SELLER_ID `
+            --clientId $env:AZURE_AD_APPLICATION_CLIENT_ID --clientSecret $env:AZURE_AD_APPLICATION_SECRET
+          if ($LASTEXITCODE -ne 0) { throw 'msstore reconfigure failed' }
+
+      - name: Print the submission status
+        shell: pwsh
+        run: |
+          msstore submission status $env:STORE_ID 2>&1 | Tee-Object -Variable statusText
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read the submission status' }
+          "Submission status of $env:STORE_ID:" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          ($statusText | Out-String) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

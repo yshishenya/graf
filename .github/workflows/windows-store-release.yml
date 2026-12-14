@@ -1,0 +1,224 @@
+name: windows-store-release
+
+# Release of a new Windows version to Microsoft Store (product GRAF.REC,
+# Store ID 9PLTQD4KRC8L) without Partner Center in the browser.
+#
+# Flow: plan (checks) -> package (windows-store-package, built from master) ->
+# publish (Microsoft Store Developer CLI sends the package for certification).
+# Microsoft certifies and publishes it by itself; the CLI does not wait for that.
+#
+# Safety:
+# - mode "check" (default) builds the package and proves access to the Store
+#   account, but sends nothing;
+# - mode "publish" is the owner's explicit decision: it makes a public release;
+# - only the master branch may run it, and only when master has not moved;
+# - the Store credentials live in the "microsoft-store" environment (restricted
+#   to master), never in the repository secrets and never in the desktop app.
+#
+# The first publication of the app was done in Partner Center; the CLI can only
+# publish updates. An update goes through certification again (hours to days).
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check = build and verify access, send nothing; publish = send for certification (public release)"
+        required: true
+        type: choice
+        options:
+          - check
+          - publish
+        default: check
+      version:
+        description: "Package version, four numbers with the last one 0. Empty = today's date, for example 2026.12.14.0"
+        required: false
+        type: string
+        default: ""
+      rollout_percent:
+        description: "Share of users who get the update first, 1-100. 100 = everyone at once"
+        required: false
+        type: string
+        default: "100"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-store-release
+  cancel-in-progress: false
+
+env:
+  STORE_ID: 9PLTQD4KRC8L
+
+jobs:
+  plan:
+    name: Check inputs and master
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      rollout: ${{ steps.plan.outputs.rollout }}
+    steps:
+      - name: Check inputs and that master has not moved
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_ROLLOUT: ${{ inputs.rollout_percent }}
+          INPUT_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            echo "A Store release is built only from master (got $GITHUB_REF)." >&2
+            exit 1
+          fi
+          head="$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "master moved to $head while this run is for $GITHUB_SHA. Start the release again." >&2
+            exit 1
+          fi
+          version="${INPUT_VERSION:-$(date -u +%Y.%-m.%-d.0)}"
+          # Store reserves the last part for itself: it must be 0 (Partner Center rule).
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.0$ ]]; then
+            echo "version must be four numbers without leading zeros and end with .0 (got '$version')." >&2
+            exit 1
+          fi
+          rollout="${INPUT_ROLLOUT:-100}"
+          if ! [[ "$rollout" =~ ^[0-9]+$ ]] || [ "$rollout" -lt 1 ] || [ "$rollout" -gt 100 ]; then
+            echo "rollout_percent must be a whole number from 1 to 100 (got '$rollout')." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "rollout=$rollout" >> "$GITHUB_OUTPUT"
+          {
+            echo "Version: $version"
+            echo "Source: $GITHUB_SHA (master)"
+            echo "Mode: $INPUT_MODE"
+            echo "Rollout: $rollout%"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  package:
+    name: Build Store package
+    needs: plan
+    uses: ./.github/workflows/windows-store-package.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+
+  publish:
+    name: Check access and send to the Store
+    needs: [plan, package]
+    runs-on: windows-2022
+    timeout-minutes: 60
+    environment: microsoft-store
+    env:
+      PACKAGE_VERSION: ${{ needs.plan.outputs.version }}
+      ROLLOUT_PERCENT: ${{ needs.plan.outputs.rollout }}
+      RELEASE_MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: graf-windows-store-${{ needs.plan.outputs.version }}
+          path: ${{ runner.temp }}/graf-store
+
+      - name: Verify the package is the one built from this master commit
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'graf-store'
+          $msix = Join-Path $dir 'GRAF-Windows-Store.msix'
+          $receiptPath = Join-Path $dir 'GRAF-Windows-Store.receipt.json'
+          foreach ($path in @($msix, $receiptPath)) { if (-not (Test-Path -LiteralPath $path)) { throw "Missing artifact file: $path" } }
+          $receipt = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json
+          $hash = (Get-FileHash -LiteralPath $msix -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checks = [ordered]@{
+            'store_id matches the GRAF.REC product'     = ($receipt.store_id -eq $env:STORE_ID)
+            'package_name is the Store family'          = ($receipt.package_name -eq '2brain.pro.GRAF.REC')
+            'architecture is x64'                       = ($receipt.architecture -eq 'x64')
+            'version matches the plan'                  = ($receipt.version -eq $env:PACKAGE_VERSION)
+            'built from master'                         = ($receipt.from_master -eq $true)
+            'built from this commit'                    = ($receipt.source_sha -eq $env:GITHUB_SHA)
+            'package SHA-256 matches the receipt'       = ($receipt.package_sha256 -eq $hash)
+          }
+          $failed = @($checks.GetEnumerator() | Where-Object { -not $_.Value } | ForEach-Object { $_.Key })
+          if ($failed.Count -gt 0) { throw "Package receipt check failed: $($failed -join '; ')" }
+          "MSIX_PATH=$msix" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "Package SHA-256: $hash" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Install Microsoft Store Developer CLI (pinned version, checked hash)
+        shell: pwsh
+        env:
+          MSSTORE_CLI_VERSION: v0.4.5
+          MSSTORE_CLI_SHA256: a47aac4fc8e48ea7a46d9ac6e99988a881000eb9750ecdc9632b90cd05389060
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'MSStoreCLI-win-x64.zip'
+          $url = "https://github.com/microsoft/msstore-cli/releases/download/$env:MSSTORE_CLI_VERSION/MSStoreCLI-win-x64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:MSSTORE_CLI_SHA256) { throw "msstore CLI archive hash mismatch: $hash" }
+          $dir = Join-Path $env:RUNNER_TEMP 'msstore-cli'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+          $exe = Get-ChildItem -Path $dir -Recurse -Filter 'msstore.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'msstore.exe is not in the CLI archive' }
+          $exe.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & $exe.FullName --version
+
+      - name: Sign in to the Store account
+        shell: pwsh
+        env:
+          AZURE_AD_TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+          SELLER_ID: ${{ secrets.SELLER_ID }}
+          AZURE_AD_APPLICATION_CLIENT_ID: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          AZURE_AD_APPLICATION_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+        run: |
+          foreach ($name in 'AZURE_AD_TENANT_ID', 'SELLER_ID', 'AZURE_AD_APPLICATION_CLIENT_ID', 'AZURE_AD_APPLICATION_SECRET') {
+            if ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($name))) {
+              throw "Secret $name is not set in the 'microsoft-store' environment. See specs/200-windows-desktop-app/store-release-automation-ru.md."
+            }
+          }
+          msstore reconfigure --tenantId $env:AZURE_AD_TENANT_ID --sellerId $env:SELLER_ID `
+            --clientId $env:AZURE_AD_APPLICATION_CLIENT_ID --clientSecret $env:AZURE_AD_APPLICATION_SECRET
+          if ($LASTEXITCODE -ne 0) { throw 'msstore reconfigure failed' }
+
+      - name: Prove access to the GRAF.REC product
+        shell: pwsh
+        run: |
+          msstore apps get $env:STORE_ID
+          if ($LASTEXITCODE -ne 0) { throw "The Store account cannot read product $env:STORE_ID" }
+          # The status is printed for the log; the Store itself refuses a new
+          # submission while another one is in certification.
+          msstore submission status $env:STORE_ID
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read the current submission status' }
+
+      - name: Recheck that master has not moved since the plan
+        if: ${{ inputs.mode == 'publish' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The package was built from GITHUB_SHA; a newer master commit must not be
+          # released by a run that started before it.
+          $head = (gh api "repos/$env:GITHUB_REPOSITORY/commits/master" --jq .sha).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read the current master commit' }
+          if ($head -ne $env:GITHUB_SHA) { throw "master moved to $head after this run started for $env:GITHUB_SHA. Nothing was sent; start the release again." }
+
+      - name: Send the package for certification
+        if: ${{ inputs.mode == 'publish' }}
+        shell: pwsh
+        run: |
+          # The first argument is the project folder (here only the folder with the
+          # package); the package itself is passed with -i, as the CLI expects.
+          $arguments = @('publish', (Split-Path -Parent $env:MSIX_PATH), '-i', $env:MSIX_PATH, '-id', $env:STORE_ID)
+          if ([int]$env:ROLLOUT_PERCENT -lt 100) { $arguments += @('--packageRolloutPercentage', $env:ROLLOUT_PERCENT) }
+          msstore @arguments
+          if ($LASTEXITCODE -ne 0) { throw 'msstore publish failed: nothing was sent, or the submission is incomplete. Check Partner Center before retrying.' }
+          @(
+            "Sent version $env:PACKAGE_VERSION for certification (rollout $env:ROLLOUT_PERCENT%)."
+            "Microsoft certifies and publishes it by itself (hours to days)."
+            "Check progress with the windows-store-status workflow."
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Check mode summary
+        if: ${{ inputs.mode != 'publish' }}
+        shell: pwsh
+        run: |
+          "Check mode: package built and verified, access to the Store account proven. Nothing was sent." |
+            Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
