@@ -111,12 +111,6 @@ SAFE_ATTRIBUTION_STRING_KEYS = {
     "text_conservation_status",
 }
 
-DENIED_ACCESS_AUDIT_KEYS = {
-    "request_class",
-    "feature_area",
-    "reason_category",
-    "validation_outcome",
-}
 
 def safe_audit_metadata(values: Mapping[str, object]) -> dict[str, object]:
     """Return metadata allowed for logs/audit without content-bearing fields."""
@@ -152,9 +146,3 @@ def safe_audit_metadata(values: Mapping[str, object]) -> dict[str, object]:
     else:
         redacted.pop("reason_codes", None)
     return redacted
-
-
-def safe_denied_access_metadata(**values: object) -> dict[str, object]:
-    return redact_mapping(
-        {key: value for key, value in values.items() if key in DENIED_ACCESS_AUDIT_KEYS}
-    )

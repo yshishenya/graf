@@ -203,7 +203,6 @@ def test_cabinet_schemas_are_bounded_and_exclude_optimizer_control() -> None:
 
 
 def test_foundation_audit_and_lifecycle_accounting_are_bounded_and_truthful() -> None:
-    from twobrain_rec_server.cabinet.access import denied_access_audit_metadata
     from twobrain_rec_server.deletion.service import _initial_artifact_states
     from twobrain_rec_server.domain.statuses import (
         DeletionArtifactClass,
@@ -233,18 +232,6 @@ def test_foundation_audit_and_lifecycle_accounting_are_bounded_and_truthful() ->
         "prompt_version": 7,
         "prompt_hash": "a" * 64,
         "workflow_id": "outcome-generation/synthetic",
-    }
-    assert denied_access_audit_metadata(
-        request_class="share",
-        feature_area="recording_workflow",
-        reason_category="cross_tenant",
-        validation_outcome="denied",
-        transcript_text="must-not-enter-audit",
-    ) == {
-        "request_class": "share",
-        "feature_area": "recording_workflow",
-        "reason_category": "cross_tenant",
-        "validation_outcome": "denied",
     }
 
     meeting = models.Meeting(
