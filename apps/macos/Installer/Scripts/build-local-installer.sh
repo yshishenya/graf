@@ -12,7 +12,6 @@ fi
 BUILD_DIR="${GRAF_INSTALLER_BUILD_DIR:-${TWO_BRAIN_REC_INSTALLER_BUILD_DIR:-"$MACOS_DIR/.build/installer"}}"
 STAGE_DIR="$BUILD_DIR/stage"
 COMPONENT_DIR="$BUILD_DIR/components"
-SCRIPTS_DIR="$BUILD_DIR/scripts"
 APP_BUNDLE="$MACOS_DIR/RecApp/.build/GRAF.app"
 APP_ICON="$MACOS_DIR/RecApp/Resources/AppIcon.icns"
 AEC3_NOTICE="$MACOS_DIR/RecApp/Resources/AEC3-THIRD-PARTY-NOTICES.txt"
@@ -187,7 +186,6 @@ esac
 rm -rf "$BUILD_DIR"
 mkdir -p "$STAGE_DIR/app/Applications"
 mkdir -p "$COMPONENT_DIR"
-mkdir -p "$SCRIPTS_DIR/desktop-app"
 
 # Package the signed (and, for public releases, already stapled) app bundle.
 # The app must be stapled before this step: the notarization ticket is stored in
@@ -196,24 +194,11 @@ mkdir -p "$SCRIPTS_DIR/desktop-app"
 package_installer() {
 ditto --norsrc --noextattr --noqtn "$APP_BUNDLE" "$STAGE_DIR/app/Applications/GRAF.app"
 xattr -cr "$STAGE_DIR/app" 2>/dev/null || true
-cat > "$SCRIPTS_DIR/desktop-app/preinstall" <<'EOF'
-#!/usr/bin/env sh
-set -eu
-
-LEGACY_APP="/Applications/2brain Rec.app"
-if [ -d "$LEGACY_APP" ]; then
-  rm -rf "$LEGACY_APP" || true
-fi
-exit 0
-EOF
-chmod 755 "$SCRIPTS_DIR/desktop-app/preinstall"
-
 pkgbuild \
   --root "$STAGE_DIR/app" \
   --identifier "pro.2brain.graf.desktop-app" \
   --version "$VERSION" \
   --install-location "/" \
-  --scripts "$SCRIPTS_DIR/desktop-app" \
   --ownership recommended \
   "$COMPONENT_DIR/graf-desktop-app.pkg"
 
