@@ -393,7 +393,7 @@ final class InstallerLifecycleEvidenceTests: XCTestCase {
         let source = try Self.readRepositoryFile("apps/macos/Installer/Scripts/uninstall.sh")
 
         XCTAssertTrue(source.contains("/Applications/GRAF.app"))
-        XCTAssertTrue(source.contains("/Applications/2brain Rec.app"))
+        XCTAssertFalse(source.contains("/Applications/2brain Rec.app"))
         XCTAssertFalse(source.contains("GRAF_APP_PATH"))
         XCTAssertFalse(source.contains("GRAF_LEGACY_APP_PATH"))
         XCTAssertFalse(source.contains("Audio/Plug-Ins/HAL"))
