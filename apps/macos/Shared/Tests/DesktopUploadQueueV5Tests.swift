@@ -1552,6 +1552,26 @@ final class DesktopUploadQueueTests: XCTestCase {
         XCTAssertTrue(LocalCustodyFileProtection.isProtected(try XCTUnwrap(quarantineURLs.first)))
     }
 
+    func testRetiredQueueSchemaIsQuarantinedAsMalformed() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let queueURL = root.appendingPathComponent("upload-queue.json")
+        let retired = Data(#"{"schemaVersion":"desktop-upload-queue.v2","updatedAt":0,"items":[]}"#.utf8)
+        try retired.write(to: queueURL)
+        let service = DesktopUploadQueueService(queueURL: queueURL, recordingsRootURL: root, client: nil)
+
+        let item = try XCTUnwrap(service.loadItems().first)
+        let quarantineURLs = try FileManager.default.contentsOfDirectory(
+            at: root.appendingPathComponent("Quarantine", isDirectory: true),
+            includingPropertiesForKeys: nil
+        )
+
+        XCTAssertEqual(item.syncConflictState, .queueDocumentMalformed)
+        XCTAssertEqual(quarantineURLs.count, 1)
+        XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(quarantineURLs.first)), retired)
+    }
+
     func testQueueDocumentUsesCompleteFileProtectionAndUserOnlyPermissions() throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -3149,14 +3169,6 @@ final class DesktopUploadQueueTests: XCTestCase {
         }
     }
 
-    func testQueueDocumentUsesRevisionReadyV2Schema() {
-        let fixture = makeQueueV2Fixture(directoryId: "recording-sync-001")
-
-        XCTAssertEqual(fixture.localMediaRevisionId, "recording-sync-001--initial")
-        XCTAssertEqual(fixture.schemaVersion, "desktop-upload-queue.v2")
-        XCTAssertEqual(DesktopUploadQueueDocument.schemaVersion, "desktop-upload-queue.v3")
-    }
-
     func testNextScheduledRetryDateSelectsEarliestFutureAutomaticRetry() {
         let now = Date(timeIntervalSince1970: 100)
         var dueNow = makeQueueItem(id: "due-now", state: .queued, retryMode: .automatic)
@@ -3279,23 +3291,6 @@ final class DesktopUploadQueueTests: XCTestCase {
         item.isLocalUnbound = true
         item.serverCreationAttempted = false
         return item
-    }
-
-    private func makeQueueV2Fixture(
-        directoryId: String = "directory",
-        meetingId: String? = nil,
-        mediaRevisionId: String? = nil,
-        conflictState: String = "none"
-    ) -> QueueV2Fixture {
-        QueueV2Fixture(
-            schemaVersion: "desktop-upload-queue.v2",
-            directoryId: directoryId,
-            localMediaRevisionId: "\(directoryId)--initial",
-            meetingId: meetingId,
-            mediaRevisionId: mediaRevisionId,
-            syncGeneration: 1,
-            syncConflictState: conflictState
-        )
     }
 
     private func temporaryRoot() -> URL {
@@ -3783,16 +3778,6 @@ final class DesktopUploadQueueTests: XCTestCase {
         let manifestURL: URL
         let transcriptionURL: URL
         let reviewURL: URL
-    }
-
-    private struct QueueV2Fixture: Equatable {
-        let schemaVersion: String
-        let directoryId: String
-        let localMediaRevisionId: String
-        let meetingId: String?
-        let mediaRevisionId: String?
-        let syncGeneration: Int
-        let syncConflictState: String
     }
 
     private actor UploadProgressCollector {

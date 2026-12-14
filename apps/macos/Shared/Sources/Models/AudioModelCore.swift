@@ -1863,6 +1863,7 @@ public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable
 
 public struct DesktopUploadQueueDocument: Codable, Equatable, Sendable {
     public static let schemaVersion = "desktop-upload-queue.v3"
+    private static let retiredSchemaVersions: Set<String> = ["desktop-upload-queue.v1", "desktop-upload-queue.v2"]
 
     public var schemaVersion: String
     public var updatedAt: Date
@@ -1887,16 +1888,21 @@ public struct DesktopUploadQueueDocument: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let schema = try values.decode(String.self, forKey: .schemaVersion)
-        guard ["desktop-upload-queue.v1", "desktop-upload-queue.v2", Self.schemaVersion].contains(schema) else {
+        guard schema == Self.schemaVersion else {
+            // Older queues are no longer read: they count as damaged and are quarantined.
+            // A newer or unknown queue stays untouched so an older app never overwrites it.
+            if Self.retiredSchemaVersions.contains(schema) {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .schemaVersion, in: values, debugDescription: "Retired queue schema"
+                )
+            }
             throw RecordingDeletionError.unsupportedQueueSchema
         }
         self.init(
             schemaVersion: schema,
             updatedAt: try values.decode(Date.self, forKey: .updatedAt),
             items: try values.decode([DesktopUploadQueueItem].self, forKey: .items),
-            deletionOperations: schema == Self.schemaVersion
-                ? try values.decode([RecordingDeletionOperation].self, forKey: .deletionOperations)
-                : try values.decodeIfPresent([RecordingDeletionOperation].self, forKey: .deletionOperations) ?? []
+            deletionOperations: try values.decode([RecordingDeletionOperation].self, forKey: .deletionOperations)
         )
         lastAuthenticatedContext = try values.decodeIfPresent(RecordingAuthenticatedContext.self, forKey: .lastAuthenticatedContext)
         guard Set(deletionOperations.map(\.id)).count == deletionOperations.count else {

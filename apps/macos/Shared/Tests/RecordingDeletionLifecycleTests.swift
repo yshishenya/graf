@@ -562,12 +562,15 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(RecordingDeletionScope.self, from: data))
     }
 
-    func testLegacyQueueDefaultsToEmptyOperationsButFutureSchemaIsRejected() throws {
-        let data = Data(#"{"schemaVersion":"desktop-upload-queue.v2","updatedAt":0,"items":[]}"#.utf8)
-        let legacy = try JSONDecoder().decode(DesktopUploadQueueDocument.self, from: data)
-        XCTAssertTrue(legacy.deletionOperations.isEmpty)
+    func testRetiredAndFutureQueueSchemasAreRejectedDifferently() throws {
+        let retired = Data(#"{"schemaVersion":"desktop-upload-queue.v2","updatedAt":0,"items":[]}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(DesktopUploadQueueDocument.self, from: retired)) { error in
+            XCTAssertTrue(error is DecodingError, "Retired queue must be damaged so it is quarantined")
+        }
         let unknown = Data(#"{"schemaVersion":"desktop-upload-queue.v999","updatedAt":0,"items":[]}"#.utf8)
-        XCTAssertThrowsError(try JSONDecoder().decode(DesktopUploadQueueDocument.self, from: unknown))
+        XCTAssertThrowsError(try JSONDecoder().decode(DesktopUploadQueueDocument.self, from: unknown)) { error in
+            XCTAssertEqual(error as? RecordingDeletionError, .unsupportedQueueSchema)
+        }
     }
 
     func testPersistedIntentBlocksEveryLocalActionAndSurvivesRestart() throws {

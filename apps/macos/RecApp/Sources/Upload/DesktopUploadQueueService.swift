@@ -142,8 +142,6 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
     private var lifecyclePriorityItemIDs: Set<String> = []
     private var visibleLifecycleItemIDs: Set<String> = []
     private var lifecycleBackgroundCursor: String?
-    private var legacyOwnershipCursor: String?
-    private var legacyOwnershipTask: (id: UUID, task: Task<Void, Error>)?
     private var deletionScopeRefreshTask: (id: UUID, task: Task<Bool, Error>)?
 
     public init(
@@ -213,13 +211,11 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
     public func setDeletionScope(_ scope: RecordingDeletionScope?) {
         let cancelled = queue.sync { () -> ([Task<Void, Error>], Task<Bool, Error>?) in
             activeDeletionScope = scope; allowsOfflineScopeRestore = false; deletionScopeGeneration += 1
-            let cancelled = [legacyOwnershipTask?.task, lifecycleSyncTask?.task].compactMap { $0 }
-            legacyOwnershipTask = nil
+            let cancelled = [lifecycleSyncTask?.task].compactMap { $0 }
             lifecycleSyncTask = nil
             lifecyclePriorityItemIDs.removeAll()
             visibleLifecycleItemIDs.removeAll()
             lifecycleBackgroundCursor = nil
-            legacyOwnershipCursor = nil
             let refresh = deletionScopeRefreshTask?.task
             deletionScopeRefreshTask = nil
             return (cancelled, refresh)
@@ -250,13 +246,17 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         return projected
     }
 
-    public func refreshDeletionScope(recoverLegacy: Bool = true) async throws {
+    public func refreshDeletionScope() async throws {
         // Activation/manual refresh joins an ongoing lookup instead of adding a third HTTP.
-        if recoverLegacy, let sync = queue.sync(execute: { lifecycleSyncTask?.task }) {
+        if let sync = queue.sync(execute: { lifecycleSyncTask?.task }) {
             try await sync.value
-            if let recovery = queue.sync(execute: { legacyOwnershipTask?.task }) { try await recovery.value }
             return
         }
+        try await joinOrStartDeletionScopeRefresh()
+    }
+
+    /// The lifecycle sync itself calls this directly: joining its own task would wait on itself.
+    private func joinOrStartDeletionScopeRefresh() async throws {
         let refresh = queue.sync { () -> Task<Bool, Error> in
             if let existing = deletionScopeRefreshTask { return existing.task }
             let id = UUID(), generation = deletionScopeGeneration
@@ -267,10 +267,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             deletionScopeRefreshTask = (id, task)
             return task
         }
-        guard try await refresh.value, recoverLegacy,
-              let scope = queue.sync(execute: { activeDeletionScope }) else { return }
-        let generation = queue.sync { deletionScopeGeneration }
-        try await startLegacyOwnershipRecovery(scope: scope, generation: generation).value
+        _ = try await refresh.value
     }
 
     private func refreshDeletionScopeContext(generation: Int) async throws -> Bool {
@@ -279,7 +276,6 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         let fingerprint = client.recordingSessionFingerprint
         let scope = try await client.recordingDeletionScope()
         try Task.checkCancellation()
-        var oldLegacyTask: Task<Void, Error>?
         let applied = try queue.sync { () -> Bool in
             guard deletionScopeGeneration == generation, fingerprint == client.recordingSessionFingerprint else { return false }
             var document = try loadDocumentOnQueue()
@@ -289,68 +285,13 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             document.updatedAt = clock()
             try saveDocumentOnQueue(document)
             if activeDeletionScope != scope {
-                lifecycleBackgroundCursor = nil; legacyOwnershipCursor = nil
-                oldLegacyTask = legacyOwnershipTask?.task; legacyOwnershipTask = nil
+                lifecycleBackgroundCursor = nil
             }
             activeDeletionScope = scope
             allowsOfflineScopeRestore = true
             return true
         }
-        oldLegacyTask?.cancel()
         return applied
-    }
-
-    private func startLegacyOwnershipRecovery(scope: RecordingDeletionScope, generation: Int) -> Task<Void, Error> {
-        queue.sync {
-            if let existing = legacyOwnershipTask { return existing.task }
-            let id = UUID()
-            let task = Task {
-                defer { self.queue.sync { if self.legacyOwnershipTask?.id == id { self.legacyOwnershipTask = nil } } }
-                try await self.recoverLegacyDeletionOwnership(scope: scope, generation: generation)
-            }
-            legacyOwnershipTask = (id, task)
-            return task
-        }
-    }
-
-    private func recoverLegacyDeletionOwnership(scope: RecordingDeletionScope, generation: Int) async throws {
-        guard let client else { return }
-        let scopedClient: any DesktopUploadClientProtocol = try (client as? DesktopUploadClient)?.scoped(to: scope) ?? client
-        // Legacy ownership needs positive server evidence for the already known meeting ID.
-        let candidate = try queue.sync { () throws -> DesktopUploadQueueItem? in
-            guard deletionScopeGeneration == generation, activeDeletionScope == scope else { throw CancellationError() }
-            let candidates = try loadDocumentOnQueue().items
-                .filter { $0.ownerScope == nil && $0.isLocalUnbound != true && $0.meetingId != nil }.sorted { $0.id < $1.id }
-            let item = candidates.first { $0.id > (legacyOwnershipCursor ?? "") } ?? candidates.first
-            // A failed legacy lookup must not starve the other unknown owners.
-            legacyOwnershipCursor = item?.id
-            return item
-        }
-        if let item = candidate {
-            try Task.checkCancellation()
-            let serverTruth = if let native = scopedClient as? DesktopUploadClient {
-                try await native.reconcileServerTruth(item)
-            } else {
-                try await scopedClient.reconcile(item)
-            }
-            try Task.checkCancellation()
-            guard let reconciled = serverTruth,
-                  reconciled.serverTruth.meetingId == item.meetingId,
-                  reconciled.serverTruth.accessState == "owner" else { return }
-            try queue.sync {
-                guard activeDeletionScope == scope, deletionScopeGeneration == generation else { return }
-                var document = try loadDocumentOnQueue()
-                guard let index = document.items.firstIndex(where: { $0.id == item.id }),
-                      document.items[index].ownerScope == nil else { return }
-                document.items[index].ownerScope = scope
-                document.items[index].isLocalUnbound = false
-                document.items[index].serverCreationAttempted = true
-                document.items[index].serverTruth = reconciled.serverTruth
-                document.items[index].syncConflictState = reconciled.conflictState
-                document.updatedAt = clock()
-                try saveDocumentOnQueue(document)
-            }
-        }
     }
 
     public func synchronizeRecordingLifecycle(priorityItemIDs: [String] = []) async throws {
@@ -376,14 +317,8 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         }
         guard let client else { return }
         try Task.checkCancellation()
-        try await refreshDeletionScope(recoverLegacy: false)
+        try await joinOrStartDeletionScopeRefresh()
         guard let scope = queue.sync(execute: { activeDeletionScope }) else { return }
-        // One independent legacy lookup cannot hold up known visible/open origins.
-        // The same periodic trigger advances mixed histories without another timer.
-        let recovery = startLegacyOwnershipRecovery(scope: scope, generation: generation)
-        if try loadItems().allSatisfy({ $0.ownerScope != scope || $0.hasConfirmedDeletion }) {
-            try await recovery.value
-        }
         var checked: Set<String> = []
         var checkedBackground = false
         while true {
@@ -2740,11 +2675,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         }
         var loaded = loadedDocument
         let now = clock()
-        let needsSchemaMigration = loaded.schemaVersion != DesktopUploadQueueDocument.schemaVersion
-        if needsSchemaMigration {
-            loaded.schemaVersion = DesktopUploadQueueDocument.schemaVersion
-        }
-        var needsSave = needsSchemaMigration
+        var needsSave = false
         loaded.items = loaded.items.map { item in
             let normalized = normalizeRetiredItem(item, in: loaded, now: now)
             if normalized != item { needsSave = true }

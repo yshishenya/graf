@@ -31,7 +31,7 @@ final class LocalCacheEvictionDryRunTests: XCTestCase {
             makeFixtureItem(directoryId: "recording-1", revision: "rev-1", meetingId: "meeting-1"),
             makeFixtureItem(directoryId: "recording-2", revision: "rev-2", meetingId: "meeting-2"),
         ]
-        try writeQueue(schemaVersion: "desktop-upload-queue.v1", items: items)
+        try writeQueue(schemaVersion: "desktop-upload-queue.v3", items: items)
         let queueBytesBefore = try Data(contentsOf: queueURL)
         let queueStateBefore = try queueSnapshot()
         let queueMtimeBefore = try modificationDate(queueURL)
@@ -66,14 +66,14 @@ final class LocalCacheEvictionDryRunTests: XCTestCase {
         XCTAssertEqual(report["truncated"] as? Bool, false)
         XCTAssertEqual(report["availableItemCount"] as? Int, 2)
         let rawJSON = String(decoding: try Data(contentsOf: queueURL), as: UTF8.self)
-        XCTAssertTrue(rawJSON.contains("desktop-upload-queue.v1"))
+        XCTAssertTrue(rawJSON.contains("desktop-upload-queue.v3"))
     }
 
     func testMalformedItemIsReportedWithoutQuarantineOrRewrite() async throws {
         let valid = try makeFixtureItem(directoryId: "recording-valid", revision: "rev-1",
                                         meetingId: "meeting-1")
         try writeQueue(
-            schemaVersion: "desktop-upload-queue.v1",
+            schemaVersion: "desktop-upload-queue.v3",
             items: [],
             rawItems: [try encodedItem(valid), ["id": 42]]
         )
@@ -132,7 +132,7 @@ final class LocalCacheEvictionDryRunTests: XCTestCase {
             revision: "rev-2",
             meetingId: "meeting-2"
         )
-        try writeQueue(schemaVersion: "desktop-upload-queue.v1", items: [first, second])
+        try writeQueue(schemaVersion: "desktop-upload-queue.v3", items: [first, second])
         let measured: [String: Int64] = [
             "recording-large-1": 600_000_000,
             "recording-large-2": 500_000_000,
@@ -163,7 +163,7 @@ final class LocalCacheEvictionDryRunTests: XCTestCase {
     func testReportDirectoryInsideRecordingsRootIsRejected() async throws {
         let item = try makeFixtureItem(directoryId: "recording-1", revision: "rev-1",
                                        meetingId: "meeting-1")
-        try writeQueue(schemaVersion: "desktop-upload-queue.v1", items: [item])
+        try writeQueue(schemaVersion: "desktop-upload-queue.v3", items: [item])
         let inside = recordingsRoot.appendingPathComponent("Reports", isDirectory: true)
 
         let now = self.now
@@ -187,7 +187,7 @@ final class LocalCacheEvictionDryRunTests: XCTestCase {
             meetingId: "meeting-1",
             mediaSha: String(repeating: "f", count: 64)
         )
-        try writeQueue(schemaVersion: "desktop-upload-queue.v1", items: [item])
+        try writeQueue(schemaVersion: "desktop-upload-queue.v3", items: [item])
 
         let outcome = await makeService(client: makeProofFetcher(), scope: try scope()).run()
 
@@ -206,7 +206,7 @@ final class LocalCacheEvictionDryRunTests: XCTestCase {
     func testNoProofClientNeverBecomesEligible() async throws {
         let item = try makeFixtureItem(directoryId: "recording-1", revision: "rev-1",
                                        meetingId: "meeting-1")
-        try writeQueue(schemaVersion: "desktop-upload-queue.v1", items: [item])
+        try writeQueue(schemaVersion: "desktop-upload-queue.v3", items: [item])
 
         let outcome = await makeService(client: nil, scope: try scope()).run()
 
@@ -239,7 +239,7 @@ final class LocalCacheEvictionDryRunTests: XCTestCase {
             item.serverTruth.meetingId = "meeting-\(index)"
             rawItems.append(try encodedItemObject(item))
         }
-        try writeQueue(schemaVersion: "desktop-upload-queue.v1", items: [], rawItems: rawItems)
+        try writeQueue(schemaVersion: "desktop-upload-queue.v3", items: [], rawItems: rawItems)
         let probe = ConcurrencyProbe()
         let now = self.now
 
@@ -268,7 +268,7 @@ final class LocalCacheEvictionDryRunTests: XCTestCase {
     func testRequestTimeoutBecomesDependencyUnavailable() async throws {
         let item = try makeFixtureItem(directoryId: "recording-1", revision: "rev-1",
                                        meetingId: "meeting-1")
-        try writeQueue(schemaVersion: "desktop-upload-queue.v1", items: [item])
+        try writeQueue(schemaVersion: "desktop-upload-queue.v3", items: [item])
         let configuration = LocalCacheEvictionDryRunConfiguration(
             requestTimeout: 0.05,
             totalTimeout: 5,
@@ -297,7 +297,7 @@ final class LocalCacheEvictionDryRunTests: XCTestCase {
     func testReportIsWrittenAtomicallyWithOwnerOnlyPermissions() async throws {
         let item = try makeFixtureItem(directoryId: "recording-1", revision: "rev-1",
                                        meetingId: "meeting-1")
-        try writeQueue(schemaVersion: "desktop-upload-queue.v1", items: [item])
+        try writeQueue(schemaVersion: "desktop-upload-queue.v3", items: [item])
 
         let outcome = await makeService(client: makeProofFetcher(), scope: try scope()).run()
 
@@ -326,7 +326,7 @@ final class LocalCacheEvictionDryRunTests: XCTestCase {
     }
 
     func testDiagnosticsFingerprintFenceAbortsWithoutWritingAReport() async throws {
-        try writeQueue(schemaVersion: "desktop-upload-queue.v1", items: [])
+        try writeQueue(schemaVersion: "desktop-upload-queue.v3", items: [])
         let fingerprint = FingerprintSequenceBox(["session-a", "session-b"])
 
         let outcome = await LocalCacheEvictionDryRunDiagnostics.runIfRequested(
@@ -345,7 +345,7 @@ final class LocalCacheEvictionDryRunTests: XCTestCase {
     }
 
     func testDiagnosticsStableFingerprintWritesAReport() async throws {
-        try writeQueue(schemaVersion: "desktop-upload-queue.v1", items: [])
+        try writeQueue(schemaVersion: "desktop-upload-queue.v3", items: [])
 
         let outcome = await LocalCacheEvictionDryRunDiagnostics.runIfRequested(
             environment: [LocalCacheEvictionDryRunDiagnostics.environmentKey: "1"],
@@ -371,7 +371,7 @@ final class LocalCacheEvictionDryRunTests: XCTestCase {
         let item = try makeFixtureItem(directoryId: "private-recording",
                                        revision: "private-revision",
                                        meetingId: "private-meeting")
-        try writeQueue(schemaVersion: "desktop-upload-queue.v1", items: [item])
+        try writeQueue(schemaVersion: "desktop-upload-queue.v3", items: [item])
 
         _ = await makeService(client: makeProofFetcher(), scope: try scope()).run()
 
