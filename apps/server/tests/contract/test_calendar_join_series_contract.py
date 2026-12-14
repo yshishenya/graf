@@ -65,6 +65,16 @@ def seed_series(client):
     return asyncio.run(seed())
 
 
+def seed_series_with_clock(client, monkeypatch, clock):
+    from tests.contract.test_ingest_openapi_contract import auth_headers
+    from twobrain_rec_server.api import calendar as calendar_api
+
+    seed_series(client)
+    # FastAPI resolves datetime query annotations lazily on the first request.
+    assert client.get("/api/v1/calendar/overview", headers=auth_headers()).status_code == 200
+    monkeypatch.setattr(calendar_api, "datetime", clock)
+
+
 def test_join_resolves_without_redirect_and_rechecks_cancelled(client):
     import asyncio
     from uuid import UUID
@@ -457,7 +467,6 @@ def test_default_history_includes_overview_thirtieth_day_and_excludes_day31(clie
 
     from tests.contract.test_ingest_openapi_contract import auth_headers
     from tests.fakes.auth_contexts import USER_ID, WORKSPACE_ID
-    from twobrain_rec_server.api import calendar as calendar_api
     from twobrain_rec_server.db.models import CalendarEventSnapshot, CalendarSettingsPreference
 
     frozen = datetime(2026, 9, 28, 12, tzinfo=UTC)
@@ -468,8 +477,7 @@ def test_default_history_includes_overview_thirtieth_day_and_excludes_day31(clie
         def now(cls, tz=None):
             return frozen
 
-    monkeypatch.setattr(calendar_api, "datetime", FrozenDateTime)
-    seed_series(client)
+    seed_series_with_clock(client, monkeypatch, FrozenDateTime)
 
     async def place_boundary_events():
         async with client.app_state["sessionmaker"]() as db:
@@ -526,7 +534,6 @@ def test_overview_cursor_preserves_issued_window_and_representative_across_midni
     from sqlalchemy import select
 
     from tests.contract.test_ingest_openapi_contract import auth_headers
-    from twobrain_rec_server.api import calendar as calendar_api
     from twobrain_rec_server.db.models import CalendarEventSnapshot
 
     issued = datetime(2026, 9, 28, 23, 59, 59, tzinfo=UTC)
@@ -538,8 +545,7 @@ def test_overview_cursor_preserves_issued_window_and_representative_across_midni
         def now(cls, tz=None):
             return cls.value
 
-    monkeypatch.setattr(calendar_api, "datetime", FrozenDateTime)
-    seed_series(client)
+    seed_series_with_clock(client, monkeypatch, FrozenDateTime)
 
     async def move():
         async with client.app_state["sessionmaker"]() as db:
@@ -774,7 +780,6 @@ def test_occurrence_cursor_restores_default_window_across_midnight(client, monke
     from datetime import UTC, datetime, timedelta
 
     from tests.contract.test_ingest_openapi_contract import auth_headers
-    from twobrain_rec_server.api import calendar as calendar_api
 
     issued = datetime.now(UTC).replace(hour=23, minute=59, second=59, microsecond=0)
 
@@ -785,8 +790,7 @@ def test_occurrence_cursor_restores_default_window_across_midnight(client, monke
         def now(cls, tz=None):
             return cls.value
 
-    monkeypatch.setattr(calendar_api, "datetime", FrozenDateTime)
-    seed_series(client)
+    seed_series_with_clock(client, monkeypatch, FrozenDateTime)
     key = client.get("/api/v1/calendar/overview", headers=auth_headers()).json()["cards"][0][
         "series_key"
     ]
