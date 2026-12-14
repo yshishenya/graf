@@ -3457,35 +3457,6 @@ F254 — системная консоль администратора — в �
   изменённые server tests и честно сообщает coverage/следующий release gate;
   production execute по-прежнему владеет одним authoritative full.
 
-## [2026.08.31.1] - 2026-08-31
-
-### Добавлено
-- _Пока нет записей._
-
-### Изменено
-- Оптимизация и production-генерация итогов теперь используют проверенный
-  route binding LiteLLM и сохраняют его в каждом snapshot/candidate, чтобы
-  все judge- и model-вызовы шли через согласованный маршрут `gpt-5.6-luna`.
-
-### Исправлено
-- Переключение формата итогов теперь проверяет текущую версию выбранного
-  type-slot, поэтому новый формат не получает ложный конфликт с версией
-  формата «Авто».
-- После публикации выбранного формата detail-встреча сохраняет его в URL и
-  после перезагрузки снова показывает тот же type-slot и его содержимое.
-- Компиляция chat-промптов больше не изменяет похожие на placeholders фрагменты
-  расшифровки; production executor читает только файл секрета
-  `TWOBRAIN_LITELLM_API_KEY_FILE`, а фиксированный лимит judge completion удалён.
-
-### Безопасность
-- _Пока нет записей._
-
-### Документы
-- _Пока нет записей._
-
-### Операции
-- _Пока нет записей._
-
 ## [2026.08.30.1] - 2026-08-30
 
 
@@ -7545,82 +7516,6 @@ F254 — системная консоль администратора — в �
   `069b6c2c06c2f609263e2f01af37dfc94f7dd6bae9e6d5ec5dbec1e17d814c84`;
   публичный Developer ID/notarized Sparkle канал не заявляется.
 
-
-## [2026.07.24.5] - 2026-07-24
-
-
-### Добавлено
-- _Пока нет записей._
-
-### Изменено
-- _Пока нет записей._
-
-### Исправлено
-- Исправлена доставка внешних приглашений: `rec-processing-worker` теперь
-  подключается к внешней Postal-сети, где доступен `postal-web`; добавлена
-  Compose-регрессия, чтобы worker не мог снова запуститься без этого канала.
-
-### Безопасность
-- _Пока нет записей._
-
-### Документы
-- _Пока нет записей._
-
-### Операции
-- Production hotfix выкачен на точный SHA
-  `7b601cf94b7f1a8183dc55e8651d2851c4b0eee7`; backup/restore, RLS, readiness,
-  production smoke и automatic dispatch прошли. Worker проверен в
-  `postal_postal-network`; live email для проверки не отправлялся.
-
-## [2026.07.24.4] - 2026-07-24
-
-
-### Добавлено
-- В Feature 125 переработан Share для внутреннего summary-only доступа:
-  поиск по workspace и связанному календарю, отдельные recipient-bound ссылки,
-  копирование/ротация и отзыв доступа.
-- Подготовлен и включён контролируемый B2C exact-email flow: безопасное письмо
-  с метаданными встречи, единый email-вход с автоматическим созданием personal
-  account, exact verified identity, отдельный grant token, bounded expiry и без
-  автоматического вступления в workspace.
-
-### Изменено
-- Модалка Share показывает реальную capability-политику, source/freshness
-  кандидата, явное действие «Открыть доступ к итогам», retry после ошибок и
-  доступный keyboard combobox с начальными календарными подсказками.
-- B2B-доступ повторно проверяет active membership; B2C-доставка различает
-  подтверждённую отправку и `outcome_unknown`, а B2B notification использует
-  token-free URL.
-
-### Исправлено
-- Закрыты гонки invitation/auth state и provider email verification; добавлены
-  узкий read-only `share_invitation_lookup` RLS-контекст, durable auth-code
-  rate limits и commit-before-Temporal delivery recovery без автоматического
-  дубля письма.
-- OpenAPI/RLS contracts и synthetic regression coverage синхронизированы с
-  runtime, а production exact-email configuration проверена в API и worker.
-
-### Безопасность
-- Meeting-bound search, bounded invitation/grant TTL, revoke/rotation,
-  exact-recipient replay safety, token-safe paths и
-  `no-store`/`no-referrer`/`noindex` headers сохраняют summary-only границу.
-
-### Документы
-- Добавлены Spec Kit-артефакты Feature 125 с исследованием Krisp, Read.ai,
-  Fathom, Fireflies, Otter, календаря и native address-book design.
-- Зафиксированы следующие gated slices: participant distribution,
-  `Shared with me`, auto-share, recurring pre-read, team access, public links,
-  Contacts/provider lookup и referral attribution.
-
-### Операции
-- Production runtime выкатан на точном SHA
-  `9a44d9af9c0bce0c4a75b6d497657492f44c818a`, migration head
-  `0037_auth_rate_limit_buckets`; backup/restore, RLS/runtime boundary,
-  readiness, smoke и automatic dispatch прошли.
-- Exact-email invitations и email-login включены; public links, Contacts и
-  referral attribution остаются выключенными отдельными gates.
-- Локальный macOS artifact `2026.07.24.4` собран с `GRAF Local Code Signing`;
-  package unsigned, Developer ID и notarization не заявляются.
 
 ## [2026.07.24.3] - 2026-07-24
 
