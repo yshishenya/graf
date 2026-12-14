@@ -452,12 +452,6 @@ public final class AppUpdateController: NSObject, ObservableObject {
         guard !started, let updaterController else { return }
         started = true
         let updater = updaterController.updater
-        if !defaults.bool(forKey: "graf.appUpdate.intervalMigrated") {
-            if updater.updateCheckInterval == 86_400 {
-                updater.updateCheckInterval = AppUpdateConfiguration.checkInterval
-            }
-            defaults.set(true, forKey: "graf.appUpdate.intervalMigrated")
-        }
         updaterController.startUpdater()
         log(event: "app_update.started")
         if updater.automaticallyChecksForUpdates && updater.canCheckForUpdates {

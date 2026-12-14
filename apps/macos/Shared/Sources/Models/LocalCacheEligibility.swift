@@ -238,16 +238,6 @@ public enum LocalCacheEligibility {
         )
     }
 
-    public static func undecodableDecision() -> LocalCacheEligibilityDecision {
-        LocalCacheEligibilityDecision(
-            verdict: .keep,
-            primaryReason: .queueItemUndecodable,
-            allReasons: [.queueItemUndecodable],
-            bytes: 0,
-            proof: nil
-        )
-    }
-
     public static func transcriptionTrack(
         for item: DesktopUploadQueueItem
     ) -> UploadTrackCompleteness? {
