@@ -747,7 +747,7 @@ void testNotificationContextRefusedBeforeTheWire() {
 } // namespace
 
 void testDeletionWaitReasonsReachThePageInItsOwnSpelling() {
-    // The cabinet prints these reasons itself (`cabinet.js:404-440`), so the
+    // The cabinet prints these reasons itself (see cabinet.js), so the
     // ledger's snake_case spellings are translated at the boundary. An unknown
     // reason is passed through: the page then prints the phase instead of a state
     // it was never told about.

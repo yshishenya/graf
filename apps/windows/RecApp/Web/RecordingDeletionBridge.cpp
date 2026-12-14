@@ -16,7 +16,7 @@ namespace {
 // the envelope directly was always possible.
 //
 // The shim is named `webkit` because that is what the cabinet checks
-// (`cabinet.js:1516-1522`). On macOS that object is provided by WebKit; here it is
+// (`window.webkit.messageHandlers.grafLocalRecording` in cabinet.js). On macOS that object is provided by WebKit; here it is
 // provided by this script, and it carries exact deletion selections and visible
 // recording hints. Row actions do not travel through it: the desktop bridge
 // script already reports them as their own command.

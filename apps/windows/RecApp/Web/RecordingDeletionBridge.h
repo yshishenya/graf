@@ -48,7 +48,7 @@ struct CabinetDeletionTarget {
     std::string targetId;
 };
 
-// One deletion as the cabinet reads it (`cabinet.js:404-440`): the phase it
+// One deletion as the cabinet reads it (see cabinet.js): the phase it
 // prints, the reason it is waiting, and the target it names. The page reads the
 // target as the encoded enum macOS sends (`{meeting: {_0: id}}`), so that shape
 // is built from these fields rather than guessed at the call site.
@@ -67,7 +67,7 @@ struct CabinetDeletionOperation {
 [[nodiscard]] std::string_view pageDeletionWaitReason(std::string_view ledgerReason) noexcept;
 
 // What the cabinet is told once the requests are stored and attempted. The page
-// reads exactly these fields (`cabinet.js:1536-1550`).
+// reads exactly these fields (see cabinet.js).
 struct CabinetDeletionOutcome {
     // The requests are durable. False means the app could not store them, and the
     // user is asked to try again rather than being told a deletion is on its way.
