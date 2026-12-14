@@ -45,22 +45,3 @@ def build_playback_attempt_object_key(
         f"{prefix}/playback-normalization/revisions/{media_revision_id}/"
         f"attempts/{attempt_id}/meeting-review.m4a"
     )
-
-
-def build_canonical_playback_object_key(
-    *,
-    organization_id: UUID,
-    workspace_id: UUID,
-    meeting_id: UUID,
-    media_revision_id: UUID,
-    attempt_id: UUID,
-) -> str:
-    """Return the registered attempt key whose ownership becomes canonical."""
-
-    return build_playback_attempt_object_key(
-        organization_id=organization_id,
-        workspace_id=workspace_id,
-        meeting_id=meeting_id,
-        media_revision_id=media_revision_id,
-        attempt_id=attempt_id,
-    )

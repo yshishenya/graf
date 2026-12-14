@@ -15,7 +15,6 @@ from twobrain_rec_server.normalization.media import MediaPolicyError, copy_regul
 from twobrain_rec_server.processing import submit as processing_submit
 from twobrain_rec_server.storage.minio_client import MinioStorage, StorageTransferError
 from twobrain_rec_server.storage.object_keys import (
-    build_canonical_playback_object_key,
     build_playback_attempt_object_key,
 )
 
@@ -74,7 +73,7 @@ def _storage(payload: bytes) -> MinioStorage:
     return storage
 
 
-def test_attempt_and_canonical_builder_keep_one_immutable_uuid_key() -> None:
+def test_attempt_builder_keeps_one_immutable_uuid_key() -> None:
     values = {
         "organization_id": UUID("10000000-0000-0000-0000-000000000001"),
         "workspace_id": UUID("20000000-0000-0000-0000-000000000001"),
@@ -84,9 +83,7 @@ def test_attempt_and_canonical_builder_keep_one_immutable_uuid_key() -> None:
     }
 
     attempt_key = build_playback_attempt_object_key(**values)
-    canonical_key = build_canonical_playback_object_key(**values)
 
-    assert attempt_key == canonical_key
     assert attempt_key.endswith("/50000000-0000-0000-0000-000000000001/meeting-review.m4a")
     assert "private" not in attempt_key
 

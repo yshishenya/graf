@@ -835,30 +835,6 @@ def calendar_event_source_version_fingerprint(event: object) -> str | None:
     return _source_version_fingerprint(event)
 
 
-def order_previous_recurring_occurrences(
-    occurrences: Sequence[object],
-    *,
-    before: datetime,
-) -> list[object]:
-    """Return strictly earlier occurrences in deterministic newest-first order."""
-
-    boundary = _as_utc(before)
-    earlier = [
-        occurrence
-        for occurrence in occurrences
-        if (started_at := _optional_utc(_read(occurrence, "matched_event_starts_at"))) is not None
-        and started_at < boundary
-    ]
-    return sorted(
-        earlier,
-        key=lambda occurrence: (
-            _as_utc(_read(occurrence, "matched_event_starts_at")),
-            _identity(_read(occurrence, "id")),
-        ),
-        reverse=True,
-    )
-
-
 def _dedupe_candidate_groups(events: Sequence[object]) -> list[list[object]]:
     if not events:
         return []

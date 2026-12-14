@@ -30,10 +30,7 @@ from twobrain_rec_server.domain.statuses import (
     SyncConflictState,
     UploadSessionStatus,
 )
-from twobrain_rec_server.ingest.desktop_status import (
-    meeting_desktop_status,
-    upload_session_desktop_status,
-)
+from twobrain_rec_server.ingest.desktop_status import upload_session_desktop_status
 from twobrain_rec_server.ingest.desktop_sync import (
     _custody_read_model,
     get_desktop_recording_sync_state,
@@ -44,12 +41,6 @@ def test_finalized_upload_maps_to_uploaded_label_without_processing_claim() -> N
     status = upload_session_desktop_status(UploadSessionStatus.FINALIZED)
     assert status.label == "uploaded"
     assert "processing has not necessarily started" in status.truth_rule
-
-
-def test_ingested_meeting_maps_to_uploaded_without_dashboard_claim() -> None:
-    status = meeting_desktop_status(MeetingStatus.INGESTED_PENDING_PROCESSING)
-    assert status.label == "uploaded"
-    assert "no transcript" in status.truth_rule
 
 
 def test_custody_read_model_accepts_057_handoff_fixture() -> None:
