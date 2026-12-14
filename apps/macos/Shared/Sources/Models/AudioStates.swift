@@ -239,12 +239,6 @@ public enum DeletionReportState: String, Codable, Sendable {
     case outsideControl = "outside_control"
 }
 
-public enum CapturabilityStatus: String, Codable, Sendable {
-    case capturable
-    case notCapturable = "not_capturable"
-    case unknown
-}
-
 public enum DiagnosticRedactionStatus: String, Codable, Sendable {
     case redacted
     case blockedSensitiveContent = "blocked_sensitive_content"

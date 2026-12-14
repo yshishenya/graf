@@ -332,16 +332,11 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
     public static let defaultPartSizeBytes = 4 * 1024 * 1024
     public static let baseURLEnvironmentKey = "GRAF_UPLOAD_BASE_URL"
     public static let fallbackBaseURLEnvironmentKey = "GRAF_CABINET_BASE_URL"
-    public static let legacyBaseURLEnvironmentKey = "TWO_BRAIN_REC_UPLOAD_BASE_URL"
-    public static let legacyFallbackBaseURLEnvironmentKey = "TWO_BRAIN_REC_CABINET_BASE_URL"
     public static let requireExplicitBaseURLEnvironmentKey = "GRAF_UPLOAD_REQUIRE_EXPLICIT_BASE_URL"
     public static let baseURLUserDefaultsKey = "GRAF_UPLOAD_BASE_URL"
     public static let fallbackBaseURLUserDefaultsKey = "GRAF_CABINET_BASE_URL"
-    public static let legacyBaseURLUserDefaultsKey = "TWO_BRAIN_REC_UPLOAD_BASE_URL"
-    public static let legacyFallbackBaseURLUserDefaultsKey = "TWO_BRAIN_REC_CABINET_BASE_URL"
     public static let packagedDefaultBaseURL = "https://rec.2brain.pro"
     public static let uploadBearerTokenEnvironmentKey = "GRAF_UPLOAD_BEARER_TOKEN"
-    public static let legacyUploadBearerTokenEnvironmentKey = "TWO_BRAIN_REC_UPLOAD_BEARER_TOKEN"
     public static let ownerSessionCookieName = "__Host-twobrain_rec_owner_session"
     public static let localOwnerSessionCookieName = "graf_dev_owner_session"
     public static let desktopCalendarUpcomingPath = "/api/v1/desktop/calendar/upcoming"
@@ -473,10 +468,7 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
 
     public static func configuredHeaders(from environment: [String: String]) -> [String: String] {
         var headers: [String: String] = [
-            "X-Client-Version": firstEnvironmentValue(
-                from: environment,
-                keys: ["GRAF_CLIENT_VERSION", "TWO_BRAIN_REC_CLIENT_VERSION"]
-            ) ?? "local-macos"
+            "X-Client-Version": environmentValue(from: environment, key: "GRAF_CLIENT_VERSION") ?? "local-macos"
         ]
         let headerEnvironmentKeys: [(String, String)] = [
             ("GRAF_USER_ID", "X-User-Id"),
@@ -485,16 +477,12 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
             ("GRAF_DEVICE_ID", "X-Device-Id")
         ]
         for (environmentKey, header) in headerEnvironmentKeys {
-            let legacyKey = environmentKey.replacingOccurrences(of: "GRAF_", with: "TWO_BRAIN_REC_")
-            if let value = firstEnvironmentValue(from: environment, keys: [environmentKey, legacyKey]) {
+            if let value = environmentValue(from: environment, key: environmentKey) {
                 headers[header] = value
             }
         }
 
-        let rawBearerToken = firstEnvironmentValue(
-            from: environment,
-            keys: [uploadBearerTokenEnvironmentKey, legacyUploadBearerTokenEnvironmentKey]
-        )
+        let rawBearerToken = environmentValue(from: environment, key: uploadBearerTokenEnvironmentKey)
         if let authorization = authorizationHeaderValue(forBearerToken: rawBearerToken) {
             headers["Authorization"] = authorization
         }
@@ -610,12 +598,8 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
         let candidates = [
             environment[baseURLEnvironmentKey],
             environment[fallbackBaseURLEnvironmentKey],
-            environment[legacyBaseURLEnvironmentKey],
-            environment[legacyFallbackBaseURLEnvironmentKey],
             defaults.string(forKey: baseURLUserDefaultsKey),
             defaults.string(forKey: fallbackBaseURLUserDefaultsKey),
-            defaults.string(forKey: legacyBaseURLUserDefaultsKey),
-            defaults.string(forKey: legacyFallbackBaseURLUserDefaultsKey),
             includePackagedDefault ? packagedDefaultBaseURL : nil
         ]
         return candidates.lazy
@@ -623,14 +607,9 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
             .first { !$0.isEmpty }
     }
 
-    private static func firstEnvironmentValue(from environment: [String: String], keys: [String]) -> String? {
-        for key in keys {
-            let trimmed = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let trimmed, !trimmed.isEmpty {
-                return trimmed
-            }
-        }
-        return nil
+    private static func environmentValue(from environment: [String: String], key: String) -> String? {
+        let trimmed = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed?.isEmpty == false ? trimmed : nil
     }
 
     private static func normalizedHTTPOrigin(_ rawURL: String) -> URL? {

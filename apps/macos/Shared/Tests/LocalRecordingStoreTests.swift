@@ -20,42 +20,29 @@ final class LocalRecordingStoreTests: XCTestCase {
         XCTAssertEqual(directory.reviewAudioURL.lastPathComponent, "meeting-review.m4a")
     }
 
-    func testDefaultRootKeepsExistingLegacyRecordingLibraryReadable() throws {
+    func testDefaultRootUsesChannelFolder() {
         let applicationSupport = FileManager.default.temporaryDirectory
             .appendingPathComponent("local-recording-root-tests-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: applicationSupport) }
-        let legacyRoot = applicationSupport
-            .appendingPathComponent(LocalRecordingStore.legacyAppSupportFolderName, isDirectory: true)
-            .appendingPathComponent("Recordings", isDirectory: true)
-        try FileManager.default.createDirectory(at: legacyRoot, withIntermediateDirectories: true)
 
-        let resolved = LocalRecordingStore.defaultRootURL(
+        let production = LocalRecordingStore.defaultRootURL(
             fileManager: .default,
-            applicationSupportURL: applicationSupport
+            applicationSupportURL: applicationSupport,
+            channel: .production
+        )
+        let dev = LocalRecordingStore.defaultRootURL(
+            fileManager: .default,
+            applicationSupportURL: applicationSupport,
+            channel: .installedDev
         )
 
-        XCTAssertEqual(resolved.standardizedFileURL, legacyRoot.standardizedFileURL)
-    }
-
-    func testDefaultRootPrefersCurrentLibraryWhenBothRootsExist() throws {
-        let applicationSupport = FileManager.default.temporaryDirectory
-            .appendingPathComponent("local-recording-root-tests-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: applicationSupport) }
-        let currentRoot = applicationSupport
-            .appendingPathComponent(LocalRecordingStore.appSupportFolderName, isDirectory: true)
-            .appendingPathComponent("Recordings", isDirectory: true)
-        let legacyRoot = applicationSupport
-            .appendingPathComponent(LocalRecordingStore.legacyAppSupportFolderName, isDirectory: true)
-            .appendingPathComponent("Recordings", isDirectory: true)
-        try FileManager.default.createDirectory(at: currentRoot, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: legacyRoot, withIntermediateDirectories: true)
-
-        let resolved = LocalRecordingStore.defaultRootURL(
-            fileManager: .default,
-            applicationSupportURL: applicationSupport
+        XCTAssertEqual(
+            production.standardizedFileURL,
+            applicationSupport.appendingPathComponent("GRAF/Recordings", isDirectory: true).standardizedFileURL
         )
-
-        XCTAssertEqual(resolved.standardizedFileURL, currentRoot.standardizedFileURL)
+        XCTAssertEqual(
+            dev.standardizedFileURL,
+            applicationSupport.appendingPathComponent("GRAF Dev/Recordings", isDirectory: true).standardizedFileURL
+        )
     }
 }
 #endif
