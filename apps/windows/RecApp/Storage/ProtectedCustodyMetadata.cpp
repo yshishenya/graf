@@ -1664,7 +1664,7 @@ CustodyFileResult<bool> ProtectedCustodyStoreOwner::purgeLocalPackage(std::strin
     {
         CustodyNativeJob job;
         if (!job) return {std::nullopt, CustodyFileError::allocationFailed, ERROR_NOT_ENOUGH_QUOTA};
-        checked = validate(cancellation, &current); // BOTH bootstrap/queue slots, including migration barriers.
+        checked = validate(cancellation, &current); // BOTH bootstrap/queue slots.
     }
     if (!checked.ok()) return checked;
     if (expectedGeneration != queueGeneration_ || !current || candidate.items_.size() != current->items().size())
@@ -1722,39 +1722,6 @@ CustodyFileResult<bool> ProtectedCustodyStoreOwner::purgeLocalPackage(std::strin
     }
     const DesktopLocalPurgeService purge(rootPath());
     if (!purge.isSafePackageDirectory(path, true)) return {false, CustodyFileError::none, 0};
-    if (serverTask) {
-        CustodyId transaction{}; bool needsCleanup = false;
-        {
-            CustodyNativeJob job;
-            if (!job) return {std::nullopt, CustodyFileError::allocationFailed, ERROR_NOT_ENOUGH_QUOTA};
-            std::optional<CustodyVector<CustodyString>> scopes;
-            checked = root_->validateStoreInventory(false, cancellation, false, &scopes);
-            if (!checked.ok()) return checked;
-            if (scopes && std::any_of(scopes->begin(), scopes->end(), [](const auto& scope) { return scope.empty(); })) {
-                // Independent fixed-role Birth/BOTH discovery, not transaction
-                // from the current JSON. Retire this history lease before cleanup.
-                auto opened = ProtectedCustodyFiles::openStoreObject(root_, CustodyRole::migrationIntent, false, {}, true);
-                if (!opened.ok()) return {std::nullopt, opened.error, opened.nativeError};
-                auto intent = std::move(*opened.value);
-                CustodyMetadataIndices indices; std::array<CustodyMigrationValue, 2> values{};
-                struct Wipe { std::array<CustodyMigrationValue, 2>& value; ~Wipe() { SecureZeroMemory(value.data(), sizeof(value)); } } wipe{values};
-                auto read = ProtectedCustodyMigrationPair::readValues(*intent, intent->context(), std::nullopt,
-                    CustodyMigrationSubject::queue, {}, cancellation, nullptr, false, indices, values);
-                if (!read.ok()) return read;
-                transaction = values[indices.selectedSlot].transactionId;
-                needsCleanup = std::any_of(values.begin(), values.end(), [](const auto& value) {
-                    return value.stage != CustodyMigrationStage::complete;
-                });
-            }
-        } // Discovery job and history lease are gone before cleanup.
-        // BOTH complete already proved absence in validate(); never replace
-        // that authorization with a later package's operation or task.
-        if (needsCleanup) {
-            auto cleaned = cleanupMigrationOriginals({}, transaction, user, workspace,
-                expectedGeneration, cancellation, serverTask, origin);
-            if (!cleaned.ok()) return cleaned;
-        } // No cleanup/history/member lease survives into recyclePackage.
-    }
     std::error_code error;
     auto status = std::filesystem::symlink_status(path, error);
     const auto absent = [&] {
@@ -1818,9 +1785,6 @@ CustodyFileResult<std::shared_ptr<const ProtectedCustodyPackagePair>> ProtectedC
         [](ProtectedCustodyFiles* p) { delete p; }, CustodyAllocator<ProtectedCustodyFiles>{});
     auto pair = ProtectedCustodyPackagePair::readImpl(root_->trustedRoot(), name, own, cancellation, std::move(held),
         ProtectedCustodyPackagePair::LeaseOrigin::isolatedReadOnly);
-    if (!pair.ok()) return pair;
-    auto complete = validateMigrationPackageHistory(*pair.value, cancellation);
-    if (!complete.ok()) return reject(complete.error, complete.nativeError);
     return pair;
 #endif
 } catch (const std::bad_alloc&) { return {std::nullopt, CustodyFileError::allocationFailed, 0}; }
@@ -1839,8 +1803,7 @@ CustodyFileResult<bool> ProtectedCustodyStoreOwner::revalidatePackage(
         CustodyNativeJob job; if (!job) return {std::nullopt,CustodyFileError::allocationFailed,ERROR_NOT_ENOUGH_QUOTA};
         auto checked=validate(cancellation); if (!checked.ok()) return checked;
     }
-    auto checked=revalidatePackageState(held,cancellation); if (!checked.ok()) return checked;
-    return validateMigrationPackageHistory(std::move(held),std::move(cancellation));
+    return revalidatePackageState(std::move(held),std::move(cancellation));
 #endif
 } catch (const std::bad_alloc&) { return {std::nullopt,CustodyFileError::allocationFailed,0}; }
   catch (const std::system_error& error) { return {std::nullopt,CustodyFileError::ioFailed,static_cast<std::uint32_t>(error.code().value())}; }
@@ -1901,343 +1864,6 @@ CustodyFileResult<bool> ProtectedCustodyStoreOwner::revalidatePackageState(
     }
     if (cancellation->load()) return {std::nullopt, CustodyFileError::ioFailed, ERROR_OPERATION_ABORTED};
     return {true,CustodyFileError::none,0};
-#endif
-} catch (const std::bad_alloc&) { return {std::nullopt, CustodyFileError::allocationFailed, 0}; }
-  catch (const std::system_error& error) { return {std::nullopt, CustodyFileError::ioFailed, static_cast<std::uint32_t>(error.code().value())}; }
-
-CustodyFileResult<bool> ProtectedCustodyStoreOwner::cleanupMigrationOriginals(std::string_view name,
-    const CustodyId& transaction,std::string_view user,std::string_view workspace,
-    std::uint64_t expectedGeneration,std::shared_ptr<const std::atomic<bool>> cancellation,
-    const BasicLocalPurgeTask<CustodyString>* serverTask,std::string_view origin) try {
-    const auto reject=[](CustodyFileError error,std::uint32_t native=0)->CustodyFileResult<bool> { return {std::nullopt,error,native}; };
-    if (!root_ || !cancellation || (!name.empty() && !identity(name)) ||
-        !DesktopApiClient::accountId(user) || !DesktopApiClient::accountId(workspace) || !expectedGeneration ||
-        !std::any_of(transaction.begin(),transaction.end(),[](auto b) { return b!=0; })) return reject(CustodyFileError::invalidInput);
-#ifndef _WIN32
-    (void)serverTask; (void)origin;
-    return reject(CustodyFileError::unsupportedPlatform);
-#else
-    if (failed_ || shortDiscard_ || cancellation->load()) return reject(CustodyFileError::recoveryRequired);
-    if (serverTask && (!name.empty() || !validLocalBufferPurgeTask(*serverTask) ||
-        !DesktopUploadQueueService::validServerOrigin(origin))) return reject(CustodyFileError::invalidInput);
-    std::shared_ptr<const ProtectedUploadQueueValue> current;
-    {
-        CustodyNativeJob job; if (!job) return reject(CustodyFileError::allocationFailed,ERROR_NOT_ENOUGH_QUOTA);
-        if (!name.empty()) {
-            // Refuse a busy target before cold validation; release this temporary
-            // lease before the unchanged full closure/authority checks below.
-            auto available=ProtectedCustodyFiles::openPackageState(root_,name,cancellation);
-            if (!available.ok()) return reject(available.error,available.nativeError);
-        }
-        auto checked=validate(cancellation,&current,true); if (!checked.ok()) return checked;
-    } // Full cold closure refuses any active incompatible consumer before authorization.
-    if (!current || queueGeneration_!=expectedGeneration) return reject(CustodyFileError::conflict);
-    const ProtectedUploadQueueValue::Operation* purgeOperation = nullptr;
-    const auto covers = [](const auto& operation, const auto& row) {
-        return (operation.target == DeletionTarget::meeting && operation.targetId == row.meetingId) ||
-            (operation.target == DeletionTarget::ownOrigin && operation.targetId == row.directoryId);
-    };
-    const auto allowed=[&](const ProtectedUploadQueueValue& value,bool historical)->bool {
-        bool found=name.empty();
-        for (const auto& row:value.items()) {
-            if (!name.empty() && std::string_view(row.directoryId)!=name) continue;
-            found=true;
-            // Current login never claims an unknown historical/current owner.
-            if (std::string_view(row.ownerUserId)!=user || std::string_view(row.ownerWorkspaceId)!=workspace)
-                return false;
-            if (serverTask) {
-                if (!purgeOperation || (historical && !covers(*purgeOperation, row))) return false;
-                if (!historical && (row.status == UploadQueueStatus::uploading ||
-                    row.safeReason == "capture_prepared" || row.safeReason == calendarCapturePrepared)) return false;
-                if (!historical && value.deletionBlocks(row) &&
-                    (!covers(*purgeOperation, row) || !localDeletionIntentPending(row) ||
-                     !value.canPurgeServerLocalRow(row, *serverTask, user, workspace, origin))) return false;
-            } else {
-                if (!historical && (row.status==UploadQueueStatus::uploading || value.deletionBlocks(row) ||
-                    row.safeReason=="capture_prepared" || row.safeReason==calendarCapturePrepared ||
-                    localDeletionIntentPending(row))) return false;
-            }
-            const auto path=std::filesystem::u8path(row.packageDirectory.begin(),row.packageDirectory.end());
-            const auto expected=root_->trustedRoot()/std::filesystem::u8path(row.directoryId.begin(),row.directoryId.end());
-            if (path!=expected || !AtomicFileStore::isWithinRoot(root_->trustedRoot(),path)) return false;
-        }
-        return found;
-    };
-    if (!serverTask && !allowed(*current,false)) return reject(CustodyFileError::conflict);
-    std::shared_ptr<const ProtectedCustodyPackagePair> package;
-    std::optional<CustodyPackageReaders> readers;
-    if (!name.empty()) {
-        auto opened=readPackage(name,cancellation); if (!opened.ok()) return reject(opened.error,opened.nativeError);
-        package=std::move(*opened.value);
-        auto openedReaders=openProtectedCustodyReaders(root_->trustedRoot(),package,cancellation);
-        if (!openedReaders.ok()) return reject(openedReaders.error,openedReaders.nativeError);
-        readers.emplace(std::move(*openedReaders.value));
-    } // These exact readonly state/member leases survive every cleanup effect.
-    const auto subject=name.empty() ? CustodyMigrationSubject::queue : CustodyMigrationSubject::package;
-    auto opened=ProtectedCustodyFiles::openStoreObject(root_,CustodyRole::migrationIntent,false,name,true);
-    if (!opened.ok()) return reject(opened.error,opened.nativeError);
-    auto intent=std::move(*opened.value); const auto own=intent->context();
-    CustodyMetadataIndices indices; std::array<CustodyMigrationValue,2> values{};
-    struct Wipe { std::array<CustodyMigrationValue,2>& value; ~Wipe() { SecureZeroMemory(value.data(),sizeof(value)); } } wipe{values};
-    const auto readIntent=[&]()->CustodyFileResult<bool> {
-        CustodyNativeJob job; if (!job) return reject(CustodyFileError::allocationFailed,ERROR_NOT_ENOUGH_QUOTA);
-        return ProtectedCustodyMigrationPair::readValues(*intent,own,transaction,subject,name,cancellation,nullptr,false,indices,values);
-    };
-    auto checked=readIntent(); if (!checked.ok()) return checked;
-    for (const auto& value:values) if (value.stage<CustodyMigrationStage::switched || !value.barrier)
-        return reject(CustodyFileError::recoveryRequired);
-    const auto& selected=values[indices.selectedSlot];
-    CustodyBytes legacy;
-    checked=intent->validateMigrationFiles(selected,values[1U-indices.selectedSlot],cancellation,false,name.empty() ? &legacy : nullptr);
-    if (!checked.ok()) return checked;
-    std::shared_ptr<const ProtectedUploadQueueValue> historical;
-    if (name.empty()) {
-        if (legacy.empty()) {
-            if (!selected.authorization || selected.stage<CustodyMigrationStage::cleanupPending) return reject(CustodyFileError::recoveryRequired);
-        } else {
-            auto old=decodeMigrationQueue({reinterpret_cast<const char*>(legacy.data()),legacy.size()},cancellation.get());
-            if (!old.ok()) return reject(old.error,old.nativeError);
-            historical=std::move(*old.value);
-        }
-    }
-    const auto validOperation = [&](const auto& operation) {
-        if (!serverTask || !deletionPhaseIsAccepted(operation.phase) || operation.receiptRequestId.empty() ||
-            std::string_view(operation.actorUserId) != user || std::string_view(operation.workspaceId) != workspace ||
-            std::string_view(operation.serverOrigin) != origin) return false;
-        // The server task is a continuation selector, never the operation ID.
-        return std::any_of(current->items().begin(), current->items().end(), [&](const auto& row) {
-            return localDeletionIntentPending(row) && covers(operation, row) &&
-                current->canPurgeServerLocalRow(row, *serverTask, user, workspace, origin);
-        });
-    };
-    if (serverTask) {
-        const auto found = std::find_if(current->deletionOperations().begin(), current->deletionOperations().end(), [&](const auto& operation) {
-            if (!validOperation(operation)) return false;
-            if (selected.authorization && (selected.authorization->kind != CustodyCleanupKind::deletePurge ||
-                text(selected.authorization->operationId) != std::string_view(operation.operationId))) return false;
-            // A partial-unlink retry has no original bytes left: only its exact
-            // already durable authorization may supply the previous scope proof.
-            return historical ? std::all_of(historical->items().begin(), historical->items().end(), [&](const auto& row) {
-                return std::string_view(row.ownerUserId) == user && std::string_view(row.ownerWorkspaceId) == workspace && covers(operation, row);
-            }) : selected.authorization.has_value();
-        });
-        if (found == current->deletionOperations().end()) return reject(CustodyFileError::conflict);
-        purgeOperation = &*found;
-        if (!allowed(*current,false)) return reject(CustodyFileError::conflict);
-    }
-    std::array<char,32> operation{};
-    for (std::size_t i=0;i<transaction.size();++i) {
-        operation[i*2]="0123456789abcdef"[transaction[i]>>4]; operation[i*2+1]="0123456789abcdef"[transaction[i]&15];
-    }
-    const std::string_view operationId = serverTask ? std::string_view(purgeOperation->operationId) :
-        std::string_view(operation.data(),operation.size());
-    const auto matches=[&](const CustodyCleanupAuthorization& a) {
-        return a.kind==(serverTask ? CustodyCleanupKind::deletePurge : CustodyCleanupKind::ownerConfirmation) &&
-            text(a.operationId)==operationId && text(a.actorUserId)==user && text(a.workspaceId)==workspace &&
-            a.queueObjectId==queueContext_.objectId && a.queueGeneration<=expectedGeneration;
-    };
-    for (const auto& value:values) if (value.authorization && !matches(*value.authorization)) return reject(CustodyFileError::conflict);
-    if (historical) {
-        if (!allowed(*historical,true)) return reject(CustodyFileError::conflict); // ALL original ledger rows.
-        for (const auto& row:historical->items()) {
-            const auto now=std::find_if(current->items().begin(),current->items().end(),[&](const auto& item) {
-                return row.localRecordingId==item.localRecordingId;
-            });
-            if (now==current->items().end()) {
-                if (!serverTask) return reject(CustodyFileError::conflict);
-            } else if (row.directoryId!=now->directoryId || row.sessionId!=now->sessionId || row.packageDirectory!=now->packageDirectory ||
-                row.ownerUserId!=now->ownerUserId || row.ownerWorkspaceId!=now->ownerWorkspaceId ||
-                (serverTask && !row.meetingId.empty() && row.meetingId!=now->meetingId)) return reject(CustodyFileError::conflict);
-        }
-    }
-    std::optional<std::array<std::uint8_t,32>> queueHash;
-    const auto fresh=[&]()->CustodyFileResult<bool> {
-        if (cancellation->load()) return reject(CustodyFileError::ioFailed,ERROR_OPERATION_ABORTED);
-        {
-            CustodyNativeJob job; if (!job) return reject(CustodyFileError::allocationFailed,ERROR_NOT_ENOUGH_QUOTA);
-            auto bootstrap=bootstrap_->readValidatedMetadataPair(); if (!bootstrap.ok()) return reject(bootstrap.error,bootstrap.nativeError);
-            for (const auto& index:bootstrap.value->indices) {
-                auto bytes=readMetadataValue(*bootstrap_,bootstrap_->context(),index,cancellation); if (!bytes.ok()) return reject(bytes.error,bytes.nativeError);
-                auto value=readCustodyBootstrap({reinterpret_cast<const char*>(bytes.value->data()),bytes.value->size()},bootstrap_->context(),index.generation,queueContext_.objectId);
-                if (!value.ok()) return reject(codecFileError(value.error),value.nativeError);
-                const bool normal=value.value->mode==CustodyBootstrapMode::protectedStore;
-                SecureZeroMemory(&*value.value,sizeof(CustodyBootstrapValue));
-                if (!normal) return reject(CustodyFileError::recoveryRequired);
-            }
-            auto pair=queue_->readValidatedMetadataPair(); if (!pair.ok()) return reject(pair.error,pair.nativeError);
-            if (pair.value->indices[pair.value->selectedSlot].generation!=expectedGeneration) return reject(CustodyFileError::conflict);
-            for (unsigned slot=0;slot<2;++slot) {
-                const auto& index=pair.value->indices[slot];
-                auto bytes=readMetadataValue(*queue_,queueContext_,index,cancellation); if (!bytes.ok()) return reject(bytes.error,bytes.nativeError);
-                auto decoded=decodeMigrationQueue({reinterpret_cast<const char*>(bytes.value->data()),bytes.value->size()},cancellation.get());
-                if (!decoded.ok()) return reject(decoded.error,decoded.nativeError);
-                if (slot!=pair.value->selectedSlot) continue;
-                if (serverTask) {
-                    const auto& operations=(*decoded.value)->deletionOperations();
-                    const auto found=std::find_if(operations.begin(),operations.end(),[&](const auto& operation) { return std::string_view(operation.operationId)==operationId; });
-                    if (found==operations.end() || !validOperation(*found) || found->target!=purgeOperation->target ||
-                        found->targetId!=purgeOperation->targetId || found->receiptRequestId!=purgeOperation->receiptRequestId)
-                        return reject(CustodyFileError::conflict);
-                }
-                if (!allowed(**decoded.value,false)) return reject(CustodyFileError::conflict);
-                const auto hash=custody_detail::digest(bytes.value->data(),bytes.value->size());
-                if (!hash) return reject(CustodyFileError::hashFailed);
-                if (queueHash && *queueHash!=*hash) return reject(CustodyFileError::conflict);
-                queueHash=*hash;
-            }
-        }
-        if (package) {
-            auto state=revalidatePackageState(package,cancellation); if (!state.ok()) return state;
-            for (const auto& slots:*readers) for (const auto& reader:slots) if (reader.stream) {
-                STATSTG stat{}; const auto status=reader.stream->Stat(&stat,STATFLAG_NONAME);
-                if (FAILED(status)) return reject(CustodyFileError::invalidContent,static_cast<std::uint32_t>(status));
-            }
-        }
-        return {true,CustodyFileError::none,0};
-    };
-    checked=fresh(); if (!checked.ok()) return checked;
-    const auto save=[&](CustodyMigrationValue value)->CustodyFileResult<bool> {
-        auto valid=fresh(); if (!valid.ok()) return valid;
-        const auto generation=values[indices.selectedSlot].generation;
-        if (generation==(std::numeric_limits<std::uint64_t>::max)()) return reject(CustodyFileError::invalidContent);
-        value.generation=generation+1;
-        auto bytes=writeCustodyMigration(value,own,value.generation,transaction,subject,name);
-        SecureZeroMemory(&value,sizeof(value));
-        if (!bytes.ok()) return reject(codecFileError(bytes.error),bytes.nativeError);
-        {
-            auto committed=CustodyMetadataCommit::commitImpl(root_->trustedRoot(),name,own,generation,*bytes.value,cancellation,intent.get());
-            if (committed.state!=CustodyCommitState::committed) {
-                failed_=true;
-                return reject(committed.state==CustodyCommitState::ambiguous ? CustodyFileError::recoveryRequired : committed.error,committed.nativeError);
-            }
-        }
-        valid=readIntent(); if (!valid.ok()) { failed_=true; return valid; }
-        return fresh();
-    };
-    if (values[indices.selectedSlot].stage==CustodyMigrationStage::switched) {
-        auto next=values[indices.selectedSlot]; next.stage=CustodyMigrationStage::cleanupPending;
-        next.authorization.emplace(); auto& authorization=*next.authorization;
-        authorization.kind=serverTask ? CustodyCleanupKind::deletePurge : CustodyCleanupKind::ownerConfirmation;
-        std::copy(operationId.begin(),operationId.end(),authorization.operationId.begin());
-        std::copy(user.begin(),user.end(),authorization.actorUserId.begin());
-        std::copy(workspace.begin(),workspace.end(),authorization.workspaceId.begin());
-        authorization.queueObjectId=queueContext_.objectId; authorization.queueGeneration=expectedGeneration;
-        checked=save(next); SecureZeroMemory(&next,sizeof(next)); if (!checked.ok()) return checked;
-    }
-    if (values[indices.selectedSlot].stage==CustodyMigrationStage::cleanupPending) {
-        // Both physical records carry the SAME durable confirmation before any unlink.
-        if (values[1U-indices.selectedSlot].stage!=CustodyMigrationStage::cleanupPending) {
-            checked=save(values[indices.selectedSlot]); if (!checked.ok()) return checked;
-        }
-        checked=fresh(); if (!checked.ok()) return checked;
-        checked=intent->validateMigrationFiles(values[indices.selectedSlot],values[1U-indices.selectedSlot],cancellation,true);
-        if (!checked.ok()) { failed_=true; return checked; }
-        checked=fresh(); if (!checked.ok()) { failed_=true; return checked; }
-        auto next=values[indices.selectedSlot]; next.stage=CustodyMigrationStage::complete;
-        checked=save(next); SecureZeroMemory(&next,sizeof(next)); if (!checked.ok()) return checked;
-    }
-    if (values[indices.selectedSlot].stage!=CustodyMigrationStage::complete) return reject(CustodyFileError::recoveryRequired);
-    if (values[1U-indices.selectedSlot].stage!=CustodyMigrationStage::complete) {
-        checked=save(values[indices.selectedSlot]); if (!checked.ok()) return checked;
-    }
-    checked=intent->validateMigrationFiles(values[indices.selectedSlot],values[1U-indices.selectedSlot],cancellation);
-    if (!checked.ok()) { failed_=true; return checked; }
-    return fresh(); // Current ledger/projection unchanged; root gate/sentinel remain.
-#endif
-} catch (const std::bad_alloc&) { return {std::nullopt,CustodyFileError::allocationFailed,0}; }
-  catch (const std::filesystem::filesystem_error&) { return {std::nullopt,CustodyFileError::unsafePath,0}; }
-  catch (const std::system_error& error) { return {std::nullopt,CustodyFileError::ioFailed,static_cast<std::uint32_t>(error.code().value())}; }
-
-CustodyFileResult<bool> ProtectedCustodyStoreOwner::validateMigrationPackageHistory(
-    std::shared_ptr<const ProtectedCustodyPackagePair> held, std::shared_ptr<const std::atomic<bool>> cancellation,
-    std::shared_ptr<const ProtectedCustodyMigrationPair> history) {
-    if (!bootstrap_) return {std::nullopt, CustodyFileError::invalidInput, 0};
-    return validateMigrationPackageHistoryImpl(root_, queueContext_, bootstrap_->context(), queueGeneration_,
-        std::move(held), std::move(cancellation), std::move(history));
-}
-
-CustodyFileResult<bool> ProtectedCustodyStoreOwner::validateMigrationPackageHistoryImpl(
-    const std::shared_ptr<ProtectedCustodyFiles>& root, const CustodyContext& queueContext,
-    const CustodyContext& bootstrapContext, std::uint64_t queueGeneration,
-    std::shared_ptr<const ProtectedCustodyPackagePair> held, std::shared_ptr<const std::atomic<bool>> cancellation,
-    std::shared_ptr<const ProtectedCustodyMigrationPair> history) try {
-    const auto reject = [](CustodyFileError error, std::uint32_t native = 0) -> CustodyFileResult<bool> {
-        return {std::nullopt, error, native};
-    };
-    if (!held || !root || !cancellation || !held->retainedLease_ || held->cancellation_.get() != cancellation.get() ||
-        held->origin_ != ProtectedCustodyPackagePair::LeaseOrigin::isolatedReadOnly)
-        return reject(CustodyFileError::invalidInput);
-#ifndef _WIN32
-    (void)history; (void)queueContext; (void)bootstrapContext; (void)queueGeneration;
-    return reject(CustodyFileError::unsupportedPlatform);
-#else
-    if (cancellation->load()) return reject(CustodyFileError::ioFailed, ERROR_OPERATION_ABORTED);
-    const auto name = directory(held->current());
-    const auto& identity = held->current().context;
-    if (held->retainedLease_->trustedRoot() != root->trustedRoot() || identity.storeId != queueContext.storeId ||
-        held->retainedLease_->packagePath().parent_path() != root->trustedRoot() / std::filesystem::u8path(name.begin(), name.end()))
-        return reject(CustodyFileError::identityMismatch);
-    if (!history) {
-        // Structural absence of ALL fixed history surfaces preserves ordinary v5
-        // behavior. A filename alone never admits a completed migration.
-        std::optional<CustodyVector<CustodyString>> scopes;
-        auto inventory = root->validateStoreInventory(false, cancellation, false, &scopes);
-        if (!inventory.ok()) return reject(inventory.error, inventory.nativeError);
-        if (!scopes || std::none_of(scopes->begin(), scopes->end(), [&](const auto& scope) { return std::string_view(scope) == name; }))
-            return {true, CustodyFileError::none, 0};
-        auto opened = ProtectedCustodyFiles::openStoreObject(root, CustodyRole::migrationIntent, false, name);
-        if (!opened.ok()) return reject(opened.error, opened.nativeError);
-        const auto context = (*opened.value)->context();
-        if (context.storeId != queueContext.storeId || context.objectId == context.storeId ||
-            context.objectId == queueContext.objectId || context.objectId == bootstrapContext.objectId || context.objectId == identity.objectId)
-            return reject(CustodyFileError::identityMismatch);
-        auto checked = ProtectedCustodyMigrationPair::readImpl(root->trustedRoot(), context, std::nullopt,
-            CustodyMigrationSubject::package, name, cancellation, {}, std::move(*opened.value));
-        if (!checked.ok()) return reject(checked.error, checked.nativeError);
-        history = std::move(*checked.value);
-    }
-    const auto& current = history->current();
-    if (current.subject != CustodyMigrationSubject::package || !current.directory || text(*current.directory) != name ||
-        current.context.storeId != identity.storeId || !history->lease_ || history->lease_->trustedRoot() != root->trustedRoot())
-        return reject(CustodyFileError::identityMismatch);
-    for (const auto& record : history->slots()) {
-        if (record.stage < CustodyMigrationStage::switched || !record.barrier ||
-            (record.stage==CustodyMigrationStage::switched ? record.authorization.has_value() : !record.authorization))
-            return reject(CustodyFileError::recoveryRequired);
-        if (!record.anchor.objectId || *record.anchor.objectId != queueContext.objectId || !record.anchor.generation)
-            return reject(CustodyFileError::identityMismatch);
-        // Cold validate has not adopted queueGeneration yet. The caller checked
-        // the actual current pair before handing over this same history proof.
-        if (queueGeneration && *record.anchor.generation > queueGeneration) return reject(CustodyFileError::conflict);
-        if (record.authorization && (record.authorization->queueObjectId!=queueContext.objectId ||
-            (queueGeneration && record.authorization->queueGeneration>queueGeneration))) return reject(CustodyFileError::conflict);
-    }
-    const auto& receipt = history->current();
-    constexpr std::array<CustodyRole, 6> roles{CustodyRole::queue, CustodyRole::manifest,
-        CustodyRole::canonical, CustodyRole::media, CustodyRole::playback, CustodyRole::recovery};
-    for (const auto& value : held->slots()) {
-        if ((value.phase != CustodyPackagePhase::sealedNormal && value.phase != CustodyPackagePhase::sealedDegraded &&
-             value.phase != CustodyPackagePhase::discardPending) || value.refCount != receipt.sourceCount) return reject(CustodyFileError::recoveryRequired);
-        for (std::size_t i = 0; i < receipt.sourceCount; ++i) {
-            const auto& source = receipt.sources[i];
-            const auto role = roles[static_cast<unsigned>(source.kind)];
-            const auto end = value.refs.begin() + value.refCount;
-            const auto ref = std::find_if(value.refs.begin(), end, [&](const auto& item) { return item.role == role; });
-            if (ref == end || !ref->sealed || ref->objectId != source.destinationObjectId ||
-                ref->generation != source.destinationGeneration || ref->length != source.destinationLength ||
-                ref->sha256 != source.destinationSha256 || ref->packed != source.destinationPacked ||
-                ref->containerId != source.destinationContainerId || ref->committedExtent != source.destinationCommittedExtent ||
-                ref->rootRef != source.destinationRootRef) return reject(CustodyFileError::invalidContent);
-        }
-    }
-    // Do not reopen member identities here: revalidation also runs while the
-    // actual inspection/playback group is alive. Cold admission retains the
-    // existing whole-group closure below; consumers and recycle keep their
-    // existing member/retained-root guards before any effect.
-    auto files = history->lease_->validateMigrationFiles(current, history->slots()[1U-history->selectedSlot()], cancellation);
-    if (!files.ok()) return reject(files.error, files.nativeError);
-    if (cancellation->load()) return reject(CustodyFileError::ioFailed, ERROR_OPERATION_ABORTED);
-    return {true, CustodyFileError::none, 0};
 #endif
 } catch (const std::bad_alloc&) { return {std::nullopt, CustodyFileError::allocationFailed, 0}; }
   catch (const std::system_error& error) { return {std::nullopt, CustodyFileError::ioFailed, static_cast<std::uint32_t>(error.code().value())}; }
@@ -2825,11 +2451,6 @@ CustodyMetadataCommit ProtectedCustodyRecordingPackage::commitImpl(const Custody
 #endif
 }
 
-CustodyFileResult<std::shared_ptr<const ProtectedUploadQueueValue>> ProtectedCustodyStoreOwner::decodeMigrationQueue(
-    std::string_view bytes, const std::atomic<bool>* cancellation) {
-    return ProtectedUploadQueueValue::decode(bytes,cancellation);
-}
-
 template<class Validate>
 CustodyFileResult<bool> ProtectedCustodyFiles::confirmCompletedQueueGate(
     const std::shared_ptr<const std::atomic<bool>>& cancellation, Validate&& validate, bool migrationDiscovery) {
@@ -2931,68 +2552,9 @@ CustodyFileResult<bool> ProtectedCustodyStoreOwner::validate(
         auto absent=root_->validateQueuePackages(*selected,cancellation,false,absentPackages);
         if (!absent.ok()) return reject(absent.error,absent.nativeError);
     }
-    if (migrationScopes) for (const auto& directory : *migrationScopes) {
-        if (cancellation->load()) return reject(CustodyFileError::ioFailed, ERROR_OPERATION_ABORTED);
-        const std::string_view name(directory);
-        // Root queue admission does not reopen an active package-state owner.
-        // Every package consumer/effect checks its actual retained Pair below.
-        if (!coldAdmission && !name.empty()) continue;
-        const auto subject = name.empty() ? CustodyMigrationSubject::queue : CustodyMigrationSubject::package;
-        auto opened = ProtectedCustodyFiles::openStoreObject(root_, CustodyRole::migrationIntent, false, name);
-        if (!opened.ok()) return reject(opened.error, opened.nativeError);
-        const auto context = (*opened.value)->context();
-        if (context.storeId != queueContext_.storeId || context.objectId == context.storeId ||
-            context.objectId == queueContext_.objectId || context.objectId == own.objectId)
-            return reject(CustodyFileError::identityMismatch);
-        // Same root and intent lease from locator through independently authenticated
-        // Birth, strict current BOTH records, progression and every later file proof.
-        auto history = ProtectedCustodyMigrationPair::readImpl(root_->trustedRoot(), context, std::nullopt,
-            subject, name, cancellation, {}, std::move(*opened.value));
-        if (!history.ok()) return reject(history.error, history.nativeError);
-        for (const auto& record : (*history.value)->slots()) {
-            if (record.stage < CustodyMigrationStage::switched || !record.barrier ||
-            (record.stage==CustodyMigrationStage::switched ? record.authorization.has_value() : !record.authorization))
-                return reject(CustodyFileError::recoveryRequired);
-            if (subject == CustodyMigrationSubject::queue) {
-                const auto& source = record.sources[0];
-                if (source.destinationObjectId != queueContext_.objectId || !source.destinationGeneration ||
-                    *source.destinationGeneration > generation)
-                    return reject(CustodyFileError::invalidContent);
-                // An authenticated historical copy receipt is not today's mutable
-                // queue snapshot; BOTH current queue payloads were strictly decoded above.
-            } else if (!record.anchor.objectId || *record.anchor.objectId != queueContext_.objectId ||
-                !record.anchor.generation || *record.anchor.generation > generation)
-                return reject(CustodyFileError::invalidContent);
-            if (record.authorization && (record.authorization->queueObjectId!=queueContext_.objectId ||
-                record.authorization->queueGeneration>generation)) return reject(CustodyFileError::conflict);
-        }
-        if (coldAdmission && subject == CustodyMigrationSubject::package) {
-            auto state = ProtectedCustodyFiles::openPackageState(root_, name, cancellation);
-            if (!state.ok()) return reject(state.error, state.nativeError);
-            const auto identity = (*state.value)->context();
-            if (identity.storeId != queueContext_.storeId || identity.objectId == identity.storeId ||
-                identity.objectId == queueContext_.objectId || identity.objectId == own.objectId || identity.objectId == context.objectId)
-                return reject(CustodyFileError::identityMismatch);
-            auto retained = std::shared_ptr<ProtectedCustodyFiles>(state.value->release(),
-                [](ProtectedCustodyFiles* files) { delete files; }, CustodyAllocator<ProtectedCustodyFiles>{});
-            auto pair = ProtectedCustodyPackagePair::readImpl(root_->trustedRoot(), name, identity, cancellation,
-                std::move(retained), ProtectedCustodyPackagePair::LeaseOrigin::isolatedReadOnly);
-            if (!pair.ok()) return reject(pair.error, pair.nativeError);
-            // No consumer exists during cold admission. Verify BOTH closures,
-            // including noncurrent retained roots, and hold all member leases
-            // through history/barrier/original verification before exposing Owner.
-            auto readers = openProtectedCustodyReaders(root_->trustedRoot(), *pair.value, cancellation);
-            if (!readers.ok()) return reject(readers.error, readers.nativeError);
-            auto complete = validateMigrationPackageHistory(*pair.value, cancellation, *history.value);
-            if (!complete.ok()) return reject(complete.error, complete.nativeError);
-        }
-        if (subject == CustodyMigrationSubject::queue) {
-            auto files = (*history.value)->lease_->validateMigrationFiles((*history.value)->current(),
-                (*history.value)->slots()[1U-(*history.value)->selectedSlot()], cancellation, false, nullptr,
-                queueAdmissionAbsences ? root_.get() : nullptr);
-            if (!files.ok()) return reject(files.error, files.nativeError);
-        } // Cold package checks above retained readers through fixed-file validation.
-    }
+    // The store never carries migration history: Windows was never released, so no
+    // older format exists and nothing writes one. Unexpected history is refused.
+    if (migrationScopes) return reject(CustodyFileError::recoveryRequired);
     if (cancellation->load()) return reject(CustodyFileError::ioFailed, ERROR_OPERATION_ABORTED);
     auto absent=root_->validateQueueAbsences(absentPackages,cancellation);
     if (!absent.ok()) return reject(absent.error,absent.nativeError);

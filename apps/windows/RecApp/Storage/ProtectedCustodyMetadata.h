@@ -87,29 +87,10 @@ private:
     [[nodiscard]] CustodyFileResult<bool> validate(std::shared_ptr<const std::atomic<bool>>,
         std::shared_ptr<const ProtectedUploadQueueValue>* selectedValue = nullptr, bool coldAdmission = false,
         CustodyVector<CustodyString>* queueAdmissionAbsences = nullptr);
-    // Same genuine package-state lease; no recursive owner validation or cached authority.
-    [[nodiscard]] CustodyFileResult<bool> validateMigrationPackageHistory(
-        std::shared_ptr<const ProtectedCustodyPackagePair>, std::shared_ptr<const std::atomic<bool>>,
-        std::shared_ptr<const ProtectedCustodyMigrationPair> history = {});
-    [[nodiscard]] static CustodyFileResult<bool> validateMigrationPackageHistoryImpl(
-        const std::shared_ptr<ProtectedCustodyFiles>& root, const CustodyContext& queueContext,
-        const CustodyContext& bootstrapContext, std::uint64_t queueGeneration,
-        std::shared_ptr<const ProtectedCustodyPackagePair>, std::shared_ptr<const std::atomic<bool>>,
-        std::shared_ptr<const ProtectedCustodyMigrationPair>);
-    // Explicit owner confirmation or confirmed server-purge continuation; never startup/GC.
-    // The worker must drain consumers and bind the UI epoch/account before entry.
-    [[nodiscard]] CustodyFileResult<bool> cleanupMigrationOriginals(std::string_view directory,
-        const CustodyId& transaction, std::string_view user, std::string_view workspace,
-        std::uint64_t expectedQueueGeneration, std::shared_ptr<const std::atomic<bool>>,
-        const BasicLocalPurgeTask<CustodyString>* serverTask = nullptr, std::string_view origin = {});
     [[nodiscard]] CustodyFileResult<bool> revalidatePackageState(
         std::shared_ptr<const ProtectedCustodyPackagePair>, std::shared_ptr<const std::atomic<bool>>);
     // Defined beside the existing charged queue decoder, not a second parser.
     [[nodiscard]] static CustodyFileResult<bool> validateQueueValue(std::string_view, const std::atomic<bool>*);
-    // Migration-only use of the SAME pure queue decoder, whose existing friend
-    // boundary stays StoreOwner. No public selector or mutating legacy load.
-    [[nodiscard]] static CustodyFileResult<std::shared_ptr<const ProtectedUploadQueueValue>> decodeMigrationQueue(
-        std::string_view, const std::atomic<bool>*);
 #ifdef _WIN32
     [[nodiscard]] CustodyFileResult<bool> recyclePackage(std::shared_ptr<const ProtectedCustodyPackagePair>,
         std::shared_ptr<const std::atomic<bool>> cancellation, bool* effectAttempted = nullptr);

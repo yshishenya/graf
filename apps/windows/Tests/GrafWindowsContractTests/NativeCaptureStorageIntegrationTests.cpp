@@ -292,20 +292,6 @@ StartOwnerRenameRole startOwnerCrashRename(HANDLE file, const void* input, ULONG
         std::all_of(temporary.begin()+10,temporary.end(),[](wchar_t c) { return (c>=L'0' && c<=L'9') || (c>=L'a' && c<=L'f'); })
         ? role : StartOwnerRenameRole::none;
 }
-// Armed only for the generated initial queue-migration fixture below.
-struct InitialBootstrapAmbiguity {
-    std::filesystem::path root;
-    std::wstring directory;
-    std::atomic<bool> armed{true};
-    unsigned qualified = 0, nativeCalls = 0, nativeReturns = 0, distorted = 0, slot = 0;
-    CustodyContext bootstrap{}, queue{}, intent{};
-    CustodyId transaction{};
-    std::uint64_t generation = 0, queueGeneration = 0;
-    FILE_ID_INFO fileIdentity{};
-};
-InitialBootstrapAmbiguity* initialBootstrapAmbiguity = nullptr;
-thread_local std::wstring_view bootstrapObservationRoot;
-bool qualifyInitialBootstrapAmbiguity(HANDLE, const void*, ULONG, FILE_INFORMATION_CLASS);
 std::atomic<bool> ambiguousRecordingQueue{false};
 std::atomic<unsigned> liveMetadataRenameTarget{0}, liveMetadataRenameCount{0};
 std::atomic<bool> liveMetadataRenameAfter{false};
@@ -574,163 +560,10 @@ void pauseAtCut() {
     cutReached = true; cutWake.notify_all();
     cutWake.wait(lock, [] { return cutReleased; });
 }
-void copyQueueGate(const std::filesystem::path& envelope, const std::filesystem::path& gate) {
-    assert(CopyFileW(envelope.c_str(), gate.c_str(), TRUE));
-    PACL acl = nullptr;
-    PSECURITY_DESCRIPTOR security = nullptr;
-    auto envelopeName = envelope.native(), gateName = gate.native();
-    assert(GetNamedSecurityInfoW(envelopeName.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
-        nullptr, nullptr, &acl, nullptr, &security) == ERROR_SUCCESS);
-    assert(SetNamedSecurityInfoW(gateName.data(), SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-        nullptr, nullptr, acl, nullptr) == ERROR_SUCCESS);
-    LocalFree(security);
-}
-struct QueueGateCut {
-    std::wstring gate;
-    std::filesystem::path staged;
-    bool fired = false;
-};
-thread_local QueueGateCut* queueGateCut = nullptr;
-enum class GatePublicationCut { none, rootFlush, stageRename, handoffWriter, handoffServiceChild, sentinelCreate, earlySentinel, lateSentinel, gateFlush, completedServiceChild, completedWriterChild, afterSentinel, writerQueueIndex, writerReadonly };
-struct QueueGateProbe {
-    std::wstring root, old, gate;
-    GatePublicationCut cut = GatePublicationCut::none;
-    bool rootFlushAck = false, beforeRenameReadonly = false, beforeRenameFlushed = false, stageRenameDenied = false;
-    unsigned rootFlushAttempts = 0, oldRenameCalls = 0, gateFlushAttempts = 0;
-    bool handoffReached = false, publicationRootOpened = false;
-    HANDLE competitor = INVALID_HANDLE_VALUE;
-    std::filesystem::path retiredLedgerCopy;
-    bool reappearedLedgerOpened = false;
-    std::wstring packageCustody;
-    bool denyPackageBirth = false;
-    unsigned packageBirthAttempts = 0;
-    unsigned legacyFallbackAttempts = 0;
-    bool packageBirthAfterConfirmation = false;
-    unsigned bootstrapWriteAttempts = 0;
-    unsigned gateAttributeWrites = 0;
-    bool gateWriterSeen = false;
-};
-thread_local QueueGateProbe* queueGateProbe = nullptr;
-void flipQueueIndexByte(const std::filesystem::path& path) {
-    std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
-    char byte{};
-    assert(file.get(byte));
-    file.seekp(0);
-    assert(file.put(static_cast<char>(static_cast<unsigned char>(byte) ^ 1U)));
-    file.close();
-    assert(file);
-}
-BOOL WINAPI integrationCreateDirectory(LPCWSTR path, LPSECURITY_ATTRIBUTES security) {
-    if (queueGateProbe && path && queueGateProbe->packageCustody == path) {
-        ++queueGateProbe->packageBirthAttempts;
-        if (queueGateProbe->denyPackageBirth) { SetLastError(ERROR_WRITE_FAULT); return FALSE; }
-        const HANDLE reader = CreateFileW(queueGateProbe->root.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ,
-            nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-        queueGateProbe->packageBirthAfterConfirmation = reader != INVALID_HANDLE_VALUE && queueGateProbe->rootFlushAck;
-        if (reader != INVALID_HANDLE_VALUE) assert(CloseHandle(reader));
-    }
-    return CreateDirectoryW(path, security);
-}
-DWORD WINAPI integrationGateAttributes(LPCWSTR path) {
-    if (queueGateProbe && queueGateProbe->cut == GatePublicationCut::earlySentinel &&
-        queueGateProbe->publicationRootOpened && !queueGateProbe->handoffReached && path && queueGateProbe->old == path) {
-        copyQueueGate(queueGateProbe->gate, path);
-        queueGateProbe->handoffReached = true;
-    }
-    const auto attributes = GetFileAttributesW(path);
-    const auto error = GetLastError();
-    if (queueGateCut && !queueGateCut->fired && !queueGateCut->staged.empty() &&
-        path && queueGateCut->gate == path && attributes == INVALID_FILE_ATTRIBUTES && error == ERROR_FILE_NOT_FOUND) {
-        copyQueueGate(queueGateCut->staged, path);
-        queueGateCut->fired = true;
-    }
-    SetLastError(error);
-    return attributes;
-}
 HANDLE WINAPI integrationCreateFile(LPCWSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES security,
     DWORD disposition, DWORD flags, HANDLE templateFile) {
-    if (queueGateProbe && path && queueGateProbe->gate == path && (access & GENERIC_WRITE)) {
-        queueGateProbe->gateWriterSeen = true;
-        if (queueGateProbe->cut == GatePublicationCut::writerQueueIndex && !queueGateProbe->handoffReached) {
-            flipQueueIndexByte(queueGateProbe->root + LR"(\.custody-v1\queue\index.0)");
-            queueGateProbe->handoffReached = true;
-        }
-    }
-    if (queueGateProbe && path && queueGateProbe->cut == GatePublicationCut::writerReadonly &&
-        queueGateProbe->gateWriterSeen && !queueGateProbe->handoffReached &&
-        queueGateProbe->root + LR"(\.custody-v1\queue\index.0)" == path) {
-        const auto attributes = GetFileAttributesW(queueGateProbe->gate.c_str());
-        assert(attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_READONLY));
-        assert(SetFileAttributesW(queueGateProbe->gate.c_str(), attributes | FILE_ATTRIBUTE_READONLY));
-        queueGateProbe->handoffReached = true;
-    }
-    if (queueGateProbe && !queueGateProbe->packageCustody.empty() && path && (access & DELETE) &&
-        queueGateProbe->root + LR"(\.custody-v1\legacy.originals\ledger)" == path)
-        ++queueGateProbe->legacyFallbackAttempts;
-    if (queueGateCut && !queueGateCut->fired && queueGateCut->staged.empty() &&
-        disposition == CREATE_NEW && path && queueGateCut->gate + L".stage" == path) {
-        queueGateCut->fired = true;
-        SetLastError(ERROR_WRITE_FAULT);
-        return INVALID_HANDLE_VALUE;
-    }
-    if (queueGateProbe && queueGateProbe->cut == GatePublicationCut::sentinelCreate &&
-        queueGateProbe->oldRenameCalls == 1 && disposition == CREATE_NEW && path && queueGateProbe->old == path) {
-        SetLastError(ERROR_WRITE_FAULT);
-        return INVALID_HANDLE_VALUE;
-    }
-    if (queueGateProbe && disposition == CREATE_NEW && path &&
-        std::wstring_view(path).find(queueGateProbe->root + LR"(\.custody-v1\bootstrap\)") == 0) {
-        ++queueGateProbe->bootstrapWriteAttempts;
-        if (queueGateProbe->cut == GatePublicationCut::afterSentinel && queueGateProbe->oldRenameCalls == 1) {
-            SetLastError(ERROR_WRITE_FAULT);
-            return INVALID_HANDLE_VALUE;
-        }
-    }
-    if (!bootstrapObservationRoot.empty() && path && bootstrapObservationRoot == path &&
-        access == (READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY) &&
-        disposition == OPEN_EXISTING && share == FILE_SHARE_READ && (flags & FILE_FLAG_BACKUP_SEMANTICS))
-        share |= FILE_SHARE_WRITE; // Auxiliary test observer; not the worker's own handle.
-    if (queueGateProbe && queueGateProbe->rootFlushAck && queueGateProbe->oldRenameCalls == 1 &&
-        !queueGateProbe->handoffReached && path && queueGateProbe->root == path &&
-        disposition == OPEN_EXISTING && access == (READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY) &&
-        share == FILE_SHARE_READ && (flags & FILE_FLAG_BACKUP_SEMANTICS)) {
-        if (queueGateProbe->cut == GatePublicationCut::handoffWriter) {
-            // The bridge has allowed share-write; the next ordinary lease must not.
-            queueGateProbe->competitor = CreateFileW(path, FILE_ADD_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-            assert(queueGateProbe->competitor != INVALID_HANDLE_VALUE);
-            queueGateProbe->handoffReached = true;
-        } else if (queueGateProbe->cut == GatePublicationCut::handoffServiceChild) {
-            const auto extra = queueGateProbe->root + LR"(\.custody-v1\unexpected)";
-            const auto child = CreateFileW(extra.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, 0, nullptr);
-            assert(child != INVALID_HANDLE_VALUE && CloseHandle(child));
-            queueGateProbe->handoffReached = true;
-        }
-    }
-    if (queueGateProbe && !queueGateProbe->handoffReached && path &&
-        ((queueGateProbe->cut == GatePublicationCut::completedServiceChild && queueGateProbe->rootFlushAck &&
-          queueGateProbe->root + LR"(\.custody-v1\queue\index.0)" == path) ||
-         (queueGateProbe->cut == GatePublicationCut::completedWriterChild && queueGateProbe->gate == path &&
-          (access & GENERIC_WRITE)))) {
-        const auto extra = queueGateProbe->root + LR"(\.custody-v1\unexpected)";
-        if (queueGateProbe->retiredLedgerCopy.empty()) {
-            const auto child = CreateFileW(extra.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, 0, nullptr);
-            assert(child != INVALID_HANDLE_VALUE && CloseHandle(child));
-        } else {
-            const auto ledger = queueGateProbe->root + LR"(\.custody-v1\legacy.originals\ledger)";
-            assert(CopyFileW(queueGateProbe->retiredLedgerCopy.c_str(), ledger.c_str(), TRUE));
-        }
-        queueGateProbe->handoffReached = true;
-    }
-    if (queueGateProbe && queueGateProbe->handoffReached && !queueGateProbe->retiredLedgerCopy.empty() && path &&
-        queueGateProbe->root + LR"(\.custody-v1\legacy.originals\ledger)" == path)
-        queueGateProbe->reappearedLedgerOpened = true;
     const auto handle = CreateFileW(path, access, share, security, disposition, flags, templateFile);
     const auto error = GetLastError();
-    if (queueGateProbe && path && queueGateProbe->root == path &&
-        access == (READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | FILE_ADD_FILE) &&
-        handle != INVALID_HANDLE_VALUE) queueGateProbe->publicationRootOpened = true;
     if (handle == INVALID_HANDLE_VALUE && path && std::wstring_view(path).find(L"index.tmp-") != std::wstring_view::npos) {
         std::fprintf(stderr, "NATIVE_INDEX_CREATE failed=1 path_units=%zu native=%lu\n", std::wstring_view(path).size(), error);
         std::fflush(stderr);
@@ -744,35 +577,7 @@ HANDLE WINAPI integrationCreateFile(LPCWSTR path, DWORD access, DWORD share, LPS
     SetLastError(error);
     return handle;
 }
-bool probePath(HANDLE handle,std::wstring_view expected) {
-    wchar_t path[32768]{};
-    const auto size=GetFinalPathNameByHandleW(handle,path,32768,FILE_NAME_NORMALIZED|VOLUME_NAME_DOS);
-    return size && size<32768 && std::wstring_view(path,size)==expected;
-}
-BOOL WINAPI integrationSetFileInformation(HANDLE file, FILE_INFO_BY_HANDLE_CLASS kind, LPVOID info, DWORD size) {
-    if (queueGateProbe && kind == FileBasicInfo && probePath(file, queueGateProbe->gate))
-        ++queueGateProbe->gateAttributeWrites;
-    return SetFileInformationByHandle(file, kind, info, size);
-}
 BOOL WINAPI integrationFlush(HANDLE file) {
-    if (queueGateProbe) {
-        const auto incoming=GetLastError();
-        if (probePath(file, queueGateProbe->gate)) {
-            ++queueGateProbe->gateFlushAttempts;
-            if (queueGateProbe->cut == GatePublicationCut::gateFlush) { SetLastError(ERROR_WRITE_FAULT); return FALSE; }
-        }
-        if (probePath(file,queueGateProbe->root)) {
-            ++queueGateProbe->rootFlushAttempts;
-            if (queueGateProbe->cut == GatePublicationCut::rootFlush) { SetLastError(ERROR_WRITE_FAULT); return FALSE; }
-            SetLastError(incoming);
-            const auto ok=FlushFileBuffers(file);
-            queueGateProbe->rootFlushAck=ok!=FALSE;
-            if (ok && queueGateProbe->cut == GatePublicationCut::lateSentinel)
-                copyQueueGate(queueGateProbe->gate, queueGateProbe->old);
-            return ok;
-        }
-        SetLastError(incoming);
-    }
     const auto cut = ioCut.load();
     if (cut == IoCut::flush) { SetLastError(ERROR_WRITE_FAULT); return FALSE; }
     const auto result = FlushFileBuffers(file);
@@ -822,10 +627,6 @@ NTSTATUS NTAPI integrationRename(HANDLE file, PIO_STATUS_BLOCK io, PVOID info, U
             io->Status = static_cast<NTSTATUS>(0xC0000022UL); return io->Status;
         }
     }
-    const bool initialSwitchArmed = initialBootstrapAmbiguity && initialBootstrapAmbiguity->armed.load();
-    const bool initialSwitch = initialSwitchArmed && qualifyInitialBootstrapAmbiguity(file, info, length, kind);
-    if (initialSwitchArmed) SetLastError(incoming); // Qualification may also return false after native reads.
-    if (initialSwitch) ++initialBootstrapAmbiguity->nativeCalls;
     const bool startCrashArmed = startOwnerCrashArmed.load(std::memory_order_acquire);
     const auto startRole = startCrashArmed ? startOwnerCrashRename(file,info,length,kind) : StartOwnerRenameRole::none;
     const bool startCrash = startRole==StartOwnerRenameRole::queue;
@@ -851,23 +652,8 @@ NTSTATUS NTAPI integrationRename(HANDLE file, PIO_STATUS_BLOCK io, PVOID info, U
     }
     if (startCrash) ++startOwnerCrash->nativeCalls;
     if (packageCrash) ++startOwnerCrash->packageCalls[packageSlot];
-    if (queueGateProbe && static_cast<int>(kind) == 10) {
-        const auto error=GetLastError();
-        if (queueGateProbe->cut == GatePublicationCut::stageRename && probePath(file,queueGateProbe->gate + L".stage")) {
-            queueGateProbe->stageRenameDenied = true;
-            io->Status = static_cast<NTSTATUS>(0xC0000022UL);
-            return io->Status;
-        }
-        if (probePath(file,queueGateProbe->old)) {
-            ++queueGateProbe->oldRenameCalls;
-            const auto attrs=GetFileAttributesW(queueGateProbe->gate.c_str());
-            queueGateProbe->beforeRenameReadonly=attrs!=INVALID_FILE_ATTRIBUTES && (attrs&FILE_ATTRIBUTE_READONLY);
-            queueGateProbe->beforeRenameFlushed=queueGateProbe->rootFlushAck;
-        }
-        SetLastError(error);
-    }
     const auto result = function(file, io, info, length, kind);
-    const auto outgoing = (startCrashArmed || initialSwitchArmed) ? GetLastError() : ERROR_SUCCESS;
+    const auto outgoing = startCrashArmed ? GetLastError() : ERROR_SUCCESS;
     if (startCrash) {
         ++startOwnerCrash->nativeReturns;
         startOwnerCrash->nativeSucceeded.store(result==0 && io && io->Status==0);
@@ -906,23 +692,8 @@ NTSTATUS NTAPI integrationRename(HANDLE file, PIO_STATUS_BLOCK io, PVOID info, U
         std::fprintf(stderr, "LIVE_METADATA rename_cut=%u after=1 qualified_role=1 original_status=0 original_io_status=0\n", ordinal);
         std::fflush(stderr);
     }
-    if (initialSwitch) {
-        auto& cut = *initialBootstrapAmbiguity;
-        ++cut.nativeReturns;
-        assert(result == 0 && io && io->Status == 0 && "initial_switch_requires_actual_native_success");
-        FILE_ID_INFO identity{};
-        assert(GetFileInformationByHandleEx(file, FileIdInfo, &identity, sizeof(identity)));
-        assert(identity.VolumeSerialNumber == cut.fileIdentity.VolumeSerialNumber &&
-            !std::memcmp(identity.FileId.Identifier, cut.fileIdentity.FileId.Identifier, sizeof(identity.FileId.Identifier)));
-        wchar_t path[32768]{};
-        const auto size = GetFinalPathNameByHandleW(file, path, 32768, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-        assert(size && size < 32768 && std::wstring_view(path, size) == cut.directory + (cut.slot ? L"\\index.1" : L"\\index.0"));
-        assert(cut.armed.exchange(false) && ++cut.distorted == 1);
-        io->Status = static_cast<NTSTATUS>(0xC0000022UL); // Distort only the successful operation's completion status.
-    }
     if (result == 0 && ioCut.load() == IoCut::pauseAfterRename) pauseAtCut();
     if (result == 0 && ioCut.load() == IoCut::ambiguousRename) io->Status = static_cast<NTSTATUS>(0xC0000022UL);
-    if (initialSwitchArmed) SetLastError(outgoing); // Preserve the real native call even when qualification was false.
     return result;
 }
 FARPROC WINAPI integrationProcedure(HMODULE module, LPCSTR name) {
@@ -1025,22 +796,16 @@ HRESULT playbackSampleForTest(const float* pcm, unsigned count, std::uint64_t of
 #define ReadFile integrationRead
 #define WriteFile integrationWrite
 #define CreateFileW integrationCreateFile
-#define CreateDirectoryW integrationCreateDirectory
-#define GetFileAttributesW integrationGateAttributes
 #define GetFinalPathNameByHandleW profileFinalPath
 #define GetFileInformationByHandleEx profileFileInfo
 #define GetSecurityInfo profileSecurity
 #define FindFirstStreamW profileFirstStream
-#define SetFileInformationByHandle integrationSetFileInformation
 #include "../../RecApp/Storage/ProtectedCustodyFiles.cpp"
-#undef SetFileInformationByHandle
 #undef FindFirstStreamW
 #undef GetSecurityInfo
 #undef GetFileInformationByHandleEx
 #undef GetFinalPathNameByHandleW
-#undef GetFileAttributesW
 #undef CreateFileW
-#undef CreateDirectoryW
 #undef ReadFile
 #undef WriteFile
 #undef FlushFileBuffers
@@ -1105,105 +870,6 @@ struct ShortDiscardPurgeProbe {
 #define DesktopLocalPurgeService ShortDiscardPurgeProbe
 #include "../../RecApp/Storage/ProtectedCustodyMetadata.cpp"
 #undef DesktopLocalPurgeService
-
-namespace {
-bool qualifyInitialBootstrapAmbiguity(HANDLE file, const void* input, ULONG length, FILE_INFORMATION_CLASS kind) {
-    auto& cut = *initialBootstrapAmbiguity;
-    constexpr auto header = offsetof(FILE_RENAME_INFO, FileName);
-    if (kind != static_cast<FILE_INFORMATION_CLASS>(10) || !input || length < header) return false;
-    FILE_RENAME_INFO rename{}; std::memcpy(&rename, input, header);
-    constexpr std::array<std::wstring_view, 2> targets{L"index.0", L"index.1"};
-    if (rename.ReplaceIfExists != TRUE || rename.RootDirectory || rename.FileNameLength != targets[0].size() * sizeof(wchar_t) ||
-        rename.FileNameLength > length - header) return false;
-    unsigned slot = 0;
-    if (std::memcmp(static_cast<const unsigned char*>(input) + header, targets[0].data(), rename.FileNameLength)) {
-        if (std::memcmp(static_cast<const unsigned char*>(input) + header, targets[1].data(), rename.FileNameLength)) return false;
-        slot = 1;
-    }
-    wchar_t path[32768]{};
-    const auto size = GetFinalPathNameByHandleW(file, path, 32768, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
-    if (!size || size >= 32768) return false;
-    const std::wstring_view name(path, size);
-    if (name.size() != cut.directory.size() + 1 + 42 || name.substr(0, cut.directory.size()) != cut.directory ||
-        name[cut.directory.size()] != L'\\') return false;
-    const auto temporary = name.substr(cut.directory.size() + 1);
-    if (temporary.substr(0, 10) != L"index.tmp-" || !std::all_of(temporary.begin() + 10, temporary.end(),
-        [](wchar_t c) { return (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'); })) return false;
-
-    // Fixed native IDs supply expected codec context; never take expectations
-    // (especially the transaction) from the temporary candidate's JSON.
-    const auto fixedId = [&](const std::filesystem::path& relative) {
-        auto native = cut.root / relative;
-        if (native.native().substr(0, 4) != L"\\\\?\\") native = L"\\\\?\\" + native.native();
-        const auto handle = CreateFileW(native.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-        assert(handle != INVALID_HANDLE_VALUE);
-        LARGE_INTEGER bytes{}; assert(GetFileSizeEx(handle, &bytes) && bytes.QuadPart == 16);
-        CustodyId id{}; DWORD got = 0;
-        assert(ReadFile(handle, id.data(), static_cast<DWORD>(id.size()), &got, nullptr) && got == id.size());
-        assert(CloseHandle(handle)); return id;
-    };
-    const auto store = fixedId(L".custody-v1\\store.id");
-    const CustodyContext bootstrap{store, fixedId(L".custody-v1\\bootstrap\\id.bin"), CustodyRole::bootstrap};
-    const auto queue = fixedId(L".custody-v1\\queue\\id.bin");
-    const auto observedRoot = win32Path(cut.root);
-    struct RootObservation {
-        explicit RootObservation(std::wstring_view path) { assert(bootstrapObservationRoot.empty()); bootstrapObservationRoot = path; }
-        ~RootObservation() { bootstrapObservationRoot = {}; }
-    } observing{std::wstring_view(observedRoot.data(), observedRoot.size())};
-    auto lease = ProtectedCustodyFiles::open(cut.root, "", bootstrap, CustodyFileAccess::readExisting); assert(lease.ok());
-    auto queueLease = ProtectedCustodyFiles::open(cut.root, "", {store, queue, CustodyRole::queue}, CustodyFileAccess::readExisting); assert(queueLease.ok());
-    const auto cancellation = std::make_shared<std::atomic<bool>>(false);
-    // Same already-open, flushed temporary file; restore its position before
-    // forwarding the original native rename. No guessed write ordinal.
-    LARGE_INTEGER zero{}, position{}, bytes{};
-    assert(SetFilePointerEx(file, zero, &position, FILE_CURRENT) && GetFileSizeEx(file, &bytes));
-    assert(bytes.QuadPart > 0 && static_cast<std::uint64_t>(bytes.QuadPart) <= ProtectedCustodyCodec::indexEnvelopeLimit(CustodyRole::bootstrap));
-    CustodyBytes envelope(static_cast<std::size_t>(bytes.QuadPart)); DWORD got = 0;
-    assert(SetFilePointerEx(file, zero, nullptr, FILE_BEGIN));
-    assert(ReadFile(file, envelope.data(), static_cast<DWORD>(envelope.size()), &got, nullptr) && got == envelope.size());
-    assert(SetFilePointerEx(file, position, nullptr, FILE_BEGIN));
-    auto index = ProtectedCustodyCodec::openIndex(bootstrap, slot, envelope); assert(index.ok());
-    auto bytesValue = graf::windows::readMetadataValue(**lease.value, bootstrap, *index.value, cancellation);
-    assert(bytesValue.ok());
-    auto candidate = readCustodyBootstrap({reinterpret_cast<const char*>(bytesValue.value->data()), bytesValue.value->size()},
-        bootstrap, index.value->generation, queue); assert(candidate.ok());
-    if (candidate.value->mode != CustodyBootstrapMode::protectedStore) return false;
-    assert(!candidate.value->transactionId && !candidate.value->subject && !candidate.value->directory);
-    auto both = (*lease.value)->readValidatedMetadataPair(); assert(both.ok());
-    std::optional<CustodyId> transaction;
-    for (const auto& previous : both.value->indices) {
-        auto plain = graf::windows::readMetadataValue(**lease.value, bootstrap, previous, cancellation); assert(plain.ok());
-        auto value = readCustodyBootstrap({reinterpret_cast<const char*>(plain.value->data()), plain.value->size()}, bootstrap, previous.generation, queue);
-        assert(value.ok());
-        assert(value.value->mode == CustodyBootstrapMode::migrating && value.value->transactionId &&
-            value.value->subject == CustodyMigrationSubject::queue && !value.value->directory);
-        if (transaction) assert(*transaction == *value.value->transactionId);
-        transaction = value.value->transactionId;
-    }
-    assert(index.value->generation == both.value->indices[both.value->selectedSlot].generation + 1 && slot == 1U - both.value->selectedSlot);
-    const CustodyContext intent{store, fixedId(L".custody-v1\\migration-intent\\id.bin"), CustodyRole::migrationIntent};
-    auto history = ProtectedCustodyFiles::open(cut.root, "", intent, CustodyFileAccess::readExisting); assert(history.ok());
-    auto historyBoth = (*history.value)->readValidatedMetadataPair(); assert(historyBoth.ok());
-    std::uint64_t queueGeneration = 0;
-    for (unsigned i = 0; i != 2; ++i) {
-        const auto& current = historyBoth.value->indices[i];
-        auto plain = graf::windows::readMetadataValue(**history.value, intent, current, cancellation); assert(plain.ok());
-        auto value = readCustodyMigration({reinterpret_cast<const char*>(plain.value->data()), plain.value->size()},
-            intent, current.generation, *transaction, CustodyMigrationSubject::queue, ""); assert(value.ok());
-        assert(value.value->stage <= CustodyMigrationStage::copiedVerified && !value.value->authorization && value.value->sourceCount == 1 &&
-            value.value->sources[0].kind == CustodyMigrationSourceKind::ledger && value.value->sources[0].destinationObjectId == queue);
-        if (i == historyBoth.value->selectedSlot) {
-            assert(value.value->stage == CustodyMigrationStage::copiedVerified && value.value->barrier);
-            queueGeneration = *value.value->sources[0].destinationGeneration;
-        }
-    }
-    assert(!cut.qualified++ && GetFileInformationByHandleEx(file, FileIdInfo, &cut.fileIdentity, sizeof(cut.fileIdentity)));
-    cut.bootstrap = bootstrap; cut.queue = {store, queue, CustodyRole::queue}; cut.intent = intent;
-    cut.transaction = *transaction; cut.generation = index.value->generation; cut.queueGeneration = queueGeneration; cut.slot = slot;
-    return true; // All observational leases/plaintext die before the actual native rename.
-}
-}
 
 namespace {
 // Only the owning test worker arms/accesses these; no MF callback touches them.
