@@ -122,51 +122,27 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
         }
     }
 
-    func testMixedLegacyRecoveryDoesNotDelayKnownOpenAndAdvancesPastFailure() async throws {
-        let probe = LifecycleLookupProbe()
-        let arrived = expectation(description: "Legacy lookup suspended")
-        let gate = LifecycleLookupGate(arrived: arrived)
-        let fixture = try lifecycleFixture(probe: probe, legacyGate: gate, legacyCount: 3)
-        defer { try? FileManager.default.removeItem(at: fixture.root) }
-        try await fixture.service.synchronizeRecordingLifecycle(priorityItemIDs: ["item-249"])
-        await fulfillment(of: [arrived], timeout: 5)
-        let batches = await probe.batches
-        XCTAssertEqual(batches.first, ["item-249"], "Known open must finish while legacy HTTP is suspended")
-        try await fixture.service.synchronizeRecordingLifecycle(priorityItemIDs: ["item-248"])
-        let suspended = await probe.legacyOrigins
-        XCTAssertEqual(suspended, ["item-000"], "Concurrent triggers share the pending legacy lookup")
-        await gate.release()
-        for _ in 0..<4 {
-            try await fixture.service.synchronizeRecordingLifecycle()
-            // Join the bounded recovery before asserting its persisted result.
-            try? await fixture.service.refreshDeletionScope()
-        }
-        let recovered = try fixture.service.loadItems()
-        XCTAssertNil(recovered.first { $0.id == "item-000" }?.ownerScope)
-        XCTAssertNil(recovered.first { $0.id == "item-001" }?.ownerScope)
-        XCTAssertEqual(recovered.first { $0.id == "item-002" }?.ownerScope, fixture.items.last?.ownerScope)
-        let visited = await probe.legacyOrigins
-        XCTAssertEqual(Set(visited), Set(["item-000", "item-001", "item-002"]))
-        XCTAssertTrue(try fixture.service.currentDeletionOperations().isEmpty)
-    }
-
     func testActivationRefreshSharesLifecycleNetworkBudget() async throws {
         let probe = LifecycleLookupProbe()
         let lookupArrived = expectation(description: "Origin lookup suspended")
-        let legacyArrived = expectation(description: "Legacy lookup suspended")
+        let secondArrived = expectation(description: "Second lookup suspended")
         let lookup = LifecycleLookupGate(arrived: lookupArrived)
-        let legacy = LifecycleLookupGate(arrived: legacyArrived)
-        let fixture = try lifecycleFixture(probe: probe, gate: lookup, legacyGate: legacy, legacyCount: 3)
+        let second = LifecycleLookupGate(arrived: secondArrived)
+        let fixture = try lifecycleFixture(probe: probe, gate: lookup, secondGate: second)
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let sync = Task { try await fixture.service.synchronizeRecordingLifecycle(priorityItemIDs: ["item-249"]) }
-        await fulfillment(of: [lookupArrived, legacyArrived], timeout: 5)
+        await fulfillment(of: [lookupArrived], timeout: 5)
+        let heldScope = try XCTUnwrap(fixture.items.last?.ownerScope)
+        let held = Task { try? await fixture.client.recordingLifecycle(origins: ["held-second"], scope: heldScope) }
+        await fulfillment(of: [secondArrived], timeout: 5)
         let refresh = Task { try? await fixture.service.refreshDeletionScope() }
         try await Task.sleep(for: .milliseconds(100))
         let contexts = await probe.contextRequests
         XCTAssertEqual(contexts, 1, "Activation must join the ongoing lifecycle instead of sending a third HTTP")
         await lookup.release()
-        await legacy.release()
+        await second.release()
         try await sync.value
+        _ = await held.value
         await refresh.value
         let maximum = await probe.maxActiveRequests
         XCTAssertLessThanOrEqual(maximum, 2, "Count every HTTP, including notification-context")
@@ -175,13 +151,16 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
     func testDeletionAndPurgeShareLifecycleBudgetAndCancelWaiter() async throws {
         let probe = LifecycleLookupProbe()
         let lookupArrived = expectation(description: "Origin lookup suspended")
-        let legacyArrived = expectation(description: "Legacy lookup suspended")
+        let secondArrived = expectation(description: "Second lookup suspended")
         let lookup = LifecycleLookupGate(arrived: lookupArrived)
-        let legacy = LifecycleLookupGate(arrived: legacyArrived)
-        let fixture = try lifecycleFixture(probe: probe, gate: lookup, legacyGate: legacy, legacyCount: 3)
+        let second = LifecycleLookupGate(arrived: secondArrived)
+        let fixture = try lifecycleFixture(probe: probe, gate: lookup, secondGate: second)
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let sync = Task { try await fixture.service.synchronizeRecordingLifecycle(priorityItemIDs: ["item-249"]) }
-        await fulfillment(of: [lookupArrived, legacyArrived], timeout: 5)
+        await fulfillment(of: [lookupArrived], timeout: 5)
+        let heldScope = try XCTUnwrap(fixture.items.last?.ownerScope)
+        let held = Task { try? await fixture.client.recordingLifecycle(origins: ["held-second"], scope: heldScope) }
+        await fulfillment(of: [secondArrived], timeout: 5)
         let scope = try XCTUnwrap(fixture.items.last?.ownerScope)
         let operation = try RecordingDeletionOperation(scope: scope, target: .ownOrigin("synthetic-delete"), requestedAt: Date())
         let purge = try JSONDecoder().decode(DesktopLocalPurgeTask.self, from: Data("""
@@ -205,8 +184,9 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
         XCTAssertEqual(contexts, 1, "Deletion preflight must wait for a shared HTTP slot")
         XCTAssertLessThanOrEqual(maximumWhileHeld, 2)
         await lookup.release()
-        await legacy.release()
+        await second.release()
         try await sync.value
+        _ = await held.value
         _ = await (deletion.value, listing.value, ensure.value, ack.value)
         do { _ = try await cancelled.value; XCTFail("Cancelled waiter must not send HTTP") }
         catch is CancellationError {} catch { XCTFail("Unexpected cancellation error: \(error)") }
@@ -227,17 +207,19 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
         for changeSession in [false, true] {
             let probe = LifecycleLookupProbe()
             let lookupArrived = expectation(description: "Origin lookup suspended")
-            let legacyArrived = expectation(description: "Legacy lookup suspended")
+            let secondArrived = expectation(description: "Second lookup suspended")
             let lookup = LifecycleLookupGate(arrived: lookupArrived)
-            let legacy = LifecycleLookupGate(arrived: legacyArrived)
-            let fixture = try lifecycleFixture(probe: probe, gate: lookup, legacyGate: legacy, legacyCount: 3)
+            let second = LifecycleLookupGate(arrived: secondArrived)
+            let fixture = try lifecycleFixture(probe: probe, gate: lookup, secondGate: second)
             defer { try? FileManager.default.removeItem(at: fixture.root) }
             let scope = try XCTUnwrap(fixture.items.last?.ownerScope)
             fixture.service.setDeletionScope(scope)
             let operation = try RecordingDeletionOperation(scope: scope, target: .ownOrigin("queued-delete"), requestedAt: Date())
             try fixture.service.persistDeletionRequests([operation])
             let sync = Task { try? await fixture.service.synchronizeRecordingLifecycle(priorityItemIDs: ["item-249"]) }
-            await fulfillment(of: [lookupArrived, legacyArrived], timeout: 5)
+            await fulfillment(of: [lookupArrived], timeout: 5)
+            let held = Task { try? await fixture.client.recordingLifecycle(origins: ["held-second"], scope: scope) }
+            await fulfillment(of: [secondArrived], timeout: 5)
             let deletion = Task { try? await fixture.service.processDeletionRequests() }
             let purge = Task { try? await fixture.service.acknowledgePendingLocalPurgeTasks() }
             try await Task.sleep(for: .milliseconds(100))
@@ -245,8 +227,8 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
             if changeSession { barrier = DesktopCabinetSessionBridge.beginNavigation() }
             else { barrier = nil; fixture.service.setDeletionScope(nil) }
             await lookup.release()
-            await legacy.release()
-            _ = await (sync.value, deletion.value, purge.value)
+            await second.release()
+            _ = await (sync.value, deletion.value, purge.value, held.value)
             if let barrier { DesktopCabinetSessionBridge.endNavigation(barrier) }
             let contexts = await probe.contextRequests
             let paths = await probe.paths
@@ -258,7 +240,7 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
     }
 
     private func lifecycleFixture(probe: LifecycleLookupProbe, gate: LifecycleLookupGate? = nil,
-        legacyGate: LifecycleLookupGate? = nil, legacyCount: Int = 0,
+        secondGate: LifecycleLookupGate? = nil,
         response: @escaping @Sendable ([String], Int) -> [[String: Any]] = { origins, _ in
             origins.map { ["target_type": "own_origin", "target_id": $0, "state": "allowed"] }
         }) throws -> (root: URL, service: DesktopUploadQueueService, items: [DesktopUploadQueueItem], client: DesktopUploadClient) {
@@ -273,17 +255,6 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
                 let body: Any
                 if request.url!.path.hasSuffix("notification-context") {
                     body = ["workspace_id": scope.workspaceID, "user_id": scope.actorUserID, "recording_deletion_protocol_version": 1]
-                } else if request.url!.path.hasSuffix("sync-state") {
-                    let origin = request.url!.deletingLastPathComponent().lastPathComponent
-                    let attempt = await probe.recordLegacy(origin)
-                    if attempt == 1 { await legacyGate?.wait() }
-                    if origin == "item-000" { throw URLError(.timedOut) }
-                    body = ["local_recording_id": origin, "local_media_revision_id": "synthetic-revision",
-                        "meeting": ["meeting_id": "meeting-\(origin)", "status": "ready",
-                            "access_state": origin == "item-001" ? "denied" : "owner"],
-                        "media_revision": ["track_sha256_by_role": [:]],
-                        "upload_session": ["accepted_bytes_by_track": [:], "missing_ranges_by_track": [:]],
-                        "processing": ["status": "not_submitted"], "conflict": ["state": "none"]]
                 } else if !request.url!.path.hasSuffix("/recordings/lifecycle") {
                     await probe.endRequest()
                     return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 503, httpVersion: nil, headerFields: nil)!)
@@ -292,6 +263,7 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
                     let origins = try XCTUnwrap(payload["origins"])
                     let attempt = await probe.record(origins)
                     if attempt == 1 { await gate?.wait() }
+                    if attempt == 2 { await secondGate?.wait() }
                     body = response(origins, attempt)
                 }
                 let result = (try JSONSerialization.data(withJSONObject: body), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
@@ -303,7 +275,6 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
             var item = custodyFixtureQueueItem(id: String(format: "item-%03d", number))
             item.directoryId = item.id; item.ownerScope = scope; item.isLocalUnbound = false
             item.serverCreationAttempted = true; item.meetingId = nil
-            if number < legacyCount { item.ownerScope = nil; item.meetingId = "meeting-\(item.id)" }
             return item
         }
         let file = root.appendingPathComponent("queue.json")
@@ -969,7 +940,6 @@ private actor DeletionCallCounter {
 
 private actor LifecycleLookupProbe {
     var batches: [[String]] = []
-    var legacyOrigins: [String] = []
     private var activeRequests = 0
     var maxActiveRequests = 0
     var contextRequests = 0
@@ -981,7 +951,6 @@ private actor LifecycleLookupProbe {
         if path.hasSuffix("notification-context") { contextRequests += 1 }
     }
     func endRequest() { activeRequests -= 1 }
-    func recordLegacy(_ origin: String) -> Int { legacyOrigins.append(origin); return legacyOrigins.count }
     @discardableResult
     func record(_ origins: [String]) -> Int { batches.append(origins); return batches.count }
 }
