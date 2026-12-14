@@ -245,9 +245,6 @@ GRAF_ALLOW_ADHOC_APP_SIGNING=1 \
   sh apps/macos/Installer/Scripts/build-local-installer.sh
 ```
 
-Legacy `TWO_BRAIN_REC_*` environment names are still accepted as fallbacks for
-older local runbooks, but new commands should use `GRAF_*`.
-
 Do not run `packagesbuild` for the local installer path. The working local
 path is `Scripts/build-local-installer.sh`.
 
