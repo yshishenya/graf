@@ -858,7 +858,8 @@ def test_invoice_projection_preserves_previous_payer_and_workspace_privacy(clien
     before = billing_rows_snapshot(client)
     response = client.get("/billing/invoices/INV-PROJECTION", headers=headers, follow_redirects=False)
     assert response.status_code == expected
-    assert "4242" not in response.text and "synthetic-payer" not in response.text
+    # Ловим маску целиком: случайный UUID на странице может содержать «4242» (834242cd-…).
+    assert "•••• 4242" not in response.text and "synthetic-payer" not in response.text
     assert "synthetic-private-receipt" not in response.text
     if expected == 303:
         assert response.headers["location"] == "/billing/history?result=not_found"
