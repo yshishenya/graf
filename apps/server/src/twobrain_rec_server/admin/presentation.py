@@ -473,8 +473,10 @@ def format_bytes(value: object) -> str:
     size = float(total)
     for unit in ("КБ", "МБ", "ГБ", "ТБ"):
         size /= 1000
-        if size < 1000 or unit == "ТБ":
-            text = f"{size:.1f}".replace(".", ",")
+        text = f"{size:.1f}"
+        # 999,95 КБ округляется до «1000,0»: переходим к следующей единице.
+        if float(text) < 1000 or unit == "ТБ":
+            text = text.replace(".", ",")
             if text.endswith(",0"):
                 text = text[:-2]
             return f"{text} {unit}"
