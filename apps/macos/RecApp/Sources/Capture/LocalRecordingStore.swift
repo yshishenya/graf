@@ -2,9 +2,6 @@ import Foundation
 import TwoBrainRecShared
 
 public struct LocalRecordingStore: Sendable {
-    public static let appSupportFolderName = "GRAF"
-    public static let legacyAppSupportFolderName = "2brain Rec"
-
     public let rootURL: URL
 
     public init(rootURL: URL? = nil, channel: GrafAppChannel = .current) {
@@ -24,18 +21,9 @@ public struct LocalRecordingStore: Sendable {
             fileManager: fileManager,
             applicationSupportURL: applicationSupportURL
         )
-        let current = base
+        return base
             .appendingPathComponent(channel.applicationSupportFolderName, isDirectory: true)
             .appendingPathComponent("Recordings", isDirectory: true)
-        let legacy = base
-            .appendingPathComponent(legacyAppSupportFolderName, isDirectory: true)
-            .appendingPathComponent("Recordings", isDirectory: true)
-        if channel != .installedDev,
-           !fileManager.fileExists(atPath: current.path),
-           fileManager.fileExists(atPath: legacy.path) {
-            return legacy
-        }
-        return current
     }
 
     public func createDirectory(sessionId: String) throws -> LocalRecordingDirectory {

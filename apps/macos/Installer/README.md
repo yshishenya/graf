@@ -642,7 +642,7 @@ proof. Any prompt or identity drift blocks publication.
 ## Safety Rules
 
 - Updates must not interrupt active capture or an active call.
-- The normal uninstaller removes only the GRAF app and its legacy app-name alias.
+- The normal uninstaller removes only the GRAF app.
 - In-app archives contain only `GRAF.app`; update, rollback, repair, and
   uninstall do not add or mutate privileged audio components or Core Audio
   services.

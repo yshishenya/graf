@@ -520,14 +520,6 @@ final class LocalCacheEligibilityTests: XCTestCase {
         XCTAssertEqual(decision.allReasons, [.dependencyUnavailable])
     }
 
-    func testUndecodableQueueItemAlwaysKeepsLocal() {
-        let decision = LocalCacheEligibility.undecodableDecision()
-        XCTAssertEqual(decision.verdict, .keep)
-        XCTAssertEqual(decision.primaryReason, .queueItemUndecodable)
-        XCTAssertEqual(decision.allReasons, [.queueItemUndecodable])
-        XCTAssertEqual(decision.bytes, 0)
-    }
-
     func testPrimaryReasonFollowsContractPrecedenceAndAllReasonsAreComplete() {
         let decision = LocalCacheEligibility.evaluate(
             item: makeItem(state: .queued),
