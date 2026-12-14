@@ -56,5 +56,3 @@ def test_authenticated_auth_policy_update_sets_request_context(client) -> None:
     assert response.status_code == 200
     assert tracking.contexts[-1]["app.context_kind"] == "request"
     assert tracking.contexts[-1]["app.workspace_id"] == str(WORKSPACE_ID)
-
-
