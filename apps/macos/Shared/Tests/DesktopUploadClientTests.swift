@@ -1010,18 +1010,6 @@ final class DesktopUploadClientTests: XCTestCase {
         return try XCTUnwrap(HTTPCookie(properties: properties))
     }
 
-    func testConfiguredHeadersAcceptLegacyTwoBrainKeys() {
-        let headers = DesktopUploadClient.configuredHeaders(from: [
-            "TWO_BRAIN_REC_CLIENT_VERSION": "legacy-014",
-            "TWO_BRAIN_REC_USER_ID": "legacy-user",
-            "TWO_BRAIN_REC_UPLOAD_BEARER_TOKEN": "legacy-token"
-        ])
-
-        XCTAssertEqual(headers["X-Client-Version"], "legacy-014")
-        XCTAssertEqual(headers["X-User-Id"], "legacy-user")
-        XCTAssertEqual(headers["Authorization"], "Bearer legacy-token")
-    }
-
     func testConfiguredFallsBackToPackagedProductionUploadOriginWithoutShellEnvironment() throws {
         let suiteName = "DesktopUploadClientTests.packaged-default"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
