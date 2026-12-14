@@ -48,7 +48,7 @@
 |---|---|---|
 | `apps/macos/RecApp/Sources/Calendar/CalendarTray.swift` | Footer утверждает «GRAF … не начинает запись сам» | Заменить на «События календаря сами по себе не запускают запись. GRAF не изменяет события календаря.» вместе с внедрением панели; это исправление смысла, не доказанное мёртвое поведение |
 | `apps/macos/RecApp/Sources/Cabinet/DesktopMeetingShellView.swift` | rowsNeedingNativeVisibility всегда []; соответствующая compact local queue ветка кабинета недостижима | Кандидат удаления после повторного поиска всех обращений, проверки автономного режима и сохранения allRowsForLocalMode; сейчас не удалено |
-| `apps/macos/RecApp/Sources/MeetingDetection/MeetingDetectionSettingsStore.swift` | Чтение старого autoRecordTargetIds | Сохранить: миграция поддерживаемых установок, не мусор |
+| `apps/macos/RecApp/Sources/MeetingDetection/MeetingDetectionSettingsStore.swift` | Чтение старого autoRecordTargetIds | Было «сохранить»; удалено 2026-12-14 решением владельца (старых установок нет) |
 | `apps/server/src/twobrain_rec_server/billing/notification_preferences.py` | Только два optional-поля | Расширить совместимо, не переименовывать молча и не включать ранее отключённые советы |
 | `apps/server/src/twobrain_rec_server/billing/notifications.py` | Существующая транзакционная очередь доставки | Повторно использовать подход идентичности/повторов; очередь доставки не является готовой историей прочитанности |
 | `apps/macos/RecApp/App/TwoBrainRecApp.swift` | Нативные настройки автозаписи отдельно от кабинета | Объединить точки входа; локальное владение правилами оставить |
@@ -78,7 +78,7 @@
 - `allRowsForLocalMode` (`:170`, `:490`) обслуживает реальный автономный список `localMeetingsWorkspace` (`:363`). `localRecordingRow` используется и автономным списком, поэтому удалять его нельзя.
 - Прямые проверки policy: `DesktopCabinetUploadLinkTests.swift:151/164`, `DesktopUploadQueueV5Tests.swift:258/282`, `DesktopMeetingShellWebViewBoundaryTests.swift:215/223`. Прежний план называл только WorkspaceTests и пропускал эти связи.
 - Удаление допустимо после T018: убрать недостижимую композицию и private panel; сохранённые тесты должны по-прежнему доказывать отсутствие дублирующей очереди в embedded и наличие автономного восстановления. Публичный policy helper не удалять без переноса контрактных проверок на реальную границу view.
-- `MeetingDetectionSettingsStore` decoder `autoRecordTargetIds` — действующая миграция, не кандидат этой очистки. Уже существующие migration-файлы и outbox не затрагиваются.
+- `MeetingDetectionSettingsStore` decoder `autoRecordTargetIds` — на момент этой очистки был действующей миграцией; удалён позже, 2026-12-14, решением владельца. Уже существующие migration-файлы и outbox не затрагиваются.
 
 Legacy Impact подготовки: `untouched`; нового compatibility alias/fallback нет. При реализации T019 — `remove` только перечисленного отображения. Если понадобится сохранять новый совместимый путь, до кода нужна отдельная запись owner/expiry/trigger/risk/validation/retirement task; текущая подготовка не объявляет произвольную дату удаления старых установок.
 
