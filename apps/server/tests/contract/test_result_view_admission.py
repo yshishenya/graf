@@ -434,7 +434,9 @@ def test_delay_before_period_uses_original_work_and_cleanup_deadlines(postgres_s
             entered.append(True)
             await asyncio.sleep(10)
         start = asyncio.get_running_loop().time()
-        work, end = start + 0.3, start + 0.8
+        # Wide deadlines: the proof is that the delayed start still uses the caller's original
+        # work and cleanup deadlines, not that a loaded runner finishes in 0.3 s.
+        work, end = start + 1.5, start + 3.0
         assert not await ingest.ProductAnalyticsIngestService(Settings(
             product_analytics_enabled=True, web_login_workspace_id=AUTH_BOOTSTRAP_WORKSPACE_ID,
         )).admit_result_view(
@@ -442,7 +444,7 @@ def test_delay_before_period_uses_original_work_and_cleanup_deadlines(postgres_s
             verify_view=verify, surface="cabinet_web", work_deadline=work, cleanup_deadline=end,
         )
         assert seen == [work] and entered == [True]
-        assert 0.28 <= asyncio.get_running_loop().time() - start < 0.6
+        assert 1.45 <= asyncio.get_running_loop().time() - start < 2.9
         assert not [task for task in asyncio.all_tasks() if task is not asyncio.current_task() and not task.done()]
     _run(postgres_seeded_database_url, scenario)
 
