@@ -702,18 +702,6 @@ async def record_observed_refund(
     return "inserted"
 
 
-@dataclass(frozen=True, slots=True)
-class ObservedRefund:
-    """Legacy safe projection retained for existing referral helpers."""
-
-    provider_refund_id: str
-    invoice_number: str
-    amount_minor: int
-    currency: str
-    status: str
-    observed_at: datetime
-
-
 def _provider_id(value: object) -> str:
     try:
         return validate_provider_identifier(value)

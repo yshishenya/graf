@@ -8,12 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from email.utils import parsedate_to_datetime
-from math import isfinite
 from random import Random
 from typing import TYPE_CHECKING
-
-from twobrain_rec_server.domain.statuses import ProcessingStatus
 
 if TYPE_CHECKING:
     from twobrain_rec_server.config import Settings
@@ -31,27 +27,6 @@ class RetrySchedule:
     retry_count: int
     generation: int
     stop_reason: str | None = None
-
-
-def parse_retry_after(value: str | None, *, now: datetime | None = None) -> timedelta | None:
-    """Parse delta-seconds or an HTTP date without trusting invalid hints."""
-
-    if not value:
-        return None
-    try:
-        seconds = float(value.strip())
-    except (AttributeError, ValueError):
-        try:
-            target = parsedate_to_datetime(value)
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if target.tzinfo is None:
-            target = target.replace(tzinfo=UTC)
-        current = now or datetime.now(UTC)
-        seconds = (target.astimezone(UTC) - current.astimezone(UTC)).total_seconds()
-    if not isfinite(seconds) or seconds < 0:
-        return None
-    return timedelta(seconds=min(seconds, MAX_RETRY_DELAY.total_seconds()))
 
 
 def schedule_retry(
@@ -97,10 +72,6 @@ def schedule_retry(
     if target <= now or target >= deadline:
         return RetrySchedule(None, None, retry_count, generation + 1, "deadline_exceeded")
     return RetrySchedule(target, source, retry_count + 1, generation + 1)
-
-
-def retry_timer_is_current(*, expected_generation: int, actual_generation: int, state: str) -> bool:
-    return expected_generation == actual_generation and state == ProcessingStatus.WAITING_RETRY.value
 
 
 def schedule_retry_with_settings(

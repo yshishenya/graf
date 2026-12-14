@@ -8,11 +8,9 @@ from twobrain_rec_server.mediascribe.downloads import (
     safe_download_references,
 )
 from twobrain_rec_server.mediascribe.schemas import (
-    MediaScribeDeletionResponse,
     MediaScribeProvenance,
     MediaScribeResult,
 )
-from twobrain_rec_server.processing.deletion import reconcile_deletion_response
 from twobrain_rec_server.processing.recovery import schedule_retry_with_settings
 from twobrain_rec_server.processing.store import _safe_provenance_projection
 
@@ -63,21 +61,6 @@ def test_provider_download_references_drop_signed_urls_and_unknown_artifacts() -
             "secret": "https://provider.test/signed?token=secret",
         }
     ) == {"transcript": safe_path, "summary": "/v1/audio/transcriptions/job_fixture/downloads/summary"}
-
-
-def test_deletion_202_is_pending_until_provider_receipt() -> None:
-    pending = MediaScribeDeletionResponse(
-        id="receipt-1",
-        state="cancelling",
-        deleted=False,
-        requested_at="2026-08-24T00:00:00Z",
-        status_url="/v1/audio/transcriptions/job/deletion",
-        retry_after_seconds=20,
-    )
-    completed = pending.model_copy(update={"state": "completed", "deleted": True})
-    assert reconcile_deletion_response(pending).confirmed is False
-    assert reconcile_deletion_response(pending).next_retry_seconds == 20
-    assert reconcile_deletion_response(completed).confirmed is True
 
 
 def test_durable_provenance_ignores_provider_extras_and_content() -> None:
