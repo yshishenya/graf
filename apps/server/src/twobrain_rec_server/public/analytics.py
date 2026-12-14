@@ -331,14 +331,6 @@ PUBLIC_ANALYTICS_CONSENT_REVISION = public_analytics_consent_revision(
 )
 
 
-def public_analytics_event_names() -> tuple[str, ...]:
-    return tuple(event["event_name"] for event in PUBLIC_ANALYTICS_EVENT_CATALOG)
-
-
-def public_analytics_utm_fields() -> tuple[str, ...]:
-    return UTM_FIELDS
-
-
 def public_analytics_stable_labels() -> dict[str, tuple[str, ...]]:
     return {
         "section_id": PUBLIC_ANALYTICS_SECTION_IDS,

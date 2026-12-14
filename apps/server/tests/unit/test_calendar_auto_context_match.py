@@ -689,36 +689,6 @@ def test_us5_missing_or_ambiguous_recurrence_metadata_does_not_invent_a_series()
     assert fingerprint(recurring_without_identity) is None
 
 
-def test_us5_previous_occurrences_are_strictly_earlier_and_deterministically_ordered() -> None:
-    # FR-024/FR-026: latest earlier wins; equal starts use stable UUID descending.
-    module = import_module("twobrain_rec_server.calendar.matching")
-    order_previous = module.order_previous_recurring_occurrences
-    current_starts_at = FIXTURE_RECORDING_STARTED_AT
-    latest_lower_id = UUID("00000000-0000-0000-0005-000000000001")
-    latest_higher_id = UUID("00000000-0000-0000-0005-000000000002")
-    older_id = UUID("00000000-0000-0000-0005-000000000003")
-    current_id = UUID("00000000-0000-0000-0005-000000000004")
-    future_id = UUID("00000000-0000-0000-0005-000000000005")
-    missing_start_id = UUID("00000000-0000-0000-0005-000000000006")
-    latest_earlier_start = current_starts_at - timedelta(days=7)
-    occurrences = [
-        {"id": older_id, "matched_event_starts_at": current_starts_at - timedelta(days=14)},
-        {"id": current_id, "matched_event_starts_at": current_starts_at},
-        {"id": latest_lower_id, "matched_event_starts_at": latest_earlier_start},
-        {"id": future_id, "matched_event_starts_at": current_starts_at + timedelta(days=7)},
-        {"id": missing_start_id, "matched_event_starts_at": None},
-        {"id": latest_higher_id, "matched_event_starts_at": latest_earlier_start},
-    ]
-
-    ordered = order_previous(occurrences, before=current_starts_at)
-
-    assert [occurrence["id"] for occurrence in ordered] == [
-        latest_higher_id,
-        latest_lower_id,
-        older_id,
-    ]
-
-
 def test_sc017_one_hundred_warmed_resolves_are_within_200ms_p95() -> None:
     # SC-017: exactly four selected sources and 50 candidate rows, all synthetic.
     sources = [

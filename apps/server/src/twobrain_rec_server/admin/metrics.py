@@ -29,12 +29,6 @@ from twobrain_rec_server.normalization.statuses import (
     NormalizationReason,
 )
 
-METRIC_FAMILIES = ("adoption", "usage", "funnel", "reliability", "governance")
-
-
-def metric_families() -> list[str]:
-    return list(METRIC_FAMILIES)
-
 
 async def get_admin_metrics(
     db: AsyncSession,

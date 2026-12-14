@@ -47,7 +47,6 @@ from twobrain_rec_server.outcomes.service import (
     load_egress_default_outcome,
     load_meeting_default_slot,
 )
-from twobrain_rec_server.processing.audit import safe_denied_access_metadata
 
 TEAM_VISIBLE_VALUES = {"team", "team_visible", "workspace", "workspace_visible"}
 PRIVILEGED_ROLES = {"owner", "admin"}
@@ -382,10 +381,6 @@ def open_invitation_delivery(sealed: str, *, key: bytes) -> tuple[str, str]:
             title="Invitation delivery unavailable",
         ) from exc
     return address, raw_token
-
-
-def denied_access_audit_metadata(**values: object) -> dict[str, object]:
-    return safe_denied_access_metadata(**values)
 
 
 async def lock_shareable_meeting(

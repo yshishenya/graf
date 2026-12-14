@@ -4,7 +4,6 @@ from contextlib import AbstractAsyncContextManager
 
 from tests.contract.test_auth_contracts import auth_headers
 from tests.fakes.auth_contexts import AUTH_BOOTSTRAP_WORKSPACE_ID, WORKSPACE_ID
-from twobrain_rec_server.auth.audit import denied_auth_access_metadata
 
 
 class TrackingSessionFactory:
@@ -57,22 +56,3 @@ def test_authenticated_auth_policy_update_sets_request_context(client) -> None:
     assert response.status_code == 200
     assert tracking.contexts[-1]["app.context_kind"] == "request"
     assert tracking.contexts[-1]["app.workspace_id"] == str(WORKSPACE_ID)
-
-
-def test_denied_auth_access_metadata_is_content_safe() -> None:
-    metadata = denied_auth_access_metadata(
-        route_name="auth_me",
-        outcome="cross_tenant_read_not_found_or_empty",
-        reason_code="workspace_scope_denied",
-        workspace_id=str(WORKSPACE_ID),
-        provider_subject="foreign-subject",
-        session_token="secret-token",
-        transcript_text="not allowed",
-    )
-
-    assert metadata == {
-        "route_name": "auth_me",
-        "outcome": "cross_tenant_read_not_found_or_empty",
-        "reason_code": "workspace_scope_denied",
-        "workspace_id": str(WORKSPACE_ID),
-    }

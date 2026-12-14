@@ -5,13 +5,12 @@ from twobrain_rec_server.config import Settings
 from twobrain_rec_server.public.analytics import (
     PUBLIC_ANALYTICS_EVENT_CATALOG,
     PUBLIC_ANALYTICS_TARGET_KINDS,
+    UTM_FIELDS,
     build_public_analytics_context,
     normalize_public_analytics_consent,
     normalize_public_campaign_attribution,
     public_analytics_consent_revision,
-    public_analytics_event_names,
     public_analytics_stable_labels,
-    public_analytics_utm_fields,
 )
 
 pytestmark = pytest.mark.usefixtures("public_basis_register")
@@ -114,7 +113,7 @@ def test_public_analytics_consent_revision_follows_copy_version() -> None:
 
 
 def test_public_analytics_event_catalog_and_labels_match_new_funnel() -> None:
-    assert public_analytics_event_names() == (
+    assert tuple(event["event_name"] for event in PUBLIC_ANALYTICS_EVENT_CATALOG) == (
         "public_landing_viewed",
         "public_landing_section_seen",
         "public_landing_cta_clicked",
@@ -232,7 +231,7 @@ def test_public_analytics_utm_fields_are_allowlisted_and_normalized() -> None:
         landing_path="/",
     )
 
-    assert public_analytics_utm_fields() == (
+    assert UTM_FIELDS == (
         "utm_source", "utm_medium", "utm_campaign", "utm_id", "utm_content", "utm_term"
     )
     assert attribution["utm_source"] == "yandex_direct"

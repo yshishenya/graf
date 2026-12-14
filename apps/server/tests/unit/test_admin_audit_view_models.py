@@ -1,13 +1,6 @@
 from __future__ import annotations
 
-from twobrain_rec_server.admin.metrics import metric_families
 from twobrain_rec_server.admin.view_models import build_audit_view, build_metrics_view
-
-
-def test_metric_families_cover_required_admin_groups() -> None:
-    families = metric_families()
-
-    assert families == ["adoption", "usage", "funnel", "reliability", "governance"]
 
 
 def test_metrics_and_audit_view_models_keep_admin_navigation() -> None:
