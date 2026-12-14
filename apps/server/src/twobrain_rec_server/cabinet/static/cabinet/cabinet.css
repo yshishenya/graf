@@ -2467,14 +2467,6 @@ form[data-state="invalid"] .settings-form-status { color: var(--muted); }
   from { opacity: 0; transform: translateY(5px) scale(.96); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
-@keyframes rec-fade-in {
-  from { opacity: 0; filter: blur(2px); }
-  to { opacity: 1; filter: blur(0); }
-}
-@keyframes rec-fade-out {
-  from { opacity: 1; filter: blur(0); }
-  to { opacity: 0; filter: blur(1px); }
-}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: .001ms !important;
