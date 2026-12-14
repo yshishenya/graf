@@ -143,8 +143,23 @@ jobs:
           "MSIX_PATH=$msix" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "Package SHA-256: $hash" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
-      - name: Install Microsoft Store Developer CLI
-        uses: microsoft/microsoft-store-apppublisher@15abd1c50fcc164b19cb240fb04ef3c49bf715a2
+      - name: Install Microsoft Store Developer CLI (pinned version, checked hash)
+        shell: pwsh
+        env:
+          MSSTORE_CLI_VERSION: v0.4.5
+          MSSTORE_CLI_SHA256: a47aac4fc8e48ea7a46d9ac6e99988a881000eb9750ecdc9632b90cd05389060
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'MSStoreCLI-win-x64.zip'
+          $url = "https://github.com/microsoft/msstore-cli/releases/download/$env:MSSTORE_CLI_VERSION/MSStoreCLI-win-x64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:MSSTORE_CLI_SHA256) { throw "msstore CLI archive hash mismatch: $hash" }
+          $dir = Join-Path $env:RUNNER_TEMP 'msstore-cli'
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+          $exe = Get-ChildItem -Path $dir -Recurse -Filter 'msstore.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'msstore.exe is not in the CLI archive' }
+          $exe.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & $exe.FullName --version
 
       - name: Sign in to the Store account
         shell: pwsh
