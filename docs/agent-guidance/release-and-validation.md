@@ -857,7 +857,15 @@ available when production risk requires it.
 `specs/307-post-deploy-playback-checks/contracts/post-deploy-output.md`.
 
 - Данные боевой базы только читаются; пишется лишь синтетическая запись с
-  собственной очисткой (как в штатном smoke). Бюджет проверок — 60 с.
+  собственной очисткой (как в штатном smoke). Бюджет самих проверок — 60 с на обычном пути;
+  жёсткий потолок (зависание, очистка остатка) — 50 + 55 = 105 с, замеры — шаги
+  `post_deploy_prepare` и `post_deploy_verify`. Нужен `python3` не старше 3.9 на хосте.
+- Если проверка упала, смотри закрытые строки `post_deploy_prepare_failed_steps=` и
+  `post_deploy_failed_steps=<подшаг>:<код>`; текст ошибок в журнал не попадает.
+  Остаток прежнего запуска убирает `run-post-deploy-playback-checks.sh --cleanup`.
+- Пределы: `normalization_cleanup=pass` не доказывает работу
+  `cleanup_unpublished_normalization_attempts` на реальной попытке (это тесты F290);
+  загрузка синтетической записи запускает обработку так же, как штатный smoke.
 - Сбой любой проверки: выкладка остаётся (автоматического отката нет), печатается
   `deploy_result=pass_with_failed_post_deploy` и код выхода 1. `ship.py` и
   `release.sh` принимают только точный `deploy_result=pass`, поэтому публикация

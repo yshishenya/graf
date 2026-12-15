@@ -1563,14 +1563,16 @@ post_deploy_checks() {
 }
 # Prints only closed result lines. A check whose line is missing, repeated or outside the
 # closed set is a failure (check_error): absence of a result is never a pass.
+# Closed shape of the sub-step facts the orchestrator prints: step names are a fixed set, codes are numbers.
+post_deploy_steps_re='^post_deploy_(prepare_)?failed_steps=(budget|artifact|seed|auth|upload|hold|observe|range|snapshot|cleanup):[0-9]{1,3}(,(budget|artifact|seed|auth|upload|hold|observe|range|snapshot|cleanup):[0-9]{1,3})*$'
 post_deploy_report() {
-  local raw="$1" name count result reason failed=0 seconds
+  local raw="$1" default_reason="${2:-check_error}" name count result reason failed=0 seconds steps
   local reasons='prepare_failed|timeout|job_not_ready|retry_state_not_reached|canonical_artifact_count|unexpected_status|unexpected_headers|redirect_refused|unauthenticated_allowed|attempt_residue|cleanup_residue|inventory_gate_violation|no_backfill_run_recorded|check_error'
   for name in automatic_retry backfill_inventory range_playback normalization_cleanup; do
     # Any line of this check's result counts, valid or not: a repeated or foreign one is a failure.
     count="$(printf '%s\n' "$raw" | grep -Ec "^${name}_result=" || true)"
     result=fail
-    reason=check_error
+    reason="$default_reason"
     if [[ "$count" == "1" ]]; then
       result="$(printf '%s\n' "$raw" | sed -n "s/^${name}_result=//p")"
       case "$result" in
@@ -1590,6 +1592,10 @@ post_deploy_report() {
       failed=1
     fi
   done
+  steps="$(printf '%s\n' "$raw" | grep -E "${post_deploy_steps_re:?}" | tail -n 1 || true)"
+  if [[ -n "$steps" ]]; then
+    echo "$steps"
+  fi
   seconds="$(printf '%s\n' "$raw" | sed -n 's/^post_deploy_checks_seconds=\([0-9][0-9]*\)$/\1/p' | tail -n 1)"
   if [[ -n "$seconds" ]]; then
     echo "post_deploy_checks_seconds=$seconds"
@@ -1604,8 +1610,10 @@ post_deploy_report() {
 post_deploy_started=1
 post_deploy_prepare_rc=0
 step_timer_start post_deploy_prepare
-post_deploy_prepare_output="$(post_deploy_checks 45 --prepare)" || post_deploy_prepare_rc=$?
+post_deploy_prepare_output="$(post_deploy_checks 50 --prepare)" || post_deploy_prepare_rc=$?
 step_timer_stop
+# Only closed facts of the prepare step are shown: a leftover-cleanup warning and the failed sub-steps.
+printf '%s\n' "$post_deploy_prepare_output" | grep -E "^post_deploy_cleanup_result=warning\$|$post_deploy_steps_re" || true
 if [[ "$post_deploy_prepare_rc" == "0" ]] \
   && printf '%s\n' "$post_deploy_prepare_output" | grep -Fxq 'post_deploy_prepare_result=pass'; then
   echo "post_deploy_prepare_result=pass"
@@ -1698,13 +1706,18 @@ fi
 # starts a rollback (spec Q1). A failure is loud: other result, non-zero exit, no tag or release.
 post_deploy_verify_rc=0
 step_timer_start post_deploy_verify
-post_deploy_raw="$(post_deploy_checks 75 --verify)" || post_deploy_verify_rc=$?
+post_deploy_raw="$(post_deploy_checks 55 --verify)" || post_deploy_verify_rc=$?
 step_timer_stop
+post_deploy_default_reason=check_error
 if [[ "$post_deploy_verify_rc" != "0" && "$post_deploy_verify_rc" != "1" ]]; then
   post_deploy_raw=""
+  # The outer timeout (124, or 137 after kill) is a timeout, not an unknown error.
+  if [[ "$post_deploy_verify_rc" == "124" || "$post_deploy_verify_rc" == "137" ]]; then
+    post_deploy_default_reason=timeout
+  fi
 fi
 post_deploy_failed=0
-post_deploy_report "$post_deploy_raw" || post_deploy_failed=1
+post_deploy_report "$post_deploy_raw" "$post_deploy_default_reason" || post_deploy_failed=1
 echo "step_duration_seconds=deploy_total=$(( $(date +%s) - __deploy_started_at ))"
 if [[ "$post_deploy_failed" == "1" ]]; then
   cat <<EOF

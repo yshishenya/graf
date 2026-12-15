@@ -144,6 +144,7 @@ def set_stub(
 CLOSED_LINE = re.compile(
     r"^(post_deploy_prepare_result=(pass|fail)"
     r"|(automatic_retry|backfill_inventory|range_playback|normalization_cleanup)_(result=(pass|fail|not_applicable)|reason=[a-z_]+)"
+    r"|post_deploy_(prepare_)?failed_steps=[a-z:0-9,]+"
     r"|post_deploy_checks_(seconds=[0-9]+|result=(pass|fail)))$"
 )
 
@@ -211,6 +212,17 @@ def test_a_failed_check_makes_verify_fail_but_still_cleans_up(env: dict[str, str
     assert any("cleanup_smoke_artifacts.py" in c for c in calls(env))
 
 
+def test_a_failing_sub_step_is_named_with_its_exit_code_only(env: dict[str, str]) -> None:
+    run("--prepare", env)
+    set_stub(env, "range", out="", rc=7)
+
+    verified = run("--verify", env)
+
+    assert "post_deploy_failed_steps=range:7" in verified.stdout.splitlines()
+    assert "PRIVATE-STDERR" not in verified.stdout and "signed.example" not in verified.stdout
+    assert all(CLOSED_LINE.fullmatch(line) for line in verified.stdout.splitlines())
+
+
 def test_a_step_that_hangs_is_cut_by_its_cap_and_reported_as_timeout(env: dict[str, str]) -> None:
     run("--prepare", env)
     set_stub(env, "snapshot", sleep=30)
@@ -252,7 +264,10 @@ def test_prepare_failure_cleans_up_by_run_id_and_reports_prepare_failed(
     prepared = run("--prepare", env)
 
     assert prepared.returncode == 0  # never aborts the deploy
-    assert prepared.stdout.splitlines() == ["post_deploy_prepare_result=fail"]
+    assert prepared.stdout.splitlines() == [
+        "post_deploy_prepare_failed_steps=upload:1",  # which sub-step failed, never its output
+        "post_deploy_prepare_result=fail",
+    ]
     assert not Path(env["GRAF_POST_DEPLOY_STATE_FILE"]).exists()
     assert any("cleanup_smoke_artifacts.py" in c for c in calls(env))
 

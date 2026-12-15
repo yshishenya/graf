@@ -185,3 +185,151 @@ def test_snapshot_never_leaves_an_open_write(client) -> None:
             return await db.scalar(text("select count(*) from playback_backfill_runs"))
 
     assert asyncio.run(exercise()) == 0
+
+
+# --- a real row that breaks each condition must turn the verdict into `fail` --------------------
+
+
+async def _job_for(db, meeting_id: UUID) -> PlaybackNormalizationJob:
+    job = await db.scalar(
+        select(PlaybackNormalizationJob).where(PlaybackNormalizationJob.meeting_id == meeting_id)
+    )
+    assert job is not None
+    await apply_job_worker_scope(db, job)
+    return job
+
+
+def _ready_job(client, tmp_path: Path, meeting_id: UUID) -> None:
+    async def exercise() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            job = await _job_for(db, meeting_id)
+            await run_normalization_job(
+                db=db,
+                storage=client.app_state["storage"],
+                job_id=job.id,
+                work_directory=tmp_path,
+                pipeline=FakeNormalizationPipeline("copy"),
+            )
+
+    asyncio.run(exercise())
+
+
+def _cleanup_verdict(observed: dict) -> tuple[str, str | None]:
+    return checks.evaluate_cleanup(
+        observed, {"cleanup_result": "pass", "residue_records": []}, {"auth_cleanup_result": "pass"}
+    )
+
+
+def test_a_leftover_attempt_of_the_workspace_is_counted_as_residue(client) -> None:
+    from twobrain_rec_server.db.models import PlaybackNormalizationAttempt
+
+    meeting_id = _accept(client, "post-deploy-residue")
+    sessionmaker = client.app_state["sessionmaker"]
+
+    async def exercise():
+        async with sessionmaker() as db:
+            job = await _job_for(db, meeting_id)
+            db.add(
+                PlaybackNormalizationAttempt(
+                    workspace_id=job.workspace_id,
+                    meeting_id=job.meeting_id,
+                    media_revision_id=job.media_revision_id,
+                    job_id=job.id,
+                    attempt_number=1,
+                    cycle_number=1,
+                    state="local_preparing",
+                    storage_object_key=f"synthetic/{job.id}/attempt-1",
+                    derivation_kind="source_byte_copy",
+                    source_stream_count=1,
+                    source_audio_stream_count=1,
+                )
+            )
+            await db.commit()
+        return await checks.observe(RUN_ID, 0, sessionmaker=sessionmaker)
+
+    observed = asyncio.run(exercise())
+
+    assert observed["attempt_residue"] == 1
+    assert _cleanup_verdict(observed) == ("fail", "attempt_residue")
+
+
+def test_the_uploaded_candidate_is_not_a_canonical_file_until_normalization_publishes_one(
+    client, tmp_path: Path
+) -> None:
+    # The database itself refuses a stored playback file without validated_at or its profile version
+    # (track_artifacts check constraint), so those two conditions cannot be broken by a real row.
+    # What a real row can show is the upload candidate before normalization: it exists, it is not canonical.
+    meeting_id = _accept(client, "post-deploy-canonical")
+    sessionmaker = client.app_state["sessionmaker"]
+
+    before = asyncio.run(checks.observe(RUN_ID, 0, sessionmaker=sessionmaker))
+    _ready_job(client, tmp_path, meeting_id)
+    after = asyncio.run(checks.observe(RUN_ID, 0, sessionmaker=sessionmaker))
+
+    assert before["canonical_count"] == 0
+    assert _cleanup_verdict(before) == ("fail", "canonical_artifact_count")
+    assert after["canonical_count"] == 1 and _cleanup_verdict(after) == ("pass", None)
+
+
+def _insert_run(client, meeting_id: UUID, **facts) -> None:
+    from twobrain_rec_server.db.models import PlaybackBackfillRun
+
+    async def exercise() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            job = await _job_for(db, meeting_id)
+            run = PlaybackBackfillRun(workspace_id=job.workspace_id, **facts)
+            db.add(run)
+            await db.commit()
+
+    asyncio.run(exercise())
+
+
+def test_snapshot_fails_when_counters_do_not_reconcile(client) -> None:
+    meeting_id = _accept(client, "post-deploy-counters")
+    now = datetime.now(UTC)
+    _insert_run(
+        client,
+        meeting_id,
+        state="inventory_complete",
+        inventory_started_at=now,
+        inventory_completed_at=now,
+        evaluated_count=5,  # nothing is classified: 5 != 0
+    )
+
+    snapshot = asyncio.run(
+        checks.snapshot(RUN_ID, sessionmaker=client.app_state["media_sessionmaker"])
+    )
+
+    assert snapshot["counters_reconcile"] is False
+    assert checks.evaluate_snapshot(snapshot) == ("fail", "inventory_gate_violation")
+
+
+def test_snapshot_fails_when_a_legacy_job_runs_before_the_inventory_is_complete(client) -> None:
+    from twobrain_rec_server.db.models import PlaybackBackfillRun
+
+    meeting_id = _accept(client, "post-deploy-legacy-gate")
+    now = datetime.now(UTC)
+
+    async def exercise():
+        async with client.app_state["sessionmaker"]() as db:
+            job = await _job_for(db, meeting_id)
+            run = PlaybackBackfillRun(
+                workspace_id=job.workspace_id, state="inventory_running", inventory_started_at=now
+            )
+            db.add(run)
+            await db.flush()
+            await db.execute(
+                text(
+                    "UPDATE playback_normalization_jobs SET trigger_kind = 'legacy_backfill', "
+                    "priority_class = 'legacy_backfill', backfill_run_id = :r, state = 'running' "
+                    "WHERE id = :j"
+                ),
+                {"r": run.id, "j": job.id},
+            )
+            await db.commit()
+        return await checks.snapshot(RUN_ID, sessionmaker=client.app_state["media_sessionmaker"])
+
+    snapshot = asyncio.run(exercise())
+
+    assert snapshot["active_legacy_respects_gate"] is False
+    assert checks.evaluate_snapshot(snapshot) == ("fail", "inventory_gate_violation")

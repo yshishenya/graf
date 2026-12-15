@@ -57,6 +57,7 @@ meeting_id=""
 session_id=""
 held=0
 cleanup_done=0
+failed_steps="" # closed facts "<step>:<exit code>" of failed sub-steps; never any command output
 cleanup_ok=0 # 1 only after the last cleanup_run removed everything; the state file outlives a failed one
 
 finish_work() { rm -rf -- "$work"; }
@@ -86,6 +87,7 @@ step() {
   shift 2
   if ! t="$(cap_for "$cap")"; then
     printf '{"error":"timeout"}\n' >"$work/$name.json"
+    failed_steps+="${failed_steps:+,}budget:124"
     return 124
   fi
   timeout --kill-after=2s "${t}s" "$@" >"$work/$name.json" 2>>"$errlog" || code=$?
@@ -95,6 +97,7 @@ step() {
     else
       printf '{"error":"check_error"}\n' >"$work/$name.json"
     fi
+    failed_steps+="${failed_steps:+,}$name:$(( code == 0 ? 1 : code ))"
     return $(( code == 0 ? 1 : code ))
   fi
 }
@@ -119,6 +122,7 @@ cleanup_run() {
   timeout --kill-after=2s "${cap_files}s" "${api[@]}" sh -c 'rm -rf -- "$1" "$2"' _ "$(artifact_dir)" "$(token_file)" >/dev/null 2>>"$errlog" || true
   cleanup_done=1
   cleanup_ok=$ok
+  [[ "$ok" == 1 ]] || failed_steps+="${failed_steps:+,}cleanup:1"
   [[ "$ok" == 1 ]]
 }
 
@@ -168,13 +172,15 @@ if [[ "$mode" == "--prepare" ]]; then
     # Partial synthetic data is removed here; this cleanup has its own caps and is not part of the budget.
     cleanup_run "$meeting_id" "$session_id" 4 6 2 || true
     if [[ "$cleanup_ok" == 1 ]]; then rm -f -- "$state_file"; fi
+    [[ -z "$failed_steps" ]] || echo "post_deploy_prepare_failed_steps=$failed_steps"
     echo "post_deploy_prepare_result=fail"
     exit 0
   }
 
-  artifact_cap="$(cap_for 5)" || prepare_failed
+  artifact_cap="$(cap_for 5)" || { failed_steps="budget:124"; prepare_failed; }
   if ! { timeout --kill-after=2s "${artifact_cap}s" "${media[@]}" python scripts/create_test_artifact.py --stream --duration-seconds 3 2>>"$errlog" \
       | timeout --kill-after=2s "${artifact_cap}s" "${api[@]}" python scripts/create_test_artifact.py --receive --out "$(artifact_dir)" >"$work/artifact.json" 2>>"$errlog"; }; then
+    failed_steps="artifact:1"
     prepare_failed
   fi
   step seed 5 "${maintenance[@]}" python scripts/seed_smoke_identity.py --run-id "$run_id" --execute || prepare_failed
@@ -243,6 +249,7 @@ if [[ "$report_code" == 0 ]]; then
 else
   result=fail
 fi
+[[ -z "$failed_steps" ]] || echo "post_deploy_failed_steps=$failed_steps"
 echo "post_deploy_checks_seconds=$(( spent_before + SECONDS - started ))"
 echo "post_deploy_checks_result=$result"
 exit "$report_code"

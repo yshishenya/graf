@@ -39,7 +39,7 @@ REASONS = frozenset(
     }
 )
 RESIDUE_ATTEMPT_STATES = ("local_preparing", "uploaded", "cleanup_pending")
-Verdict = tuple[str, str | None]
+Verdict = tuple[str, "str | None"]  # quoted: no 3.10-only runtime syntax on the host python3
 
 
 def _error(facts: dict[str, Any] | None) -> str | None:
@@ -85,8 +85,8 @@ def evaluate_range(facts: dict[str, Any] | None) -> Verdict:
         facts.get("full_status") != 200
         or facts.get("partial_status") != 206
         or facts.get("past_end_status") != 416
-        or not isinstance(anonymous, int)
-        or not 400 <= anonymous < 500
+        or anonymous
+        not in (401, 403)  # 404/422 would mean "wrong request", not "refused without a login"
     ):
         return "fail", "unexpected_status"
     if not (facts.get("full_headers_ok") and facts.get("partial_headers_ok")):
@@ -386,14 +386,19 @@ def range_checks(run_id: str, api: str, token_file: Path, meeting_id: str) -> di
     token = read_private_auth_material(token_file, expected_run_id=run_id)
     seed = _seed(run_id)
     url = f"{origin}/api/v1/cabinet/meetings/{UUID(meeting_id)}/playback"
-    headers = dict(seed.headers()) | {"Authorization": f"Bearer {token}"}
+    identity = dict(
+        seed.headers()
+    )  # the anonymous request differs from the real one only by the missing Bearer
+    headers = identity | {"Authorization": f"Bearer {token}"}
     limit = 8 * 1024 * 1024
 
     def fetch(extra: dict[str, str], *, authed: bool = True) -> tuple[Any, int]:
         # follow_redirects=False: credentials must never be forwarded by a redirect.
         with (
             httpx.Client(timeout=5, follow_redirects=False) as client,
-            client.stream("GET", url, headers=(headers if authed else {}) | extra) as response,
+            client.stream(
+                "GET", url, headers=(headers if authed else identity) | extra
+            ) as response,
         ):
             size = 0
             for chunk in response.iter_bytes():

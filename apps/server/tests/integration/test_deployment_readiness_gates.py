@@ -1603,13 +1603,13 @@ def test_post_deploy_checks_replace_required_post_deploy_and_follow_the_deploy_o
 
     assert "required_post_deploy" not in runtime
     smoke = runtime.index("run_step production_smoke env")
-    prepare = runtime.index("post_deploy_checks 45 --prepare")
+    prepare = runtime.index("post_deploy_checks 50 --prepare")
     dispatch_marker = runtime.index("dispatch_opened=1")
     worker_open = runtime.index("run_step media_worker_dispatch_open")
     # prepared while automatic dispatch is closed; the worker restart recovers the job
     assert smoke < prepare < dispatch_marker < worker_open
     complete = runtime.rindex("deployment_complete=1")
-    verify = runtime.index("post_deploy_checks 75 --verify")
+    verify = runtime.index("post_deploy_checks 55 --verify")
     failed_result = runtime.index("deploy_result=pass_with_failed_post_deploy")
     passed_result = runtime.rindex("deploy_result=pass\n")
     assert complete < verify < failed_result < passed_result
@@ -1630,13 +1630,13 @@ def test_post_deploy_cleanup_runs_in_rollback_before_services_are_stopped() -> N
     assert "post_deploy_started=0" in runtime[: runtime.index("rollback_on_exit() {")]
 
 
-def _run_report(raw: str) -> subprocess.CompletedProcess[str]:
+def _run_report(raw: str, default_reason: str = "check_error") -> subprocess.CompletedProcess[str]:
     runtime = _runtime_text()
-    start = runtime.index("post_deploy_report() {")
+    start = runtime.index("post_deploy_steps_re=")
     function = runtime[start : runtime.index("post_deploy_started=1", start)]
     return subprocess.run(
-        ["bash", "-c", f'set -euo pipefail\n{function}\npost_deploy_report "$RAW"'],
-        env={**os.environ, "RAW": raw},
+        ["bash", "-c", f'set -euo pipefail\n{function}\npost_deploy_report "$RAW" "$REASON"'],
+        env={**os.environ, "RAW": raw, "REASON": default_reason},
         capture_output=True,
         text=True,
         check=False,
@@ -1721,3 +1721,19 @@ def test_post_deploy_report_never_echoes_unknown_lines() -> None:
 
     assert result.returncode == 0
     assert "PRIVATE" not in result.stdout and "Bearer" not in result.stdout
+
+
+def test_post_deploy_report_uses_timeout_when_the_whole_verify_was_cut() -> None:
+    result = _run_report("", "timeout")
+
+    assert result.returncode == 1
+    assert result.stdout.count("_reason=timeout") == 4
+    assert "check_error" not in result.stdout
+
+
+def test_post_deploy_report_passes_only_closed_step_facts_through() -> None:
+    steps = "post_deploy_failed_steps=seed:1,range:124,cleanup:1"
+    result = _run_report(_ALL_PASS + steps + "\npost_deploy_failed_steps=seed:1;rm -rf /\n")
+
+    assert steps in result.stdout.splitlines()
+    assert "rm -rf" not in result.stdout
