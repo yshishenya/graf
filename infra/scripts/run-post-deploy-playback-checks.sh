@@ -125,8 +125,10 @@ cleanup_from_state() {
   run_id="$(state_get run_id)"
   meeting_id="$(state_get meeting_id)"
   session_id="$(state_get session_id)"
-  if [[ -n "$run_id" ]]; then
-    cleanup_run "$meeting_id" "$session_id" 4 6 2 || echo "post_deploy_cleanup_result=warning"
+  if [[ -n "$run_id" ]] && ! cleanup_run "$meeting_id" "$session_id" 4 6 2; then
+    # The state file is the only record of run_id: keep it so a later --cleanup/--prepare can retry.
+    echo "post_deploy_cleanup_result=warning"
+    return 1
   fi
   rm -f -- "$state_file"
 }
@@ -143,15 +145,16 @@ on_exit_verify() {
 
 # --- --cleanup ---------------------------------------------------------------------------------
 if [[ "$mode" == "--cleanup" ]]; then
-  cleanup_from_state
+  cleanup_status=0
+  cleanup_from_state || cleanup_status=1
   finish_work
-  exit 0
+  exit "$cleanup_status"
 fi
 
 # --- --prepare ---------------------------------------------------------------------------------
 if [[ "$mode" == "--prepare" ]]; then
   trap finish_work EXIT
-  cleanup_from_state # leftover of an interrupted earlier run (Q14)
+  cleanup_from_state || true # leftover of an interrupted earlier run (Q14); a failure prints a warning
   run_id="postdeploy-$(date -u +%Y%m%d-%H%M%S)-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
   state_write 0 # run_id is recorded before any synthetic data exists
 
@@ -180,9 +183,12 @@ if [[ "$mode" == "--prepare" ]]; then
   session_id="$(json_get "$work/upload.json" session_id)"
   [[ -n "$meeting_id" && -n "$session_id" ]] || prepare_failed
   state_write 0
-  step hold 3 "${media[@]}" python "$checks_py" hold-retry --run-id "$run_id" || prepare_failed
-  [[ "$(json_get "$work/hold.json" held)" == "True" ]] || prepare_failed
-  held=1
+  # A hold that did not stick is only automatic_retry's failure (Q8): the other checks still run.
+  held=0
+  if step hold 3 "${media[@]}" python "$checks_py" hold-retry --run-id "$run_id" \
+    && [[ "$(json_get "$work/hold.json" held)" == "True" ]]; then
+    held=1
+  fi
   state_write 1
   echo "post_deploy_prepare_result=pass"
   exit 0
@@ -203,7 +209,7 @@ meeting_id="$(state_get meeting_id)"
 session_id="$(state_get session_id)"
 spent="$(state_get spent)"
 [[ "$spent" =~ ^[0-9]+$ ]] && spent_before="$spent"
-printf '{"held":true}\n' >"$work/held.json"
+if [[ "$(state_get held)" == "1" ]]; then printf '{"held":true}\n' >"$work/held.json"; else printf '{"held":false}\n' >"$work/held.json"; fi
 
 # The api container was recreated since --prepare: its token file is gone, so issue a new one.
 step auth 4 "${api[@]}" python scripts/issue_smoke_auth_session.py --run-id "$run_id" --execute \

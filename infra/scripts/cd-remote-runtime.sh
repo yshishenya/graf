@@ -1567,13 +1567,20 @@ post_deploy_report() {
   local raw="$1" name count result reason failed=0 seconds
   local reasons='prepare_failed|timeout|job_not_ready|retry_state_not_reached|canonical_artifact_count|unexpected_status|unexpected_headers|redirect_refused|unauthenticated_allowed|attempt_residue|cleanup_residue|inventory_gate_violation|no_backfill_run_recorded|check_error'
   for name in automatic_retry backfill_inventory range_playback normalization_cleanup; do
-    count="$(printf '%s\n' "$raw" | grep -Ec "^${name}_result=(pass|fail|not_applicable)\$" || true)"
+    # Any line of this check's result counts, valid or not: a repeated or foreign one is a failure.
+    count="$(printf '%s\n' "$raw" | grep -Ec "^${name}_result=" || true)"
     result=fail
     reason=check_error
     if [[ "$count" == "1" ]]; then
       result="$(printf '%s\n' "$raw" | sed -n "s/^${name}_result=//p")"
+      case "$result" in
+        pass | fail) ;;
+        not_applicable) [[ "$name" == "backfill_inventory" ]] || result=fail ;;
+        *) result=fail ;;
+      esac
       reason="$(printf '%s\n' "$raw" | grep -E "^${name}_reason=(${reasons})\$" | head -n 1 | cut -d= -f2 || true)"
       [[ -n "$reason" ]] || reason=check_error
+      [[ "$result" == "pass" ]] && reason=
     fi
     echo "${name}_result=${result}"
     if [[ "$result" != "pass" ]]; then

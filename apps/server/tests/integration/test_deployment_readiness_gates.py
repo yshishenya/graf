@@ -1682,6 +1682,14 @@ def test_post_deploy_report_passes_with_pass_and_not_applicable_only() -> None:
             "range_playback_reason=check_error",
         ),
         (
+            _ALL_PASS + "range_playback_result=garbage\n",
+            "range_playback_reason=check_error",
+        ),  # a foreign duplicate is not ignored
+        (
+            _ALL_PASS.replace("range_playback_result=pass", "range_playback_result=not_applicable"),
+            "range_playback_reason=check_error",
+        ),  # only backfill_inventory may be not_applicable
+        (
             _ALL_PASS.replace(
                 "range_playback_result=pass",
                 "range_playback_result=fail\nrange_playback_reason=unexpected_status",

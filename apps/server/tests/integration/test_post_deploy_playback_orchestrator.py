@@ -262,10 +262,28 @@ def test_prepare_failure_cleans_up_by_run_id_and_reports_prepare_failed(
     assert all(CLOSED_LINE.fullmatch(line) for line in verified.stdout.splitlines())
 
 
-def test_hold_that_did_not_stick_is_a_prepare_failure(env: dict[str, str]) -> None:
+def test_hold_that_did_not_stick_fails_only_automatic_retry(env: dict[str, str]) -> None:
     set_stub(env, "hold-retry", out={"held": False})
 
-    assert run("--prepare", env).stdout.splitlines() == ["post_deploy_prepare_result=fail"]
+    assert run("--prepare", env).stdout.splitlines() == ["post_deploy_prepare_result=pass"]
+    verified = run("--verify", env)
+
+    assert verified.returncode == 1
+    assert "automatic_retry_result=fail" in verified.stdout
+    assert "automatic_retry_reason=retry_state_not_reached" in verified.stdout
+    assert "range_playback_result=pass" in verified.stdout
+    assert "normalization_cleanup_result=pass" in verified.stdout
+
+
+def test_failed_cleanup_keeps_the_state_file_and_is_visible(env: dict[str, str]) -> None:
+    run("--prepare", env)
+    set_stub(env, "cleanup_smoke_artifacts.py", rc=1)
+
+    cleaned = run("--cleanup", env)
+
+    assert cleaned.returncode == 1
+    assert "post_deploy_cleanup_result=warning" in cleaned.stdout
+    assert "run_id=postdeploy-" in Path(env["GRAF_POST_DEPLOY_STATE_FILE"]).read_text()
 
 
 def test_leftover_of_an_interrupted_run_is_cleaned_before_a_new_prepare(
