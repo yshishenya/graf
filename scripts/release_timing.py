@@ -356,8 +356,9 @@ def persist(folder, name, data):
                 json.dump(data, stream, allow_nan=False, indent=2)
                 stream.write("\n")
                 stream.flush()
-            os.fsync(fd)
             os.replace(temp, name, src_dir_fd=folder, dst_dir_fd=folder)
+            # The caller flushes this descriptor after it has released the log lock.
+            return os.dup(fd)
         finally:
             try:
                 os.unlink(temp, dir_fd=folder)
@@ -385,17 +386,26 @@ def main(argv):
         require(re.fullmatch(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+", version))
         require(re.fullmatch(r"[0-9]+-[0-9]+", key) and ARITY[event] == len(args))
         name = f"release-timing-{version}.json"
-        with directory(".dev") as dev, directory("release", dev) as folder:
-            # Lock the stable append-only log, NOT the JSON inode that is
-            # replaced on each event. Keep both writes in one critical section.
-            with regular(folder, f"driver-{version}.log", os.O_WRONLY | os.O_APPEND | os.O_CREAT) as log:
-                lock_log(log)
-                os.fchmod(log, 0o600)
-                data = read_history(folder, name, version)
-                lines = apply(data, key, event, args, int(time.time()))
-                persist(folder, name, data)
-                with os.fdopen(log, "a", encoding="ascii", closefd=False) as stream:
-                    stream.writelines(f"{line} invocation={key}\n" for line in lines)
+        pending = None
+        try:
+            with directory(".dev") as dev, directory("release", dev) as folder:
+                # Lock the stable append-only log, NOT the JSON inode that is
+                # replaced on each event. Keep both writes in one critical section.
+                with regular(folder, f"driver-{version}.log", os.O_WRONLY | os.O_APPEND | os.O_CREAT) as log:
+                    lock_log(log)
+                    os.fchmod(log, 0o600)
+                    data = read_history(folder, name, version)
+                    lines = apply(data, key, event, args, int(time.time()))
+                    pending = persist(folder, name, data)
+                    with os.fdopen(log, "a", encoding="ascii", closefd=False) as stream:
+                        stream.writelines(f"{line} invocation={key}\n" for line in lines)
+            # The flush to disk can take hundreds of milliseconds on a loaded runner. It runs
+            # after the log lock is released, so one slow flush does not make the other
+            # recorders wait out the 2 s lock limit; this call still returns only after it.
+            os.fsync(pending)
+        finally:
+            if pending is not None:
+                os.close(pending)
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
