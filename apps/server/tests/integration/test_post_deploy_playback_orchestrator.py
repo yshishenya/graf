@@ -345,6 +345,17 @@ def test_prepare_does_not_overwrite_a_leftover_it_could_not_clean(env: dict[str,
 
     assert "post_deploy_prepare_result=fail" in result.stdout.splitlines()
     assert "postdeploy-20260101-000000-deadbeef" in state.read_text()
+    assert "prepare_ok=0" in state.read_text()  # the old run is not this deployment's preparation
+
+    (
+        Path(env["STUB_DIR"]) / "cleanup_smoke_artifacts.py.rc"
+    ).unlink()  # cleanup recovers before --verify
+    verified = run("--verify", env)
+
+    assert verified.returncode == 1
+    assert verified.stdout.count("_reason=prepare_failed") == 4
+    assert "automatic_retry_result=pass" not in verified.stdout
+    assert not state.exists()
 
 
 def test_prepare_failure_with_failed_cleanup_keeps_the_state(env: dict[str, str]) -> None:

@@ -161,7 +161,9 @@ fi
 if [[ "$mode" == "--prepare" ]]; then
   trap finish_work EXIT
   if ! cleanup_from_state; then
-    # The earlier run could not be cleaned: keep its state (the only record of run_id) and do not overwrite it.
+    # The earlier run could not be cleaned: keep its identifiers (the only record of run_id), but mark the
+    # preparation as failed so that --verify can never take that old run for this deployment's preparation.
+    sed 's/^prepare_ok=.*/prepare_ok=0/' "$state_file" >"$state_file.tmp.$$" && mv -f -- "$state_file.tmp.$$" "$state_file"
     echo "post_deploy_prepare_result=fail"
     exit 0
   fi
