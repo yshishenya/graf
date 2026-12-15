@@ -303,6 +303,45 @@ def test_leftover_of_an_interrupted_run_is_cleaned_before_a_new_prepare(
     assert "postdeploy-20260101-000000-deadbeef" not in state.read_text()
 
 
+def test_verify_with_failed_cleanup_keeps_the_state_for_a_later_retry(env: dict[str, str]) -> None:
+    run("--prepare", env)
+    set_stub(env, "cleanup_smoke_artifacts.py", rc=1)
+
+    verified = run("--verify", env)
+
+    assert verified.returncode == 1
+    state = Path(env["GRAF_POST_DEPLOY_STATE_FILE"])
+    assert "run_id=postdeploy-" in state.read_text()
+    (Path(env["STUB_DIR"]) / "cleanup_smoke_artifacts.py.rc").unlink()
+    before = len(calls(env))
+    assert run("--cleanup", env).returncode == 0
+    assert len(calls(env)) > before
+    assert not state.exists()
+
+
+def test_prepare_does_not_overwrite_a_leftover_it_could_not_clean(env: dict[str, str]) -> None:
+    state = Path(env["GRAF_POST_DEPLOY_STATE_FILE"])
+    state.write_text(
+        "run_id=postdeploy-20260101-000000-deadbeef\nmeeting_id=m\nsession_id=s\nheld=1\nprepare_ok=1\nspent=3\n"
+    )
+    set_stub(env, "cleanup_smoke_artifacts.py", rc=1)
+
+    result = run("--prepare", env)
+
+    assert "post_deploy_prepare_result=fail" in result.stdout.splitlines()
+    assert "postdeploy-20260101-000000-deadbeef" in state.read_text()
+
+
+def test_prepare_failure_with_failed_cleanup_keeps_the_state(env: dict[str, str]) -> None:
+    set_stub(env, "upload_test_artifact.py", rc=1)
+    set_stub(env, "cleanup_smoke_artifacts.py", rc=1)
+
+    result = run("--prepare", env)
+
+    assert "post_deploy_prepare_result=fail" in result.stdout.splitlines()
+    assert "run_id=postdeploy-" in Path(env["GRAF_POST_DEPLOY_STATE_FILE"]).read_text()
+
+
 def test_cleanup_mode_removes_what_a_prepared_run_left(env: dict[str, str]) -> None:
     run("--prepare", env)
 

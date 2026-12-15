@@ -57,6 +57,7 @@ meeting_id=""
 session_id=""
 held=0
 cleanup_done=0
+cleanup_ok=0 # 1 only after the last cleanup_run removed everything; the state file outlives a failed one
 
 finish_work() { rm -rf -- "$work"; }
 
@@ -117,6 +118,7 @@ cleanup_run() {
   timeout --kill-after=2s "${cap_artifacts}s" "${maintenance[@]}" "${artifact_args[@]}" >"$work/cleanup.json" 2>>"$errlog" || ok=0
   timeout --kill-after=2s "${cap_files}s" "${api[@]}" sh -c 'rm -rf -- "$1" "$2"' _ "$(artifact_dir)" "$(token_file)" >/dev/null 2>>"$errlog" || true
   cleanup_done=1
+  cleanup_ok=$ok
   [[ "$ok" == 1 ]]
 }
 
@@ -138,7 +140,7 @@ on_exit_verify() {
   if [[ "$cleanup_done" != 1 && -n "$run_id" ]]; then
     cleanup_run "$meeting_id" "$session_id" 4 6 2 >/dev/null || true
   fi
-  [[ "$mode" == "--verify" ]] && rm -f -- "$state_file"
+  if [[ "$mode" == "--verify" && "$cleanup_ok" == 1 ]]; then rm -f -- "$state_file"; fi
   finish_work
   return "$status"
 }
@@ -154,14 +156,18 @@ fi
 # --- --prepare ---------------------------------------------------------------------------------
 if [[ "$mode" == "--prepare" ]]; then
   trap finish_work EXIT
-  cleanup_from_state || true # leftover of an interrupted earlier run (Q14); a failure prints a warning
+  if ! cleanup_from_state; then
+    # The earlier run could not be cleaned: keep its state (the only record of run_id) and do not overwrite it.
+    echo "post_deploy_prepare_result=fail"
+    exit 0
+  fi
   run_id="postdeploy-$(date -u +%Y%m%d-%H%M%S)-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
   state_write 0 # run_id is recorded before any synthetic data exists
 
   prepare_failed() {
     # Partial synthetic data is removed here; this cleanup has its own caps and is not part of the budget.
     cleanup_run "$meeting_id" "$session_id" 4 6 2 || true
-    rm -f -- "$state_file"
+    if [[ "$cleanup_ok" == 1 ]]; then rm -f -- "$state_file"; fi
     echo "post_deploy_prepare_result=fail"
     exit 0
   }
@@ -223,7 +229,7 @@ else
   printf '{"error":"check_error"}\n' >"$work/range.json"
 fi
 step snapshot 4 "${media[@]}" python "$checks_py" snapshot --run-id "$run_id"
-cleanup_run "$meeting_id" "$session_id" 4 6 2 || true
+cleanup_run "$meeting_id" "$session_id" 4 6 2 || printf '{"cleanup_result":"fail"}\n' >"$work/cleanup.json"
 for name in cleanup auth-cleanup; do
   [[ -s "$work/$name.json" ]] || printf '{}\n' >"$work/$name.json"
 done
