@@ -1737,3 +1737,53 @@ def test_post_deploy_report_passes_only_closed_step_facts_through() -> None:
 
     assert steps in result.stdout.splitlines()
     assert "rm -rf" not in result.stdout
+
+
+def _run_deploy_block(first: str, last: str, checks_stub: str) -> subprocess.CompletedProcess[str]:
+    """Run the real deploy-script text between two markers with `post_deploy_checks` replaced."""
+    runtime = _runtime_text()
+    report_start = runtime.index("post_deploy_steps_re=")
+    report = runtime[report_start : runtime.index("post_deploy_started=1", report_start)]
+    begin = runtime.index(first, report_start)
+    end = runtime.index(last, begin) + len(last)
+    script = (
+        "set -euo pipefail\n"
+        f"{report}\npost_deploy_checks() {{ {checks_stub}; }}\n"
+        "step_timer_start() { :; }\nstep_timer_stop() { :; }\n"
+        f"{runtime[begin:end]}\n"
+    )
+    return subprocess.run(
+        ["bash", "-c", script], env=dict(os.environ), capture_output=True, text=True, check=False
+    )
+
+
+_VERIFY_FIRST = "post_deploy_verify_rc=0"
+_VERIFY_LAST = 'post_deploy_report "$post_deploy_raw" "$post_deploy_default_reason" || post_deploy_failed=1'
+
+
+@pytest.mark.parametrize(("code", "reason"), [(124, "timeout"), (137, "timeout"), (2, "check_error")])
+def test_a_verify_that_was_cut_or_crashed_gives_every_check_a_closed_reason(
+    code: int, reason: str
+) -> None:
+    result = _run_deploy_block(_VERIFY_FIRST, _VERIFY_LAST, f"return {code}")
+
+    assert result.returncode == 0
+    lines = result.stdout.splitlines()
+    assert sum(line.endswith(f"_reason={reason}") for line in lines) == 4
+    assert lines[-1] == "post_deploy_checks_result=fail"
+
+
+def test_the_prepare_step_shows_the_cleanup_warning_and_failed_steps_but_nothing_else() -> None:
+    result = _run_deploy_block(
+        "post_deploy_prepare_rc=0",
+        'echo "post_deploy_prepare_result=fail"\nfi\n',
+        "printf '%s\\n' post_deploy_cleanup_result=warning "
+        "post_deploy_prepare_failed_steps=seed:1 'SECRET=token' post_deploy_prepare_result=fail",
+    )
+
+    assert result.returncode == 0
+    assert result.stdout.splitlines() == [
+        "post_deploy_cleanup_result=warning",
+        "post_deploy_prepare_failed_steps=seed:1",
+        "post_deploy_prepare_result=fail",
+    ]

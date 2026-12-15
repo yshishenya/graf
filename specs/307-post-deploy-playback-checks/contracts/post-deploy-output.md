@@ -48,4 +48,4 @@ post_deploy_checks_result=pass|fail
 - `post_deploy_failed_steps=<подшаг>:<код>[,…]` — после проверки, если подшаг упал.
 - `post_deploy_cleanup_result=warning` — очистка остатка прежнего запуска не удалась.
 
-Подшаг — одно из `budget, artifact, seed, auth, upload, hold, observe, range, snapshot, cleanup`; код — число 0–999. Если внешний `timeout` оборвал `--verify`, все четыре проверки имеют причину `timeout`.
+Подшаг — одно из `budget, artifact, seed, auth, upload, hold, observe, range, snapshot, cleanup`; код — число 0–999. Жёсткий потолок времени проверок при зависании — 111 с (внешние `timeout` 50 + 3 и 55 + 3 с с `--kill-after=3s`). Если внешний `timeout` оборвал `--verify`, все четыре проверки имеют причину `timeout`.
