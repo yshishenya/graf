@@ -192,3 +192,215 @@ def test_draft_attach_counts_as_preparation(tmp_path, report) -> None:
     built = module.build_report(report, str(tmp_path / "timings"))
     phases = module.phase_seconds(built["driver"]["invocations"][0])
     assert phases == {"prepare_seconds": 200, "deploy_seconds": 272, "unknown_phase_seconds": 0}
+
+
+@pytest.fixture
+def run():
+    return json.loads(FIXTURE.read_text())["full_runs"][0]
+
+
+@pytest.mark.parametrize("keep_orphan", [False, True])
+def test_missing_first_attempt_keeps_retry_duration_only(run, keep_orphan):
+    run["attempts"].pop(0)
+    run["jobs"] = run["jobs"][:2] if keep_orphan else run["jobs"][1:2]
+    ci = load().full_runs({"full_runs": [run]})
+    row = ci["runs"][0]
+    assert row["total_minutes"] is None
+    assert row["attempts"][0]["duration_minutes"] == 20
+    assert ci["unknown"] == {"attempts": 1, "jobs": int(keep_orphan)}
+    if keep_orphan:
+        assert row["jobs"][0]["work_minutes"] is None
+
+
+def test_duplicate_attempt_with_different_result_is_ambiguous(run):
+    run["attempts"].append(dict(run["attempts"][1], status="failure"))
+    ci = load().full_runs({"full_runs": [run]})
+    row = ci["runs"][0]
+    assert row["total_minutes"] is None
+    assert len(row["attempts"]) == 2
+    assert row["attempts"][1]["status"] == "unknown"
+    assert row["jobs"][1]["queue_minutes"] is None
+    assert ci["unknown"]["attempts"] == 1
+
+
+def test_cancelled_component_does_not_confirm_success(report):
+    row = report["full_ci"]["runs"][0]
+    assert row["attempts"][1]["status"] == "unknown"
+    assert row["total_minutes"] == 50
+
+
+def test_negative_durations_are_unknown_and_zero_queue_is_real(run):
+    run["attempts"][0]["finished_at"] = "2026-12-02T09:59:00Z"
+    run["jobs"][0]["started_at"] = "2026-12-02T09:58:00Z"
+    run["jobs"][1]["completed_at"] = "2026-12-02T10:29:00Z"
+    ci = load().full_runs({"full_runs": [run]})
+    row = ci["runs"][0]
+    assert row["total_minutes"] is None
+    assert row["attempts"][0]["duration_minutes"] is None
+    assert row["jobs"][0]["queue_minutes"] is None
+    assert row["jobs"][1]["queue_minutes"] == 0
+    assert row["jobs"][1]["work_minutes"] is None
+    assert ci["unknown"] == {"attempts": 1, "jobs": 3}
+
+
+def test_unresolved_source_and_reversed_time_do_not_enter_percentiles():
+    snapshot = json.loads(FIXTURE.read_text())
+    release = snapshot["releases"][1]
+    release["source_sha"] = "a" * 40
+    path = load().release_path(snapshot)
+    assert path["releases"][1]["membership"] == "unknown"
+    assert not path["releases"][1]["changes"]
+    assert path["lead_hours"]["n"] == 1
+    release["included_commits"] = ["3" * 40]
+    path = load().release_path(snapshot)
+    assert path["releases"][1]["changes"][0]["hours"] is None
+    assert path["lead_hours"]["n"] == 1
+    assert path["unknown_commits"] == 2
+
+
+@pytest.mark.parametrize("raw", [
+    "{", '{"invocations":[null]}', '{"invocations":[],"invocations":[]}',
+    '{"invocations":[{"id":"1-1","steps":[{"name":"MARKER","duration_seconds":0,"status":"done"}]}]}',
+    '{"invocations":[{"id":"1-1","steps":[],"deploy":{"steps":[{"name":"migration","seconds":3,"extra":"MARKER"}]}}]}',
+])
+def test_broken_or_untrusted_journal_is_visible_without_echo(tmp_path, raw):
+    (tmp_path / "release-timing-2026.12.01.1.json").write_text(raw)
+    proc = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), "--snapshot", str(FIXTURE), "--timings", str(tmp_path), "--json"],
+        capture_output=True, timeout=10, check=True,
+    )
+    assert b"MARKER" not in proc.stdout + proc.stderr
+    assert json.loads(proc.stdout)["driver"]["invalid_journals"] == 1
+
+
+def test_nested_publish_steps_count_elapsed_time_once(tmp_path):
+    steps = [
+        {"name": name, "started_at": start, "finished_at": end, "duration_seconds": end - start, "status": "done"}
+        for name, start, end in [("publish", 10, 40), ("publish:draft-check", 12, 22), ("publish:appcast", 24, 29)]
+    ]
+    journal = {"invocations": [{"id": "1-1", "steps": steps}]}
+    (tmp_path / "release-timing-2026.12.01.1.json").write_text(json.dumps(journal))
+    module = load()
+    report = module.build_report({}, tmp_path)
+    inv = report["driver"]["invocations"][0]
+    assert len(inv["steps"]) == 3
+    assert module.phase_seconds(inv)["deploy_seconds"] == 30
+    assert "deploy_seconds=30" in module.text(report)
+    assert module.phase_seconds({"steps": inv["steps"][1:]})["deploy_seconds"] == 15
+
+
+@pytest.mark.parametrize("wrong", [{"run_id": 9002}, {"head_sha": "a" * 40}, {"run_attempt": 2}])
+def test_job_from_another_execution_cannot_contribute(run, wrong):
+    run["jobs"][0].update(wrong)
+    job = load().full_runs({"full_runs": [run]})["runs"][0]["jobs"][0]
+    assert job["work_minutes"] is None and job["conclusion"] == "unknown"
+
+
+def test_unlinked_job_for_a_later_attempt_invalidates_total(run):
+    run["jobs"][2]["attempt"] = 3
+    ci = load().full_runs({"full_runs": [run]})
+    assert ci["runs"][0]["total_minutes"] is None
+    assert ci["unknown"]["attempts"] == 1
+
+
+def test_missing_journal_is_visible_in_text(tmp_path):
+    proc = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), "--snapshot", str(FIXTURE), "--timings", str(tmp_path)],
+        capture_output=True, text=True, timeout=10, check=True,
+    )
+    assert "missing_journals=2" in proc.stdout
+    assert "duration_minutes=нет данных" in proc.stdout
+    assert "status=unknown duration_minutes=20.0" in proc.stdout
+    assert "None" not in proc.stdout
+
+
+def test_complete_history_and_partial_history_are_distinct(run):
+    run["jobs"].pop()
+    run["attempts"].reverse()
+    ci = load().full_runs({"full_runs": [run]})
+    assert ci["runs"][0]["total_minutes"] == 50
+    assert ci["runs"][0]["attempts"][1]["status"] == "success"
+    assert ci["unknown"] == {"attempts": 0, "jobs": 0}
+    run["attempts"][0]["sha"] = "f" * 40
+    bad = load().full_runs({"full_runs": [run]})
+    assert bad["runs"][0]["total_minutes"] is None
+
+
+def test_missing_source_never_assigns_changes_by_publication_time():
+    snapshot = json.loads(FIXTURE.read_text())
+    snapshot["releases"][0].pop("source_sha")
+    result = load().release_path(snapshot)
+    assert result["releases"][0]["membership"] == "unknown"
+    assert result["releases"][0]["changes"] == []
+    assert result["lead_hours"]["n"] == 1
+
+
+def test_older_unlisted_commit_is_not_proven_by_source_time():
+    snapshot = json.loads(FIXTURE.read_text())
+    snapshot["commits"].append({"sha": "b" * 40, "committed_at": "2026-11-30T11:00:00Z"})
+    path = load().release_path(snapshot)
+    assert path["lead_hours"]["n"] == 2
+    assert path["pending"][0]["status"] == "unknown"
+    assert path["pending"][0]["hours"] is None
+    assert path["unknown_commits"] == 2
+
+
+def test_report_only_exports_recognized_metadata(tmp_path, run):
+    run["jobs"][0].update(name="MARKER", conclusion="MARKER", attempt="MARKER")
+    run["attempts"][0]["status"] = "MARKER"
+    snapshot = {"full_runs": [run], "observed_at": "MARKER"}
+    module = load()
+    report = module.build_report(snapshot, tmp_path)
+    assert "MARKER" not in json.dumps(report) + module.text(report)
+
+
+def test_corrupt_ci_in_driver_is_not_a_valid_measurement(tmp_path):
+    data = {"version": "2026.12.01.1", "invocations": [{"id": "1-1", "steps": [], "ci": {}}]}
+    (tmp_path / "release-timing-2026.12.01.1.json").write_text(json.dumps(data))
+    assert load().driver_measurements(tmp_path)["invalid_journals"] == 1
+
+
+def test_unobserved_phase_is_distinct_from_zero_seconds():
+    inv = {"steps": [{"name": "deploy:execute", "seconds": None}, {"name": "train", "seconds": 0}]}
+    phases = load().phase_seconds(inv)
+    assert phases["prepare_seconds"] == 0
+    assert phases["deploy_seconds"] is None
+
+
+def test_interrupted_deployment_lists_missing_migration(tmp_path):
+    data = {"invocations": [{
+        "id": "1-1", "outcome": "failed",
+        "steps": [{"name": "deploy", "duration_seconds": 4, "status": "failed"}],
+        "deploy": {"source": "build", "steps": [{"name": "backup", "seconds": 0}]},
+    }]}
+    (tmp_path / "release-timing-2026.12.01.1.json").write_text(json.dumps(data))
+    module = load()
+    report = module.build_report({}, tmp_path)
+    inv = report["driver"]["invocations"][0]
+    assert "migration" in inv["missing_deploy_steps"] and "backup" not in inv["missing_deploy_steps"]
+    assert "deploy_step=migration seconds=нет данных" in module.text(report)
+    assert "outcome=failed" in module.text(report)
+
+
+def test_missing_publication_is_not_silently_skipped():
+    snapshot = json.loads(FIXTURE.read_text())
+    snapshot["releases"][0]["published_at"] = None
+    path = load().release_path(snapshot)
+    assert path["unknown_releases"] == 1
+    assert path["lead_hours"]["n"] == 1
+
+
+def test_latest_attempt_from_run_cannot_be_ignored(run):
+    run["run_attempt"] = 3
+    ci = load().full_runs({"full_runs": [run]})
+    assert ci["runs"][0]["total_minutes"] is None
+    assert ci["unknown"]["attempts"] == 1
+
+
+def test_one_missing_journal_is_identified_by_version(tmp_path):
+    data = {"invocations": [{"id": "1-1", "steps": []}]}
+    (tmp_path / "release-timing-2026.12.01.1.json").write_text(json.dumps(data))
+    module = load()
+    report = module.build_report(json.loads(FIXTURE.read_text()), tmp_path)
+    assert report["driver"]["missing_journals"] == 1
+    assert "version=2026.12.03.1 journal=нет данных" in module.text(report)
