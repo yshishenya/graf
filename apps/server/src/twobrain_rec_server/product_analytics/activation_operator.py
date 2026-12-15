@@ -3990,10 +3990,16 @@ async def _physical_connection(*, deadline, command_limit=3, **kwargs):
         yield connection
     finally:
         if connection is not None:
+            # asyncpg marks its protocol "closing" before close() waits on a cancel request. If
+            # that request fails, close() raises and the abort that follows is a no-op, so the
+            # socket stays open while connection.is_closed() already reports True.
+            transport = getattr(connection, "_transport", None)
             try:
                 await _settled_sql(connection.close(timeout=3))
                 _require(connection.is_closed(), "activation_operator_database_close")
             finally:
+                if transport is not None:
+                    transport.abort()  # Idempotent: a transport that is already closed ignores it.
                 if not connection.is_closed():
                     connection.terminate()
 
