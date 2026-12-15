@@ -8,6 +8,7 @@ from pathlib import Path
 import stat
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -167,6 +168,24 @@ def test_interleaved_writers_keep_their_own_history(tmp_path):
     for key in keys:
         own = [line for line in journal if line.endswith(f"invocation={key}")]
         assert len(own) == 9 and any("release_result=failed" in line for line in own)
+
+
+def test_slow_disk_flush_does_not_make_other_writers_time_out(tmp_path, monkeypatch, timing):
+    # On a loaded runner the flush to disk takes hundreds of milliseconds. It used to run inside
+    # the log lock, so eight simultaneous writers queued behind it and the last ones gave up
+    # after the 2 s lock limit. The limit is unchanged; the flush now runs after the lock.
+    real_fsync = timing.os.fsync
+
+    def slow_fsync(fd):
+        time.sleep(0.4)
+        return real_fsync(fd)
+
+    monkeypatch.setattr(timing.os, "fsync", slow_fsync)
+    keys = [f"4102444800-{i}" for i in range(1, 9)]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(keys)) as pool:
+        codes = list(pool.map(lambda key: timing.main([VERSION, key, "start"]), keys))
+    assert codes == [0] * len(keys)
+    assert {inv["id"] for inv in rows(tmp_path)} == set(keys)
 
 
 @pytest.mark.parametrize(("failures", "code"), [(3, 0), (99, 1)])
