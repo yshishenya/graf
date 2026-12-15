@@ -267,12 +267,14 @@ def release_for_tag(repo, tag):
         page += 1
 
 
-def latest_app_release(repo, before=None, limit=40):
+def latest_app_release(repo, before=None, limit=500):
     """Find the newest release that actually publishes a GRAF app update.
 
     A server-only release carries no GRAF-<version>.zip, so the predecessor for
     a Sparkle update is not simply the previous tag.  Scanning is bounded and
-    reads published releases only; drafts are never signing inputs.
+    reads published releases only; drafts are never signing inputs.  The bound
+    must outlast the server-only releases between two app updates: 40 stopped
+    finding v2026.12.10.8 once 47 server releases followed it.
     """
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo):
         raise ValueError('invalid release identity')

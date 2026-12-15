@@ -167,6 +167,27 @@ def test_predecessor_lookup_ignores_server_only_releases():
     assert "candidate.get('state') == 'uploaded'" in source
 
 
+def test_predecessor_lookup_reaches_past_many_server_only_releases(monkeypatch):
+    """47 server-only releases after the last app update must not hide it."""
+    import importlib.util
+    import json
+
+    spec = importlib.util.spec_from_file_location('release_artifacts_under_test', ARTIFACTS)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    server_only = [{'tag_name': f'v2026.12.14.{n}', 'draft': False, 'assets': []} for n in range(60, 13, -1)]
+    app_release = {
+        'tag_name': 'v2026.12.10.8',
+        'draft': False,
+        'assets': [{'name': 'GRAF-2026.12.10.8.zip', 'state': 'uploaded'}],
+    }
+    pages = {1: server_only + [app_release]}
+    monkeypatch.setattr(
+        module, 'command', lambda *args, **kwargs: json.dumps(pages.get(int(args[2].rsplit('=', 1)[1]), []))
+    )
+    assert module.latest_app_release('owner/repo', 'v2026.12.15.4') == ('v2026.12.10.8', 'GRAF-2026.12.10.8.zip')
+
+
 def test_script_is_posix_shell_clean():
     """It is run with sh, so it must not rely on bash-only syntax."""
     source = SCRIPT.read_text()
