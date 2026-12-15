@@ -334,6 +334,26 @@ def test_verify_with_failed_cleanup_keeps_the_state_for_a_later_retry(env: dict[
     assert not state.exists()
 
 
+def test_residue_reported_with_exit_zero_keeps_the_state_for_a_retry(env: dict[str, str]) -> None:
+    run("--prepare", env)
+    set_stub(
+        env,
+        "cleanup_smoke_artifacts.py",
+        out={"cleanup_result": "residue_recorded", "residue_records": ["storage_residue:1"]},
+        rc=0,
+    )
+
+    verified = run("--verify", env)
+
+    assert "normalization_cleanup_reason=cleanup_residue" in verified.stdout
+    state = Path(env["GRAF_POST_DEPLOY_STATE_FILE"])
+    assert "run_id=postdeploy-" in state.read_text()
+    set_stub(env, "cleanup_smoke_artifacts.py", out=GOOD["cleanup_smoke_artifacts.py"])
+    before = len(calls(env))
+    assert run("--cleanup", env).returncode == 0
+    assert len(calls(env)) > before and not state.exists()
+
+
 def test_prepare_does_not_overwrite_a_leftover_it_could_not_clean(env: dict[str, str]) -> None:
     state = Path(env["GRAF_POST_DEPLOY_STATE_FILE"])
     state.write_text(

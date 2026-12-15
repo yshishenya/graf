@@ -120,6 +120,11 @@ cleanup_run() {
   timeout --kill-after=2s "${cap_auth}s" "${maintenance[@]}" "${auth_args[@]}" >"$work/auth-cleanup.json" 2>>"$errlog" || ok=0
   timeout --kill-after=2s "${cap_artifacts}s" "${maintenance[@]}" "${artifact_args[@]}" >"$work/cleanup.json" 2>>"$errlog" || ok=0
   timeout --kill-after=2s "${cap_files}s" "${api[@]}" sh -c 'rm -rf -- "$1" "$2"' _ "$(artifact_dir)" "$(token_file)" >/dev/null 2>>"$errlog" || true
+  # A zero exit is not enough: the cleanup scripts report residue as a verdict and still exit 0.
+  python3 -c 'import json,sys
+c=json.load(open(sys.argv[1])); a=json.load(open(sys.argv[2]))
+sys.exit(0 if c.get("cleanup_result")=="pass" and not c.get("residue_records") and a.get("auth_cleanup_result")=="pass" else 1)' \
+    "$work/cleanup.json" "$work/auth-cleanup.json" 2>>"$errlog" || ok=0
   cleanup_done=1
   cleanup_ok=$ok
   [[ "$ok" == 1 ]] || failed_steps+="${failed_steps:+,}cleanup:1"
