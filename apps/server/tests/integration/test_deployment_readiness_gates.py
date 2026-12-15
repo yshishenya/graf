@@ -1589,3 +1589,127 @@ def test_billing_mail_probe_only_reads_configuration_and_connects(
     assert output.err == ""
     assert output.out == "billing_notification_probe_result=" + (
         "pass" if failure in {"none", "production"} else "connection" if failure == "network" else "configuration") + "\n"
+
+
+# --- F307: four post-deploy playback checks ----------------------------------------------------
+
+
+def _runtime_text() -> str:
+    return (Path(__file__).parents[4] / "infra/scripts/cd-remote-runtime.sh").read_text()
+
+
+def test_post_deploy_checks_replace_required_post_deploy_and_follow_the_deploy_order() -> None:
+    runtime = _runtime_text()
+
+    assert "required_post_deploy" not in runtime
+    smoke = runtime.index("run_step production_smoke env")
+    prepare = runtime.index("post_deploy_checks 45 --prepare")
+    dispatch_marker = runtime.index("dispatch_opened=1")
+    worker_open = runtime.index("run_step media_worker_dispatch_open")
+    # prepared while automatic dispatch is closed; the worker restart recovers the job
+    assert smoke < prepare < dispatch_marker < worker_open
+    complete = runtime.rindex("deployment_complete=1")
+    verify = runtime.index("post_deploy_checks 75 --verify")
+    failed_result = runtime.index("deploy_result=pass_with_failed_post_deploy")
+    passed_result = runtime.rindex("deploy_result=pass\n")
+    assert complete < verify < failed_result < passed_result
+    # a failed check exits non-zero after printing, and never reaches the pass summary
+    assert runtime[failed_result:passed_result].count("exit 1") == 1
+    assert "rollback" not in runtime[verify:passed_result]
+
+
+def test_post_deploy_cleanup_runs_in_rollback_before_services_are_stopped() -> None:
+    runtime = _runtime_text()
+    rollback = runtime[
+        runtime.index("rollback_on_exit() {") : runtime.index("trap rollback_on_exit EXIT")
+    ]
+
+    cleanup = rollback.index("run-post-deploy-playback-checks.sh --cleanup")
+    assert rollback.index('"${post_deploy_started:-0}" == "1"') < cleanup
+    assert cleanup < rollback.index('"${compose[@]}" stop rec-api')
+    assert "post_deploy_started=0" in runtime[: runtime.index("rollback_on_exit() {")]
+
+
+def _run_report(raw: str) -> subprocess.CompletedProcess[str]:
+    runtime = _runtime_text()
+    start = runtime.index("post_deploy_report() {")
+    function = runtime[start : runtime.index("post_deploy_started=1", start)]
+    return subprocess.run(
+        ["bash", "-c", f'set -euo pipefail\n{function}\npost_deploy_report "$RAW"'],
+        env={**os.environ, "RAW": raw},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+_ALL_PASS = (
+    "automatic_retry_result=pass\nbackfill_inventory_result=not_applicable\n"
+    "backfill_inventory_reason=no_backfill_run_recorded\nrange_playback_result=pass\n"
+    "normalization_cleanup_result=pass\npost_deploy_checks_seconds=41\n"
+)
+
+
+def test_post_deploy_report_passes_with_pass_and_not_applicable_only() -> None:
+    result = _run_report(_ALL_PASS)
+
+    assert result.returncode == 0
+    assert result.stdout.splitlines() == [
+        "automatic_retry_result=pass",
+        "backfill_inventory_result=not_applicable",
+        "backfill_inventory_reason=no_backfill_run_recorded",
+        "range_playback_result=pass",
+        "normalization_cleanup_result=pass",
+        "post_deploy_checks_seconds=41",
+        "post_deploy_checks_result=pass",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected_line"),
+    [
+        ("", "automatic_retry_reason=check_error"),  # nothing printed is never a pass
+        (
+            _ALL_PASS.replace("range_playback_result=pass\n", ""),
+            "range_playback_reason=check_error",
+        ),
+        (
+            _ALL_PASS + "range_playback_result=pass\n",
+            "range_playback_reason=check_error",
+        ),  # repeated
+        (
+            _ALL_PASS.replace("range_playback_result=pass", "range_playback_result=blocked"),
+            "range_playback_reason=check_error",
+        ),
+        (
+            _ALL_PASS.replace(
+                "range_playback_result=pass",
+                "range_playback_result=fail\nrange_playback_reason=unexpected_status",
+            ),
+            "range_playback_reason=unexpected_status",
+        ),
+        (
+            _ALL_PASS.replace(
+                "range_playback_result=pass",
+                "range_playback_result=fail\nrange_playback_reason=https://x.example/?sig=1",
+            ),
+            "range_playback_reason=check_error",
+        ),
+    ],
+)
+def test_post_deploy_report_fails_on_missing_repeated_or_free_text_results(
+    raw: str, expected_line: str
+) -> None:
+    result = _run_report(raw)
+
+    assert result.returncode == 1
+    assert expected_line in result.stdout.splitlines()
+    assert result.stdout.splitlines()[-1] == "post_deploy_checks_result=fail"
+    assert "example" not in result.stdout and "sig=" not in result.stdout
+
+
+def test_post_deploy_report_never_echoes_unknown_lines() -> None:
+    result = _run_report(_ALL_PASS + "PRIVATE=meeting transcript text\nAuthorization: Bearer abc\n")
+
+    assert result.returncode == 0
+    assert "PRIVATE" not in result.stdout and "Bearer" not in result.stdout

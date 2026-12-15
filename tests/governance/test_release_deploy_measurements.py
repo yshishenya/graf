@@ -28,6 +28,8 @@ def test_only_closed_typed_facts_leave_the_log(tmp_path):
                 "step_duration_seconds=migration=7",
                 "step_duration_seconds=temporal_readiness=3",
                 "step_duration_seconds=deploy_total=231",
+                "step_duration_seconds=post_deploy_prepare=9",
+                "step_duration_seconds=post_deploy_verify=33",
                 "image_prepare_source=cache",
                 "private_path=/srv/secret/meeting.wav",
                 "reason=someone_else",
@@ -46,6 +48,8 @@ def test_only_closed_typed_facts_leave_the_log(tmp_path):
         "deploy_source=cache",
         "deploy_step=deploy_total 231",
         "deploy_step=migration 7",
+        "deploy_step=post_deploy_prepare 9",
+        "deploy_step=post_deploy_verify 33",
         "deploy_step=release_images_prepare 61",
     ]
     assert all("private" not in fact and "TOKEN" not in fact for fact in facts)

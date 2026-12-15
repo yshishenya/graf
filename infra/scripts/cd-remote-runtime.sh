@@ -59,6 +59,7 @@ runtime_mutated=0
 runtime_up_attempted=0
 deployment_complete=0
 dispatch_opened=0
+post_deploy_started=0
 previous_schema_head=""
 expected_schema_head=""
 temporal_container_baseline=""
@@ -940,6 +941,12 @@ rollback_on_exit() {
       echo "runtime_start_observation=unconfirmed"
     fi
   fi
+  if [[ "${post_deploy_started:-0}" == "1" ]]; then
+    # F307: remove the synthetic recording of the post-deploy checks while the services still run.
+    TWOBRAIN_PRODUCTION_RELEASE_GATE=1 timeout --kill-after=3s 40s \
+      infra/scripts/run-post-deploy-playback-checks.sh --cleanup >/dev/null 2>&1 \
+      || echo "post_deploy_cleanup_result=warning"
+  fi
   if [[ "$runtime_mutated" == "1" ]]; then
     if ! "${compose[@]}" stop rec-api rec-processing-worker rec-media-worker rec-maintenance >/dev/null 2>&1; then
       echo "rollback_storage_recovery_stop=failed"
@@ -1545,6 +1552,60 @@ run_step production_smoke env \
   TWOBRAIN_PRODUCTION_RELEASE_LOCK_HELD=1 \
   infra/scripts/run-production-smoke.sh --execute
 
+# F307: four post-deploy playback checks (specs/307-post-deploy-playback-checks). The prepare
+# step must run while the media worker still has automatic dispatch closed, so that the worker
+# restart below is what recovers the synthetic job.
+post_deploy_checks() {
+  local limit="$1"
+  shift
+  TWOBRAIN_PRODUCTION_RELEASE_GATE=1 TWOBRAIN_PRODUCTION_RELEASE_LOCK_HELD=1 \
+    timeout --kill-after=3s "${limit}s" infra/scripts/run-post-deploy-playback-checks.sh "$@" 2>/dev/null
+}
+# Prints only closed result lines. A check whose line is missing, repeated or outside the
+# closed set is a failure (check_error): absence of a result is never a pass.
+post_deploy_report() {
+  local raw="$1" name count result reason failed=0 seconds
+  local reasons='prepare_failed|timeout|job_not_ready|retry_state_not_reached|canonical_artifact_count|unexpected_status|unexpected_headers|redirect_refused|unauthenticated_allowed|attempt_residue|cleanup_residue|inventory_gate_violation|no_backfill_run_recorded|check_error'
+  for name in automatic_retry backfill_inventory range_playback normalization_cleanup; do
+    count="$(printf '%s\n' "$raw" | grep -Ec "^${name}_result=(pass|fail|not_applicable)\$" || true)"
+    result=fail
+    reason=check_error
+    if [[ "$count" == "1" ]]; then
+      result="$(printf '%s\n' "$raw" | sed -n "s/^${name}_result=//p")"
+      reason="$(printf '%s\n' "$raw" | grep -E "^${name}_reason=(${reasons})\$" | head -n 1 | cut -d= -f2 || true)"
+      [[ -n "$reason" ]] || reason=check_error
+    fi
+    echo "${name}_result=${result}"
+    if [[ "$result" != "pass" ]]; then
+      echo "${name}_reason=${reason}"
+    fi
+    if [[ "$result" == "fail" ]]; then
+      failed=1
+    fi
+  done
+  seconds="$(printf '%s\n' "$raw" | sed -n 's/^post_deploy_checks_seconds=\([0-9][0-9]*\)$/\1/p' | tail -n 1)"
+  if [[ -n "$seconds" ]]; then
+    echo "post_deploy_checks_seconds=$seconds"
+  fi
+  if [[ "$failed" == "1" ]]; then
+    echo "post_deploy_checks_result=fail"
+  else
+    echo "post_deploy_checks_result=pass"
+  fi
+  return "$failed"
+}
+post_deploy_started=1
+post_deploy_prepare_rc=0
+step_timer_start post_deploy_prepare
+post_deploy_prepare_output="$(post_deploy_checks 45 --prepare)" || post_deploy_prepare_rc=$?
+step_timer_stop
+if [[ "$post_deploy_prepare_rc" == "0" ]] \
+  && printf '%s\n' "$post_deploy_prepare_output" | grep -Fxq 'post_deploy_prepare_result=pass'; then
+  echo "post_deploy_prepare_result=pass"
+else
+  echo "post_deploy_prepare_result=fail"
+fi
+
 dispatch_opened=1
 media_worker_dispatch_open() {
   TWOBRAIN_PLAYBACK_NORMALIZATION_AUTOMATIC_DISPATCH_ENABLED=true \
@@ -1605,11 +1666,6 @@ step_timer_stop
 echo "final_temporal_readiness_result=pass"
 echo "final_processing_worker_readiness_result=pass"
 
-echo "automatic_retry_result=required_post_deploy"
-echo "backfill_inventory_result=required_post_deploy"
-echo "range_playback_result=required_post_deploy"
-echo "normalization_cleanup_result=required_post_deploy"
-
 # Finalization is short and contains no runtime mutation. Preserve its atomic boundary.
 trap '' INT TERM
 if ! python3 "$image_helper" finish deployed --attempt-id "$image_attempt_id"; then
@@ -1631,7 +1687,29 @@ fi
 if ! cleanup_runtime_files; then
   echo "runtime_cleanup_result=warning"
 fi
+# F307: the four checks run only after the deploy is recorded as done, so a failed check never
+# starts a rollback (spec Q1). A failure is loud: other result, non-zero exit, no tag or release.
+post_deploy_verify_rc=0
+step_timer_start post_deploy_verify
+post_deploy_raw="$(post_deploy_checks 75 --verify)" || post_deploy_verify_rc=$?
+step_timer_stop
+if [[ "$post_deploy_verify_rc" != "0" && "$post_deploy_verify_rc" != "1" ]]; then
+  post_deploy_raw=""
+fi
+post_deploy_failed=0
+post_deploy_report "$post_deploy_raw" || post_deploy_failed=1
 echo "step_duration_seconds=deploy_total=$(( $(date +%s) - __deploy_started_at ))"
+if [[ "$post_deploy_failed" == "1" ]]; then
+  cat <<EOF
+deploy_result=pass_with_failed_post_deploy
+reason=post_deploy_check_failed
+branch=$branch
+deployed_sha=$expected_sha
+backup_reference=$backup_reference
+runtime_sha=$expected_sha
+EOF
+  exit 1
+fi
 cat <<EOF
 deploy_result=pass
 branch=$branch

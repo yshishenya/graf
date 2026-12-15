@@ -47,8 +47,10 @@ DEPLOY_STEPS = {
     "migration",
     "runtime_up",
     "production_smoke",
+    "post_deploy_prepare",
     "public_health",
     "final_temporal_readiness",
+    "post_deploy_verify",
     "deploy_total",
 }
 DEPLOY_MAX_SECONDS = 86400

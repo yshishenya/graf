@@ -30,8 +30,8 @@ Implementation ready не означает hosted/production/closeout PASS.
 
 Независимая приёмка: четыре отдельных воспроизводимых результата на разрешённой синтетике.
 
-- [ ] T009 [US3] Написать и независимо проверить четыре процедуры с владельцем/source/time/prerequisites/rollback/cleanup в `specs/290-post-release-hardening/post-deploy-procedures.md`; учесть inventory writes и cleanup_result mapping, без нового retry/backfill API; FR007/008/011. (Issue #6501)
-- [ ] T010 [US3] По T009 уточнить design/owned paths и проверить изолированно существующие retry/restart/backfill/Range/deletion сценарии штатным PostgreSQL runner; изменения `infra/scripts/cd-remote-runtime.sh` допустимы только после design/review и своих regression; записать в `specs/290-post-release-hardening/validation.md`; FR007/008. (Issue #6501)
+- [ ] T009 [US3] (передано в F307) Написать и независимо проверить четыре процедуры с владельцем/source/time/prerequisites/rollback/cleanup в `specs/290-post-release-hardening/post-deploy-procedures.md`; учесть inventory writes и cleanup_result mapping, без нового retry/backfill API; FR007/008/011. (Issue #6501)
+- [ ] T010 [US3] (передано в F307) По T009 уточнить design/owned paths и проверить изолированно существующие retry/restart/backfill/Range/deletion сценарии штатным PostgreSQL runner; изменения `infra/scripts/cd-remote-runtime.sh` допустимы только после design/review и своих regression; записать в `specs/290-post-release-hardening/validation.md`; FR007/008. (Issue #6501)
 - [ ] T011 [US3] После T010 и отдельного согласия на конкретные production действия выполнить четыре процедуры/обоснованный отдельный цикл, безопасные результаты и owner остатка в `specs/290-post-release-hardening/validation.md`; незавершённое не превращать в pass; SC003. (Issue #6501)
 
 ## Phase 5 — Convergence и закрытие

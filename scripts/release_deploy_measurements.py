@@ -19,8 +19,10 @@ STEPS = {
     "migration",
     "runtime_up",
     "production_smoke",
+    "post_deploy_prepare",
     "public_health",
     "final_temporal_readiness",
+    "post_deploy_verify",
     "deploy_total",
 }
 STEP_LINE = re.compile(r"step_duration_seconds=([a-z_]+)=([0-9]{1,6})")
