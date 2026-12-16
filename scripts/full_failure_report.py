@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,8 @@ import re
 import subprocess
 import sys
 import time
+import zipfile
+import zlib
 
 
 CLASSES = ("pr_gap", "interaction", "flaky", "infra", "unknown")
@@ -183,6 +186,9 @@ def classify_job(job, components_failed, source, diffs):
             causes.append(cause("unknown", "unconfirmed", "unlisted_signature"))
     for test in tests:
         causes.extend(test_causes(job, source, test, diffs))
+    if job.get("timings") in ("available", "unavailable"):
+        stop = cause("unknown", "unconfirmed", "interrupted_test_step")
+        causes.append(dict(stop, timings=job["timings"]))
     if not causes:
         reason = "log_unavailable" if not job.get("log_available", True) else "no_evidence"
         causes.append(cause("unknown", "unconfirmed", reason))
@@ -290,14 +296,18 @@ XCTEST_LINE = re.compile(r"Test Case '-\[([\w.]+) ([\w]+)\]' failed")
 ERROR_CLASS = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception|Failure))\b")
 
 
-def extract(job_id, name, conclusion, steps, log):
+def extract(job_id, name, conclusion, steps, log, *, timing_failures=None):
     """Extract only closed facts from a log; unknown lines are ignored."""
     tests, errors, signatures = set(), set(), []
+    missing = set(timing_failures or ())
     order = {}
     for number, line in enumerate(ANSI.sub("", log or "").splitlines(), 1):
         line = LOG_TIMESTAMP.sub("", line).strip()
         match = TEST_LINE.match(line)
         if match:
+            # Timings hash the full node ID before safe_test hides parameters.
+            if missing:
+                missing.discard(hashlib.sha256(match.group(1).encode()).hexdigest())
             test = safe_test(match.group(1))
             tests.add(test)
             order.setdefault(test, number)
@@ -315,6 +325,7 @@ def extract(job_id, name, conclusion, steps, log):
             if pattern.fullmatch(line.removesuffix(".")) and code not in signatures:
                 signatures.append(code)
                 order[code] = number
+    tests.update("sha256:" + case_id for case_id in missing)
     return {
         "job_id": job_id,
         "name": job_name(name),
@@ -334,6 +345,59 @@ def extract(job_id, name, conclusion, steps, log):
 
 def gh_read(*args, timeout=30):
     return subprocess.check_output(["gh", *args], stderr=subprocess.DEVNULL, timeout=timeout)
+
+
+def interrupted_part(job):
+    name = job["name"]
+    shard = re.fullmatch(r"Ubuntu postgres parallel shard \(([0-7])\)", name)
+    if not shard and name != "Ubuntu postgres strict and performance":
+        return None
+    step = f"Run {SHARD if shard else name} component"
+    if any(s.get("name") == step and s.get("conclusion") in ("cancelled", "timed_out")
+           for s in job.get("steps") or []):
+        return f"shard-{shard[1]}" if shard else "phases"
+    return None
+
+
+def timing_failures(source, part):
+    """Read only failed case hashes from this exact execution, never extract files to disk."""
+    api = f"repos/{source['repository']}/actions"
+    run = source["run_id"]
+    name = f"graf-test-timings-{source['sha']}-{run}-{source['attempt']}-{part}"
+    data = decode(gh_read("api", f"{api}/runs/{run}/artifacts?name={name}&per_page=100"))
+    artifact, = data["artifacts"]
+    owner = artifact["workflow_run"]
+    size = artifact["size_in_bytes"]
+    if (not integer(data["total_count"]) or data["total_count"] != 1 or artifact["name"] != name
+            or artifact["expired"] is not False or not integer(artifact["id"])
+            or not integer(owner["id"]) or owner["id"] != run or owner["head_branch"] != "master"
+            or owner["head_sha"] != source["sha"] or not integer(size) or size > 2_000_000):
+        raise Unavailable()
+    raw = gh_read("api", f"{api}/artifacts/{artifact['id']}/zip")
+    if len(raw) != size or artifact["digest"] != "sha256:" + hashlib.sha256(raw).hexdigest():
+        raise Unavailable()
+    allowed = {"focused-parallel.jsonl"}
+    if part == "phases":
+        allowed = {"focused-strict.jsonl", "focused-performance.jsonl"}
+    failed = set()
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        entries = archive.infolist()
+        names = set(archive.namelist())
+        if (not names or not names.issubset(allowed) or len(entries) != len(names)
+                or sum(entry.file_size for entry in entries) > 10_000_000):
+            raise Unavailable()
+        for entry in entries:
+            if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise Unavailable()
+            for line in archive.read(entry).splitlines():
+                row = decode(line)
+                if (not re.fullmatch("[0-9a-f]{64}", row["case_id"])
+                        or row["when"] not in ("setup", "call", "teardown")
+                        or row["outcome"] not in ("passed", "failed", "skipped")):
+                    raise Unavailable()
+                if row["outcome"] == "failed":
+                    failed.add(row["case_id"])
+    return failed
 
 
 def changed_path(receipt, diffs):
@@ -391,6 +455,8 @@ def safe_summary(summary):
     for job in summary["jobs"]:
         row = extract(job["job_id"], job["name"], job["conclusion"], job.get("steps", []), None)
         row["log_available"] = job.get("log_available") is True
+        if job.get("timings") in ("available", "unavailable"):
+            row["timings"] = job["timings"]
         row["failed_tests"] = sorted({safe_test(test, stored=True) for test in job.get("failed_tests", [])})
         row["infra_signatures"] = [code for code in job.get("infra_signatures", []) if code in INFRA]
         if job.get("component_gate_verified") is True:
@@ -473,7 +539,18 @@ def collect(run_id, attempt, output, selection=None, attempt_history=None, expec
                     break
             except (subprocess.SubprocessError, OSError):
                 continue
-        row = extract(job["id"], job["name"], job.get("conclusion"), job.get("steps") or [], log)
+        part = interrupted_part(job)
+        recovered = None
+        if part and sum(other["name"] == job["name"] for other in jobs) == 1:
+            try:
+                recovered = timing_failures(source, part)
+            except (Unavailable, OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError,
+                    RuntimeError, EOFError, zipfile.BadZipFile, zlib.error):
+                pass  # The log and interruption are still independent evidence.
+        row = extract(job["id"], job["name"], job.get("conclusion"), job.get("steps") or [], log,
+                      timing_failures=recovered)
+        if part:
+            row["timings"] = "available" if recovered is not None else "unavailable"
         if not log or job["name"] == AGGREGATE or row["infra_signatures"]:
             try:
                 notes = get_notes(gh_read, job["id"], source["sha"])

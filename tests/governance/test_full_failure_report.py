@@ -2,10 +2,12 @@
 
 import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
+import zipfile
 
 import pytest
 import yaml
@@ -390,6 +392,88 @@ def test_collect_projects_receipts_and_ignores_legacy_claims(tmp_path, monkeypat
     assert report["evidence_complete"] is True
     assert {r["class"] for r in report["jobs"][0]["causes"]} == {"flaky", "pr_gap"}
     assert summary_data["classification"] == report
+
+
+@pytest.mark.parametrize("problem", [
+    None, "phases", "no_log", "wrong_attempt", "wrong_sha", "duplicates", "oversize",
+    "bad_digest", "bad_zip", "bad_id", "expired", "wrong_file", "missing",
+])
+def test_interrupted_tests_keep_verified_failures_and_unknown_stop(tmp_path, monkeypatch, problem):
+    mod = load()
+    sha = "a" * 40
+    run = dict(id=7, run_attempt=2, head_sha=sha, name="release-full", status="completed",
+               path=".github/workflows/release-full.yml", head_branch="master", event="workflow_dispatch",
+               created_at="2026-12-12T12:00:00Z")
+    phases = problem == "phases"
+    name = "Ubuntu postgres strict and performance" if phases else mod.SHARD
+    suffix = "phases" if phases else "shard-7"
+    step = dict(name=f"Run {name} component", conclusion="timed_out" if phases else "cancelled")
+    raw = dict(id=11, name=name if phases else name + " (7)", status="completed", conclusion="cancelled",
+               run_id=7, head_sha=sha, run_attempt=2, steps=[step])
+    logged = "tests/test_x.py::test_case[MARKER]"
+    another = "b" * 64
+    rows = [
+        dict(case_id=hashlib.sha256(logged.encode()).hexdigest(), when="call", outcome="failed"),
+        dict(case_id=another, when="setup", outcome="failed", file="MARKER"),
+        dict(case_id=another, when="teardown", outcome="failed"),
+        dict(case_id="c" * 64, when="setup", outcome="passed"),
+        dict(case_id="MARKER" if problem == "bad_id" else "d" * 64, when="setup", outcome="skipped"),
+    ]
+    buf = io.BytesIO()
+    filename = "focused-strict.jsonl" if phases else "focused-parallel.jsonl"
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("../bad.jsonl" if problem == "wrong_file" else filename, "\n".join(map(json.dumps, rows)))
+    blob = b"broken" if problem == "bad_zip" else buf.getvalue()
+    expected = f"graf-test-timings-{sha}-7-2-{suffix}"
+    artifact = dict(id=42, name=expected.replace("-2-", "-1-") if problem == "wrong_attempt" else expected,
+                    workflow_run=dict(id=7, head_sha="f" * 40 if problem == "wrong_sha" else sha, head_branch="master"),
+                    digest="bad" if problem == "bad_digest" else "sha256:" + hashlib.sha256(blob).hexdigest(),
+                    expired=problem == "expired", size_in_bytes=2_000_001 if problem == "oversize" else len(blob))
+
+    def fake(*args, **kwargs):
+        path = args[-1]
+        if args[0] == "repo":
+            return b'{"nameWithOwner":"yshishenya/graf"}'
+        assert args[0] == "api"
+        if path.endswith("/attempts/2"):
+            return json.dumps(run)
+        if "--paginate" in args:
+            return json.dumps([dict(total_count=1, jobs=[raw])])
+        if path.endswith("/logs"):
+            if problem == "no_log":
+                raise OSError()
+            return f"FAILED {logged}".encode()
+        if "/check-runs/" in path:
+            raise OSError()
+        if f"/runs/7/artifacts?name={expected}" in path:
+            if problem == "missing":
+                return json.dumps(dict(total_count=0, artifacts=[]))
+            return json.dumps(dict(total_count=2 if problem == "duplicates" else 1, artifacts=[artifact]))
+        assert problem not in ("wrong_attempt", "wrong_sha", "duplicates", "oversize", "expired", "missing")
+        assert path.endswith("/artifacts/42/zip")
+        return blob
+
+    monkeypatch.setattr(mod, "gh_read", fake)
+    output = tmp_path / "summary.json"
+    mod.collect(7, 2, output)
+    assert "MARKER" not in output.read_text()
+    result = json.loads(output.read_bytes())
+    report = result["classification"]
+    assert mod.safe_summary(result)["classification"] == report
+    assert report["units"] == report["unknown_units"] == 1
+    causes = report["jobs"][0]["causes"]
+    stop, = [row for row in causes if "test" not in row]
+    assert stop["class"] == "unknown" and stop["evidence"] == "interrupted_test_step"
+    tests = [row["test"] for row in causes if "test" in row]
+    if problem == "no_log":
+        assert stop["timings"] == "available" and report["logs_available"] == 0
+        assert sorted(tests) == sorted(["sha256:" + rows[0]["case_id"], "sha256:" + another])
+    elif problem in (None, "phases"):
+        assert stop["timings"] == "available"
+        assert sorted(tests) == sorted([mod.safe_test(logged), "sha256:" + another])
+    else:
+        assert stop["timings"] == "unavailable"
+        assert tests == [mod.safe_test(logged)]
 
 
 def test_platform_annotations_required_for_lost_runner_and_derived_gate(tmp_path, monkeypatch):
