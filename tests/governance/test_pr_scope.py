@@ -125,8 +125,83 @@ def test_actual_native_terminal_shell_rejects_missing_execution(scope_result, re
     result = subprocess.run(["bash", "-c", command], text=True, capture_output=True,
                             env={**os.environ, "SCOPE_RESULT": scope_result,
                                  "NATIVE_REQUIRED": required, "NATIVE_RESULT": native_result,
-                                 "TEXT_ONLY": "false"})
+                                 "TEXT_ONLY": "false", "NATIVE_ATTEMPT": "1", "GITHUB_RUN_ATTEMPT": "1"})
     assert result.returncode == code, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("attempt", ["", "1", "2"])
+def test_gate_only_retry_requires_current_swift_success(attempt):
+    import yaml
+
+    jobs = yaml.safe_load((ROOT / ".github/workflows/macos-pr.yml").read_text())["jobs"]
+    gate = jobs["result"]["steps"][0]
+    env = {**os.environ, "SCOPE_RESULT": "success", "NATIVE_REQUIRED": "true", "TEXT_ONLY": "false",
+           "NATIVE_RESULT": "success", "GITHUB_RUN_ATTEMPT": "2", "NATIVE_ATTEMPT": attempt}
+    result = subprocess.run(["bash", "-c", gate["run"]], env=env)
+    assert (result.returncode == 0) == (attempt == "2")
+    assert gate["env"]["NATIVE_ATTEMPT"] == "${{ needs.native.outputs.attempt }}"
+    assert jobs["native"]["outputs"]["attempt"] == "${{ steps.validate.outputs.attempt }}"
+    build = next(step["run"] for step in jobs["native"]["steps"] if step.get("id") == "validate")
+    assert build.index("ContractValidation") < build.index('echo "attempt=$GITHUB_RUN_ATTEMPT"')
+
+
+@pytest.mark.parametrize("attempt,required", [(2, True), (3, False)])
+def test_inherited_native_scope_is_recomputed_for_current_attempt(snapshot, attempt, required):
+    import yaml
+    from test_pr_checks import checks
+
+    root, event, pr = snapshot
+    if required:
+        (root / "App.swift").write_text("// native change")
+        git(root, "add", "App.swift")
+        git(root, "commit", "-qm", "native")
+        pr["head"]["sha"] = git(root, "rev-parse", "HEAD")
+    event.update(action="synchronize", pull_request=pr)
+    (root / "event.json").write_text(json.dumps(event))
+    (root / ".ci-tools").symlink_to(ROOT, target_is_directory=True)
+    jobs = yaml.safe_load((ROOT / ".github/workflows/macos-pr.yml").read_text())["jobs"]
+    scope = jobs["scope"]
+    output = root / "output"
+    env = {**os.environ, "GITHUB_EVENT_PATH": str(root / "event.json"), "RUNNER_TEMP": str(root),
+           "GITHUB_OUTPUT": str(output), "GITHUB_REPOSITORY": "owner/repo", "GITHUB_RUN_ID": "25",
+           "GITHUB_RUN_ATTEMPT": "1"}
+    resolve = next(step for step in scope["steps"] if step.get("id") == "scope")
+    subprocess.run(["bash", "-c", resolve["run"]], cwd=root, env=env, check=True)
+    values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    path = root / "native-scope.json"
+    original = json.loads(path.read_text())
+    assert values["attempt"] == "1" and json.loads(values["proof"]) == original
+    assert original["native_required"] is required
+    steps = jobs["result"]["steps"]
+    retry, upload = steps[-3:-1]
+    assert retry["if"] == upload["if"] == "needs.scope.outputs.attempt != github.run_attempt"
+    assert upload["uses"] == scope["steps"][-1]["uses"]
+    assert upload["with"] == scope["steps"][-1]["with"]
+    assert upload["with"]["name"] == "graf-native-scope-${{ github.run_id }}-${{ github.run_attempt }}"
+    assert retry["env"]["PREVIOUS_SCOPE"] == "${{ needs.scope.outputs.proof }}"
+    env.update(GITHUB_RUN_ATTEMPT=str(attempt), SCOPE_ATTEMPT=values["attempt"],
+               NATIVE_REQUIRED=values["native_required"], TEXT_ONLY=values["text_only"])
+
+    def recompute(previous):
+        path.unlink(missing_ok=True)
+        return subprocess.run(["bash", "-c", retry["run"]], cwd=root,
+                              env={**env, "PREVIOUS_SCOPE": json.dumps(previous)}).returncode
+
+    assert recompute(original) == 0
+    current = json.loads(path.read_text())
+    assert current == dict(original, run_attempt=attempt)
+    run = dict(id=25, run_attempt=attempt, name="macos-pr", path=".github/workflows/macos-pr.yml",
+               event="pull_request", head_sha=pr["head"]["sha"], repository={"full_name": "owner/repo"},
+               status="completed", conclusion="success", jobs=[
+                   dict(name="Determine native scope", conclusion="success"),
+                   dict(name="Swift build and tests", conclusion="success" if required else "skipped"),
+                   dict(name="macos-pr", conclusion="success")])
+    checks.validate_source(pr, "owner/repo", pr["base"]["sha"], "macos-pr", run, current)
+    for change in ({"run_attempt": 0}, {"run_attempt": attempt}, {"paths_digest": "f" * 64},
+                   {"base_sha": "f" * 40}, {"run_id": 26}, {"native_required": not required}):
+        assert recompute({**original, **change}) != 0
+    env["NATIVE_REQUIRED"] = str(not required).lower()
+    assert recompute(original) != 0
 
 
 @pytest.mark.parametrize('reuse_status', [0, 1])
@@ -135,11 +210,13 @@ def test_actual_native_text_terminal_runs_verifier_instead_of_unconditional_pass
     final = yaml.safe_load((ROOT / '.github/workflows/macos-pr.yml').read_text())['jobs']['result']
     assert final['name'] == 'macos-pr'
     tools = next(step for step in final['steps'] if step.get('name') == 'Checkout current workflow tools')
-    assert tools['if'] == "needs.scope.outputs.text_only == 'true'"
+    assert tools['if'] == "needs.scope.outputs.text_only == 'true' || needs.scope.outputs.attempt != github.run_attempt"
+    assert final['steps'][1]['if'] == tools['if']
     assert tools['with']['ref'] == '${{ github.workflow_sha }}'
     assert tools['with']['path'] == '.ci-tools'
     reuse = [step for step in final['steps'] if '--reuse-component' in step.get('run', '')]
     assert len(reuse) == 1
+    assert reuse[0]['if'] == "needs.scope.outputs.text_only == 'true'"
     marker = tmp_path / 'called'
     shim = tmp_path / 'python3'
     shim.write_text('#!/bin/sh\nprintf "%s\\n" "$*" > "$REUSE_CALL"\nexit "$REUSE_STATUS"\n')
