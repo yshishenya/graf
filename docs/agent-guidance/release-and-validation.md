@@ -844,6 +844,37 @@ reduces repeated release overhead. Two planned release windows per day are a
 useful operating rhythm, not a hard gate; an explicitly marked hotfix remains
 available when production risk requires it.
 
+### Четыре послевыкладочные проверки (F307)
+
+После успешной выкладки сервер сам выполняет четыре проверки на синтетических
+данных: `automatic_retry`, `backfill_inventory`, `range_playback`,
+`normalization_cleanup`. Каждая печатает ровно `<имя>_result=pass|fail|not_applicable`
+и `<имя>_reason=<код из закрытого списка>`, плюс `post_deploy_checks_seconds` и
+`post_deploy_checks_result`. Строки `required_post_deploy` больше не выводятся.
+Исполнитель — `infra/scripts/run-post-deploy-playback-checks.sh`
+(`--prepare` до открытия обработки, `--verify` после `deployment_complete=1`,
+`--cleanup` при откате или обрыве). Правила и коды — в
+`specs/307-post-deploy-playback-checks/contracts/post-deploy-output.md`.
+
+- Данные боевой базы только читаются; пишется лишь синтетическая запись с
+  собственной очисткой (как в штатном smoke). Бюджет самих проверок — 60 с на обычном пути;
+  жёсткий потолок (зависание) — (50 + 3) + (55 + 3) = 111 с; очистка остатка в начале подготовки входит во время проверок; замеры — шаги
+  `post_deploy_prepare` и `post_deploy_verify`. Нужен `python3` не старше 3.9 на хосте.
+- Если проверка упала, смотри закрытые строки `post_deploy_prepare_failed_steps=` и
+  `post_deploy_failed_steps=<подшаг>:<код>`; текст ошибок в журнал не попадает.
+  Остаток прежнего запуска убирает `run-post-deploy-playback-checks.sh --cleanup`.
+- Пределы: `normalization_cleanup=pass` не доказывает работу
+  `cleanup_unpublished_normalization_attempts` на реальной попытке (это тесты F290);
+  загрузка синтетической записи запускает обработку так же, как штатный smoke.
+- Сбой любой проверки: выкладка остаётся (автоматического отката нет), печатается
+  `deploy_result=pass_with_failed_post_deploy` и код выхода 1. `ship.py` и
+  `release.sh` принимают только точный `deploy_result=pass`, поэтому публикация
+  выпуска не происходит; `release.sh` убирает черновик выпуска при коде 1.
+- Что делает оператор после сбоя: прочитать `*_reason`, устранить причину и
+  повторить `scripts/deploy.sh`; если выкладка уже верна, а нужен только выпуск —
+  `python3 scripts/publish_manual_release.py` после ручной проверки причины.
+- `not_applicable` допустим только с причиной (`no_backfill_run_recorded`).
+
 ### Restore rehearsal cadence
 
 The restore rehearsal restores the whole Postgres dump and the whole object

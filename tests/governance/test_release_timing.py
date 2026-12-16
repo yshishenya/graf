@@ -351,6 +351,8 @@ def test_deploy_substeps_are_typed_and_optional_for_old_journals(tmp_path):
         ("release_images_prepare", 61),
         ("backup", 12),
         ("migration", 7),
+        ("post_deploy_prepare", 9),
+        ("post_deploy_verify", 33),
         ("deploy_total", 231),
     ]:
         emit(tmp_path, "deploy-step", name, str(seconds), key=key)
@@ -364,6 +366,8 @@ def test_deploy_substeps_are_typed_and_optional_for_old_journals(tmp_path):
             {"name": "release_images_prepare", "seconds": 61},
             {"name": "backup", "seconds": 12},
             {"name": "migration", "seconds": 7},
+            {"name": "post_deploy_prepare", "seconds": 9},
+            {"name": "post_deploy_verify", "seconds": 33},
             {"name": "deploy_total", "seconds": 231},
         ],
     }
