@@ -35,7 +35,13 @@ def test_both_observer_paths_use_only_trusted_code_and_read_permissions():
     assert "refs/heads/master" in workflow["jobs"]["identify"]["if"]
     observer = workflow["jobs"]["summarize"]
     assert observer["needs"] == "identify"
-    assert observer["steps"][-1]["with"]["retention-days"] == "90"
+    assert observer["concurrency"]["group"] == "full-failure-report-${{ matrix.source.run }}-${{ matrix.source.attempt }}"
+    assert observer["concurrency"]["cancel-in-progress"] == "false"
+    check, upload = observer["steps"][-2:]
+    assert check["id"] == "archive"
+    assert 'python3 -I scripts/release_metrics.py --check-observer full-failure-summary.json >> "$GITHUB_OUTPUT"' in check["run"]
+    assert upload["if"] == "steps.archive.outputs.archive == 'publish'"
+    assert upload["with"]["retention-days"] == "90"
     for job_spec in workflow["jobs"].values():
         checkout = job_spec["steps"][0]["with"]
         assert checkout["ref"] == "${{ github.sha }}" and checkout["persist-credentials"] == "false"

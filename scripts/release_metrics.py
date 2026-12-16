@@ -417,6 +417,28 @@ def observer_archive(name):
     return "available", dict(artifact_id=artifact["id"], expires_at=artifact["expires_at"], summary=summary)
 
 
+def observer_identity(summary):
+    result = failures.summarize(summary)
+    require(result["complete"] and summary["classification"] == result)
+    source = result["source"]
+    require(source["repository"] == "yshishenya/graf" and parse_time(source["created_at"]))
+    jobs = {}
+    for job in summary["jobs"]:
+        require(job["job_id"] not in jobs and isinstance(job["log_available"], bool))
+        jobs[job["job_id"]] = (job["name"], job["conclusion"])
+    return source, jobs
+
+
+def observer_action(summary):
+    # A retried parent can select earlier attempts again, after their logs expire.
+    source, jobs = observer_identity(summary)
+    status, record = observer_archive(f"graf-full-failure-summary-{source['run_id']}-{source['attempt']}")
+    if status == "missing":
+        return "publish"
+    require(status == "available" and observer_identity(record["summary"]) == (source, jobs))
+    return "preserve"
+
+
 def diagnostic(run, attempt, folder, fetch):
     number = attempt["number"]
     jobs = [job for job in run["jobs"] if job["attempt"] == number]
@@ -574,11 +596,22 @@ def text(report):
 
 def main(argv):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--snapshot", type=Path, required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--snapshot", type=Path)
+    inputs.add_argument("--check-observer", type=Path, help="check for an existing Full summary before upload")
     parser.add_argument("--timings", default=".")
     parser.add_argument("--fetch-failures", action="store_true", help="refresh observer artifacts from GitHub")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    if args.check_observer:
+        try:
+            action = observer_action(failures.decode(args.check_observer.read_bytes()))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, EOFError,
+                subprocess.SubprocessError, failures.Unavailable, zipfile.BadZipFile, zlib.error):
+            print("release_metrics: cannot verify observer archive", file=sys.stderr)
+            return 1
+        print(f"archive={action}")
+        return 0
     try:
         snapshot = json.loads(args.snapshot.read_text(encoding="utf-8"), object_pairs_hook=timing.unique_fields)
         report = build_report(snapshot, args.timings, fetch_failures=args.fetch_failures)

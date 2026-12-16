@@ -70,9 +70,10 @@ def test_retry_and_missing_values_are_not_flattened(report):
 @pytest.mark.parametrize("problem", [
     "available", "missing", "expired", "duplicate", "foreign", "wrong_attempt", "bad_digest",
     "bad_zip", "bad_schema", "missing_job", "extra_job", "unavailable", "incomplete", "wrong_workflow",
-    "mixed_jobs", "missing_log_state", "wrong_classification",
+    "mixed_jobs", "missing_log_state", "wrong_classification", "duplicate_job", "wrong_sha",
+    "missing_classification", "wrong_job_name", "wrong_conclusion",
 ])
-def test_observer_archive_is_bound_to_attempt_and_keeps_known_failures(tmp_path, monkeypatch, run, problem):
+def test_observer_archive_is_bound_to_attempt_and_keeps_known_failures(tmp_path, monkeypatch, capsys, run, problem):
     mod = load()
     run["jobs"] = [dict(run["jobs"][0], job_id=77)]
     run["attempts"] = run["attempts"][:1]
@@ -80,15 +81,30 @@ def test_observer_archive_is_bound_to_attempt_and_keeps_known_failures(tmp_path,
                   attempt=2 if problem == "wrong_attempt" else 1, created_at="2026-12-02T10:00:00Z")
     failed = dict(job_id=77, name=run["jobs"][0]["name"], conclusion="failure", log_available=True,
                   failed_tests=["tests/t.py::test_x[MARKER]"])
+    fresh = dict(schema_version=1, source=dict(source, attempt=1), complete=True,
+                 jobs=[dict(failed, log_available=False, failed_tests=[])])
+    fresh["classification"] = mod.failures.summarize(fresh)
+    path = tmp_path / "current.json"
+    path.write_text(json.dumps(fresh))
+    if problem == "wrong_sha":
+        source["sha"] = "e" * 40
     summary = dict(schema_version=1, source=source, complete=problem != "incomplete",
                    jobs=[] if problem == "missing_job" else [failed])
     if problem == "extra_job":
         summary["jobs"].append(dict(failed, job_id=78))
+    if problem == "duplicate_job":
+        summary["jobs"].append(failed)
     if problem == "mixed_jobs":
         run["jobs"].append(dict(run["jobs"][0], conclusion="success"))
     if problem == "missing_log_state":
         failed.pop("log_available")
+    if problem == "wrong_job_name":
+        failed["name"] = "unknown"
+    if problem == "wrong_conclusion":
+        failed["conclusion"] = "cancelled"
     summary["classification"] = mod.failures.summarize(summary)
+    if problem == "missing_classification":
+        summary.pop("classification")
     if problem == "wrong_classification":
         summary["classification"]["unknown_units"] = 0
     if problem == "bad_schema":
@@ -126,6 +142,15 @@ def test_observer_archive_is_bound_to_attempt_and_keeps_known_failures(tmp_path,
         return json.dumps(dict(total_count=len(rows), artifacts=rows)).encode()
 
     monkeypatch.setattr(mod.failures, "gh_read", api)
+    result = mod.main(["--check-observer", str(path)])
+    output = capsys.readouterr()
+    assert "MARKER" not in output.err
+    if problem == "missing":
+        assert result == 0 and output.out == "archive=publish\n"
+    elif problem in ("available", "mixed_jobs"):
+        assert result == 0 and output.out == "archive=preserve\n"
+    else:
+        assert result == 1 and not output.out
     snapshot = {"full_runs": [run]}
     report = mod.build_report(snapshot, tmp_path, fetch_failures=True)
     diag = report["full_ci"]["runs"][0]["attempts"][0]["diagnostic"]
@@ -146,10 +171,28 @@ def test_observer_archive_is_bound_to_attempt_and_keeps_known_failures(tmp_path,
         assert diag["status"] == {
             "expired": "expired", "missing": "missing", "duplicate": "duplicate", "unavailable": "unavailable",
             "incomplete": "incomplete", "missing_job": "incomplete", "extra_job": "incomplete",
-            "mixed_jobs": "incomplete", "missing_log_state": "incomplete",
+            "mixed_jobs": "incomplete", "missing_log_state": "incomplete", "duplicate_job": "incomplete",
+            "missing_classification": "incomplete", "wrong_job_name": "incomplete", "wrong_conclusion": "incomplete",
         }.get(problem, "invalid")
         assert "sc007_confirmed" not in diag or not diag["sc007_confirmed"]
     assert all("MARKER" not in p.read_text() for p in tmp_path.rglob("*.json"))
+
+
+def test_repeated_parent_preserves_success_and_only_publishes_new_attempts(monkeypatch):
+    mod = load()
+    archives = {}
+    monkeypatch.setattr(mod, "observer_archive", lambda name: archives.get(name, ("missing", None)))
+    for attempt, expected in [(1, "publish"), (1, "preserve"), (2, "publish"), (2, "preserve")]:
+        source = dict(repository="yshishenya/graf", run_id=9001, sha="a" * 40, workflow="release-full",
+                      attempt=attempt, created_at="2026-12-02T10:00:00Z")
+        summary = dict(schema_version=1, source=source, complete=True, jobs=[])
+        summary["classification"] = mod.failures.summarize(summary)
+        assert mod.observer_action(summary) == expected
+        archives[f"graf-full-failure-summary-9001-{attempt}"] = ("available", dict(summary=summary))
+    incomplete = dict(summary, complete=False, source=dict(source, attempt=3))
+    incomplete["classification"] = mod.failures.summarize(incomplete)
+    with pytest.raises(ValueError):
+        mod.observer_action(incomplete)
 
 
 def test_driver_steps_and_substeps_come_from_the_journal(tmp_path, report):
