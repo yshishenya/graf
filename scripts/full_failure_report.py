@@ -11,7 +11,10 @@ of `scripts/release_ci_retry.py`.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -19,11 +22,41 @@ import sys
 
 
 CLASSES = ("pr_gap", "interaction", "flaky", "infra", "unknown")
-AGGREGATE = "aggregate authoritative Full CI"
-GATE_STEP = "Require all component jobs to pass"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from release_ci_retry import INFRA  # noqa: E402  (closed list from F299, never extended here)
+from release_ci_retry import (  # noqa: E402
+    AGGREGATE, GATE_STEP, INFRA, SHARD, SINGLE_JOBS, Unavailable, decode, get_jobs, get_notes, integer,
+    classify_job as platform_verdict,
+)
+
+
+def job_name(name):
+    if name in SINGLE_JOBS or name == SHARD or re.fullmatch(r"(?:Ubuntu postgres parallel )?shard \([0-7]\)", name or ""):
+        return name
+    return "unknown"
+
+
+def safe_test(value, *, stored=False):
+    # A parameterized node must remain comparable without exporting its values.
+    if stored and re.fullmatch("sha256:[0-9a-f]{64}", value):
+        return value
+    base, bracket, rest = value.partition("[")
+    if not re.fullmatch(r"(?:[\w-]+/)*[\w-]+\.py(?:::\w+)+|[\w.]+/test\w+", base):
+        return "sha256:" + hashlib.sha256(value.encode()).hexdigest()
+    if not bracket or (stored and re.fullmatch(r"sha256:[0-9a-f]{64}\]", rest)):
+        return value
+    if not rest.endswith("]"):
+        return "sha256:" + hashlib.sha256(value.encode()).hexdigest()
+    return base + "[sha256:" + hashlib.sha256(rest[:-1].encode()).hexdigest() + "]"
+
+
+def utc(value):
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z", value):
+        try:
+            return datetime.fromisoformat(value[:-1])
+        except ValueError:
+            pass
+    return None
 
 
 def failed_steps(job):
@@ -40,71 +73,183 @@ def cause(kind, confidence, evidence, test=None):
     return row
 
 
-def classify_job(job, components_failed):
-    """Return (kind, causes, notes) for one non-passing job.
+def matches_failure(record, test, source, job_id):
+    return (
+        isinstance(record, dict) and record.get("test") == test
+        and record.get("job_id") == job_id and integer(record["job_id"])
+        and record.get("sha") == source["sha"] and record.get("run_id") == source["run_id"]
+        and record.get("attempt") == source["attempt"]
+        and integer(record["run_id"]) and integer(record["attempt"])
+        and re.fullmatch("[0-9a-f]{64}", record.get("inputs", ""))
+    )
 
-    `derived` marks the aggregate job whose only failure is the component gate;
-    such a job does not add a unit to the SC-007 denominator.
-    """
+
+def comparable_retry(pair, test, source, job_id):
+    if not isinstance(pair, dict):
+        return False
+    failed, passed = pair.get("failure"), pair.get("success")
+    if not (
+        matches_failure(failed, test, source, job_id) and isinstance(passed, dict)
+        and failed.get("result") == "failed" and passed.get("result") == "passed"
+        and failed.get("executed") is True and passed.get("executed") is True
+        and re.fullmatch("[0-9a-f]{64}", failed.get("environment", ""))
+        and all(passed.get(key) == failed[key] for key in ("test", "sha", "environment", "inputs"))
+        and integer(passed.get("job_id")) and passed["job_id"] != job_id
+        and integer(passed.get("run_id")) and integer(passed.get("attempt"))
+    ):
+        return False
+    first, last = utc(failed.get("completed_at")), utc(passed.get("completed_at"))
+    if passed["run_id"] != source["run_id"]:
+        return first is not None and last is not None and first < last
+    return passed["attempt"] > source["attempt"] and (first is None or last is None or first < last)
+
+
+def selection_evidence(row, test, source, job_id):
+    if not matches_failure(row, test, source, job_id):
+        return None
+    if not (
+        row.get("base_sha") != row.get("head_sha")
+        and all(re.fullmatch("[0-9a-f]{40}", row.get(key, "")) for key in ("base_sha", "head_sha"))
+        and row.get("base_result") == "passed" and row.get("head_result") == "same_failure"
+        and row.get("reverted_result") == "passed"
+    ):
+        return None
+    if row.get("status") == "not_selected" and re.fullmatch("[0-9a-f]{64}", row.get("path_digest", "")):
+        return "pr_gap"
+    if row.get("status") == "selected" and row.get("joint_only_failure") is True:
+        return "interaction"
+    return None
+
+
+def test_causes(job, source, test, diffs):
+    ident = job["job_id"]
+    history = job.get("same_sha_success_tests", {})
+    pair = history.get(test) if isinstance(history, dict) else None
+    selection = job.get("pr_selection", {}).get(test)
+    chosen = selection.get("status") if isinstance(selection, dict) else selection
+    known = selection_evidence(selection, test, source, ident)
+    rows = []
+    if known == "pr_gap" and diffs is not None:
+        path = changed_path(selection, diffs)
+        if not path:
+            rows.append(dict(cause("unknown", "unconfirmed", "unverified_diff", test), hypothesis="pr_gap"))
+            known = None
+    if comparable_retry(pair, test, source, ident):
+        result = cause("flaky", "confirmed", "same_test_passed_same_sha", test)
+        result["success"] = {key: pair["success"][key] for key in ("run_id", "attempt", "job_id")}
+        rows.append(result)
+    if known:
+        reason = "changed_path_not_selected" if known == "pr_gap" else "joint_only_failure"
+        result = cause(known, "confirmed", reason, test)
+        result.update(base_sha=selection["base_sha"], head_sha=selection["head_sha"])
+        if known == "pr_gap":
+            result["path_digest"] = selection["path_digest"]
+            if diffs is not None:
+                result["changed_path"] = path
+        rows.append(result)
+    if not rows:
+        result = cause("unknown", "unconfirmed", "pr_selection_unconfirmed", test)
+        if test in history:
+            result["hypothesis"] = "flaky"
+        elif chosen in ("not_selected", "selected"):
+            result["hypothesis"] = "pr_gap" if chosen == "not_selected" else "interaction"
+        rows.append(result)
+    for row in rows:
+        row["symptom"] = "test_failed"
+        row["selection"] = chosen if chosen in ("not_selected", "selected") else "unknown"
+    return rows
+
+
+def classify_job(job, components_failed, source, diffs):
     steps = failed_steps(job)
-    if job.get("name") == AGGREGATE and components_failed > 0 and steps == [
-        {"name": GATE_STEP, "conclusion": "failure"}
-    ]:
+    signatures = job.get("infra_signatures", [])
+    tests = sorted({safe_test(test, stored=True) for test in job.get("failed_tests", [])})
+    if (
+        job.get("name") == AGGREGATE and components_failed and not tests and not signatures
+        and job.get("conclusion") == "failure"
+        and job.get("component_gate_verified") is True
+        and steps == [{"name": GATE_STEP, "conclusion": "failure"}]
+    ):
         return "derived", [], ["component_gate"]
     causes, notes = [], []
-    signatures = [name for name in job.get("infra_signatures", []) if isinstance(name, str)]
-    for name in signatures:
+    for name in dict.fromkeys(signatures):
         if name in INFRA:
             causes.append(cause("infra", "confirmed", name))
         else:
-            notes.append(f"unlisted_signature:{name}")
-    tests = [name for name in job.get("failed_tests", []) if isinstance(name, str)]
-    passed_same_sha = set(job.get("same_sha_success_tests", []))
-    selection = job.get("pr_selection") if isinstance(job.get("pr_selection"), dict) else {}
+            known = name in ("apt_install", "browser_prep_apt", "network", "job_timeout")
+            notes.append(f"unlisted_signature:{name}" if known else "unlisted_signature")
+            causes.append(cause("unknown", "unconfirmed", "unlisted_signature"))
     for test in tests:
-        if test in passed_same_sha:
-            causes.append(cause("flaky", "confirmed", "same_test_passed_same_sha", test))
-            continue
-        chosen = selection.get(test)
-        if chosen == "not_selected":
-            causes.append(cause("pr_gap", "confirmed", "changed_path_not_selected", test))
-        elif chosen == "selected":
-            causes.append(cause("interaction", "confirmed", "selected_on_pr_still_failed", test))
-        else:
-            # No selection evidence is a missing fact, not a defect guess.
-            causes.append(cause("unknown", "unconfirmed", "pr_selection_unconfirmed", test))
-    failed_step_count = len([row for row in (steps or []) if row.get("conclusion") == "failure"])
-    explained = 1 if (tests or signatures) else 0
-    if causes and failed_step_count > explained:
-        # A second, independently failed step (for example an always() upload)
-        # is not explained by the test or environment evidence.
-        causes.append(cause("unknown", "unconfirmed", "additional_failed_step"))
+        causes.extend(test_causes(job, source, test, diffs))
+    for index in range(1, len(steps or [])):
+        causes.append(dict(cause("unknown", "unconfirmed", "additional_failed_step"), step=index + 1))
     if not causes:
         reason = "log_unavailable" if not job.get("log_available", True) else "no_evidence"
         causes.append(cause("unknown", "unconfirmed", reason))
-    kinds = {row["class"] for row in causes}
-    primary = next((name for name in CLASSES if name in kinds), "unknown")
+    confirmed = [row for row in causes if row["confidence"] == "confirmed"]
+    order = job.get("failure_order", {})
+    confirmed.sort(key=lambda row: CLASSES.index(row["class"]))
+    if all(integer(order.get(row.get("test", row["evidence"]))) for row in confirmed):
+        confirmed.sort(key=lambda row: order[row.get("test", row["evidence"])])
+    primary = confirmed[0]["class"] if confirmed else "unknown"
     return primary, causes, notes
 
 
-def summarize(summary):
+def summarize(summary, *, local_paths=False):
+    info = summary["source"]
+    diffs = {} if local_paths else None
+    if (
+        not integer(summary.get("schema_version")) or summary["schema_version"] != 1
+        or info["workflow"] != "release-full"
+        or info.get("repository", "yshishenya/graf") != "yshishenya/graf"
+        or not integer(info["run_id"]) or not integer(info["attempt"])
+        or not re.fullmatch("[0-9a-f]{40}", info["sha"])
+    ):
+        raise ValueError("invalid_source")
+    source = {k: info[k] for k in ("workflow", "sha", "run_id", "attempt", "repository") if k in info}
+    if utc(info.get("created_at")):
+        source["created_at"] = info["created_at"]
+    elif "created_at" in info:
+        raise ValueError("invalid_source_time")
     jobs = summary.get("jobs")
     if not isinstance(jobs, list):
         raise ValueError("summary has no job list")
-    failed = [job for job in jobs if job.get("conclusion") not in {"success", "skipped"}]
+    unique = {}
+    conflicts = set()
+    for job in jobs:
+        ident = job.get("job_id")
+        if not integer(ident):
+            raise ValueError("invalid_job_id")
+        for field, key in (("run_id", "run_id"), ("attempt", "attempt"), ("run_attempt", "attempt"),
+                           ("sha", "sha"), ("head_sha", "sha")):
+            if field in job and (job[field] != source[key] or (key != "sha" and not integer(job[field]))):
+                raise ValueError("invalid_job_identity")
+        if ident in unique and unique[ident] != job:
+            conflicts.add(ident)
+            unique[ident] = {"job_id": ident, "name": "unknown", "conclusion": "unknown"}
+        else:
+            unique[ident] = job
+    failed = [job for job in unique.values() if job.get("conclusion") not in {"success", "skipped"}]
     components_failed = sum(
-        1 for job in failed if job.get("name") != AGGREGATE
+        1 for job in failed if job_name(job.get("name")) not in (AGGREGATE, "unknown")
+        and job["job_id"] not in conflicts
     )
     rows, derived = [], 0
     for job in failed:
-        primary, causes, notes = classify_job(job, components_failed)
+        if job["job_id"] in conflicts:
+            primary, causes, notes = "unknown", [cause("unknown", "unconfirmed", "conflicting_job")], []
+        else:
+            primary, causes, notes = classify_job(job, components_failed, source, diffs)
         if primary == "derived":
             derived += 1
             continue
+        for item in causes:
+            item.update(job_id=job["job_id"], sha=source["sha"], run_id=source["run_id"], attempt=source["attempt"])
         rows.append(
             {
-                "job_id": job.get("job_id"),
-                "name": job.get("name"),
+                "job_id": job["job_id"],
+                "name": job_name(job.get("name")),
+                "log_available": job.get("log_available") is True,
                 "primary_class": primary,
                 "causes": causes,
                 "notes": notes,
@@ -114,18 +259,20 @@ def summarize(summary):
     unknown_units = sum(1 for row in rows if any(c["class"] == "unknown" for c in row["causes"]))
     by_class = {name: sum(1 for row in rows if row["primary_class"] == name) for name in CLASSES}
     evidence = summary.get("evidence") if isinstance(summary.get("evidence"), dict) else {}
-    complete = bool(summary.get("complete", True))
+    complete = summary.get("complete") is True and not conflicts
+    unproven = any(item.get("hypothesis") for row in rows for item in row["causes"])
+    evidence_complete = (
+        not unproven and evidence.get("pr_selection") is True and evidence.get("same_sha_success") is True
+    )
     unknown_share = round(unknown_units / units, 3) if units else None
     return {
         "schema_version": 1,
-        "source": summary.get("source"),
+        "source": source,
         "complete": complete,
-        "evidence_complete": bool(evidence.get("pr_selection")) and bool(evidence.get("same_sha_success")),
-        "sc007_confirmed": bool(
-            complete and evidence.get("pr_selection") and evidence.get("same_sha_success")
-            and units and unknown_share is not None and unknown_share <= 0.1
-        ),
+        "evidence_complete": evidence_complete,
+        "sc007_confirmed": complete and evidence_complete and units > 0 and 10 * unknown_units <= units,
         "units": units,
+        "logs_available": sum(row["log_available"] for row in rows),
         "derived_excluded": derived,
         "unknown_units": unknown_units,
         "unknown_share": unknown_share,
@@ -136,114 +283,159 @@ def summarize(summary):
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 LOG_TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z ?")
-TEST_LINE = re.compile(r"^(?:FAILED|ERROR) (\S+::.+?)(?: - |$)")
+TEST_LINE = re.compile(r"^(?:FAILED|ERROR) ([^\s\[]+?::[\w:]+(?:\[.*?\])?)(?: - |$)")
 XCTEST_LINE = re.compile(r"Test Case '-\[([\w.]+) ([\w]+)\]' failed")
 ERROR_CLASS = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception|Failure))\b")
 
 
 def extract(job_id, name, conclusion, steps, log):
     """Extract only closed facts from a log; unknown lines are ignored."""
-    tests, errors, signatures = [], [], []
-    if log is None:
-        return {
-            "job_id": job_id,
-            "name": name,
-            "conclusion": conclusion,
-            "steps": steps,
-            "log_available": False,
-            "failed_tests": [],
-            "error_classes": [],
-            "infra_signatures": [],
-        }
-    for line in ANSI.sub("", log).splitlines():
-        line = LOG_TIMESTAMP.sub("", line)
-        match = TEST_LINE.match(line.strip())
-        if match is not None:
-            tests.append(match.group(1))
-            tail = line.rsplit(" - ", 1)[-1].strip()
-            error = ERROR_CLASS.match(tail)
-            if error is not None:
-                errors.append(error.group(1))
-        elif (match := XCTEST_LINE.search(line)) is not None:
-            tests.append(f"{match.group(1)}/{match.group(2)}")
+    tests, errors, signatures = set(), set(), []
+    order = {}
+    for number, line in enumerate(ANSI.sub("", log or "").splitlines(), 1):
+        line = LOG_TIMESTAMP.sub("", line).strip()
+        match = TEST_LINE.match(line)
+        if match:
+            test = safe_test(match.group(1))
+            tests.add(test)
+            order.setdefault(test, number)
+            error = ERROR_CLASS.match(line[match.end():])
+            if error and error.group(1) in {
+                "AssertionError", "ValueError", "TypeError", "RuntimeError", "TimeoutError",
+                "KeyError", "AttributeError", "ImportError", "ConnectionError", "sqlalchemy.exc.DBAPIError",
+            }:
+                errors.add(error.group(1))
+        elif (match := XCTEST_LINE.search(line)):
+            test = safe_test(f"{match.group(1)}/{match.group(2)}")
+            tests.add(test)
+            order.setdefault(test, number)
         for code, pattern in INFRA.items():
-            if pattern.search(line) and code not in signatures:
+            if pattern.fullmatch(line.removesuffix(".")) and code not in signatures:
                 signatures.append(code)
+                order[code] = number
     return {
         "job_id": job_id,
-        "name": name,
-        "conclusion": conclusion,
-        "steps": steps,
-        "log_available": True,
-        "failed_tests": sorted(set(tests)),
-        "error_classes": sorted(set(errors)),
+        "name": job_name(name),
+        "conclusion": conclusion if conclusion in ("failure", "cancelled", "timed_out") else "unknown",
+        "steps": [
+            {"name": GATE_STEP if step.get("name") == GATE_STEP else "other", "conclusion": "failure"
+             if step.get("conclusion") == "failure" else "unknown"}
+            for step in steps if step.get("conclusion") not in ("success", "skipped")
+        ],
+        "log_available": bool(log),
+        "failed_tests": sorted(tests),
+        "error_classes": sorted(errors),
         "infra_signatures": signatures,
+        "failure_order": order,
     }
 
 
-def jobs_from_pages(pages, attempt):
-    """Accept the real API envelope (`{total_count, jobs}`), never bare rows."""
-    jobs = []
-    for page in pages:
-        if not isinstance(page, dict) or not isinstance(page.get("jobs"), list):
-            raise ValueError("jobs_page_invalid")
-        jobs.extend(row for row in page["jobs"] if isinstance(row, dict) and row.get("run_attempt") == attempt)
-    return jobs
+def gh_read(*args, timeout=30):
+    return subprocess.check_output(["gh", *args], stderr=subprocess.DEVNULL, timeout=timeout)
 
 
-def gh_json(*args):
-    return json.loads(subprocess.check_output(["gh", *args], text=True))
+def changed_path(receipt, diffs):
+    """Only local Git can supply the changed path. The archive holds a digest."""
+    pair = receipt["base_sha"], receipt["head_sha"]
+    if pair not in diffs:
+        try:
+            raw = subprocess.check_output(
+                ["git", "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", *pair, "--"],
+                cwd=Path(__file__).resolve().parents[1], env=dict(os.environ, GIT_NO_LAZY_FETCH="1"),
+                stderr=subprocess.DEVNULL, timeout=15,
+            )
+        except (OSError, subprocess.SubprocessError):
+            raw = b""
+        diffs[pair] = {
+            hashlib.sha256(path).hexdigest(): path.decode("utf-8", "replace")
+            for path in raw.split(b"\0") if path and not path.startswith(b"/")
+            and b".." not in path.split(b"/") and not re.search(rb"[\x00-\x1f\x7f]", path)
+        }
+    return diffs[pair].get(receipt["path_digest"])
+
+
+def attach_evidence(row, source, selection, history):
+    """Copy only fields verified for this exact failed execution."""
+    fields = ("test", "sha", "run_id", "attempt", "job_id", "inputs")
+    execution = (*fields, "environment", "result", "executed")
+    for test in row["failed_tests"]:
+        receipt = selection.get(test)
+        known = selection_evidence(receipt, test, source, row["job_id"])
+        if known:
+            kind = "path_digest" if known == "pr_gap" else "joint_only_failure"
+            keys = (*fields, "base_sha", "head_sha", "status", "base_result", "head_result", "reverted_result", kind)
+            row.setdefault("pr_selection", {})[test] = {key: receipt[key] for key in keys}
+        else:
+            chosen = receipt.get("status") if isinstance(receipt, dict) else receipt
+            if chosen in ("selected", "not_selected"):
+                row.setdefault("pr_selection", {})[test] = chosen
+        pair = history.get(test)
+        if comparable_retry(pair, test, source, row["job_id"]):
+            keys = execution
+            if pair["success"]["run_id"] != source["run_id"]:
+                keys = (*execution, "completed_at")
+            row.setdefault("same_sha_success_tests", {})[test] = {
+                phase: {key: pair[phase][key] for key in keys} for phase in ("failure", "success")
+            }
+        elif pair:
+            row.setdefault("same_sha_success_tests", {})[test] = True
 
 
 def collect(run_id, attempt, output, selection=None, attempt_history=None):
-    repo = gh_json("repo", "view", "--json", "nameWithOwner")["nameWithOwner"]
-    run = gh_json("api", f"repos/{repo}/actions/runs/{run_id}")
-    jobs = jobs_from_pages(
-        gh_json("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"),
-        attempt,
-    )
+    repo = decode(gh_read("repo", "view", "--json", "nameWithOwner"))["nameWithOwner"]
+    if repo != "yshishenya/graf" or not integer(run_id) or not integer(attempt):
+        raise ValueError("source_mismatch")
+    run = decode(gh_read("api", f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}"))
+    if (
+        not integer(run["id"]) or not integer(run["run_attempt"])
+        or run["id"] != run_id or run["run_attempt"] != attempt or run["status"] != "completed"
+        or run["path"] != ".github/workflows/release-full.yml" or run["head_branch"] != "master"
+        or run["event"] != "workflow_dispatch" or run["name"] != "release-full"
+        or not re.fullmatch("[0-9a-f]{40}", run["head_sha"])
+        or not utc(run["created_at"])
+    ):
+        raise ValueError("attempt_mismatch")
+    try:
+        jobs = get_jobs(gh_read, run_id, attempt, run["head_sha"])
+    except (Unavailable, OSError, subprocess.SubprocessError):
+        jobs = []
+    source = {
+        "repository": repo, "workflow": run["name"], "run_id": run_id, "attempt": attempt,
+        "sha": run["head_sha"], "created_at": run["created_at"],
+    }
     failed = [job for job in jobs if job.get("conclusion") not in {"success", "skipped"}]
     rows = []
     for job in failed:
-        steps = [
-            {"name": row.get("name"), "conclusion": row.get("conclusion")}
-            for row in job.get("steps", [])
-        ]
         try:
-            raw = subprocess.check_output(
-                ["gh", "api", f"repos/{repo}/actions/jobs/{job['id']}/logs"],
-                stderr=subprocess.DEVNULL,
-            )
+            raw = gh_read("api", f"repos/{repo}/actions/jobs/{job['id']}/logs")
             log = raw.decode("utf-8", errors="replace")
-        except (subprocess.CalledProcessError, OSError):
+        except (subprocess.SubprocessError, OSError):
             log = None
-        row = extract(job["id"], job.get("name"), job.get("conclusion"), steps, log)
-        if selection is not None:
-            row["pr_selection"] = {test: selection[test] for test in row["failed_tests"] if test in selection}
-        if attempt_history is not None:
-            row["same_sha_success_tests"] = [
-                test for test in row["failed_tests"] if attempt_history.get(test) is True
-            ]
+        row = extract(job["id"], job["name"], job.get("conclusion"), job.get("steps") or [], log)
+        if not log or job["name"] == AGGREGATE or row["infra_signatures"]:
+            try:
+                notes = get_notes(gh_read, job["id"], source["sha"])
+            except (Unavailable, OSError, subprocess.SubprocessError):
+                notes = None
+            verdict = platform_verdict(job, notes)
+            row["infra_signatures"] = [verdict.reason] if verdict.role == "infrastructure" else []
+            if job["name"] == AGGREGATE:
+                row["component_gate_verified"] = verdict.role == "derived"
+        attach_evidence(row, source, selection or {}, attempt_history or {})
         rows.append(row)
     summary = {
         "schema_version": 1,
-        "source": {
-            "repository": repo,
-            "workflow": run.get("name"),
-            "run_id": run_id,
-            "attempt": attempt,
-            "sha": run.get("head_sha"),
-            "created_at": run.get("created_at"),
-        },
-        "complete": len(jobs) > 0,
+        "source": source,
+        "complete": bool(jobs) and all(j.get("status") == "completed" and j.get("conclusion") for j in jobs),
         "evidence": {
-            "pr_selection": selection is not None,
-            "same_sha_success": attempt_history is not None,
+            "pr_selection": any(isinstance(v, dict) for row in rows for v in row.get("pr_selection", {}).values()),
+            "same_sha_success": any(isinstance(v, dict) for row in rows for v in row.get("same_sha_success_tests", {}).values()),
         },
         "jobs": rows,
     }
+    summary["classification"] = summarize(summary)
     Path(output).write_text(json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
-    print(f"full_failure_summary={output} jobs={len(rows)}")
+    print(f"full_failure_summary=written jobs={len(rows)}")
 
 
 def main(argv):
@@ -253,22 +445,22 @@ def main(argv):
     run.add_argument("--run-id", type=int, required=True)
     run.add_argument("--attempt", type=int, required=True)
     run.add_argument("--output", type=Path, required=True)
-    run.add_argument("--selection", type=Path, help="test -> selected|not_selected receipt")
-    run.add_argument("--attempt-history", type=Path, help="test -> true when it passed on the same SHA")
+    run.add_argument("--selection", type=Path, help="safe test ID -> PR selection and reproduction receipt")
+    run.add_argument("--attempt-history", type=Path, help="safe test ID -> failure and success execution records")
     report = sub.add_parser("report")
     report.add_argument("--summary", type=Path, required=True)
     report.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "collect":
-            selection = json.loads(args.selection.read_text(encoding="utf-8")) if args.selection else None
-            history = json.loads(args.attempt_history.read_text(encoding="utf-8")) if args.attempt_history else None
+            selection = decode(args.selection.read_bytes()) if args.selection else None
+            history = decode(args.attempt_history.read_bytes()) if args.attempt_history else None
             collect(args.run_id, args.attempt, args.output, selection, history)
             return 0
-        summary = json.loads(args.summary.read_text(encoding="utf-8"))
-        result = summarize(summary)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-        print(f"full_failure_report: cannot read or collect the summary: {exc}", file=sys.stderr)
+        summary = decode(args.summary.read_bytes())
+        result = summarize(summary, local_paths=True)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, Unavailable, subprocess.SubprocessError):
+        print("full_failure_report: cannot read or collect the summary", file=sys.stderr)
         return 1
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
@@ -281,6 +473,9 @@ def main(argv):
         for row in result["jobs"]:
             causes = ",".join(item["class"] for item in row["causes"])
             print(f"job={row['job_id']} primary={row['primary_class']} causes={causes}")
+            for item in row["causes"]:
+                if "changed_path" in item:
+                    print(f"changed_path={item['changed_path'] or 'unknown'}")
     return 0
 
 

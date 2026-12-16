@@ -1,10 +1,13 @@
 """Offline contract for the full-check failure report (no GitHub, no reruns)."""
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
 import subprocess
 import sys
+
+import pytest
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "full_failure_report.py"
@@ -19,6 +22,11 @@ def load():
     return module
 
 
+def execution(test, ident, attempt, result):
+    return {"test": test, "sha": "a" * 40, "run_id": 7, "attempt": attempt, "job_id": ident,
+            "environment": "e" * 64, "inputs": "d" * 64, "result": result, "executed": True}
+
+
 def job(job_id, name, tests=(), selection=None, passed=(), signatures=(), log=True):
     return {
         "job_id": job_id,
@@ -29,8 +37,17 @@ def job(job_id, name, tests=(), selection=None, passed=(), signatures=(), log=Tr
         "failed_tests": list(tests),
         "error_classes": ["AssertionError"] if tests else [],
         "infra_signatures": list(signatures),
-        "same_sha_success_tests": list(passed),
-        "pr_selection": selection or {},
+        "same_sha_success_tests": {
+            test: {"failure": execution(test, job_id, 1, "failed"), "success": execution(test, job_id + 100, 2, "passed")}
+            for test in passed
+        },
+        "pr_selection": {
+            test: {"status": status, "test": test, "sha": "a" * 40, "job_id": job_id, "run_id": 7, "attempt": 1,
+                   "base_sha": "b" * 40, "head_sha": "c" * 40, "inputs": "d" * 64,
+                   "path_digest": hashlib.sha256(b"scripts/example.py").hexdigest(),
+                   "base_result": "passed", "head_result": "same_failure", "reverted_result": "passed"}
+            for test, status in (selection or {}).items()
+        },
     }
 
 
@@ -62,7 +79,7 @@ def test_each_cause_is_kept_and_unknown_still_counts_once():
     assert report["unknown_share"] == 0.333
 
 
-def test_adjacent_success_is_not_flakiness_and_selected_test_is_interaction():
+def test_adjacent_success_and_selection_alone_are_not_causes():
     report = load().summarize(
         summary(
             job(20, "shard (1)", tests=["t/a.py::test_one"], passed=["t/a.py::test_other"]),
@@ -70,19 +87,18 @@ def test_adjacent_success_is_not_flakiness_and_selected_test_is_interaction():
         )
     )
     assert report["jobs"][0]["primary_class"] == "unknown"
-    assert report["jobs"][1]["causes"][0] == {
-        "class": "interaction",
-        "confidence": "confirmed",
-        "evidence": "selected_on_pr_still_failed",
-        "test": "t/b.py::test_two",
-    }
+    selected = report["jobs"][1]["causes"][0]
+    assert selected["class"] == "unknown" and selected["confidence"] == "unconfirmed"
+    assert selected["hypothesis"] == "interaction"
+    assert selected["test"] == "t/b.py::test_two"
 
 
 def test_derived_aggregate_is_excluded_but_standalone_aggregate_is_not():
     derived = load().summarize(
         summary(
             job(30, "shard (1)", tests=["t/a.py::test_one"]),
-            {"job_id": 31, "name": AGGREGATE, "conclusion": "failure", "steps": [GATE]},
+            {"job_id": 31, "name": AGGREGATE, "conclusion": "failure", "steps": [GATE],
+             "component_gate_verified": True},
         )
     )
     assert derived["derived_excluded"] == 1 and derived["units"] == 1
@@ -90,7 +106,7 @@ def test_derived_aggregate_is_excluded_but_standalone_aggregate_is_not():
         summary(job(30, "shard (1)", tests=["t/a.py::test_one"]),
                 {"job_id": 31, "name": AGGREGATE, "conclusion": "failure", "steps": [GATE]})
     )
-    assert standalone["units"] == 1
+    assert standalone["units"] == 2
     unproven = load().summarize(
         summary({"job_id": 32, "name": AGGREGATE, "conclusion": "failure", "steps": [GATE]})
     )
@@ -129,9 +145,10 @@ def test_no_units_has_no_share():
         summary(job(60, "shard (1)", tests=["t/a.py::test_one"]),
                 {"job_id": 61, "name": AGGREGATE, "conclusion": "failure", "steps": [GATE]})
     )
-    assert report["units"] == 1
+    assert report["units"] == 2
     empty = load().summarize(
-        summary({"job_id": 62, "name": AGGREGATE, "conclusion": "failure", "steps": [GATE]},
+        summary({"job_id": 62, "name": AGGREGATE, "conclusion": "failure", "steps": [GATE],
+                 "component_gate_verified": True},
                 job(63, "shard (1)", tests=["t/a.py::test_one"]))
     )
     assert empty["derived_excluded"] == 1 and empty["units"] == 1
@@ -157,7 +174,7 @@ def test_extract_keeps_only_closed_facts():
         "DesktopCabinetWorkspaceTests/testZ",
         "tests/contract/test_x.py::test_one",
         "tests/contract/test_z.py::test_three",
-        "tests/integration/test_b.py::test_four[repeatable read]",
+        "tests/integration/test_b.py::test_four[sha256:" + hashlib.sha256(b"repeatable read").hexdigest() + "]",
         "tests/unit/test_y.py::test_two",
     ]
     assert "AssertionError" in row["error_classes"] and "sqlalchemy.exc.DBAPIError" in row["error_classes"]
@@ -193,19 +210,196 @@ def test_missing_evidence_is_declared_not_guessed():
     assert confident["jobs"][0]["primary_class"] == "pr_gap"
 
 
-def test_jobs_pages_use_the_api_envelope():
-    pages = [
-        {"total_count": 2, "jobs": [{"id": 1, "run_attempt": 2}, {"id": 2, "run_attempt": 1}]},
-        {"total_count": 2, "jobs": [{"id": 3, "run_attempt": 2}]},
-    ]
-    rows = load().jobs_from_pages(pages, 2)
-    assert [row["id"] for row in rows] == [1, 3]
-    try:
-        load().jobs_from_pages([{"total_count": 0}], 2)
-    except ValueError as exc:
-        assert str(exc) == "jobs_page_invalid"
-    else:
-        raise AssertionError("a page without a jobs array was accepted")
+def test_raw_parameters_and_unknown_fields_never_enter_report():
+    mod = load()
+    log = "FAILED tests/t.py::test_a[MARKER - x] - AssertionError\nFAILED tests/t.py::test_a[MARKER - y]"
+    row = mod.extract(8, "MARKER", "failure", [{"name": "MARKER", "conclusion": "failure"}], log)
+    assert len(set(row["failed_tests"])) == 2
+    assert "MARKER" not in json.dumps(row)
+    row.update(infra_signatures=["MARKER"], failed_tests=["tests/t.py::test_a[MARKER]"])
+    value = summary(row)
+    value["source"]["extra"] = "MARKER"
+    assert "MARKER" not in json.dumps(mod.summarize(value))
+
+
+def test_parameter_identity_excludes_diagnostics_and_hash_like_literals():
+    mod = load()
+    node = "tests/t.py::test_a[one - [two]]"
+    encoded = mod.safe_test(node)
+    log = f"FAILED {node} - AssertionError: [123]\nFAILED {node}\nFAILED {encoded}"
+    row = mod.extract(1, "shard (1)", "failure", [], log)
+    assert sorted([encoded, mod.safe_test(encoded)]) == row["failed_tests"]
+    assert len(set(row["failed_tests"])) == 2
+    assert [c["test"] for c in mod.summarize(summary(row))["jobs"][0]["causes"]] == row["failed_tests"]
+
+
+def test_another_run_requires_an_observed_later_success():
+    mod = load()
+    test = "t/a.py::test_one"
+    item = job(1, "shard (1)", [test], passed=[test])
+    pair = item["same_sha_success_tests"][test]
+    pair["success"]["run_id"] = 8
+    assert mod.summarize(summary(item))["unknown_units"] == 1
+    pair["failure"]["completed_at"] = "2026-12-10T22:00:00Z"
+    pair["success"]["completed_at"] = "2026-12-10T21:00:00Z"
+    assert mod.summarize(summary(item))["unknown_units"] == 1
+    pair["success"]["completed_at"] = "2026-12-10T23:00:00Z"
+    assert mod.summarize(summary(item))["jobs"][0]["primary_class"] == "flaky"
+
+
+@pytest.mark.parametrize("field,bad", [("sha", "b" * 40), ("run_id", 8), ("attempt", True), ("run_attempt", 2)])
+def test_foreign_job_identity_is_rejected(field, bad):
+    with pytest.raises(ValueError, match="identity"):
+        load().summarize(summary(dict(job(1, "shard (1)"), **{field: bad})))
+
+
+@pytest.mark.parametrize("wrong", [{"attempt": 1}, {"sha": "f" * 40}, {"environment": "b" * 64},
+                                   {"inputs": "c" * 64}, {"executed": False}, {"test": "t/a.py::test_other"},
+                                   {"job_id": 1}, {"result": "skipped"}])
+def test_mismatched_execution_is_only_a_hypothesis(wrong):
+    test = "t/a.py::test_one"
+    item = job(1, "shard (1)", [test], passed=[test])
+    item["same_sha_success_tests"][test]["success"].update(wrong)
+    cause = load().summarize(summary(item))["jobs"][0]["causes"][0]
+    assert cause["class"] == "unknown" and cause["hypothesis"] == "flaky"
+
+
+def test_legacy_flags_cannot_confirm_executions_or_selection():
+    test = "t/a.py::test_one"
+    row = job(1, "shard (1)", [test])
+    row.update(pr_selection={test: "not_selected"}, same_sha_success_tests=[test])
+    result = load().summarize(summary(row))
+    assert result["unknown_units"] == 1 and result["jobs"][0]["primary_class"] == "unknown"
+
+
+def test_confirmed_causes_follow_time_then_class_order():
+    test = "t/a.py::test_one"
+    item = job(1, "shard (1)", [test], {test: "selected"}, signatures=["runner_disconnected"])
+    item["pr_selection"][test]["joint_only_failure"] = True
+    item["failure_order"] = {test: 2, "runner_disconnected": 1}
+    mod = load()
+    first = mod.summarize(summary(item))["jobs"][0]
+    assert first["primary_class"] == "infra"
+    assert [cause["class"] for cause in first["causes"]] == ["infra", "interaction"]
+    item["failure_order"][test] = 1
+    assert mod.summarize(summary(item))["jobs"][0]["primary_class"] == "interaction"
+
+
+def test_report_matches_only_local_git_change_by_digest(monkeypatch):
+    test = "t/a.py::test_one"
+    item = job(1, "shard (1)", [test], {test: "not_selected"})
+    mod = load()
+    calls = []
+
+    def diff(args, **kwargs):
+        calls.append(args)
+        return b"scripts/example.py\0other.py\0"
+
+    monkeypatch.setattr(mod.subprocess, "check_output", diff)
+    report = mod.summarize(summary(item))
+    assert "scripts/example.py" not in json.dumps(report)
+    report = mod.summarize(summary(item), local_paths=True)
+    assert calls[0][:2] == ["git", "diff"]
+    assert "b" * 40 in calls[0] and "c" * 40 in calls[0]
+    assert report["jobs"][0]["causes"][0]["changed_path"] == "scripts/example.py"
+
+
+def test_unverified_diff_cannot_confirm_pr_gap(monkeypatch):
+    mod = load()
+    test = "t/a.py::test_one"
+    item = job(1, "shard (1)", [test], {test: "not_selected"}, signatures=["runner_disconnected"])
+    monkeypatch.setattr(mod.subprocess, "check_output", lambda *args, **kwargs: b"other.py\0")
+    report = mod.summarize(summary(item), local_paths=True)
+    assert report["jobs"][0]["primary_class"] == "infra"
+    assert report["unknown_units"] == 1
+    assert report["jobs"][0]["causes"][1]["hypothesis"] == "pr_gap"
+
+
+def test_collect_projects_receipts_and_ignores_legacy_claims(tmp_path, monkeypatch):
+    mod = load()
+    test = "t/a.py::test_one"
+    item = job(1, "macOS Swift full", [test], {test: "not_selected"}, [test])
+    run = {"id": 7, "run_attempt": 1, "head_sha": "a" * 40, "name": "release-full",
+           "status": "completed", "path": ".github/workflows/release-full.yml", "head_branch": "master",
+           "event": "workflow_dispatch", "created_at": "2026-12-12T12:00:00Z"}
+    raw = {"id": 1, "name": item["name"], "status": "completed", "conclusion": "failure",
+           "run_id": 7, "head_sha": run["head_sha"], "run_attempt": 1,
+           "steps": [{"name": "MARKER", "conclusion": "failure"}]}
+
+    def fake(*args, **kwargs):
+        if args[0] == "repo":
+            return b'{"nameWithOwner":"yshishenya/graf"}'
+        if args[-1].endswith("/logs"):
+            return b"FAILED t/a.py::test_one - AssertionError: MARKER"
+        if "--paginate" in args:
+            return json.dumps([{"total_count": 1, "jobs": [raw]}]).encode()
+        return json.dumps(run).encode()
+
+    monkeypatch.setattr(mod, "gh_read", fake)
+    monkeypatch.setattr(mod.subprocess, "check_output", lambda args, **kwargs: fake(*args[1:]))
+    output = tmp_path / "snapshot.json"
+    mod.collect(7, 1, output, {test: "not_selected"}, {test: True})
+    report = mod.summarize(json.loads(output.read_bytes()))
+    assert report["evidence_complete"] is report["sc007_confirmed"] is False
+    assert report["jobs"][0]["primary_class"] == "unknown"
+    item["pr_selection"][test]["extra"] = "MARKER"
+    item["same_sha_success_tests"][test]["success"]["extra"] = "MARKER"
+    mod.collect(7, 1, output, item["pr_selection"], item["same_sha_success_tests"])
+    assert "MARKER" not in output.read_text()
+    summary_data = json.loads(output.read_bytes())
+    report = mod.summarize(summary_data)
+    assert report["evidence_complete"] is True
+    assert {r["class"] for r in report["jobs"][0]["causes"]} == {"flaky", "pr_gap"}
+    assert summary_data["classification"] == report
+
+
+def test_platform_annotations_required_for_lost_runner_and_derived_gate(tmp_path, monkeypatch):
+    mod = load()
+    run = dict(id=7, run_attempt=1, head_sha="a" * 40, name="release-full", status="completed",
+               path=".github/workflows/release-full.yml", head_branch="master", event="workflow_dispatch",
+               created_at="2026-12-12T12:00:00Z")
+    lost = dict(id=1, name="macOS Swift full", status="completed", conclusion="failure",
+                run_id=7, head_sha=run["head_sha"], run_attempt=1, steps=[])
+    gate = dict(lost, id=2, name=AGGREGATE, steps=[dict(GATE, status="completed")])
+    messages = {1: "The job was not acquired by Runner of type hosted even after multiple attempts.",
+                2: "Process completed with exit code 1."}
+
+    def fake(*args, **kwargs):
+        if args[0] == "repo":
+            return b'{"nameWithOwner":"yshishenya/graf"}'
+        assert args[0] == "api"
+        if args[-1].endswith("/logs"):
+            raise OSError()
+        if "/check-runs/" in args[-1]:
+            ident = int(args[-1].split("/check-runs/")[1].split("/")[0])
+            if "--paginate" in args:
+                return json.dumps([[dict(annotation_level="failure", path=".github", message=messages[ident])]])
+            return json.dumps(dict(id=ident, head_sha=run["head_sha"], output=dict(annotations_count=1)))
+        if "--paginate" in args:
+            return json.dumps([dict(total_count=2, jobs=[lost, gate])])
+        return json.dumps(run)
+
+    monkeypatch.setattr(mod, "gh_read", fake)
+    output = tmp_path / "summary.json"
+    mod.collect(7, 1, output)
+    result = json.loads(output.read_bytes())["classification"]
+    assert result["derived_excluded"] == result["units"] == result["by_class"]["infra"] == 1
+    assert result["logs_available"] == 0
+    messages.update({1: "MARKER", 2: "MARKER"})
+    mod.collect(7, 1, output)
+    assert "MARKER" not in output.read_text()
+    result = json.loads(output.read_bytes())["classification"]
+    assert result["units"] == result["unknown_units"] == 2
+
+
+def test_extra_failures_and_conflicting_aggregate_evidence_are_preserved():
+    item = job(1, "shard (1)", signatures=["runner_disconnected"])
+    item["steps"] *= 3
+    aggregate = job(2, AGGREGATE, tests=["t/a.py::test_one"])
+    aggregate["steps"] = [GATE]
+    result = load().summarize(summary(item, aggregate))
+    assert result["units"] == result["unknown_units"] == 2
+    assert [r["class"] for r in result["jobs"][0]["causes"]] == ["infra", "unknown", "unknown"]
 
 
 def test_additional_failed_step_stays_unknown():
@@ -230,3 +424,61 @@ def test_partial_evidence_cannot_confirm_acceptance():
     assert report["evidence_complete"] is False
     assert report["sc007_confirmed"] is False
     assert report["jobs"][0]["primary_class"] == "pr_gap"
+
+
+@pytest.mark.parametrize(("missing", "total", "passed"), [(1, 10, True), (21, 209, False), (1, 9, False)])
+def test_exact_threshold_and_duplicate_job(missing, total, passed):
+    rows = [job(i, "shard (1)", signatures=[] if i <= missing else ["runner_disconnected"])
+            for i in range(1, total + 1)]
+    value = summary(*rows, rows[-1])
+    value["evidence"] = {"pr_selection": True, "same_sha_success": True}
+    report = load().summarize(value)
+    assert (report["unknown_units"], report["units"]) == (missing, total)
+    assert report["sc007_confirmed"] is passed
+    value["jobs"].pop()
+    assert load().summarize(value)["sc007_confirmed"] is passed
+
+
+def test_conflicting_duplicate_cannot_turn_failure_into_success():
+    item = job(5, "shard (1)", signatures=["runner_disconnected"])
+    other = dict(item, conclusion="success")
+    for jobs in ((item, other), (other, item)):
+        result = load().summarize(summary(*jobs))
+        assert result["complete"] is False
+        assert result["units"] == result["unknown_units"] == 1
+        assert result["jobs"][0]["causes"][0]["evidence"] == "conflicting_job"
+
+
+@pytest.mark.parametrize("bad", ["missing_page", "other_attempt", "wrong_sha", "other_run", "duplicate", "no_jobs"])
+def test_collect_rejects_incomplete_or_unrelated_pages(tmp_path, monkeypatch, bad):
+    module = load()
+    run = {"id": 7, "run_attempt": 1, "head_sha": "a" * 40, "name": "release-full",
+           "status": "completed", "path": ".github/workflows/release-full.yml", "head_branch": "master",
+           "event": "workflow_dispatch", "created_at": "2026-12-12T12:00:00Z"}
+    first = {"id": 8, "run_attempt": 1, "run_id": 7, "head_sha": run["head_sha"],
+             "name": "macOS Swift full", "status": "completed", "conclusion": "success"}
+    second = dict(first, id=9)
+    second.update({"missing_page": {}, "other_attempt": {"run_attempt": 2}, "wrong_sha": {"head_sha": "b" * 40},
+                   "other_run": {"run_id": 10}, "duplicate": {"id": 8}, "no_jobs": {}}[bad])
+    pages = [{"total_count": 2, "jobs": [first]}]
+    if bad != "missing_page":
+        pages.append({"total_count": 2, "jobs": [second]})
+    if bad == "no_jobs":
+        pages[-1].pop("jobs")
+
+    def fake(args, **kwargs):
+        assert args[0] == "gh"
+        if args[1] == "repo":
+            return b'{"nameWithOwner":"yshishenya/graf"}'
+        assert args[1] == "api" and "rerun" not in args[-1]
+        return json.dumps(pages if "--paginate" in args else run).encode()
+
+    monkeypatch.setattr(module.subprocess, "check_output", fake)
+    output = tmp_path / "summary.json"
+    module.collect(7, 1, output, {}, {})
+    result = module.summarize(json.loads(output.read_bytes()))
+    assert result["complete"] is result["sc007_confirmed"] is False
+    assert result["evidence_complete"] is False
+    pages[:] = [{"total_count": 2, "jobs": [first]}, {"total_count": 2, "jobs": [dict(first, id=9)]}]
+    module.collect(7, 1, output)
+    assert module.summarize(json.loads(output.read_bytes()))["complete"] is True
