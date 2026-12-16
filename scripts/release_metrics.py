@@ -233,6 +233,10 @@ def full_runs(snapshot):
             created = parse_time(job.get("created_at"))
             started = parse_time(job.get("started_at"))
             finished = parse_time(job.get("completed_at"))
+            # GitHub can stamp started_at even when no runner took the job.
+            # Older snapshots omit runner_id and carry only the timestamps.
+            if "runner_id" in job and not failures.integer(job["runner_id"]):
+                started = None
             queue = minutes(created, started) if linked else None
             work = minutes(started, finished) if linked else None
             if queue is None or work is None:

@@ -321,6 +321,23 @@ def test_cancelled_component_does_not_confirm_success(report):
     assert row["total_minutes"] == 50
 
 
+@pytest.mark.parametrize("runner_id", [0, None, False, -1, "0"])
+def test_unconfirmed_runner_start_does_not_count_as_work(run, runner_id):
+    job = run["jobs"][0]
+    job.update(conclusion="cancelled", runner_id=runner_id, started_at=job["created_at"])
+    run["jobs"][1]["runner_id"] = 42
+    run["jobs"].pop()
+
+    ci = load().full_runs({"full_runs": [run]})
+    row = ci["runs"][0]
+    cancelled, retry = row["jobs"]
+    assert cancelled["conclusion"] == "cancelled"
+    assert cancelled["queue_minutes"] is None and cancelled["work_minutes"] is None
+    assert (retry["queue_minutes"], retry["work_minutes"]) == (0, 20)
+    assert ci["unknown"] == {"attempts": 0, "jobs": 1}
+    assert row["total_minutes"] == 50
+
+
 def test_negative_durations_are_unknown_and_zero_queue_is_real(run):
     run["attempts"][0]["finished_at"] = "2026-12-02T09:59:00Z"
     run["jobs"][0]["started_at"] = "2026-12-02T09:58:00Z"
