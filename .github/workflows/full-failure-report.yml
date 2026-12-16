@@ -5,7 +5,8 @@ name: full-failure-report
 # the analysed run, never reruns it, and never changes the driver's rerun rules.
 on:
   workflow_run:
-    workflows: ["release-full"]
+    # The token-dispatched Full has no completion event. Its parent watches it.
+    workflows: ["release-full", "master-full"]
     types: [completed]
     branches: [master]
   workflow_dispatch:
@@ -23,23 +24,55 @@ on:
 permissions:
   contents: read
   actions: read
-
-concurrency:
-  group: full-failure-report-${{ github.event.workflow_run.id || inputs.run_id }}-${{ github.event.workflow_run.run_attempt || inputs.attempt }}
-  cancel-in-progress: false
-
-env:
-  RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
-  ATTEMPT: ${{ github.event.workflow_run.run_attempt || inputs.attempt }}
+  checks: read
 
 jobs:
+  identify:
+    if: >-
+      github.repository == 'yshishenya/graf' && github.ref == 'refs/heads/master' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      targets: ${{ steps.find.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: ${{ github.event.workflow_run.name || 'manual' }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt || inputs.attempt }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          targets="$(python3 -I scripts/full_failure_report.py targets --workflow "$WORKFLOW" \
+            --run-id "$RUN_ID" --attempt "$ATTEMPT" --sha "$SOURCE_SHA")"
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
   summarize:
+    needs: identify
+    if: needs.identify.outputs.targets != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        source: ${{ fromJSON(needs.identify.outputs.targets) }}
+    concurrency:
+      group: full-failure-report-${{ matrix.source.run }}-${{ matrix.source.attempt }}
+      cancel-in-progress: false
+    env:
+      RUN_ID: ${{ matrix.source.run }}
+      ATTEMPT: ${{ matrix.source.attempt }}
+      SOURCE_SHA: ${{ matrix.source.sha }}
     name: Summarize failed full-check jobs
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
@@ -48,7 +81,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/full_failure_report.py collect \
+          python3 -I scripts/full_failure_report.py collect --sha "$SOURCE_SHA" \
             --run-id "$RUN_ID" --attempt "$ATTEMPT" \
             --output full-failure-summary.json
       - name: Classify without rerunning

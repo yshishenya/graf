@@ -1,10 +1,13 @@
 """Offline contract for the read-only release-path report."""
 
+import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
+import zipfile
 
 import pytest
 
@@ -58,6 +61,95 @@ def test_retry_and_missing_values_are_not_flattened(report):
     assert missing["conclusion"] == "cancelled"
     assert second["total_minutes"] is None  # unfinished run has no duration
     assert report["full_ci"]["unknown"] == {"attempts": 1, "jobs": 1}
+    assert first["attempts"][0]["diagnostic"]["status"] == "missing"
+    assert second["attempts"][0]["diagnostic"]["status"] == "pending"
+    assert not report["full_ci"]["diagnostics_complete"]
+    assert "diagnostic=missing" in load().text(report)
+
+
+@pytest.mark.parametrize("problem", [
+    "available", "missing", "expired", "duplicate", "foreign", "wrong_attempt", "bad_digest",
+    "bad_zip", "bad_schema", "missing_job", "extra_job", "unavailable", "incomplete", "wrong_workflow",
+    "mixed_jobs", "missing_log_state", "wrong_classification",
+])
+def test_observer_archive_is_bound_to_attempt_and_keeps_known_failures(tmp_path, monkeypatch, run, problem):
+    mod = load()
+    run["jobs"] = [dict(run["jobs"][0], job_id=77)]
+    run["attempts"] = run["attempts"][:1]
+    source = dict(repository="yshishenya/graf", run_id=9001, sha=run["sha"], workflow="release-full",
+                  attempt=2 if problem == "wrong_attempt" else 1, created_at="2026-12-02T10:00:00Z")
+    failed = dict(job_id=77, name=run["jobs"][0]["name"], conclusion="failure", log_available=True,
+                  failed_tests=["tests/t.py::test_x[MARKER]"])
+    summary = dict(schema_version=1, source=source, complete=problem != "incomplete",
+                   jobs=[] if problem == "missing_job" else [failed])
+    if problem == "extra_job":
+        summary["jobs"].append(dict(failed, job_id=78))
+    if problem == "mixed_jobs":
+        run["jobs"].append(dict(run["jobs"][0], conclusion="success"))
+    if problem == "missing_log_state":
+        failed.pop("log_available")
+    summary["classification"] = mod.failures.summarize(summary)
+    if problem == "wrong_classification":
+        summary["classification"]["unknown_units"] = 0
+    if problem == "bad_schema":
+        summary["schema_version"] = 10
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("full-failure-summary.json", json.dumps(summary))
+    raw = b"MARKER" if problem == "bad_zip" else archive.getvalue()
+    owner = dict(id=15, head_sha="a" * 40, head_branch="master", head_repository_id=9, repository_id=9)
+    artifact = dict(id=101, name="graf-full-failure-summary-9001-1", workflow_run=owner,
+                    expired=problem == "expired", expires_at="2099-12-10T01:00:00Z", size_in_bytes=len(raw),
+                    digest="sha256:" + hashlib.sha256(raw).hexdigest())
+    if problem == "bad_digest":
+        artifact["digest"] = "sha256:" + "e" * 64
+    observer = dict(id=15, name="full-failure-report", path=".github/workflows/full-failure-report.yml",
+                    event="workflow_run", head_branch="master", head_sha=owner["head_sha"],
+                    repository=dict(full_name="yshishenya/graf", id=9), status="completed", conclusion="success",
+                    head_repository=dict(full_name="yshishenya/graf", id=9))
+    if problem == "foreign":
+        observer["head_repository"]["full_name"] = "other/graf"
+    if problem == "wrong_workflow":
+        observer["path"] = ".github/workflows/other.yml"
+
+    def api(*args, **kwargs):
+        assert args[0] == "api" and "--method" not in args
+        url = args[-1]
+        if problem == "unavailable":
+            raise OSError("MARKER")
+        if url.endswith("/actions/artifacts/101/zip"):
+            return raw
+        if url.endswith("/actions/runs/15"):
+            return json.dumps(observer).encode()
+        assert "artifacts?name=graf-full-failure-summary-9001-1&" in url
+        rows = {"missing": [], "duplicate": [artifact, dict(artifact, id=102)]}.get(problem, [artifact])
+        return json.dumps(dict(total_count=len(rows), artifacts=rows)).encode()
+
+    monkeypatch.setattr(mod.failures, "gh_read", api)
+    snapshot = {"full_runs": [run]}
+    report = mod.build_report(snapshot, tmp_path, fetch_failures=True)
+    diag = report["full_ci"]["runs"][0]["attempts"][0]["diagnostic"]
+    assert diag["units"] == diag["unknown_units"] == 1
+    assert "MARKER" not in json.dumps(report)
+    assert report["full_ci"]["diagnostics_complete"] is (problem == "available")
+    if problem == "available":
+        assert diag["status"] == "available" and diag["artifact_id"] == 101
+        assert diag["logs_available"] == 1
+        assert diag["jobs"][0]["causes"][0]["evidence"] == "pr_selection_unconfirmed"
+        cached = mod.build_report(snapshot, tmp_path)["full_ci"]["runs"][0]["attempts"][0]["diagnostic"]
+        assert cached["status"] == "cached" and cached["units"] == 1
+        assert "MARKER" not in json.dumps(cached)
+        artifact["expired"] = True
+        live = mod.build_report(snapshot, tmp_path, fetch_failures=True)
+        assert live["full_ci"]["runs"][0]["attempts"][0]["diagnostic"]["status"] == "expired"
+    else:
+        assert diag["status"] == {
+            "expired": "expired", "missing": "missing", "duplicate": "duplicate", "unavailable": "unavailable",
+            "incomplete": "incomplete", "missing_job": "incomplete", "extra_job": "incomplete",
+            "mixed_jobs": "incomplete", "missing_log_state": "incomplete",
+        }.get(problem, "invalid")
+        assert "sc007_confirmed" not in diag or not diag["sc007_confirmed"]
+    assert all("MARKER" not in p.read_text() for p in tmp_path.rglob("*.json"))
 
 
 def test_driver_steps_and_substeps_come_from_the_journal(tmp_path, report):

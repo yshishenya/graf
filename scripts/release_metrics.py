@@ -10,16 +10,24 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import datetime
+import hashlib
+import io
 import json
 import math
+import os
 import re
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
+import zipfile
+import zlib
 
 
 # Use the driver's vocabulary even when launched with python -I.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release_timing as timing  # noqa: E402
+import full_failure_report as failures  # noqa: E402
 from release_timing import natural, require  # noqa: E402
 from release_ci_retry import SHARD, SINGLE_JOBS  # noqa: E402
 
@@ -232,7 +240,9 @@ def full_runs(snapshot):
             # A contradictory outcome does not invalidate known wall-clock times.
             if linked and row["status"] == "success" and job.get("conclusion") in ("failure", "cancelled", "timed_out"):
                 row["status"] = "unknown"
+            ident = job.get("job_id", job.get("id"))
             jobs.append({
+                "job_id": ident if linked and failures.integer(ident) and job.get("id", ident) == ident else None,
                 "attempt": number if natural(number) else None,
                 "name": job["name"] if job.get("name") in JOBS else "unknown",
                 "queue_minutes": queue,
@@ -359,17 +369,131 @@ def phase_seconds(invocation):
     return totals
 
 
-def build_report(snapshot, timings):
+def observer_archive(name):
+    repo = "yshishenya/graf"
+    api = f"repos/{repo}/actions"
+    data = failures.decode(failures.gh_read("api", f"{api}/artifacts?name={name}&per_page=100"))
+    rows = data["artifacts"]
+    require(isinstance(rows, list) and natural(data["total_count"]))
+    if data["total_count"] > 1 or len(rows) > 1:
+        return "duplicate", None
+    require(data["total_count"] == len(rows))
+    if not rows:
+        return "missing", None
+    artifact = rows[0]
+    require(artifact["name"] == name and failures.integer(artifact["id"]))
+    expiry = parse_time(artifact["expires_at"])
+    require(expiry is not None)
+    if artifact["expired"] is True or expiry <= datetime.datetime.now(datetime.timezone.utc):
+        return "expired", None
+    owner = artifact["workflow_run"]
+    require(artifact["expired"] is False and failures.integer(owner["id"]))
+    run = failures.decode(failures.gh_read("api", f"{api}/runs/{owner['id']}"))
+    require(
+        run["id"] == owner["id"] and run["name"] == "full-failure-report"
+        and run["path"] == ".github/workflows/full-failure-report.yml"
+        and run["event"] in ("workflow_run", "workflow_dispatch")
+        and run["status"] == "completed" and run["conclusion"] == "success"
+        and run["head_branch"] == owner["head_branch"] == "master"
+        and run["head_sha"] == owner["head_sha"] and re.fullmatch("[0-9a-f]{40}", run["head_sha"])
+        and run["repository"]["full_name"] == run["head_repository"]["full_name"] == repo
+        and run["repository"]["id"] == run["head_repository"]["id"]
+        == owner["repository_id"] == owner["head_repository_id"]
+    )
+    require(0 < artifact["size_in_bytes"] <= 2_000_000)
+    raw = failures.gh_read("api", f"{api}/artifacts/{artifact['id']}/zip")
+    require(len(raw) == artifact["size_in_bytes"] and artifact["digest"] == "sha256:" + hashlib.sha256(raw).hexdigest())
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        entry, = archive.infolist()
+        require(entry.filename == "full-failure-summary.json" and entry.file_size <= 2_000_000)
+        summary = failures.decode(archive.read(entry))
+    return "available", dict(artifact_id=artifact["id"], expires_at=artifact["expires_at"], summary=summary)
+
+
+def diagnostic(run, attempt, folder, fetch):
+    number = attempt["number"]
+    jobs = [job for job in run["jobs"] if job["attempt"] == number]
+    failed = [job for job in jobs if job["conclusion"] not in ("success", "skipped")]
+    ids = {job["job_id"] for job in failed}
+    known = len(ids) if failed and None not in ids else None
+    fallback = dict(units=known, unknown_units=known, logs_available=None, sc007_confirmed=False)
+    if attempt["status"] in ("in_progress", "queued", "waiting", "pending", "requested"):
+        return dict(fallback, status="pending")
+    name = f"graf-full-failure-summary-{run['run_id']}-{number}"
+    path = folder / f"{name}.json"
+    try:
+        require(not folder.parent.is_symlink() and not folder.is_symlink())
+        if fetch:
+            status, record = observer_archive(name)
+            if record is None:
+                return dict(fallback, status=status)
+        else:
+            if not path.exists():
+                return dict(fallback, status="missing")
+            require(not path.is_symlink() and path.is_file() and path.stat().st_size <= 2_000_000)
+            record = failures.decode(path.read_bytes())
+            status = "cached"
+        require(failures.integer(record["artifact_id"]))
+        if parse_time(record["expires_at"]) <= datetime.datetime.now(datetime.timezone.utc):
+            return dict(fallback, status="expired")
+        summary = record["summary"]
+        source = summary["source"]
+        require(source["repository"] == "yshishenya/graf" and source["sha"] == run["sha"]
+                and source["run_id"] == run["run_id"] and source["attempt"] == number
+                and parse_time(source["created_at"]))
+        result = failures.summarize(summary)
+        observed = {job["job_id"]: job for job in summary["jobs"]}
+        if (not result["complete"] or attempt["status"] == "unknown" or not jobs
+                or len({job["job_id"] for job in jobs}) != len(jobs)
+                or any(job["job_id"] is None or job["conclusion"] == "unknown" for job in jobs)
+                or len(observed) != len(summary["jobs"]) or ids != set(observed)
+                or any(not isinstance(job.get("log_available"), bool) for job in observed.values())
+                or (attempt["status"] == "success" and observed)
+                or (attempt["status"] == "failure" and not observed)
+                or any(observed[job["job_id"]]["name"] != job["name"]
+                       or observed[job["job_id"]]["conclusion"] != job["conclusion"] for job in failed)):
+            return dict(fallback, status="incomplete")
+        if "classification" not in summary:
+            return dict(result, status="incomplete", sc007_confirmed=False)
+        require(summary["classification"] == result)
+        if fetch:
+            # Cache only closed fields. Recompute the classification on every read.
+            safe = failures.safe_summary(summary)
+            require(safe["classification"] == result)
+            folder.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                staged = Path(tmp) / path.name
+                staged.write_text(json.dumps(dict(record, summary=safe)), encoding="utf-8")
+                os.replace(staged, path)
+        return dict(result, status=status, artifact_id=record["artifact_id"],
+                    sc007_confirmed=fetch and result["sc007_confirmed"])
+    except (OSError, subprocess.SubprocessError, failures.Unavailable):
+        return dict(fallback, status="unavailable")
+    except (AttributeError, KeyError, TypeError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error):
+        return dict(fallback, status="invalid")
+
+
+def build_report(snapshot, timings, *, fetch_failures=False):
     path = release_path(snapshot)
     driver = driver_measurements(timings)
     recorded = {inv["version"] for inv in driver["invocations"]}
     versions = {release["tag"].removeprefix("v") for release in path["releases"]}
     driver["missing_versions"] = sorted(versions - recorded)
     driver["missing_journals"] = len(driver["missing_versions"])
+    full = full_runs(snapshot)
+    folder = Path(timings or ".") / ".dev" / "full-failure"
+    complete = bool(full["runs"]) and not full["unknown"]["attempts"]
+    for run in full["runs"]:
+        for attempt in run["attempts"]:
+            detail = diagnostic(run, attempt, folder, fetch_failures)
+            attempt["diagnostic"] = detail
+            if detail["status"] != "available":
+                complete = False
+    full["diagnostics_complete"] = complete
     return {
         "schema_version": 1,
         "release_path": path,
-        "full_ci": full_runs(snapshot),
+        "full_ci": full,
         "driver": driver,
     }
 
@@ -402,8 +526,11 @@ def text(report):
         total = "нет данных" if run["total_minutes"] is None else run["total_minutes"]
         lines.append(f"full_run={run['run_id']} sha={run['sha']} attempts={len(run['attempts'])} total_minutes={total}")
         for attempt in run["attempts"]:
+            detail = attempt["diagnostic"]
             lines.append(
                 f"attempt={attempt['number']} status={attempt['status']} duration_minutes={display(attempt['duration_minutes'])}"
+                f" diagnostic={detail['status']} units={display(detail['units'])}"
+                f" unknown={display(detail['unknown_units'])} logs={display(detail['logs_available'])}"
             )
         for job in run["jobs"]:
             queue = "нет данных" if job["queue_minutes"] is None else job["queue_minutes"]
@@ -442,11 +569,12 @@ def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("--snapshot", type=Path, required=True)
     parser.add_argument("--timings", default=".")
+    parser.add_argument("--fetch-failures", action="store_true", help="refresh observer artifacts from GitHub")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
         snapshot = json.loads(args.snapshot.read_text(encoding="utf-8"), object_pairs_hook=timing.unique_fields)
-        report = build_report(snapshot, args.timings)
+        report = build_report(snapshot, args.timings, fetch_failures=args.fetch_failures)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         print("release_metrics: cannot read snapshot or journal", file=sys.stderr)
         return 1

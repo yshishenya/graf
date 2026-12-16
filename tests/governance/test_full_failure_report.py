@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "full_failure_report.py"
@@ -20,6 +21,44 @@ def load():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def test_both_observer_paths_use_only_trusted_code_and_read_permissions():
+    path = SCRIPT.parents[1] / ".github/workflows/full-failure-report.yml"
+    workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+    trigger = workflow["on"]["workflow_run"]
+    assert set(trigger["workflows"]) == {"release-full", "master-full"}
+    assert trigger["branches"] == ["master"] and trigger["types"] == ["completed"]
+    assert workflow["permissions"] == {"contents": "read", "actions": "read", "checks": "read"}
+    assert "refs/heads/master" in workflow["jobs"]["identify"]["if"]
+    observer = workflow["jobs"]["summarize"]
+    assert observer["needs"] == "identify"
+    assert observer["steps"][-1]["with"]["retention-days"] == "90"
+    for job_spec in workflow["jobs"].values():
+        checkout = job_spec["steps"][0]["with"]
+        assert checkout["ref"] == "${{ github.sha }}" and checkout["persist-credentials"] == "false"
+
+
+def test_master_observer_links_failed_and_passed_attempts_without_reruns(monkeypatch):
+    mod = load()
+    sha = "b" * 40
+    monkeypatch.setattr(mod.proof, "state", lambda repo, head: dict(state="passed", run_id=99, attempt=3))
+    assert mod.targets("master-full", 88, 1, sha) == [
+        dict(run=99, attempt=i, sha=sha) for i in (1, 2, 3)
+    ]
+    assert mod.targets("release-full", 77, 2, sha) == [dict(run=77, attempt=2, sha=sha)]
+    monkeypatch.setattr(mod.proof, "state", lambda repo, head: dict(state="absent"))
+    runs = [dict(id=77, run_attempt=1, actor=dict(login="operator"))]
+    monkeypatch.setattr(mod, "gh_read", lambda *args: json.dumps(dict(total_count=len(runs), workflow_runs=runs)))
+    assert mod.targets("master-full", 88, 1, sha) == []
+    runs.append(dict(id=100, run_attempt=1, actor=dict(login="github-actions[bot]"), status="completed",
+                     event="workflow_dispatch", head_branch="master", head_sha=sha, path=mod.proof.WORKFLOW_PATH))
+    assert mod.targets("master-full", 88, 1, sha) == [dict(run=100, attempt=1, sha=sha)]
+    runs.append(dict(runs[-1], id=101))
+    with pytest.raises(ValueError):
+        mod.targets("master-full", 88, 1, sha)
+    with pytest.raises(ValueError):
+        mod.targets("master-full", 88, 1, "bad")
 
 
 def execution(test, ident, attempt, result):
@@ -414,6 +453,43 @@ def test_additional_failed_step_stays_unknown():
     assert [item["class"] for item in report["jobs"][0]["causes"]] == ["pr_gap", "unknown"]
     assert report["unknown_units"] == 1
     assert report["sc007_confirmed"] is False
+    row["pr_selection"].clear()
+    row["failed_tests"].clear()
+    causes = load().summarize(summary_value)["jobs"][0]["causes"]
+    assert [c["evidence"] for c in causes] == ["no_evidence", "additional_failed_step"]
+
+
+def test_observer_waits_for_delayed_log_only_on_matching_sha(tmp_path, monkeypatch):
+    mod = load()
+    run = dict(id=7, run_attempt=1, head_sha="a" * 40, name="release-full", status="completed",
+               path=".github/workflows/release-full.yml", head_branch="master", event="workflow_dispatch",
+               created_at="2026-12-12T12:00:00Z")
+    item = dict(id=1, name="macOS Swift full", status="completed", conclusion="failure",
+                run_id=7, head_sha=run["head_sha"], run_attempt=1, steps=[dict(name="test", conclusion="failure")])
+    calls = []
+
+    def fake(*args, **kwargs):
+        if args[0] == "repo":
+            return b'{"nameWithOwner":"yshishenya/graf"}'
+        assert args[0] == "api"
+        if args[-1].endswith("/logs"):
+            calls.append(args[-1])
+            if len(calls) == 1:
+                raise OSError()
+            return b"FAILED tests/t.py::test_x[MARKER] - ValueError"
+        if "--paginate" in args:
+            return json.dumps([dict(total_count=1, jobs=[item])])
+        return json.dumps(run)
+
+    monkeypatch.setattr(mod, "gh_read", fake)
+    monkeypatch.setattr(mod.time, "sleep", lambda delay: None)
+    output = tmp_path / "summary.json"
+    with pytest.raises(ValueError):
+        mod.collect(7, 1, output, expected_sha="b" * 40)
+    assert not calls and not output.exists()
+    mod.collect(7, 1, output, expected_sha=run["head_sha"])
+    assert len(calls) == 2 and "MARKER" not in output.read_text()
+    assert json.loads(output.read_bytes())["classification"]["logs_available"] == 1
 
 
 def test_partial_evidence_cannot_confirm_acceptance():

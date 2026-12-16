@@ -19,11 +19,13 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 
 CLASSES = ("pr_gap", "interaction", "flaky", "infra", "unknown")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import release_sha_proof as proof  # noqa: E402
 from release_ci_retry import (  # noqa: E402
     AGGREGATE, GATE_STEP, INFRA, SHARD, SINGLE_JOBS, Unavailable, decode, get_jobs, get_notes, integer,
     classify_job as platform_verdict,
@@ -181,11 +183,11 @@ def classify_job(job, components_failed, source, diffs):
             causes.append(cause("unknown", "unconfirmed", "unlisted_signature"))
     for test in tests:
         causes.extend(test_causes(job, source, test, diffs))
-    for index in range(1, len(steps or [])):
-        causes.append(dict(cause("unknown", "unconfirmed", "additional_failed_step"), step=index + 1))
     if not causes:
         reason = "log_unavailable" if not job.get("log_available", True) else "no_evidence"
         causes.append(cause("unknown", "unconfirmed", reason))
+    for index in range(1, len(steps or [])):
+        causes.append(dict(cause("unknown", "unconfirmed", "additional_failed_step"), step=index + 1))
     confirmed = [row for row in causes if row["confidence"] == "confirmed"]
     order = job.get("failure_order", {})
     confirmed.sort(key=lambda row: CLASSES.index(row["class"]))
@@ -381,7 +383,59 @@ def attach_evidence(row, source, selection, history):
             row.setdefault("same_sha_success_tests", {})[test] = True
 
 
-def collect(run_id, attempt, output, selection=None, attempt_history=None):
+def safe_summary(summary):
+    """Project downloaded or local data onto the same fields the observer emits."""
+    result = summarize(summary)
+    source = result["source"]
+    rows = []
+    for job in summary["jobs"]:
+        row = extract(job["job_id"], job["name"], job["conclusion"], job.get("steps", []), None)
+        row["log_available"] = job.get("log_available") is True
+        row["failed_tests"] = sorted({safe_test(test, stored=True) for test in job.get("failed_tests", [])})
+        row["infra_signatures"] = [code for code in job.get("infra_signatures", []) if code in INFRA]
+        if job.get("component_gate_verified") is True:
+            row["component_gate_verified"] = True
+        order = job.get("failure_order", {})
+        row["failure_order"] = {key: order[key] for key in row["failed_tests"] + row["infra_signatures"]
+                                if integer(order.get(key))}
+        attach_evidence(row, source, job.get("pr_selection", {}), job.get("same_sha_success_tests", {}))
+        rows.append(row)
+    evidence = {key: summary.get("evidence", {}).get(key) is True for key in ("pr_selection", "same_sha_success")}
+    safe = dict(schema_version=1, source=source, complete=result["complete"], jobs=rows, evidence=evidence)
+    safe["classification"] = summarize(safe)
+    return safe
+
+
+def targets(workflow, run_id, attempt, sha):
+    """Follow the F304 reservation, including each earlier failed attempt."""
+    if not integer(run_id) or not integer(attempt) or not proof.SHA.fullmatch(sha):
+        raise ValueError("invalid_target")
+    if workflow == "release-full":
+        return [dict(run=run_id, attempt=attempt, sha=sha)]
+    if workflow != "master-full":
+        raise ValueError("unexpected_workflow")
+    state = proof.state("yshishenya/graf", sha)
+    if state["state"] == "absent":
+        # A failed reservation leaves no lock. A superseded push starts no run.
+        data = decode(gh_read("api", "repos/yshishenya/graf/actions/workflows/release-full.yml/runs"
+                                     f"?head_sha={sha}&per_page=100"))
+        if data["total_count"] != len(data["workflow_runs"]):
+            raise ValueError("incomplete_full_list")
+        candidates = [r for r in data["workflow_runs"] if r["actor"]["login"] == "github-actions[bot]"]
+        if not candidates:
+            return []
+        run, = candidates
+        if (run["head_sha"] != sha or run["head_branch"] != "master" or run["status"] != "completed"
+                or run["event"] != "workflow_dispatch" or run["path"] != proof.WORKFLOW_PATH):
+            raise ValueError("unresolved_full")
+        state = dict(state="failed", run_id=run["id"], attempt=run["run_attempt"])
+    if (state["state"] not in ("passed", "failed") or not integer(state["run_id"])
+            or not integer(state["attempt"]) or state["attempt"] > proof.MAX_RUN_ATTEMPTS):
+        raise ValueError("unresolved_full")
+    return [dict(run=state["run_id"], attempt=i, sha=sha) for i in range(1, state["attempt"] + 1)]
+
+
+def collect(run_id, attempt, output, selection=None, attempt_history=None, expected_sha=None):
     repo = decode(gh_read("repo", "view", "--json", "nameWithOwner"))["nameWithOwner"]
     if repo != "yshishenya/graf" or not integer(run_id) or not integer(attempt):
         raise ValueError("source_mismatch")
@@ -392,6 +446,7 @@ def collect(run_id, attempt, output, selection=None, attempt_history=None):
         or run["path"] != ".github/workflows/release-full.yml" or run["head_branch"] != "master"
         or run["event"] != "workflow_dispatch" or run["name"] != "release-full"
         or not re.fullmatch("[0-9a-f]{40}", run["head_sha"])
+        or (expected_sha and run["head_sha"] != expected_sha)
         or not utc(run["created_at"])
     ):
         raise ValueError("attempt_mismatch")
@@ -406,11 +461,18 @@ def collect(run_id, attempt, output, selection=None, attempt_history=None):
     failed = [job for job in jobs if job.get("conclusion") not in {"success", "skipped"}]
     rows = []
     for job in failed:
-        try:
-            raw = gh_read("api", f"repos/{repo}/actions/jobs/{job['id']}/logs")
-            log = raw.decode("utf-8", errors="replace")
-        except (subprocess.SubprocessError, OSError):
-            log = None
+        # GitHub can finish the run before its logs are downloadable.
+        log = None
+        for delay in (0, 5, 15) if expected_sha and job.get("steps") else (0,):
+            if delay:
+                time.sleep(delay)
+            try:
+                raw = gh_read("api", f"repos/{repo}/actions/jobs/{job['id']}/logs")
+                log = raw.decode("utf-8", errors="replace")
+                if log:
+                    break
+            except (subprocess.SubprocessError, OSError):
+                continue
         row = extract(job["id"], job["name"], job.get("conclusion"), job.get("steps") or [], log)
         if not log or job["name"] == AGGREGATE or row["infra_signatures"]:
             try:
@@ -441,10 +503,16 @@ def collect(run_id, attempt, output, selection=None, attempt_history=None):
 def main(argv):
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
+    identify = sub.add_parser("targets")
+    identify.add_argument("--workflow", choices=("master-full", "release-full", "manual"), required=True)
+    identify.add_argument("--run-id", type=int, required=True)
+    identify.add_argument("--attempt", type=int, required=True)
+    identify.add_argument("--sha", required=True)
     run = sub.add_parser("collect")
     run.add_argument("--run-id", type=int, required=True)
     run.add_argument("--attempt", type=int, required=True)
     run.add_argument("--output", type=Path, required=True)
+    run.add_argument("--sha")
     run.add_argument("--selection", type=Path, help="safe test ID -> PR selection and reproduction receipt")
     run.add_argument("--attempt-history", type=Path, help="safe test ID -> failure and success execution records")
     report = sub.add_parser("report")
@@ -452,14 +520,24 @@ def main(argv):
     report.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.command == "targets":
+            sha, workflow = args.sha, args.workflow
+            if workflow == "manual":
+                if not integer(args.run_id):
+                    raise ValueError("invalid_run")
+                sha = decode(gh_read("api", f"repos/yshishenya/graf/actions/runs/{args.run_id}"))["head_sha"]
+                workflow = "release-full"
+            print(json.dumps(targets(workflow, args.run_id, args.attempt, sha), separators=(",", ":")))
+            return 0
         if args.command == "collect":
             selection = decode(args.selection.read_bytes()) if args.selection else None
             history = decode(args.attempt_history.read_bytes()) if args.attempt_history else None
-            collect(args.run_id, args.attempt, args.output, selection, history)
+            collect(args.run_id, args.attempt, args.output, selection, history, args.sha)
             return 0
         summary = decode(args.summary.read_bytes())
         result = summarize(summary, local_paths=True)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, Unavailable, subprocess.SubprocessError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError,
+            Unavailable, proof.ProofError, subprocess.SubprocessError):
         print("full_failure_report: cannot read or collect the summary", file=sys.stderr)
         return 1
     if args.json:
