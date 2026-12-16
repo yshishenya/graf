@@ -367,10 +367,13 @@ def test_workflow_gates(capsys, case):
 def test_workflow_names_and_matrix(capsys):
     g = Github()
     wf = (ROOT / ".github/workflows/release-full.yml").read_text()
+    assert "name: Ubuntu postgres parallel shard (${{ matrix.shard }})\n" in wf
+    for name in {j["name"] for j in g.jobs} | {GATE}:
+        if not name.startswith("Ubuntu postgres parallel shard ("):
+            assert f"name: {name}\n" in wf
+    # F299 also accepts archives produced before job names carried indices.
     for j in g.jobs[3:11]:
         j["name"] = "Ubuntu postgres parallel shard"
-    for name in {j["name"] for j in g.jobs} | {GATE}:
-        assert f"name: {name}\n" in wf
     assert "shard: [0, 1, 2, 3, 4, 5, 6, 7]" in wf
     assert g.invoke(capsys)[1] == "runner_not_acquired"
     del g.jobs[3]

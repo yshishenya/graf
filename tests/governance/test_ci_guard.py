@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -223,6 +224,73 @@ def _f301():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def test_f301_historical_replay_preserves_job_and_parameter_identity():
+    replay = json.loads((ROOT / "tests/governance/fixtures/f301/pr-replay.json").read_text())
+    baseline = json.loads((ROOT / "specs/301-release-ci-reliability/baseline-classification.json").read_text())
+    jobs = {job["job_id"]: job for job in baseline["jobs"]}
+    events = replay["events"]
+    keys = set()
+    for event in events + [events[0]]:
+        job = jobs[event["job_id"]]
+        assert (event["run_id"], event["attempt"], event["head_sha"]) == (job["run_id"], job["attempt"], job["sha"])
+        test = event["test"]
+        assert test.startswith(event["file"] + "::")
+        assert re.fullmatch(r"[^\[\]]+(?:\[sha256:[0-9a-f]{64}\])?", test)
+        keys.add((event["run_id"], event["attempt"], event["job_id"], test))
+
+    assert len(keys) == len(events) == 90
+    # Independently recovered keys from Full jobs, including the truncated snapshot parameter.
+    assert hashlib.sha256(json.dumps(sorted(keys)).encode()).hexdigest() == (
+        "06989ba9462fc378dcac67e6109b6a5d85af8f4ab2f659fb31e5e051d5edee49"
+    )
+    for job_id in (131266024797, 131269029463):
+        cases = [test for _, _, job, test in keys if job == job_id]
+        assert len(cases) == 13
+        assert len({test.partition("[")[0] for test in cases}) == 7
+
+
+def test_f301_replay_counts_only_complete_files():
+    replay = json.loads((ROOT / "tests/governance/fixtures/f301/pr-replay.json").read_text())
+    pairs = replay["pairs"]
+    inputs = sorted((pr, pair["base"], pair["head"]) for pr, pair in pairs.items())
+    assert hashlib.sha256(json.dumps(inputs).encode()).hexdigest() == (
+        "7c29dbbdd2708726178b4ef62ea136bb623d8a5187d480a1e7bc597a8e9bc005"
+    )
+    events = replay["events"]
+    files = {row["file"]: row for row in replay["files"]}
+    assert set(files) == set(_f301().CONTROL_FILES) == {e["file"] for e in events}
+    assert len(files) == len(replay["files"]) == 32
+    for event in events:
+        assert all(str(pr) in pairs for pr in event["candidate_prs"])
+        assert event["executed"] is None and event["caught"] is None
+        if event["availability"] == "reproducible":
+            assert event["controlled_pr"] in event["candidate_prs"]
+            assert event["evidence"] in {"local_three_step", "local_pair_plus_frozen_test"}
+            assert event["grade"] == "hypothesis"
+            assert isinstance(event["selected"], bool) or event["selection_error"]
+        else:
+            assert event["availability"] == "unavailable" and event["evidence"]
+    for file, row in files.items():
+        cases = [e for e in events if e["file"] == file]
+        available = all(e["availability"] == "reproducible" for e in cases)
+        assert len(cases) == row["events"]
+        assert row["status"] == ("reproducible" if available else "unavailable")
+        assert row["trial_ceiling"] == (available and all(e["selected"] for e in cases))
+    matched = [e for e in events if e["availability"] == "reproducible"]
+    assert replay["summary"] == {
+        "events": len(events),
+        "jobs": len({e["job_id"] for e in events}),
+        "attempts": len({(e["run_id"], e["attempt"]) for e in events}),
+        "files": len(files),
+        "reproducible": len(matched),
+        "unavailable": len(events) - len(matched),
+        "selected_reproducible": sum(e["selected"] is True for e in matched),
+        "causal_ceiling_files": sum(row["status"] == "reproducible" for row in files.values()),
+        "trial_ceiling_files": sum(row["trial_ceiling"] for row in files.values()),
+        "confirmed_files": 0,
+    }
 
 
 def test_f301_known_areas_select_their_control_files():

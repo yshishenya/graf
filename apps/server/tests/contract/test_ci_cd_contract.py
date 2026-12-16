@@ -937,6 +937,7 @@ git() { record git "$@"; }
     scanner.chmod(0o755)
     result = run("bash", "-c", wrappers + body, cwd=tmp_path, env={
         "RUNNER_TEMP": str(tmp_path), "REQUESTED_SHA": "a" * 40, "GITHUB_RUN_ID": "123",
+        "GITHUB_RUN_ATTEMPT": "2", "CANDIDATE_ID": "rc-123",
         "TEST_PYTHON": sys.executable, "TEST_FAILURE": failure,
     })
     commands = (tmp_path / "commands").read_text().splitlines()
@@ -950,6 +951,8 @@ git() { record git "$@"; }
     assert not [command for command in commands if "run_local_postgres_tests.sh" in command]
     assert result.returncode == (17 if failure else 0), result.stdout
     terminal = json.loads((tmp_path / "server-static-result.json").read_text())
+    assert terminal["part"] == "server-static"
+    assert terminal["candidate_id"] == "rc-123" and terminal["run_attempt"] == "2"
     assert terminal["component"] == "server"
     assert terminal["status"] == ("failed" if failure else "passed")
     if failure:
@@ -1088,38 +1091,31 @@ def test_release_full_artifacts_and_aggregate_prove_shard_coverage() -> None:
     assert "server-shard-${{ matrix.shard }}-result.json" in shard_upload["with"]["path"]
     assert "parallel-full-nodeids-${{ matrix.shard }}.txt" in shard_upload["with"]["path"]
     assert "shard-nodeids-${{ matrix.shard }}.txt" in shard_upload["with"]["path"]
-    download = next(step for step in jobs["aggregate"]["steps"] if step.get("uses") == "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333")
-    assert download["with"]["merge-multiple"] == "true"
-    assert download["with"]["pattern"] == "graf-full-component-*-${{ needs.reserve.outputs.artifact_key }}-*"
-
+    components = [name for name in uploads if name.startswith("graf-full-component-")]
+    assert len(components) == 4
+    assert all(name.endswith("-attempt-${{ github.run_attempt }}") for name in components)
+    assert jobs["server-parallel"]["name"] == "Ubuntu postgres parallel shard (${{ matrix.shard }})"
     proof = release_full_step_run(jobs, "aggregate", "Validate component results and emit authoritative evidence")
-    for marker in (
-        "server-static-result.json",
-        "server-phases-result.json",
-        "server-shard-0-result.json",
-        "server-shard-3-result.json",
-        "server-shard-7-result.json",
-        "macos-result.json",
-        "shard coverage evidence missing for shard",
-        "shards collected different test sets",
-        "shard union does not cover the full parallel test set",
-        "shard union repeats test cases",
-    ):
-        assert marker in proof, marker
-    assert 'for index in range(8):' in proof
+    assert proof.index('python3 scripts/full_component_attempts.py "$component_dir"') < proof.index("emit-ci-evidence.py")
+    for index in range(8):
+        assert f"server-shard-{index}-result.json" in proof
+        for kind in ("parallel-full", "shard"):
+            assert f"$component_dir/test-timings/{kind}-nodeids-{index}.txt" in proof
 
 
 def test_release_full_python_heredocs_compile_after_yaml_stripping() -> None:
     """Блоки python внутри workflow обязаны компилироваться после снятия отступа YAML."""
     jobs = release_full_jobs()
-    compiled = 0
+    compiled = set()
     for job_name, job in jobs.items():
         for step in job.get("steps", []):
             script = str(step.get("run", ""))
             for body in re.findall(r"<<'PY'\n(.*?)\n\s*PY\b", script, re.S):
                 compile(body, f"{job_name}/{step.get('name')}", "exec")
-                compiled += 1
-    assert compiled >= 7
+                compiled.add(job_name)
+    assert compiled == {"reserve", "server-static", "server-phases", "server-parallel", "macos-full", "aggregate"}
+    collector = ROOT / "scripts/full_component_attempts.py"
+    compile(collector.read_bytes(), str(collector), "exec")
 
 
 @pytest.mark.parametrize("evidence", [True, False])
@@ -1146,6 +1142,7 @@ python3() { command "$TEST_PYTHON" "$@"; }
 '''
     result = run("bash", "-c", wrappers + body, cwd=tmp_path, env={
         "RUNNER_TEMP": str(tmp_path), "REQUESTED_SHA": "a" * 40, "GITHUB_RUN_ID": "123",
+        "GITHUB_RUN_ATTEMPT": "2", "CANDIDATE_ID": "rc-123",
         "GRAF_TEST_REPORT_DIR": str(tmp_path / "test-timings"),
         "EVIDENCE": "1" if evidence else "0", "TEST_PYTHON": sys.executable,
     })
@@ -1157,9 +1154,17 @@ python3() { command "$TEST_PYTHON" "$@"; }
     assert value["skipped_gates"] == []
     assert value["requested_sha"] == "a" * 40
     assert value["observed_sha_start"] == value["observed_sha_end"] == "a" * 40
+    assert value["part"] == "server-shard-2"
+    assert value["candidate_id"] == "rc-123" and value["run_attempt"] == "2"
     if evidence:
+        import hashlib
+
         assert result.returncode == 0, result.stdout
         assert value["status"] == "passed"
+        assert value["coverage"] == {
+            str(path.relative_to(tmp_path)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in (tmp_path / "test-timings").glob("*.txt")
+        }
     else:
         assert result.returncode != 0, result.stdout
         assert value["status"] == "failed"
@@ -1523,7 +1528,8 @@ def test_github_full_workflow_is_manual_exact_sha_and_metadata_only() -> None:
     assert "ref: ${{ inputs.requested_sha }}" in workflow
     assert '[[ "${master_sha,,}" == "${REQUESTED_SHA,,}" ]]' in workflow
     assert "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" in workflow
-    assert "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333" in workflow
+    assert "merge-multiple:" not in workflow
+    assert "python3 scripts/full_component_attempts.py" in workflow
     assert "candidate_already_reserved" in workflow
     assert "graf-full-lock-${{ steps.identity.outputs.artifact_key }}" in workflow
     assert "graf-full-ci-${{ needs.reserve.outputs.artifact_key }}" in workflow
@@ -1539,7 +1545,6 @@ def test_github_full_workflow_is_manual_exact_sha_and_metadata_only() -> None:
         "server-shard-2-result.json", "server-shard-3-result.json",
         "macos-result.json",
     ):
-        assert f'"{result}":' in workflow, result
         assert f'--artifact "{result.removesuffix(".json")}=$component_dir/{result}"' in workflow, result
     assert "timeout-minutes: 10" in workflow
     assert "timeout-minutes: 45" in workflow

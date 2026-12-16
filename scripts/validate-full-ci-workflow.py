@@ -32,20 +32,13 @@ RESULT_FILES = (
     "server-shard-7-result.json",
     "macos-result.json",
 )
-# The parts may only prove completeness together, so the aggregating job must
-# keep every one of these fail-closed coverage checks.
-COVERAGE_PROOF = (
-    # Artifacts keep the upload layout, so the coverage files arrive under
-    # test-timings/.  A flat-directory lookup silently misses them and the
-    # aggregate fails after a full, expensive release run.
-    'by_name = {path.name: path for path in root.rglob("*") if path.is_file()}',
-    'by_name.get(f"parallel-full-nodeids-{index}.txt")',
-    'by_name.get(f"shard-nodeids-{index}.txt")',
-    "shard coverage evidence missing for shard",
-    "shards collected different test sets",
-    "shard union does not cover the full parallel test set",
-    "shard union repeats test cases",
-)
+COMPONENTS = {
+    "server-static": "server-static",
+    "server-phases": "server-phases",
+    "server-parallel": "server-shard-${{ matrix.shard }}",
+    "macos-full": "macos",
+}
+COLLECT = 'python3 scripts/full_component_attempts.py "$component_dir"'
 
 
 def job_block(text: str, job: str) -> str:
@@ -105,8 +98,6 @@ def validate(path: Path) -> list[str]:
         "authoritative flag": r"--authoritative-full",
         "zero skipped gates": r"--skipped-gate(?:\s+)?(?:none|\[\])|[\"']?skipped_gates[\"']?\s*[:=]\s*\[\]",
         "component SHAs": r"--component-sha",
-        "download artifact": r"actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-        "merged component download": r"(?ms)actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333\s*\n\s*with:\s*\n\s*pattern:.*\n\s*merge-multiple:\s*true",
         "aggregate dependency": r"needs:\s*\[?reserve.*server-static.*server-phases.*server-parallel.*macos-full",
         "candidate collision guard": r"candidate_already_reserved",
     }
@@ -165,11 +156,33 @@ def validate(path: Path) -> list[str]:
     for result in RESULT_FILES:
         if result not in blocks["aggregate"]:
             errors.append(f"aggregate must validate {result}")
-    for marker in COVERAGE_PROOF:
-        if marker not in blocks["aggregate"]:
-            errors.append(f"aggregate must prove shard coverage: {marker}")
-    if f"range({SHARD_COUNT})" not in blocks["aggregate"]:
-        errors.append(f"aggregate must check all {SHARD_COUNT} shard coverage pairs")
+    for job, part in COMPONENTS.items():
+        platform, _, suffix = part.partition("-")
+        name = "graf-full-component-" + platform + "-${{ needs.reserve.outputs.artifact_key }}-${{ github.run_id }}"
+        if suffix:
+            name += "-" + suffix
+        for marker in (
+            "name: " + name + "-attempt-${{ github.run_attempt }}",
+            '"run_attempt": os.environ["GITHUB_RUN_ATTEMPT"]',
+            '"candidate_id": os.environ["CANDIDATE_ID"]',
+            f'"part": "{part}"',
+        ):
+            if marker not in blocks[job]:
+                errors.append(f"{job} must bind component execution: {marker}")
+    if "name: Ubuntu postgres parallel shard (${{ matrix.shard }})" not in blocks["server-parallel"]:
+        errors.append("missing explicit shard index")
+    if 'value["coverage"][filename] = hashlib.sha256' not in blocks["server-parallel"]:
+        errors.append("missing shard coverage binding")
+    aggregate = blocks["aggregate"]
+    if ("actions/download-artifact" in aggregate or "merge-multiple:" in aggregate
+            or 'GH_TOKEN: ${{ github.token }}' not in aggregate
+            or not re.search(r"(?m)^ +" + re.escape(COLLECT) + r" *$", aggregate)
+            or aggregate.find(COLLECT) > aggregate.find("scripts/emit-ci-evidence.py")):
+        errors.append("aggregate must verify component attempts before emitting evidence")
+    for index in range(SHARD_COUNT):
+        for kind in ("parallel-full", "shard"):
+            if f"$component_dir/test-timings/{kind}-nodeids-{index}.txt" not in aggregate:
+                errors.append(f"missing shard coverage evidence for {index}")
     for job, block in blocks.items():
         match = re.search(r"(?m)^\s+timeout-minutes:\s*(\d+)\s*$", block)
         maximum = 90 if job == "server-phases" else 60
@@ -188,115 +201,9 @@ def validate(path: Path) -> list[str]:
 
 
 def self_test() -> int:
-    good = """name: release-full
-on:
-  workflow_dispatch:
-    inputs:
-      candidate_id:
-        required: true
-      requested_sha:
-        required: true
-permissions:
-  contents: read
-  actions: read
-concurrency:
-  group: graf-${{ inputs.candidate_id }}
-  cancel-in-progress: false
-jobs:
-  reserve:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.requested_sha }}
-      - run: gh api repos/o/r/actions/artifacts
-      - run: echo candidate_already_reserved
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-  server-static:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: cd apps/server && PYTHONPATH=src uv run --extra dev ruff check .
-      - run: python3 -m compileall -q apps/server/src apps/server/tests apps/server/scripts
-      - run: pytest -q tests/governance
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: graf-full-component-server-${{ needs.reserve.outputs.artifact_key }}-${{ github.run_id }}-static
-  server-phases:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: GRAF_TEST_WORKERS=4 GRAF_PERFORMANCE_GATE=required bash apps/server/scripts/run_local_postgres_tests.sh --focused --partitioned --phases strict,performance -q
-      - run: (cd apps/server && PYTHONPATH=src uv run python scripts/verify_rls_hardening.py)
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: graf-full-component-server-${{ needs.reserve.outputs.artifact_key }}-${{ github.run_id }}-phases
-  server-parallel:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    strategy:
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: GRAF_TEST_WORKERS=4 bash apps/server/scripts/run_local_postgres_tests.sh --focused --partitioned --phases parallel --shard ${{ matrix.shard }}/{{SHARD_COUNT}} -q
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: graf-full-component-server-${{ needs.reserve.outputs.artifact_key }}-${{ github.run_id }}-shard-${{ matrix.shard }}
-          path: |
-            ${{ runner.temp }}/server-shard-${{ matrix.shard }}-result.json
-            ${{ runner.temp }}/test-timings/parallel-full-nodeids-${{ matrix.shard }}.txt
-            ${{ runner.temp }}/test-timings/shard-nodeids-${{ matrix.shard }}.txt
-  macos-full:
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - run: test "$(uname -m)" = arm64
-      - run: bash apps/macos/Scripts/run-swift-tests.sh
-      - run: swift run --package-path apps/macos ContractValidation
-  aggregate:
-    needs: [reserve, server-static, server-phases, server-parallel, macos-full]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: graf-full-component-*-${{ needs.reserve.outputs.artifact_key }}-*
-          merge-multiple: true
-      - run: |
-          python3 - "$component_dir" <<'PY'
-          by_name = {path.name: path for path in root.rglob("*") if path.is_file()}
-          for index in range(8):
-              full_path = by_name.get(f"parallel-full-nodeids-{index}.txt")
-              shard_path = by_name.get(f"shard-nodeids-{index}.txt")
-              if full_path is None or shard_path is None:
-                  raise SystemExit(f"shard coverage evidence missing for shard {index}")
-              full_lists[index] = full
-              union.extend(shard)
-          if len(digests) != 1:
-              raise SystemExit("shards collected different test sets")
-          if sorted(union) != expected_nodes:
-              raise SystemExit("shard union does not cover the full parallel test set")
-          if len(union) != len(set(union)):
-              raise SystemExit("shard union repeats test cases")
-          PY
-          for result in ("server-static-result.json", "server-phases-result.json",
-                         "server-shard-0-result.json", "server-shard-1-result.json",
-                         "server-shard-2-result.json", "server-shard-3-result.json",
-                         "server-shard-4-result.json", "server-shard-5-result.json",
-                         "server-shard-6-result.json", "server-shard-7-result.json",
-                         "macos-result.json"):
-              printf '%s\\n' "$result"
-      - run: python3 scripts/emit-ci-evidence.py --authoritative-full --component-sha server=${{ inputs.requested_sha }} --skipped-gate [] --artifact "parallel-full-nodeids-0=$component_dir/test-timings/parallel-full-nodeids-0.txt" --artifact "shard-nodeids-0=$component_dir/test-timings/shard-nodeids-0.txt"
-      - run: python3 scripts/validate-ci-evidence.py evidence.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-"""
+    good = (Path(__file__).resolve().parents[1] / ".github/workflows/release-full.yml").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="graf-full-workflow-") as directory:
         path = Path(directory) / "workflow.yml"
-        good = good.replace("{{SHARD_COUNT}}", str(SHARD_COUNT))
         path.write_text(good, encoding="utf-8")
         errors = validate(path)
         assert errors == [], errors
@@ -309,18 +216,18 @@ jobs:
             assert any(job in item and "ubuntu-24.04" in item for item in validate(path))
         phases = job_block(good, "server-phases")
         path.write_text(
-            good.replace(phases, phases.replace("timeout-minutes: 30", "timeout-minutes: 90")),
+            good.replace(phases, re.sub(r"timeout-minutes: [0-9]+", "timeout-minutes: 90", phases)),
             encoding="utf-8",
         )
         assert validate(path) == []
         path.write_text(
-            good.replace(phases, phases.replace("timeout-minutes: 30", "timeout-minutes: 91")),
+            good.replace(phases, re.sub(r"timeout-minutes: [0-9]+", "timeout-minutes: 91", phases)),
             encoding="utf-8",
         )
         assert any("timeout" in item and "server-phases" in item for item in validate(path))
         static = job_block(good, "server-static")
         path.write_text(
-            good.replace(static, static.replace("timeout-minutes: 20", "timeout-minutes: 61")),
+            good.replace(static, re.sub(r"timeout-minutes: [0-9]+", "timeout-minutes: 61", static)),
             encoding="utf-8",
         )
         assert any("timeout" in item and "server-static" in item for item in validate(path))
@@ -330,13 +237,18 @@ jobs:
         assert any("no cancellation" in item for item in validate(path))
         path.write_text(good.replace("bash apps/macos/Scripts/run-swift-tests.sh", "echo tests"), encoding="utf-8")
         assert any("macOS tests" in item for item in validate(path))
+        for marker, message in (
+            (COLLECT, "component attempts"),
+            ("-attempt-${{ github.run_attempt }}", "bind component"),
+            ('"run_attempt": os.environ["GITHUB_RUN_ATTEMPT"]', "bind component"),
+            ("Ubuntu postgres parallel shard (${{ matrix.shard }})", "explicit shard"),
+            ('$component_dir/test-timings/shard-nodeids-7.txt', "shard coverage"),
+            ('value["coverage"][filename] = hashlib.sha256', "shard coverage"),
+        ):
+            path.write_text(good.replace(marker, "missing", 1), encoding="utf-8")
+            assert any(message in item for item in validate(path)), marker
         path.write_text(
-            good.replace("raise SystemExit(\"shard union does not cover the full parallel test set\")", "pass"),
-            encoding="utf-8",
-        )
-        assert any("shard coverage" in item for item in validate(path))
-        path.write_text(
-            good.replace("      - run: pytest -q tests/governance", "      - run: bash apps/server/scripts/run_local_postgres_tests.sh --full"),
+            good.replace(static, static + "\n          bash apps/server/scripts/run_local_postgres_tests.sh --full"),
             encoding="utf-8",
         )
         assert any("static job must not run PostgreSQL tests" in item for item in validate(path))
