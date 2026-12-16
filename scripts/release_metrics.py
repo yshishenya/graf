@@ -239,6 +239,9 @@ def full_runs(snapshot):
                 started = None
             queue = minutes(created, started) if linked else None
             work = minutes(started, finished) if linked else None
+            # A partial retry can copy a finished job under a new ID.
+            if created is not None and finished is not None and finished < created:
+                work = None
             if queue is None or work is None:
                 unknown["jobs"] += 1
             # A contradictory outcome does not invalidate known wall-clock times.

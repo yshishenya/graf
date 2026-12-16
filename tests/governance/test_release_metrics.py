@@ -338,6 +338,22 @@ def test_unconfirmed_runner_start_does_not_count_as_work(run, runner_id):
     assert row["total_minutes"] == 50
 
 
+def test_partial_retry_does_not_charge_inherited_work_twice(run):
+    original, retry, _ = run["jobs"]
+    original.update(name="Ubuntu static and governance full", conclusion="success", id=101)
+    inherited = dict(original, id=202, attempt=2, created_at=retry["created_at"])
+    run["jobs"] = [original, inherited, retry]
+
+    ci = load().full_runs({"full_runs": [run]})
+    first, carried, fresh = ci["runs"][0]["jobs"]
+    assert (first["queue_minutes"], first["work_minutes"]) == (5, 15)
+    assert carried["conclusion"] == "success"
+    assert carried["queue_minutes"] is None and carried["work_minutes"] is None
+    assert (fresh["queue_minutes"], fresh["work_minutes"]) == (0, 20)
+    assert ci["unknown"] == {"attempts": 0, "jobs": 1}
+    assert ci["runs"][0]["total_minutes"] == 50
+
+
 def test_negative_durations_are_unknown_and_zero_queue_is_real(run):
     run["attempts"][0]["finished_at"] = "2026-12-02T09:59:00Z"
     run["jobs"][0]["started_at"] = "2026-12-02T09:58:00Z"
