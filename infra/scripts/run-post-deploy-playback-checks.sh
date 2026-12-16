@@ -190,7 +190,7 @@ if [[ "$mode" == "--prepare" ]]; then
     failed_steps="artifact:1"
     prepare_failed
   fi
-  step seed 5 "${maintenance[@]}" python scripts/seed_smoke_identity.py --run-id "$run_id" --execute || prepare_failed
+  step seed 15 "${maintenance[@]}" python scripts/seed_smoke_identity.py --run-id "$run_id" --execute || prepare_failed
   [[ "$(json_get "$work/seed.json" seed_result)" == "pass" ]] || prepare_failed
   step auth 3 "${api[@]}" python scripts/issue_smoke_auth_session.py --run-id "$run_id" --execute \
     --ttl-seconds 600 --token-file "$(token_file)" || prepare_failed
