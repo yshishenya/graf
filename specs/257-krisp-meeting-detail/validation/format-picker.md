@@ -100,3 +100,25 @@ GRAF_NODE_MODULES=<installed-node-modules> GRAF_BROWSER=webkit uv run pytest tes
 - `apps/server/src/twobrain_rec_server/cabinet/static/cabinet/cabinet.css`: `9e7604f261ba5b718e539680ff0987c047e5c649ef8a5084122bd260ef55da80`
 - `apps/server/src/twobrain_rec_server/cabinet/static/cabinet/cabinet.js`: `69c3e70254374498d64f3da5376e3938ea2d028be06da1af858b1f83bc49c25c`
 - `apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/pages/meeting_detail_content.html`: `991cf938da0797bd65a73a510f2b8d35be60581fef0c3d55449cf8a7e2461674`
+
+## Проверка прокрутки 14 декабря 2026 года, #6794
+
+На основе `39f40763cba77078cfe4fd39c03d931f173cb6f0` при увеличении до 200%
+WebKit после 11 нажатий ArrowDown показал нижний край строки на 701,03125 px
+при границе списка 700 px. Смещение прокрутки теряло дробную часть.
+В `focusOption` после пересчета масштаба величина прокрутки к любой границе
+округляется вверх. Прокручивается только список.
+
+В Chromium прошли 14 проверок `test_meeting_detail_reference_contract.py`.
+В WebKit отдельно прошел браузерный сценарий этого файла. В обоих движках
+проверены 12 шагов вниз и 12 вверх при 200%, сохранение позиции встречи,
+светлая и темная темы и ширины 390, 768, 1024 и 1440 px. Данные синтетические.
+Временная копия сценария сохраняла снимки в отдельный каталог.
+
+В четырех смежных наборах T012 прошли 130 проверок из 131.
+Сценарий `recording-deletion-recovery` обращается к `.venv/bin/python`
+напрямую. После подключения временного окружения по этому пути он прошел
+отдельно. Обе временные базы удалены.
+
+Для T015 требуется отдельная проверка этого исправления в установленном
+GRAF Dev на точном SHA. Историческая приемка выше относится к версии сентября.
