@@ -421,6 +421,11 @@ Full/выпуск/F273/T0 остаются отдельными открытым
 
 - [X] T116 [US2] После независимого `checklists/database-rollback-error.md`, scoped analyze и sync существующей #6989 воспроизвести потерю ошибки настоящего `rollback_feature_database()` в `apps/server/tests/integration/test_deployment_readiness_gates.py`; явно вернуть ошибки downgrade/query/drop в `infra/scripts/cd-remote-runtime.sh` до следующих операций; проверить RED/GREEN, успешный путь трёх ролей, compatibility success/failure, весь readiness и связанные image/smoke/backup/RLS контракты без новых skips, Bash/Ruff/process/fragment, независимые review/converge и required exact PR gates. Full/CD/T0 не входят в локальную приёмку. (FR-008/FR-048/SC-021) (Issue #6989)
 
+## T117 и T118 — приемка распределения платежных тестов после F298
+
+- [ ] T117 Проверить FR-065, FR-066 и SC-027 на одинаковом наборе 24 файлов. Сопоставить исходные платежные проверки с фактическими зависимостями в `apps/server/tests/fixtures/test_resources.py`, двумя временными кластерами и штатным `apps/server/scripts/run_local_postgres_tests.sh`. Сохранить отчет обоих запусков, карту изменившихся сценариев, результаты отказов и очистки в `specs/211-optimize-ci-cd/quickstart.md`. (Issue #8104)
+- [ ] T118 После T117 связать итоговые проверки и разобранные замечания с точным PR/head/base через `scripts/validate-pr-checks.py`. После разрешенного слияния подтвердить вхождение в `master`, обновить `specs/211-optimize-ci-cd/quickstart.md` и пройти живую сверку закрытия каждой задачи через `scripts/validate-issue-closeout.py`. (SC-028) (Issue #8105)
+
 ## T119 — ограниченный повтор подготовки браузеров
 
 - [X] T119 [US2] Подключить один ограниченный повтор подтверждённого пакетного 404 Ubuntu в подготовке PR и обоих заданий release-full. Проверить поведение реальных команд workflow, отказ при неопределённости, новый кандидат и сохранение доказательства покрытия. (Issue #8206)
