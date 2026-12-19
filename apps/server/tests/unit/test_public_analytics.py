@@ -131,6 +131,7 @@ def test_public_analytics_event_catalog_and_labels_match_new_funnel() -> None:
         "cta_location": (
             "header_download",
             "hero_download",
+            "hero_web_upload",
             "pricing_download",
             "final_download",
             "header_login",
