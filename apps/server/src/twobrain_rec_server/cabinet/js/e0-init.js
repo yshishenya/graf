@@ -145,8 +145,35 @@
         const meetingId = localMeetingId(identity.slice("local:".length));
         return meetingId && currentRowsByMeetingId.has(meetingId) ? meetingId : identity;
       };
+      pendingDeleteSelection = pendingDeleteSelection.map(entry => {
+        if (entry.kind === "local") {
+          const sameLocal = currentRowsByIdentity.get(`local:${entry.localId}`);
+          if (entry.confirmedLocalOnly) {
+            return sameLocal ? { ...entry, row: sameLocal } : entry;
+          }
+          const linkedMeetingId = localMeetingId(entry.localId);
+          if (!sameLocal && linkedMeetingId && currentRowsByMeetingId.has(linkedMeetingId)) {
+            return {
+              ...entry,
+              row: currentRowsByMeetingId.get(linkedMeetingId),
+              kind: "server",
+              localId: "",
+              meetingId: linkedMeetingId,
+            };
+          }
+          return sameLocal ? { ...entry, row: sameLocal } : entry;
+        }
+        const sameServer = currentRowsByIdentity.get(entry.meetingId)
+          || currentRowsByMeetingId.get(entry.meetingId)
+          || entry.row;
+        return { ...entry, row: sameServer };
+      });
       pendingDeleteRows = pendingDeleteRows.map(row => {
-        const linkedMeetingId = localMeetingId(row.dataset.grafLocalRecordingId);
+        const localId = row.dataset.grafLocalRecordingId;
+        if (localId && pendingDeleteSelection.some(entry => entry.kind === "local" && entry.localId === localId && entry.confirmedLocalOnly)) {
+          return currentRowsByIdentity.get(recordingRowIdentity(row)) || row;
+        }
+        const linkedMeetingId = localMeetingId(localId);
         return currentRowsByIdentity.get(recordingRowIdentity(row))
           || (linkedMeetingId ? currentRowsByMeetingId.get(linkedMeetingId) : null)
           || row;

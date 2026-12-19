@@ -53,6 +53,7 @@ async function mixedFrozenSelection(browser, hideSelected = false) {
     await page.evaluate(local => {
       window.GRAFRecordingDeletionBridgeVersion = 1;
       window.webkit = {messageHandlers: {grafLocalRecording: {postMessage(message) {
+        if (message.action !== 'deleteSelection') return;
         window.deletionSent = message;
         window.GRAFLocalRecordings.deletionCompleted(message.requestId, {saved: true, accepted: 0, pending: 2, rejected: 0});
       }}}};
@@ -88,9 +89,10 @@ async function threeTypesOneConfirmation(browser) {
   try {
     await page.addScriptTag({path: script});
     await page.evaluate(meetingID => {
-      window.GRAFRecordingDeletionBridgeVersion = 1;
+      window.GRAFRecordingDeletionBridgeVersion = 2;
       window.deletionMessages = [];
       window.webkit = {messageHandlers: {grafLocalRecording: {postMessage(message) {
+        if (message.action !== 'deleteSelection') return;
         window.deletionMessages.push(message);
         window.GRAFLocalRecordings.deletionCompleted(message.requestId, {saved: true, accepted: 1, pending: 2, rejected: 0});
       }}}};
@@ -110,7 +112,9 @@ async function threeTypesOneConfirmation(browser) {
     await page.locator('[data-delete-confirm]').click();
     const messages = await page.evaluate(() => window.deletionMessages);
     assert.equal(messages.length, 1);
+    assert.equal(messages[0].version, 2);
     assert.deepEqual(messages[0].localIds, ['local-only']);
+    assert.deepEqual(messages[0].localOnlyIds, ['local-only']);
     assert.deepEqual(messages[0].meetingIds.sort(), [id(1), id(2)]);
     for (const provenLocal of [true, undefined]) {
       for (const checkbox of await page.locator('[data-meeting-select]').all()) await checkbox.uncheck();
@@ -141,6 +145,7 @@ async function offlineNativePendingCopy(browser) {
       window.GRAFRecordingDeletionBridgeVersion = 1;
       window.deletionMessages = [];
       window.webkit = {messageHandlers: {grafLocalRecording: {postMessage(message) {
+        if (message.action !== 'deleteSelection') return;
         window.deletionMessages.push(message);
         window.pendingOperation = {id: 'offline-operation', target: {meeting: {_0: meetingID}}, phase: 'queued', waitReason: 'connection'};
         window.GRAFLocalRecordings.update([], [window.pendingOperation]);
@@ -172,6 +177,7 @@ async function lastRowAndStaleProjection(browser) {
     await page.evaluate(() => {
       window.GRAFRecordingDeletionBridgeVersion = 1;
       window.webkit = {messageHandlers: {grafLocalRecording: {postMessage(message) {
+        if (message.action !== 'deleteSelection') return;
         const operations = message.meetingIds.map(meetingID => ({id: meetingID, target: {meeting: {_0: meetingID}}, phase: 'accepted'}));
         window.GRAFLocalRecordings.update([], operations);
         window.GRAFLocalRecordings.deletionCompleted(message.requestId, {saved: true, accepted: 1, pending: 0, rejected: 0});
@@ -255,11 +261,75 @@ async function realTimerAndReconnect(browser) {
   } finally { await page.close(); }
 }
 
+async function localOnlyScopeChangeAndVersionGuard(browser) {
+  const state = {};
+  const page = await openPage(browser, row(1), state);
+  try {
+    await page.addScriptTag({path: script});
+    await page.evaluate(() => {
+      window.GRAFRecordingDeletionBridgeVersion = 2;
+      window.deletionMessages = [];
+      window.webkit = {messageHandlers: {grafLocalRecording: {postMessage(message) {
+        if (message.action !== 'deleteSelection') return;
+        window.deletionMessages.push(message);
+        if (window.forceScopeChangedReply) {
+          window.GRAFLocalRecordings.deletionCompleted(message.requestId, {saved: false, scopeChanged: true});
+          return;
+        }
+        window.GRAFLocalRecordings.deletionCompleted(message.requestId, {saved: true, accepted: 1, pending: 0, rejected: 0});
+      }}}};
+      window.GRAFLocalRecordings.update([
+        {id: 'local-race', title: 'Synthetic local race', durationSeconds: 1, canOpen: true, canDelete: true, deletionIsLocalOnly: true},
+      ]);
+    });
+    // 1) Local-only row starts uploading and gets replaced by a server row during HTMX swap while dialog is open.
+    await page.locator('[data-graf-local-recording-id="local-race"] [data-meeting-select]').check();
+    await page.locator(`[data-meeting-id="${id(1)}"] [data-meeting-select]`).check();
+    await page.locator('[data-selection-delete]').click();
+    assert.match(await page.locator('[data-delete-count]').textContent(), /Только на этом Mac: 1/);
+    await page.evaluate(({serverRowHtml, meetingID}) => {
+      window.GRAFLocalRecordings.update([
+        {id: 'local-race', meetingId: meetingID, title: 'Synthetic local race', durationSeconds: 1, canOpen: true, canDelete: true, deletionIsLocalOnly: false},
+      ]);
+      document.querySelector('ol.meeting-list').insertAdjacentHTML('beforeend', serverRowHtml);
+      document.body.dispatchEvent(new CustomEvent('htmx:afterSwap', {detail: {target: document.querySelector('#meeting-list-region')}}));
+    }, {serverRowHtml: row(2), meetingID: id(2)});
+    await page.locator('[data-delete-confirm]').click();
+    assert.equal(await page.evaluate(() => window.deletionMessages.length), 0, 'changed local-only scope must reject before posting any command');
+    assert.match(await page.locator('#delete-feedback-region').textContent(), /область удаления изменилась.*выберите записи заново/);
+
+    // 2) Incompatible bridge v1 refuses local-only deletion rather than expanding confirmation.
+    await page.evaluate(() => {
+      window.GRAFRecordingDeletionBridgeVersion = 1;
+      window.GRAFLocalRecordings.update([
+        {id: 'local-v1', title: 'Synthetic v1 local', durationSeconds: 1, canOpen: true, canDelete: true, deletionIsLocalOnly: true},
+      ]);
+    });
+    await page.locator('[data-graf-local-recording-id="local-v1"] [data-meeting-select]').check();
+    await page.locator('[data-selection-delete]').click();
+    await page.locator('[data-delete-confirm]').click();
+    assert.equal(await page.evaluate(() => window.deletionMessages.length), 0, 'old v1 bridge must not receive confirmed local-only items');
+    assert.match(await page.locator('[data-delete-error]').textContent(), /обновите приложение GRAF/);
+    await page.locator('[data-delete-cancel]').click();
+
+    // 3) Native v2 rejection with scopeChanged explains re-selection clearly.
+    await page.evaluate(() => {
+      window.GRAFRecordingDeletionBridgeVersion = 2;
+      window.forceScopeChangedReply = true;
+    });
+    await page.locator('[data-selection-delete]').click();
+    await page.locator('[data-delete-confirm]').click();
+    assert.equal(await page.evaluate(() => window.deletionMessages.length), 1);
+    assert.match(await page.locator('#delete-feedback-region').textContent(), /область удаления изменилась.*выберите записи заново/);
+    assert.deepEqual(state.errors, []);
+  } finally { await page.close(); }
+}
+
 (async () => {
   const browser = await chromium.launch({headless: true});
   try {
     const checks = {threeTypes: threeTypesOneConfirmation, offlineCopy: offlineNativePendingCopy, selection: mixedFrozenSelection, filter: browser => mixedFrozenSelection(browser, true), lastRow: lastRowAndStaleProjection,
-      aliases: boundedAliasesCannotStarveRows, partialBatch: successfulBatchSurvivesLaterFailure, timing: realTimerAndReconnect};
+      aliases: boundedAliasesCannotStarveRows, partialBatch: successfulBatchSurvivesLaterFailure, scopeGuard: localOnlyScopeChangeAndVersionGuard, timing: realTimerAndReconnect};
     const selected = process.argv[2] ? [process.argv[2]] : Object.keys(checks);
     for (const name of selected) { assert.ok(checks[name], `unknown check: ${name}`); await checks[name](browser); }
     console.log(`recording deletion acceptance PASS: ${selected.join(', ')}`);

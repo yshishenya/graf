@@ -504,24 +504,29 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
     }
 
     @discardableResult
-    public func requestDeletion(itemIDs: [String], meetingIDs: [String] = []) throws -> [RecordingDeletionOperation] {
+    public func requestDeletion(
+        itemIDs: [String],
+        meetingIDs: [String] = [],
+        localOnlyItemIDs: Set<String> = []
+    ) throws -> [RecordingDeletionOperation] {
         guard (1...100).contains(itemIDs.count + meetingIDs.count) else { throw RecordingDeletionError.invalidIdentity }
+        let uniqueItemIDs = Set(itemIDs)
+        guard localOnlyItemIDs.isSubset(of: uniqueItemIDs) else { throw RecordingDeletionError.invalidIdentity }
         return try queue.sync {
-            var document = try loadDocumentOnQueue()
+            let document = try loadDocumentOnQueue()
             let now = clock()
             var targets = Set(meetingIDs).map(RecordingDeletionTarget.meeting)
-            for id in Set(itemIDs) {
+            var localOnlyIndices: [(index: Int, item: DesktopUploadQueueItem)] = []
+            for id in uniqueItemIDs {
                 guard let index = document.items.firstIndex(where: { $0.id == id }) else { throw RecordingDeletionError.invalidIdentity }
                 let item = projectLifecycle(document.items[index], in: document)
                 guard !item.lifecycleBlocksContent, item.state != .saving else { throw RecordingDeletionError.invalidIdentity }
-                if item.serverCreationAttempted == false && item.meetingId == nil && item.serverTruth.meetingId == nil {
-                    // Reuse the existing local tombstone; no invented remote account or meeting.
-                    document.items[index] = item.withTransition(
-                        to: .terminalDeleted, now: now, retryMode: .terminal,
-                        retentionDecision: RetentionDecision(decision: .terminalDeleted, decidedAt: now,
-                            reason: "local_copy_deleted_by_user", localArtifactsRetained: true,
-                            policyReference: "local_buffer.user_delete")
-                    )
+                let isLocalOnly = item.serverCreationAttempted == false && item.meetingId == nil && item.serverTruth.meetingId == nil
+                if localOnlyItemIDs.contains(id) && !isLocalOnly {
+                    throw RecordingDeletionError.scopeChanged
+                }
+                if isLocalOnly {
+                    localOnlyIndices.append((index, item))
                 } else {
                     guard item.ownerScope != nil, item.ownerScope == activeDeletionScope else { throw RecordingDeletionError.invalidIdentity }
                     // Prefer the same target as the server row when its identity is already known.
@@ -533,9 +538,20 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
                 guard let scope = activeDeletionScope else { throw RecordingDeletionError.invalidIdentity }
                 operations = try targets.map { try RecordingDeletionOperation(scope: scope, target: $0, requestedAt: now) }
             }
-            let stored = try appendDeletionRequests(operations, to: &document)
-            document.updatedAt = now
-            try saveDocumentOnQueue(document)
+            // Validate every item and build all operations before mutating the queue document.
+            var updatedDocument = document
+            for entry in localOnlyIndices {
+                // Reuse the existing local tombstone; no invented remote account or meeting.
+                updatedDocument.items[entry.index] = entry.item.withTransition(
+                    to: .terminalDeleted, now: now, retryMode: .terminal,
+                    retentionDecision: RetentionDecision(decision: .terminalDeleted, decidedAt: now,
+                        reason: "local_copy_deleted_by_user", localArtifactsRetained: true,
+                        policyReference: "local_buffer.user_delete")
+                )
+            }
+            let stored = try appendDeletionRequests(operations, to: &updatedDocument)
+            updatedDocument.updatedAt = now
+            try saveDocumentOnQueue(updatedDocument)
             return stored
         }
     }
@@ -881,7 +897,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         let items = try loadItems()
         guard let item = items.first(where: { $0.id == itemId }), item.isLocalUnbound == true,
               item.serverCreationAttempted == false else { throw DesktopUploadQueueServiceError.localDeletionUnavailable(itemId) }
-        _ = try requestDeletion(itemIDs: [itemId])
+        _ = try requestDeletion(itemIDs: [itemId], localOnlyItemIDs: [itemId])
         try finishLocalOnlyDeletions()
         guard let deleted = try loadItems().first(where: { $0.id == itemId }) else { throw DesktopUploadQueueServiceError.localDeletionUnavailable(itemId) }
         return deleted

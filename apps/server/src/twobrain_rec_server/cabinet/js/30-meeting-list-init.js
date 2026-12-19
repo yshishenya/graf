@@ -141,15 +141,39 @@
         document.querySelector("#delete-feedback-region")?.replaceChildren();
         confirm.disabled = true;
         confirm.textContent = "Удаляем…";
-        if (pendingDeleteRows.some(row => row.hasAttribute("data-graf-local-recording-row")) &&
-            !(window.GRAFRecordingDeletionBridgeVersion === 1 && window.webkit?.messageHandlers?.grafLocalRecording)) {
+        const selection = [...pendingDeleteSelection];
+        const localOnlyScopeChanged = selection.some((entry) => {
+          if (entry.kind !== "local" || !entry.confirmedLocalOnly) return false;
+          const current = localRecordingRows.find(item => item.id === entry.localId);
+          return !current || current.deletionIsLocalOnly !== true || Boolean(current.meetingId);
+        });
+        if (localOnlyScopeChanged) {
+          confirm.disabled = false;
+          confirm.textContent = "Удалить";
+          const scopeMessage = "Одна из локальных записей начала отправляться на сервер, поэтому область удаления изменилась. Удаление не выполнено — проверьте список и выберите записи заново.";
+          closeDeleteDialog();
+          announceDeletionResult(scopeMessage);
+          publishDeletionFeedback(scopeMessage, "warning");
+          requestMeetingListRefresh({ restoreFocus: true });
+          updateSelection();
+          return;
+        }
+        const bridgeVersion = window.GRAFRecordingDeletionBridgeVersion;
+        const hasBridge = supportsRecordingDeletionBridge()
+          && Boolean(window.webkit?.messageHandlers?.grafLocalRecording);
+        if (selection.some(entry => entry.kind === "local") && !hasBridge) {
           confirm.disabled = false;
           confirm.textContent = "Удалить";
           if (error) { error.textContent = "Для удаления локальных записей обновите приложение GRAF."; error.hidden = false; }
           return;
         }
-        if (window.GRAFRecordingDeletionBridgeVersion === 1 && window.webkit?.messageHandlers?.grafLocalRecording) {
-          const selection = [...pendingDeleteRows];
+        if (selection.some(entry => entry.confirmedLocalOnly) && bridgeVersion !== 2) {
+          confirm.disabled = false;
+          confirm.textContent = "Удалить";
+          if (error) { error.textContent = "Для удаления локальных записей с проверкой области обновите приложение GRAF."; error.hidden = false; }
+          return;
+        }
+        if (hasBridge) {
           if (selection.length > 100) {
             confirm.disabled = false;
             confirm.textContent = "Удалить";
@@ -165,12 +189,17 @@
             announceDeletionResult(message);
             if (result.pending || result.rejected) publishDeletionFeedback(message + " Состояние очистки доступно в разделе «Удаления».", "warning");
             if (result.accepted === selection.length) {
-              selection.forEach(row => { selectedMeetingIds.delete(recordingRowIdentity(row)); row.remove(); });
+              selection.forEach(entry => { selectedMeetingIds.delete(recordingRowIdentity(entry.row)); entry.row.remove(); });
             }
             updateMixedResultCount();
             if (!document.activeElement || document.activeElement === document.body) {
               (rowPrimaryFocusTarget(allRows()[0]) || document.querySelector("[data-list-title]"))?.focus({preventScroll: true});
             }
+            requestMeetingListRefresh({ restoreFocus: true });
+          } else if (result.scopeChanged) {
+            const scopeMessage = "Одна из локальных записей начала отправляться на сервер, поэтому область удаления изменилась. Удаление не выполнено — проверьте список и выберите записи заново.";
+            announceDeletionResult(scopeMessage);
+            publishDeletionFeedback(scopeMessage, "warning");
             requestMeetingListRefresh({ restoreFocus: true });
           } else {
             publishDeletionFeedback(result.unknown
@@ -223,6 +252,7 @@
           error.textContent = failureMessage;
           error.hidden = false;
           pendingDeleteRows = failedRows;
+          pendingDeleteSelection = pendingDeleteSelection.filter(entry => failedRows.includes(entry.row));
           confirm.textContent = "Повторить";
           publishDeletionFeedback(failureMessage, "error");
           if (deletedCount + missingCount > 0) requestMeetingListRefresh();

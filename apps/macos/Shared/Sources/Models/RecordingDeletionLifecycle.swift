@@ -4,6 +4,7 @@ public enum RecordingDeletionError: Error {
     case invalidIdentity
     case unsupportedQueueSchema
     case duplicateOperation
+    case scopeChanged
 }
 
 /// The account executing a command, not necessarily the creator of its target meeting.

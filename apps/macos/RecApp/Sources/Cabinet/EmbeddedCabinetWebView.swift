@@ -1106,19 +1106,24 @@ public struct EmbeddedCabinetDeletionResult: Codable, Sendable {
     public var pending: Int = 0
     public var rejected: Int = 0
     public var saved: Bool = true
-    public init(accepted: Int = 0, pending: Int = 0, rejected: Int = 0, saved: Bool = true) {
-        self.accepted = accepted; self.pending = pending; self.rejected = rejected; self.saved = saved
+    public var scopeChanged: Bool = false
+    public init(accepted: Int = 0, pending: Int = 0, rejected: Int = 0, saved: Bool = true, scopeChanged: Bool = false) {
+        self.accepted = accepted; self.pending = pending; self.rejected = rejected; self.saved = saved; self.scopeChanged = scopeChanged
     }
     public static let failed = Self(saved: false)
+    public static let scopeChangedFailure = Self(saved: false, scopeChanged: true)
 }
 
 public struct EmbeddedCabinetDeletionSelection: Sendable {
     public let requestID: UUID
     public let localIDs: [String]
+    public let localOnlyIDs: Set<String>
     public let meetingIDs: [String]
 
     public static func parse(_ body: Any, rows: [EmbeddedCabinetLocalRecordingRow]) -> Self? {
-        guard let object = body as? [String: Any], object["version"] as? Int == 1,
+        guard let object = body as? [String: Any],
+              let version = object["version"] as? Int,
+              version == 1 || version == 2,
               object["action"] as? String == "deleteSelection",
               let requestID = (object["requestId"] as? String).flatMap(UUID.init(uuidString:)),
               let localIDs = object["localIds"] as? [String],
@@ -1128,7 +1133,19 @@ public struct EmbeddedCabinetDeletionSelection: Sendable {
               meetingIDs.allSatisfy({ UUID(uuidString: $0) != nil }),
               localIDs.allSatisfy({ id in rows.contains(where: { $0.id == id && $0.canDelete }) })
         else { return nil }
-        return Self(requestID: requestID, localIDs: localIDs, meetingIDs: meetingIDs)
+        let localOnlyIDs: Set<String>
+        if version == 2 {
+            guard let rawLocalOnly = object["localOnlyIds"] as? [String],
+                  Set(rawLocalOnly).count == rawLocalOnly.count,
+                  Set(rawLocalOnly).isSubset(of: Set(localIDs))
+            else { return nil }
+            localOnlyIDs = Set(rawLocalOnly)
+        } else {
+            // Version 1 lacks an explicit local-only boundary; keep local items strictly local-only
+            // so an incompatible older page can never expand a local confirmation into server deletion.
+            localOnlyIDs = Set(localIDs)
+        }
+        return Self(requestID: requestID, localIDs: localIDs, localOnlyIDs: localOnlyIDs, meetingIDs: meetingIDs)
     }
 }
 
@@ -1143,7 +1160,7 @@ public enum EmbeddedCabinetLocalRecordingBridge {
     (() => {
       if (window.__grafLocalRecordingBridgeBound) return;
       window.__grafLocalRecordingBridgeBound = true;
-      window.GRAFRecordingDeletionBridgeVersion = 1;
+      window.GRAFRecordingDeletionBridgeVersion = 2;
       document.addEventListener('click', (event) => {
         const button = event.target instanceof Element
           ? event.target.closest('[data-graf-local-recording-action]')

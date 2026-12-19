@@ -83,13 +83,15 @@
   let localRecordingRows = [];
   let localRecordingState = 'ready';
   let visibleRecordingsFrame = null;
+  const supportsRecordingDeletionBridge = () =>
+    window.GRAFRecordingDeletionBridgeVersion === 1 || window.GRAFRecordingDeletionBridgeVersion === 2;
   const publishVisibleRecordings = () => {
     if (visibleRecordingsFrame !== null || !window.webkit?.messageHandlers?.grafLocalRecording
-        || window.GRAFRecordingDeletionBridgeVersion !== 1) return;
+        || (window.GRAFRecordingDeletionBridgeVersion !== 1 && window.GRAFRecordingDeletionBridgeVersion !== 2)) return;
     visibleRecordingsFrame = window.requestAnimationFrame(() => {
       visibleRecordingsFrame = null;
       const bridge = window.webkit?.messageHandlers?.grafLocalRecording;
-      if (!bridge || window.GRAFRecordingDeletionBridgeVersion !== 1) return;
+      if (!bridge || (window.GRAFRecordingDeletionBridgeVersion !== 1 && window.GRAFRecordingDeletionBridgeVersion !== 2)) return;
       const detailId = document.querySelector('main[data-meeting-id]')?.dataset.meetingId?.toLowerCase();
       const visibleRows = document.hidden ? [] : allRows().filter(row => {
         const rect = row.getBoundingClientRect();
@@ -460,18 +462,44 @@
       } else if (rejected) requestMeetingListRefresh();
     },
   };
-  const requestNativeDeletion = (rows) => new Promise((resolve) => {
+  const requestNativeDeletion = (selectionEntries) => new Promise((resolve) => {
     const requestId = crypto.randomUUID();
     const timer = setTimeout(() => {
       nativeDeletionReplies.delete(requestId);
       resolve({unknown: true});
     }, 35000);
     nativeDeletionReplies.set(requestId, (result) => { clearTimeout(timer); resolve(result); });
-    window.webkit.messageHandlers.grafLocalRecording.postMessage({
-      action: "deleteSelection", version: 1, requestId,
-      localIds: rows.filter(row => row.hasAttribute("data-graf-local-recording-row")).map(row => row.dataset.grafLocalRecordingId),
-      meetingIds: rows.filter(row => !row.hasAttribute("data-graf-local-recording-row")).map(row => row.dataset.meetingId),
-    });
+    const normalized = selectionEntries.map((entry) => {
+      if (entry && typeof entry === "object" && (entry.kind === "local" || entry.kind === "server")) {
+        return entry;
+      }
+      if (entry instanceof Element) {
+        if (entry.hasAttribute("data-graf-local-recording-row")) {
+          return {
+            kind: "local",
+            localId: entry.dataset.grafLocalRecordingId || "",
+            meetingId: "",
+            confirmedLocalOnly: false,
+          };
+        }
+        return {
+          kind: "server",
+          localId: "",
+          meetingId: entry.dataset.meetingId || "",
+          confirmedLocalOnly: false,
+        };
+      }
+      return null;
+    }).filter(Boolean);
+    const version = window.GRAFRecordingDeletionBridgeVersion === 2 ? 2 : 1;
+    const localIds = normalized.filter(entry => entry.kind === "local" && entry.localId).map(entry => entry.localId);
+    const localOnlyIds = normalized
+      .filter(entry => entry.kind === "local" && entry.confirmedLocalOnly && entry.localId)
+      .map(entry => entry.localId);
+    const meetingIds = normalized.filter(entry => entry.kind === "server" && entry.meetingId).map(entry => entry.meetingId);
+    const payload = { action: "deleteSelection", version, requestId, localIds, meetingIds };
+    if (version === 2) payload.localOnlyIds = localOnlyIds;
+    window.webkit.messageHandlers.grafLocalRecording.postMessage(payload);
   });
   const rowPrimaryFocusTarget = (row) => row?.querySelector("[data-meeting-open], [data-graf-local-recording-action=\"open\"]")
     || row?.querySelector("[data-meeting-select]:not(:disabled)") || null;
