@@ -467,63 +467,6 @@ def test_decide_rejects_unexpected_dev_metadata_after_freeze(tmp_path: Path) -> 
     assert "source tree is dirty" in result.stderr
 
 
-def test_prepare_release_rejects_release_history_without_github_origin(tmp_path: Path) -> None:
-    root = tmp_path
-    (root / "scripts").mkdir()
-    shutil.copy2(ROOT / "scripts/prepare-release.sh", root / "scripts/prepare-release.sh")
-    shutil.copy2(ROOT / "scripts/validate-changelog-fragments.py", root / "scripts/validate-changelog-fragments.py")
-    (root / "changes/unreleased").mkdir(parents=True)
-    (root / "changes/unreleased/F216.yaml").write_text(
-        """schema_version: 1
-feature_id: 216
-category: Changed
-summary: \"Русский результат\"
-issue: 6090
-tasks: [T001]
-compatibility: \"нет\"
-known_limitations: [\"нет\"]
-release_notes: \"Русские заметки\"
-""",
-        encoding="utf-8",
-    )
-    (root / "CHANGELOG.md").write_text(
-        """# Changelog
-
-## [Unreleased]
-
-### Изменено
-- _Пока нет записей._
-
-## [2026.08.30.1] - 2026-08-30
-
-### Изменено
-- Исторический релиз.
-
-## [Unreleased Template]
-
-### Изменено
-- _Пока нет записей._
-""",
-        encoding="utf-8",
-    )
-    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-    subprocess.run(["git", "add", "."], cwd=root, check=True)
-    subprocess.run(["git", "commit", "-qm", "fixture"], cwd=root, check=True)
-
-    result = subprocess.run(
-        ["bash", "scripts/prepare-release.sh", "2026.08.31.1"],
-        cwd=root,
-        text=True,
-        capture_output=True,
-        check=False,
-        env=release_env(),
-    )
-
-    assert result.returncode != 0
-    assert "GitHub origin is required" in result.stdout + result.stderr
-    assert "## [2026.08.31.1]" not in (root / "CHANGELOG.md").read_text(encoding="utf-8")
-
-
 def test_freeze_accepts_product_changelog_with_hidden_feature_marker(tmp_path: Path) -> None:
     root = fixture(tmp_path)
     changelog = root / "CHANGELOG.md"
@@ -749,43 +692,6 @@ def test_attest_rejects_release_from_different_github_repository(tmp_path: Path)
     )
     assert result.returncode != 0
     assert "does not match git origin" in result.stderr
-
-
-def test_prepare_release_preserves_multiline_limitation_values(tmp_path: Path) -> None:
-    root = tmp_path
-    (root / "scripts").mkdir()
-    shutil.copy2(ROOT / "scripts/prepare-release.sh", root / "scripts/prepare-release.sh")
-    shutil.copy2(ROOT / "scripts/validate-changelog-fragments.py", root / "scripts/validate-changelog-fragments.py")
-    (root / "changes/unreleased").mkdir(parents=True)
-    (root / "changes/unreleased/F216.yaml").write_text(
-        '''schema_version: 1
-feature_id: 216
-category: Changed
-summary: "Русский результат"
-issue: 6090
-tasks: [T001]
-compatibility: "нет"
-release_notes: "Русские заметки"
-known_limitations:
-  - "Первое ограничение"
-  - "Второе ограничение"
-''',
-        encoding="utf-8",
-    )
-    (root / "CHANGELOG.md").write_text("# Changelog\n\n## [Unreleased]\n\n- _Пока нет записей._\n", encoding="utf-8")
-    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-    subprocess.run(["git", "add", "."], cwd=root, check=True)
-    subprocess.run(["git", "commit", "-qm", "fixture"], cwd=root, check=True)
-    result = subprocess.run(
-        ["bash", "scripts/prepare-release.sh", "2026.08.31.2"],
-        cwd=root,
-        text=True,
-        capture_output=True,
-        env=release_env(),
-    )
-    assert result.returncode == 0, result.stderr
-    text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert "Первое ограничение; Второе ограничение" in text
 
 
 def test_incomplete_pr_checks_block_freeze_and_current_candidate(tmp_path: Path, monkeypatch) -> None:

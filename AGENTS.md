@@ -135,18 +135,20 @@ available as local diagnostic/fallback lanes; `infra/scripts/cd-remote.sh
 Ручная выкладка владельца: `scripts/deploy.sh` (чистый master, без ожидания CI, около 5 минут);
 не возвращай блокирующие проверки и ожидание CI без прямой просьбы владельца.
 
-Выпуск сервера с полным CI и тегом — одна команда: `scripts/ship.py` (проверки и пробный прогон) и
-`scripts/ship.py --deploy` (выкладка и публикация). Она берёт текущий коммит master
-и его полный CI (`release-full`: использует готовый ночной/ручной прогон или запускает новый).
+Выпуск с полным CI, тегом и GitHub Release — одна команда `scripts/ship.py`:
+- `scripts/ship.py` — проверки и пробный прогон без изменений в production;
+- `scripts/ship.py --deploy` — выкладка сервера в production и публикация;
+- `scripts/ship.py --deploy --with-macos` — единый выпуск сервера и приложения macOS (Developer ID, нотаризация, Sparkle и атомарная публикация `graf.pkg` + `graf-appcast.xml`);
+- `--with-minio-backup` — опционально включает полную копию MinIO при редких миграциях хранилища (по умолчанию деплой делает быстрый проверенный Postgres-only бэкап, а MinIO защищён внешним Restic на Hetzner).
+
+`scripts/ship.py` берёт текущий коммит master и его полный CI (`release-full`: использует готовый ночной/ручной прогон или запускает новый).
 С 2026-12-19 `master-full` не запускается автоматически на каждый push в master (работает раз в сутки
 ночью и вручную), а `ci-retry` и `full-failure-report` переведены в ручной запуск.
 Отдельного PR подготовки и ручной заморозки кандидата нет; продакшен-выкладки только ради
 обновления `CHANGELOG.md` не делаются. Красный полный CI на master чинится обычным PR.
 Ветка PR не обязана быть на самом свежем master: строгая основа в защите ветки снята.
 Журнал изменений после выпуска дополняет `scripts/ship_changelog.py --apply` обычным PR.
-Обновление приложения macOS пока выпускается прежним путём
-(`./scripts/prepare-release.sh YYYY.MM.DD.N`, `scripts/release.sh`). Описание PR не
-обязано содержать SHA коммита; правка описания запускает только `pr-metadata`.
+Описание PR не обязано содержать SHA коммита; правка описания запускает только `pr-metadata`.
 
 Auto-fix в приложении Claude Code включён по умолчанию. После `gh pr create`
 агент проверяет `get_status`, при необходимости привязывает PR через `bind_pr`
@@ -215,7 +217,8 @@ python3 scripts/check_spec_kit_governance.py
 .specify/scripts/bash/check-prerequisites.sh --json --paths-only
 infra/scripts/ci-local.sh --fast
 infra/scripts/ci-local.sh --full
-./scripts/prepare-release.sh YYYY.MM.DD.N
+scripts/ship.py
+scripts/ship.py --deploy --with-macos
 ```
 
 <!-- SPECKIT GITHUB ISSUE START -->

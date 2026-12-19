@@ -52,7 +52,7 @@ required fragment or archiving it does not select infrastructure tests by
 itself. Product and infrastructure changes still select their applicable tests.
 The existing process preflight always runs, including clean PR/release
 checkouts without `.specify/feature.json`; it validates unreleased fragments
-and changed specifications. Archive validation remains in `prepare-release.sh`.
+and changed specifications. Archive catch-up runs via `scripts/ship_changelog.py`.
 Fast is for iteration and PR feedback, never a release gate. Focused tests
 remain the first check during implementation.
 
@@ -316,84 +316,19 @@ shared code path, focused tests alone are insufficient.
 
 ### 3. Release candidate
 
-When the batch is approved for release, confirm the latest published GitHub
-Release and prepare the CalVer release metadata before the final validation:
+Канонический выпуск сервера и приложения macOS выполняется одной командой `scripts/ship.py` (см. раздел «Выпуск одной командой (F304)» ниже):
 
 ```sh
-GRAF_RELEASE_OPERATOR=<release-operator> ./scripts/prepare-release.sh YYYY.MM.DD.N
+scripts/ship.py                       # проверки и пробный прогон, без изменений в production
+scripts/ship.py --deploy              # серверный выпуск в production + тег и GitHub Release
+scripts/ship.py --deploy --with-macos # единый выпуск сервера + macOS (graf.pkg + graf-appcast.xml)
 ```
 
-`prepare-release.sh` queries GitHub and folds every later prepared-but-
-unpublished changelog section and its archived fragments into this one release.
-It fails closed when an entry has no matching fragment or one Feature ID has
-multiple pending fragments; merge the duplicate fragments explicitly and rerun.
+При редких миграциях объектного хранилища добавьте `--with-minio-backup`, чтобы деплой-бэкап включил полную копию MinIO (по умолчанию выполняется быстрый проверенный Postgres-only бэкап с `pg_dump`, `schema.sql`, `pg_restore --list` и `checksums.sha256`, а объектное хранилище защищено внешним Restic на Hetzner).
 
-Review the changelog and release metadata, commit that release-prep change, and
-use the resulting commit as the candidate. The full lane must run after this
-step, because release metadata is part of what will be shipped.
+После выпуска журнал `CHANGELOG.md` и архив `changes/releases/` дополняет `scripts/ship_changelog.py --apply` обычным PR (отдельного PR подготовки перед выкладкой нет).
 
-The release operator may make one metadata-only follow-up commit after that
-preparation when a release note must be corrected before freezing the candidate.
-The source validator accepts this exception only once per release range, when the
-commit has one parent and its subject identifies release notes. Its complete diff
-may contain only `CHANGELOG.md` plus modified
-archived fragments under one `changes/releases/vYYYY.MM.DD.N/` directory. The
-fragment version must be newer than the latest published tag and equal the newest
-release section in `CHANGELOG.md`; every feature in the release marker must have
-a valid matching `F<id>.yaml` fragment with non-empty Russian summary and release
-notes. Duplicate structural fields, changed headings or markers, old release
-fragments, code paths, added/deleted/renamed files, credentials (including known
-token prefixes) or other forbidden content are rejected. Structural fields
-(`schema`, feature, issue, tasks and category) must be unchanged; only prose
-fields may change. A failed content check is a no-go and requires a normal PR.
-The exception does not add a PR to the train: the train still lists every merged
-PR, and the metadata commit remains part of the exact source SHA and changelog
-digest.
-
-Freeze the exact release boundary before starting Full CI:
-
-    infra/scripts/release-candidate.sh freeze \
-      --sha <exact-HEAD-40-hex> \
-      --features <feature[,feature,...]> \
-      --operator <release-operator> \
-      --output .dev/release/candidates/rc-<sha12>.json
-    infra/scripts/release-candidate.sh validate \
-      .dev/release/candidates/rc-<sha12>.json --current
-
-\`freeze\` requires a clean checkout, records the exact HEAD and changelog
-digest, and refuses to overwrite an existing candidate. It never creates a tag
-or GitHub Release. Full evidence must include \`candidate_id\`,
-\`authoritative_full=true\`, component SHA checks and artifact digests. Attach
-that evidence to a separate immutable decision record:
-
-    infra/scripts/release-candidate.sh decide .dev/release/candidates/rc-<sha12>.json \
-      --evidence .dev/ci-evidence/authoritative-<candidate-id>.json \
-      --calver YYYY.MM.DD.N \
-      --output .dev/release/decisions/<candidate-id>.decision.json
-
-`decide` validates the Full CI evidence, checks its candidate ID and exact SHA,
-and writes a separate create-once decision record; it never overwrites the
-frozen candidate. Only `go` from this decision record may proceed to tag/release
-preparation. A failed, stale, interrupted or mismatched run produces `no-go`.
-Changed HEAD or changelog, a failed/interrupted run, a component mismatch, or
-skipped gates produces \`no-go\`; create a new candidate after correction.
-
-After the GitHub Release is published, record the immutable link without
-editing either the candidate or decision:
-
-```sh
-infra/scripts/release-candidate.sh attest \
-  .dev/release/decisions/<candidate-id>.decision.json \
-  --release-url https://github.com/<owner>/<repo>/releases/tag/vYYYY.MM.DD.N \
-  --release-sha <exact-tag-commit-40-hex> \
-  --operator <release-operator> \
-  --output .dev/release/attestations/<candidate-id>.publication.json
-```
-
-The command resolves the repository from `origin`, queries GitHub to confirm
-that the non-draft Release and tag exist, and verifies that the tag resolves
-to the approved commit before creating a write-once attestation. The schema is
-`infra/release/publication-attestation.schema.json`.
+Для низкоуровневой отладки и ручной аттестации сохранён вспомогательный `infra/scripts/release-candidate.sh` (`freeze`, `validate`, `decide`, `attest`).
 
 Download the successful GitHub artifact `graf-full-ci-<candidate-id>` and keep
 its authoritative record only at
@@ -552,11 +487,13 @@ scripts/deploy.sh             # выложить текущий master
 
 ### Выпуск одной командой (F304)
 
-Серверный выпуск текущего коммита master:
+Единый выпуск текущего коммита master (сервер или сервер + macOS):
 
 ```sh
-scripts/ship.py            # проверки и пробный прогон, production не затрагивается
-scripts/ship.py --deploy   # то же, затем выкладка в production и публикация
+scripts/ship.py                       # проверки и пробный прогон, production не затрагивается
+scripts/ship.py --deploy              # серверный выпуск в production и публикация
+scripts/ship.py --deploy --with-macos # сервер + macOS (нотаризация, Sparkle, graf.pkg и graf-appcast.xml)
+scripts/ship.py --deploy --with-minio-backup # с полной копией MinIO для редких миграций хранилища
 ```
 
 Команда выполняется из чистого checkout ветки master, совпадающего с `origin/master`.
@@ -650,9 +587,7 @@ scripts/ship_changelog.py --apply   # изменить рабочий катал
 отдельности, ловит полный CI коммита master сразу после слияния; такой красный master
 чинят немедленно обычным PR.
 
-Обновление приложения macOS в такой выпуск не входит. Оно выпускается реже и пока идёт
-прежним путём `scripts/release.sh`. Прежний путь целиком остаётся рабочим до приёмки
-нового (три выпуска подряд).
+С флагом `--with-macos` та же команда `scripts/ship.py --deploy --with-macos` после `deploy_result=pass` готовит (или переиспользует уже готовый) нотаризованный macOS-установщик и кандидат-архив, создаёт тег и черновой GitHub Release, загружает входы и запускает Sparkle-подпись (`release-app-update.sh --phase publish`), прикрепляет `GRAF-<V>.pkg`, публикует GitHub Release, атомарно обновляет `GRAF-<V>.zip`, `graf.pkg` (`/download`) и `graf-appcast.xml` через `infra/scripts/publish-appcast-remote.sh --pkg` и проверяет живую ленту (`--verify-feed-only`). При сбое проверки на `/download` или ленте откатываются все три файла.
 
 ### Full CI decision rule
 
@@ -723,15 +658,15 @@ exact release tag on current `origin/master`.
 ### The app release runs beside the server train, not after it
 
 The macOS build, notarization and Sparkle signing stay local and never export
-signing keys. The release driver then publishes the already signed archive and
-appcast through `infra/scripts/publish-appcast-remote.sh`: the archive is
-installed first, `graf-appcast.xml` is replaced last, the previous feed is kept
-for rollback, and a repeated identical publication is a no-op. There is no
-manual owner copy step in the normal release path. The one-time Developer ID
-migration above remains manual and never changes the live appcast.
-
-`scripts/prepare-release.sh` touches release metadata only; the release driver
-owns the final remote publication after deploy and its live-feed verification.
+signing keys. `scripts/ship.py --deploy --with-macos` then publishes the signed
+archive, verified `graf.pkg` and signed appcast atomically through
+`infra/scripts/publish-appcast-remote.sh --pkg`: the versioned archive is
+installed first, `graf.pkg` second, and `graf-appcast.xml` last; previous
+`graf.pkg` and `graf-appcast.xml` copies are retained for rollback, a failed
+live verification rolls back all three files, and a repeated identical
+publication is a no-op. There is no manual owner copy step in the normal
+release path. The one-time Developer ID migration above remains manual and
+never changes the live appcast.
 
 Measured on this workstation for `2026.09.17.1` from the retained release state
 under `apps/macos/.build/`. Rows marked "measured" come from artifact
@@ -876,9 +811,9 @@ available when production risk requires it.
   `cleanup_unpublished_normalization_attempts` на реальной попытке (это тесты F290);
   загрузка синтетической записи запускает обработку так же, как штатный smoke.
 - Сбой любой проверки: выкладка остаётся (автоматического отката нет), печатается
-  `deploy_result=pass_with_failed_post_deploy` и код выхода 1. `ship.py` и
-  `release.sh` принимают только точный `deploy_result=pass`, поэтому публикация
-  выпуска не происходит; `release.sh` убирает черновик выпуска при коде 1.
+  `deploy_result=pass_with_failed_post_deploy` и код выхода 1. `ship.py`
+  принимает только точный `deploy_result=pass`, поэтому публикация
+  выпуска не происходит.
 - Что делает оператор после сбоя: прочитать `*_reason`, устранить причину и
   повторить `scripts/deploy.sh`; если выкладка уже верна, а нужен только выпуск —
   `python3 scripts/publish_manual_release.py` после ручной проверки причины.
@@ -910,18 +845,13 @@ manual command until `PROD_SSH_HOST`, `PROD_SSH_USER`, `PROD_SSH_KEY` and
 `PROD_SSH_KNOWN_HOSTS` exist. A failing weekly run means the restore proof is
 missing; treat it as a blocked rollout trigger, not as noise.
 
-### Release-train checklist
+### Release checklist
 
 - [ ] Release window, owner and included Feature IDs are recorded.
 - [ ] Each included PR has fast evidence on its own exact SHA.
-- [ ] \`prepare-release.sh YYYY.MM.DD.N\` assembled fragments and passed CalVer,
-      Russian notes, compatibility, limitations and rollback review.
-- [ ] \`release-candidate.sh freeze\` produced one immutable candidate manifest.
-- [ ] Exactly one authoritative Full CI identity passed for that candidate;
-      stale, cancelled, ambiguous and skipped-gate results do not qualify.
-- [ ] Candidate SHA and changelog digest are unchanged after Full CI.
-- [ ] CD dry-run passed; production execute and tag/GitHub Release wait for
-      explicit approval.
+- [ ] Authoritative Full CI (`release-full`) passed on the exact `master` commit.
+- [ ] `scripts/ship.py` dry-run passed; production execute (`scripts/ship.py --deploy` or `scripts/ship.py --deploy --with-macos`) waits for explicit approval.
+- [ ] After release, `scripts/ship_changelog.py --apply` catches up `CHANGELOG.md` and `changes/releases/` in a normal PR.
 
 ## Changelog
 
@@ -1000,21 +930,14 @@ Use this versioning policy:
 Product release command:
 
 ```sh
-GRAF_RELEASE_OPERATOR=<release-operator> ./scripts/prepare-release.sh YYYY.MM.DD.N
+scripts/ship.py                       # dry-run
+scripts/ship.py --deploy              # server release
+scripts/ship.py --deploy --with-macos # server + macOS release
 ```
 
-For example:
+To pin a specific CalVer explicitly, pass `--version vYYYY.MM.DD.N`.
 
-```sh
-GRAF_RELEASE_OPERATOR=<release-operator> ./scripts/prepare-release.sh 2026.06.18.1
-```
-
-Use `patch`, `minor`, or `major` only in repositories that are intentionally
-still using SemVer. In a CalVer product release train, pass the full version
-explicitly so the date and same-day release counter are deliberate.
-
-Then review `CHANGELOG.md`, commit release prep, create the matching tag, and
-push the branch and tags only when the user approves the release action.
+After publication, run `scripts/ship_changelog.py --apply` and commit the updated `CHANGELOG.md` and `changes/releases/` in a normal PR.
 
 ## Release Notes
 
@@ -1073,9 +996,3 @@ The pinned resource set (`infra/ci/resources/`) remains deferred: the manifest
 is empty until a trusted acquisition records real versions, sizes and SHA-256
 values, and consumers must not switch to it earlier. Until then the existing
 download-based preparation remains in force and its failures are not hidden.
-
-`scripts/release.sh prepare <версия>` выполняет только подготовку: заморозку,
-единственный `release-full`, решение `go` и снимок готового кандидата, без
-production. Отчёт `scripts/release_metrics.py` печатает `driver_phase` с
-раздельными `prepare_seconds` и `deploy_seconds`, чтобы быстрая выкладка за
-медленной подготовкой не выглядела быстрой.

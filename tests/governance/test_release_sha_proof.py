@@ -12,7 +12,6 @@ import sys
 import textwrap
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -360,7 +359,10 @@ def test_a_running_full_check_is_reported_when_not_waiting(monkeypatch):
 
 def test_a_fresh_commit_waits_for_master_full_instead_of_starting_a_second_check(monkeypatch):
     now = 1_800_000_000.0
-    stamp = lambda seconds: dt.datetime.fromtimestamp(now - seconds, dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+    def stamp(seconds):
+        return dt.datetime.fromtimestamp(now - seconds, dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
     answers = {}
     monkeypatch.setattr(SHIP.proof, 'gh', lambda _args: json.dumps(dict(workflow_runs=answers['runs'])).encode())
     monkeypatch.setattr(SHIP, 'out', lambda *_args, **_kwargs: str(int(now - answers.get('commit_age', 0))))
@@ -377,9 +379,14 @@ def test_a_fresh_commit_waits_for_master_full_instead_of_starting_a_second_check
 
 
 def test_a_version_that_could_not_be_published_is_refused_before_production(monkeypatch):
-    view = lambda code, text, error='': monkeypatch.setattr(
-        SHIP.subprocess, 'run', lambda *_a, **_k: subprocess.CompletedProcess([], code, text, error))
-    missing = lambda: view(1, '', 'release not found\n')
+    def view(code, text, error=''):
+        monkeypatch.setattr(
+            SHIP.subprocess, 'run', lambda *_a, **_k: subprocess.CompletedProcess([], code, text, error)
+        )
+
+    def missing():
+        view(1, '', 'release not found\n')
+
     stable = '{"isDraft":false,"isPrerelease":false}'
     version = 'v2026.12.11.1'
     monkeypatch.setattr(SHIP, 'local_tag_commit', lambda _version: None)
@@ -444,7 +451,10 @@ def git_repo(tmp_path):
     """A real repository with a bare origin, so tag and push behaviour is the real one."""
     origin = tmp_path / 'origin.git'
     work = tmp_path / 'work'
-    run = lambda *args, cwd=work: subprocess.run(['git', *args], cwd=cwd, check=True, text=True, capture_output=True).stdout.strip()
+
+    def run(*args, cwd=work):
+        return subprocess.run(['git', *args], cwd=cwd, check=True, text=True, capture_output=True).stdout.strip()
+
     subprocess.run(['git', 'init', '--quiet', '--bare', str(origin)], check=True)
     subprocess.run(['git', 'init', '--quiet', '-b', 'master', str(work)], check=True)
     run('config', 'user.email', 'ship@example.invalid')
@@ -611,3 +621,166 @@ def test_a_release_lookup_that_failed_stops_the_run_before_production(monkeypatc
     code, calls = run_main(monkeypatch, tmp_path, ['--deploy'], github=None)
     assert code == 1 and calls == []
     assert 'не удалось' in capsys.readouterr().err
+
+
+def test_ship_notes_reflect_macos_inclusion():
+    notes = SHIP.render_notes('v2026.12.19.1', SHA, 'v2026.12.18.1', [], 'https://example.invalid/run', 'owner/repo', True)
+    assert 'graf.pkg' in notes and 'graf-appcast.xml' in notes
+    assert 'не входит' not in notes
+
+
+def test_ship_deploy_forwards_with_minio_backup_flag(monkeypatch, tmp_path):
+    monkeypatch.setattr(SHIP, 'ROOT', tmp_path)
+    (tmp_path / '.dev' / 'release').mkdir(parents=True)
+    decision = tmp_path / 'decision.json'
+    evidence_file = tmp_path / 'evidence.json'
+    recorded = []
+
+    class FakeProc:
+        def __init__(self, command, **_kwargs):
+            recorded.append(command)
+            self.stdout = iter(['deploy_result=dry_run\n'])
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(SHIP.subprocess, 'Popen', FakeProc)
+    SHIP.deploy('dry-run', decision, evidence_file, 'dry_run', False)
+    SHIP.deploy('dry-run', decision, evidence_file, 'dry_run', True)
+    assert '--with-minio-backup' not in recorded[0]
+    assert '--with-minio-backup' in recorded[1]
+
+
+def test_ship_with_macos_runs_full_unified_publish_sequence(monkeypatch, tmp_path):
+    work, run = git_repo(tmp_path)
+    monkeypatch.setattr(SHIP, 'ROOT', work)
+    monkeypatch.setattr(SHIP, 'STEPS', [])
+    sha = run('rev-parse', 'HEAD')
+    version = 'v2026.12.19.1'
+    bare = '2026.12.19.1'
+    notes = work / 'notes.md'
+    notes.write_text('notes\n', encoding='utf-8')
+
+    notary_final = work / 'apps' / 'macos' / '.build' / 'notary' / f'{bare}-{sha}-app' / 'final'
+    updates_dir = work / 'apps' / 'macos' / '.build' / 'updates'
+    state = {'release': 'absent', 'assets': []}
+    commands = []
+    real_run = subprocess.run
+
+    def fake_run(command, **kwargs):
+        commands.append(list(command))
+        if command[:2] == ['sh', SHIP.APP_UPDATE_SCRIPT]:
+            if '--phase' in command and command[command.index('--phase') + 1] == 'prepare':
+                notary_final.mkdir(parents=True, exist_ok=True)
+                (notary_final / f'GRAF-{bare}-candidate.zip').write_bytes(b'cand-zip')
+                (notary_final / f'GRAF-{bare}.pkg').write_bytes(b'signed-pkg')
+                handoff = work / 'apps' / 'macos' / '.build' / 'release-state' / f'{bare}.handoff'
+                handoff.parent.mkdir(parents=True, exist_ok=True)
+                handoff.write_text(f'version={bare}\nsource={sha}\n', encoding='utf-8')
+            elif '--phase' in command and command[command.index('--phase') + 1] == 'publish':
+                assert state['release'] == 'draft'
+                assert f'GRAF-{bare}-candidate.zip' in state['assets']
+                assert f'release-notes-v{bare}.md' in state['assets']
+                updates_dir.mkdir(parents=True, exist_ok=True)
+                (updates_dir / f'GRAF-{bare}.zip').write_bytes(b'sparkle-zip')
+                (updates_dir / 'graf-appcast.xml').write_text('<rss/>', encoding='utf-8')
+            return subprocess.CompletedProcess(command, 0, '', '')
+        if command[:2] == ['bash', SHIP.PUBLISH_APPCAST_SCRIPT]:
+            assert state['release'] == 'published'
+            assert f'GRAF-{bare}.pkg' in state['assets']
+            return subprocess.CompletedProcess(command, 0, '', '')
+        if command[0] == 'gh':
+            if command[1:3] == ['release', 'view']:
+                if state['release'] == 'absent':
+                    return subprocess.CompletedProcess(command, 1, '', 'release not found\n')
+                if 'assets' in command:
+                    return subprocess.CompletedProcess(command, 0, json.dumps({'assets': []}), '')
+                is_draft = state['release'] == 'draft'
+                return subprocess.CompletedProcess(
+                    command, 0, json.dumps({'isDraft': is_draft, 'isPrerelease': False}), ''
+                )
+            if command[1:3] == ['release', 'create']:
+                assert '--draft' in command
+                state['release'] = 'draft'
+                return subprocess.CompletedProcess(command, 0, '', '')
+            if command[1:3] == ['release', 'upload']:
+                state['assets'].append(Path(command[-1]).name)
+                return subprocess.CompletedProcess(command, 0, '', '')
+            if command[1:3] == ['release', 'edit'] and '--draft=false' in command:
+                state['release'] = 'published'
+                return subprocess.CompletedProcess(command, 0, '', '')
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr(SHIP.subprocess, 'run', fake_run)
+    SHIP.publish_macos('owner/repo', version, sha, notes)
+
+    assert SHIP.remote_tag_commit(version) == sha
+    assert state['release'] == 'published'
+    assert state['assets'] == [
+        f'GRAF-{bare}-candidate.zip',
+        f'release-notes-v{bare}.md',
+        f'GRAF-{bare}.pkg',
+    ]
+    prepare_idx = next(i for i, c in enumerate(commands) if c[:2] == ['sh', SHIP.APP_UPDATE_SCRIPT] and 'prepare' in c)
+    push_idx = next(i for i, c in enumerate(commands) if c[:3] == ['git', 'push', 'origin'])
+    draft_idx = next(i for i, c in enumerate(commands) if c[:3] == ['gh', 'release', 'create'] and '--draft' in c)
+    sign_idx = next(i for i, c in enumerate(commands) if c[:2] == ['sh', SHIP.APP_UPDATE_SCRIPT] and 'publish' in c)
+    edit_idx = next(i for i, c in enumerate(commands) if c[:3] == ['gh', 'release', 'edit'] and '--draft=false' in c)
+    appcast_idx = next(i for i, c in enumerate(commands) if c[:2] == ['bash', SHIP.PUBLISH_APPCAST_SCRIPT])
+    verify_idx = next(i for i, c in enumerate(commands) if '--verify-feed-only' in c)
+    assert prepare_idx < push_idx < draft_idx < sign_idx < edit_idx < appcast_idx < verify_idx
+    appcast_cmd = commands[appcast_idx]
+    assert '--pkg' in appcast_cmd
+    assert appcast_cmd[appcast_cmd.index('--pkg') + 1] == str(notary_final / f'GRAF-{bare}.pkg')
+    assert appcast_cmd[appcast_cmd.index('--source-sha') + 1] == sha
+
+
+def test_ship_macos_prepare_reuses_matching_notary_artifacts(monkeypatch, tmp_path):
+    monkeypatch.setattr(SHIP, 'ROOT', tmp_path)
+    bare = '2026.12.19.1'
+    notary_final = tmp_path / 'apps' / 'macos' / '.build' / 'notary' / f'{bare}-{SHA}-app' / 'final'
+    notary_final.mkdir(parents=True)
+    (notary_final / f'GRAF-{bare}-candidate.zip').write_bytes(b'zip')
+    (notary_final / f'GRAF-{bare}.pkg').write_bytes(b'pkg')
+    handoff = tmp_path / 'apps' / 'macos' / '.build' / 'release-state' / f'{bare}.handoff'
+    handoff.parent.mkdir(parents=True)
+    handoff.write_text(f'version={bare}\nsource={SHA}\n', encoding='utf-8')
+    invoked = []
+    monkeypatch.setattr(SHIP.subprocess, 'run', lambda *a, **k: invoked.append(a))
+
+    cand, pkg = SHIP.macos_prepare(bare, SHA)
+    assert cand == notary_final / f'GRAF-{bare}-candidate.zip'
+    assert pkg == notary_final / f'GRAF-{bare}.pkg'
+    assert invoked == []
+
+
+def test_ship_with_macos_dry_run_and_resume_behavior(monkeypatch, tmp_path):
+    ran = []
+
+    def fake_subproc(cmd, **kwargs):
+        ran.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, '', '')
+
+    code, calls = run_main(monkeypatch, tmp_path, ['--with-macos'])
+    assert code == 0 and calls == ['deploy:dry-run']
+
+    # Now test that a failed publish_macos after GitHub Release went public still stays pending and resumes!
+    monkeypatch.setattr(SHIP, 'ROOT', tmp_path)
+    monkeypatch.setattr(SHIP, 'STEPS', [])
+    monkeypatch.setattr(SHIP.sys, 'argv', ['ship.py', '--deploy', '--with-macos'])
+    monkeypatch.setattr(SHIP.subprocess, 'run', fake_subproc)
+    monkeypatch.setattr(SHIP.proof, 'repository_from_origin', lambda: 'owner/repo')
+    monkeypatch.setattr(SHIP.proof, 'state', lambda _repo, _sha: dict(state='passed', url='u'))
+    monkeypatch.setattr(SHIP, 'preflight', lambda: SHA)
+    monkeypatch.setattr(SHIP, 'out', lambda *_a, **_k: SHA)
+    monkeypatch.setattr(SHIP, 'remote_tag_commit', lambda _v: SHA)
+    monkeypatch.setattr(SHIP, 'release_state', lambda _r, _v: 'published')
+    monkeypatch.setattr(SHIP, 'release_material', lambda *_a: (tmp_path / 'notes.md', 1, 'v2026.12.18.1'))
+    SHIP.write_record(SHA, 'v2026.12.19.1', published=False, with_macos=True)
+
+    resumed = []
+    monkeypatch.setattr(SHIP, 'publish_macos', lambda repo, ver, sha, notes: resumed.append((ver, sha)))
+    monkeypatch.setattr(SHIP, 'deploy', lambda *_a: (_ for _ in ()).throw(AssertionError('must not redeploy')))
+    assert SHIP.main() == 0
+    assert resumed == [('v2026.12.19.1', SHA)]
+    assert SHIP.unpublished() == []
