@@ -150,7 +150,13 @@ ${ready ? '<div data-speaker-timeline-shell>' : ''}<div data-speaker-timeline da
       await window.refreshTest();
     });
     assert.deepEqual(await page.evaluate(() => [savedAudio.isConnected, savedAudio.paused, savedAudio === document.querySelector('audio')]), [false, true, false], 'a different media revision must retire the old player');
+    // Recovery compares text. A restored snapshot can include an older comments panel before the live one.
+    const waitForComments = () => page.waitForFunction(() => {
+      const panels = document.querySelectorAll('[data-playback-shell] .playback-comments');
+      return panels[panels.length - 1]?.getAttribute('aria-busy') === 'false';
+    });
     // Equal text must not hide a source/context change from the second refresh path.
+    await waitForComments();
     await page.evaluate(() => {
       window.savedAudio = document.querySelector('audio');
       window.savedPlayback = document.querySelector('[data-playback-shell]');
@@ -164,6 +170,7 @@ ${ready ? '<div data-speaker-timeline-shell>' : ''}<div data-speaker-timeline da
     await page.evaluate(() => window.recoveryTest());
     assert.deepEqual(await page.evaluate(() => [savedAudio.isConnected, savedAudio.paused, savedAudio === document.querySelector('audio')]), [false, true, false], 'recovery must retire a changed media revision even when visible text is unchanged');
     assert.equal(await page.locator('[data-detail-local-playback]').count(), 1, 'media replacement during polling restores local playback action');
+    await waitForComments();
     await page.evaluate(() => {
       window.savedPlayback = document.querySelector('[data-playback-shell]');
       window.stableHtml = document.querySelector('main').outerHTML + savedPlayback.outerHTML;

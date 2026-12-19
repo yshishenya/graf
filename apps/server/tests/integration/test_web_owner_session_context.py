@@ -465,10 +465,11 @@ def test_browser_login_page_lists_workspace_providers(client) -> None:
     assert "/login/vk/start?next=%2Fmeetings&amp;auth_provider=mail_ru" in response.text
     assert "Одноклассники" in response.text
     assert "/login/vk/start?next=%2Fmeetings&amp;auth_provider=ok_ru" in response.text
-    assert "T-Банк ID" in response.text
-    assert "Sber ID" in response.text
-    assert "Госуслуги" in response.text
-    assert "Alfa ID" in response.text
+    assert "T-Банк ID" not in response.text
+    assert "Sber ID" not in response.text
+    assert "Госуслуги" not in response.text
+    assert "Alfa ID" not in response.text
+    assert "Появятся скоро" not in response.text
 
 
 def test_embedded_login_page_hides_download_cta_even_on_auth_error(client) -> None:
@@ -482,7 +483,7 @@ def test_embedded_login_page_hides_download_cta_even_on_auth_error(client) -> No
     assert "Яндекс ID" in response.text
     assert 'class="mini-link" href="/terms"' in response.text
     assert 'class="mini-link" href="/privacy"' in response.text
-    assert "скоро" in response.text
+    assert "Появятся скоро" not in response.text
     assert "Telegram" not in response.text
     assert "TG" not in response.text
     assert "Продолжить через" not in response.text
@@ -504,10 +505,11 @@ def test_browser_signup_page_matches_email_choice_flow_without_workspace_field(c
     assert '<a class="auth-provider" href="/login/vk/start?next=%2Fmeetings">' in first_step.text
     assert "/login/vk/start?next=%2Fmeetings&amp;auth_provider=mail_ru" in first_step.text
     assert "/login/vk/start?next=%2Fmeetings&amp;auth_provider=ok_ru" in first_step.text
-    assert "T-Банк ID" in first_step.text
-    assert "Sber ID" in first_step.text
-    assert "Госуслуги" in first_step.text
-    assert "Alfa ID" in first_step.text
+    assert "T-Банк ID" not in first_step.text
+    assert "Sber ID" not in first_step.text
+    assert "Госуслуги" not in first_step.text
+    assert "Alfa ID" not in first_step.text
+    assert "Появятся скоро" not in first_step.text
     assert "Рабочая почта" in first_step.text
     assert 'class="mini-link" href="/terms"' in first_step.text
     assert 'class="mini-link" href="/privacy"' in first_step.text
