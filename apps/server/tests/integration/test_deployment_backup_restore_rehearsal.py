@@ -26,9 +26,18 @@ def test_backup_helper_dry_run_records_remote_target_without_secret_values() -> 
 
     assert "2brain.dev" in output
     assert "/opt/projects/2brain-rec" in output
+    assert "backup_scope=postgres_only" in output
     assert "postgres_artifact=postgres.dump" in output
-    assert "minio_artifact=minio-objects/" in output
+    assert "minio_backup=offsite_hetzner_restic" in output
+    assert "minio_artifact=" not in output
     assert "secret" not in output.lower()
+
+    full_output = _run_script("infra/scripts/backup-rec-stack.sh", "--dry-run", "--include-minio")
+
+    assert "backup_scope=full" in full_output
+    assert "postgres_artifact=postgres.dump" in full_output
+    assert "minio_artifact=minio-objects/" in full_output
+    assert "secret" not in full_output.lower()
 
 
 def test_restore_rehearsal_dry_run_blocks_without_backup_reference() -> None:
@@ -195,6 +204,14 @@ if tool == "pg_dump":
         oct(target.parent.stat().st_mode & 0o777) + "/" + oct(target.stat().st_mode & 0o777))
     time.sleep(0.1)  # Overlap two real helper executions.
     sys.exit(7 if failure == "dump" else 0)
+if tool == "pg_restore":
+    assert a[0] == "--list" and pathlib.Path(a[1]).is_file()
+    (root / ("pg-restore-list-" + str(os.getpid()))).write_text("checked")
+    if failure == "pg-restore-list":
+        sys.exit(7)
+    if failure != "pg-restore-empty":
+        print(";\n; Archive created\n1; 1234 TABLE public users twobrain_rec")
+    sys.exit(0)
 if tool == "mc" and a[0] == "mirror":
     if failure == "empty-bucket": sys.exit(0)
     (root / ("mc-mask-" + str(os.getpid()))).write_text(oct(mask))
@@ -238,7 +255,7 @@ def backup_env(tmp_path: Path) -> dict[str, str]:
     bin_dir.mkdir()
     for name, source in {
         "docker": FAKE_DOCKER,
-        **dict.fromkeys(["psql", "pg_dump", "mc", "find", "chmod", "sha256sum"], FAKE_TOOLS),
+        **dict.fromkeys(["psql", "pg_dump", "pg_restore", "mc", "find", "chmod", "sha256sum"], FAKE_TOOLS),
     }.items():
         executable = bin_dir / name
         executable.write_text(source)
@@ -273,18 +290,64 @@ def _assert_private(tree: Path) -> None:
         assert stat.S_IMODE(item.lstat().st_mode) == (0o700 if item.is_dir() else 0o600)
 
 
-def test_backup_executes_private_container_shells_and_cleans_own_staging(backup_env) -> None:
+def test_backup_postgres_only_default_skips_minio_and_verifies_pg_restore_list(backup_env) -> None:
+    import ast
+
     root = Path(backup_env["BACKUP_TEST_ROOT"])
     result = _backup(backup_env)
     assert result.returncode == 0, result.stderr
     assert "backup_result=pass" in result.stdout
+    assert "backup_scope=postgres_only" in result.stdout
+    assert "minio_backup=offsite_hetzner_restic" in result.stdout
+    assert "postgres_artifact=" in result.stdout
+    assert "minio_artifact=" not in result.stdout
+    backup_dir = Path(backup_env["TWOBRAIN_BACKUP_DIR"])
+    _assert_private(backup_dir)
+    for artifact in ("postgres.dump", "inventory.jsonl", "schema.sql", "checksums.sha256", "backup.passed"):
+        assert (backup_dir / artifact).is_file()
+    assert not (backup_dir / "minio-objects").exists()
+    marker = (backup_dir / "backup.passed").read_text(encoding="utf-8")
+    assert "backup_result=pass" in marker
+    assert "backup_scope=postgres_only" in marker
+    assert "minio_backup=offsite_hetzner_restic" in marker
+    assert len(list(root.glob("pg-restore-list-*"))) == 1
+    assert list(root.glob("mc-mask-*")) == []
+    calls = [ast.literal_eval(line) for line in (root / "docker-calls").read_text().splitlines()]
+    assert all(call[0] != "run" for call in calls)
+    assert list((root / "tmp").iterdir()) == [root / "tmp" / "unrelated"]
+
+
+def test_backup_rejects_conflicting_scope_flags(backup_env) -> None:
+    conflict = _backup(backup_env, "--execute", "--postgres-only", "--include-minio")
+    assert conflict.returncode == 2
+    pinned_conflict = _backup(
+        {**backup_env, "GRAF_RELEASE_MC_IMAGE": "sha256:" + "3" * 64},
+        "--execute",
+        "--postgres-only",
+        "--pinned-stores",
+        "1" * 64,
+        "2" * 64,
+        "test-ingest",
+    )
+    assert pinned_conflict.returncode == 2
+
+
+def test_backup_executes_private_container_shells_and_cleans_own_staging(backup_env) -> None:
+    root = Path(backup_env["BACKUP_TEST_ROOT"])
+    result = _backup(backup_env, "--execute", "--include-minio")
+    assert result.returncode == 0, result.stderr
+    assert "backup_result=pass" in result.stdout
+    assert "backup_scope=full" in result.stdout
+    assert "minio_artifact=" in result.stdout
     _assert_private(Path(backup_env["TWOBRAIN_BACKUP_DIR"]))
-    for artifact in ("inventory.jsonl", "schema.sql", "checksums.sha256"):
+    for artifact in ("inventory.jsonl", "schema.sql", "checksums.sha256", "backup.passed"):
         assert (Path(backup_env["TWOBRAIN_BACKUP_DIR"]) / artifact).is_file()
-    for pattern in ("pg-mask-*", "mc-mask-*"):
+    assert "backup_scope=full" in (Path(backup_env["TWOBRAIN_BACKUP_DIR"]) / "backup.passed").read_text()
+    for pattern in ("pg-mask-*", "mc-mask-*", "pg-restore-list-*"):
         masks = list(root.glob(pattern))
         assert len(masks) == 1
-        assert masks[0].read_text() == "0o77"
+        if pattern != "pg-restore-list-*":
+            assert masks[0].read_text() == "0o77"
     assert [x.read_text() for x in root.glob("pg-permissions-*")] == ["0o700/0o600"]
     assert list((root / "tmp").iterdir()) == [root / "tmp" / "unrelated"]
 
@@ -384,6 +447,8 @@ def test_backup_rejects_existing_target_without_changes(backup_env, kind) -> Non
         "copy",
         "ps",
         "empty-ps",
+        "pg-restore-list",
+        "pg-restore-empty",
         "mirror",
         "cleanup",
         "find",
@@ -397,11 +462,14 @@ def test_backup_rejects_existing_target_without_changes(backup_env, kind) -> Non
 def test_backup_failures_never_pass_or_remove_other_staging(backup_env, failure) -> None:
     root = Path(backup_env["BACKUP_TEST_ROOT"])
     original = (root / "unrelated").stat()
-    result = _backup({**backup_env, "BACKUP_TEST_FAILURE": failure})
+    extra = ("--include-minio",) if failure in {"mirror", "symlink", "fifo", "hardlink"} else ()
+    result = _backup({**backup_env, "BACKUP_TEST_FAILURE": failure}, "--execute", *extra)
     assert result.returncode != 0
     assert "backup_result=pass" not in result.stdout
     if failure == "space":
         assert "reason=postgres_staging_space_insufficient" in result.stdout + result.stderr
+    if failure in {"pg-restore-list", "pg-restore-empty"}:
+        assert "reason=postgres_dump_list_failed" in result.stdout + result.stderr
     after = (root / "unrelated").stat()
     assert (after.st_mode, after.st_uid, after.st_gid) == (
         original.st_mode,

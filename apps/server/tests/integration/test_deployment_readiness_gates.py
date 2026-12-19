@@ -1787,3 +1787,104 @@ def test_the_prepare_step_shows_the_cleanup_warning_and_failed_steps_but_nothing
         "post_deploy_prepare_failed_steps=seed:1",
         "post_deploy_prepare_result=fail",
     ]
+
+
+def test_cd_remote_defaults_to_postgres_only_backup_and_forwards_minio_flag() -> None:
+    repo_root = Path(__file__).parents[4]
+    script = str(repo_root / "infra/scripts/cd-remote.sh")
+    default_env = {k: v for k, v in os.environ.items() if k != "GRAF_DEPLOY_BACKUP_MINIO"}
+
+    default_run = subprocess.run(
+        ["bash", script, "--dry-run", "--branch", "master"],
+        cwd=repo_root,
+        env=default_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert default_run.returncode == 0, default_run.stderr
+    assert "backup_scope=postgres_only" in default_run.stdout
+
+    full_run = subprocess.run(
+        ["bash", script, "--dry-run", "--branch", "master", "--with-minio-backup"],
+        cwd=repo_root,
+        env=default_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert full_run.returncode == 0, full_run.stderr
+    assert "backup_scope=full" in full_run.stdout
+
+
+@pytest.mark.parametrize(
+    ("backup_minio", "marker_ok", "include_minio_artifact", "expected_rc", "expected_line"),
+    [
+        ("0", True, False, 0, "backup_scope=postgres_only"),
+        ("0", False, False, 1, "reason=backup_marker_invalid"),
+        ("1", True, True, 0, "backup_scope=full"),
+        ("1", True, False, 1, "reason=minio_backup_artifact_missing"),
+    ],
+)
+def test_remote_deploy_runtime_verifies_backup_scope_and_marker(
+    tmp_path: Path,
+    backup_minio: str,
+    marker_ok: bool,
+    include_minio_artifact: bool,
+    expected_rc: int,
+    expected_line: str,
+) -> None:
+    runtime = _runtime_text()
+    start = runtime.index('backup_mode_flag="--postgres-only"')
+    end = runtime.index("prune_old_backups()", start)
+    block = runtime[start:end]
+
+    backup_dir = tmp_path / "backups" / "20261219T000000Z"
+    backup_dir.mkdir(parents=True)
+    (backup_dir / "postgres.dump").write_bytes(b"dump")
+    scope = "full" if backup_minio == "1" else "postgres_only"
+    if marker_ok:
+        (backup_dir / "backup.passed").write_text(
+            f"backup_result=pass\nbackup_scope={scope}\nbackup_reference={backup_dir}\n",
+            encoding="utf-8",
+        )
+    if include_minio_artifact:
+        (backup_dir / "minio-objects").mkdir()
+
+    fake_scripts = tmp_path / "infra/scripts"
+    fake_scripts.mkdir(parents=True)
+    fake_backup = fake_scripts / "backup-rec-stack.sh"
+    minio_line = (
+        f'echo "minio_artifact={backup_dir}/minio-objects/"\n'
+        if include_minio_artifact
+        else ""
+    )
+    expected_flag = "--include-minio" if backup_minio == "1" else "--postgres-only"
+    fake_backup.write_text(
+        "#!/usr/bin/env bash\n"
+        f'[[ "$1" == "--execute" && "$2" == "{expected_flag}" ]] || exit 9\n'
+        "echo backup_result=pass\n"
+        f"echo backup_scope={scope}\n"
+        f"echo backup_reference={backup_dir}\n"
+        f"echo postgres_artifact={backup_dir}/postgres.dump\n"
+        + minio_line,
+        encoding="utf-8",
+    )
+    fake_backup.chmod(0o755)
+
+    fixture = (
+        "set -euo pipefail\n"
+        'run_step() { shift; "$@"; }\n'
+        + block
+        + 'echo "verified_scope=$backup_scope"\n'
+    )
+    result = subprocess.run(
+        ["bash", "-c", fixture],
+        cwd=tmp_path,
+        env={**os.environ, "GRAF_DEPLOY_BACKUP_MINIO": backup_minio},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == expected_rc, result.stdout + result.stderr
+    assert expected_line in result.stdout

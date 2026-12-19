@@ -5,6 +5,10 @@ MODE=""
 FORWARD_ARGS=()
 SKIP_LOCAL_CI=0
 MANUAL_DEPLOY=0
+WITH_MINIO_BACKUP=0
+if [[ "${GRAF_DEPLOY_BACKUP_MINIO:-0}" == "1" ]]; then
+  WITH_MINIO_BACKUP=1
+fi
 SKIP_LOCAL_CI_EVIDENCE="${GRAF_SKIP_LOCAL_CI_EVIDENCE:-}"
 BRANCH="${TWOBRAIN_DEPLOY_BRANCH:-$(git branch --show-current)}"
 REMOTE_HOST="${TWOBRAIN_DEPLOY_HOST:-2brain.dev}"
@@ -12,8 +16,6 @@ REMOTE_PATH="${TWOBRAIN_DEPLOY_PATH:-/opt/projects/2brain-rec}"
 CANDIDATE_PATH="${GRAF_RELEASE_CANDIDATE:-}"
 EVIDENCE_PATH="${GRAF_RELEASE_EVIDENCE:-}"
 SHA_PROOF_PATH="${GRAF_RELEASE_SHA_PROOF:-}"
-READY_SNAPSHOT_PATH="${GRAF_RELEASE_READY_SNAPSHOT:-}"
-READY_VERSION=""
 EXPECTED_IMAGES=""
 IMAGE_CANDIDATE_ID=""
 IMAGE_DECISION_DIGEST=""
@@ -53,6 +55,10 @@ while [[ "$#" -gt 0 ]]; do
       MANUAL_DEPLOY=1
       shift
       ;;
+    --with-minio-backup)
+      WITH_MINIO_BACKUP=1
+      shift
+      ;;
     --skip-local-ci)
       SKIP_LOCAL_CI=1
       shift
@@ -77,16 +83,8 @@ while [[ "$#" -gt 0 ]]; do
       SHA_PROOF_PATH="${2:-}"
       shift 2
       ;;
-    --ready-snapshot)
-      READY_SNAPSHOT_PATH="${2:-}"
-      shift 2
-      ;;
-    --version)
-      READY_VERSION="${2:-}"
-      shift 2
-      ;;
     *)
-      echo "usage: $0 [--dry-run|--execute|--forward-preflight <failed-id> <staged-id> <remote-archive>|--forward-execute/--forward-confirm <failed-id> <staged-id> <remote-archive> <remote-public-approval> <sha256:digest> <remote-decision> <remote-full-evidence>] [--skip-local-ci --skip-local-ci-evidence <json>] [--branch <name>] [--sha-proof <decision.json>|--candidate <decision.json>] [--evidence <full-evidence.json>] [--ready-snapshot <ready.json> --version <YYYY.MM.DD.N>]" >&2
+      echo "usage: $0 [--dry-run|--execute|--forward-preflight <failed-id> <staged-id> <remote-archive>|--forward-execute/--forward-confirm <failed-id> <staged-id> <remote-archive> <remote-public-approval> <sha256:digest> <remote-decision> <remote-full-evidence>] [--skip-local-ci --skip-local-ci-evidence <json>] [--with-minio-backup] [--branch <name>] [--sha-proof <decision.json>|--candidate <decision.json>] [--evidence <full-evidence.json>]" >&2
       exit 2
       ;;
   esac
@@ -353,36 +351,6 @@ PY
   echo "release_sha_proof=go"
 fi
 
-if [[ -n "$READY_SNAPSHOT_PATH" ]]; then
-  # Re-check the prepared candidate here, before the dry run or any production
-  # command, so a deploy invoked directly also refuses a moved or aged input.
-  if [[ -z "$READY_VERSION" ]]; then
-    echo "deploy_result=blocked"
-    echo "reason=ready_snapshot_version_required"
-    exit 1
-  fi
-  READY_SHA="${EXPECTED_SHA:-$(git rev-parse HEAD)}"
-  # The signed app draft is not a server input: the release driver checks its
-  # files against the snapshot itself before and after the deploy.
-  if ! python3 scripts/release_candidate_state.py --output "$READY_SNAPSHOT_PATH" verify \
-      --version "$READY_VERSION" --source-sha "$READY_SHA" --server-inputs-only; then
-    echo "deploy_result=blocked"
-    echo "reason=ready_snapshot_invalid"
-    exit 1
-  fi
-  echo "release_ready_snapshot=$READY_SNAPSHOT_PATH"
-  EXPECTED_IMAGES="$(python3 - "$READY_SNAPSHOT_PATH" <<'IMAGES'
-import json
-import sys
-
-record = json.load(open(sys.argv[1], encoding="utf-8"))
-images = record.get("images") or {}
-print(",".join(f"{name}={digest}" for name, digest in sorted(images.items())))
-IMAGES
-)"
-  [[ -z "$EXPECTED_IMAGES" ]] || echo "release_ready_images=$EXPECTED_IMAGES"
-fi
-
 if [[ "$MODE" == "dry-run" ]]; then
   cat <<EOF
 deploy_result=dry_run
@@ -391,6 +359,7 @@ remote_path=$REMOTE_PATH
 branch=$BRANCH
 candidate=${CANDIDATE_PATH:-${SHA_PROOF_PATH:-$([[ "$MANUAL_DEPLOY" == "1" ]] && echo manual_owner_deploy || echo required_for_execute)}}
 local_ci=$([[ "$MANUAL_DEPLOY" == "1" ]] && echo manual_owner_deploy || [[ "$SKIP_LOCAL_CI" == "1" ]] && echo skipped_incident_only || { [[ "$REUSE_AUTHORITATIVE_FULL" == "1" ]] && echo authoritative_full_reused || echo authoritative_full_required; })
+backup_scope=$([[ "$WITH_MINIO_BACKUP" == "1" ]] && echo full || echo postgres_only)
 posthog_stack_handoff=dry_run_metadata_only
 posthog_stack_contract=infra/posthog/docker-compose.posthog.yml
 posthog_stack_runtime_source=official_posthog_hobby_generated_compose_required
@@ -665,6 +634,7 @@ fi
 git reset --hard "$expected_sha"
 TWOBRAIN_PRODUCTION_RELEASE_GATE=1 \
 TWOBRAIN_PRODUCTION_RELEASE_LOCK_HELD=1 \
+GRAF_DEPLOY_BACKUP_MINIO="${GRAF_DEPLOY_BACKUP_MINIO:-0}" \
   bash infra/scripts/cd-remote-runtime.sh "$branch" "$expected_sha" "$previous_sha" "$candidate_id" "$decision_digest" "$full_digest"
 SH
 )
@@ -672,7 +642,7 @@ SH
 remote_payload="$(printf '%s' "$remote_script" | base64 | tr -d '\n')"
 remote_arguments="$(printf ' %q' "$BRANCH" "$EXPECTED_SHA" "$IMAGE_CANDIDATE_ID" "$IMAGE_DECISION_DIGEST" "$IMAGE_FULL_DIGEST" "$MODE" "$EXPECTED_IMAGES" ${FORWARD_ARGS[@]+"${FORWARD_ARGS[@]}"})"
 deploy_run_id="$(date -u +%Y%m%dT%H%M%SZ)-${EXPECTED_SHA:0:12}-$$"
-remote_command="cd $(printf '%q' "$REMOTE_PATH") && tmp=\$(mktemp /tmp/twobrain-rec-deploy.XXXXXX) && trap 'rm -f \"\$tmp\"' EXIT && printf '%s' $(printf '%q' "$remote_payload") | base64 -d > \"\$tmp\" && GRAF_DEPLOY_RUN_ID=$deploy_run_id bash \"\$tmp\"$remote_arguments"
+remote_command="cd $(printf '%q' "$REMOTE_PATH") && tmp=\$(mktemp /tmp/twobrain-rec-deploy.XXXXXX) && trap 'rm -f \"\$tmp\"' EXIT && printf '%s' $(printf '%q' "$remote_payload") | base64 -d > \"\$tmp\" && GRAF_DEPLOY_BACKUP_MINIO=$WITH_MINIO_BACKUP GRAF_DEPLOY_RUN_ID=$deploy_run_id bash \"\$tmp\"$remote_arguments"
 
 set +e
 if [[ "$MODE" == "execute" ]]; then

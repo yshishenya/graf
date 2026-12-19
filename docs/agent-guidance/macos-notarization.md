@@ -143,13 +143,15 @@ Keychain, public/Sparkle validation and both packaged architecture startup check
 still precede upload. `prepare-app-update.sh --verify-only` only validates an
 already prepared version and cannot generate or replace it.
 
-After the server deployment, `scripts/release.sh` calls
-`infra/scripts/publish-appcast-remote.sh`. It publishes the versioned ZIP first,
-replaces `graf-appcast.xml` last, keeps the previous feed as a rollback copy,
-and treats a byte-identical repeat as a no-op. The helper validates the signed
-feed's exact version, HTTPS enclosure and archive length before SSH mutation.
-It does not overwrite the tracked package under `apps/server/src` or the server
-runtime `graf.pkg`; those remain under the existing server-CD ownership rules.
+After the server deployment, `scripts/ship.py --deploy --with-macos` calls
+`infra/scripts/publish-appcast-remote.sh --pkg ...`. It validates the `.pkg`
+version directly from its XAR `Distribution` XML alongside the signed feed's
+exact version, HTTPS enclosure and archive length before SSH mutation. On the
+host it publishes the versioned ZIP first, replaces `graf.pkg` (`0644`) second,
+and replaces `graf-appcast.xml` last; previous `graf.pkg` and appcast copies
+are retained for rollback, a failed `/download` or feed check rolls back all
+three files, and a byte-identical repeat is a no-op. It does not modify the
+tracked package under `apps/server/src`.
 
 ## 4. Closeout
 

@@ -652,7 +652,7 @@ run_publish() {
 
   printf '\nrelease_tag=v%s\nprevious_tag=%s\nsource=%s\ndraft_assets_uploaded=yes\nproduction_feed=awaiting_outer_release_driver\n' \
     "$VERSION" "$PREVIOUS_TAG" "$SOURCE_SHA"
-  printf 'next_step=release.sh publishes the archive first and replaces graf-appcast.xml last\n'
+  printf 'next_step=ship.py --deploy --with-macos publishes archive, graf.pkg and graf-appcast.xml atomically\n'
   printf 'check=release-app-update.sh --version %s --verify-feed-only %s\n' \
     "$VERSION" "$VERSION"
 }
