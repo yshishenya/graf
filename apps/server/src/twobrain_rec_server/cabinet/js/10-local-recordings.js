@@ -87,11 +87,11 @@
     window.GRAFRecordingDeletionBridgeVersion === 1 || window.GRAFRecordingDeletionBridgeVersion === 2;
   const publishVisibleRecordings = () => {
     if (visibleRecordingsFrame !== null || !window.webkit?.messageHandlers?.grafLocalRecording
-        || !supportsRecordingDeletionBridge()) return;
+        || (window.GRAFRecordingDeletionBridgeVersion !== 1 && window.GRAFRecordingDeletionBridgeVersion !== 2)) return;
     visibleRecordingsFrame = window.requestAnimationFrame(() => {
       visibleRecordingsFrame = null;
       const bridge = window.webkit?.messageHandlers?.grafLocalRecording;
-      if (!bridge || !supportsRecordingDeletionBridge()) return;
+      if (!bridge || (window.GRAFRecordingDeletionBridgeVersion !== 1 && window.GRAFRecordingDeletionBridgeVersion !== 2)) return;
       const detailId = document.querySelector('main[data-meeting-id]')?.dataset.meetingId?.toLowerCase();
       const visibleRows = document.hidden ? [] : allRows().filter(row => {
         const rect = row.getBoundingClientRect();
