@@ -1,19 +1,17 @@
 name: ci-retry
 
-# GitHub sometimes cancels a queued job because no runner ever took it ("The
-# job was not acquired by Runner of type hosted even after multiple attempts").
-# The job did not run, so the red check says nothing about the pull request,
-# but it blocks the merge until someone reruns it by hand. This workflow reruns
-# the failed jobs of such a run, at most twice. scripts/retry_lost_jobs.py makes
-# the decision: a job that ran and failed, a run cancelled by a person and a
-# run replaced by a newer push are never retried.
-#
+# Manual retry helper for runs whose jobs never got a hosted runner.
+# Switched from automatic workflow_run to manual workflow_dispatch (2026-12-19)
+# to eliminate dozens of skipped Actions runs on every PR push.
 # It runs the script from master and only passes the numeric run id, so no code
-# or text from the pull request is executed here.
+# or text from a pull request is executed here.
 on:
-  workflow_run:
-    workflows: [governance-fast, macos-pr, windows-pr]
-    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Numeric GitHub Actions run id to inspect and retry if a runner was lost
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -22,10 +20,6 @@ permissions:
 jobs:
   retry:
     name: Retry jobs that never got a runner
-    # A lost job ends its run as a failure through the workflow's final gate
-    # job. Runs that are merely cancelled (a newer push replaced them) are
-    # left alone, so an ordinary push starts nothing here.
-    if: github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -36,7 +30,7 @@ jobs:
       - name: Start again only the jobs GitHub never ran
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ID: ${{ inputs.run_id }}
         run: |
           set -euo pipefail
           [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]

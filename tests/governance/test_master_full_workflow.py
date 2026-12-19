@@ -22,14 +22,20 @@ def step():
     return only
 
 
-def run_step(tmp_path, tip):
+def run_step(tmp_path, tip, *, existing_ci=0, existing_lock=0):
     """Run the real step script against a fake `gh` and return its output and calls."""
     calls = tmp_path / 'calls.log'
     fake = tmp_path / 'gh'
     fake.write_text(textwrap.dedent(f'''\
         #!/usr/bin/env bash
         printf '%s\\n' "$*" >> "{calls}"
-        if [[ "$1" == "api" ]]; then printf '%s\\n' "{tip}"; fi
+        if [[ "$1" == "api" && "$2" == *"/git/ref/heads/master" ]]; then
+          printf '%s\\n' "{tip}"
+        elif [[ "$1" == "api" && "$2" == *"graf-full-ci-rc-sha-"* ]]; then
+          printf '%s\\n' "{existing_ci}"
+        elif [[ "$1" == "api" && "$2" == *"graf-full-lock-rc-sha-"* ]]; then
+          printf '%s\\n' "{existing_lock}"
+        fi
     '''))
     fake.chmod(0o755)
     output = tmp_path / 'github-output'
@@ -41,9 +47,9 @@ def run_step(tmp_path, tip):
     return result, calls.read_text().splitlines() if calls.exists() else []
 
 
-def test_only_master_pushes_start_it_and_it_runs_no_repository_code():
+def test_only_manual_or_nightly_schedule_starts_it_and_it_runs_no_repository_code():
     data = workflow()
-    assert data['on'] == {'push': {'branches': ['master']}}
+    assert data['on'] == {'workflow_dispatch': '', 'schedule': [{'cron': '0 2 * * *'}]}
     assert data['permissions'] == {'contents': 'read', 'actions': 'write'}
     assert 'uses' not in step()
     dispatch = WORKFLOW.read_text().split('  dispatch:', 1)[1].split('\n  watch:', 1)[0]
@@ -86,6 +92,21 @@ def test_a_superseded_push_starts_nothing(tmp_path):
     assert result.returncode == 0, result.stderr
     assert 'master_full=superseded' in result.stdout
     assert not [line for line in calls if line.startswith('workflow run')]
+
+
+def test_already_verified_or_reserved_sha_does_not_dispatch_duplicate(tmp_path):
+    verified, calls_verified = run_step(tmp_path, SHA, existing_ci=1)
+    assert verified.returncode == 0, verified.stderr
+    assert f'master_full=already_verified candidate_id=rc-sha-{SHA}' in verified.stdout
+    assert verified.outputs == []
+    assert not [line for line in calls_verified if line.startswith('workflow run')]
+
+    (tmp_path / 'calls.log').unlink()
+    running, calls_running = run_step(tmp_path, SHA, existing_lock=1)
+    assert running.returncode == 0, running.stderr
+    assert f'master_full=reused_existing candidate_id=rc-sha-{SHA}' in running.stdout
+    assert running.outputs == ['dispatched=true']
+    assert not [line for line in calls_running if line.startswith('workflow run')]
 
 
 def test_the_key_is_accepted_by_release_full():

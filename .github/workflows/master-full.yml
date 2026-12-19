@@ -1,19 +1,17 @@
 name: master-full
 
-# Every commit that lands on master gets the authoritative full check on its
-# own, keyed by the commit ("rc-sha-<commit>"). release-full already refuses to run
-# the same key twice, so this means exactly one full check per commit, and a
-# release can use a proof that already exists instead of starting a new one.
-# The first job only starts that run: it checks out nothing and runs no code
-# from the repository. The second job follows the run to its end, so this
-# workflow is green or red together with the full check of the commit. When
-# GitHub loses a job (no runner, runner shut down or disconnected) it starts
-# the failed jobs again, at most twice; a test failure is never retried.
-# A follow-up workflow cannot do this: GitHub starts no `workflow_run` for a
-# run that was dispatched with the workflow token.
+# On-demand and nightly authoritative full check of master, keyed by the commit
+# ("rc-sha-<commit>"). Per owner decision (2026-12-19, sales-focus moratorium),
+# this workflow no longer triggers automatically on every push to master: it runs
+# once nightly and manually before a release (scripts/ship.py also dispatches
+# release-full.yml on demand). release-full already refuses to run the same key
+# twice, so the first job only starts that run without checking out repository
+# code, and the second job follows it to completion and retries lost runners at
+# most twice.
 on:
-  push:
-    branches: [master]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 2 * * *'
 
 permissions:
   contents: read
@@ -44,6 +42,17 @@ jobs:
             # release-full only accepts the current master commit. A newer push
             # starts its own run, so this one has nothing left to prove.
             echo "master_full=superseded pushed=${PUSHED_SHA} tip=${tip}"
+            exit 0
+          fi
+          existing_ci="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=graf-full-ci-rc-sha-${PUSHED_SHA}&per_page=1" --jq '[.artifacts[] | select(.expired == false)] | length')"
+          if [[ "${existing_ci:-0}" -gt 0 ]]; then
+            echo "master_full=already_verified candidate_id=rc-sha-${PUSHED_SHA}"
+            exit 0
+          fi
+          existing_lock="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=graf-full-lock-rc-sha-${PUSHED_SHA}&per_page=1" --jq '[.artifacts[] | select(.expired == false)] | length')"
+          if [[ "${existing_lock:-0}" -gt 0 ]]; then
+            echo "dispatched=true" >> "$GITHUB_OUTPUT"
+            echo "master_full=reused_existing candidate_id=rc-sha-${PUSHED_SHA}"
             exit 0
           fi
           gh workflow run release-full.yml --repo "$GITHUB_REPOSITORY" --ref master \

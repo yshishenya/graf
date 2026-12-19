@@ -61,7 +61,7 @@ def test_the_verification_line_says_full_ci_was_green_only_when_both_workflows_s
     assert publisher.GREEN_LINE in text and publisher.MANUAL_LINE not in text
 
 
-def test_full_ci_is_green_only_for_an_exact_sha_with_success_in_both_workflows(monkeypatch):
+def test_full_ci_is_green_only_for_an_exact_sha_with_success_in_release_full(monkeypatch):
     import json
 
     def runner(rows):
@@ -73,9 +73,9 @@ def test_full_ci_is_green_only_for_an_exact_sha_with_success_in_both_workflows(m
     ok = [{"headSha": SHA, "conclusion": "success"}]
     red = [{"headSha": SHA, "conclusion": "failure"}]
     other = [{"headSha": "b" * 40, "conclusion": "success"}]
-    for rows, expected in (({"release-full": ok, "master-full": ok}, True),
-                           ({"release-full": ok, "master-full": red}, False),
-                           ({"release-full": other, "master-full": ok}, False)):
+    for rows, expected in (({"release-full": ok}, True),
+                           ({"release-full": red}, False),
+                           ({"release-full": other}, False)):
         monkeypatch.setattr(publisher.subprocess, "run", runner(rows))
         assert publisher.full_ci_green("owner/repo", SHA) is expected
 

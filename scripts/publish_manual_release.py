@@ -25,14 +25,14 @@ MANUAL_LINE = (
 )
 
 GREEN_LINE = (
-    "- Полный CI на выложенном коммите зелёный: `release-full` и `master-full` завершились `success` "
+    "- Полный CI на выложенном коммите зелёный: `release-full` завершился `success` "
     "до выкладки; после выкладки `health/live` и `health/ready` отвечают 200."
 )
-FULL_CI_WORKFLOWS = ("release-full", "master-full")
+FULL_CI_WORKFLOWS = ("release-full",)
 
 
 def full_ci_green(repository: str, sha: str) -> bool:
-    """True only when both full-CI workflows ended with success on exactly this commit."""
+    """True only when authoritative release-full ended with success on exactly this commit."""
     for workflow in FULL_CI_WORKFLOWS:
         result = subprocess.run(
             ["gh", "run", "list", "--repo", repository, "--workflow", workflow, "--limit", "30",
