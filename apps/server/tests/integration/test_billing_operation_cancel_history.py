@@ -25,6 +25,7 @@ from twobrain_rec_server.db.tenant_context import apply_tenant_context_to_connec
 
 # Reuse the real-LOGIN cluster, bootstrap and migration fixtures of the operator suite.
 CONTEXT = operator_fixtures.CONTEXT
+operator_db = operator_fixtures.operator_db
 operator_case = operator_fixtures.operator_case
 operator_migrations = operator_fixtures.operator_migrations
 MIGRATION = import_module("twobrain_rec_server.db.migrations.versions.0117_storage_cancel_history")

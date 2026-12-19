@@ -19,6 +19,7 @@ from tests.integration.test_billing_fair_use_operator import (
     create_source,
     declare_operator,
     operator_case,  # noqa: F401 — isolated actual-role fixture
+    operator_db,  # noqa: F401 — sync fixture required by operator_case
 )
 from twobrain_rec_server.auth.account_merge import (
     AccountMergeError,

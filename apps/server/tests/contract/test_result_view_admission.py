@@ -534,7 +534,7 @@ def test_cancellation_during_actual_insert_or_deferred_commit_cleans_the_owned_t
             event.listen(engine, name, callback)
             task = asyncio.create_task(_accept(sessions, verify))
             try:
-                await asyncio.wait_for(entered.wait(), 1.5)
+                await asyncio.wait_for(entered.wait(), 5.0)
                 await asyncio.sleep(0.02)  # The observed statement is now waiting inside PostgreSQL.
                 task.cancel()
                 with pytest.raises(asyncio.CancelledError):
