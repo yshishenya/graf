@@ -124,3 +124,60 @@ def test_windows_pr_checks_the_actual_ctest_commands(tmp_path, defect):
         capture_output=True, text=True, check=False,
     )
     assert result.returncode == (0 if defect is None else 1), result.stderr
+
+
+def test_windows_pr_skips_windows_runner_outside_scope_and_ignores_text_edits():
+    import yaml
+
+    workflow = yaml.load(
+        (SCRIPT.parents[1] / ".github/workflows/windows-pr.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    assert workflow["on"]["pull_request"]["types"] == [
+        "opened", "synchronize", "reopened", "ready_for_review",
+    ]
+    scope_run = next(step["run"] for step in workflow["jobs"]["scope"]["steps"] if step.get("id") == "scope")
+    assert 'scope["windows_required"]' in scope_run
+    assert workflow["jobs"]["windows"]["if"] == "needs.scope.outputs.required == 'true'"
+    assert workflow["jobs"]["result"]["runs-on"] == "ubuntu-latest"
+    assert workflow["jobs"]["result"]["if"] == "always()"
+
+
+def test_windows_workflows_cache_ffmpeg_and_aec3_with_verified_fallback():
+    import yaml
+
+    workflows_dir = SCRIPT.parents[1] / ".github/workflows"
+    cache_pin = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+    for name in ("windows-pr.yml", "windows-store-package.yml", "windows-tester-build.yml"):
+        text = (workflows_dir / name).read_text()
+        parsed = yaml.load(text, Loader=yaml.BaseLoader)
+        job = parsed["jobs"]["windows" if name == "windows-pr.yml" else "package"]
+        caches = [step for step in job["steps"] if step.get("uses") == cache_pin]
+        ffmpeg_cache = next(step for step in caches if step.get("id") == "ffmpeg-cache")
+        ffmpeg_key = ffmpeg_cache["with"]["key"]
+        for marker in (
+            "${{ runner.os }}", "${{ runner.arch }}", "14.44.35207", "10.0.26100.0",
+            "apps/windows/Native/GrafFFmpeg/manifest.json",
+            "apps/windows/scripts/build-graf-ffmpeg.ps1",
+            "apps/windows/Native/GrafFFmpeg/notices/**",
+        ):
+            assert marker in ffmpeg_key, (name, marker)
+        assert "-VerifyBuildArtifacts -InstallDirectory $ffmpeg" in text
+        assert "Remove-Item -LiteralPath $ffmpeg -Recurse -Force" in text
+
+        if name != "windows-pr.yml":
+            aec3_cache = next(step for step in caches if step.get("id") == "aec3-cache")
+            aec3_key = aec3_cache["with"]["key"]
+            aec3_path = aec3_cache["with"]["path"]
+            assert "${{ runner.temp }}/graf-aec3" in aec3_path
+            assert "${{ runner.temp }}/webrtc-audio-processing" in aec3_path
+            for marker in (
+                "${{ runner.os }}", "${{ runner.arch }}", "14.44.35207", "10.0.26100.0",
+                "meson1.5.1", "ninja1.11.1.1", "Release", "x64",
+                "apps/windows/Native/GrafAEC3/upstream.lock",
+                "apps/windows/Native/GrafAEC3/x64.cross",
+                "apps/windows/scripts/build-graf-aec3.ps1",
+            ):
+                assert marker in aec3_key, (name, marker)
+            assert "-VerifyBuildArtifacts -Configuration Release -Architecture x64" in text
+            assert "Remove-Item -LiteralPath $source, $build -Recurse -Force" in text

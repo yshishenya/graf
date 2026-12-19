@@ -3,7 +3,7 @@ name: windows-pr
 on:
   pull_request:
     branches: [master]
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
@@ -46,11 +46,12 @@ jobs:
           python3 -I - "$RUNNER_TEMP/graf-windows-scope.json" "$GITHUB_OUTPUT" <<'PY'
           import json, pathlib, subprocess, sys
           scope = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          required = scope["windows_required"]
           tests = subprocess.check_output(
               [sys.executable, "-I", "../ci-tools/scripts/validate-windows-pr-junit.py", "--list"], text=True
-          ).splitlines() if scope["native_required"] else []
+          ).splitlines() if required else []
           with open(sys.argv[2], "a", encoding="utf-8") as output:
-              print("required=" + str(scope["native_required"]).lower(), file=output)
+              print("required=" + str(required).lower(), file=output)
               print("paths_digest=" + scope["paths_digest"], file=output)
               print("selected_tests=" + ",".join(tests), file=output)
           PY
@@ -58,10 +59,10 @@ jobs:
   windows:
     name: Windows x64 diagnostic tests
     needs: scope
-    if: always()
+    if: needs.scope.outputs.required == 'true'
     runs-on: windows-2022
-    # The pinned FFmpeg dependency is built from source inside this lane; the
-    # hosted runner needs more than one hour for build plus CTest without
+    # The pinned FFmpeg dependency is built from source on cache miss; keep a
+    # generous budget so a cold cache still completes build plus CTest without
     # dropping any native check.
     timeout-minutes: 120
     env:
@@ -76,13 +77,11 @@ jobs:
           "REPORT_DIR=$env:RUNNER_TEMP/graf-windows-pr" >> $env:GITHUB_ENV
           "BUILD_DIR=$env:RUNNER_TEMP/graf-windows-build" >> $env:GITHUB_ENV
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: needs.scope.outputs.required == 'true'
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: pr
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: needs.scope.outputs.required == 'true'
         with:
           ref: ${{ github.workflow_sha }}
           path: ci-tools
@@ -91,7 +90,6 @@ jobs:
           sparse-checkout: scripts
           sparse-checkout-cone-mode: false
       - name: Verify exact checkouts
-        if: needs.scope.outputs.required == 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path $env:REPORT_DIR | Out-Null
@@ -101,9 +99,14 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $workflow -cne $env:WORKFLOW_SHA) {
             throw 'Workflow tools do not match the event workflow SHA.'
           }
+      - name: Cache FFmpeg 7.1.5 x64 build
+        id: ffmpeg-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/graf-ffmpeg-7.1.5-x64
+          key: graf-ffmpeg-7.1.5-${{ runner.os }}-${{ runner.arch }}-vcvars14.44.35207-winsdk10.0.26100.0-${{ hashFiles('pr/apps/windows/Native/GrafFFmpeg/manifest.json', 'pr/apps/windows/scripts/build-graf-ffmpeg.ps1', 'pr/apps/windows/Native/GrafFFmpeg/notices/**') }}
       - name: Build Windows x64 test targets
         id: build
-        if: needs.scope.outputs.required == 'true'
         working-directory: pr
         shell: pwsh
         run: |
@@ -127,16 +130,35 @@ jobs:
           & powershell.exe -NoProfile -NonInteractive -File apps/windows/Tests/GrafWindowsPackageTests/FFmpegToolsExtractionTests.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Native dependency extraction self-check failed.' }
           $ffmpeg = "$env:RUNNER_TEMP/graf-ffmpeg-7.1.5-x64"
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File apps/windows/scripts/build-graf-ffmpeg.ps1 `
-            -InstallDirectory $ffmpeg -BuildDirectory "$env:RUNNER_TEMP/graf-ffmpeg-7.1.5-work"
-          if ($LASTEXITCODE -ne 0) { throw 'Ordinary FFmpeg dependency preparation failed.' }
+          $ffmpegWork = "$env:RUNNER_TEMP/graf-ffmpeg-7.1.5-work"
+          $ffmpegReady = $false
+          if (Test-Path -LiteralPath $ffmpeg) {
+            $prevErrorAction = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+              & powershell.exe -NoProfile -ExecutionPolicy Bypass -File apps/windows/scripts/build-graf-ffmpeg.ps1 `
+                -VerifyBuildArtifacts -InstallDirectory $ffmpeg
+              if ($LASTEXITCODE -eq 0) { $ffmpegReady = $true }
+            } finally {
+              $ErrorActionPreference = $prevErrorAction
+            }
+            if (-not $ffmpegReady) {
+              Write-Host 'Cached FFmpeg verification failed; cleaning directory for fresh build.'
+              Remove-Item -LiteralPath $ffmpeg -Recurse -Force
+            }
+          }
+          if (-not $ffmpegReady) {
+            if (Test-Path -LiteralPath $ffmpegWork) { Remove-Item -LiteralPath $ffmpegWork -Recurse -Force }
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File apps/windows/scripts/build-graf-ffmpeg.ps1 `
+              -InstallDirectory $ffmpeg -BuildDirectory $ffmpegWork
+            if ($LASTEXITCODE -ne 0) { throw 'Ordinary FFmpeg dependency preparation failed.' }
+          }
           cmake -S apps/windows -B $env:BUILD_DIR -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_COMPILER=$($compiler.Source)" "-DGRAF_FFMPEG_ROOT=$ffmpeg"
           if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed.' }
           cmake --build $env:BUILD_DIR --target @tests --parallel 2
           if ($LASTEXITCODE -ne 0) { throw 'Windows test build failed.' }
       - name: Run and verify the five tests
         id: test
-        if: needs.scope.outputs.required == 'true'
         shell: pwsh
         run: |
           $names = @($env:SELECTED_TESTS -split ',')
@@ -152,7 +174,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Expected CTest results are missing or unsuccessful.' }
       - name: Run and verify the T124 package suite
         id: t124
-        if: needs.scope.outputs.required == 'true'
         # CTest must inherit PS5 module paths; pwsh only sanitizes directly launched PS5.
         shell: powershell
         run: |
@@ -255,5 +276,77 @@ jobs:
           archive: true
           name: graf-windows-pr-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/graf-windows-pr/
+          if-no-files-found: error
+          retention-days: 30
+
+  result:
+    name: windows-pr
+    needs: [scope, windows]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Assert Windows diagnostic outcome
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          SCOPE_OUTCOME: ${{ needs.scope.result }}
+          REQUIRED: ${{ needs.scope.outputs.required }}
+          PATHS_DIGEST: ${{ needs.scope.outputs.paths_digest }}
+          SELECTED_TESTS: ${{ needs.scope.outputs.selected_tests }}
+          WINDOWS_OUTCOME: ${{ needs.windows.result }}
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/graf-windows-pr-summary" <<'PY'
+          import json, os, pathlib, re, sys
+
+          out_dir = pathlib.Path(sys.argv[1])
+          out_dir.mkdir(parents=True, exist_ok=True)
+          tests = [item for item in os.environ.get("SELECTED_TESTS", "").split(",") if item]
+          required = os.environ.get("REQUIRED", "")
+          scope_valid = (
+              os.environ.get("SCOPE_OUTCOME") == "success"
+              and bool(re.fullmatch(r"[0-9a-f]{64}", os.environ.get("PATHS_DIGEST", "")))
+              and ((required == "true" and len(tests) == 5) or (required == "false" and len(tests) == 0))
+          )
+          windows_outcome = os.environ.get("WINDOWS_OUTCOME", "")
+          if not scope_valid:
+              result = "scope_failed"
+          elif required == "false":
+              result = "outside_desktop_scope" if windows_outcome == "skipped" else "unexpected_windows_run"
+          elif windows_outcome == "success":
+              result = "passed"
+          else:
+              result = "windows_failed"
+          payload = {
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "pr": int(os.environ["PR_NUMBER"]),
+              "head_sha": os.environ["PR_HEAD"],
+              "base_sha": os.environ["PR_BASE"],
+              "paths_digest": os.environ.get("PATHS_DIGEST", ""),
+              "selected_tests": tests,
+              "workflow_sha": os.environ["WORKFLOW_SHA"],
+              "run_id": int(os.environ["GITHUB_RUN_ID"]),
+              "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+              "runner": "ubuntu-latest" if required == "false" else "windows-2022",
+              "result": result,
+          }
+          (out_dir / "result.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as handle:
+                  handle.write(f"Windows x64 diagnostic: {result} (head {payload['head_sha']}, base {payload['base_sha']})\n")
+          if result not in {"passed", "outside_desktop_scope"}:
+              raise SystemExit(1)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && needs.scope.outputs.required != 'true'
+        with:
+          archive: true
+          name: graf-windows-pr-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/graf-windows-pr-summary/
           if-no-files-found: error
           retention-days: 30

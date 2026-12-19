@@ -11,7 +11,8 @@ only. A successful run can at most support `infra_smoke_ready`.
 - `migration`: restore from the latest verified backup reference before retry.
 - `backup`: block rollout until backup evidence exists.
 - `restore_rehearsal`: block rollout until restore rehearsal passes. The
-  rehearsal runs weekly (`.github/workflows/backup-restore-rehearsal.yml`,
+  rehearsal runs weekly on the host (`graf-restore-rehearsal.timer` /
+  `hetzner-restic-verify.timer`, or on demand via
   `infra/scripts/rehearse-restore-scheduled.sh --execute`), not inside every
   release, so a failed or missing recent rehearsal is this trigger.
 - `storage`: halt and inspect Postgres/MinIO volume availability.

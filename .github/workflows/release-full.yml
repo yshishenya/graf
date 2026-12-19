@@ -53,10 +53,11 @@ jobs:
           [[ "${master_sha,,}" == "${REQUESTED_SHA,,}" ]]
           artifact_key="$(printf '%s' "$CANDIDATE_ID" | sed 's/[^A-Za-z0-9._-]/-/g')"
           [[ -n "$artifact_key" ]]
-          existing="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.expired == false) | .name')"
-          if printf '%s\n' "$existing" | grep -Fxq "graf-full-lock-${artifact_key}" \
-            || printf '%s\n' "$existing" | grep -Fxq "graf-full-ci-${artifact_key}"; then
+          existing_lock="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=graf-full-lock-${artifact_key}&per_page=1" \
+            --jq '[.artifacts[] | select(.expired == false)] | length')"
+          existing_ci="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=graf-full-ci-${artifact_key}&per_page=1" \
+            --jq '[.artifacts[] | select(.expired == false)] | length')"
+          if [[ "${existing_lock:-0}" -gt 0 || "${existing_ci:-0}" -gt 0 ]]; then
             echo "candidate_already_reserved: ${CANDIDATE_ID}" >&2
             exit 1
           fi
@@ -126,6 +127,16 @@ jobs:
           package-manager-cache: false
           node-version: "22.23.4"
 
+      - name: Cache Python uv and pip caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/uv
+            ~/.cache/pip
+          key: ${{ runner.os }}-py313-uv-pip-${{ hashFiles('apps/server/uv.lock', 'apps/server/pyproject.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-py313-uv-pip-
+
       - name: Install frozen test toolchain
         shell: bash
         env:
@@ -156,12 +167,6 @@ jobs:
           export PATH="$venv_dir/bin:$bin_dir:$HOME/.local/bin:$PATH"
           [[ "$(specify --version)" == "specify ${SPECIFY_CLI_VERSION}" ]]
           speckit-bootstrap --version
-
-      - name: Cache pinned browser binaries
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('apps/server/tests/browser/package-lock.json') }}
 
       - name: Run Ubuntu static and governance component
         shell: bash
@@ -258,6 +263,22 @@ jobs:
           package-manager-cache: false
           node-version: "22.23.4"
 
+      - name: Cache Python uv and pip caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/uv
+            ~/.cache/pip
+          key: ${{ runner.os }}-py313-uv-pip-${{ hashFiles('apps/server/uv.lock', 'apps/server/pyproject.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-py313-uv-pip-
+
+      - name: Cache disposable MinIO test binary
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/graf-ci-minio
+          key: ${{ runner.os }}-${{ runner.arch }}-minio-RELEASE.2025-05-24T17-08-30Z
+
       - name: Install frozen test toolchain
         shell: bash
         env:
@@ -288,22 +309,6 @@ jobs:
           export PATH="$venv_dir/bin:$bin_dir:$HOME/.local/bin:$PATH"
           [[ "$(specify --version)" == "specify ${SPECIFY_CLI_VERSION}" ]]
           speckit-bootstrap --version
-
-      - name: Cache pinned browser binaries
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('apps/server/tests/browser/package-lock.json') }}
-
-      - name: Prepare pinned browser test resources
-        run: |
-          source infra/scripts/prepare-ci-apt.sh
-          source infra/scripts/install-ci-ffmpeg.sh
-          install_ci_ffmpeg
-          ffmpeg -nostdin -version >/dev/null
-          ffprobe -version >/dev/null
-          npm ci --ignore-scripts --prefix apps/server/tests/browser
-          python3 -I infra/scripts/prepare-ci-browser.py
 
       - name: Run Ubuntu postgres strict and performance component
         env:
@@ -377,7 +382,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     env:
       CANDIDATE_ID: ${{ inputs.candidate_id }}
       REQUESTED_SHA: ${{ inputs.requested_sha }}
@@ -406,6 +411,22 @@ jobs:
         with:
           package-manager-cache: false
           node-version: "22.23.4"
+
+      - name: Cache Python uv and pip caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/uv
+            ~/.cache/pip
+          key: ${{ runner.os }}-py313-uv-pip-${{ hashFiles('apps/server/uv.lock', 'apps/server/pyproject.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-py313-uv-pip-
+
+      - name: Cache disposable MinIO test binary
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/graf-ci-minio
+          key: ${{ runner.os }}-${{ runner.arch }}-minio-RELEASE.2025-05-24T17-08-30Z
 
       - name: Install frozen test toolchain
         shell: bash
@@ -438,10 +459,13 @@ jobs:
           [[ "$(specify --version)" == "specify ${SPECIFY_CLI_VERSION}" ]]
           speckit-bootstrap --version
 
-      - name: Cache pinned browser binaries
+      - name: Cache pinned browser binaries and npm cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: ~/.cache/ms-playwright
+          path: |
+            ~/.cache/ms-playwright
+            ~/.npm
+            apps/server/tests/browser/node_modules
           key: ${{ runner.os }}-playwright-${{ hashFiles('apps/server/tests/browser/package-lock.json') }}
 
       - name: Prepare pinned browser test resources
@@ -465,7 +489,7 @@ jobs:
           (
             set -euo pipefail
             GRAF_TEST_WORKERS=4 bash apps/server/scripts/run_local_postgres_tests.sh \
-              --focused --partitioned --phases parallel --shard ${{ matrix.shard }}/8 -q
+              --focused --partitioned --phases parallel --shard ${{ matrix.shard }}/12 -q
           )
           component_status=$?
           if (( component_status == 0 )); then
@@ -708,6 +732,10 @@ jobs:
               "server-shard-5-result.json": "server",
               "server-shard-6-result.json": "server",
               "server-shard-7-result.json": "server",
+              "server-shard-8-result.json": "server",
+              "server-shard-9-result.json": "server",
+              "server-shard-10-result.json": "server",
+              "server-shard-11-result.json": "server",
               "macos-result.json": "macos_app",
           }
           # Artifacts keep the directory layout they were uploaded with, so the
@@ -733,7 +761,7 @@ jobs:
           # фазы parallel. Пропуск или повтор теста обязан провалить проверку.
           full_lists = {}
           union = []
-          for index in range(8):
+          for index in range(12):
               full_path = by_name.get(f"parallel-full-nodeids-{index}.txt")
               shard_path = by_name.get(f"shard-nodeids-{index}.txt")
               if full_path is None or shard_path is None:
@@ -784,6 +812,10 @@ jobs:
             --artifact "server-shard-5-result=$component_dir/server-shard-5-result.json" \
             --artifact "server-shard-6-result=$component_dir/server-shard-6-result.json" \
             --artifact "server-shard-7-result=$component_dir/server-shard-7-result.json" \
+            --artifact "server-shard-8-result=$component_dir/server-shard-8-result.json" \
+            --artifact "server-shard-9-result=$component_dir/server-shard-9-result.json" \
+            --artifact "server-shard-10-result=$component_dir/server-shard-10-result.json" \
+            --artifact "server-shard-11-result=$component_dir/server-shard-11-result.json" \
             --artifact "macos-result=$component_dir/macos-result.json" \
             --artifact "parallel-full-nodeids-0=$component_dir/test-timings/parallel-full-nodeids-0.txt" \
             --artifact "parallel-full-nodeids-1=$component_dir/test-timings/parallel-full-nodeids-1.txt" \
@@ -793,6 +825,10 @@ jobs:
             --artifact "parallel-full-nodeids-5=$component_dir/test-timings/parallel-full-nodeids-5.txt" \
             --artifact "parallel-full-nodeids-6=$component_dir/test-timings/parallel-full-nodeids-6.txt" \
             --artifact "parallel-full-nodeids-7=$component_dir/test-timings/parallel-full-nodeids-7.txt" \
+            --artifact "parallel-full-nodeids-8=$component_dir/test-timings/parallel-full-nodeids-8.txt" \
+            --artifact "parallel-full-nodeids-9=$component_dir/test-timings/parallel-full-nodeids-9.txt" \
+            --artifact "parallel-full-nodeids-10=$component_dir/test-timings/parallel-full-nodeids-10.txt" \
+            --artifact "parallel-full-nodeids-11=$component_dir/test-timings/parallel-full-nodeids-11.txt" \
             --artifact "shard-nodeids-0=$component_dir/test-timings/shard-nodeids-0.txt" \
             --artifact "shard-nodeids-1=$component_dir/test-timings/shard-nodeids-1.txt" \
             --artifact "shard-nodeids-2=$component_dir/test-timings/shard-nodeids-2.txt" \
@@ -800,7 +836,11 @@ jobs:
             --artifact "shard-nodeids-4=$component_dir/test-timings/shard-nodeids-4.txt" \
             --artifact "shard-nodeids-5=$component_dir/test-timings/shard-nodeids-5.txt" \
             --artifact "shard-nodeids-6=$component_dir/test-timings/shard-nodeids-6.txt" \
-            --artifact "shard-nodeids-7=$component_dir/test-timings/shard-nodeids-7.txt"
+            --artifact "shard-nodeids-7=$component_dir/test-timings/shard-nodeids-7.txt" \
+            --artifact "shard-nodeids-8=$component_dir/test-timings/shard-nodeids-8.txt" \
+            --artifact "shard-nodeids-9=$component_dir/test-timings/shard-nodeids-9.txt" \
+            --artifact "shard-nodeids-10=$component_dir/test-timings/shard-nodeids-10.txt" \
+            --artifact "shard-nodeids-11=$component_dir/test-timings/shard-nodeids-11.txt"
           python3 scripts/validate-ci-evidence.py "$evidence_path"
           python3 - "$RUNNER_TEMP/graf-full-identity.json" <<'PY'
           import json

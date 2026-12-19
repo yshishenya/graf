@@ -56,12 +56,56 @@ jobs:
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64 -vcvars_ver=14.44.35207 -winsdk=10.0.26100.0' | Out-Null
           "VSINSTALL=$vs" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      - name: Cache AEC3 build and sources
+        id: aec3-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ${{ runner.temp }}/graf-aec3
+            ${{ runner.temp }}/webrtc-audio-processing
+          key: graf-aec3-${{ runner.os }}-${{ runner.arch }}-vcvars14.44.35207-winsdk10.0.26100.0-meson1.5.1-ninja1.11.1.1-Release-x64-${{ hashFiles('apps/windows/Native/GrafAEC3/upstream.lock', 'apps/windows/Native/GrafAEC3/x64.cross', 'apps/windows/scripts/build-graf-aec3.ps1') }}
+
+      - name: Verify cached AEC3
+        id: aec3-verify
+        shell: pwsh
+        run: |
+          $source = Join-Path $env:RUNNER_TEMP 'webrtc-audio-processing'
+          $build = Join-Path $env:RUNNER_TEMP 'graf-aec3'
+          $ready = $false
+          if ((Test-Path -LiteralPath $source) -and (Test-Path -LiteralPath $build)) {
+            $prevErrorAction = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+              & powershell.exe -NoProfile -ExecutionPolicy Bypass -File apps/windows/scripts/build-graf-aec3.ps1 `
+                -VerifyBuildArtifacts -Configuration Release -Architecture x64 `
+                -SourceDirectory $source -BuildDirectory $build
+              if ($LASTEXITCODE -eq 0) { $ready = $true }
+            } finally {
+              $ErrorActionPreference = $prevErrorAction
+            }
+            if (-not $ready) {
+              Write-Host 'Cached AEC3 verification failed; removing cached directories for fresh build.'
+              Remove-Item -LiteralPath $source, $build -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          } else {
+            if (Test-Path -LiteralPath $source) { Remove-Item -LiteralPath $source -Recurse -Force }
+            if (Test-Path -LiteralPath $build) { Remove-Item -LiteralPath $build -Recurse -Force }
+          }
+          if ($ready) {
+            "AEC3_SOURCE=$source" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            "verified=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "verified=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
       - name: Prepare Python tools for AEC3
+        if: steps.aec3-verify.outputs.verified != 'true'
         shell: pwsh
         run: |
           python -m pip install --disable-pip-version-check "meson==1.5.1" "ninja==1.11.1.1"
 
       - name: Check out pinned AEC3 sources
+        if: steps.aec3-verify.outputs.verified != 'true'
         shell: pwsh
         run: |
           $lock = @{}
@@ -75,6 +119,7 @@ jobs:
           "AEC3_SOURCE=$target" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Build AEC3
+        if: steps.aec3-verify.outputs.verified != 'true'
         shell: pwsh
         run: |
           Import-Module "$env:VSINSTALL\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
@@ -84,14 +129,42 @@ jobs:
             -BuildDirectory "$env:RUNNER_TEMP/graf-aec3"
           if ($LASTEXITCODE -ne 0) { throw 'AEC3 build failed' }
 
+      - name: Cache FFmpeg 7.1.5 x64 build
+        id: ffmpeg-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/graf-ffmpeg-7.1.5-x64
+          key: graf-ffmpeg-7.1.5-${{ runner.os }}-${{ runner.arch }}-vcvars14.44.35207-winsdk10.0.26100.0-${{ hashFiles('apps/windows/Native/GrafFFmpeg/manifest.json', 'apps/windows/scripts/build-graf-ffmpeg.ps1', 'apps/windows/Native/GrafFFmpeg/notices/**') }}
+
       - name: Build FFmpeg dependency
         shell: pwsh
         run: |
           Import-Module "$env:VSINSTALL\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $env:VSINSTALL -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64 -vcvars_ver=14.44.35207 -winsdk=10.0.26100.0' | Out-Null
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File apps/windows/scripts/build-graf-ffmpeg.ps1 `
-            -InstallDirectory "$env:RUNNER_TEMP/graf-ffmpeg-x64" -BuildDirectory "$env:RUNNER_TEMP/graf-ffmpeg-work"
-          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg dependency build failed' }
+          $ffmpeg = "$env:RUNNER_TEMP/graf-ffmpeg-7.1.5-x64"
+          $ffmpegWork = "$env:RUNNER_TEMP/graf-ffmpeg-7.1.5-work"
+          $ffmpegReady = $false
+          if (Test-Path -LiteralPath $ffmpeg) {
+            $prevErrorAction = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+              & powershell.exe -NoProfile -ExecutionPolicy Bypass -File apps/windows/scripts/build-graf-ffmpeg.ps1 `
+                -VerifyBuildArtifacts -InstallDirectory $ffmpeg
+              if ($LASTEXITCODE -eq 0) { $ffmpegReady = $true }
+            } finally {
+              $ErrorActionPreference = $prevErrorAction
+            }
+            if (-not $ffmpegReady) {
+              Write-Host 'Cached FFmpeg verification failed; removing cached directory for fresh build.'
+              Remove-Item -LiteralPath $ffmpeg -Recurse -Force
+            }
+          }
+          if (-not $ffmpegReady) {
+            if (Test-Path -LiteralPath $ffmpegWork) { Remove-Item -LiteralPath $ffmpegWork -Recurse -Force }
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File apps/windows/scripts/build-graf-ffmpeg.ps1 `
+              -InstallDirectory $ffmpeg -BuildDirectory $ffmpegWork
+            if ($LASTEXITCODE -ne 0) { throw 'FFmpeg dependency build failed' }
+          }
 
       - name: Stamp package version
         shell: pwsh
@@ -113,7 +186,7 @@ jobs:
           # referenced application project. Passing it on this command line
           # would make the application project build its own, incomplete package.
           msbuild apps/windows/Installer/GrafWindows.Package.wapproj /restore /m /p:Configuration=Release /p:Platform=x64 `
-            /p:GrafFFmpegRoot="$env:RUNNER_TEMP/graf-ffmpeg-x64" `
+            /p:GrafFFmpegRoot="$env:RUNNER_TEMP/graf-ffmpeg-7.1.5-x64" `
             /p:GrafAEC3Root="$env:AEC3_SOURCE" /p:GrafAEC3BuildRoot="$env:RUNNER_TEMP/graf-aec3"
           if ($LASTEXITCODE -ne 0) { throw 'MSBuild failed' }
           # The same test layout also stages dependency packages under

@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      macos_required: ${{ steps.scope.outputs.macos_required }}
       native_required: ${{ steps.scope.outputs.native_required }}
       text_only: ${{ steps.scope.outputs.text_only }}
     steps:
@@ -47,7 +48,7 @@ jobs:
           import json, pathlib, sys
           value = json.loads(pathlib.Path(sys.argv[1]).read_text())
           with open(sys.argv[2], "a") as output:
-              for key in ("native_required", "text_only"):
+              for key in ("macos_required", "native_required", "text_only"):
                   output.write(f"{key}={str(value[key]).lower()}\n")
           PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -61,7 +62,7 @@ jobs:
   native:
     name: Swift build and tests
     needs: scope
-    if: needs.scope.outputs.native_required == 'true' && needs.scope.outputs.text_only == 'false'
+    if: needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.text_only == 'false'
     concurrency:
       # Only a real code/base check can cancel another native execution.
       group: graf-macos-code-${{ github.event.pull_request.number }}
@@ -148,7 +149,7 @@ jobs:
       - name: Assert required native execution
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
-          NATIVE_REQUIRED: ${{ needs.scope.outputs.native_required }}
+          NATIVE_REQUIRED: ${{ needs.scope.outputs.macos_required }}
           NATIVE_RESULT: ${{ needs.native.result }}
           TEXT_ONLY: ${{ needs.scope.outputs.text_only }}
         shell: bash

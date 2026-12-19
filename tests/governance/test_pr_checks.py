@@ -953,3 +953,14 @@ def test_transient_github_read_failure_is_retried_but_final_failure_is_not_hidde
     with pytest.raises(subprocess.CalledProcessError):
         checks.api('owner/repo', 'actions/runs/1')
     assert len(calls) == checks.GH_ATTEMPTS
+
+
+def test_macos_pr_validation_uses_macos_required_when_present(bundle):
+    _, _, _, bundles = bundle
+    run, proof = bundles['macos-pr']
+    proof.update(native_required=True, macos_required=False, windows_required=True)
+    run['jobs'][-1]['conclusion'] = 'skipped'
+    assert validate(bundle)['policy'] == 'separate'
+    proof['macos_required'] = True
+    with pytest.raises(ValueError, match='Swift build and tests'):
+        validate(bundle)

@@ -48,9 +48,9 @@ for this slice.
 
 Postgres and MinIO volumes are Rec-owned deployment assets. They are included in
 backup scope before migration or first smoke can claim `infra_smoke_ready`, and
-in the restore rehearsal that runs weekly through
-`.github/workflows/backup-restore-rehearsal.yml`
-(`infra/scripts/rehearse-restore-scheduled.sh --execute`) rather than inside
+in the restore rehearsal that runs weekly on the host
+(`graf-restore-rehearsal.timer` / `hetzner-restic-verify.timer`, or on demand via
+`infra/scripts/rehearse-restore-scheduled.sh --execute`) rather than inside
 every release.
 
 Encryption expectation: use host/container-platform supported encryption where

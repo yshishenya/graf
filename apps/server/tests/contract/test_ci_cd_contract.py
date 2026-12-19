@@ -972,7 +972,6 @@ def test_apt_jobs_use_supported_ubuntu() -> None:
                 assert job["runs-on"] == "ubuntu-24.04", (name, job_id, job["runs-on"])
     assert callers == {
         ("governance-fast.yml", "governance-fast"),
-        ("release-full.yml", "server-phases"),
         ("release-full.yml", "server-parallel"),
     }
 
@@ -1055,11 +1054,21 @@ def test_release_full_splits_postgres_work_across_parallel_jobs() -> None:
     ) in phases
     assert "verify_rls_hardening.py" in phases
 
-    assert jobs["server-parallel"]["strategy"]["matrix"]["shard"] == [str(index) for index in range(8)]
+    assert not any(
+        "ms-playwright" in str(step.get("with", {}).get("path", ""))
+        for step in jobs["server-static"]["steps"]
+    )
+    assert not any(
+        "prepare-ci-browser.py" in str(step.get("run", ""))
+        or "ms-playwright" in str(step.get("with", {}).get("path", ""))
+        for step in jobs["server-phases"]["steps"]
+    )
+
+    assert jobs["server-parallel"]["strategy"]["matrix"]["shard"] == [str(index) for index in range(12)]
     parallel = release_full_step_run(jobs, "server-parallel", "Run Ubuntu postgres parallel shard component")
     assert (
         "GRAF_TEST_WORKERS=4 bash apps/server/scripts/run_local_postgres_tests.sh "
-        "--focused --partitioned --phases parallel --shard ${{ matrix.shard }}/8 -q"
+        "--focused --partitioned --phases parallel --shard ${{ matrix.shard }}/12 -q"
     ) in parallel
     assert "parallel-full-nodeids" in parallel and "shard-nodeids" in parallel
 
@@ -1099,6 +1108,7 @@ def test_release_full_artifacts_and_aggregate_prove_shard_coverage() -> None:
         "server-shard-0-result.json",
         "server-shard-3-result.json",
         "server-shard-7-result.json",
+        "server-shard-11-result.json",
         "macos-result.json",
         "shard coverage evidence missing for shard",
         "shards collected different test sets",
@@ -1106,7 +1116,7 @@ def test_release_full_artifacts_and_aggregate_prove_shard_coverage() -> None:
         "shard union repeats test cases",
     ):
         assert marker in proof, marker
-    assert 'for index in range(8):' in proof
+    assert 'for index in range(12):' in proof
 
 
 def test_release_full_python_heredocs_compile_after_yaml_stripping() -> None:
@@ -1151,7 +1161,7 @@ python3() { command "$TEST_PYTHON" "$@"; }
     })
     commands = (tmp_path / "commands").read_text()
     assert "run_local_postgres_tests.sh" in commands
-    assert "--phases parallel --shard 2/8 -q" in commands
+    assert "--phases parallel --shard 2/12 -q" in commands
     value = json.loads((tmp_path / "server-shard-2-result.json").read_text())
     assert value["component"] == "server"
     assert value["skipped_gates"] == []
