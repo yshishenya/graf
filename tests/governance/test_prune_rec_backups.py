@@ -5,8 +5,6 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import pytest
-
 SCRIPT = Path(__file__).resolve().parents[2] / "infra/scripts/prune-rec-backups.sh"
 
 
@@ -28,6 +26,20 @@ def dated(root: Path, name: str) -> Path:
     (path / "inventory.jsonl").write_text("{}\n", encoding="utf-8")
     (path / "checksums.sha256").write_text("checksum", encoding="utf-8")
     (path / "minio-objects").mkdir()
+    return path
+
+
+def dated_postgres_only(root: Path, name: str) -> Path:
+    path = root / name
+    path.mkdir()
+    (path / "backup.passed").write_text(
+        f"backup_result=pass\nbackup_scope=postgres_only\nminio_backup=offsite_hetzner_restic\nbackup_reference={path}\n",
+        encoding="utf-8",
+    )
+    (path / "postgres.dump").write_text("dump", encoding="utf-8")
+    (path / "schema.sql").write_text("schema", encoding="utf-8")
+    (path / "inventory.jsonl").write_text("{}\n", encoding="utf-8")
+    (path / "checksums.sha256").write_text("checksum", encoding="utf-8")
     return path
 
 
@@ -237,3 +249,53 @@ def test_age_rule_is_still_the_default_without_keep_last(tmp_path: Path) -> None
 
     assert result.returncode == 0, result.stderr
     assert young.exists() and recent.exists() and not old.exists()
+
+
+def test_postgres_only_backups_are_owned_and_pruned_by_keep_last(tmp_path: Path) -> None:
+    paths = [dated_postgres_only(tmp_path, f"2026120{day}T120000Z") for day in range(1, 6)]
+
+    result = run("--execute", "--backup-root", str(tmp_path), "--keep-last", "3")
+
+    assert result.returncode == 0, result.stderr
+    assert "deleted_count=2" in result.stdout
+    assert [p.exists() for p in paths] == [False, False, True, True, True]
+
+
+def test_postgres_only_backups_prune_older_full_backups_too(tmp_path: Path) -> None:
+    old_full = dated(tmp_path, "20261201T120000Z")
+    newer_pg_1 = dated_postgres_only(tmp_path, "20261202T120000Z")
+    newer_pg_2 = dated_postgres_only(tmp_path, "20261203T120000Z")
+    newer_pg_3 = dated_postgres_only(tmp_path, "20261204T120000Z")
+
+    result = run("--execute", "--backup-root", str(tmp_path), "--keep-last", "3")
+
+    assert result.returncode == 0, result.stderr
+    assert "deleted_count=1" in result.stdout
+    assert not old_full.exists()
+    assert newer_pg_1.exists() and newer_pg_2.exists() and newer_pg_3.exists()
+
+
+def test_directory_without_minio_and_without_postgres_only_scope_is_never_deleted(tmp_path: Path) -> None:
+    ambiguous = dated_postgres_only(tmp_path, "20200101T000000Z")
+    (ambiguous / "backup.passed").write_text("backup_result=pass\n", encoding="utf-8")
+    newest = dated_postgres_only(tmp_path, "20261212T120000Z")
+
+    result = run("--execute", "--backup-root", str(tmp_path), "--older-than-days", "30")
+
+    assert result.returncode == 0, result.stderr
+    assert "deleted_count=0" in result.stdout
+    assert ambiguous.exists() and newest.exists()
+
+
+def test_failed_postgres_only_backup_never_unlocks_last_good_backup(tmp_path: Path) -> None:
+    oldest = dated_postgres_only(tmp_path, "20261201T120000Z")
+    last_good = dated_postgres_only(tmp_path, "20261202T120000Z")
+    failed = dated_postgres_only(tmp_path, "20261203T120000Z")
+    (failed / "backup.passed").unlink()
+
+    result = run("--execute", "--backup-root", str(tmp_path), "--keep-last", "1")
+
+    assert result.returncode == 0, result.stderr
+    assert not oldest.exists()
+    assert last_good.exists()
+    assert failed.exists()

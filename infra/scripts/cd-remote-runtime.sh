@@ -1203,22 +1203,54 @@ bind_activation_images candidate
 compose+=(-f "$GRAF_RELEASE_IMAGE_OVERRIDE")
 echo "release_images_result=prepared"
 
+backup_mode_flag="--postgres-only"
+expected_backup_scope="postgres_only"
+if [[ "${GRAF_DEPLOY_BACKUP_MINIO:-0}" == "1" ]]; then
+  backup_mode_flag="--include-minio"
+  expected_backup_scope="full"
+fi
 backup_rec_stack() {
-  backup_output="$(infra/scripts/backup-rec-stack.sh --execute)"
+  backup_output="$(infra/scripts/backup-rec-stack.sh --execute "$backup_mode_flag")"
 }
 run_step backup backup_rec_stack
 printf '%s\n' "$backup_output"
 backup_reference="$(printf '%s\n' "$backup_output" | sed -n 's/^backup_reference=//p' | tail -n 1)"
+backup_scope="$(printf '%s\n' "$backup_output" | sed -n 's/^backup_scope=//p' | tail -n 1)"
+postgres_artifact="$(printf '%s\n' "$backup_output" | sed -n 's/^postgres_artifact=//p' | tail -n 1)"
 if [[ -z "$backup_reference" ]]; then
   echo "deploy_result=blocked"
   echo "reason=backup_reference_missing"
   exit 1
 fi
-# Every backup copies the whole object store (15 GB and growing), and nothing
-# else ever removed them: the daily prune timer was never installed on the
-# server, so releases filled the disk. The fresh backup above is verified, so
-# keep it plus the two before it and drop the rest, and untag the release images
-# no recent attempt needs. Housekeeping never blocks or fails a release.
+if [[ "$backup_scope" != "$expected_backup_scope" ]]; then
+  echo "deploy_result=blocked"
+  echo "reason=backup_scope_mismatch"
+  exit 1
+fi
+if [[ -z "$postgres_artifact" || -L "$postgres_artifact" || ! -f "$postgres_artifact" || ! -s "$postgres_artifact" ]]; then
+  echo "deploy_result=blocked"
+  echo "reason=postgres_backup_artifact_missing"
+  exit 1
+fi
+backup_marker="$backup_reference/backup.passed"
+if [[ -L "$backup_marker" || ! -f "$backup_marker" ]] \
+  || ! grep -Fxq 'backup_result=pass' "$backup_marker" \
+  || ! grep -Fxq "backup_scope=$expected_backup_scope" "$backup_marker"; then
+  echo "deploy_result=blocked"
+  echo "reason=backup_marker_invalid"
+  exit 1
+fi
+if [[ "$expected_backup_scope" == "full" ]]; then
+  minio_artifact="$(printf '%s\n' "$backup_output" | sed -n 's/^minio_artifact=//p' | tail -n 1)"
+  if [[ -z "$minio_artifact" || -L "$minio_artifact" || ! -d "$minio_artifact" ]]; then
+    echo "deploy_result=blocked"
+    echo "reason=minio_backup_artifact_missing"
+    exit 1
+  fi
+fi
+# Keep the newest three verified backups and drop older copies, and untag the
+# release images no recent attempt needs. Housekeeping never blocks or fails a
+# release.
 prune_old_backups() {
   TWOBRAIN_BACKUP_ROOT="$(dirname "$backup_reference")" \
     infra/scripts/prune-rec-backups.sh --execute --keep-last 3
@@ -1726,6 +1758,7 @@ reason=post_deploy_check_failed
 branch=$branch
 deployed_sha=$expected_sha
 backup_reference=$backup_reference
+backup_scope=$backup_scope
 runtime_sha=$expected_sha
 EOF
   exit 1
@@ -1735,6 +1768,7 @@ deploy_result=pass
 branch=$branch
 deployed_sha=$expected_sha
 backup_reference=$backup_reference
+backup_scope=$backup_scope
 readiness_verdict=infra_smoke_ready
 playback_normalization_scope=worker_capability_only
 runtime_sha=$expected_sha

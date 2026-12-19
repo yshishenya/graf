@@ -40,8 +40,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         type=int,
         default=None,
         help="Keep the newest N verified backups whatever their age and delete "
-        "every older verified backup (the deploy uses this: each backup copies "
-        "the whole object store, so age alone lets them pile up)",
+        "every older verified backup",
     )
     parser.add_argument(
         "--backup-root",
@@ -86,6 +85,25 @@ def main(argv: list[str]) -> int:
         "checksums.sha256",
     )
     required_owned_dir = "minio-objects"
+
+    def is_owned_backup(entry: Path) -> bool:
+        for name in required_owned_files:
+            item = entry / name
+            if item.is_symlink() or not item.is_file():
+                return False
+        minio_dir = entry / required_owned_dir
+        if minio_dir.is_symlink():
+            return False
+        if minio_dir.is_dir():
+            return True
+        if minio_dir.exists():
+            return False
+        try:
+            marker_lines = (entry / "backup.passed").read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError):
+            return False
+        return "backup_scope=postgres_only" in marker_lines
+
     try:
         entries = list(root.iterdir())
     except OSError:
@@ -104,9 +122,7 @@ def main(argv: list[str]) -> int:
         if entry.name != stamp.strftime(NAME_FORMAT):
             skipped += 1
             continue
-        owned = all((entry / name).is_file() for name in required_owned_files) and (
-            entry / required_owned_dir
-        ).is_dir()
+        owned = is_owned_backup(entry)
         parsed.append((stamp, entry, owned))
 
     if not parsed:
