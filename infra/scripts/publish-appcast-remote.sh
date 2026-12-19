@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Publish one already signed Sparkle archive and appcast atomically.
+# Publish one already signed Sparkle archive, optional macOS installer (.pkg)
+# and appcast atomically.
 #
-# The versioned archive is installed first. The signed appcast is replaced last,
-# and the old appcast is retained as a rollback copy. Any failure restores the
-# previous appcast and removes an archive this attempt installed.
+# The versioned archive is installed first, optional graf.pkg second, and the
+# signed appcast is replaced last; the previous graf.pkg and appcast are
+# retained as rollback copies. Any failure restores previous files and removes
+# an archive this attempt installed.
 set -euo pipefail
 
 VERSION=""
 ARCHIVE=""
 APPCAST=""
+PKG=""
 REMOTE_HOST="${TWOBRAIN_DEPLOY_HOST:-${GRAF_UPDATE_DEPLOY_HOST:-2brain.dev}}"
 REMOTE_ROOT="${TWOBRAIN_DEPLOY_PATH:-/opt/projects/2brain-rec}"
 REMOTE_PUBLIC_DIR="${REMOTE_ROOT%/}/infra/runtime/public-downloads"
@@ -20,12 +23,14 @@ DRY_RUN=0
 usage() {
   cat >&2 <<'EOF'
 usage: infra/scripts/publish-appcast-remote.sh --version YYYY.MM.DD.N \
-  --archive GRAF-YYYY.MM.DD.N.zip --appcast graf-appcast.xml [options]
+  --archive GRAF-YYYY.MM.DD.N.zip --appcast graf-appcast.xml [--pkg GRAF-YYYY.MM.DD.N.pkg] [options]
 
-Publishes versioned Sparkle assets to the public download host. The archive is
-installed before graf-appcast.xml; the previous appcast is retained and every
+Publishes versioned Sparkle assets (and optionally the signed graf.pkg installer)
+to the public download host. The archive is installed first, graf.pkg second, and
+graf-appcast.xml last; previous graf.pkg and appcast copies are retained and every
 failed transaction is rolled back.
 
+  --pkg PATH              Optional signed GRAF-YYYY.MM.DD.N.pkg to publish as graf.pkg
   --host HOST             SSH host (default: TWOBRAIN_DEPLOY_HOST/2brain.dev)
   --remote-path PATH      Public directory on the host (default: TWOBRAIN_DEPLOY_PATH/infra/runtime/public-downloads)
   --feed-url URL          Expected public Sparkle feed URL
@@ -44,6 +49,7 @@ while [[ $# -gt 0 ]]; do
     --version) VERSION="${2:-}"; shift 2 ;;
     --archive) ARCHIVE="${2:-}"; shift 2 ;;
     --appcast) APPCAST="${2:-}"; shift 2 ;;
+    --pkg) PKG="${2:-}"; shift 2 ;;
     --host) REMOTE_HOST="${2:-}"; shift 2 ;;
     --remote-path) REMOTE_PATH="${2:-}"; shift 2 ;;
     --feed-url) FEED_URL="${2:-}"; shift 2 ;;
@@ -76,6 +82,134 @@ archive_size() {
 
 archive_bytes="$(archive_size "$ARCHIVE")"
 [[ "$archive_bytes" -gt 0 ]] || fail "archive_empty"
+
+pkg_bytes=""
+pkg_sha=""
+pkg_name=""
+if [[ -n "$PKG" ]]; then
+  [[ -f "$PKG" && ! -L "$PKG" ]] || fail "pkg_missing"
+  [[ "$(basename "$PKG")" == "GRAF-${VERSION}.pkg" ]] || fail "pkg_name_mismatch"
+  pkg_bytes="$(archive_size "$PKG")"
+  [[ "$pkg_bytes" -gt 0 ]] || fail "pkg_empty"
+  pkg_version="$(python3 - "$PKG" "$VERSION" <<'PY'
+from __future__ import annotations
+
+import os
+import re
+import stat
+import struct
+import sys
+import zlib
+from xml.etree import ElementTree
+
+APP_BUNDLE_ID = "pro.2brain.graf"
+DISTRIBUTION_NAME = "Distribution"
+XAR_MAGIC = b"xar!"
+XAR_HEADER = struct.Struct(">4sHHQQI")
+MAX_TOC_COMPRESSED_BYTES = 1_000_000
+MAX_TOC_BYTES = 4_000_000
+MAX_DISTRIBUTION_COMPRESSED_BYTES = 262_144
+MAX_DISTRIBUTION_BYTES = 1_000_000
+RELEASE_VERSION = re.compile(r"\d{4}\.\d{2}\.\d{2}\.[1-9]\d{0,2}")
+FORBIDDEN_XML_MARKERS = (b"<!DOCTYPE", b"<!ENTITY")
+
+
+def inflate(data: bytes, limit: int) -> bytes:
+    inflater = zlib.decompressobj()
+    content = inflater.decompress(data, limit + 1)
+    if len(content) > limit or inflater.unconsumed_tail or not inflater.eof:
+        raise ValueError("invalid zlib stream in pkg")
+    return content
+
+
+def parse_xml(content: bytes) -> ElementTree.Element:
+    if b"\x00" in content or content.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise ValueError("unsupported XML encoding in pkg")
+    upper = content.upper()
+    if any(marker in upper for marker in FORBIDDEN_XML_MARKERS):
+        raise ValueError("forbidden XML marker in pkg")
+    return ElementTree.fromstring(content)
+
+
+def read_pkg_version(path: str) -> str:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as installer:
+        info = os.fstat(installer.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size <= 0:
+            raise ValueError("pkg is not a regular non-empty file")
+        header = installer.read(XAR_HEADER.size)
+        if len(header) != XAR_HEADER.size:
+            raise ValueError("pkg header truncated")
+        magic, header_size, _ver, toc_compressed, toc_size, _csum = XAR_HEADER.unpack(header)
+        if magic != XAR_MAGIC or header_size < XAR_HEADER.size:
+            raise ValueError("pkg is not a valid xar archive")
+        if not 0 < toc_compressed <= MAX_TOC_COMPRESSED_BYTES or not 0 < toc_size <= MAX_TOC_BYTES:
+            raise ValueError("pkg toc exceeds bounds")
+        heap_start = header_size + toc_compressed
+        if heap_start >= info.st_size:
+            raise ValueError("pkg toc out of file bounds")
+        installer.seek(header_size)
+        toc = inflate(installer.read(toc_compressed), MAX_TOC_BYTES)
+        table = parse_xml(toc).find("toc")
+        if table is None:
+            raise ValueError("pkg toc missing")
+        distribution = None
+        for entry in table.findall("file"):
+            if entry.findtext("name") != DISTRIBUTION_NAME:
+                continue
+            data = entry.find("data")
+            if data is None:
+                raise ValueError("pkg Distribution data missing")
+            encoding = data.find("encoding")
+            offset, length, size = (data.findtext(key, "") for key in ("offset", "length", "size"))
+            if encoding is None or not all(v.isascii() and v.isdigit() for v in (offset, length, size)):
+                raise ValueError("pkg Distribution metadata invalid")
+            distribution = (int(offset), int(length), int(size), encoding.get("style", ""))
+            break
+        if distribution is None:
+            raise ValueError("pkg Distribution entry missing")
+        offset, length, size, encoding = distribution
+        if not 0 < length <= MAX_DISTRIBUTION_COMPRESSED_BYTES or not 0 < size <= MAX_DISTRIBUTION_BYTES:
+            raise ValueError("pkg Distribution exceeds bounds")
+        if heap_start + offset + length > info.st_size:
+            raise ValueError("pkg Distribution out of file bounds")
+        installer.seek(heap_start + offset)
+        raw = installer.read(length)
+        if encoding == "application/x-gzip":
+            content = inflate(raw, MAX_DISTRIBUTION_BYTES)
+        elif encoding == "application/octet-stream":
+            content = raw
+        else:
+            raise ValueError("unsupported pkg Distribution encoding")
+        root = parse_xml(content)
+        versions = {
+            bundle.get("CFBundleShortVersionString", "")
+            for bundle in root.iter("bundle")
+            if bundle.get("id") == APP_BUNDLE_ID
+        }
+        if len(versions) != 1:
+            raise ValueError("pkg Distribution must declare one GRAF bundle version")
+        found = versions.pop()
+        if not RELEASE_VERSION.fullmatch(found):
+            raise ValueError("pkg Distribution version is not a valid GRAF release version")
+        return found
+
+
+pkg_path, expected_version = sys.argv[1:]
+try:
+    actual_version = read_pkg_version(pkg_path)
+except (OSError, ValueError, zlib.error, ElementTree.ParseError) as exc:
+    raise SystemExit(f"pkg_invalid: {exc}") from None
+if actual_version != expected_version:
+    raise SystemExit(f"pkg_version_mismatch: pkg has {actual_version}, expected {expected_version}")
+print(actual_version)
+PY
+  )" || fail "pkg_version_validation_failed"
+  pkg_sha="$(shasum -a 256 "$PKG" | awk '{print $1}')"
+  pkg_name="GRAF-${VERSION}.pkg"
+  printf 'pkg_local_validation=pass version=%s pkg_bytes=%s pkg_sha256=%s\n' \
+    "$pkg_version" "$pkg_bytes" "$pkg_sha"
+fi
 
 # Validate the signed feed and its immutable prepared inputs before any network
 # mutation. The macOS signer already ran the full Developer ID, Sparkle and
@@ -177,8 +311,13 @@ appcast_sha="$(shasum -a 256 "$APPCAST" | awk '{print $1}')"
 printf 'appcast_artifact_binding=pass version=%s source_sha=%s\n' "$VERSION" "$SOURCE_SHA"
 
 if [[ "$DRY_RUN" == "1" ]]; then
-  printf 'appcast_publish=dry_run version=%s archive_bytes=%s archive_sha256=%s appcast_sha256=%s host=%s path=%s\n' \
-    "$VERSION" "$archive_bytes" "$archive_sha" "$appcast_sha" "$REMOTE_HOST" "$REMOTE_PATH"
+  if [[ -n "$PKG" ]]; then
+    printf 'appcast_publish=dry_run version=%s archive_bytes=%s archive_sha256=%s appcast_sha256=%s pkg_bytes=%s pkg_sha256=%s host=%s path=%s\n' \
+      "$VERSION" "$archive_bytes" "$archive_sha" "$appcast_sha" "$pkg_bytes" "$pkg_sha" "$REMOTE_HOST" "$REMOTE_PATH"
+  else
+    printf 'appcast_publish=dry_run version=%s archive_bytes=%s archive_sha256=%s appcast_sha256=%s host=%s path=%s\n' \
+      "$VERSION" "$archive_bytes" "$archive_sha" "$appcast_sha" "$REMOTE_HOST" "$REMOTE_PATH"
+  fi
   exit 0
 fi
 
@@ -250,6 +389,56 @@ PY
       "$archive_sha" "$live_archive_sha" >&2; return 1; }
   printf 'public_feed=pass version=%s archive_http=%s archive_bytes=%s archive_sha256=%s signature=match\n' \
     "$VERSION" "$archive_status" "$live_download_bytes" "$live_archive_sha"
+
+  if [[ -n "$PKG" ]]; then
+    local base_url live_download_page live_pkg_path live_pkg_file pkg_info pkg_http live_pkg_bytes live_pkg_sha
+    base_url="$(python3 -c 'from urllib.parse import urlparse; import sys; u = urlparse(sys.argv[1]); print(f"{u.scheme}://{u.netloc}")' "$FEED_URL")" \
+      || { printf 'appcast_publish=blocked reason=public_base_url_invalid\n' >&2; return 1; }
+    live_download_page="$(curl -fsSL --connect-timeout 10 --max-time 90 --retry 3 --retry-delay 1 --retry-all-errors "$base_url/download")" \
+      || { printf 'appcast_publish=blocked reason=public_download_page_unreachable\n' >&2; return 1; }
+    live_pkg_path="$(LIVE_DOWNLOAD_PAGE="$live_download_page" python3 - "$VERSION" <<'PY'
+from __future__ import annotations
+
+import os
+import re
+import sys
+
+expected_version = sys.argv[1]
+page = os.environ["LIVE_DOWNLOAD_PAGE"]
+version_match = re.search(
+    r"<span[^>]*\bdata-installer-version\b[^>]*>\s*([^<\s]+)\s*</span>",
+    page,
+)
+if version_match is None:
+    raise SystemExit("public_download_version_missing")
+observed_version = version_match.group(1)
+if observed_version != expected_version:
+    raise SystemExit(
+        f"public_download_version_mismatch expected={expected_version} observed={observed_version}"
+    )
+link_match = re.search(r"(/static/public/downloads/graf[.]pkg[?]v=[0-9a-f]{12})", page)
+if link_match is None:
+    raise SystemExit("public_download_link_missing")
+print(link_match.group(1))
+PY
+    )" || { printf 'appcast_publish=blocked reason=public_download_page_invalid\n' >&2; return 1; }
+    live_pkg_file="$(mktemp "${TMPDIR:-/tmp}/graf-live-pkg.XXXXXX")" \
+      || { printf 'appcast_publish=blocked reason=public_pkg_tempfile_failed\n' >&2; return 1; }
+    pkg_info="$(curl -fsSL --connect-timeout 10 --max-time 180 --retry 3 --retry-delay 1 --retry-all-errors \
+      -o "$live_pkg_file" -w '%{http_code} %{size_download}' "$base_url$live_pkg_path")" \
+      || { rm -f "$live_pkg_file"; printf 'appcast_publish=blocked reason=public_pkg_unreachable\n' >&2; return 1; }
+    read -r pkg_http live_pkg_bytes <<<"$pkg_info"
+    live_pkg_sha="$(shasum -a 256 "$live_pkg_file" | awk '{print $1}')"
+    rm -f "$live_pkg_file"
+    [[ "$pkg_http" == "200" && "$live_pkg_bytes" == "$pkg_bytes" ]] \
+      || { printf 'appcast_publish=blocked reason=public_pkg_length_mismatch status=%s bytes=%s expected=%s\n' \
+        "$pkg_http" "$live_pkg_bytes" "$pkg_bytes" >&2; return 1; }
+    [[ "$live_pkg_sha" == "$pkg_sha" ]] \
+      || { printf 'appcast_publish=blocked reason=public_pkg_sha256_mismatch expected=%s observed=%s\n' \
+        "$pkg_sha" "$live_pkg_sha" >&2; return 1; }
+    printf 'public_download=pass version=%s pkg_http=%s pkg_bytes=%s pkg_sha256=%s\n' \
+      "$VERSION" "$pkg_http" "$live_pkg_bytes" "$live_pkg_sha"
+  fi
 }
 
 transaction_id="${VERSION//./-}-$$-${RANDOM:-0}"
@@ -285,15 +474,21 @@ esac
 transaction_file="$target_dir/.graf-appcast-transaction-$transaction_id"
 [[ -f "$transaction_file" ]] || { echo "appcast_rollback=not_needed"; exit 0; }
 archive_installed="$(sed -n 's/^archive_installed=//p' "$transaction_file")"
+pkg_updated="$(sed -n 's/^pkg_updated=//p' "$transaction_file")"
+pkg_backup="$(sed -n 's/^pkg_backup=//p' "$transaction_file")"
 appcast_updated="$(sed -n 's/^appcast_updated=//p' "$transaction_file")"
 appcast_backup="$(sed -n 's/^appcast_backup=//p' "$transaction_file")"
+pkg_updated="${pkg_updated:-0}"
+pkg_backup="${pkg_backup:-none}"
 [[ "$archive_installed" == 0 || "$archive_installed" == 1 ]] || { echo "rollback=blocked reason=invalid_transaction" >&2; exit 1; }
+[[ "$pkg_updated" == 0 || "$pkg_updated" == 1 ]] || { echo "rollback=blocked reason=invalid_transaction" >&2; exit 1; }
 [[ "$appcast_updated" == 0 || "$appcast_updated" == 1 ]] || { echo "rollback=blocked reason=invalid_transaction" >&2; exit 1; }
 archive_target="$target_dir/GRAF-$version.zip"
+pkg_target="$target_dir/graf.pkg"
 appcast_target="$target_dir/graf-appcast.xml"
 if [[ "$appcast_updated" == 1 ]]; then
   if [[ "$appcast_backup" != none ]]; then
-    [[ "$appcast_backup" == "$target_dir/graf-appcast.xml.pre-v${version}-"* && -f "$appcast_backup" ]] || {
+    [[ "$appcast_backup" == "$target_dir/graf-appcast.xml.pre-v${version}-"* && -f "$appcast_backup" && ! -L "$appcast_backup" ]] || {
       echo "rollback=blocked reason=invalid_appcast_backup" >&2
       exit 1
     }
@@ -302,6 +497,30 @@ if [[ "$appcast_updated" == 1 ]]; then
   else
     rm -f -- "$appcast_target"
   fi
+elif [[ "$appcast_backup" != none ]]; then
+  [[ "$appcast_backup" == "$target_dir/graf-appcast.xml.pre-v${version}-"* && -f "$appcast_backup" && ! -L "$appcast_backup" ]] || {
+    echo "rollback=blocked reason=invalid_appcast_backup" >&2
+    exit 1
+  }
+  rm -f -- "$appcast_backup"
+fi
+if [[ "$pkg_updated" == 1 ]]; then
+  if [[ "$pkg_backup" != none ]]; then
+    [[ "$pkg_backup" == "$target_dir/graf.pkg.pre-v${version}-"* && -f "$pkg_backup" && ! -L "$pkg_backup" ]] || {
+      echo "rollback=blocked reason=invalid_pkg_backup" >&2
+      exit 1
+    }
+    rm -f -- "$pkg_target"
+    mv -- "$pkg_backup" "$pkg_target"
+  else
+    rm -f -- "$pkg_target"
+  fi
+elif [[ "$pkg_backup" != none ]]; then
+  [[ "$pkg_backup" == "$target_dir/graf.pkg.pre-v${version}-"* && -f "$pkg_backup" && ! -L "$pkg_backup" ]] || {
+    echo "rollback=blocked reason=invalid_pkg_backup" >&2
+    exit 1
+  }
+  rm -f -- "$pkg_backup"
 fi
 if [[ "$archive_installed" == 1 ]]; then
   rm -f -- "$archive_target"
@@ -341,9 +560,13 @@ scp -q -o BatchMode=yes -o ConnectTimeout=20 "$ARCHIVE" \
   "$REMOTE_HOST:$staging/GRAF-${VERSION}.zip"
 scp -q -o BatchMode=yes -o ConnectTimeout=20 "$APPCAST" \
   "$REMOTE_HOST:$staging/graf-appcast.xml"
+if [[ -n "$PKG" ]]; then
+  scp -q -o BatchMode=yes -o ConnectTimeout=20 "$PKG" \
+    "$REMOTE_HOST:$staging/$pkg_name"
+fi
 
 ssh -o BatchMode=yes -o ConnectTimeout=20 "$REMOTE_HOST" bash -s -- \
-  "$REMOTE_PATH" "$REMOTE_ROOT" "$VERSION" "GRAF-${VERSION}.zip" "$staging" "$transaction_id" <<'REMOTE'
+  "$REMOTE_PATH" "$REMOTE_ROOT" "$VERSION" "GRAF-${VERSION}.zip" "$staging" "$transaction_id" "$pkg_name" <<'REMOTE'
 set -euo pipefail
 trap 'exit 129' HUP
 trap 'exit 130' INT
@@ -355,6 +578,7 @@ version="$3"
 archive_name="$4"
 staging="$5"
 transaction_id="$6"
+pkg_name="${7:-}"
 expected_dir="${remote_root%/}/infra/runtime/public-downloads"
 [[ "$target_dir" == "$expected_dir" ]] || {
   echo "appcast_publish=blocked reason=remote_path_not_allowed" >&2
@@ -400,18 +624,32 @@ release_lock() {
 }
 archive_source="$staging/$archive_name"
 appcast_source="$staging/graf-appcast.xml"
+pkg_source=""
+if [[ -n "$pkg_name" ]]; then
+  [[ "$pkg_name" == "GRAF-${version}.pkg" ]] || {
+    echo "appcast_publish=blocked reason=staged_pkg_invalid" >&2
+    exit 1
+  }
+  pkg_source="$staging/$pkg_name"
+fi
 archive_target="$target_dir/$archive_name"
+pkg_target="$target_dir/graf.pkg"
 appcast_target="$target_dir/graf-appcast.xml"
 transaction_file="$target_dir/.graf-appcast-transaction-$transaction_id"
 archive_installed=0
+pkg_updated=0
+pkg_backup="none"
 appcast_updated=0
 appcast_backup="none"
+archive_temporary=""
+pkg_temporary=""
+appcast_temporary=""
 transaction_ok=0
 
 write_transaction() {
   transaction_temporary="$(mktemp "$target_dir/.graf-transaction-${transaction_id}.XXXXXX")"
-  printf 'version=%s\narchive_name=%s\narchive_installed=%s\nappcast_updated=%s\nappcast_backup=%s\n' \
-    "$version" "$archive_name" "$archive_installed" "$appcast_updated" "$appcast_backup" >"$transaction_temporary"
+  printf 'version=%s\narchive_name=%s\narchive_installed=%s\npkg_updated=%s\npkg_backup=%s\nappcast_updated=%s\nappcast_backup=%s\n' \
+    "$version" "$archive_name" "$archive_installed" "$pkg_updated" "$pkg_backup" "$appcast_updated" "$appcast_backup" >"$transaction_temporary"
   mv -- "$transaction_temporary" "$transaction_file"
 }
 
@@ -424,8 +662,12 @@ rollback_transaction_file() {
   recorded_version="$(sed -n 's/^version=//p' "$stale_transaction")"
   recorded_archive_name="$(sed -n 's/^archive_name=//p' "$stale_transaction")"
   recorded_archive_installed="$(sed -n 's/^archive_installed=//p' "$stale_transaction")"
+  recorded_pkg_updated="$(sed -n 's/^pkg_updated=//p' "$stale_transaction")"
+  recorded_pkg_backup="$(sed -n 's/^pkg_backup=//p' "$stale_transaction")"
   recorded_appcast_updated="$(sed -n 's/^appcast_updated=//p' "$stale_transaction")"
   recorded_appcast_backup="$(sed -n 's/^appcast_backup=//p' "$stale_transaction")"
+  recorded_pkg_updated="${recorded_pkg_updated:-0}"
+  recorded_pkg_backup="${recorded_pkg_backup:-none}"
   [[ "$recorded_version" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+$ ]] || {
     echo "rollback=blocked reason=invalid_transaction" >&2
     return 1
@@ -438,11 +680,16 @@ rollback_transaction_file() {
     echo "rollback=blocked reason=invalid_transaction" >&2
     return 1
   }
+  [[ "$recorded_pkg_updated" == 0 || "$recorded_pkg_updated" == 1 ]] || {
+    echo "rollback=blocked reason=invalid_transaction" >&2
+    return 1
+  }
   [[ "$recorded_appcast_updated" == 0 || "$recorded_appcast_updated" == 1 ]] || {
     echo "rollback=blocked reason=invalid_transaction" >&2
     return 1
   }
   recorded_archive_target="$target_dir/$recorded_archive_name"
+  recorded_pkg_target="$target_dir/graf.pkg"
   recorded_appcast_target="$target_dir/graf-appcast.xml"
   if [[ "$recorded_appcast_updated" == 1 ]]; then
     if [[ "$recorded_appcast_backup" != none ]]; then
@@ -463,6 +710,26 @@ rollback_transaction_file() {
       return 1
     }
     rm -f -- "$recorded_appcast_backup"
+  fi
+  if [[ "$recorded_pkg_updated" == 1 ]]; then
+    if [[ "$recorded_pkg_backup" != none ]]; then
+      [[ "$recorded_pkg_backup" == "$target_dir/graf.pkg.pre-v${recorded_version}-"* \
+         && -f "$recorded_pkg_backup" && ! -L "$recorded_pkg_backup" ]] || {
+        echo "rollback=blocked reason=invalid_pkg_backup" >&2
+        return 1
+      }
+      rm -f -- "$recorded_pkg_target"
+      mv -- "$recorded_pkg_backup" "$recorded_pkg_target"
+    else
+      rm -f -- "$recorded_pkg_target"
+    fi
+  elif [[ "$recorded_pkg_backup" != none ]]; then
+    [[ "$recorded_pkg_backup" == "$target_dir/graf.pkg.pre-v${recorded_version}-"* \
+       && -f "$recorded_pkg_backup" && ! -L "$recorded_pkg_backup" ]] || {
+      echo "rollback=blocked reason=invalid_pkg_backup" >&2
+      return 1
+    }
+    rm -f -- "$recorded_pkg_backup"
   fi
   if [[ "$recorded_archive_installed" == 1 ]]; then
     rm -f -- "$recorded_archive_target"
@@ -493,9 +760,22 @@ rollback() {
     elif [[ "$appcast_backup" != none ]]; then
       rm -f -- "$appcast_backup"
     fi
+    if [[ "$pkg_updated" == 1 ]]; then
+      if [[ "$pkg_backup" != none && -f "$pkg_backup" ]]; then
+        rm -f -- "$pkg_target"
+        mv -- "$pkg_backup" "$pkg_target"
+      else
+        rm -f -- "$pkg_target"
+      fi
+    elif [[ "$pkg_backup" != none ]]; then
+      rm -f -- "$pkg_backup"
+    fi
     if [[ "$archive_installed" == 1 ]]; then
       rm -f -- "$archive_target"
     fi
+    [[ -n "$archive_temporary" ]] && rm -f -- "$archive_temporary"
+    [[ -n "$pkg_temporary" ]] && rm -f -- "$pkg_temporary"
+    [[ -n "$appcast_temporary" ]] && rm -f -- "$appcast_temporary"
     rm -f -- "$transaction_file"
     rm -rf -- "$staging"
   fi
@@ -516,6 +796,12 @@ trap rollback EXIT
   echo "appcast_publish=blocked reason=staged_appcast_missing" >&2
   exit 1
 }
+if [[ -n "$pkg_source" ]]; then
+  [[ -f "$pkg_source" && -s "$pkg_source" ]] || {
+    echo "appcast_publish=blocked reason=staged_pkg_missing" >&2
+    exit 1
+  }
+fi
 
 recover_stale_transactions
 write_transaction
@@ -537,7 +823,39 @@ else
   archive_installed=1
   write_transaction
   mv -- "$archive_temporary" "$archive_target"
+  archive_temporary=""
   echo "appcast_archive=installed"
+fi
+
+if [[ -n "$pkg_source" ]]; then
+  if [[ -L "$pkg_target" ]]; then
+    echo "appcast_publish=blocked reason=remote_symlink" >&2
+    exit 1
+  fi
+  if [[ -f "$pkg_target" ]] && cmp -s "$pkg_source" "$pkg_target"; then
+    echo "pkg_installer=already_present"
+  else
+    if [[ -e "$pkg_target" ]]; then
+      [[ -f "$pkg_target" && ! -L "$pkg_target" ]] || {
+        echo "appcast_publish=blocked reason=remote_pkg_invalid" >&2
+        exit 1
+      }
+      pkg_backup="$(mktemp "$target_dir/graf.pkg.pre-v${version}-XXXXXX")"
+      cp -p "$pkg_target" "$pkg_backup"
+      cmp -s "$pkg_target" "$pkg_backup"
+      write_transaction
+    fi
+    pkg_temporary="$(mktemp "$target_dir/.graf-pkg-${version}.XXXXXX")"
+    install -m 0644 "$pkg_source" "$pkg_temporary"
+    cmp -s "$pkg_source" "$pkg_temporary"
+    pkg_updated=1
+    write_transaction
+    mv -- "$pkg_temporary" "$pkg_target"
+    pkg_temporary=""
+    cmp -s "$pkg_source" "$pkg_target"
+    echo "pkg_installer=installed"
+    echo "pkg_backup=$pkg_backup"
+  fi
 fi
 
 if [[ -L "$archive_target" || -L "$appcast_target" ]]; then
@@ -569,6 +887,7 @@ cmp -s "$appcast_source" "$appcast_temporary"
 appcast_updated=1
 write_transaction
 mv -- "$appcast_temporary" "$appcast_target"
+appcast_temporary=""
 cmp -s "$appcast_source" "$appcast_target"
 rm -rf -- "$staging"
 transaction_ok=1
@@ -595,5 +914,10 @@ if ! finalize_remote_transaction; then
   fi
   exit 1
 fi
-printf 'appcast_publish=pass version=%s archive_bytes=%s archive_sha256=%s appcast_sha256=%s host=%s path=%s\n' \
-  "$VERSION" "$archive_bytes" "$archive_sha" "$appcast_sha" "$REMOTE_HOST" "$REMOTE_PATH"
+if [[ -n "$PKG" ]]; then
+  printf 'appcast_publish=pass version=%s archive_bytes=%s archive_sha256=%s appcast_sha256=%s pkg_bytes=%s pkg_sha256=%s host=%s path=%s\n' \
+    "$VERSION" "$archive_bytes" "$archive_sha" "$appcast_sha" "$pkg_bytes" "$pkg_sha" "$REMOTE_HOST" "$REMOTE_PATH"
+else
+  printf 'appcast_publish=pass version=%s archive_bytes=%s archive_sha256=%s appcast_sha256=%s host=%s path=%s\n' \
+    "$VERSION" "$archive_bytes" "$archive_sha" "$appcast_sha" "$REMOTE_HOST" "$REMOTE_PATH"
+fi
