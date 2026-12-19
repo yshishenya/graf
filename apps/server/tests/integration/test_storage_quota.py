@@ -10,6 +10,9 @@ from tests.fakes.auth_contexts import WORKSPACE_ID
 from tests.integration.test_billing_notification_flow import (
     billing_maintenance_probe_url as billing_maintenance_probe_url,
 )
+from tests.integration.test_billing_notification_flow import (
+    isolated_billing_maintenance_probe_url as isolated_billing_maintenance_probe_url,
+)
 from tests.integration.test_billing_notification_flow import rls_engine as rls_engine
 from twobrain_rec_server.billing.catalog import (
     ADDON_CAPACITY_BYTES,
@@ -33,6 +36,17 @@ from twobrain_rec_server.billing.storage import (
 from twobrain_rec_server.db.models import (
     StorageReservation as StorageReservationRow,
 )
+
+
+@pytest.fixture
+async def isolated_rls_engine(isolated_billing_maintenance_probe_url):
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    engine = create_async_engine(isolated_billing_maintenance_probe_url, pool_pre_ping=True)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
 
 
 class _ScalarQueueSession:
@@ -457,7 +471,7 @@ async def test_storage_primary_commit_rollback_and_delete_preserve_lifecycle(rls
     ("wrong_profile", None), ("wrong_key", 24),
 ])
 async def test_purged_no_archive_primary_requires_matching_published_job(
-    rls_engine, postgres_isolated_cluster_database_url, case, expected,
+    isolated_rls_engine, postgres_isolated_cluster_database_url, case, expected,
 ):
     from sqlalchemy import delete, text, update
     from sqlalchemy.exc import IntegrityError
@@ -476,8 +490,8 @@ async def test_purged_no_archive_primary_requires_matching_published_job(
     from twobrain_rec_server.db.tenant_context import MaintenanceTenantContext, apply_tenant_context
     from twobrain_rec_server.normalization.service import recover_missing_ready_normalization_job
 
-    ids = await _seed_probe_rows(rls_engine)
-    sessions = create_sessionmaker(rls_engine)
+    ids = await _seed_probe_rows(isolated_rls_engine)
+    sessions = create_sessionmaker(isolated_rls_engine)
     workspace, meeting = ids["workspace_a"], ids["meeting_a"]
     now = datetime.now(UTC)
     billing = MaintenanceTenantContext(operation_name="billing_reconciliation", actor_id="test-purged-primary",

@@ -9,10 +9,14 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from tests.fixtures.postgres_test_database import isolated_cluster_container_name
 from tests.integration.test_billing_notification_flow import (
     billing_maintenance_probe_url as billing_maintenance_probe_url,
+)
+from tests.integration.test_billing_notification_flow import (
+    isolated_billing_maintenance_probe_url as isolated_billing_maintenance_probe_url,
 )
 from tests.integration.test_billing_notification_flow import (
     rls_engine as rls_engine,
@@ -43,10 +47,9 @@ CONTEXT = MaintenanceTenantContext(operation_name="billing_reconciliation", acto
                                  reason_category="storage-invariants", feature_area="billing")
 
 
-@pytest.fixture
-async def storage_case(rls_engine):
-    ids = await _seed_probe_rows(rls_engine)
-    sessions = create_sessionmaker(rls_engine)
+async def _build_storage_case(engine):
+    ids = await _seed_probe_rows(engine)
+    sessions = create_sessionmaker(engine)
     workspace, owner = ids["workspace_a"], ids["user_a"]
     async with sessions.begin() as db:
         await apply_tenant_context(db, CONTEXT)
@@ -68,7 +71,21 @@ async def storage_case(rls_engine):
         db.add(artifact)
         await db.flush()
     return SimpleNamespace(ids=ids, sessions=sessions, workspace=workspace, owner=owner,
-                           artifact=artifact.id, email=email.id, engine=rls_engine)
+                           artifact=artifact.id, email=email.id, engine=engine)
+
+
+@pytest.fixture
+async def storage_case(rls_engine):
+    return await _build_storage_case(rls_engine)
+
+
+@pytest.fixture
+async def isolated_storage_case(isolated_billing_maintenance_probe_url):
+    engine = create_async_engine(isolated_billing_maintenance_probe_url, pool_pre_ping=True)
+    try:
+        yield await _build_storage_case(engine)
+    finally:
+        await engine.dispose()
 
 
 async def observe(case):
@@ -585,7 +602,7 @@ async def test_scan_cutoff_and_late_commits_do_not_starve_original_cohort(rls_en
 
 
 async def test_storage_force_rls_and_bootstrap_preserve_minimum_grants(
-    storage_case, postgres_isolated_cluster_database_url, billing_maintenance_probe_url, monkeypatch,
+    isolated_storage_case, postgres_isolated_cluster_database_url, isolated_billing_maintenance_probe_url, monkeypatch,
 ):
     from sqlalchemy.engine import make_url
     from sqlalchemy.ext.asyncio import create_async_engine
@@ -597,8 +614,8 @@ async def test_storage_force_rls_and_bootstrap_preserve_minimum_grants(
         require_billing_maintenance_database,
     )
 
-    c = storage_case
-    owner_url, maintenance_url = map(make_url, [postgres_isolated_cluster_database_url, billing_maintenance_probe_url])
+    c = isolated_storage_case
+    owner_url, maintenance_url = map(make_url, [postgres_isolated_cluster_database_url, isolated_billing_maintenance_probe_url])
     passwords = {"TWOBRAIN_DB_OWNER_PASSWORD_FILE": owner_url.password,
                  "TWOBRAIN_DB_MAINTENANCE_PASSWORD_FILE": maintenance_url.password,
                  "TWOBRAIN_DB_APP_PASSWORD_FILE": uuid4().hex, "TWOBRAIN_DB_MEDIA_PASSWORD_FILE": uuid4().hex}
@@ -789,7 +806,7 @@ async def test_failed_savepoint_concurrent_finalizer_cannot_resurrect_state(stor
 
 
 async def test_storage_migration_roundtrip_refuses_nonempty_and_restore_keeps_generations(
-    storage_case, postgres_isolated_cluster_database_url, tmp_path, monkeypatch,
+    isolated_storage_case, postgres_isolated_cluster_database_url, tmp_path, monkeypatch,
 ):
     import subprocess
     from pathlib import Path
@@ -801,7 +818,7 @@ async def test_storage_migration_roundtrip_refuses_nonempty_and_restore_keeps_ge
 
     from twobrain_rec_server.config import get_settings
 
-    c = storage_case
+    c = isolated_storage_case
     server = Path(__file__).resolve().parents[2]
     config = Config(str(server / "alembic.ini"))
     config.set_main_option("script_location", str(server / "src/twobrain_rec_server/db/migrations"))

@@ -33,7 +33,11 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from tests.fixtures.postgres_test_database import isolated_cluster_container_name
-from tests.integration.test_billing_registry import registry_database, settings  # noqa: F401
+from tests.integration.test_billing_registry import (
+    isolated_registry_database,  # noqa: F401
+    registry_database,  # noqa: F401
+    settings,
+)
 from twobrain_rec_server.billing import monitoring
 from twobrain_rec_server.billing.database import BillingMaintenanceDatabaseError
 from twobrain_rec_server.billing.registry import canonical_hash
@@ -742,7 +746,8 @@ def test_early_sql_cancellation_has_no_graceful_close_tail(database, monkeypatch
     asyncio.run(probe())
 
 
-def test_reconciliation_journal_migration_roundtrip_backup_restore_and_nonempty_refusal(database, monkeypatch, tmp_path):
+def test_reconciliation_journal_migration_roundtrip_backup_restore_and_nonempty_refusal(isolated_database, monkeypatch, tmp_path):
+    database = isolated_database
     from pathlib import Path
 
     from alembic import command
@@ -806,7 +811,8 @@ def test_reconciliation_journal_migration_roundtrip_backup_restore_and_nonempty_
             docker("dropdb", "-U", "twobrain_rec", "--force", restored_name)
 
 
-def test_reconciliation_journal_actual_activity_commit_unknown_and_privileged_guard(database, monkeypatch, caplog):
+def test_reconciliation_journal_actual_activity_commit_unknown_and_privileged_guard(isolated_database, monkeypatch, caplog):
+    database = isolated_database
     from tests.unit.test_billing_reconciliation_activity import observation_environment
     from twobrain_rec_server.billing import reconciliation_observation as observation
     from twobrain_rec_server.workflows import worker
@@ -875,41 +881,50 @@ def test_reconciliation_journal_actual_activity_commit_unknown_and_privileged_gu
     assert "private-commit" not in caplog.text and "postgresql" not in caplog.text
 
 
+async def _configure_monitoring_database(url: str) -> None:
+    engine = create_async_engine(url)
+    try:
+        async with engine.begin() as conn:
+            names = ",".join(model.__tablename__ for model in TABLES if model is not FairUseReviewRecord)
+            for role in ("twobrain_rec_app", "twobrain_rec_maintenance", "registry_worker"):
+                await conn.execute(text(f"GRANT SELECT,INSERT,UPDATE,DELETE ON {names} TO {role}"))
+                migration = import_module("twobrain_rec_server.db.migrations.versions.0113_fair_use_operator_history")
+                for statement in migration.runtime_grants(role):
+                    await conn.execute(text(statement))
+            # Roles are created by registry_database after migrations; grant
+            # the same two privileges as0109, without any history mutation.
+            await conn.execute(text("GRANT SELECT,INSERT ON billing_reconciliation_observations TO twobrain_rec_maintenance"))
+            await conn.execute(text("GRANT SELECT ON billing_receipt_observation_deltas TO twobrain_rec_maintenance"))
+            for model in (*TABLES, *STORAGE_TABLES):
+                flags = (await conn.execute(text(
+                    "select relrowsecurity, relforcerowsecurity from pg_class where relname=:table"
+                ), {"table": model.__tablename__})).one()
+                assert flags == (True, True)
+            # The migrated fair-use policy contains an owner_scope subquery.
+            # Runtime bootstrap already grants this SELECT; keep its RLS intact.
+            await conn.execute(text("GRANT SELECT ON workspaces TO twobrain_rec_maintenance"))
+            storage_names = ",".join(model.__tablename__ for model in STORAGE_TABLES)
+            await conn.execute(text(f"GRANT SELECT ON {storage_names} TO twobrain_rec_maintenance"))
+    finally:
+        await engine.dispose()
+
+
 @pytest.fixture
 def database(registry_database):  # noqa: F811 — imported pytest fixture
-    async def setup():
-        engine = create_async_engine(registry_database)
-        try:
-            async with engine.begin() as conn:
-                names = ",".join(model.__tablename__ for model in TABLES if model is not FairUseReviewRecord)
-                for role in ("twobrain_rec_app", "twobrain_rec_maintenance", "registry_worker"):
-                    await conn.execute(text(f"GRANT SELECT,INSERT,UPDATE,DELETE ON {names} TO {role}"))
-                    migration = import_module("twobrain_rec_server.db.migrations.versions.0113_fair_use_operator_history")
-                    for statement in migration.runtime_grants(role):
-                        await conn.execute(text(statement))
-                # Roles are created by registry_database after migrations; grant
-                # the same two privileges as0109, without any history mutation.
-                await conn.execute(text("GRANT SELECT,INSERT ON billing_reconciliation_observations TO twobrain_rec_maintenance"))
-                await conn.execute(text("GRANT SELECT ON billing_receipt_observation_deltas TO twobrain_rec_maintenance"))
-                for model in (*TABLES, *STORAGE_TABLES):
-                    flags = (await conn.execute(text(
-                        "select relrowsecurity, relforcerowsecurity from pg_class where relname=:table"
-                    ), {"table": model.__tablename__})).one()
-                    assert flags == (True, True)
-                # The migrated fair-use policy contains an owner_scope subquery.
-                # Runtime bootstrap already grants this SELECT; keep its RLS intact.
-                await conn.execute(text("GRANT SELECT ON workspaces TO twobrain_rec_maintenance"))
-                storage_names = ",".join(model.__tablename__ for model in STORAGE_TABLES)
-                await conn.execute(text(f"GRANT SELECT ON {storage_names} TO twobrain_rec_maintenance"))
-        finally:
-            await engine.dispose()
-    asyncio.run(setup())
+    asyncio.run(_configure_monitoring_database(registry_database))
     return registry_database
 
 
 @pytest.fixture
-def legacy_fair_use_rows(database, monkeypatch):
+def isolated_database(isolated_registry_database):  # noqa: F811 — imported pytest fixture
+    asyncio.run(_configure_monitoring_database(isolated_registry_database))
+    return isolated_registry_database
+
+
+@pytest.fixture
+def legacy_fair_use_rows(isolated_database, monkeypatch):
     """Seed historical schedules before0113, then restore protection before reading."""
+    database = isolated_database
     root = Path(__file__).resolve().parents[2]
     config = Config(str(root / "alembic.ini"))
     config.set_main_option("script_location", str(root / "src/twobrain_rec_server/db/migrations"))
@@ -2109,7 +2124,8 @@ def test_receipt_inventory_repeatable_snapshot_and_new_process(database):
     assert code == 0 and restarted["families"]["refunds_and_receipts"]["values"]["receipts"]["values"]["count"] == 1
 
 
-def test_fair_use_inventory_empty_constraints_and_schema_failure(database, legacy_fair_use_rows):
+def test_fair_use_inventory_empty_constraints_and_schema_failure(isolated_database, legacy_fair_use_rows):
+    database = isolated_database
     result, code = process(database)
     assert code == 0
     assert result["families"]["deletion_and_fair_use"] == {
@@ -2163,7 +2179,8 @@ def test_fair_use_inventory_empty_constraints_and_schema_failure(database, legac
     assert process(database)[0]["families"]["deletion_and_fair_use"]["values"]["count"] == 0
 
 
-def test_fair_use_inventory_boundaries_infinity_privacy_and_restart(database, monkeypatch, legacy_fair_use_rows):
+def test_fair_use_inventory_boundaries_infinity_privacy_and_restart(isolated_database, monkeypatch, legacy_fair_use_rows):
+    database = isolated_database
     workspace = asyncio.run(seed(database))
     now = datetime(2026, 11, 1, tzinfo=UTC)
     us, day = timedelta(microseconds=1), timedelta(days=1)
@@ -2393,7 +2410,8 @@ def test_deletion_inventory_empty_notnull_and_schema_failure(database):
     assert process(database)[0]["families"]["deletion_and_fair_use"]["values"]["deletion"]["values"]["count"] == 0
 
 
-def test_deletion_inventory_states_dates_defenses_privacy_and_restart(database, monkeypatch, legacy_fair_use_rows):
+def test_deletion_inventory_states_dates_defenses_privacy_and_restart(isolated_database, monkeypatch, legacy_fair_use_rows):
+    database = isolated_database
     workspace = asyncio.run(seed(database))
     states = ["requested", "deleting", "active_purge_complete", "retryable_failed",
               "complete", "terminal_failed", "none", "private-state"]

@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from tests.fixtures.postgres_test_database import bootstrap_isolated_cluster_roles
 from tests.integration import test_billing_renewal_planner_postgres as planner
 from tests.integration.test_billing_renewal_planner_postgres import paid_workspace as paid_workspace
 from tests.integration.test_provider_refund_observation import (
@@ -62,9 +63,28 @@ def test_refund_and_unknown_provider_events_are_not_customer_notifications() -> 
         notification_kind_for("provider.unknown")
 
 
+def _init_maintenance_probe_role(url: str) -> dict[str, str]:
+    role, password = asyncio.run(_create_probe_role(url, role_name="twobrain_rec_maintenance"))
+    return {"role": role, "password": password}
+
+
 @pytest.fixture
-async def billing_maintenance_probe_url(postgres_isolated_cluster_database_url):
-    # Keep the fixed maintenance role and the whole sender queue isolated.
+def billing_maintenance_probe_url(postgres_worker_cluster_registry):
+    # Clone a fresh migrated DB from the worker's maintenance-probe cluster.
+    with postgres_worker_cluster_registry.fresh_database(
+        "maintenance_probe",
+        _init_maintenance_probe_role,
+        connect_roles=("twobrain_rec_maintenance",),
+    ) as (url, meta):
+        yield make_url(url).set(
+            username=meta["role"],
+            password=meta["password"],
+        ).render_as_string(hide_password=False)
+
+
+@pytest.fixture
+async def isolated_billing_maintenance_probe_url(postgres_isolated_cluster_database_url):
+    # Single-use cluster for proofs that alter cluster roles, bootstrap, or exec docker.
     url = postgres_isolated_cluster_database_url
     role, password = await _create_probe_role(url, role_name="twobrain_rec_maintenance")
     return make_url(url).set(username=role, password=password).render_as_string(hide_password=False)
@@ -1367,38 +1387,40 @@ async def test_trial_capacity_expiry_causes_one_storage_notice(rls_engine, monke
 
 
 @pytest.fixture
-def storage_publication_client(postgres_isolated_cluster_database_url, monkeypatch):
-    from uuid import uuid4
-
-    from scripts import bootstrap_runtime_database_roles as bootstrap
+def storage_publication_client(postgres_worker_cluster_registry):
     from tests.conftest import _seed_database, _SessionScopedApplication
     from tests.fakes.auth_contexts import AUTH_BOOTSTRAP_WORKSPACE_ID
     from twobrain_rec_server.config import Settings
 
-    url = postgres_isolated_cluster_database_url
-    asyncio.run(_seed_database(url))
-    parsed = make_url(url)
-    passwords = {"TWOBRAIN_DB_OWNER_PASSWORD_FILE": parsed.password,
-                 "TWOBRAIN_DB_APP_PASSWORD_FILE": uuid4().hex,
-                 "TWOBRAIN_DB_MAINTENANCE_PASSWORD_FILE": uuid4().hex,
-                 "TWOBRAIN_DB_MEDIA_PASSWORD_FILE": uuid4().hex}
-    monkeypatch.setattr(bootstrap, "_read_secret", passwords.__getitem__)
-    for key, value in {"HOST": parsed.host, "PORT": str(parsed.port), "NAME": parsed.database}.items():
-        monkeypatch.setenv(f"TWOBRAIN_DB_{key}", value)
-    asyncio.run(bootstrap._bootstrap())
-    media_url = parsed.set(username="twobrain_rec_media", password=passwords["TWOBRAIN_DB_MEDIA_PASSWORD_FILE"]).render_as_string(hide_password=False)
-    app_url = parsed.set(username="twobrain_rec_app", password=passwords["TWOBRAIN_DB_APP_PASSWORD_FILE"]).render_as_string(hide_password=False)
-    maintenance_url = parsed.set(username="twobrain_rec_maintenance", password=passwords["TWOBRAIN_DB_MAINTENANCE_PASSWORD_FILE"]).render_as_string(hide_password=False)
-    settings = Settings(_env_file=None, env="test", database_url=url,
-                        minio_endpoint="localhost:9000", minio_access_key="test", minio_secret_key="test",
-                        minio_bucket="test-bucket", web_login_workspace_id=AUTH_BOOTSTRAP_WORKSPACE_ID,
-                        billing_checkout_enabled=False, billing_provider_observation_enabled=False,
-                        legacy_header_auth_enabled=True)
-    application = _SessionScopedApplication(settings, media_url)
-    try:
-        yield application.client(), maintenance_url, app_url
-    finally:
-        application.close()
+    with postgres_worker_cluster_registry.fresh_database(
+        "bootstrapped",
+        bootstrap_isolated_cluster_roles,
+        connect_roles=("twobrain_rec_app", "twobrain_rec_maintenance", "twobrain_rec_media"),
+    ) as (url, passwords):
+        asyncio.run(_seed_database(url))
+        parsed = make_url(url)
+        media_url = parsed.set(
+            username="twobrain_rec_media",
+            password=passwords["TWOBRAIN_DB_MEDIA_PASSWORD_FILE"],
+        ).render_as_string(hide_password=False)
+        app_url = parsed.set(
+            username="twobrain_rec_app",
+            password=passwords["TWOBRAIN_DB_APP_PASSWORD_FILE"],
+        ).render_as_string(hide_password=False)
+        maintenance_url = parsed.set(
+            username="twobrain_rec_maintenance",
+            password=passwords["TWOBRAIN_DB_MAINTENANCE_PASSWORD_FILE"],
+        ).render_as_string(hide_password=False)
+        settings = Settings(_env_file=None, env="test", database_url=url,
+                            minio_endpoint="localhost:9000", minio_access_key="test", minio_secret_key="test",
+                            minio_bucket="test-bucket", web_login_workspace_id=AUTH_BOOTSTRAP_WORKSPACE_ID,
+                            billing_checkout_enabled=False, billing_provider_observation_enabled=False,
+                            legacy_header_auth_enabled=True)
+        application = _SessionScopedApplication(settings, media_url)
+        try:
+            yield application.client(), maintenance_url, app_url
+        finally:
+            application.close()
 
 
 @pytest.fixture
