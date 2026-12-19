@@ -141,7 +141,9 @@ print(render_template('cabinet/auth/analytics.html', public_analytics=json.loads
       [['revoke', accepted.consentId], ['grant', accepted.consentId]]);
     assert.equal(writes[1].expected_epoch !== accepted.data.graf_public_consent_epoch, true);
     await page.waitForFunction(() => window.GRAFPublicAnalytics.sentEvents.length > 0);
-    await new Promise(resolve => setImmediate(resolve));
+    for (let i = 0; i < 50 && events.length === 0; i += 1) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
     assert.ok(events.length > 0);
     assert.equal(events[0].consent_id, accepted.consentId);
     assert.equal(events[0].consent_epoch, accepted.data.graf_public_consent_epoch);
