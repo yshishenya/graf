@@ -31,6 +31,46 @@ final class RecordingDeletionPurgeAcceptanceTests: XCTestCase {
         XCTAssertEqual(repaired.last?.state, .acknowledged)
     }
 
+    func testServerPurgeRejectsNeighborAndMissingCorruptedPathsWithoutFalseAcknowledgement() async throws {
+        let fixture = try PurgeAcceptanceFixture(count: 2)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let neighbor = fixture.items[1]
+        let neighborAudioBefore = try Data(contentsOf: URL(fileURLWithPath: neighbor.microphonePath))
+
+        // Corrupt item 0 to point at neighbor directory inside recordingsRoot.
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        var doc = try decoder.decode(DesktopUploadQueueDocument.self, from: Data(contentsOf: fixture.file))
+        doc.items[0].directoryPath = neighbor.directoryPath
+        doc.items[0].manifestPath = neighbor.manifestPath
+        doc.items[0].microphonePath = neighbor.microphonePath
+        doc.items[0].systemAudioPath = neighbor.systemAudioPath
+        try encoder.encode(doc).write(to: fixture.file)
+
+        let tasks = [try PurgeAcceptanceFixture.task(meetingID: XCTUnwrap(fixture.items[0].meetingId))]
+        let client = PurgeAcceptanceClient(tasks: tasks)
+        let service = fixture.service(client)
+        _ = try await service.acknowledgePendingLocalPurgeTasks()
+        let firstAck = await client.acknowledgements.last
+        XCTAssertEqual(firstAck?.state, .failed)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: neighbor.microphonePath)), neighborAudioBefore)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: neighbor.manifestPath))
+
+        // Also corrupt item 0 to point at a missing directory name that does not match directoryId.
+        doc.items[0].directoryPath = fixture.root.appendingPathComponent("missing-wrong-dir").path
+        doc.items[0].manifestPath = fixture.root.appendingPathComponent("missing-wrong-dir/manifest.json").path
+        doc.items[0].microphonePath = fixture.root.appendingPathComponent("missing-wrong-dir/meeting-transcription.wav").path
+        doc.items[0].systemAudioPath = fixture.root.appendingPathComponent("missing-wrong-dir/meeting-review.m4a").path
+        try encoder.encode(doc).write(to: fixture.file)
+
+        let secondClient = PurgeAcceptanceClient(tasks: tasks)
+        let restarted = fixture.service(secondClient)
+        _ = try await restarted.acknowledgePendingLocalPurgeTasks()
+        let secondAck = await secondClient.acknowledgements.last
+        XCTAssertEqual(secondAck?.state, .failed)
+        XCTAssertNotEqual(try restarted.loadItems().first?.state, .terminalDeleted)
+    }
+
     func testLostAcknowledgementRestartsAndRetriesExpiredTaskWithoutAnotherDelete() async throws {
         let fixture = try PurgeAcceptanceFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -159,21 +199,22 @@ private struct PurgeAcceptanceFixture {
                 UploadTrackCompleteness(transportRole: .media, fileName: "meeting-transcription.wav", present: true, byteCount: 23, sha256: nil, durationSeconds: 1),
                 UploadTrackCompleteness(transportRole: .playback, fileName: "meeting-review.m4a", present: true, byteCount: 23, sha256: nil, durationSeconds: 1)
             ]
-            for path in [item.manifestPath, item.microphonePath, item.systemAudioPath] {
+            for path in [item.microphonePath, item.systemAudioPath] {
                 try Data("synthetic purge fixture".utf8).write(to: URL(fileURLWithPath: path))
             }
+            let manifestService = LocalRecordingManifestService()
+            let startedAt = Date(timeIntervalSince1970: 10)
+            let active = manifestService.activeV5Manifest(sessionId: item.sessionId,
+                directoryId: item.directoryId, startedAt: startedAt)
+            try manifestService.write(active, to: URL(fileURLWithPath: item.manifestPath))
             if state == .queued {
                 // This case enters the actual upload admission before suspending
-                // the mock transport; a text placeholder is not a valid manifest.
-                let manifestService = LocalRecordingManifestService()
-                let startedAt = Date(timeIntervalSince1970: 10)
+                // the mock transport; a complete v5 manifest is required.
                 let scopeApproval = CaptureScopeApproval(scopeApprovalId: "synthetic-purge-scope",
                     scopeKind: .display, sourceDisplayName: "Synthetic display", approvedAt: startedAt,
                     approvalMode: .userConfirmedSuggestedScope, eligibleReason: .manualMeetingScope)
                 let permissions = SystemAudioPermissionSnapshot(microphone: .granted,
                     systemAudio: .granted, evaluatedAt: startedAt)
-                let active = manifestService.activeV5Manifest(sessionId: item.sessionId,
-                    directoryId: item.directoryId, startedAt: startedAt)
                 let audio = Data(repeating: 1, count: 512)
                 for path in [item.microphonePath, item.systemAudioPath] {
                     try audio.write(to: URL(fileURLWithPath: path))

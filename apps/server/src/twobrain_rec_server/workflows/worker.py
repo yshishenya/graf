@@ -1148,6 +1148,7 @@ async def run_account_closure_reconciler(
                                     workspace_id=workspace_id,
                                     storage=storage,
                                     temporal_client=temporal_client,
+                                    backup_expiry_days=settings.retention_backup_expiry_days,
                                 )
                             await finalize_account_close(
                                 db, request_id=request_id, now=datetime.now(UTC)

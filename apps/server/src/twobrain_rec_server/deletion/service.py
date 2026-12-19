@@ -546,6 +546,7 @@ async def fanout_account_close_deletions(
     workspace_id: UUID,
     storage: object | None,
     temporal_client: object | None = None,
+    backup_expiry_days: int | None = DEFAULT_BACKUP_EXPIRY_DAYS,
     limit: int = 500,
 ) -> tuple[UUID, ...]:
     """Start the existing meeting-deletion workflow for account finalization.
@@ -599,6 +600,7 @@ async def fanout_account_close_deletions(
                 confirmation_boundary=BOUNDED_DELETE_COPY,
                 request_source=DeletionRequestSource.ACCOUNT_CLOSE,
                 reason_code=DeletionReasonCode.ACCOUNT_CLOSE,
+                backup_expiry_days=backup_expiry_days,
                 storage=storage,
                 temporal_client=temporal_client,
             )
