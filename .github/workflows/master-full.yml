@@ -1,19 +1,17 @@
 name: master-full
 
-# Every commit that lands on master gets the authoritative full check on its
-# own, keyed by the commit ("rc-sha-<commit>"). release-full already refuses to run
-# the same key twice, so this means exactly one full check per commit, and a
-# release can use a proof that already exists instead of starting a new one.
-# The first job only starts that run: it checks out nothing and runs no code
-# from the repository. The second job follows the run to its end, so this
-# workflow is green or red together with the full check of the commit. When
-# GitHub loses a job (no runner, runner shut down or disconnected) it starts
-# the failed jobs again, at most twice; a test failure is never retried.
-# A follow-up workflow cannot do this: GitHub starts no `workflow_run` for a
-# run that was dispatched with the workflow token.
+# On-demand and nightly authoritative full check of master, keyed by the commit
+# ("rc-sha-<commit>"). Per owner decision (2026-12-19, sales-focus moratorium),
+# this workflow no longer triggers automatically on every push to master: it runs
+# once nightly and manually before a release (scripts/ship.py also dispatches
+# release-full.yml on demand). release-full already refuses to run the same key
+# twice, so the first job only starts that run without checking out repository
+# code, and the second job follows it to completion and retries lost runners at
+# most twice.
 on:
-  push:
-    branches: [master]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 2 * * *'
 
 permissions:
   contents: read

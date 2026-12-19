@@ -103,21 +103,19 @@ def test_explain_only_reports_without_starting_anything(monkeypatch, capsys):
     assert reruns == [] and 'ci_retry=allowed' in capsys.readouterr().out
 
 
-def test_the_workflow_reacts_to_pull_request_checks_and_runs_only_master_code():
+def test_the_workflow_is_manual_only_and_runs_only_master_code():
     text = (ROOT / '.github/workflows/ci-retry.yml').read_text()
     data = yaml.load(text, Loader=yaml.BaseLoader)
-    assert data['on'] == {'workflow_run': {'workflows': ['governance-fast', 'macos-pr', 'windows-pr'], 'types': ['completed']}}
+    assert set(data['on']) == {'workflow_dispatch'}
+    assert 'run_id' in data['on']['workflow_dispatch']['inputs']
     assert data['permissions'] == {'contents': 'read', 'actions': 'write'}
     (job,) = data['jobs'].values()
-    assert job['if'] == "github.event.workflow_run.conclusion == 'failure'"      # a replaced run starts nothing
     checkout, retry = job['steps']
     assert checkout['with'] == {'ref': '${{ github.event.repository.default_branch }}', 'persist-credentials': 'false'}
-    assert retry['env']['RUN_ID'] == '${{ github.event.workflow_run.id }}'
+    assert retry['env']['RUN_ID'] == '${{ inputs.run_id }}'
     assert 'scripts/retry_lost_jobs.py --run-id "$RUN_ID"' in retry['run']
-    # nothing from the pull request reaches a shell: only the numeric run id is used
+    # nothing from a pull request reaches a shell: only the numeric run id is used
     assert 'head_branch' not in text and 'head_sha' not in text and 'pull_requests' not in text
-    for name in data['on']['workflow_run']['workflows']:
-        assert (ROOT / f'.github/workflows/{name}.yml').read_text().startswith(f'name: {name}\n')
 
 
 def test_a_rerun_request_whose_answer_was_lost_is_never_sent_twice(monkeypatch, capsys):

@@ -41,9 +41,9 @@ def run_step(tmp_path, tip):
     return result, calls.read_text().splitlines() if calls.exists() else []
 
 
-def test_only_master_pushes_start_it_and_it_runs_no_repository_code():
+def test_only_manual_or_nightly_schedule_starts_it_and_it_runs_no_repository_code():
     data = workflow()
-    assert data['on'] == {'push': {'branches': ['master']}}
+    assert data['on'] == {'workflow_dispatch': '', 'schedule': [{'cron': '0 2 * * *'}]}
     assert data['permissions'] == {'contents': 'read', 'actions': 'write'}
     assert 'uses' not in step()
     dispatch = WORKFLOW.read_text().split('  dispatch:', 1)[1].split('\n  watch:', 1)[0]
