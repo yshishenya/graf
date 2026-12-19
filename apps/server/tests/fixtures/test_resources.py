@@ -92,6 +92,59 @@ def phase_for(item):
     return "performance" if item.get_closest_marker("serial_performance") else "parallel"
 
 
+# Measured CPU-seconds from release-full run 50541797975 used purely for
+# deterministic LPT bin-packing across parallel shards. Coverage proofs stay
+# exact and fail-closed: changing weights only rebalances work, never skips tests.
+SHARD_CASE_WEIGHTS: dict[str, float] = {
+    "tests/integration/test_activation_restore_replay.py::test_native_local_access_catalog": 310.0,
+    "tests/integration/test_activation_restore_replay.py::test_all_four_categories_replay_and_source_postconditions": 214.0,
+    "tests/integration/test_deployment_backup_snapshot.py::test_full_migrated_database_restore_comparison[twobrain_rec]": 110.0,
+    "tests/integration/test_activation_restore_replay.py::test_source_lifecycle_proves_absence_without_hidden_rls_rows": 107.0,
+    "tests/integration/test_activation_restore_replay.py::test_incomplete_cases_and_wrong_targets_refuse_before_any_mutation": 40.0,
+}
+SHARD_FILE_WEIGHTS: dict[str, float] = {
+    "tests/integration/test_activation_restore_replay.py": 20.0,
+    "tests/contract/test_billing_accessibility.py": 10.6,
+    "tests/integration/test_activation_product_drain.py": 9.9,
+    "tests/integration/test_cabinet_meeting_detail_query_budget.py": 6.9,
+    "tests/integration/test_meeting_deletion_workflow.py": 6.7,
+    "tests/integration/test_billing_notification_flow.py": 5.4,
+    "tests/integration/test_billing_monitoring_postgres.py": 5.0,
+    "tests/contract/test_activation_milestone_delivery.py": 4.5,
+    "tests/integration/test_billing_promo_refresh.py": 2.5,
+    "tests/integration/test_billing_clarity.py": 2.4,
+    "tests/contract/test_local_postgres_test_runner.py": 2.3,
+    "tests/integration/test_billing_review_regressions.py": 2.2,
+    "tests/integration/test_billing_fair_use_operator.py": 1.9,
+    "tests/integration/test_web_owner_session_context.py": 1.7,
+    "tests/integration/test_deployment_restore_safety.py": 1.5,
+}
+_DEFAULT_SHARD_WEIGHT = 0.1
+
+
+def shard_slice(nodeids: list[str], index: int, total: int) -> list[str]:
+    """Deterministically assign collected parallel nodeids to one balanced shard."""
+    if total < 2 or index < 0 or index >= total:
+        raise ValueError("invalid selected test shard")
+    unique = sorted(nodeids)
+
+    def weight(nodeid: str) -> float:
+        explicit = SHARD_CASE_WEIGHTS.get(nodeid)
+        if explicit is not None:
+            return explicit
+        return SHARD_FILE_WEIGHTS.get(nodeid.split("::", 1)[0], _DEFAULT_SHARD_WEIGHT)
+
+    ordered = sorted(unique, key=lambda nodeid: (-weight(nodeid), nodeid))
+    loads = [0.0] * total
+    selected: list[str] = []
+    for nodeid in ordered:
+        bucket = min(range(total), key=lambda candidate: (loads[candidate], candidate))
+        loads[bucket] += weight(nodeid)
+        if bucket == index:
+            selected.append(nodeid)
+    return sorted(selected)
+
+
 def selected_shard(value):
     """Parse an optional index/total slice declaration for one exact phase."""
     if value in (None, ""):
@@ -129,11 +182,11 @@ def pytest_partition_collection(items, config):
             raise pytest.UsageError("selected test phase differs from the original collection")
         selected = phase_items
     else:
-        # A part must execute exactly nodeids[index::total] of this collection.
+        # A part must execute the exact deterministic LPT shard of this collection.
         # Losing or duplicating a case still fails here, and the aggregating job
         # proves that the parts cover the full parallel set.
         index, total = shard
-        if observed[index::total] != sorted(expected):
+        if shard_slice(observed, index, total) != sorted(expected):
             raise pytest.UsageError("selected test shard differs from the original collection")
         wanted = set(expected)
         selected = [item for item in phase_items if item.nodeid in wanted]
