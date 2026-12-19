@@ -136,3 +136,36 @@ def test_deletion_receipts_and_index_do_not_cross_workspace_access(client) -> No
     assert denied.status_code == 404
     assert deletion.json()["request_id"] not in denied.text
     assert "receipt_type" not in denied.json()
+
+
+def test_deletion_report_uses_configured_backup_expiry_days_instead_of_default_30(client, monkeypatch) -> None:
+    seeds = seed_cabinet_meetings(client)
+    monkeypatch.setattr(client.app.state.settings, "retention_backup_expiry_days", 7)
+    response = client.post(
+        f"/api/v1/cabinet/meetings/{seeds.ready_id}/deletion-requests",
+        headers=auth_headers(),
+        json={"confirmation_boundary": BOUNDED_DELETE_COPY},
+    )
+    assert response.status_code == 202
+    api_report = client.get(
+        f"/api/v1/cabinet/meetings/{seeds.ready_id}/deletion-report",
+        headers=auth_headers(),
+    )
+    assert api_report.status_code == 200
+    assert "backup_expiry_days:7" in api_report.text
+    assert "backup_expiry_days:30" not in api_report.text
+
+    monkeypatch.setattr(client.app.state.settings, "retention_backup_expiry_days", None)
+    second = client.post(
+        f"/api/v1/cabinet/meetings/{seeds.processing_id}/deletion-requests",
+        headers=auth_headers(),
+        json={"confirmation_boundary": BOUNDED_DELETE_COPY},
+    )
+    assert second.status_code == 202
+    api_report_missing = client.get(
+        f"/api/v1/cabinet/meetings/{seeds.processing_id}/deletion-report",
+        headers=auth_headers(),
+    )
+    assert api_report_missing.status_code == 200
+    assert "backup_expiry_policy_missing" in api_report_missing.text
+    assert "backup_expiry_days:30" not in api_report_missing.text

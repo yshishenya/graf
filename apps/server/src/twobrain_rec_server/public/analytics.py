@@ -121,6 +121,7 @@ PUBLIC_ANALYTICS_SECTION_IDS = ("hero", "audience", "workflow", "pricing", "faq"
 PUBLIC_ANALYTICS_CTA_LOCATIONS = (
     "header_download",
     "hero_download",
+    "hero_web_upload",
     "pricing_download",
     "final_download",
     "header_login",

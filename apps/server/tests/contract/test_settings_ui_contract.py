@@ -38,7 +38,7 @@ def test_settings_overview_exposes_supported_categories_in_primary_sidebar() -> 
 
 
 def test_settings_sidebar_exposes_canonical_links_and_active_state() -> None:
-    expected_ids = ("meetings", "account", "referrals", "fair-use", "workspace", "billing", "recording", "summaries", "calendar", "notifications")
+    expected_ids = ("meetings", "account", "referrals", "billing", "workspace", "recording", "summaries", "calendar", "notifications", "fair-use")
     expected_icons = {
         "recording": "video",
         "summaries": "transcript",

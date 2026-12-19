@@ -1,13 +1,9 @@
 name: full-failure-report
 
-# Optional observer: it runs only after a full-check run finishes, reads the
-# GitHub API, and stores a metadata-only summary. It never executes code from
-# the analysed run, never reruns it, and never changes the driver's rerun rules.
+# Optional observer: manual dispatch only (automatic workflow_run disabled
+# 2026-12-19 to reduce CI noise). Reads the GitHub API and stores a metadata-only
+# summary without executing analysed code or rerunning anything.
 on:
-  workflow_run:
-    workflows: ["release-full"]
-    types: [completed]
-    branches: [master]
   workflow_dispatch:
     inputs:
       run_id:
@@ -25,12 +21,12 @@ permissions:
   actions: read
 
 concurrency:
-  group: full-failure-report-${{ github.event.workflow_run.id || inputs.run_id }}-${{ github.event.workflow_run.run_attempt || inputs.attempt }}
+  group: full-failure-report-${{ inputs.run_id }}-${{ inputs.attempt }}
   cancel-in-progress: false
 
 env:
-  RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
-  ATTEMPT: ${{ github.event.workflow_run.run_attempt || inputs.attempt }}
+  RUN_ID: ${{ inputs.run_id }}
+  ATTEMPT: ${{ inputs.attempt }}
 
 jobs:
   summarize:

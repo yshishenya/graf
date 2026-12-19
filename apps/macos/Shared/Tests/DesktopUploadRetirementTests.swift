@@ -185,9 +185,9 @@ final class DesktopUploadRetirementTests: XCTestCase {
     func testMixedQueueUploadsOnlyV5AndRetiredLocalCopyCanStillBeDeleted() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let package = root.appendingPathComponent("historical")
-        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
         var historical = retirementFixture(schema: "local-recording-manifest.v3")
+        let package = root.appendingPathComponent(historical.directoryId)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
         historical.directoryPath = package.path
         historical.manifestPath = package.appendingPathComponent("manifest.json").path
         historical.microphonePath = package.appendingPathComponent("mic.wav").path
@@ -199,7 +199,20 @@ final class DesktopUploadRetirementTests: XCTestCase {
             byteCount: playbackBytes, sha256: nil, durationSeconds: 1))
         historical.isLocalUnbound = true
         historical.serverCreationAttempted = false
-        for path in [historical.manifestPath, historical.microphonePath, historical.systemAudioPath] {
+        let historicalManifest = LocalRecordingManifest(
+            schemaVersion: "local-recording-manifest.v3",
+            sessionId: historical.sessionId,
+            createdAt: Date(timeIntervalSince1970: 10),
+            startedAt: Date(timeIntervalSince1970: 10),
+            stoppedAt: Date(timeIntervalSince1970: 80),
+            status: .saved,
+            directoryId: historical.directoryId,
+            mediaScribeSourceMode: "dual",
+            canonicalMixProfile: nil,
+            tracks: []
+        )
+        try LocalRecordingManifestService().write(historicalManifest, to: URL(fileURLWithPath: historical.manifestPath))
+        for path in [historical.microphonePath, historical.systemAudioPath] {
             try Data("synthetic".utf8).write(to: URL(fileURLWithPath: path))
         }
         var current = retirementFixture(schema: LocalRecordingManifest.schemaVersion, id: "v5")

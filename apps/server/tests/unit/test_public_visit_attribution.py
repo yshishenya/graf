@@ -75,7 +75,7 @@ def _visit(
     request = _FakeRequest(path, query=query, cookies=cookies)
     attribution = read_public_visit_attribution(request, now=NOW)
     response = _FakeResponse()
-    apply_public_visit_attribution_cookie(response, request, attribution=attribution)
+    apply_public_visit_attribution_cookie(response, request, attribution=attribution, now=NOW)
     written = response.cookies[0] if response.cookies else None
     return attribution, written
 

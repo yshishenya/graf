@@ -1,4 +1,5 @@
 <!doctype html>
+{% set show_windows = windows_available if windows_available is defined else true %}
 <html lang="ru">
   <head>
     <meta charset="utf-8">
@@ -16,7 +17,7 @@
     {% endwith %}
     <meta
       name="description"
-      content="ГРАФ записывает звонки в любом приложении и готовит расшифровку по спикерам, итоги и следующие действия. 7 дней бесплатно на macOS."
+      content="ГРАФ записывает звонки в любом приложении и готовит расшифровку по спикерам, итоги и следующие действия. 7 дней бесплатно {% if show_windows %}на macOS и Windows (бета){% else %}на macOS{% endif %}."
     >
     <meta name="theme-color" content="#090b12">
     <link rel="icon" href="{{ cabinet_static_asset_url('favicon.ico') }}" sizes="any">
@@ -37,7 +38,7 @@
         "@type": "SoftwareApplication",
         "name": "ГРАФ",
         "applicationCategory": "BusinessApplication",
-        "operatingSystem": "macOS 14.5+",
+        "operatingSystem": "{% if show_windows %}macOS 14.5+, Windows 10/11{% else %}macOS 14.5+{% endif %}",
         "description": "Приложение для записи звонков в любом сервисе, расшифровки со спикерами и таймкодами, саммари и следующих действий.",
         "url": "{{ canonical_url }}",
         "downloadUrl": "{{ canonical_url }}download"{% if public_offer.sale_ready %},
@@ -72,10 +73,10 @@
           },
           {
             "@type": "Question",
-            "name": "Почему ГРАФ пока доступен только на macOS?",
+            "name": "На каких системах работает ГРАФ?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Первая публичная версия создана для macOS 14.5 и новее, включая Mac на Apple Silicon и Intel. Windows и Linux пока не поддерживаются."
+              "text": "{% if show_windows %}ГРАФ работает на macOS 14.5 и новее (Apple Silicon и Intel), а также доступна бета-версия для Windows 10 и 11 (64-бит) через Microsoft Store.{% else %}ГРАФ работает на macOS 14.5 и новее (Apple Silicon и Intel).{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства."
             }
           },
           {
@@ -151,6 +152,9 @@
               <a class="button button-primary button-large" href="/download" data-analytics-cta="hero_download" data-analytics-target="download_page">
                 Скачать — 7 дней бесплатно
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m0 0 5-5m-5 5-5-5M5 21h14" /></svg>
+              </a>
+              <a class="button button-ghost button-large" href="/login?next=/meetings" data-analytics-cta="hero_web_upload" data-analytics-target="login">
+                Загрузить запись в браузере
               </a>
             </div>
           </div>
@@ -386,13 +390,13 @@
           </div>
           <div class="faq-list reveal reveal-delay">
             <details data-faq-id="recognition"><summary>Насколько точно ГРАФ распознает русскую речь?<span>+</span></summary><p>Качество зависит от звука, темпа речи и одновременных реплик. Лучше всего ГРАФ работает с чистым звуком и наушниками.</p></details>
-            <details data-faq-id="calling_apps"><summary>С какими сервисами звонков работает ГРАФ?<span>+</span></summary><p>ГРАФ записывает системный звук и ваш микрофон на Mac, поэтому отдельные интеграции и бот в звонке не нужны. Совместимость конкретного приложения зависит от того, разрешает ли macOS захват его системного звука.</p></details>
+            <details data-faq-id="calling_apps"><summary>С какими сервисами звонков работает ГРАФ?<span>+</span></summary><p>ГРАФ записывает системный звук и ваш микрофон {% if show_windows %}на Mac и в бета-версии для Windows{% else %}на Mac{% endif %}, поэтому отдельные интеграции и бот в звонке не нужны. Совместимость конкретного приложения зависит от того, разрешает ли система захват его системного звука.</p></details>
             <details data-faq-id="upload"><summary>Можно ли загрузить готовую запись?<span>+</span></summary><p>Да. Загрузите готовое аудио или видео — ГРАФ подготовит расшифровку и обработает встречу так же, как запись из приложения.</p></details>
             <details data-faq-id="results"><summary>Что можно сделать с результатами встречи?<span>+</span></summary><p>ГРАФ подготовит расшифровку по спикерам с таймкодами, краткий итог, принятые решения и следующие действия. Запись и результаты можно экспортировать и открыть для совместной работы.</p></details>
-            <details data-faq-id="platforms"><summary>Почему пока только macOS?<span>+</span></summary><p>Первая публичная версия создана для macOS 14.5 и новее — для Mac на Apple Silicon и Intel. Windows и Linux пока не поддерживаются.</p></details>
+            <details data-faq-id="platforms"><summary>На каких системах работает ГРАФ?<span>+</span></summary><p>{% if show_windows %}ГРАФ работает на macOS 14.5 и новее (Apple Silicon и Intel), а также доступна бета-версия для Windows 10 и 11 (64-бит) через Microsoft Store.{% else %}ГРАФ работает на macOS 14.5 и новее (Apple Silicon и Intel).{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства.</p></details>
             <details data-faq-id="offline"><summary>Нужен ли интернет во время звонка?<span>+</span></summary><p>Нет. Запись работает без интернета. Когда соединение появится, сохраненный разговор можно отправить на транскрибацию.</p></details>
             <details data-faq-id="storage"><summary>Где хранятся записи?<span>+</span></summary><p>Записи хранятся в инфраструктуре ГРАФ в пределах места, включенного в ваш план. Актуальный объем виден в приложении; доступные объемы и точная доплата показываются до покупки в разделе «Хранилище».</p></details>
-            <details open data-faq-id="google_calendar"><summary>Как ГРАФ использует Google Calendar?<span>+</span></summary><p>ГРАФ читает список календарей и события только в тех календарях, которые вы выбрали. Это нужно, чтобы показывать ближайшие встречи, напоминать о них и предлагать подходящий контекст для записи. Доступ только для чтения: ГРАФ не создает, не изменяет и не удаляет события. Вы можете отключить календарь от ГРАФ в настройках. Подключение не начинает запись и не подключает ГРАФ к звонку. Доступ для всех пользователей откроется после проверки Google. <a href="/privacy">Подробнее о работе с данными</a>.</p></details>
+            <details data-faq-id="google_calendar"><summary>Как ГРАФ использует Google Calendar?<span>+</span></summary><p>ГРАФ читает список календарей и события только в тех календарях, которые вы выбрали. Это нужно, чтобы показывать ближайшие встречи, напоминать о них и предлагать подходящий контекст для записи. Доступ только для чтения: ГРАФ не создает, не изменяет и не удаляет события. Вы можете отключить календарь от ГРАФ в настройках. Подключение не начинает запись и не подключает ГРАФ к звонку. Доступ для всех пользователей откроется после проверки Google. <a href="/privacy">Подробнее о работе с данными</a>.</p></details>
           </div>
         </div>
       </section>
@@ -404,7 +408,7 @@
           <h2>Будьте в разговоре<br /><span>ГРАФ сделает остальное</span></h2>
           <p>Установите ГРАФ и начните проводить звонки без заметок и ручной сборки итогов</p>
           <a class="button button-primary button-large" href="/download" data-analytics-cta="final_download" data-analytics-target="download_page">Скачать — 7 дней бесплатно</a>
-          <small>macOS 14.5+ · работает без VPN</small>
+          <small>macOS 14.5+{% if show_windows %} · Windows 10/11 (бета){% endif %} · работает без VPN</small>
         </div>
       </section>
     </main>

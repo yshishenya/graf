@@ -686,6 +686,7 @@ async def cancel_desktop_recording(
     receipt = await cancel_recording_origin(
         db, scope=tenant_scope, local_recording_id=local_recording_id,
         confirmation_boundary=payload.confirmation_boundary, storage=storage,
+        backup_expiry_days=request.app.state.settings.retention_backup_expiry_days,
         local_buffer_expiry_days=request.app.state.settings.retention_local_buffer_expiry_days,
         temporal_client=getattr(request.app.state, "temporal_client", None),
     )

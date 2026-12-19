@@ -764,9 +764,16 @@ final class LocalCacheCleanupTests: XCTestCase {
         let directory = recordingsRoot.appendingPathComponent("recording-1", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         wavData = Data(repeating: 0x2A, count: 4_096)
-        manifestData = Data(repeating: 0x7B, count: 128)
+        let manifestService = LocalRecordingManifestService()
+        let validManifest = manifestService.activeV5Manifest(
+            sessionId: "session-recording-1",
+            directoryId: "recording-1",
+            startedAt: Date(timeIntervalSince1970: 10)
+        )
+        let manifestURL = directory.appendingPathComponent("manifest.json")
+        try manifestService.write(validManifest, to: manifestURL)
+        manifestData = try Data(contentsOf: manifestURL)
         try wavData.write(to: directory.appendingPathComponent("meeting-transcription.wav"))
-        try manifestData.write(to: directory.appendingPathComponent("manifest.json"))
         reviewData = try writeReviewM4A(at: directory.appendingPathComponent("meeting-review.m4a"))
 
         let profile = ArtifactCompletenessProfile(

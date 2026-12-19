@@ -186,6 +186,7 @@ async def public_landing_page(
     public_offer = await build_public_offer_view(db, settings)
     autorecord_apps = landing_autorecord_apps()
     row_split = (len(autorecord_apps) + 1) // 2
+    windows_available = bool(load_windows_release() or load_windows_store_release())
     return await public_page_response(
         request,
         "public/landing.html",
@@ -197,6 +198,7 @@ async def public_landing_page(
         social_title="ГРАФ — запись звонков в любом приложении",
         social_description="Запишите разговор без бота и получите расшифровку по спикерам, итоги и следующие действия.",
         public_offer=public_offer,
+        windows_available=windows_available,
         autorecord_app_count=len(autorecord_apps),
         autorecord_app_rows=(autorecord_apps[:row_split], autorecord_apps[row_split:]),
         autorecord_apps=autorecord_apps,
