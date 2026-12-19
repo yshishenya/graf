@@ -155,6 +155,7 @@ main "$2"
             # This fixture owns its synthetic diff; explicit test overrides follow.
             "GRAF_CI_BASE_REF": "",
             "GRAF_PERFORMANCE_GATE": "auto",
+            "GRAF_SKIP_GOVERNANCE_TESTS": "0",
             "GRAF_TEST_CHANGED_FILES": changed_files,
             "GRAF_TEST_DIFF_AVAILABLE": str(diff_available).lower(),
             "GRAF_TEST_FAIL_STAGE": fail_stage,
