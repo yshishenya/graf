@@ -3291,10 +3291,20 @@ struct ContentView: View {
                 uploadQueueItems = try desktopUploadQueueService.loadItems()
                 refreshUploadQueueAndProcess(reason: "manual_send")
             case EmbeddedCabinetLocalRecordingBridge.deleteAction:
-                _ = try desktopUploadQueueService.requestDeletion(itemIDs: [itemId], localOnlyItemIDs: [itemId])
-                uploadQueueItems = try desktopUploadQueueService.loadItems()
-                LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
-                Task { await synchronizeRecordingDeletions() }
+                do {
+                    _ = try desktopUploadQueueService.requestDeletion(itemIDs: [itemId], localOnlyItemIDs: [itemId])
+                    uploadQueueItems = try desktopUploadQueueService.loadItems()
+                    LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
+                    Task { await synchronizeRecordingDeletions() }
+                } catch RecordingDeletionError.scopeChanged {
+                    uploadQueueItems = (try? desktopUploadQueueService.loadItems()) ?? uploadQueueItems
+                    recordingDeletionOperations = (try? desktopUploadQueueService.currentDeletionOperations()) ?? recordingDeletionOperations
+                    let alert = NSAlert()
+                    alert.messageText = "Область удаления изменилась"
+                    alert.informativeText = "Эта запись уже начала отправляться на сервер, поэтому локальное удаление отменено. Проверьте обновленный список и выберите запись заново."
+                    alert.addButton(withTitle: "Понятно")
+                    alert.runModal()
+                }
             case EmbeddedCabinetLocalRecordingBridge.freeSpaceAction:
                 guard let item = try desktopUploadQueueService.loadItems().first(where: { $0.id == itemId }),
                       let bytes = LocalCacheCleanupCandidatePolicy.cleanupBytes(for: item) else {

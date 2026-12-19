@@ -515,7 +515,7 @@
     if (!dialog || !opener || dialog.dataset.ready === "true") return;
     dialog.dataset.ready = "true";
     dialog.querySelector("form")?.addEventListener("submit", async event => {
-      if (window.GRAFRecordingDeletionBridgeVersion !== 1 || !window.webkit?.messageHandlers?.grafLocalRecording) return;
+      if (!supportsRecordingDeletionBridge() || !window.webkit?.messageHandlers?.grafLocalRecording) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       const detail = document.querySelector("main[data-meeting-id]");

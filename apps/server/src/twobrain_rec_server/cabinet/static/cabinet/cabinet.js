@@ -639,12 +639,34 @@
       resolve({unknown: true});
     }, 35000);
     nativeDeletionReplies.set(requestId, (result) => { clearTimeout(timer); resolve(result); });
+    const normalized = selectionEntries.map((entry) => {
+      if (entry && typeof entry === "object" && (entry.kind === "local" || entry.kind === "server")) {
+        return entry;
+      }
+      if (entry instanceof Element) {
+        if (entry.hasAttribute("data-graf-local-recording-row")) {
+          return {
+            kind: "local",
+            localId: entry.dataset.grafLocalRecordingId || "",
+            meetingId: "",
+            confirmedLocalOnly: false,
+          };
+        }
+        return {
+          kind: "server",
+          localId: "",
+          meetingId: entry.dataset.meetingId || "",
+          confirmedLocalOnly: false,
+        };
+      }
+      return null;
+    }).filter(Boolean);
     const version = window.GRAFRecordingDeletionBridgeVersion === 2 ? 2 : 1;
-    const localIds = selectionEntries.filter(entry => entry.kind === "local").map(entry => entry.localId);
-    const localOnlyIds = selectionEntries
-      .filter(entry => entry.kind === "local" && entry.confirmedLocalOnly)
+    const localIds = normalized.filter(entry => entry.kind === "local" && entry.localId).map(entry => entry.localId);
+    const localOnlyIds = normalized
+      .filter(entry => entry.kind === "local" && entry.confirmedLocalOnly && entry.localId)
       .map(entry => entry.localId);
-    const meetingIds = selectionEntries.filter(entry => entry.kind === "server").map(entry => entry.meetingId);
+    const meetingIds = normalized.filter(entry => entry.kind === "server" && entry.meetingId).map(entry => entry.meetingId);
     const payload = { action: "deleteSelection", version, requestId, localIds, meetingIds };
     if (version === 2) payload.localOnlyIds = localOnlyIds;
     window.webkit.messageHandlers.grafLocalRecording.postMessage(payload);
@@ -9123,7 +9145,7 @@
     if (!dialog || !opener || dialog.dataset.ready === "true") return;
     dialog.dataset.ready = "true";
     dialog.querySelector("form")?.addEventListener("submit", async event => {
-      if (window.GRAFRecordingDeletionBridgeVersion !== 1 || !window.webkit?.messageHandlers?.grafLocalRecording) return;
+      if (!supportsRecordingDeletionBridge() || !window.webkit?.messageHandlers?.grafLocalRecording) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       const detail = document.querySelector("main[data-meeting-id]");
