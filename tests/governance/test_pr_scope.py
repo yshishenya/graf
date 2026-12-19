@@ -229,6 +229,10 @@ def test_governance_tests_scope_covers_ci_and_tooling_paths():
         "tests/governance/test_pr_scope.py",
         "harness/src/dev_harness/validators.py",
         ".specify/memory/constitution.md",
+        ".agents/skills/speckit-specify/SKILL.md",
+        ".agents/skills/speckit-taskstoissues/SKILL.md",
+        "specs/249-notification-control-design/spec.md",
+        "specs/269-dev-storage-hygiene/spec.md",
         "AGENTS.md",
         "scripts/../apps/server/tests/unit/test_x.py",
     ):
