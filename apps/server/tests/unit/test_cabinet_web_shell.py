@@ -2387,13 +2387,12 @@ def test_auth_pages_do_not_render_dead_controls_or_internal_jargon() -> None:
     for page in (login, signup):
         assert 'href="#"' not in page
         assert 'aria-disabled="true"' not in page
-        assert "<button" not in page.split('class="auth-planned"')[-1].split("</ul>")[0]
         assert "SSO" not in page
         assert "OAuth" not in page
         assert "Зачем GRAF доступ к календарю?" not in page
-        # «Скоро» видно текстом на любой ширине, а не только в скрытой плашке.
-        assert "Появятся скоро:" in page
-        assert '<li class="auth-planned__item">' in page
+        # Неработающие «скоро»-провайдеры не показываются на экране входа.
+        assert "Появятся скоро" not in page
+        assert "auth-planned" not in page
     for page in (unconfigured_login, unconfigured_signup):
         assert "серверные настройки" not in page
         assert "временно недоступ" in page

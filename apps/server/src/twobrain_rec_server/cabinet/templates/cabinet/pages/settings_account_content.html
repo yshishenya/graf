@@ -133,6 +133,12 @@
       {% if session_confirmation and not confirmation.shown %}{{ confirm_session('session-revoke-others' if account_surface.has_other_sessions and session_confirmation.action == account_path ~ '/sessions/revoke-others' else 'account-sessions-title') }}{% endif %}
     </section>
 
+    <section class="settings-section" aria-labelledby="account-deletions-title">
+      <h2 id="account-deletions-title">История удалений</h2>
+      <p class="muted">Отчеты об удаленных встречах и статусы очистки файлов.</p>
+      <a class="button quiet" href="{{ "/desktop" if embedded else "" }}/deletions">Отчеты об удалении</a>
+    </section>
+
     <section class="settings-section account-close-card" aria-labelledby="account-close-title">
       {% if account_surface.account_close %}
       <h2 id="account-close-title">Закрытие аккаунта</h2>
