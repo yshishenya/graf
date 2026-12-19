@@ -35,7 +35,7 @@ names = [
     "Ubuntu static and governance full",
     "Ubuntu postgres strict",
     "Ubuntu postgres performance",
-    *(f"Ubuntu postgres parallel shard ({i})" for i in range(12)),
+    *(f"Ubuntu postgres parallel shard ({i})" for i in range(14)),
     "macOS Swift full",
     "aggregate authoritative Full CI",
 ]

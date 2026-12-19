@@ -68,7 +68,7 @@ class Github:
             "Ubuntu static and governance full",
             "Ubuntu postgres strict",
             "Ubuntu postgres performance",
-            *(f"Ubuntu postgres parallel shard ({i})" for i in range(12)),
+            *(f"Ubuntu postgres parallel shard ({i})" for i in range(14)),
             MAC,
             AGG,
         ]
@@ -369,11 +369,11 @@ def test_workflow_gates(capsys, case):
 def test_workflow_names_and_matrix(capsys):
     g = Github()
     wf = (ROOT / ".github/workflows/release-full.yml").read_text()
-    for j in g.jobs[4:16]:
+    for j in g.jobs[4:18]:
         j["name"] = "Ubuntu postgres parallel shard"
     for name in {j["name"] for j in g.jobs} | {GATE}:
         assert f"name: {name}\n" in wf
-    assert "shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]" in wf
+    assert "shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]" in wf
     assert g.invoke(capsys)[1] == "runner_not_acquired"
     del g.jobs[4]
     g.reads = [g.run]

@@ -469,7 +469,7 @@ def test_partition_shard_rejects_changed_inventory_before_running_cases(partitio
 
 
 def test_phase_shard_declaration_must_equal_the_collection_slice(tmp_path):
-    """Часть обязана быть ровно срезом nodeids[index::total] собранного набора."""
+    """Часть обязана совпадать с детерминированным LPT-срезом shard_slice()."""
     for name in ("plain", "other"):
         (tmp_path / f"test_{name}.py").write_text(f"def test_{name}(): pass\n")
     (tmp_path / "test_strictly.py").write_text(
@@ -497,6 +497,31 @@ def test_phase_shard_declaration_must_equal_the_collection_slice(tmp_path):
     undeclared = collect("")
     assert undeclared.returncode != 0
     assert "differs from the original collection" in undeclared.stdout + undeclared.stderr
+
+
+def test_lpt_shard_slice_separates_heavy_cases_and_covers_all_nodeids():
+    from tests.fixtures import test_resources
+
+    heavy = [
+        "tests/integration/test_activation_restore_replay.py::test_native_local_access_catalog",
+        "tests/integration/test_activation_restore_replay.py::test_all_four_categories_replay_and_source_postconditions",
+        "tests/integration/test_deployment_backup_snapshot.py::test_full_migrated_database_restore_comparison[twobrain_rec]",
+        "tests/integration/test_activation_restore_replay.py::test_source_lifecycle_proves_absence_without_hidden_rls_rows",
+    ]
+    sample = heavy + [f"tests/integration/test_billing_notification_flow.py::test_case_{i}" for i in range(60)]
+    sample += [f"tests/unit/test_plain_{i}.py::test_ok" for i in range(40)]
+    shards = [test_resources.shard_slice(sample, index, 14) for index in range(14)]
+    union = [nodeid for shard in shards for nodeid in shard]
+    assert sorted(union) == sorted(sample)
+    assert len(union) == len(set(union))
+    heavy_shards = {
+        index
+        for case in heavy
+        for index, shard in enumerate(shards)
+        if case in shard
+    }
+    assert len(heavy_shards) == len(heavy)
+    assert shards == [test_resources.shard_slice(list(reversed(sample)), index, 14) for index in range(14)]
 
 
 @pytest.mark.parametrize("phases,expected", [

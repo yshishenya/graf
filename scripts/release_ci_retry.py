@@ -22,7 +22,7 @@ RESERVE = "reserve candidate"
 AGGREGATE = "aggregate authoritative Full CI"
 GATE_STEP = "Require all component jobs to pass"
 SHARD = "Ubuntu postgres parallel shard"
-SHARD_COUNT = 12
+SHARD_COUNT = 14
 SINGLE_JOBS = (
     RESERVE,
     AGGREGATE,

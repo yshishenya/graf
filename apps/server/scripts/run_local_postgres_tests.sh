@@ -855,17 +855,21 @@ PY_INVENTORY
 if [[ -n "$shard_spec" ]]; then
   # Полный список фазы parallel сохраняем до нарезки: по нему агрегирующая
   # задача доказывает, что части покрывают весь набор без пропусков и повторов.
-  python3 - "$metadata_directory" "$shard_spec" <<'PY_SHARD'
+  python3 - "$metadata_directory" "$shard_spec" "$repo_root/apps/server/tests/fixtures/test_resources.py" <<'PY_SHARD'
+import importlib.util
 import json
 import pathlib
 import sys
 
 root = pathlib.Path(sys.argv[1])
 index, total = (int(part) for part in sys.argv[2].split("/"))
+spec = importlib.util.spec_from_file_location("graf_test_resources", sys.argv[3])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
 path = root / "parallel.json"
 nodeids = sorted(json.loads(path.read_text(encoding="utf-8"))["nodeids"])
 (root / "parallel-full-nodeids.txt").write_text("\n".join(nodeids) + "\n", encoding="utf-8")
-slice_nodes = nodeids[index::total]
+slice_nodes = module.shard_slice(nodeids, index, total)
 if not slice_nodes:
     raise SystemExit(f"shard {index}/{total} selected no cases")
 path.write_text(json.dumps({"phase": "parallel", "nodeids": slice_nodes}), encoding="utf-8")
@@ -946,7 +950,7 @@ PY_PURE
       phase_shard_args=()
       if [[ "$phase" == parallel && -n "$shard_spec" ]]; then
         # The part declares itself so the phase selector can prove that the
-        # executed slice is exactly nodeids[index::total] of this collection.
+        # executed slice matches shard_slice() for this collection.
         phase_shard_args=(--graf-phase-shard "$shard_index/$shard_total")
       fi
       run_phase "focused-$phase" \
