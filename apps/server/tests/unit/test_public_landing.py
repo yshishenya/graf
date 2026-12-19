@@ -219,7 +219,7 @@ def test_public_landing_explains_google_calendar_data_use() -> None:
 
     assert 'href="#calendar"' not in html
     assert 'id="calendar"' not in html
-    faq_marker = '<details open data-faq-id="google_calendar">'
+    faq_marker = '<details data-faq-id="google_calendar">'
     assert faq_marker in html
     # The long legal answer follows the product questions, not before them.
     assert html.index('data-faq-id="recognition"') < html.index(faq_marker)
@@ -249,6 +249,37 @@ def test_public_landing_explains_google_calendar_data_use() -> None:
     assert (
         "только в тех календарях, которые вы выбрали" in google_calendar["acceptedAnswer"]["text"]
     )
+
+
+def test_public_landing_and_download_present_windows_beta_and_browser_upload_cta() -> None:
+    from twobrain_rec_server.public.windows_feed import WindowsStoreRelease
+
+    landing_html = render_template(
+        "public/landing.html",
+        page_title="ГРАФ",
+        canonical_url="https://rec.2brain.pro/",
+        social_title="ГРАФ",
+        social_description="ГРАФ",
+        public_offer=PublicOfferView(),
+        public_analytics={"enabled": False},
+    )
+    assert "Windows и Linux пока не поддерживаются" not in landing_html
+    assert "Windows (бета)" in landing_html
+    assert "Загрузить запись в браузере" in landing_html
+    assert 'href="/login?next=/meetings"' in landing_html
+
+    download_html = render_template(
+        "public/download.html",
+        page_title="Скачать ГРАФ",
+        canonical_url="https://rec.2brain.pro/download",
+        social_title="Скачать ГРАФ",
+        social_description="Скачать ГРАФ",
+        start_url="/login?next=/meetings",
+        windows_store=WindowsStoreRelease(store_id="9PLTQD4KRC8L"),
+        public_analytics={"enabled": False, "product_activation_bridge": None},
+    )
+    assert "Windows (бета)" in download_html
+    assert "Бета-версия" in download_html
 
 
 def test_public_landing_uses_fingerprinted_local_assets(client) -> None:
