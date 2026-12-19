@@ -15,7 +15,10 @@ from twobrain_rec_server.db.models import (
 )
 from twobrain_rec_server.deletion.audit import build_lifecycle_audit_metadata
 from twobrain_rec_server.deletion.report import BOUNDED_DELETE_COPY
-from twobrain_rec_server.deletion.service import request_meeting_deletion
+from twobrain_rec_server.deletion.service import (
+    DEFAULT_BACKUP_EXPIRY_DAYS,
+    request_meeting_deletion,
+)
 from twobrain_rec_server.domain.statuses import LifecycleAuditOutcome
 
 
@@ -37,7 +40,9 @@ async def origin_cancellation(db: AsyncSession, scope: TenantScope, origin: str)
 async def cancel_recording_origin(
     db: AsyncSession, *, scope: TenantScope, local_recording_id: str,
     confirmation_boundary: str, storage: object,
-    local_buffer_expiry_days: int | None, temporal_client: object | None = None,
+    local_buffer_expiry_days: int | None,
+    backup_expiry_days: int | None = DEFAULT_BACKUP_EXPIRY_DAYS,
+    temporal_client: object | None = None,
 ) -> DeletionRequestResponse | OriginCancellationReceipt:
     if confirmation_boundary != BOUNDED_DELETE_COPY:
         raise ProblemDetail(status=422, code="invalid_deletion_confirmation", title="Invalid deletion confirmation")
@@ -51,6 +56,7 @@ async def cancel_recording_origin(
         receipt = await request_meeting_deletion(
             db, meeting=meeting, actor_user_id=scope.user_id, device_id=scope.device_id,
             confirmation_boundary=confirmation_boundary, storage=storage,
+            backup_expiry_days=backup_expiry_days,
             local_buffer_expiry_days=local_buffer_expiry_days, temporal_client=temporal_client,
         )
         return receipt.model_copy(update={"local_recording_id": local_recording_id})

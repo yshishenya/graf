@@ -580,16 +580,23 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: outside) }
         let scope = try makeOperation().scope
         var items: [DesktopUploadQueueItem] = []
+        let manifestService = LocalRecordingManifestService()
         for (id, folder) in [("safe", root.appendingPathComponent("safe")), ("outside", outside)] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data([1, 2, 3]).write(to: folder.appendingPathComponent("manifest.json"))
             var item = custodyFixtureQueueItem(id: id)
+            item.directoryId = folder.lastPathComponent
             item.ownerScope = scope
             item.serverCreationAttempted = false
             item.directoryPath = folder.path
             item.manifestPath = folder.appendingPathComponent("manifest.json").path
             item.microphonePath = folder.appendingPathComponent("mic.wav").path
             item.systemAudioPath = folder.appendingPathComponent("incoming.wav").path
+            let manifest = manifestService.activeV5Manifest(
+                sessionId: item.sessionId,
+                directoryId: item.directoryId,
+                startedAt: Date(timeIntervalSince1970: 10)
+            )
+            try manifestService.write(manifest, to: URL(fileURLWithPath: item.manifestPath))
             items.append(item)
         }
         let file = root.appendingPathComponent("queue.json")
@@ -813,14 +820,20 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
                 let directory = root.appendingPathComponent(origin)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let manifest = directory.appendingPathComponent("manifest.json")
-                let bytes = Data("synthetic-preserved-content".utf8)
-                try bytes.write(to: manifest)
                 var item = custodyFixtureQueueItem()
                 item.directoryId = origin; item.directoryPath = directory.path; item.manifestPath = manifest.path
                 item.microphonePath = directory.appendingPathComponent("mic.wav").path
                 item.systemAudioPath = directory.appendingPathComponent("incoming.wav").path
                 item.ownerScope = scope; item.isLocalUnbound = false; item.serverCreationAttempted = true
                 item.meetingId = meetingTarget ? meetingID : nil
+                let manifestService = LocalRecordingManifestService()
+                let validManifest = manifestService.activeV5Manifest(
+                    sessionId: item.sessionId,
+                    directoryId: item.directoryId,
+                    startedAt: Date(timeIntervalSince1970: 10)
+                )
+                try manifestService.write(validManifest, to: manifest)
+                let bytes = try Data(contentsOf: manifest)
                 let file = root.appendingPathComponent("queue.json")
                 let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
                 try encoder.encode(DesktopUploadQueueDocument(updatedAt: Date(), items: [item])).write(to: file)
@@ -886,18 +899,25 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
         // Real files: one MiB in CI; the acceptance run opts into the 100 MiB upper bound.
         let packageBytes = min(104_857_600, max(1_048_576, Int(ProcessInfo.processInfo.environment["GRAF_DELETION_TEST_PACKAGE_BYTES"] ?? "") ?? 1_048_576))
         let bytes = Data(repeating: 0x5a, count: packageBytes)
+        let manifestService = LocalRecordingManifestService()
         for number in 0..<100 {
             let folder = root.appendingPathComponent("package-\(number)")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try bytes.write(to: folder.appendingPathComponent("mic.wav"))
-            try Data("{}".utf8).write(to: folder.appendingPathComponent("manifest.json"))
             var item = custodyFixtureQueueItem(id: "bulk-\(number)")
+            item.directoryId = "package-\(number)"
             item.ownerScope = scope
             item.serverCreationAttempted = false
             item.directoryPath = folder.path
             item.manifestPath = folder.appendingPathComponent("manifest.json").path
             item.microphonePath = folder.appendingPathComponent("mic.wav").path
             item.systemAudioPath = folder.appendingPathComponent("incoming.wav").path
+            let manifest = manifestService.activeV5Manifest(
+                sessionId: item.sessionId,
+                directoryId: item.directoryId,
+                startedAt: Date(timeIntervalSince1970: 10)
+            )
+            try manifestService.write(manifest, to: URL(fileURLWithPath: item.manifestPath))
             items.append(item)
         }
         let file = root.appendingPathComponent("queue.json")
@@ -920,6 +940,138 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
         }
         XCTAssertTrue(items.allSatisfy { !FileManager.default.fileExists(atPath: $0.directoryPath) })
         print("F262 local cleanup: packages=100 bytes=\(100 * packageBytes) elapsedSeconds=\(seconds) reloads=100")
+    }
+
+    func testLocalOnlyAndOriginCleanupRejectNeighborDirectoryAndRetryAfterPathRepair() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let scope = try makeOperation().scope
+        let manifestService = LocalRecordingManifestService()
+
+        func writePackage(id: String, dirName: String, audioText: String) throws -> DesktopUploadQueueItem {
+            let folder = root.appendingPathComponent(dirName)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var item = custodyFixtureQueueItem(id: id)
+            item.directoryId = dirName
+            item.ownerScope = scope
+            item.isLocalUnbound = false
+            item.directoryPath = folder.path
+            item.manifestPath = folder.appendingPathComponent("manifest.json").path
+            item.microphonePath = folder.appendingPathComponent("meeting-transcription.wav").path
+            item.systemAudioPath = folder.appendingPathComponent("meeting-review.m4a").path
+            try Data(audioText.utf8).write(to: URL(fileURLWithPath: item.microphonePath))
+            try Data(audioText.utf8).write(to: URL(fileURLWithPath: item.systemAudioPath))
+            let manifest = manifestService.activeV5Manifest(
+                sessionId: item.sessionId,
+                directoryId: item.directoryId,
+                startedAt: Date(timeIntervalSince1970: 10)
+            )
+            try manifestService.write(manifest, to: URL(fileURLWithPath: item.manifestPath))
+            return item
+        }
+
+        let neighbor = try writePackage(id: "neighbor", dirName: "rec-neighbor", audioText: "neighbor-audio")
+        var localVictim = try writePackage(id: "victim-local", dirName: "rec-victim-local", audioText: "victim-local-audio")
+        localVictim.serverCreationAttempted = false
+        let originalLocalDir = localVictim.directoryPath
+        let originalLocalManifest = localVictim.manifestPath
+        let originalLocalMic = localVictim.microphonePath
+        let originalLocalSys = localVictim.systemAudioPath
+        // Corrupt victim paths to point to neighbor recording inside the same root.
+        localVictim.directoryPath = neighbor.directoryPath
+        localVictim.manifestPath = neighbor.manifestPath
+        localVictim.microphonePath = neighbor.microphonePath
+        localVictim.systemAudioPath = neighbor.systemAudioPath
+
+        var originVictim = try writePackage(id: "victim-origin", dirName: "rec-victim-origin", audioText: "victim-origin-audio")
+        originVictim.serverCreationAttempted = true
+        let originalOriginDir = originVictim.directoryPath
+        let originalOriginManifest = originVictim.manifestPath
+        let originalOriginMic = originVictim.microphonePath
+        let originalOriginSys = originVictim.systemAudioPath
+        originVictim.directoryPath = neighbor.directoryPath
+        originVictim.manifestPath = neighbor.manifestPath
+        originVictim.microphonePath = neighbor.microphonePath
+        originVictim.systemAudioPath = neighbor.systemAudioPath
+
+        let queueFile = root.appendingPathComponent("queue.json")
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        let originOp = try RecordingDeletionOperation(
+            scope: scope,
+            target: .ownOrigin(originVictim.directoryId),
+            requestedAt: Date(timeIntervalSince1970: 20)
+        ).accepting(
+            try JSONDecoder().decode(
+                RecordingDeletionReceipt.self,
+                from: Data("{\"receipt_type\":\"origin_cancellation\",\"phase\":\"accepted\",\"request_id\":\"00000000-0000-0000-0000-000000000099\",\"local_recording_id\":\"\(originVictim.directoryId)\"}".utf8)
+            ),
+            at: Date(timeIntervalSince1970: 21)
+        )
+        try encoder.encode(
+            DesktopUploadQueueDocument(
+                updatedAt: Date(),
+                items: [neighbor, localVictim, originVictim],
+                deletionOperations: [originOp]
+            )
+        ).write(to: queueFile)
+
+        let noNetworkClient = DesktopUploadClient(
+            baseURL: URL(string: scope.serverOrigin)!,
+            headers: [:],
+            partSizeBytes: 65536,
+            authSessionTokenProvider: { _ in "synthetic-session" },
+            requestExecutor: { request in
+                XCTFail("Unexpected network request during local cleanup: \(request.url?.path ?? "")")
+                throw URLError(.cannotConnectToHost)
+            }
+        )
+        let service = DesktopUploadQueueService(queueURL: queueFile, recordingsRootURL: root, client: noNetworkClient)
+        service.setDeletionScope(scope)
+        XCTAssertTrue(try service.requestDeletion(itemIDs: [localVictim.id]).isEmpty)
+        XCTAssertThrowsError(try service.finishLocalOnlyDeletions())
+        do {
+            try await service.processDeletionRequests()
+            XCTFail("Expected neighbor path mismatch to fail origin cleanup")
+        } catch {}
+
+        // Neighbor and both victims must remain completely intact on disk.
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: neighbor.microphonePath)), Data("neighbor-audio".utf8))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: neighbor.manifestPath))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: originalLocalManifest))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: originalOriginManifest))
+        let afterReject = try service.loadItems()
+        XCTAssertTrue(try XCTUnwrap(afterReject.first { $0.id == localVictim.id }).retentionDecision.localArtifactsRetained)
+        XCTAssertEqual(try service.currentDeletionOperations().first?.phase, .accepted)
+
+        // Repair queue paths and restart: only the two victims are deleted, neighbor stays intact.
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        var repairedDoc = try decoder.decode(DesktopUploadQueueDocument.self, from: Data(contentsOf: queueFile))
+        for idx in repairedDoc.items.indices {
+            if repairedDoc.items[idx].id == localVictim.id {
+                repairedDoc.items[idx].directoryPath = originalLocalDir
+                repairedDoc.items[idx].manifestPath = originalLocalManifest
+                repairedDoc.items[idx].microphonePath = originalLocalMic
+                repairedDoc.items[idx].systemAudioPath = originalLocalSys
+            } else if repairedDoc.items[idx].id == originVictim.id {
+                repairedDoc.items[idx].directoryPath = originalOriginDir
+                repairedDoc.items[idx].manifestPath = originalOriginManifest
+                repairedDoc.items[idx].microphonePath = originalOriginMic
+                repairedDoc.items[idx].systemAudioPath = originalOriginSys
+            }
+        }
+        try encoder.encode(repairedDoc).write(to: queueFile)
+
+        let restarted = DesktopUploadQueueService(queueURL: queueFile, recordingsRootURL: root, client: noNetworkClient)
+        restarted.setDeletionScope(scope)
+        try restarted.finishLocalOnlyDeletions()
+        try await restarted.processDeletionRequests()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: originalLocalDir))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: originalOriginDir))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: neighbor.microphonePath)), Data("neighbor-audio".utf8))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: neighbor.manifestPath))
+        XCTAssertEqual(try restarted.currentDeletionOperations().first?.phase, .verified)
     }
 
     private func makeOperation() throws -> RecordingDeletionOperation {

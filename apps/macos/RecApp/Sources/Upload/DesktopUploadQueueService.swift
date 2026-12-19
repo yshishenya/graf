@@ -490,7 +490,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
                 guard !items.isEmpty else { continue }
                 do {
                     try deleteLocalArtifacts(for: items)
-                    guard items.allSatisfy(Self.localArtifactsDeleted) else { continue }
+                    guard items.allSatisfy(hasVerifiedDeletedLocalArtifacts) else { continue }
                     document.deletionOperations[index] = operation.applying(.verified, at: clock()).waitingBecause(nil)
                 } catch {
                     document.deletionOperations[index] = operation.waitingBecause(.localCleanup)
@@ -557,7 +557,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
                       item.retentionDecision.localArtifactsRetained else { continue }
                 do {
                     try deleteLocalArtifacts(for: [item])
-                    guard Self.localArtifactsDeleted(for: item) else { continue }
+                    guard hasVerifiedDeletedLocalArtifacts(for: item) else { continue }
                     document.items[index].retentionDecision.localArtifactsRetained = false
                 } catch { if firstFailure == nil { firstFailure = error } }
             }
@@ -1209,10 +1209,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
                         candidateIdsToFinalize = Set(purgeableCandidates.map(\.id))
                     }
                 } catch {
-                    switch localPurgeVerificationState(for: task, items: items) {
-                    case .deleted, .tombstoned, .cryptographicallyUnrecoverable:
-                        break
-                    case .failed, .unverified:
+                    if !candidates.allSatisfy(hasVerifiedDeletedLocalArtifacts) {
                         verificationOverride = .failed
                     }
                 }
@@ -1371,7 +1368,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         guard !candidates.isEmpty else {
             return .unverified
         }
-        if candidates.allSatisfy(Self.localArtifactsDeleted) {
+        if candidates.allSatisfy(hasVerifiedDeletedLocalArtifacts) {
             return .deleted
         }
         if candidates.allSatisfy(Self.localArtifactsTombstoned) {
@@ -1470,11 +1467,130 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         }
     }
 
-    private func deleteLocalArtifacts(for items: [DesktopUploadQueueItem]) throws {
-        let paths = try Set(items.flatMap(localArtifactPathsInsideRecordingsRoot))
-        for path in paths.sorted(by: { $0.count > $1.count }) where FileManager.default.fileExists(atPath: path) {
-            try FileManager.default.removeItem(atPath: path)
+    private struct VerifiedLocalDeletionPlan {
+        let directoryURL: URL
+        let manifestURL: URL
+        let artifactFileURLs: [URL]
+    }
+
+    private static func normalizedLeafPath(_ url: URL) -> String {
+        let standardized = url.standardizedFileURL
+        var parent = standardized.deletingLastPathComponent()
+        var missing: [String] = [standardized.lastPathComponent]
+        while !FileManager.default.fileExists(atPath: parent.path), parent.path != "/" {
+            missing.append(parent.lastPathComponent)
+            parent.deleteLastPathComponent()
         }
+        var resolved = parent.resolvingSymlinksInPath()
+        for component in missing.reversed() {
+            resolved.appendPathComponent(component)
+        }
+        return resolved.standardizedFileURL.path
+    }
+
+    private func verifiedLocalDeletionPlan(for item: DesktopUploadQueueItem) throws -> VerifiedLocalDeletionPlan {
+        let directoryId = item.directoryId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sessionId = item.sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !directoryId.isEmpty,
+              !sessionId.isEmpty,
+              !directoryId.contains("/"),
+              !directoryId.contains("\\"),
+              directoryId != ".",
+              directoryId != ".."
+        else {
+            throw DesktopUploadQueueServiceError.localDeletionUnavailable(item.id)
+        }
+
+        let directoryURL = URL(fileURLWithPath: item.directoryPath).standardizedFileURL
+        guard isInsideRecordingsRoot(directoryURL.path),
+              directoryURL.lastPathComponent == directoryId
+        else {
+            throw DesktopUploadQueueServiceError.localArtifactOutsideRecordingsRoot(item.directoryPath)
+        }
+
+        let expectedManifestURL = directoryURL.appendingPathComponent("manifest.json").standardizedFileURL
+        let manifestURL = URL(fileURLWithPath: item.manifestPath).standardizedFileURL
+        let normalizedDirectoryPath = Self.normalizedLeafPath(directoryURL)
+        let normalizedManifestPath = Self.normalizedLeafPath(manifestURL)
+        guard normalizedManifestPath == Self.normalizedLeafPath(expectedManifestURL) else {
+            throw DesktopUploadQueueServiceError.localArtifactOutsideRecordingsRoot(item.manifestPath)
+        }
+
+        var artifactFileURLs: [URL] = []
+        var seen = Set<String>()
+        let candidatePaths = Self.localArtifactFiles(for: item) + [
+            item.microphonePath,
+            item.systemAudioPath,
+            item.transcriptionAudioPath,
+            item.reviewAudioPath,
+            directoryURL.appendingPathComponent("meeting-transcription.partial.wav").path,
+            directoryURL.appendingPathComponent("meeting-review.partial.m4a").path,
+        ].filter { !$0.isEmpty && $0 != "metadata-only" }
+        for rawPath in candidatePaths {
+            let fileURL = URL(fileURLWithPath: rawPath).standardizedFileURL
+            guard isInsideRecordingsRoot(fileURL.path),
+                  Self.isInsideRecordingsRoot(fileURL.path, rootURL: directoryURL),
+                  Self.normalizedLeafPath(fileURL.deletingLastPathComponent()) == normalizedDirectoryPath
+            else {
+                throw DesktopUploadQueueServiceError.localArtifactOutsideRecordingsRoot(rawPath)
+            }
+            let normalized = Self.normalizedLeafPath(fileURL)
+            if normalized != normalizedManifestPath, seen.insert(normalized).inserted {
+                artifactFileURLs.append(fileURL)
+            }
+        }
+
+        let files = FileManager.default
+        if files.fileExists(atPath: directoryURL.path) {
+            let dirValues = try directoryURL.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard dirValues.isDirectory == true, dirValues.isSymbolicLink != true else {
+                throw DesktopUploadQueueServiceError.localDeletionUnavailable(item.id)
+            }
+            for url in artifactFileURLs + [manifestURL] where files.fileExists(atPath: url.path) {
+                let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                guard values.isRegularFile == true, values.isSymbolicLink != true else {
+                    throw DesktopUploadQueueServiceError.localDeletionUnavailable(item.id)
+                }
+            }
+            if files.fileExists(atPath: manifestURL.path) {
+                let manifest = try manifestService.read(from: manifestURL)
+                guard manifest.directoryId == directoryId, manifest.sessionId == sessionId else {
+                    throw DesktopUploadQueueServiceError.localDeletionUnavailable(item.id)
+                }
+            }
+        }
+
+        return VerifiedLocalDeletionPlan(
+            directoryURL: directoryURL,
+            manifestURL: manifestURL,
+            artifactFileURLs: artifactFileURLs
+        )
+    }
+
+    private func deleteLocalArtifacts(for items: [DesktopUploadQueueItem]) throws {
+        // Verify every target package before deleting any file (fail-closed).
+        let plans = try items.map(verifiedLocalDeletionPlan)
+        let files = FileManager.default
+        for plan in plans {
+            for fileURL in plan.artifactFileURLs where files.fileExists(atPath: fileURL.path) {
+                try files.removeItem(at: fileURL)
+            }
+            if files.fileExists(atPath: plan.manifestURL.path) {
+                try files.removeItem(at: plan.manifestURL)
+            }
+            if files.fileExists(atPath: plan.directoryURL.path),
+               try files.contentsOfDirectory(atPath: plan.directoryURL.path).isEmpty {
+                try files.removeItem(at: plan.directoryURL)
+            }
+        }
+    }
+
+    private func hasVerifiedDeletedLocalArtifacts(for item: DesktopUploadQueueItem) -> Bool {
+        guard let plan = try? verifiedLocalDeletionPlan(for: item) else { return false }
+        let files = FileManager.default
+        let knownFiles = plan.artifactFileURLs + [plan.manifestURL]
+        guard knownFiles.allSatisfy({ !files.fileExists(atPath: $0.path) }) else { return false }
+        return !files.fileExists(atPath: plan.directoryURL.path)
     }
 
     private func localArtifactPathsInsideRecordingsRoot(for item: DesktopUploadQueueItem) throws -> [String] {

@@ -776,6 +776,7 @@ async def create_meeting_deletion_request_route(
         actor_user_id=principal.user_id,
         device_id=device.device_id,
         confirmation_boundary=payload.confirmation_boundary,
+        backup_expiry_days=request.app.state.settings.retention_backup_expiry_days,
         local_buffer_expiry_days=request.app.state.settings.retention_local_buffer_expiry_days,
         reason_code=payload.reason_code,
         storage=storage,
