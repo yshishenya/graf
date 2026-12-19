@@ -28,7 +28,8 @@ SINGLE_JOBS = (
     AGGREGATE,
     "macOS Swift full",
     "Ubuntu static and governance full",
-    "Ubuntu postgres strict and performance",
+    "Ubuntu postgres strict",
+    "Ubuntu postgres performance",
 )
 EXIT_ONE = "Process completed with exit code 1."
 COMPANION = "The operation was canceled."

@@ -33,7 +33,8 @@ def option(*names):
 names = [
     "reserve candidate",
     "Ubuntu static and governance full",
-    "Ubuntu postgres strict and performance",
+    "Ubuntu postgres strict",
+    "Ubuntu postgres performance",
     *(f"Ubuntu postgres parallel shard ({i})" for i in range(12)),
     "macOS Swift full",
     "aggregate authoritative Full CI",

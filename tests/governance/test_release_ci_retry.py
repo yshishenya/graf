@@ -66,7 +66,8 @@ class Github:
         names = [
             "reserve candidate",
             "Ubuntu static and governance full",
-            "Ubuntu postgres strict and performance",
+            "Ubuntu postgres strict",
+            "Ubuntu postgres performance",
             *(f"Ubuntu postgres parallel shard ({i})" for i in range(12)),
             MAC,
             AGG,
@@ -246,13 +247,14 @@ def test_aggregate_can_lose_its_own_runner(capsys, message):
 
 def test_historical_mixed_run(capsys):
     g = Github(run_id=43215250845)
-    for shard in g.jobs[3:5]:
+    shards = [j for j in g.jobs if j["name"].startswith("Ubuntu postgres parallel shard")]
+    for shard in shards[:2]:
         shard.update(
             conclusion="failure", steps=[step("Run Ubuntu postgres parallel shard component", "failure")]
         )
         g.notes[shard["id"]] = [note(EXIT)]
-    g.jobs[5].update(conclusion="cancelled", steps=[])
-    g.notes[6] = [
+    shards[2].update(conclusion="cancelled", steps=[])
+    g.notes[shards[2]["id"]] = [
         note("The run was canceled by @private"),
         note("No files were found with the provided path /private"),
         note(CANCEL),
@@ -337,7 +339,7 @@ def test_workflow_gates(capsys, case):
         g.jobs[0]["conclusion"] = "failure"
         g.notes[1] = [note(SHUTDOWN)]
     if case == "skipped_shard":
-        g.jobs[3]["conclusion"] = "skipped"
+        g.jobs[4]["conclusion"] = "skipped"
     if case == "failed_evidence":
         g.agg["steps"][1]["name"] = "Validate component results and emit authoritative evidence"
     if case == "extra_failed_step":
@@ -355,9 +357,9 @@ def test_workflow_gates(capsys, case):
     if case == "absent_aggregate":
         g.jobs.remove(g.agg)
     if case == "partial_matrix":
-        del g.jobs[4]
+        del g.jobs[5]
     if case == "duplicate_shard":
-        g.jobs[4]["name"] = g.jobs[3]["name"]
+        g.jobs[5]["name"] = g.jobs[4]["name"]
     if case == "too_many":
         g.jobs.extend(dict(g.mac, id=i) for i in range(100, 121))
     g.invoke(capsys)
@@ -367,13 +369,13 @@ def test_workflow_gates(capsys, case):
 def test_workflow_names_and_matrix(capsys):
     g = Github()
     wf = (ROOT / ".github/workflows/release-full.yml").read_text()
-    for j in g.jobs[3:15]:
+    for j in g.jobs[4:16]:
         j["name"] = "Ubuntu postgres parallel shard"
     for name in {j["name"] for j in g.jobs} | {GATE}:
         assert f"name: {name}\n" in wf
     assert "shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]" in wf
     assert g.invoke(capsys)[1] == "runner_not_acquired"
-    del g.jobs[3]
+    del g.jobs[4]
     g.reads = [g.run]
     g.mutations.clear()
     g.invoke(capsys)
