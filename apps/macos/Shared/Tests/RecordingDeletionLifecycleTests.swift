@@ -922,6 +922,95 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
         print("F262 local cleanup: packages=100 bytes=\(100 * packageBytes) elapsedSeconds=\(seconds) reloads=100")
     }
 
+    func testLocalOnlyConfirmationRejectsBatchWhenUploadStartsAndPreventsVersionExpansion() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let scope = try makeOperation().scope
+        let localDir = root.appendingPathComponent("local-only-dir", isDirectory: true)
+        let otherLocalDir = root.appendingPathComponent("still-local-dir", isDirectory: true)
+        try FileManager.default.createDirectory(at: localDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: otherLocalDir, withIntermediateDirectories: true)
+        let localWav = localDir.appendingPathComponent("meeting-transcription.wav")
+        let otherWav = otherLocalDir.appendingPathComponent("meeting-transcription.wav")
+        try Data("local-audio".utf8).write(to: localWav)
+        try Data("other-audio".utf8).write(to: otherWav)
+
+        var startedUpload = custodyFixtureQueueItem(id: "started-upload")
+        startedUpload.directoryId = "local-only-dir"
+        startedUpload.directoryPath = localDir.path
+        startedUpload.manifestPath = localDir.appendingPathComponent("manifest.json").path
+        startedUpload.ownerScope = scope
+        startedUpload.serverCreationAttempted = true
+        startedUpload.meetingId = UUID().uuidString.lowercased()
+
+        var stillLocal = custodyFixtureQueueItem(id: "still-local")
+        stillLocal.directoryId = "still-local-dir"
+        stillLocal.directoryPath = otherLocalDir.path
+        stillLocal.manifestPath = otherLocalDir.appendingPathComponent("manifest.json").path
+        stillLocal.ownerScope = scope
+        stillLocal.serverCreationAttempted = false
+        stillLocal.meetingId = nil
+
+        let queueURL = root.appendingPathComponent("queue.json")
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(DesktopUploadQueueDocument(updatedAt: Date(), items: [startedUpload, stillLocal])).write(to: queueURL)
+        let service = DesktopUploadQueueService(queueURL: queueURL, recordingsRootURL: root, client: nil)
+        service.setDeletionScope(scope)
+
+        // Whole mixed batch must reject before saving any item or operation when one local-only recording started uploading.
+        XCTAssertThrowsError(try service.requestDeletion(
+            itemIDs: [startedUpload.id, stillLocal.id],
+            meetingIDs: [UUID().uuidString.lowercased()],
+            localOnlyItemIDs: [startedUpload.id, stillLocal.id]
+        )) { error in
+            guard case RecordingDeletionError.scopeChanged = error else {
+                return XCTFail("Expected scopeChanged, got \(error)")
+            }
+        }
+        XCTAssertTrue(try service.currentDeletionOperations().isEmpty)
+        XCTAssertTrue(try service.loadItems().allSatisfy { $0.state != .terminalDeleted })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: localWav.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: otherWav.path))
+
+        // Bridge v2 parses explicit localOnlyIds and rejects unknown localOnlyIds;
+        // Bridge v1 (old server) treats every localId as localOnly to forbid silent server expansion.
+        let rows = EmbeddedCabinetLocalRecordingRow.rows(for: [startedUpload, stillLocal], recordingsRootURL: root)
+        let v2Body: [String: Any] = [
+            "version": 2, "action": "deleteSelection", "requestId": UUID().uuidString,
+            "localIds": [startedUpload.id, stillLocal.id],
+            "localOnlyIds": [stillLocal.id],
+            "meetingIds": [UUID().uuidString]
+        ]
+        let parsedV2 = try XCTUnwrap(EmbeddedCabinetDeletionSelection.parse(v2Body, rows: rows))
+        XCTAssertEqual(parsedV2.localOnlyIDs, [stillLocal.id])
+
+        var badV2 = v2Body; badV2["localOnlyIds"] = ["not-in-local-ids"]
+        XCTAssertNil(EmbeddedCabinetDeletionSelection.parse(badV2, rows: rows))
+
+        let v1Body: [String: Any] = [
+            "version": 1, "action": "deleteSelection", "requestId": UUID().uuidString,
+            "localIds": [startedUpload.id],
+            "meetingIds": [String]()
+        ]
+        let parsedV1 = try XCTUnwrap(EmbeddedCabinetDeletionSelection.parse(v1Body, rows: rows))
+        XCTAssertEqual(parsedV1.localOnlyIDs, [startedUpload.id])
+        XCTAssertThrowsError(try service.requestDeletion(
+            itemIDs: parsedV1.localIDs, meetingIDs: parsedV1.meetingIDs, localOnlyItemIDs: parsedV1.localOnlyIDs
+        )) { error in
+            guard case RecordingDeletionError.scopeChanged = error else {
+                return XCTFail("Expected scopeChanged for v1 local-only expansion, got \(error)")
+            }
+        }
+
+        // Compatible mixed selection where the uploading item is explicitly confirmed as server-bound succeeds.
+        let operations = try service.requestDeletion(
+            itemIDs: parsedV2.localIDs, meetingIDs: parsedV2.meetingIDs, localOnlyItemIDs: parsedV2.localOnlyIDs
+        )
+        XCTAssertEqual(operations.count, 2)
+        XCTAssertEqual(try service.loadItems().first(where: { $0.id == stillLocal.id })?.state, .terminalDeleted)
+    }
+
     private func makeOperation() throws -> RecordingDeletionOperation {
         try RecordingDeletionOperation(
             scope: RecordingDeletionScope(

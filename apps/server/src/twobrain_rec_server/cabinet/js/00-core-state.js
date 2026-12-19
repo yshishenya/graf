@@ -33,6 +33,7 @@
 
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || "";
   let pendingDeleteRows = [];
+  let pendingDeleteSelection = [];
   let deleteReturnFocus = null;
   let deleteReturnMeetingId = "";
   let deleteFocusFallbackIds = [];

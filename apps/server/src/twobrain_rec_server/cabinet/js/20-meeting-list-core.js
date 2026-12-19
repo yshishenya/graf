@@ -699,17 +699,36 @@
       ? recordingRowIdentity(deleteReturnFocus.closest("[data-meeting-row]")) : "";
     pendingDeleteRows = rows.filter(Boolean);
     if (!pendingDeleteRows.length) return;
+    pendingDeleteSelection = pendingDeleteRows.map((row) => {
+      if (row.hasAttribute("data-graf-local-recording-row")) {
+        const localId = row.dataset.grafLocalRecordingId || "";
+        const localItem = localRecordingRows.find(item => item.id === localId);
+        return {
+          row,
+          kind: "local",
+          localId,
+          meetingId: "",
+          confirmedLocalOnly: localItem?.deletionIsLocalOnly === true,
+        };
+      }
+      return {
+        row,
+        kind: "server",
+        localId: "",
+        meetingId: row.dataset.meetingId || "",
+        confirmedLocalOnly: false,
+      };
+    });
     captureDeletionFocusFallback(pendingDeleteRows);
     document.querySelector("#delete-feedback-region")?.replaceChildren();
     if (error) error.hidden = true;
-    if (title) title.textContent = pendingDeleteRows.length === 1 ? dialog.dataset.titleOne : dialog.dataset.titleMany;
+    if (title) title.textContent = pendingDeleteSelection.length === 1 ? dialog.dataset.titleOne : dialog.dataset.titleMany;
     if (count) {
-      const localCount = pendingDeleteRows.filter(row => row.hasAttribute("data-graf-local-recording-row")
-        && localRecordingRows.some(item => item.id === row.dataset.grafLocalRecordingId && item.deletionIsLocalOnly === true)).length;
-      count.textContent = deletingLabel(pendingDeleteRows.length)
+      const localCount = pendingDeleteSelection.filter(entry => entry.kind === "local" && entry.confirmedLocalOnly).length;
+      count.textContent = deletingLabel(pendingDeleteSelection.length)
         + (localCount ? `${platformText(" Только на этом Mac: ", " Только на этом компьютере: ")}${localCount}.`
-          + (localCount === pendingDeleteRows.length ? " Эти записи еще не отправлялись на сервер." : "") : "")
-        + (localCount < pendingDeleteRows.length ? ` На сервере или ожидают его подтверждения: ${pendingDeleteRows.length - localCount}.` : "");
+          + (localCount === pendingDeleteSelection.length ? " Эти записи еще не отправлялись на сервер." : "") : "")
+        + (localCount < pendingDeleteSelection.length ? ` На сервере или ожидают его подтверждения: ${pendingDeleteSelection.length - localCount}.` : "");
     }
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.setAttribute("open", "");
@@ -719,6 +738,7 @@
   const closeDeleteDialog = ({ restoreFocus = true } = {}) => {
     const dialog = document.querySelector("[data-delete-dialog]");
     pendingDeleteRows = [];
+    pendingDeleteSelection = [];
     if (!dialog) return;
     if (typeof dialog.close === "function") dialog.close();
     else dialog.removeAttribute("open");
