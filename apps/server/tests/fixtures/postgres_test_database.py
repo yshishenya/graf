@@ -52,6 +52,7 @@ MEDIA_READ_WRITE_TABLES = (
 MEDIA_INSERT_ONLY_TABLES = ("ingest_audit_events",)
 MEDIA_LOCK_COLUMNS = (("meetings", "updated_at"), ("media_revisions", "updated_at"))
 MEDIA_ROLE_BOOTSTRAP_LOCK_KEY = 110_202_607_18
+SCHEMA_TEMPLATE_BOOTSTRAP_LOCK_KEY = 110_202_607_19
 
 
 def _database_name(url: str) -> str:
@@ -294,16 +295,7 @@ async def _drop_database(database_name: str) -> None:
         await engine.dispose()
 
 
-def prepare_schema(database_url: str) -> None:
-    """Bring a disposable worker database to the real application schema head.
-
-    ``Base.metadata.create_all`` is intentionally insufficient here: the
-    production schema also contains migration-managed PostgreSQL functions,
-    policies, and grants.  Each xdist worker owns a separate disposable
-    database, so upgrading it once per worker preserves isolation without
-    recreating the schema for every test.
-    """
-
+def _run_alembic_upgrade_head(database_url: str) -> None:
     previous_database_url = os.environ.get("TWOBRAIN_DATABASE_URL")
     try:
         os.environ["TWOBRAIN_DATABASE_URL"] = database_url
@@ -320,6 +312,162 @@ def prepare_schema(database_url: str) -> None:
         else:
             os.environ["TWOBRAIN_DATABASE_URL"] = previous_database_url
         get_settings.cache_clear()
+
+
+def _template_database_target(database_url: str) -> tuple[str, str, str, str] | None:
+    admin_url = os.getenv(TEST_POSTGRES_ADMIN_URL_ENV)
+    run_prefix = os.getenv(TEST_DATABASE_PREFIX_ENV)
+    if not admin_url or not run_prefix:
+        return None
+    if not DATABASE_NAME_PATTERN.fullmatch(run_prefix) or len(run_prefix) > MAX_POSTGRES_IDENTIFIER_LENGTH:
+        return None
+    try:
+        target = make_url(database_url)
+        admin = make_url(admin_url)
+    except Exception:
+        return None
+    if (
+        admin.drivername != "postgresql+asyncpg"
+        or target.drivername != "postgresql+asyncpg"
+        or admin.host not in LOOPBACK_HOSTS
+        or admin.database != "postgres"
+        or target.host != admin.host
+        or target.port != admin.port
+        or target.username != admin.username
+    ):
+        return None
+    target_db = target.database or ""
+    template_db = f"{run_prefix}_tpl"
+    template_init_db = f"{run_prefix}_tpl_init"
+    if (
+        not target_db.startswith(f"{run_prefix}_")
+        or target_db in {template_db, template_init_db}
+        or not DATABASE_NAME_PATTERN.fullmatch(target_db)
+        or len(target_db) > MAX_POSTGRES_IDENTIFIER_LENGTH
+        or len(template_init_db) > MAX_POSTGRES_IDENTIFIER_LENGTH
+    ):
+        return None
+    return admin_url, target_db, template_db, template_init_db
+
+
+async def _wait_for_no_connections(
+    admin_connection: asyncpg.Connection,
+    database_name: str,
+    timeout_seconds: float = 5.0,
+) -> None:
+    await admin_connection.execute(
+        "select pg_terminate_backend(pid) "
+        "from pg_stat_activity "
+        "where datname = $1 and pid <> pg_backend_pid()",
+        database_name,
+    )
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        active = await admin_connection.fetchval(
+            "select count(*) from pg_stat_activity "
+            "where datname = $1 and pid <> pg_backend_pid()",
+            database_name,
+        )
+        if active == 0:
+            return
+        await asyncio.sleep(0.05)
+
+
+async def _prepare_schema_from_template(
+    admin_url: str,
+    database_url: str,
+    target_db: str,
+    template_db: str,
+    template_init_db: str,
+) -> bool:
+    target_connection = await asyncpg.connect(_asyncpg_url(database_url))
+    try:
+        has_tables = await target_connection.fetchval(
+            "select exists(select 1 from pg_tables where schemaname = 'public')"
+        )
+    finally:
+        await target_connection.close()
+    if has_tables:
+        return False
+
+    quoted_target = _quoted_identifier(target_db)
+    quoted_template = _quoted_identifier(template_db)
+    quoted_init = _quoted_identifier(template_init_db)
+
+    admin_connection = await asyncpg.connect(_asyncpg_url(admin_url))
+    locked = False
+    try:
+        await admin_connection.execute(
+            "select pg_advisory_lock($1)", SCHEMA_TEMPLATE_BOOTSTRAP_LOCK_KEY
+        )
+        locked = True
+        template_exists = await admin_connection.fetchval(
+            "select exists(select 1 from pg_database where datname = $1)",
+            template_db,
+        )
+        if not template_exists:
+            await admin_connection.execute(f"drop database if exists {quoted_init} with (force)")
+            await admin_connection.execute(f"create database {quoted_init}")
+            init_url = _database_url_for_name(database_url, template_init_db)
+            await asyncio.to_thread(_run_alembic_upgrade_head, init_url)
+            await _wait_for_no_connections(admin_connection, template_init_db)
+            await admin_connection.execute(
+                f"alter database {quoted_init} rename to {quoted_template}"
+            )
+        await _wait_for_no_connections(admin_connection, template_db)
+        await admin_connection.execute(f"drop database if exists {quoted_target} with (force)")
+        await admin_connection.execute(
+            f"create database {quoted_target} template {quoted_template}"
+        )
+        return True
+    except Exception:
+        try:
+            await admin_connection.execute(f"drop database if exists {quoted_init} with (force)")
+            target_exists = await admin_connection.fetchval(
+                "select exists(select 1 from pg_database where datname = $1)",
+                target_db,
+            )
+            if not target_exists:
+                await admin_connection.execute(f"create database {quoted_target}")
+        except Exception:
+            pass
+        return False
+    finally:
+        try:
+            if locked:
+                await admin_connection.execute(
+                    "select pg_advisory_unlock($1)", SCHEMA_TEMPLATE_BOOTSTRAP_LOCK_KEY
+                )
+        finally:
+            await admin_connection.close()
+
+
+def prepare_schema(database_url: str) -> None:
+    """Bring a disposable worker database to the real application schema head.
+
+    ``Base.metadata.create_all`` is intentionally insufficient here: the
+    production schema also contains migration-managed PostgreSQL functions,
+    policies, and grants.  Within a shared disposable test container, Alembic
+    upgrades a single template database once under a cluster advisory lock and
+    each empty xdist worker database is cloned via ``CREATE DATABASE ... TEMPLATE``
+    with a fail-safe fallback to direct ``alembic upgrade head``.
+    """
+
+    template_target = _template_database_target(database_url)
+    if template_target is not None:
+        admin_url, target_db, template_db, template_init_db = template_target
+        try:
+            cloned = asyncio.run(
+                _prepare_schema_from_template(
+                    admin_url, database_url, target_db, template_db, template_init_db
+                )
+            )
+        except Exception:
+            cloned = False
+        if cloned:
+            get_settings.cache_clear()
+            return
+    _run_alembic_upgrade_head(database_url)
 
 
 def _quoted_metadata_tables() -> str:

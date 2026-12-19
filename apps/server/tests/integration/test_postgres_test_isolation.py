@@ -79,3 +79,56 @@ def test_bounded_reset_removes_data_without_recreating_the_schema(
 
     assert row_count == 0
     assert table == "organizations"
+
+
+def test_prepare_schema_clones_from_shared_template_without_rerunning_migrations(
+    postgres_schema_database_url: str,
+    postgres_clean_database_url: str,
+    monkeypatch,
+) -> None:
+    import os
+
+    from tests.fixtures import postgres_test_database as db_fixture
+
+    run_prefix = os.environ[TEST_DATABASE_PREFIX_ENV]
+    template_name = f"{run_prefix}_tpl"
+
+    async def template_exists() -> bool:
+        engine = create_async_engine(
+            db_fixture.disposable_postgres_admin_url(),
+            poolclass=NullPool,
+        )
+        try:
+            async with engine.connect() as connection:
+                return bool(
+                    await connection.scalar(
+                        text("select exists(select 1 from pg_database where datname = :name)"),
+                        {"name": template_name},
+                    )
+                )
+        finally:
+            await engine.dispose()
+
+    assert asyncio.run(template_exists()) is True
+
+    # Cloning a second empty disposable DB must reuse the migrated template
+    # directly without invoking Alembic a second time.
+    def fail_alembic(_database_url: str) -> None:
+        raise AssertionError("Alembic should not rerun when cloning from template")
+
+    monkeypatch.setattr(db_fixture, "_run_alembic_upgrade_head", fail_alembic)
+    db_fixture.prepare_schema(postgres_clean_database_url)
+
+    async def verify_cloned_schema() -> tuple[object, object]:
+        engine = create_async_engine(postgres_clean_database_url, poolclass=NullPool)
+        try:
+            async with engine.connect() as connection:
+                organizations = await connection.scalar(text("select to_regclass('public.organizations')"))
+                alembic_rev = await connection.scalar(text("select version_num from public.alembic_version"))
+                return organizations, alembic_rev
+        finally:
+            await engine.dispose()
+
+    organizations, alembic_rev = asyncio.run(verify_cloned_schema())
+    assert organizations == "organizations"
+    assert isinstance(alembic_rev, str) and bool(alembic_rev)

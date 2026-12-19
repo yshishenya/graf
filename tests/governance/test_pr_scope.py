@@ -77,19 +77,88 @@ def test_native_scope_uses_exact_git_diff_and_both_rename_sides(tmp_path):
 
 def test_native_scope_fails_conservatively_for_shared_and_unknown_paths():
     scope = load_scope()
-    for path in ("apps/macos/foo.swift", "apps/server/src/twobrain_rec_server/api/v1/users.py",
+    for path in ("apps/macos/foo.swift", "apps/windows/RecApp/AppMain.cpp",
+                 "apps/server/src/twobrain_rec_server/api/v1/users.py",
                  "apps/server/src/twobrain_rec_server/outcomes/meeting_minutes.md", "apps/macos/Resources/prompt.md",
-                 "apps/server/src/twobrain_rec_server/cabinet/routes.py", "scripts/check_notification_retirement.py",
+                 "apps/server/src/twobrain_rec_server/cabinet/routes.py",
+                 "apps/server/src/twobrain_rec_server/db/migrations/data/0030_meeting_target_registry.json",
+                 "specs/012-server-ingest-foundation/contracts/openapi.yaml", "contracts/dry-run-report.schema.json",
+                 "scripts/check_notification_retirement.py", "scripts/validate-windows-pr-junit.py",
                  "infra/scripts/dev-harness.sh", "scripts/../apps/macos/x.swift", "scripts-new/tool.py", "new-system/config",
-                 ".github/workflows/governance-fast.yml", "docs/fake.md\napps/macos/source.swift"):
+                 ".github/workflows/governance-fast.yml", ".github/workflows/windows-pr.yml",
+                 "docs/fake.md\napps/macos/source.swift"):
         assert scope.native_required([path]), path
     for path in ("docs/release.md", "specs/211-example/tasks.md", "changes/unreleased/F211.yaml",
-                 "apps/server/tests/unit/test_billing.py", "apps/server/src/twobrain_rec_server/billing/usage.py",
+                 "apps/server/tests/unit/test_billing.py", "apps/server/tests/integration/test_web_owner_session_context.py",
+                 "apps/server/src/twobrain_rec_server/billing/usage.py",
+                 "apps/server/src/twobrain_rec_server/public/web.py",
                  "scripts/ship.py", "infra/scripts/cd-remote.sh", "tests/governance/test_release_sha_proof.py"):
         assert not scope.native_required([path]), path
     assert scope.native_required([])
     # one native path among tooling paths still runs the native job
     assert scope.native_required(["scripts/ship.py", "apps/macos/Package.swift"])
+
+
+def test_macos_and_windows_scopes_are_separated_without_dropping_shared_contracts():
+    scope = load_scope()
+    assert scope.macos_required([]) and scope.windows_required([])
+    for path in (
+        "apps/macos/foo.swift",
+        "apps/server/src/twobrain_rec_server/api/auth.py",
+        "apps/server/src/twobrain_rec_server/cabinet/static/cabinet/cabinet.js",
+        "apps/server/src/twobrain_rec_server/db/migrations/data/0030_meeting_target_registry.json",
+        "specs/012-server-ingest-foundation/contracts/openapi.yaml",
+        "contracts/dry-run-report.schema.json",
+        "scripts/check_notification_retirement.py",
+        "infra/scripts/dev-harness.sh",
+        "tests/macos/contract/local-recording-manifest.json",
+        "qa/macos/release-candidate-checklist.md",
+        ".github/workflows/macos-pr.yml",
+    ):
+        assert scope.macos_required([path]), path
+    for path in (
+        "apps/windows/RecApp/AppMain.cpp",
+        ".github/workflows/windows-pr.yml",
+        "scripts/validate-windows-pr-junit.py",
+        "apps/server/src/twobrain_rec_server/public/web.py",
+        "apps/server/src/twobrain_rec_server/billing/usage.py",
+        "apps/server/tests/integration/test_web_owner_session_context.py",
+        "docs/release.md",
+        "scripts/ship.py",
+        "infra/scripts/cd-remote.sh",
+        "tests/governance/test_pr_scope.py",
+    ):
+        assert not scope.macos_required([path]), path
+
+    for path in (
+        "apps/windows/RecApp/AppMain.cpp",
+        "apps/windows/scripts/build-graf-ffmpeg.ps1",
+        "apps/server/src/twobrain_rec_server/api/auth.py",
+        "specs/012-server-ingest-foundation/contracts/openapi.yaml",
+        "contracts/dry-run-report.schema.json",
+        ".github/workflows/windows-pr.yml",
+        "scripts/validate-windows-pr-junit.py",
+        "apps/windows/../apps/macos/x.swift",
+        "new-system/config",
+    ):
+        assert scope.windows_required([path]), path
+    for path in (
+        "apps/macos/foo.swift",
+        "apps/server/src/twobrain_rec_server/public/web.py",
+        "apps/server/src/twobrain_rec_server/cabinet/static/cabinet/cabinet.js",
+        "apps/server/src/twobrain_rec_server/billing/usage.py",
+        "apps/server/tests/integration/test_web_owner_session_context.py",
+        "docs/release.md",
+        "scripts/ship.py",
+        "scripts/check_notification_retirement.py",
+        "infra/scripts/cd-remote.sh",
+        "infra/scripts/dev-harness.sh",
+        "tests/governance/test_pr_scope.py",
+        ".github/workflows/macos-pr.yml",
+        ".github/workflows/governance-fast.yml",
+        ".github/workflows/release-full.yml",
+    ):
+        assert not scope.windows_required([path]), path
 
 
 def test_tooling_that_the_native_build_reads_is_never_called_independent():
@@ -107,7 +176,32 @@ def test_tooling_that_the_native_build_reads_is_never_called_independent():
     assert scope.TOOLING_READ_BY_NATIVE <= found, "the exception list names files the native sources no longer read"
     for name in sorted(found):
         if (ROOT / name).is_file():
+            assert scope.macos_required([name]), f"{name} is read by the native sources but would skip macos-pr"
             assert scope.native_required([name]), f"{name} is read by the native sources but would skip the native job"
+
+
+def test_server_files_read_by_macos_tests_always_require_macos_pr():
+    """Every apps/server/ path referenced anywhere in apps/macos/ must keep macos_required=True."""
+    import re
+
+    scope = load_scope()
+    reference = re.compile(r"(?<![A-Za-z0-9_/.-])(apps/server/[A-Za-z0-9_./-]*[A-Za-z0-9_])")
+    found = set()
+    for path in (ROOT / "apps/macos").rglob("*"):
+        if not path.is_file() or path.suffix not in {".swift", ".sh", ".json", ".md"} or "/.build/" in str(path):
+            continue
+        for match in reference.findall(path.read_text(encoding="utf-8", errors="ignore")):
+            found.add(match)
+    assert found, "expected macOS sources/tests to reference shared server files"
+    for name in sorted(found):
+        target = ROOT / name
+        if target.is_file():
+            assert scope.macos_required([name]), f"{name} is read by apps/macos/ but gives macos_required=False"
+        elif target.is_dir():
+            files = [str(child.relative_to(ROOT)) for child in target.rglob("*") if child.is_file()]
+            assert files, f"{name} directory referenced by apps/macos/ is empty"
+            for child in files:
+                assert scope.macos_required([child]), f"{child} under {name} is read by apps/macos/ but gives macos_required=False"
 
 
 @pytest.mark.parametrize(("scope_result", "required", "native_result", "code"), [

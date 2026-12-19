@@ -699,6 +699,7 @@ sys.exit(7 if fault == "readiness" else 0)
     sleep.chmod(0o755)
     monkeypatch.setenv("CURL_CALLS", str(tmp_path / "curl.jsonl"))
     monkeypatch.setenv("MINIO_CREDENTIALS", str(tmp_path / "minio-credentials.json"))
+    monkeypatch.setenv("GRAF_CI_MINIO_CACHE", str(tmp_path / "minio-cache"))
     for key in ("ENDPOINT", "ACCESS", "SECRET"):
         monkeypatch.setenv("GRAF_TEST_STRICT_MINIO_" + key, "inherited-operator-value")
     return lambda *args, **kwargs: partition_run(*args, runner=runner, **kwargs)
@@ -842,6 +843,40 @@ def test_minio_cleanup_accepts_only_confirmed_absence(minio_run, monkeypatch):
     assert "minio_test_cleanup=container_absent" in result.stdout
     assert any(call[0] == "ps" for call in calls)
     assert ["rm", "--force", "--volumes", "b" * 64] not in calls
+
+
+def test_minio_cache_reuses_verified_binary_and_recovers_from_corruption(minio_run, tmp_path):
+    cache_file = tmp_path / "minio-cache/minio.linux-amd64.RELEASE.2025-05-24T17-08-30Z"
+    assert not cache_file.exists()
+
+    first, _, _ = minio_run("-k", "strict_track_assembly", "-q")
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert cache_file.is_file()
+    first_downloads = [
+        json.loads(line)
+        for line in (tmp_path / "curl.jsonl").read_text().splitlines()
+        if "--output" in json.loads(line)
+    ]
+    assert len(first_downloads) == 1
+
+    (tmp_path / "curl.jsonl").unlink()
+    second, _, _ = minio_run("-k", "strict_track_assembly", "-q")
+    assert second.returncode == 0, second.stdout + second.stderr
+    second_calls = [json.loads(line) for line in (tmp_path / "curl.jsonl").read_text().splitlines()]
+    assert not any("--output" in call for call in second_calls)
+    assert len(second_calls) == 1  # readiness healthcheck only
+
+    # Corrupting the cached binary must reject the cache hit and re-download cleanly.
+    cache_file.write_bytes(b"X" + cache_file.read_bytes()[1:])
+    (tmp_path / "curl.jsonl").unlink()
+    third, _, _ = minio_run("-k", "strict_track_assembly", "-q")
+    assert third.returncode == 0, third.stdout + third.stderr
+    third_downloads = [
+        json.loads(line)
+        for line in (tmp_path / "curl.jsonl").read_text().splitlines()
+        if "--output" in json.loads(line)
+    ]
+    assert len(third_downloads) == 1
 
 
 FAKE_DOCKER = r'''#!{python}

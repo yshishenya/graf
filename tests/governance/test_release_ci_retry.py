@@ -67,7 +67,7 @@ class Github:
             "reserve candidate",
             "Ubuntu static and governance full",
             "Ubuntu postgres strict and performance",
-            *(f"Ubuntu postgres parallel shard ({i})" for i in range(8)),
+            *(f"Ubuntu postgres parallel shard ({i})" for i in range(12)),
             MAC,
             AGG,
         ]
@@ -218,8 +218,8 @@ def test_full_attempt_retry(capsys, attempt, message, reason):
         g.notes[g.mac["id"]] = [note(CANCEL), note(message), note(EXIT, "warning")]
     lines, end = g.invoke(capsys)
     assert lines == [
-        f"release_ci_job=12 role=infrastructure reason={reason}",
-        "release_ci_job=13 role=derived reason=component_gate",
+        f"release_ci_job={g.mac['id']} role=infrastructure reason={reason}",
+        f"release_ci_job={g.agg['id']} role=derived reason=component_gate",
     ]
     assert end == reason and len(g.mutations) == len(g.downloads) == 1
 
@@ -236,10 +236,10 @@ def test_aggregate_can_lose_its_own_runner(capsys, message):
     g = Github()
     g.mac.update(conclusion="success", steps=[step("Complete job", "success")])
     g.agg.update(conclusion="cancelled", steps=[])
-    g.notes[13] = [dict(note(message), path=".github")]
+    g.notes[g.agg["id"]] = [dict(note(message), path=".github")]
     lines, end = g.invoke(capsys)
     assert end == "runner_disconnected" and lines == [
-        "release_ci_job=13 role=infrastructure reason=runner_disconnected"
+        f"release_ci_job={g.agg['id']} role=infrastructure reason=runner_disconnected"
     ]
     assert len(g.mutations) == 1
 
@@ -289,7 +289,7 @@ def test_unknown_or_unavailable_is_not_infrastructure(capsys, notes, why):
     g = Github()
     g.notes[g.mac["id"]] = notes
     lines, _ = g.invoke(capsys)
-    assert not g.mutations and f"release_ci_job=12 role=unexplained reason={why}" in lines
+    assert not g.mutations and f"release_ci_job={g.mac['id']} role=unexplained reason={why}" in lines
 
 
 @pytest.mark.parametrize(
@@ -308,9 +308,9 @@ def test_unknown_or_unavailable_is_not_infrastructure(capsys, notes, why):
 def test_job_metadata_cannot_hide_a_failed_test_or_incomplete_step(capsys, new):
     g = Github()
     g.mac.update(new)
-    g.notes[12] = [note(SHUTDOWN)]
+    g.notes[g.mac["id"]] = [note(SHUTDOWN)]
     lines, _ = g.invoke(capsys)
-    assert not g.mutations and any("12 role=unexplained" in line for line in lines)
+    assert not g.mutations and any(f"{g.mac['id']} role=unexplained" in line for line in lines)
 
 
 @pytest.mark.parametrize(
@@ -343,11 +343,11 @@ def test_workflow_gates(capsys, case):
     if case == "extra_failed_step":
         g.agg["steps"].append(step("private", "failure"))
     if case == "extra_failure_note":
-        g.notes[13].append(note(SHUTDOWN))
+        g.notes[g.agg["id"]].append(note(SHUTDOWN))
     if case == "missing_aggregate_origin":
-        del g.notes[13][0]["path"]
+        del g.notes[g.agg["id"]][0]["path"]
     if case == "duplicate_aggregate_annotation":
-        g.notes[13] *= 2
+        g.notes[g.agg["id"]] *= 2
     if case == "cancelled_gate":
         g.agg["steps"][1]["conclusion"] = "cancelled"
     if case == "no_primary":
@@ -367,11 +367,11 @@ def test_workflow_gates(capsys, case):
 def test_workflow_names_and_matrix(capsys):
     g = Github()
     wf = (ROOT / ".github/workflows/release-full.yml").read_text()
-    for j in g.jobs[3:11]:
+    for j in g.jobs[3:15]:
         j["name"] = "Ubuntu postgres parallel shard"
     for name in {j["name"] for j in g.jobs} | {GATE}:
         assert f"name: {name}\n" in wf
-    assert "shard: [0, 1, 2, 3, 4, 5, 6, 7]" in wf
+    assert "shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]" in wf
     assert g.invoke(capsys)[1] == "runner_not_acquired"
     del g.jobs[3]
     g.reads = [g.run]
@@ -446,15 +446,15 @@ def test_reservation_is_bound_to_candidate_run_and_sha(capsys, case, reason):
 def test_all_pages_read(capsys):
     g = Github()
     notes = [note("private", "notice")] * 100 + [note(ACQUIRE)]
-    g.notes[12] = notes
-    g.annotation_pages[12] = [notes[:100], notes[100:]]
+    g.notes[g.mac["id"]] = notes
+    g.annotation_pages[g.mac["id"]] = [notes[:100], notes[100:]]
     g.pages = [{"total_count": len(g.jobs), "jobs": part} for part in (g.jobs[:7], g.jobs[7:])]
     assert g.invoke(capsys)[1] == "runner_not_acquired"
     g = Github()
     notes[-1] = note(EXIT)
     notes[0] = note(ACQUIRE)
-    g.notes[12] = notes
-    g.annotation_pages[12] = [notes[:100], notes[100:]]
+    g.notes[g.mac["id"]] = notes
+    g.annotation_pages[g.mac["id"]] = [notes[:100], notes[100:]]
     g.invoke(capsys)
     assert not g.mutations
 
@@ -477,28 +477,30 @@ def test_all_pages_read(capsys):
 )
 def test_incomplete_or_unavailable_pages(capsys, case):
     g = Github()
+    mac_id = g.mac["id"]
+    agg_id = g.agg["id"]
     if case == "lost_jobs":
         g.pages = [{"total_count": len(g.jobs) + 1, "jobs": g.jobs}]
     if case == "empty_page_list":
-        g.annotation_pages[12] = []
+        g.annotation_pages[mac_id] = []
     if case == "differing_totals":
-        g.pages = [{"total_count": 12, "jobs": g.jobs[:1]}, {"total_count": 13, "jobs": g.jobs[1:]}]
+        g.pages = [{"total_count": len(g.jobs) - 1, "jobs": g.jobs[:1]}, {"total_count": len(g.jobs), "jobs": g.jobs[1:]}]
     if case == "lost_annotations":
-        g.counts[12] = 3
+        g.counts[mac_id] = 3
     if case == "bad_annotation_count":
-        g.counts[12] = "2"
+        g.counts[mac_id] = "2"
     if case == "error_reading_annotations":
-        g.failed_path = f"{PREFIX}/check-runs/12/annotations?per_page=100"
+        g.failed_path = f"{PREFIX}/check-runs/{mac_id}/annotations?per_page=100"
     if case == "error_reading_count":
-        g.failed_path = f"{PREFIX}/check-runs/12"
+        g.failed_path = f"{PREFIX}/check-runs/{mac_id}"
     if case == "check_sha":
-        g.check_overrides[12] = {"head_sha": "2" * 40}
+        g.check_overrides[mac_id] = {"head_sha": "2" * 40}
     if case == "check_id":
-        g.check_overrides[12] = {"id": 13}
+        g.check_overrides[mac_id] = {"id": agg_id}
     if case == "missing_jobs":
-        g.pages = [{"total_count": 13}]
+        g.pages = [{"total_count": len(g.jobs)}]
     if case == "bad_page":
-        g.annotation_pages[12] = {"pages": g.notes[12]}
+        g.annotation_pages[mac_id] = {"pages": g.notes[mac_id]}
     lines, reason = g.invoke(capsys)
     assert not g.mutations
     assert "data_unavailable" in reason or any("reason=data_unavailable" in line for line in lines)

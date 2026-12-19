@@ -15,7 +15,7 @@ verification is owned by the canonical release command.
 3. After explicit release approval, run `infra/scripts/cd-remote.sh --execute --branch master`. It creates the backup, verifies the migration head and keeps the production lock for the entire sequence.
 4. Do not invoke `verify-rec-migration.sh --remote`, `cd-remote-runtime.sh` or production smoke `--execute` directly: those entrypoints fail closed outside the release gate.
 5. Continue only if the canonical release command reports backup, migration verification, health and smoke as passed.
-6. The restore rehearsal is no longer part of the release. It runs weekly through `.github/workflows/backup-restore-rehearsal.yml`, or on demand with `infra/scripts/rehearse-restore-scheduled.sh --execute` from a workstation that can reach the host. Run it before a migration-heavy release when the last weekly run predates the change.
+6. The restore rehearsal is no longer part of the release. It runs weekly on the host via `graf-restore-rehearsal.timer` / `hetzner-restic-verify.timer`, or on demand with `infra/scripts/rehearse-restore-scheduled.sh --execute` from a workstation that can reach the host. Run it before a migration-heavy release when the last weekly run predates the change.
 
 ## Halt Criteria
 

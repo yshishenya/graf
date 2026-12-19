@@ -537,8 +537,9 @@ scripts/deploy.sh             # выложить текущий master
 - автоматически через `scripts/ship.py`, который при отсутствии готового
   `rc-sha-<коммит>` сам запускает `release-full.yml`.
 
-Вспомогательные `ci-retry.yml` и `full-failure-report.yml` переведены в ручной
-запуск (`workflow_dispatch`), чтобы не создавать лишний шум в Actions.
+Неиспользуемые вспомогательные workflow (`ci-retry.yml`, `full-failure-report.yml`,
+`governance-fast-shadow.yml` и `backup-restore-rehearsal.yml`) удалены, чтобы не
+создавать лишний шум в Actions.
 
 Рекомендуемый ритм серверных выпусков — 1–2 раза в неделю (плюс срочные
 хотфиксы). Отдельный продакшен-деплой только ради обновления `CHANGELOG.md` не
@@ -596,9 +597,7 @@ GitHub, а не местная запись о выкладке: запись у
   перезапускает только потерянные задания; `ship.py` делает то же, если застал сбой
   раньше. Решение принимает общий помощник `scripts/release_ci_retry.py` (исполнитель не
   выдан, остановлен или потерял связь). Итог `master-full` зелёный или красный вместе с
-  полным CI коммита — это и есть состояние master;
-- проверки PR (`governance-fast`, `macos-pr`, `windows-pr`) — workflow `ci-retry` и
-  `scripts/retry_lost_jobs.py` (только «исполнитель не выдан»).
+  полным CI коммита — это и есть состояние master.
 
 Везде не больше двух повторов на запуск и только упавшие задания. Ошибка теста, отмена
 человеком, замена запуска новым коммитом и неясная причина не повторяются никогда.
@@ -891,8 +890,8 @@ store into disposable targets. It no longer runs inside every release, because
 it dominated release time; the release still creates and reports its own fresh
 backup and blocks without one. The rehearsal now runs weekly and on demand:
 
-- `.github/workflows/backup-restore-rehearsal.yml` — schedule (Mondays 03:17
-  UTC) and `workflow_dispatch`;
+- `graf-restore-rehearsal.timer` (`infra/scripts/rehearse-restore-on-host.sh`) и
+  `hetzner-restic-verify.timer` на прод-хосте — еженедельная проверка по расписанию;
 - `infra/scripts/rehearse-restore-scheduled.sh --dry-run|--execute` — the same
   check from a workstation, rehearsing the newest backup under
   `/opt/projects/2brain-rec/backups/` unless `--backup-reference` names one.
@@ -904,11 +903,10 @@ older than the configured window and never the newest copy. Install/disable and
 rollback are documented in `docs/runbooks/backup-retention.md`.
 
 CI has no production host access: every job runs on GitHub-hosted runners, no
-workflow uses SSH and Actions holds no deploy key. The scheduled job therefore
-fails closed with `reason=production_host_ssh_secret_missing` and prints the
-manual command until `PROD_SSH_HOST`, `PROD_SSH_USER`, `PROD_SSH_KEY` and
-`PROD_SSH_KNOWN_HOSTS` exist. A failing weekly run means the restore proof is
-missing; treat it as a blocked rollout trigger, not as noise.
+workflow uses SSH and Actions holds no deploy key. Scheduled restore checks
+therefore run directly on the host via systemd timers or from a workstation with
+SSH access. A failing weekly run means the restore proof is missing; treat it as
+a blocked rollout trigger, not as noise.
 
 ### Release-train checklist
 
@@ -1049,7 +1047,7 @@ commit raw audio, transcript text, credentials, tokens, signed URLs, passwords,
 live local paths, private screenshots, private meeting content, or real account
 identifiers.
 
-## F301 trial selection, shadow run and flaky register
+## F301 trial selection and flaky register
 
 The F301 selection map is trial-only. It is enabled by `GRAF_CI_F301_SELECTION=1`
 and never changes the default `governance-fast` set: it only adds proofs and
@@ -1057,11 +1055,6 @@ keeps the existing groups, strict database isolation and PostgreSQL
 requirement. Do not enable it in a required check before the paired measurement
 (20 comparable PRs per side; absolute p95 ≤ 32.6 min and ≤ +5 min) and a
 successful shadow period.
-
-`.github/workflows/governance-fast-shadow.yml` is manual-dispatch only. It runs
-the trial path, uploads a measurement log, has no required check name, produces
-no release receipt and cannot change the real decision. Its failure is data,
-not a gate failure.
 
 `scripts/flaky_test_register.py` records confirmed flaky tests without
 quarantining them. A failure resets the consecutive-success counter; a record
