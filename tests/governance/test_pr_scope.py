@@ -111,6 +111,7 @@ def test_macos_and_windows_scopes_are_separated_without_dropping_shared_contract
         "contracts/dry-run-report.schema.json",
         "scripts/check_notification_retirement.py",
         "infra/scripts/dev-harness.sh",
+        "apps/server/tests/fixtures/calendar_join_host_policy.json",
         "tests/macos/contract/local-recording-manifest.json",
         "qa/macos/release-candidate-checklist.md",
         ".github/workflows/macos-pr.yml",
@@ -181,27 +182,64 @@ def test_tooling_that_the_native_build_reads_is_never_called_independent():
 
 
 def test_server_files_read_by_macos_tests_always_require_macos_pr():
-    """Every apps/server/ path referenced anywhere in apps/macos/ must keep macos_required=True."""
+    """Every apps/server/ or relative server/ path referenced in apps/macos/ must keep macos_required=True."""
     import re
 
     scope = load_scope()
-    reference = re.compile(r"(?<![A-Za-z0-9_/.-])(apps/server/[A-Za-z0-9_./-]*[A-Za-z0-9_])")
+    reference = re.compile(
+        r"(?<![A-Za-z0-9_/.-])((?:\.\./)*(?:apps/)?server/[A-Za-z0-9_./-]*[A-Za-z0-9_])"
+    )
     found = set()
     for path in (ROOT / "apps/macos").rglob("*"):
         if not path.is_file() or path.suffix not in {".swift", ".sh", ".json", ".md"} or "/.build/" in str(path):
             continue
         for match in reference.findall(path.read_text(encoding="utf-8", errors="ignore")):
-            found.add(match)
+            if match.startswith("apps/server/"):
+                normalized = match
+            else:
+                suffix = match.split("server/", 1)[1]
+                normalized = f"apps/server/{suffix}"
+            candidate = ROOT / normalized
+            if candidate.exists():
+                found.add(normalized)
+            elif match.startswith("apps/server/"):
+                found.add(match)
+    assert "apps/server/tests/fixtures/calendar_join_host_policy.json" in found
     assert found, "expected macOS sources/tests to reference shared server files"
     for name in sorted(found):
         target = ROOT / name
         if target.is_file():
             assert scope.macos_required([name]), f"{name} is read by apps/macos/ but gives macos_required=False"
+            assert scope.native_required([name]), f"{name} is read by apps/macos/ but gives native_required=False"
         elif target.is_dir():
             files = [str(child.relative_to(ROOT)) for child in target.rglob("*") if child.is_file()]
             assert files, f"{name} directory referenced by apps/macos/ is empty"
             for child in files:
                 assert scope.macos_required([child]), f"{child} under {name} is read by apps/macos/ but gives macos_required=False"
+                assert scope.native_required([child]), f"{child} under {name} is read by apps/macos/ but gives native_required=False"
+
+
+def test_governance_tests_scope_covers_ci_and_tooling_paths():
+    scope = load_scope()
+    assert scope.governance_tests_required([])
+    for path in (
+        "scripts/ci-pr-scope.py",
+        "infra/scripts/ci-local.sh",
+        ".github/workflows/governance-fast.yml",
+        "tests/governance/test_pr_scope.py",
+        "harness/src/dev_harness/validators.py",
+        ".specify/memory/constitution.md",
+        "AGENTS.md",
+        "scripts/../apps/server/tests/unit/test_x.py",
+    ):
+        assert scope.governance_tests_required([path]), path
+    for path in (
+        "apps/server/src/twobrain_rec_server/billing/usage.py",
+        "apps/server/tests/unit/test_billing.py",
+        "apps/macos/Package.swift",
+        "docs/release.md",
+    ):
+        assert not scope.governance_tests_required([path]), path
 
 
 @pytest.mark.parametrize(("scope_result", "required", "native_result", "code"), [
