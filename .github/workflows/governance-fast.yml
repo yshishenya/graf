@@ -29,6 +29,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       text_only: ${{ steps.scope.outputs.text_only }}
+      governance_tests_required: ${{ steps.scope.outputs.governance_tests_required }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -59,6 +60,9 @@ jobs:
           value = json.loads(pathlib.Path(sys.argv[1]).read_text())
           with open(sys.argv[2], "a") as output:
               output.write(f"text_only={str(value['text_only']).lower()}\n")
+              output.write(
+                  f"governance_tests_required={str(value.get('governance_tests_required', True)).lower()}\n"
+              )
           PY
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -70,35 +74,27 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  governance-fast:
-    name: governance-fast
+  governance-tests:
+    name: governance-tests
     needs: scope
-    if: ${{ always() }}
+    if: needs.scope.outputs.text_only == 'false' && needs.scope.outputs.governance_tests_required == 'true'
     concurrency:
       group: >-
-        graf-governance-${{
-          needs.scope.outputs.text_only != 'false' && format('text-or-unresolved-{0}', github.run_id) ||
+        graf-governance-tests-${{ matrix.shard }}-${{
           github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) ||
           github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha || github.sha) ||
           format('manual-{0}', inputs.requested_sha)
         }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
-    # The bounded fast lane now includes the relocated runner contracts that
-    # spawn real bash/pytest subprocesses; on a hosted runner the complete set
-    # needs more than one hour. The checks are unchanged, only the budget.
-    timeout-minutes: 90
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     env:
       GRAF_CI_REQUESTED_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'merge_group' && github.event.merge_group.head_sha || inputs.requested_sha }}
-      GRAF_CI_EVIDENCE_PATH: .dev/ci-evidence/github-${{ github.run_id }}.json
     steps:
-      - name: Require valid code scope
-        env:
-          SCOPE_RESULT: ${{ needs.scope.result }}
-          TEXT_ONLY: ${{ needs.scope.outputs.text_only }}
-        run: |
-          set -euo pipefail
-          [[ "$SCOPE_RESULT" == success && ( "$TEXT_ONLY" == true || "$TEXT_ONLY" == false ) ]]
       - name: Checkout exact PR SHA
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -106,21 +102,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Checkout current workflow tools
-        if: needs.scope.outputs.text_only == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: .ci-tools
-          fetch-depth: 1
-          persist-credentials: false
-          sparse-checkout: |
-            scripts
-            .github/pr-check-policy.json
-          sparse-checkout-cone-mode: false
-
       - name: Configure fixture git identity
-        if: needs.scope.outputs.text_only == 'false'
         shell: bash
         run: |
           set -euo pipefail
@@ -128,20 +110,124 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Install production-compatible Python
-        if: needs.scope.outputs.text_only == 'false'
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.13"
 
       - name: Install Node for browser behavior tests
-        if: needs.scope.outputs.text_only == 'false'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           package-manager-cache: false
           node-version: "22.23.4"
 
       - name: Cache Python uv and pip caches
-        if: needs.scope.outputs.text_only == 'false'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/uv
+            ~/.cache/pip
+          key: ${{ runner.os }}-py313-uv-pip-${{ hashFiles('apps/server/uv.lock', 'apps/server/pyproject.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-py313-uv-pip-
+
+      - name: Install frozen Spec Kit CLI and bootstrap
+        shell: bash
+        env:
+          SPECIFY_CLI_VERSION: "1.0.7"
+          SPEC_KIT_REF: fe1d00e3ccaf495880aaf90fb0e17679e82f065b
+          SPECKIT_BOOTSTRAP_SHA256: d6b0bee447aa62aa97b04c5aba081360e166bed240049fdbfd269ff8ca494aaf
+        run: |
+          set -euo pipefail
+          venv_dir="$RUNNER_TEMP/graf-specify-venv"
+          python3 -m venv "$venv_dir"
+          "$venv_dir/bin/python" -m pip install --disable-pip-version-check \
+            "specify-cli @ git+https://github.com/github/spec-kit.git@${SPEC_KIT_REF}" \
+            "pytest==9.1.1" \
+            "pytest-xdist==3.8.0" \
+            "uv==0.11.28"
+          bin_dir="$RUNNER_TEMP/graf-bin"
+          mkdir -p "$bin_dir"
+          curl --fail --location --silent --show-error \
+            "https://github.com/yshishenya/speckit-bootstrap/releases/download/v0.9.10/speckit-bootstrap" \
+            --output "$bin_dir/speckit-bootstrap"
+          printf '%s  %s\n' "$SPECKIT_BOOTSTRAP_SHA256" "$bin_dir/speckit-bootstrap" | sha256sum --check --status -
+          chmod 0755 "$bin_dir/speckit-bootstrap"
+          {
+            printf '%s\n' "$venv_dir/bin"
+            printf '%s\n' "$bin_dir"
+            printf '%s\n' "$HOME/.local/bin"
+          } >> "$GITHUB_PATH"
+          export PATH="$venv_dir/bin:$bin_dir:$HOME/.local/bin:$PATH"
+          [[ "$(specify --version)" == "specify ${SPECIFY_CLI_VERSION}" ]]
+          speckit-bootstrap --version
+
+      - name: Run governance shard
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/run-governance-shard.py \
+            --shard "${{ matrix.shard }}/4" \
+            --workers 4 \
+            --evidence-dir "$RUNNER_TEMP/governance-shard-evidence"
+
+      - name: Upload governance shard coverage evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: true
+          name: graf-governance-tests-evidence-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/governance-shard-evidence/governance-full-nodeids-${{ matrix.shard }}.txt
+            ${{ runner.temp }}/governance-shard-evidence/governance-shard-nodeids-${{ matrix.shard }}.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  governance-fast-lane:
+    name: governance-fast-lane
+    needs: scope
+    if: needs.scope.outputs.text_only == 'false'
+    concurrency:
+      group: >-
+        graf-governance-lane-${{
+          github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) ||
+          github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha || github.sha) ||
+          format('manual-{0}', inputs.requested_sha)
+        }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    # The bounded fast lane includes the relocated runner contracts that spawn
+    # real bash/pytest subprocesses; keep the generous ceiling while governance
+    # tests run in parallel in their own 4-shard matrix.
+    timeout-minutes: 90
+    env:
+      GRAF_CI_REQUESTED_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'merge_group' && github.event.merge_group.head_sha || inputs.requested_sha }}
+      GRAF_CI_EVIDENCE_PATH: .dev/ci-evidence/github-${{ github.run_id }}.json
+    steps:
+      - name: Checkout exact PR SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'merge_group' && github.event.merge_group.head_sha || inputs.requested_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Configure fixture git identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Install production-compatible Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+
+      - name: Install Node for browser behavior tests
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          package-manager-cache: false
+          node-version: "22.23.4"
+
+      - name: Cache Python uv and pip caches
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -152,7 +238,6 @@ jobs:
             ${{ runner.os }}-py313-uv-pip-
 
       - name: Cache pinned browser binaries and npm cache
-        if: needs.scope.outputs.text_only == 'false'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -162,14 +247,12 @@ jobs:
           key: ${{ runner.os }}-playwright-${{ hashFiles('apps/server/tests/browser/package-lock.json') }}
 
       - name: Cache disposable MinIO test binary
-        if: needs.scope.outputs.text_only == 'false'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/graf-ci-minio
           key: ${{ runner.os }}-${{ runner.arch }}-minio-RELEASE.2025-05-24T17-08-30Z
 
       - name: Install frozen Spec Kit CLI and bootstrap
-        if: needs.scope.outputs.text_only == 'false'
         shell: bash
         env:
           SPECIFY_CLI_VERSION: "1.0.7"
@@ -206,10 +289,9 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          TOOL_ROOT: ${{ needs.scope.outputs.text_only == 'true' && '.ci-tools' || '.' }}
         run: |
           set -euo pipefail
-          identity="$(python3 "$TOOL_ROOT/scripts/ci-event-identity.py" "$GITHUB_EVENT_PATH" --event-name "$EVENT_NAME")"
+          identity="$(python3 scripts/ci-event-identity.py "$GITHUB_EVENT_PATH" --event-name "$EVENT_NAME")"
           printf '%s\n' "$identity" > "$RUNNER_TEMP/graf-event-identity.json"
           python3 - "$RUNNER_TEMP/graf-event-identity.json" "$GITHUB_OUTPUT" <<'PY'
           import json
@@ -233,7 +315,7 @@ jobs:
           [[ "${checkout_sha,,}" == "${{ steps.identity.outputs.target_sha }}" ]]
 
       - name: Verify authoritative merge-group mapping
-        if: github.event_name == 'merge_group' && needs.scope.outputs.text_only == 'false'
+        if: github.event_name == 'merge_group'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -250,7 +332,6 @@ jobs:
             | tee "$RUNNER_TEMP/graf-merge-group-verification.json"
 
       - name: Reject trivial diff defects before the slow lane
-        if: needs.scope.outputs.text_only == 'false'
         shell: bash
         env:
           GRAF_CI_BASE_REF: ${{ steps.identity.outputs.base_sha }}
@@ -277,7 +358,6 @@ jobs:
           fi
 
       - name: Prepare browser resources for server or APT helper changes
-        if: needs.scope.outputs.text_only == 'false'
         shell: bash
         env:
           GRAF_CI_BASE_REF: ${{ steps.identity.outputs.base_sha }}
@@ -299,7 +379,6 @@ jobs:
           done <<< "$paths"
 
       - name: Validate provider page measurement only for server changes
-        if: needs.scope.outputs.text_only == 'false'
         shell: bash
         env:
           GRAF_CI_BASE_REF: ${{ steps.identity.outputs.base_sha }}
@@ -319,12 +398,12 @@ jobs:
           done <<< "$paths"
 
       - name: Run bounded fast lane
-        if: needs.scope.outputs.text_only == 'false'
         id: fast_lane
         shell: bash
         env:
           GRAF_CI_BASE_REF: ${{ steps.identity.outputs.base_sha }}
           EVENT_NAME: ${{ github.event_name }}
+          GRAF_SKIP_GOVERNANCE_TESTS: ${{ needs.scope.outputs.governance_tests_required == 'true' && '1' || '0' }}
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" != "workflow_dispatch" ]]; then
@@ -332,6 +411,107 @@ jobs:
             git merge-base HEAD "$GRAF_CI_BASE_REF" >/dev/null
           fi
           infra/scripts/ci-local.sh --fast
+
+      - name: Stage raw fast-lane evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/graf-lane-raw"
+          if [[ -d .dev/ci-evidence ]]; then
+            find .dev/ci-evidence -maxdepth 1 -type f -name '*.json' ! -name 'receipt-*.json' -exec cp {} "$RUNNER_TEMP/graf-lane-raw/" \;
+          fi
+          for extra in "$RUNNER_TEMP/graf-merge-group-api.json" "$RUNNER_TEMP/graf-merge-group-verification.json"; do
+            if [[ -f "$extra" ]]; then
+              cp "$extra" "$RUNNER_TEMP/graf-lane-raw/"
+            fi
+          done
+
+      - name: Upload raw fast-lane evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: true
+          name: graf-governance-lane-raw-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/graf-lane-raw/
+          if-no-files-found: warn
+          retention-days: 7
+
+  governance-fast:
+    name: governance-fast
+    needs: [scope, governance-fast-lane, governance-tests]
+    if: ${{ always() }}
+    concurrency:
+      group: >-
+        graf-governance-${{
+          needs.scope.outputs.text_only != 'false' && format('text-or-unresolved-{0}', github.run_id) ||
+          github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) ||
+          github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha || github.sha) ||
+          format('manual-{0}', inputs.requested_sha)
+        }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GRAF_CI_REQUESTED_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'merge_group' && github.event.merge_group.head_sha || inputs.requested_sha }}
+      GRAF_CI_EVIDENCE_PATH: .dev/ci-evidence/github-${{ github.run_id }}.json
+    steps:
+      - name: Require valid code scope
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          TEXT_ONLY: ${{ needs.scope.outputs.text_only }}
+        run: |
+          set -euo pipefail
+          [[ "$SCOPE_RESULT" == success && ( "$TEXT_ONLY" == true || "$TEXT_ONLY" == false ) ]]
+
+      - name: Checkout exact PR SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'merge_group' && github.event.merge_group.head_sha || inputs.requested_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout current workflow tools
+        if: needs.scope.outputs.text_only == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-tools
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            .github/pr-check-policy.json
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve event identity
+        id: identity
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TOOL_ROOT: ${{ needs.scope.outputs.text_only == 'true' && '.ci-tools' || '.' }}
+        run: |
+          set -euo pipefail
+          identity="$(python3 "$TOOL_ROOT/scripts/ci-event-identity.py" "$GITHUB_EVENT_PATH" --event-name "$EVENT_NAME")"
+          printf '%s\n' "$identity" > "$RUNNER_TEMP/graf-event-identity.json"
+          python3 - "$RUNNER_TEMP/graf-event-identity.json" "$GITHUB_OUTPUT" <<'PY'
+          import json
+          import pathlib
+          import sys
+          value = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          with pathlib.Path(sys.argv[2]).open("a", encoding="utf-8") as output:
+              for key in ("target_sha", "base_sha", "event_name", "merge_group_id", "concurrency_key"):
+                  item = value.get(key)
+                  output.write(f"{key}={'' if item is None else item}\n")
+              output.write("pull_request_numbers=" + ",".join(str(x) for x in value["pull_request_numbers"]) + "\n")
+          PY
+
+      - name: Verify exact SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GRAF_CI_REQUESTED_SHA" =~ ^[0-9a-fA-F]{40}$ ]]
+          checkout_sha="$(git rev-parse HEAD)"
+          [[ "${checkout_sha,,}" == "${GRAF_CI_REQUESTED_SHA,,}" ]]
+          [[ "${checkout_sha,,}" == "${{ steps.identity.outputs.target_sha }}" ]]
 
       - name: Verify existing code proof
         if: needs.scope.outputs.text_only == 'true'
@@ -343,12 +523,55 @@ jobs:
             --reuse-component governance-fast --event "$GITHUB_EVENT_PATH" \
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --wait-seconds 2640
 
+      - name: Download raw fast-lane evidence
+        if: ${{ always() && needs.scope.outputs.text_only == 'false' && needs.governance-fast-lane.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: graf-governance-lane-raw-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/graf-lane-raw
+
+      - name: Restore raw fast-lane evidence
+        if: ${{ always() && needs.scope.outputs.text_only == 'false' && needs.governance-fast-lane.result == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .dev/ci-evidence
+          if [[ -d "$RUNNER_TEMP/graf-lane-raw" ]]; then
+            find "$RUNNER_TEMP/graf-lane-raw" -type f -name '*.json' ! -name 'graf-merge-group-*.json' -exec cp {} .dev/ci-evidence/ \;
+            for extra in graf-merge-group-api.json graf-merge-group-verification.json; do
+              found="$(find "$RUNNER_TEMP/graf-lane-raw" -type f -name "$extra" -print -quit)"
+              if [[ -n "$found" ]]; then
+                cp "$found" "$RUNNER_TEMP/$extra"
+              fi
+            done
+          fi
+
+      - name: Download governance shard coverage evidence
+        if: ${{ always() && needs.scope.outputs.text_only == 'false' && needs.scope.outputs.governance_tests_required == 'true' && needs.governance-tests.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: graf-governance-tests-evidence-${{ github.run_id }}-${{ github.run_attempt }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/governance-shard-evidence
+
+      - name: Verify governance shard coverage
+        if: ${{ always() && needs.scope.outputs.text_only == 'false' && needs.scope.outputs.governance_tests_required == 'true' && needs.governance-tests.result == 'success' }}
+        id: gov_coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/run-governance-shard.py --verify "$RUNNER_TEMP/governance-shard-evidence" --total 4
+
       - name: Prepare terminal metadata-only evidence and identity
         if: ${{ always() && needs.scope.outputs.text_only == 'false' }}
         id: terminal
         shell: bash
         env:
           JOB_STATUS: ${{ job.status }}
+          FAST_LANE_RESULT: ${{ needs.governance-fast-lane.result }}
+          GOV_TESTS_REQUIRED: ${{ needs.scope.outputs.governance_tests_required }}
+          GOV_TESTS_RESULT: ${{ needs.governance-tests.result }}
+          GOV_COVERAGE_OUTCOME: ${{ steps.gov_coverage.outcome }}
           RUN_ID: ${{ github.run_id }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
@@ -407,6 +630,16 @@ jobs:
                   "concurrency_key": concurrency_key,
               }, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
 
+          fast_lane_result = os.environ.get("FAST_LANE_RESULT", "")
+          gov_required = os.environ.get("GOV_TESTS_REQUIRED", "")
+          gov_result = os.environ.get("GOV_TESTS_RESULT", "")
+          gov_coverage = os.environ.get("GOV_COVERAGE_OUTCOME", "")
+          gov_ok = (gov_required == "false") or (
+              gov_required == "true" and gov_result == "success" and gov_coverage == "success"
+          )
+          all_ok = (job_status == "success") and (fast_lane_result == "success") and gov_ok
+          any_cancelled = "cancelled" in (job_status, fast_lane_result, gov_result)
+
           evidence_path = Path(os.environ.get("GRAF_CI_EVIDENCE_PATH", ""))
           if not evidence_path.is_file():
               evidence_path = None
@@ -420,10 +653,10 @@ jobs:
                   if str(value.get("requested_sha", "")).lower() == target.lower():
                       evidence_path = path
                       break
-          if evidence_path is None or job_status != "success":
+          if evidence_path is None or not all_ok:
               evidence_path = Path(".dev/ci-evidence") / f"terminal-{run_id}.json"
               now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
-              status = "cancelled" if job_status == "cancelled" else "failed"
+              status = "cancelled" if any_cancelled else "failed"
               evidence_path.write_text(json.dumps({
                   "run_id": f"ci-terminal-{run_id}", "lane": "fast",
                   "requested_sha": target, "observed_sha_start": target,
@@ -475,7 +708,10 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          FAST_LANE_OUTCOME: ${{ steps.fast_lane.outcome }}
+          FAST_LANE_RESULT: ${{ needs.governance-fast-lane.result }}
+          GOV_TESTS_REQUIRED: ${{ needs.scope.outputs.governance_tests_required }}
+          GOV_TESTS_RESULT: ${{ needs.governance-tests.result }}
+          GOV_COVERAGE_OUTCOME: ${{ steps.gov_coverage.outcome }}
           TERMINAL_OUTCOME: ${{ steps.terminal.outcome }}
           RECEIPT_OUTCOME: ${{ steps.receipt.outcome }}
           EVIDENCE_VALIDATION_OUTCOME: ${{ steps.validate_evidence.outcome }}
@@ -483,8 +719,18 @@ jobs:
         run: |
           set -euo pipefail
           failures=()
-          if [[ "$FAST_LANE_OUTCOME" != "success" ]]; then
-            failures+=("fast_lane:$FAST_LANE_OUTCOME")
+          if [[ "$FAST_LANE_RESULT" != "success" ]]; then
+            failures+=("fast_lane:$FAST_LANE_RESULT")
+          fi
+          if [[ "$GOV_TESTS_REQUIRED" == "true" ]]; then
+            if [[ "$GOV_TESTS_RESULT" != "success" ]]; then
+              failures+=("governance_tests:$GOV_TESTS_RESULT")
+            fi
+            if [[ "$GOV_COVERAGE_OUTCOME" != "success" ]]; then
+              failures+=("governance_coverage:$GOV_COVERAGE_OUTCOME")
+            fi
+          elif [[ "$GOV_TESTS_REQUIRED" != "false" ]]; then
+            failures+=("governance_tests_required:$GOV_TESTS_REQUIRED")
           fi
           if [[ "$TERMINAL_OUTCOME" != "success" ]]; then
             failures+=("terminal:$TERMINAL_OUTCOME")

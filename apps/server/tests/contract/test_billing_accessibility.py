@@ -54,8 +54,9 @@ def render_subscription_state_args(**context):
     return render_subscription_state(context)
 
 
-@pytest.mark.browser
-def test_billing_keyboard_focus_and_error_recovery_in_browser(tmp_path):
+@pytest.fixture(scope="module")
+def billing_accessibility_fixtures(tmp_path_factory):
+    tmp_path = tmp_path_factory.mktemp("billing-accessibility")
     from twobrain_rec_server.billing.catalog import plan_descriptor
     from twobrain_rec_server.cabinet.web_routes.billing import _annual_saving_label
 
@@ -566,12 +567,22 @@ def test_billing_keyboard_focus_and_error_recovery_in_browser(tmp_path):
         "admin/base.html", page_title="Администрирование",
         view=SimpleNamespace(navigation=admin_navigation(active="overview")),
     ), encoding="utf-8")
+    return fixture, admin_fixture
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    "section",
+    ("admin", "period", "renewal", "cancel", "copy", "pages-0", "pages-1", "pages-2", "pages-3", "forms"),
+)
+def test_billing_keyboard_focus_and_error_recovery_in_browser(billing_accessibility_fixtures, section):
+    fixture, admin_fixture = billing_accessibility_fixtures
     script = Path(__file__).parents[1] / "browser/billing-accessibility.test.cjs"
     result = subprocess.run(
-        ["node", str(script), str(fixture), str(admin_fixture)],
+        ["node", str(script), str(fixture), str(admin_fixture), f"--section={section}"],
         capture_output=True,
         text=True,
-        timeout=900,  # браузерная проверка идёт ~2 минуты одна и больше 5 на загруженном раннере
+        timeout=300,
     )
     assert result.returncode == 0, result.stdout + result.stderr
 

@@ -37,7 +37,9 @@ def test_governance_workflow_contract() -> None:
     # spawn real bash/pytest subprocesses. On a slow hosted runner the complete
     # set crossed the old hour limit and the job was cancelled; the checks stay
     # the same, only the budget is larger.
-    assert workflow["jobs"]["governance-fast"]["timeout-minutes"] == "90"
+    assert workflow["jobs"]["governance-fast-lane"]["timeout-minutes"] == "90"
+    assert workflow["jobs"]["governance-tests"]["strategy"]["matrix"]["shard"] == ["0", "1", "2", "3"]
+    assert workflow["jobs"]["governance-fast"]["timeout-minutes"] == "15"
 
 
 @pytest.fixture
@@ -247,7 +249,7 @@ def test_governance_workflow_isolates_text_from_required_code_checks() -> None:
     workflow = yaml.load(source, Loader=yaml.BaseLoader)
     assert "concurrency" not in workflow
     job = workflow["jobs"]["governance-fast"]
-    assert job["needs"] == "scope"
+    assert job["needs"] == ["scope", "governance-fast-lane", "governance-tests"]
     assert job["if"] == "${{ always() }}"
     assert job["name"] == "governance-fast"
     assert "github.run_id" in job["concurrency"]["group"]
@@ -291,6 +293,8 @@ def test_actual_governance_text_path_propagates_proof_result_without_new_receipt
         "needs.scope.outputs.text_only == 'true'": True,
         "needs.scope.outputs.text_only == 'false'": False,
         "always() && needs.scope.outputs.text_only == 'false'": False,
+        "always() && needs.scope.outputs.text_only == 'false' && needs.governance-fast-lane.result == 'success'": False,
+        "always() && needs.scope.outputs.text_only == 'false' && needs.scope.outputs.governance_tests_required == 'true' && needs.governance-tests.result == 'success'": False,
         "github.event_name == 'merge_group' && needs.scope.outputs.text_only == 'false'": False,
     }
     selected = [step for step in steps if conditions[step.get('if', '').replace('${{', '').replace('}}', '').strip()]]
@@ -404,6 +408,8 @@ def test_actual_terminal_receipt_preserves_known_job_failure(tmp_path, job_statu
         ["bash", "-c", terminal["run"]], cwd=tmp_path, capture_output=True, text=True, timeout=10,
         env={**os.environ, "GITHUB_EVENT_PATH": str(event), "RUNNER_TEMP": str(runner_temp),
              "GITHUB_OUTPUT": str(output), "EVENT_NAME": "pull_request", "JOB_STATUS": job_status,
+             "FAST_LANE_RESULT": "success", "GOV_TESTS_REQUIRED": "false",
+             "GOV_TESTS_RESULT": "skipped", "GOV_COVERAGE_OUTCOME": "skipped",
              "GRAF_CI_REQUESTED_SHA": sha, "RUN_ID": "25",
              "GRAF_CI_EVIDENCE_PATH": str(local) if discovery == "configured" else "missing.json"},
     )
@@ -455,7 +461,7 @@ def test_governance_workflow_self_test() -> None:
 
 @pytest.mark.parametrize("workflow_name,job_name", [
     ("release-full", "server-parallel"),
-    ("governance-fast", "governance-fast"),
+    ("governance-fast", "governance-fast-lane"),
 ])
 @pytest.mark.parametrize("tools_state", [
     "working", "missing-ffmpeg", "missing-ffprobe", "update-failed", "install-failed",

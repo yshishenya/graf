@@ -71,8 +71,11 @@ def validate(path: Path) -> list[str]:
         errors.append("checkout ref must bind pull-request, merge-group, and manual exact SHA identities")
     for invariant in (
         "scripts/ci-pr-scope.py",
+        "scripts/run-governance-shard.py",
+        "governance_tests_required",
+        "GRAF_SKIP_GOVERNANCE_TESTS",
         "needs: scope",
-        "name: governance-fast\n    needs: scope\n    if: ${{ always() }}",
+        "name: governance-fast\n    needs: [scope, governance-fast-lane, governance-tests]\n    if: ${{ always() }}",
         "needs.scope.outputs.text_only != 'false' && format('text-or-unresolved-{0}', github.run_id)",
         '[[ "$SCOPE_RESULT" == success && ( "$TEXT_ONLY" == true || "$TEXT_ONLY" == false ) ]]',
         "--reuse-component governance-fast",
@@ -131,6 +134,7 @@ def validate(path: Path) -> list[str]:
     for action, expected in {
         "checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
         "upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+        "download-artifact": "9000827ccba6bdab643e8b6fd33ac0654aef8333",
     }.items():
         for actual in re.findall(rf"uses:\s*actions/{action}@([^\s#]+)", text):
             if actual != expected:
