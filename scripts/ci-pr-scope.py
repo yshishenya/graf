@@ -26,28 +26,86 @@ def text_only(event: dict) -> bool:
 
 
 # Release, CI and deploy tooling that the desktop build and its tests never read. The two
-# files below are read by them, so a change there still runs the native job. A test
+# files below are read by macOS tests, so a change there still runs the macOS job. A test
 # (tests/governance/test_pr_scope.py) scans the Swift sources and fails when they start to
-# read anything else from these directories, so this list cannot silently go stale.
+# read anything else from these directories (or from apps/server/), so this list cannot
+# silently go stale.
 TOOLING_DIRECTORIES = ("scripts/", "infra/scripts/", "tests/governance/")
 TOOLING_READ_BY_NATIVE = frozenset({"scripts/check_notification_retirement.py", "infra/scripts/dev-harness.sh"})
+TOOLING_READ_BY_WINDOWS = frozenset({"scripts/validate-windows-pr-junit.py"})
+WINDOWS_WORKFLOWS = frozenset({
+    ".github/workflows/windows-pr.yml",
+    ".github/workflows/windows-store-package.yml",
+    ".github/workflows/windows-store-release.yml",
+    ".github/workflows/windows-store-status.yml",
+    ".github/workflows/windows-tester-build.yml",
+})
+NON_WINDOWS_WORKFLOWS = frozenset({
+    ".github/workflows/governance-fast.yml",
+    ".github/workflows/macos-diagnostic.yml",
+    ".github/workflows/macos-pr.yml",
+    ".github/workflows/master-full.yml",
+    ".github/workflows/pr-metadata.yml",
+    ".github/workflows/release-full.yml",
+})
+
+
+def _has_unsafe_path_syntax(path: str) -> bool:
+    return any(ord(char) < 32 for char in path) or ".." in path.split("/")
+
+
+def _is_shared_independent(path: str) -> bool:
+    if (path in {"README.md", "CONTRIBUTING.md", "AGENTS.md", "CHANGELOG.md"}
+            or (path.startswith(("docs/", "specs/")) and path.endswith(".md"))
+            or re.fullmatch(r"changes/(?:unreleased|releases/v[^/]+)/F\d+\.yaml", path)):
+        return True
+    # Explicit independent server surfaces only; API, shared models/migrations,
+    # contracts and newly introduced paths continue to fail closed.
+    return path.startswith((
+        "apps/server/src/twobrain_rec_server/public/",
+        "apps/server/src/twobrain_rec_server/billing/",
+        "apps/server/tests/",
+    ))
+
+
+def macos_required(paths: list[str]) -> bool:
+    def independent(path: str) -> bool:
+        if _has_unsafe_path_syntax(path):
+            return False
+        if path.startswith(TOOLING_DIRECTORIES) and path not in TOOLING_READ_BY_NATIVE:
+            return True
+        if _is_shared_independent(path):
+            return True
+        # Windows-only app sources and workflows never affect macOS Swift builds/tests.
+        return path.startswith("apps/windows/") or path in WINDOWS_WORKFLOWS
+    return not paths or not all(independent(path) for path in paths)
+
+
+def windows_required(paths: list[str]) -> bool:
+    def independent(path: str) -> bool:
+        if _has_unsafe_path_syntax(path):
+            return False
+        if path.startswith(TOOLING_DIRECTORIES) and path not in TOOLING_READ_BY_WINDOWS:
+            return True
+        if _is_shared_independent(path):
+            return True
+        # macOS-only sources, QA/contract fixtures, server cabinet templates/assets
+        # (read by macOS WebView tests, not by windows-pr CTest targets), and
+        # non-Windows workflows never affect windows-pr.
+        return (
+            path.startswith((
+                "apps/macos/",
+                "tests/macos/",
+                "qa/macos/",
+                "apps/server/src/twobrain_rec_server/cabinet/",
+            ))
+            or path in NON_WINDOWS_WORKFLOWS
+        )
+    return not paths or not all(independent(path) for path in paths)
 
 
 def native_required(paths: list[str]) -> bool:
-    def independent(path: str) -> bool:
-        if any(ord(char) < 32 for char in path):
-            return False
-        if path.startswith(TOOLING_DIRECTORIES) and ".." not in path.split("/") and path not in TOOLING_READ_BY_NATIVE:
-            return True
-        if (path in {"README.md", "CONTRIBUTING.md", "AGENTS.md", "CHANGELOG.md"}
-                or (path.startswith(("docs/", "specs/")) and path.endswith(".md"))
-                or re.fullmatch(r"changes/(?:unreleased|releases/v[^/]+)/F\d+\.yaml", path)):
-            return True
-        # Explicit independent server modules only; API, cabinet, shared and
-        # newly introduced paths continue to exercise the desktop contracts.
-        return (path.startswith("apps/server/src/twobrain_rec_server/billing/")
-                or bool(re.fullmatch(r"apps/server/tests/(?:unit|integration|contract)/test_billing[^/]*\.py", path)))
-    return not paths or not all(independent(path) for path in paths)
+    return macos_required(paths) or windows_required(paths)
 
 
 def resolve(event: dict, event_name: str) -> dict:
@@ -70,9 +128,13 @@ def resolve(event: dict, event_name: str) -> dict:
             "git", "diff", "--no-ext-diff", "--no-textconv", "--name-only", "--no-renames", "-z", f"{base}...{head}",
         ], stderr=subprocess.DEVNULL).decode("utf-8", errors="surrogateescape").split("\0")
         paths = [path for path in paths if path]
+    macos = macos_required(paths)
+    windows = windows_required(paths)
     result.update(
         text_only=event_name == "pull_request" and text_only(event),
-        native_required=native_required(paths),
+        macos_required=macos,
+        windows_required=windows,
+        native_required=macos or windows,
         paths_digest=hashlib.sha256("\0".join(paths).encode("utf-8", errors="surrogateescape")).hexdigest(),
     )
     return result

@@ -92,11 +92,17 @@ def proof_identity(pr, repository, base, workflow, run, proof):
             f"{workflow}: stale or mixed head/base")
 
 
+def macos_scope_required(proof):
+    return proof["macos_required"] if "macos_required" in proof else proof["native_required"]
+
+
 def scope_identity(pr, repository, base, workflow, run, proof):
     proof_identity(pr, repository, base, workflow, run, proof)
     require(proof.get("repository") == repository and proof.get("event_name") == "pull_request"
             and proof.get("pull_request_numbers") == [pr["number"]]
             and type(proof.get("text_only")) is bool and type(proof.get("native_required")) is bool
+            and ("macos_required" not in proof or type(proof["macos_required"]) is bool)
+            and ("windows_required" not in proof or type(proof["windows_required"]) is bool)
             and re.fullmatch(r"[0-9a-f]{64}", proof.get("paths_digest", "")), "unverified text-only/native scope")
     job_result(run, "Determine code scope" if workflow == "governance-fast" else "Determine native scope")
 
@@ -115,7 +121,7 @@ def validate_source(pr, repository, base, workflow, run, proof):
         require(workflow == "macos-pr", "unknown source component")
         scope_identity(pr, repository, base, workflow, run, proof)
         require(proof["text_only"] is False, "text result cannot be native source proof")
-        job_result(run, "Swift build and tests", "success" if proof["native_required"] else "skipped")
+        job_result(run, "Swift build and tests", "success" if macos_scope_required(proof) else "skipped")
 
 
 def reference(run, proof):
@@ -685,7 +691,8 @@ def reuse(repository, event, workflow, run_id, attempt, *, wait_seconds=0):
     own["jobs"] = api(repository, f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", pages_key="jobs")
     own_scope = run_scope(repository, workflow, pr, scope["base_sha"], own)
     require(own_scope is not None and own_scope["text_only"] is True
-            and all(own_scope[key] == scope[key] for key in ("paths_digest", "native_required")),
+            and all(own_scope[key] == scope[key] for key in ("paths_digest", "native_required"))
+            and macos_scope_required(own_scope) == macos_scope_required(scope),
             "current run has no verified text scope")
     deadline = time.monotonic() + wait_seconds
     while True:
@@ -698,7 +705,8 @@ def reuse(repository, event, workflow, run_id, attempt, *, wait_seconds=0):
             time.sleep(min(15, remaining))
             continue
         if workflow == "macos-pr":
-            require(all(source[1][key] == own_scope[key] for key in ("paths_digest", "native_required")),
+            require(source[1]["paths_digest"] == own_scope["paths_digest"]
+                    and macos_scope_required(source[1]) == macos_scope_required(own_scope),
                     "native source scope differs from current diff")
         # Recheck the source after artifact validation; the PR can stay unchanged
         # while a new attempt invalidates the just-validated source proof.
