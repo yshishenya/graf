@@ -492,13 +492,35 @@ start_minio() {
     *) printf 'Unsupported disposable PostgreSQL image architecture.\n' >&2; exit 1 ;;
   esac
   binary="$(cd "$metadata_directory" && pwd -P)/minio"
-  curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    --connect-timeout 10 --max-time 120 --max-filesize "$binary_bytes" --output "$binary" \
-    "https://github.com/minio/minio/releases/download/$release/minio.linux-$arch.$release"
+  local minio_cache_dir="${GRAF_CI_MINIO_CACHE-$HOME/.cache/graf-ci-minio}"
+  local cached_binary=""
+  local cache_hit=false
+  if [[ -n "$minio_cache_dir" ]]; then
+    cached_binary="$minio_cache_dir/minio.linux-$arch.$release"
+    if [[ -f "$cached_binary" && ! -L "$cached_binary" ]] \
+      && [[ "$(wc -c < "$cached_binary" | awk '{ print $1 }')" == "$binary_bytes" ]] \
+      && [[ "$(shasum -a 256 "$cached_binary" | awk '{ print $1 }')" == "$binary_sha" ]] \
+      && cp "$cached_binary" "$binary"; then
+      cache_hit=true
+    fi
+  fi
+  if [[ "$cache_hit" != true ]]; then
+    curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+      --connect-timeout 10 --max-time 120 --max-filesize "$binary_bytes" --output "$binary" \
+      "https://github.com/minio/minio/releases/download/$release/minio.linux-$arch.$release"
+  fi
   if [[ "$(wc -c < "$binary" | awk '{ print $1 }')" != "$binary_bytes" ]] \
     || [[ "$(shasum -a 256 "$binary" | awk '{ print $1 }')" != "$binary_sha" ]]; then
     printf 'Disposable MinIO binary size or SHA256 mismatch.\n' >&2
     exit 1
+  fi
+  if [[ "$cache_hit" != true && -n "$cached_binary" ]]; then
+    if mkdir -p "$minio_cache_dir" 2>/dev/null; then
+      local cache_tmp="$cached_binary.tmp.$$"
+      if cp "$binary" "$cache_tmp" 2>/dev/null; then
+        mv -f "$cache_tmp" "$cached_binary" 2>/dev/null || rm -f "$cache_tmp"
+      fi
+    fi
   fi
   chmod 0555 "$binary"
   minio_owner="$(openssl rand -hex 16)"

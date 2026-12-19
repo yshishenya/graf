@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import textwrap
@@ -106,7 +105,7 @@ def test_the_fast_lane_installs_ffmpeg_only_through_the_script():
 def test_the_full_check_installs_ffmpeg_only_through_the_script():
     jobs = yaml.load((ROOT / '.github/workflows/release-full.yml').read_text(), Loader=yaml.BaseLoader)['jobs']
     steps = [step for job in jobs.values() for step in job.get('steps', []) if step.get('name') == 'Prepare pinned browser test resources']
-    assert len(steps) == 2
+    assert len(steps) == 1
     for step in steps:
         lines = [line.strip() for line in step['run'].splitlines() if line.strip()]
         assert lines.index('source infra/scripts/prepare-ci-apt.sh') < lines.index('source infra/scripts/install-ci-ffmpeg.sh')

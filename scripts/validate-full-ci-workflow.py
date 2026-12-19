@@ -18,18 +18,11 @@ FORBIDDEN = (
 )
 
 SERVER_JOBS = ("server-static", "server-phases", "server-parallel")
-SHARD_COUNT = 8
+SHARD_COUNT = 12
 RESULT_FILES = (
     "server-static-result.json",
     "server-phases-result.json",
-    "server-shard-0-result.json",
-    "server-shard-1-result.json",
-    "server-shard-2-result.json",
-    "server-shard-3-result.json",
-    "server-shard-4-result.json",
-    "server-shard-5-result.json",
-    "server-shard-6-result.json",
-    "server-shard-7-result.json",
+    *(f"server-shard-{index}-result.json" for index in range(SHARD_COUNT)),
     "macos-result.json",
 )
 # The parts may only prove completeness together, so the aggregating job must
@@ -82,7 +75,7 @@ def validate(path: Path) -> list[str]:
         "reservation job": r"(?ms)^\s*reserve:\s*\n.*?actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
         "artifact lookup": r"actions/artifacts",
         "server static job": r"(?ms)^\s*server-static:\s*\n.*?runs-on:\s*ubuntu-latest",
-        "shard matrix": r"(?ms)^\s*server-parallel:\s*\n.*?matrix:\s*\n\s*shard:\s*\[\s*0\s*,\s*1\s*,\s*2\s*,\s*3\s*,\s*4\s*,\s*5\s*,\s*6\s*,\s*7\s*\]",
+        "shard matrix": rf"(?ms)^\s*server-parallel:\s*\n.*?matrix:\s*\n\s*shard:\s*\[\s*{r'\s*,\s*'.join(str(index) for index in range(SHARD_COUNT))}\s*\]",
         "macOS job": r"(?ms)^\s*macos-full:\s*\n.*?runs-on:\s*macos-15",
         "aggregate job": r"(?ms)^\s*aggregate:\s*\n.*?needs:\s*\[?reserve.*?server-static.*?server-phases.*?server-parallel.*?macos-full",
         "exact checkout": r"ref:\s*\$\{\{\s*inputs\.requested_sha\s*\}\}",
@@ -239,7 +232,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: GRAF_TEST_WORKERS=4 bash apps/server/scripts/run_local_postgres_tests.sh --focused --partitioned --phases parallel --shard ${{ matrix.shard }}/{{SHARD_COUNT}} -q
@@ -269,7 +262,7 @@ jobs:
       - run: |
           python3 - "$component_dir" <<'PY'
           by_name = {path.name: path for path in root.rglob("*") if path.is_file()}
-          for index in range(8):
+          for index in range(12):
               full_path = by_name.get(f"parallel-full-nodeids-{index}.txt")
               shard_path = by_name.get(f"shard-nodeids-{index}.txt")
               if full_path is None or shard_path is None:
@@ -288,6 +281,8 @@ jobs:
                          "server-shard-2-result.json", "server-shard-3-result.json",
                          "server-shard-4-result.json", "server-shard-5-result.json",
                          "server-shard-6-result.json", "server-shard-7-result.json",
+                         "server-shard-8-result.json", "server-shard-9-result.json",
+                         "server-shard-10-result.json", "server-shard-11-result.json",
                          "macos-result.json"):
               printf '%s\\n' "$result"
       - run: python3 scripts/emit-ci-evidence.py --authoritative-full --component-sha server=${{ inputs.requested_sha }} --skipped-gate [] --artifact "parallel-full-nodeids-0=$component_dir/test-timings/parallel-full-nodeids-0.txt" --artifact "shard-nodeids-0=$component_dir/test-timings/shard-nodeids-0.txt"

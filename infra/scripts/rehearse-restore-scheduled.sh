@@ -21,14 +21,13 @@
 # Without `--backup-reference` the script asks the production host for the
 # newest directory under `<deploy path>/backups/` and rehearses that one.
 #
-# Why the GitHub schedule cannot do this by itself yet
-# --------------------------------------------------
+# Why this runs on the host or from a workstation
+# -----------------------------------------------
 # No workflow in this repository has production host access: every job runs on
 # GitHub-hosted runners, no workflow uses SSH, and Actions has no deploy key.
-# `.github/workflows/backup-restore-rehearsal.yml` therefore fails closed with
-# `reason=production_host_ssh_secret_missing` until the operator provisions
-# `PROD_SSH_HOST`, `PROD_SSH_USER`, `PROD_SSH_KEY` and `PROD_SSH_KNOWN_HOSTS`.
-# Until then the weekly run is the reminder and this script is the real check.
+# Recurring restore verification runs directly on the host via systemd timers
+# (`graf-restore-rehearsal.timer` / `hetzner-restic-verify.timer`), and this
+# script runs the same check on demand from a workstation.
 #
 # The rehearsal itself is non-destructive: it restores into a temporary
 # database and a temporary bucket and drops both afterwards.

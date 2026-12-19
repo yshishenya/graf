@@ -91,8 +91,8 @@ Local CD does not store production secrets in GitHub.
 Проверка восстановления больше не входит в каждую выкатку: она разворачивает
 всю базу и всё объектное хранилище во временные цели и занимала заметную часть
 времени релиза. Резервная копия в релизе остаётся обязательной
-(`infra/scripts/backup-rec-stack.sh`), а сама проверка идёт по расписанию — раз
-в неделю в `.github/workflows/backup-restore-rehearsal.yml` и вручную:
+(`infra/scripts/backup-rec-stack.sh`), а сама проверка идёт по расписанию на
+прод-хосте (`graf-restore-rehearsal.timer` / `hetzner-restic-verify.timer`) и вручную:
 
 ```sh
 infra/scripts/rehearse-restore-scheduled.sh --dry-run
@@ -105,10 +105,7 @@ infra/scripts/rehearse-restore-scheduled.sh --execute
 `docs/runbooks/backup-retention.md`.
 
 Запускать нужно с рабочей станции, у которой уже есть SSH-доступ к прод-хосту,
-как у `cd-remote.sh`: у GitHub Actions доступа к прод-хосту нет, поэтому
-запланированный workflow закрывается отказом с
-`reason=production_host_ssh_secret_missing`, пока не заданы секреты
-`PROD_SSH_HOST`, `PROD_SSH_USER`, `PROD_SSH_KEY`, `PROD_SSH_KNOWN_HOSTS`.
+как у `cd-remote.sh`: у GitHub Actions доступа к прод-хосту нет.
 Сама проверка не разрушительная: временная база и временный бакет удаляются
 после прогона.
 

@@ -22,6 +22,7 @@ RESERVE = "reserve candidate"
 AGGREGATE = "aggregate authoritative Full CI"
 GATE_STEP = "Require all component jobs to pass"
 SHARD = "Ubuntu postgres parallel shard"
+SHARD_COUNT = 12
 SINGLE_JOBS = (
     RESERVE,
     AGGREGATE,
@@ -298,9 +299,12 @@ def classify(jobs, annotations):
     verdicts = [classify_job(j, annotations.get(j["id"])) for j in failed]
     names = Counter(j["name"] for j in jobs)
     singles = Counter(SINGLE_JOBS)
-    # Some displays disambiguate the matrix names; either way require all eight
-    # distinct job IDs. Never count eight copies of an indexed shard as eight shards.
-    if names not in (singles + Counter({SHARD: 8}), singles + Counter(f"{SHARD} ({i})" for i in range(8))):
+    # Some displays disambiguate the matrix names; either way require all twelve
+    # distinct job IDs. Never count twelve copies of an indexed shard as twelve shards.
+    if names not in (
+        singles + Counter({SHARD: SHARD_COUNT}),
+        singles + Counter(f"{SHARD} ({i})" for i in range(SHARD_COUNT)),
+    ):
         return verdicts, "incomplete_job_set"
     if any(v.reason == "data_unavailable" for v in verdicts):
         return verdicts, "data_unavailable"
