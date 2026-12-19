@@ -766,21 +766,25 @@ PY
   fi
 
   if [[ "$effective_mode" == "full" || "$has_governance_tests" -eq 1 || "$has_infra" -eq 1 ]]; then
-    # The suite spawns subprocesses per case; xdist keeps the required gate
-    # bounded.  A local environment without xdist still runs the same suite
-    # serially instead of failing the lane.
-    governance_pytest=(pytest -q)
-    if pytest_supports_xdist; then
-      governance_pytest+=(-n 4)
-    else
-      printf 'governance_tests_parallel=serial reason=pytest-xdist_unavailable\n'
-      # The hosted toolchain pins xdist, so serial execution there means the pin
-      # drifted; make that visible in the run summary instead of passing silently.
-      if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-        printf '::warning title=governance tests run serially::pytest-xdist is not available on this hosted runner\n'
+    if [[ "$effective_mode" == "full" || "${GRAF_SKIP_GOVERNANCE_TESTS:-}" != "1" ]]; then
+      # The suite spawns subprocesses per case; xdist keeps the required gate
+      # bounded.  A local environment without xdist still runs the same suite
+      # serially instead of failing the lane.
+      governance_pytest=(pytest -q)
+      if pytest_supports_xdist; then
+        governance_pytest+=(-n 4)
+      else
+        printf 'governance_tests_parallel=serial reason=pytest-xdist_unavailable\n'
+        # The hosted toolchain pins xdist, so serial execution there means the pin
+        # drifted; make that visible in the run summary instead of passing silently.
+        if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+          printf '::warning title=governance tests run serially::pytest-xdist is not available on this hosted runner\n'
+        fi
       fi
+      run_step "governance tests" "${governance_pytest[@]}" tests/governance || return $?
+    else
+      printf 'governance_tests=delegated_to_workflow_matrix\n'
     fi
-    run_step "governance tests" "${governance_pytest[@]}" tests/governance || return $?
     run_step "portable harness self-test" env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=harness/src \
       python3 -c 'from dev_harness.validators import self_test; raise SystemExit(self_test())' || return $?
   fi

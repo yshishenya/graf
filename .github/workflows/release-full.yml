@@ -229,11 +229,11 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  server-phases:
-    name: Ubuntu postgres strict and performance
+  server-strict:
+    name: Ubuntu postgres strict
     needs: reserve
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 45
     env:
       CANDIDATE_ID: ${{ inputs.candidate_id }}
       REQUESTED_SHA: ${{ inputs.requested_sha }}
@@ -279,50 +279,33 @@ jobs:
           path: ~/.cache/graf-ci-minio
           key: ${{ runner.os }}-${{ runner.arch }}-minio-RELEASE.2025-05-24T17-08-30Z
 
-      - name: Install frozen test toolchain
+      - name: Install lightweight test toolchain
         shell: bash
-        env:
-          SPECIFY_CLI_VERSION: "1.0.7"
-          SPEC_KIT_REF: fe1d00e3ccaf495880aaf90fb0e17679e82f065b
-          SPECKIT_BOOTSTRAP_SHA256: d6b0bee447aa62aa97b04c5aba081360e166bed240049fdbfd269ff8ca494aaf
         run: |
           set -euo pipefail
-          venv_dir="$RUNNER_TEMP/graf-specify-venv"
+          venv_dir="$RUNNER_TEMP/graf-test-venv"
           python3 -m venv "$venv_dir"
           "$venv_dir/bin/python" -m pip install --disable-pip-version-check \
-            "specify-cli @ git+https://github.com/github/spec-kit.git@${SPEC_KIT_REF}" \
             "pytest==9.1.1" \
             "pytest-xdist==3.8.0" \
             "uv==0.11.28"
-          bin_dir="$RUNNER_TEMP/graf-bin"
-          mkdir -p "$bin_dir"
-          curl --fail --location --silent --show-error \
-            "https://github.com/yshishenya/speckit-bootstrap/releases/download/v0.9.10/speckit-bootstrap" \
-            --output "$bin_dir/speckit-bootstrap"
-          printf '%s  %s\n' "$SPECKIT_BOOTSTRAP_SHA256" "$bin_dir/speckit-bootstrap" | sha256sum --check --status -
-          chmod 0755 "$bin_dir/speckit-bootstrap"
           {
             printf '%s\n' "$venv_dir/bin"
-            printf '%s\n' "$bin_dir"
             printf '%s\n' "$HOME/.local/bin"
           } >> "$GITHUB_PATH"
-          export PATH="$venv_dir/bin:$bin_dir:$HOME/.local/bin:$PATH"
-          [[ "$(specify --version)" == "specify ${SPECIFY_CLI_VERSION}" ]]
-          speckit-bootstrap --version
 
-      - name: Run Ubuntu postgres strict and performance component
+      - name: Run Ubuntu postgres strict component
         env:
           GRAF_TEST_REPORT_DIR: ${{ runner.temp }}/test-timings
         shell: bash
         run: |
           set +e
-          result_path="$RUNNER_TEMP/server-phases-result.json"
+          result_path="$RUNNER_TEMP/server-strict-result.json"
           started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           (
             set -euo pipefail
-            GRAF_TEST_WORKERS=4 GRAF_PERFORMANCE_GATE=required \
-              bash apps/server/scripts/run_local_postgres_tests.sh \
-              --focused --partitioned --phases strict,performance -q
+            GRAF_TEST_WORKERS=4 bash apps/server/scripts/run_local_postgres_tests.sh \
+              --focused --partitioned --phases strict -q
             (cd apps/server && PYTHONPATH=src uv run python scripts/verify_rls_hardening.py)
           )
           component_status=$?
@@ -357,18 +340,144 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           archive: true
-          name: graf-test-timings-${{ inputs.requested_sha }}-${{ github.run_id }}-${{ github.run_attempt }}-phases
+          name: graf-test-timings-${{ inputs.requested_sha }}-${{ github.run_id }}-${{ github.run_attempt }}-strict
           path: ${{ runner.temp }}/test-timings/*.jsonl
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Upload metadata-only server phases result
+      - name: Upload metadata-only server strict result
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           archive: true
-          name: graf-full-component-server-${{ needs.reserve.outputs.artifact_key }}-${{ github.run_id }}-phases
-          path: ${{ runner.temp }}/server-phases-result.json
+          name: graf-full-component-server-${{ needs.reserve.outputs.artifact_key }}-${{ github.run_id }}-strict
+          path: ${{ runner.temp }}/server-strict-result.json
+          if-no-files-found: error
+          retention-days: 90
+
+  server-performance:
+    name: Ubuntu postgres performance
+    needs: reserve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CANDIDATE_ID: ${{ inputs.candidate_id }}
+      REQUESTED_SHA: ${{ inputs.requested_sha }}
+    steps:
+      - name: Checkout exact candidate SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.requested_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Configure fixture git identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Install production-compatible Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+
+      - name: Install Node for browser behavior tests
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          package-manager-cache: false
+          node-version: "22.23.4"
+
+      - name: Cache Python uv and pip caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/uv
+            ~/.cache/pip
+          key: ${{ runner.os }}-py313-uv-pip-${{ hashFiles('apps/server/uv.lock', 'apps/server/pyproject.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-py313-uv-pip-
+
+      - name: Cache disposable MinIO test binary
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/graf-ci-minio
+          key: ${{ runner.os }}-${{ runner.arch }}-minio-RELEASE.2025-05-24T17-08-30Z
+
+      - name: Install lightweight test toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          venv_dir="$RUNNER_TEMP/graf-test-venv"
+          python3 -m venv "$venv_dir"
+          "$venv_dir/bin/python" -m pip install --disable-pip-version-check \
+            "pytest==9.1.1" \
+            "pytest-xdist==3.8.0" \
+            "uv==0.11.28"
+          {
+            printf '%s\n' "$venv_dir/bin"
+            printf '%s\n' "$HOME/.local/bin"
+          } >> "$GITHUB_PATH"
+
+      - name: Run Ubuntu postgres performance component
+        env:
+          GRAF_TEST_REPORT_DIR: ${{ runner.temp }}/test-timings
+        shell: bash
+        run: |
+          set +e
+          result_path="$RUNNER_TEMP/server-performance-result.json"
+          started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          (
+            set -euo pipefail
+            GRAF_TEST_WORKERS=4 GRAF_PERFORMANCE_GATE=required \
+              bash apps/server/scripts/run_local_postgres_tests.sh \
+              --focused --partitioned --phases performance -q
+          )
+          component_status=$?
+          status=passed
+          if (( component_status != 0 )); then status=failed; fi
+          finished_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          python3 - "$result_path" "$status" "$started_at" "$finished_at" <<'PY'
+          import json
+          import os
+          import pathlib
+          import sys
+
+          path, status, started, finished = sys.argv[1:]
+          value = {
+              "schema_version": 1,
+              "component": "server",
+              "status": status,
+              "requested_sha": os.environ["REQUESTED_SHA"].lower(),
+              "observed_sha_start": os.environ["REQUESTED_SHA"].lower(),
+              "observed_sha_end": os.environ["REQUESTED_SHA"].lower(),
+              "run_id": os.environ["GITHUB_RUN_ID"],
+              "started_at": started,
+              "finished_at": finished,
+              "skipped_gates": [],
+          }
+          pathlib.Path(path).write_text(json.dumps(value, sort_keys=True) + "\n", encoding="utf-8")
+          PY
+          exit "$component_status"
+
+      - name: Upload safe test timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: true
+          name: graf-test-timings-${{ inputs.requested_sha }}-${{ github.run_id }}-${{ github.run_attempt }}-performance
+          path: ${{ runner.temp }}/test-timings/*.jsonl
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload metadata-only server performance result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: true
+          name: graf-full-component-server-${{ needs.reserve.outputs.artifact_key }}-${{ github.run_id }}-performance
+          path: ${{ runner.temp }}/server-performance-result.json
           if-no-files-found: error
           retention-days: 90
 
@@ -428,36 +537,20 @@ jobs:
           path: ~/.cache/graf-ci-minio
           key: ${{ runner.os }}-${{ runner.arch }}-minio-RELEASE.2025-05-24T17-08-30Z
 
-      - name: Install frozen test toolchain
+      - name: Install lightweight test toolchain
         shell: bash
-        env:
-          SPECIFY_CLI_VERSION: "1.0.7"
-          SPEC_KIT_REF: fe1d00e3ccaf495880aaf90fb0e17679e82f065b
-          SPECKIT_BOOTSTRAP_SHA256: d6b0bee447aa62aa97b04c5aba081360e166bed240049fdbfd269ff8ca494aaf
         run: |
           set -euo pipefail
-          venv_dir="$RUNNER_TEMP/graf-specify-venv"
+          venv_dir="$RUNNER_TEMP/graf-test-venv"
           python3 -m venv "$venv_dir"
           "$venv_dir/bin/python" -m pip install --disable-pip-version-check \
-            "specify-cli @ git+https://github.com/github/spec-kit.git@${SPEC_KIT_REF}" \
             "pytest==9.1.1" \
             "pytest-xdist==3.8.0" \
             "uv==0.11.28"
-          bin_dir="$RUNNER_TEMP/graf-bin"
-          mkdir -p "$bin_dir"
-          curl --fail --location --silent --show-error \
-            "https://github.com/yshishenya/speckit-bootstrap/releases/download/v0.9.10/speckit-bootstrap" \
-            --output "$bin_dir/speckit-bootstrap"
-          printf '%s  %s\n' "$SPECKIT_BOOTSTRAP_SHA256" "$bin_dir/speckit-bootstrap" | sha256sum --check --status -
-          chmod 0755 "$bin_dir/speckit-bootstrap"
           {
             printf '%s\n' "$venv_dir/bin"
-            printf '%s\n' "$bin_dir"
             printf '%s\n' "$HOME/.local/bin"
           } >> "$GITHUB_PATH"
-          export PATH="$venv_dir/bin:$bin_dir:$HOME/.local/bin:$PATH"
-          [[ "$(specify --version)" == "specify ${SPECIFY_CLI_VERSION}" ]]
-          speckit-bootstrap --version
 
       - name: Cache pinned browser binaries and npm cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -677,7 +770,7 @@ jobs:
   aggregate:
     name: aggregate authoritative Full CI
     if: always()
-    needs: [reserve, server-static, server-phases, server-parallel, macos-full]
+    needs: [reserve, server-static, server-strict, server-performance, server-parallel, macos-full]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -691,7 +784,8 @@ jobs:
           set -euo pipefail
           [[ "${{ needs.reserve.result }}" == success ]]
           [[ "${{ needs.server-static.result }}" == success ]]
-          [[ "${{ needs.server-phases.result }}" == success ]]
+          [[ "${{ needs.server-strict.result }}" == success ]]
+          [[ "${{ needs.server-performance.result }}" == success ]]
           [[ "${{ needs.server-parallel.result }}" == success ]]
           [[ "${{ needs.macos-full.result }}" == success ]]
 
@@ -723,7 +817,8 @@ jobs:
           root = pathlib.Path(sys.argv[1])
           expected = {
               "server-static-result.json": "server",
-              "server-phases-result.json": "server",
+              "server-strict-result.json": "server",
+              "server-performance-result.json": "server",
               "server-shard-0-result.json": "server",
               "server-shard-1-result.json": "server",
               "server-shard-2-result.json": "server",
@@ -803,7 +898,8 @@ jobs:
             --component-sha "server=$REQUESTED_SHA" \
             --component-sha "macos_app=$REQUESTED_SHA" \
             --artifact "server-static-result=$component_dir/server-static-result.json" \
-            --artifact "server-phases-result=$component_dir/server-phases-result.json" \
+            --artifact "server-strict-result=$component_dir/server-strict-result.json" \
+            --artifact "server-performance-result=$component_dir/server-performance-result.json" \
             --artifact "server-shard-0-result=$component_dir/server-shard-0-result.json" \
             --artifact "server-shard-1-result=$component_dir/server-shard-1-result.json" \
             --artifact "server-shard-2-result=$component_dir/server-shard-2-result.json" \

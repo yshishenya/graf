@@ -5,8 +5,9 @@ import os
 import re
 import subprocess
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -541,11 +542,152 @@ def isolated_cluster_container_name(database_url: str) -> str:
     return f"{ISOLATED_CLUSTER_CONTAINER_PREFIX}{suffix}"
 
 
+@dataclass(frozen=True)
+class WorkerIsolatedCluster:
+    owner_url: str
+    template_database: str
+    admin_url: str
+    metadata: dict[str, str]
+
+
+async def _clone_from_template(
+    admin_url: str,
+    template_db: str,
+    target_db: str,
+    connect_roles: tuple[str, ...] = (),
+) -> None:
+    _validate_loopback_postgres_url(admin_url, expected_database="postgres")
+    _validate_disposable_database_name(template_db)
+    _validate_disposable_database_name(target_db)
+    admin_connection = await asyncpg.connect(_asyncpg_url(admin_url))
+    try:
+        await _wait_for_no_connections(admin_connection, template_db)
+        quoted_target = _quoted_identifier(target_db)
+        quoted_template = _quoted_identifier(template_db)
+        await admin_connection.execute(
+            f"create database {quoted_target} template {quoted_template}"
+        )
+        if connect_roles:
+            quoted_roles = ", ".join(_quoted_identifier(role) for role in connect_roles)
+            await admin_connection.execute(
+                f"grant connect on database {quoted_target} to {quoted_roles}"
+            )
+    finally:
+        await admin_connection.close()
+
+
+async def _drop_database_by_admin_url(admin_url: str, database_name: str) -> None:
+    _validate_loopback_postgres_url(admin_url, expected_database="postgres")
+    _validate_disposable_database_name(database_name)
+    admin_connection = await asyncpg.connect(_asyncpg_url(admin_url))
+    try:
+        await admin_connection.execute(
+            f"drop database if exists {_quoted_identifier(database_name)} with (force)"
+        )
+    finally:
+        await admin_connection.close()
+
+
+def bootstrap_isolated_cluster_roles(database_url: str) -> dict[str, str]:
+    """Run runtime role bootstrap once on a worker-owned template database."""
+    from scripts import bootstrap_runtime_database_roles as bootstrap
+
+    parsed = make_url(database_url)
+    passwords = {
+        "TWOBRAIN_DB_OWNER_PASSWORD_FILE": parsed.password or "",
+        "TWOBRAIN_DB_APP_PASSWORD_FILE": uuid4().hex,
+        "TWOBRAIN_DB_MAINTENANCE_PASSWORD_FILE": uuid4().hex,
+        "TWOBRAIN_DB_MEDIA_PASSWORD_FILE": uuid4().hex,
+    }
+    with pytest.MonkeyPatch.context() as environment:
+        environment.setattr(bootstrap, "_read_secret", passwords.__getitem__)
+        for key, value in {"HOST": parsed.host, "PORT": str(parsed.port), "NAME": parsed.database}.items():
+            environment.setenv(f"TWOBRAIN_DB_{key}", value)
+        asyncio.run(bootstrap._bootstrap())
+    return passwords
+
+
+class WorkerClusterRegistry:
+    """Own at most one disposable PostgreSQL container per role profile per worker.
+
+    Every test receives a fresh database cloned via ``CREATE DATABASE ... TEMPLATE``
+    and dropped on teardown. Tests that mutate cluster-level roles, TLS, migrations
+    needing container exec, or bootstrap failure paths must keep using
+    ``postgres_isolated_cluster_database_url``.
+    """
+
+    def __init__(self) -> None:
+        self._stack = ExitStack()
+        self._clusters: dict[str, WorkerIsolatedCluster] = {}
+
+    def get_or_create(
+        self,
+        profile: str,
+        initializer: Callable[[str], dict[str, str]] | None = None,
+    ) -> WorkerIsolatedCluster:
+        cluster = self._clusters.get(profile)
+        if cluster is not None:
+            return cluster
+        url = self._stack.enter_context(isolated_postgres_cluster())
+        parsed = make_url(url)
+        admin_url = parsed.set(database="postgres").render_as_string(hide_password=False)
+        template_database = parsed.database or ""
+        metadata = initializer(url) if initializer is not None else {}
+        cluster = WorkerIsolatedCluster(
+            owner_url=url,
+            template_database=template_database,
+            admin_url=admin_url,
+            metadata=metadata,
+        )
+        self._clusters[profile] = cluster
+        return cluster
+
+    @contextmanager
+    def fresh_database(
+        self,
+        profile: str,
+        initializer: Callable[[str], dict[str, str]] | None = None,
+        *,
+        connect_roles: tuple[str, ...] = (),
+    ) -> Iterator[tuple[str, dict[str, str]]]:
+        cluster = self.get_or_create(profile, initializer)
+        # Distinct `_c_` prefix prevents isolated_cluster_container_name() from
+        # treating a shared worker cluster as a single-test container.
+        database_name = f"{TEST_DATABASE_PREFIX}c_{uuid4().hex}"
+        _validate_disposable_database_name(database_name)
+        asyncio.run(
+            _clone_from_template(
+                cluster.admin_url,
+                cluster.template_database,
+                database_name,
+                connect_roles,
+            )
+        )
+        try:
+            url = make_url(cluster.admin_url).set(database=database_name).render_as_string(hide_password=False)
+            yield url, cluster.metadata
+        finally:
+            asyncio.run(_drop_database_by_admin_url(cluster.admin_url, database_name))
+
+    def close(self) -> None:
+        self._stack.close()
+
+
 @pytest.fixture
 def postgres_isolated_cluster_database_url() -> Iterator[str]:
     """Own a cluster for proofs that create the fixed production role names."""
     with isolated_postgres_cluster() as url:
         yield url
+
+
+@pytest.fixture(scope="session")
+def postgres_worker_cluster_registry() -> Iterator[WorkerClusterRegistry]:
+    """Share migrated per-profile PostgreSQL containers within one pytest worker."""
+    registry = WorkerClusterRegistry()
+    try:
+        yield registry
+    finally:
+        registry.close()
 
 
 @contextmanager

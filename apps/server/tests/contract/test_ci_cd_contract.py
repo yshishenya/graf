@@ -155,6 +155,7 @@ main "$2"
             # This fixture owns its synthetic diff; explicit test overrides follow.
             "GRAF_CI_BASE_REF": "",
             "GRAF_PERFORMANCE_GATE": "auto",
+            "GRAF_SKIP_GOVERNANCE_TESTS": "0",
             "GRAF_TEST_CHANGED_FILES": changed_files,
             "GRAF_TEST_DIFF_AVAILABLE": str(diff_available).lower(),
             "GRAF_TEST_FAIL_STAGE": fail_stage,
@@ -971,7 +972,7 @@ def test_apt_jobs_use_supported_ubuntu() -> None:
                 callers.add((name, job_id))
                 assert job["runs-on"] == "ubuntu-24.04", (name, job_id, job["runs-on"])
     assert callers == {
-        ("governance-fast.yml", "governance-fast"),
+        ("governance-fast.yml", "governance-fast-lane"),
         ("release-full.yml", "server-parallel"),
     }
 
@@ -1007,7 +1008,7 @@ def test_release_full_keeps_history_for_the_jobs_whose_tests_need_it() -> None:
         return step["with"]["fetch-depth"]
 
     assert checkout_depth("reserve") == "1"
-    for job in ("server-static", "server-phases", "server-parallel", "macos-full"):
+    for job in ("server-static", "server-strict", "server-performance", "server-parallel", "macos-full"):
         assert checkout_depth(job) == "0", job
 
 
@@ -1020,7 +1021,7 @@ def test_release_full_splits_postgres_work_across_parallel_jobs() -> None:
     """
     jobs = release_full_jobs()
     assert set(jobs) == {
-        "reserve", "server-static", "server-phases", "server-parallel", "macos-full", "aggregate",
+        "reserve", "server-static", "server-strict", "server-performance", "server-parallel", "macos-full", "aggregate",
     }
 
     static = release_full_step_run(jobs, "server-static", "Run Ubuntu static and governance component")
@@ -1046,22 +1047,36 @@ def test_release_full_splits_postgres_work_across_parallel_jobs() -> None:
     )
     assert '"pytest-xdist==3.8.0"' in toolchain["run"]
 
-    phases = release_full_step_run(jobs, "server-phases", "Run Ubuntu postgres strict and performance component")
+    strict = release_full_step_run(jobs, "server-strict", "Run Ubuntu postgres strict component")
+    assert (
+        "GRAF_TEST_WORKERS=4 bash apps/server/scripts/run_local_postgres_tests.sh "
+        "--focused --partitioned --phases strict -q"
+    ) in strict
+    assert "verify_rls_hardening.py" in strict
+
+    performance = release_full_step_run(jobs, "server-performance", "Run Ubuntu postgres performance component")
     assert (
         "GRAF_TEST_WORKERS=4 GRAF_PERFORMANCE_GATE=required "
         "bash apps/server/scripts/run_local_postgres_tests.sh "
-        "--focused --partitioned --phases strict,performance -q"
-    ) in phases
-    assert "verify_rls_hardening.py" in phases
+        "--focused --partitioned --phases performance -q"
+    ) in performance
 
     assert not any(
         "ms-playwright" in str(step.get("with", {}).get("path", ""))
         for step in jobs["server-static"]["steps"]
     )
+    for job_name in ("server-strict", "server-performance"):
+        assert not any(
+            "prepare-ci-browser.py" in str(step.get("run", ""))
+            or "ms-playwright" in str(step.get("with", {}).get("path", ""))
+            or "specify-cli" in str(step.get("run", ""))
+            or "speckit-bootstrap" in str(step.get("run", ""))
+            for step in jobs[job_name]["steps"]
+        ), job_name
     assert not any(
-        "prepare-ci-browser.py" in str(step.get("run", ""))
-        or "ms-playwright" in str(step.get("with", {}).get("path", ""))
-        for step in jobs["server-phases"]["steps"]
+        "specify-cli" in str(step.get("run", ""))
+        or "speckit-bootstrap" in str(step.get("run", ""))
+        for step in jobs["server-parallel"]["steps"]
     )
 
     assert jobs["server-parallel"]["strategy"]["matrix"]["shard"] == [str(index) for index in range(12)]
@@ -1077,9 +1092,9 @@ def test_release_full_artifacts_and_aggregate_prove_shard_coverage() -> None:
     """Агрегатор обязан скачать все части и доказать, что они покрывают набор целиком."""
     jobs = release_full_jobs()
     assert jobs["aggregate"]["needs"] == [
-        "reserve", "server-static", "server-phases", "server-parallel", "macos-full",
+        "reserve", "server-static", "server-strict", "server-performance", "server-parallel", "macos-full",
     ]
-    for job in ("reserve", "server-static", "server-phases", "server-parallel", "macos-full"):
+    for job in ("reserve", "server-static", "server-strict", "server-performance", "server-parallel", "macos-full"):
         assert f"needs.{job}.result" in jobs["aggregate"]["steps"][0]["run"]
 
     uploads = [
@@ -1104,7 +1119,8 @@ def test_release_full_artifacts_and_aggregate_prove_shard_coverage() -> None:
     proof = release_full_step_run(jobs, "aggregate", "Validate component results and emit authoritative evidence")
     for marker in (
         "server-static-result.json",
-        "server-phases-result.json",
+        "server-strict-result.json",
+        "server-performance-result.json",
         "server-shard-0-result.json",
         "server-shard-3-result.json",
         "server-shard-7-result.json",
@@ -1539,12 +1555,13 @@ def test_github_full_workflow_is_manual_exact_sha_and_metadata_only() -> None:
     assert "graf-full-ci-${{ needs.reserve.outputs.artifact_key }}" in workflow
     assert 'result_path="$RUNNER_TEMP/server-static-result.json"' in workflow
     assert 'path: ${{ runner.temp }}/server-static-result.json' in workflow
-    assert 'result_path="$RUNNER_TEMP/server-phases-result.json"' in workflow
+    assert 'result_path="$RUNNER_TEMP/server-strict-result.json"' in workflow
+    assert 'result_path="$RUNNER_TEMP/server-performance-result.json"' in workflow
     assert 'result_path="$RUNNER_TEMP/server-shard-${{ matrix.shard }}-result.json"' in workflow
     assert 'result_path="$RUNNER_TEMP/macos-result.json"' in workflow
     assert 'path: ${{ runner.temp }}/macos-result.json' in workflow
     for result in (
-        "server-static-result.json", "server-phases-result.json",
+        "server-static-result.json", "server-strict-result.json", "server-performance-result.json",
         "server-shard-0-result.json", "server-shard-1-result.json",
         "server-shard-2-result.json", "server-shard-3-result.json",
         "macos-result.json",
@@ -1602,7 +1619,8 @@ def test_release_full_worker_count_stays_within_runner_support() -> None:
     jobs = release_full_jobs()
     requested = {}
     for job, name in (
-        ("server-phases", "Run Ubuntu postgres strict and performance component"),
+        ("server-strict", "Run Ubuntu postgres strict component"),
+        ("server-performance", "Run Ubuntu postgres performance component"),
         ("server-parallel", "Run Ubuntu postgres parallel shard component"),
     ):
         match = re.search(
@@ -1612,10 +1630,10 @@ def test_release_full_worker_count_stays_within_runner_support() -> None:
         assert match is not None, f"{job} должна задавать число потоков явно"
         requested[job] = int(match.group(1))
 
-    assert requested["server-phases"] == requested["server-parallel"], (
-        "обе релизные задачи с базой должны использовать одинаковое число потоков"
+    assert requested["server-strict"] == requested["server-performance"] == requested["server-parallel"], (
+        "все релизные задачи с базой должны использовать одинаковое число потоков"
     )
-    workers = requested["server-phases"]
+    workers = requested["server-strict"]
 
     assert 1 <= workers <= limit, (
         f"релизная задача просит {workers} потоков при допустимых 1–{limit}"

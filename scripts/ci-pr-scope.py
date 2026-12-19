@@ -33,6 +33,30 @@ def text_only(event: dict) -> bool:
 TOOLING_DIRECTORIES = ("scripts/", "infra/scripts/", "tests/governance/")
 TOOLING_READ_BY_NATIVE = frozenset({"scripts/check_notification_retirement.py", "infra/scripts/dev-harness.sh"})
 TOOLING_READ_BY_WINDOWS = frozenset({"scripts/validate-windows-pr-junit.py"})
+SERVER_TEST_FIXTURES_READ_BY_NATIVE = frozenset({
+    "apps/server/tests/fixtures/calendar_join_host_policy.json",
+})
+GOVERNANCE_TEST_PREFIXES = (
+    "scripts/",
+    "infra/scripts/",
+    "infra/server/",
+    "infra/dev/",
+    "infra/release/",
+    "harness/",
+    "tests/governance/",
+    "changes/unreleased/",
+    "docs/deployments/",
+    ".specify/",
+    ".github/",
+    "Dockerfile",
+    "docker-compose",
+)
+GOVERNANCE_TEST_FILES = frozenset({
+    "infra/docker-compose.yml",
+    "AGENTS.md",
+    "Makefile",
+    "pyproject.toml",
+})
 WINDOWS_WORKFLOWS = frozenset({
     ".github/workflows/windows-pr.yml",
     ".github/workflows/windows-store-package.yml",
@@ -72,6 +96,8 @@ def macos_required(paths: list[str]) -> bool:
     def independent(path: str) -> bool:
         if _has_unsafe_path_syntax(path):
             return False
+        if path in SERVER_TEST_FIXTURES_READ_BY_NATIVE:
+            return False
         if path.startswith(TOOLING_DIRECTORIES) and path not in TOOLING_READ_BY_NATIVE:
             return True
         if _is_shared_independent(path):
@@ -108,6 +134,17 @@ def native_required(paths: list[str]) -> bool:
     return macos_required(paths) or windows_required(paths)
 
 
+def governance_tests_required(paths: list[str]) -> bool:
+    if not paths:
+        return True
+    for path in paths:
+        if _has_unsafe_path_syntax(path):
+            return True
+        if path in GOVERNANCE_TEST_FILES or path.startswith(GOVERNANCE_TEST_PREFIXES):
+            return True
+    return False
+
+
 def resolve(event: dict, event_name: str) -> dict:
     spec = importlib.util.spec_from_file_location("ci_identity", Path(__file__).with_name("ci-event-identity.py"))
     identity = importlib.util.module_from_spec(spec)
@@ -130,11 +167,13 @@ def resolve(event: dict, event_name: str) -> dict:
         paths = [path for path in paths if path]
     macos = macos_required(paths)
     windows = windows_required(paths)
+    governance_tests = governance_tests_required(paths)
     result.update(
         text_only=event_name == "pull_request" and text_only(event),
         macos_required=macos,
         windows_required=windows,
         native_required=macos or windows,
+        governance_tests_required=governance_tests,
         paths_digest=hashlib.sha256("\0".join(paths).encode("utf-8", errors="surrogateescape")).hexdigest(),
     )
     return result

@@ -21,6 +21,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from scripts import bootstrap_runtime_database_roles as bootstrap
+from tests.fixtures.postgres_test_database import bootstrap_isolated_cluster_roles
 from tests.integration.test_rls_postgres_policies import _request_context, _seed_probe_rows
 from twobrain_rec_server.auth.account_merge import _lock_merge_domain_rows
 from twobrain_rec_server.config import get_settings
@@ -61,19 +62,11 @@ async def declare_operator(conn):
     await conn.execute(text("SELECT set_config('app.fair_use_evidence_reviewed', 'true', true)"))
 
 
-@pytest.fixture
-async def operator_case(postgres_isolated_cluster_database_url, monkeypatch):
-    url = make_url(postgres_isolated_cluster_database_url)
-    passwords = {
-        "TWOBRAIN_DB_OWNER_PASSWORD_FILE": url.password,
-        "TWOBRAIN_DB_APP_PASSWORD_FILE": uuid4().hex,
-        "TWOBRAIN_DB_MAINTENANCE_PASSWORD_FILE": uuid4().hex,
-        "TWOBRAIN_DB_MEDIA_PASSWORD_FILE": uuid4().hex,
-    }
+async def _build_operator_case(raw_url: str, passwords: dict[str, str], monkeypatch):
+    url = make_url(raw_url)
     monkeypatch.setattr(bootstrap, "_read_secret", passwords.__getitem__)
     for key, value in {"HOST": url.host, "PORT": str(url.port), "NAME": url.database}.items():
         monkeypatch.setenv(f"TWOBRAIN_DB_{key}", value)
-    await bootstrap._bootstrap()
     owner = create_async_engine(url)
     app = create_async_engine(url.set(username="twobrain_rec_app",
                                      password=passwords["TWOBRAIN_DB_APP_PASSWORD_FILE"]))
@@ -94,10 +87,46 @@ async def operator_case(postgres_isolated_cluster_database_url, monkeypatch):
         values = {"id": uuid4(), "workspace": ids["workspace_a"], "subject": ids["user_a"],
                   "evidence": "incident:synthetic-operator", "start": start,
                   "deadline": start + timedelta(hours=24)}
-        yield SimpleNamespace(owner=owner, app=app, maintenance=maintenance, ids=ids, values=values)
+        yield SimpleNamespace(owner=owner, app=app, maintenance=maintenance, ids=ids, values=values, url=raw_url)
     finally:
         for engine in (app, maintenance, owner):
             await engine.dispose()
+
+
+@pytest.fixture
+def operator_db(postgres_worker_cluster_registry):
+    # Fresh cloned database per test on the worker's bootstrapped cluster.
+    with postgres_worker_cluster_registry.fresh_database(
+        "bootstrapped",
+        bootstrap_isolated_cluster_roles,
+        connect_roles=("twobrain_rec_app", "twobrain_rec_maintenance", "twobrain_rec_media"),
+    ) as (raw_url, passwords):
+        yield raw_url, passwords
+
+
+@pytest.fixture
+async def operator_case(operator_db, monkeypatch):
+    raw_url, passwords = operator_db
+    async for case in _build_operator_case(raw_url, passwords, monkeypatch):
+        yield case
+
+
+@pytest.fixture
+async def isolated_operator_case(postgres_isolated_cluster_database_url, monkeypatch):
+    # Single-use cluster for proofs that alter cluster roles, membership, or global parameters.
+    url = make_url(postgres_isolated_cluster_database_url)
+    passwords = {
+        "TWOBRAIN_DB_OWNER_PASSWORD_FILE": url.password,
+        "TWOBRAIN_DB_APP_PASSWORD_FILE": uuid4().hex,
+        "TWOBRAIN_DB_MAINTENANCE_PASSWORD_FILE": uuid4().hex,
+        "TWOBRAIN_DB_MEDIA_PASSWORD_FILE": uuid4().hex,
+    }
+    monkeypatch.setattr(bootstrap, "_read_secret", passwords.__getitem__)
+    for key, value in {"HOST": url.host, "PORT": str(url.port), "NAME": url.database}.items():
+        monkeypatch.setenv(f"TWOBRAIN_DB_{key}", value)
+    await bootstrap._bootstrap()
+    async for case in _build_operator_case(postgres_isolated_cluster_database_url, passwords, monkeypatch):
+        yield case
 
 
 async def create_source(case):
@@ -133,8 +162,8 @@ async def source_snapshot(case):
     "ALTER TABLE public.fair_use_reviews DISABLE TRIGGER fair_use_audit_append",
     "ALTER ROLE twobrain_rec_fair_use_audit_writer BYPASSRLS",
 ])
-async def test_bootstrap_rejects_changed_policy_or_missing_index(operator_case, damage):
-    c = operator_case
+async def test_bootstrap_rejects_changed_policy_or_missing_index(isolated_operator_case, damage):
+    c = isolated_operator_case
     async with c.owner.begin() as conn:
         for statement in damage.split(";"):
             await conn.execute(text(statement))
@@ -630,11 +659,28 @@ async def test_audit_v1_rejects_malformed_envelopes_under_minimal_writer(operato
 
 
 @pytest.fixture
-async def operator_migrations(operator_case, postgres_isolated_cluster_database_url, monkeypatch):
+async def operator_migrations(operator_case, monkeypatch):
     server = Path(__file__).resolve().parents[2]
     config = Config(str(server / "alembic.ini"))
     config.set_main_option("script_location", str(server / "src/twobrain_rec_server/db/migrations"))
-    monkeypatch.setenv("TWOBRAIN_DATABASE_URL", postgres_isolated_cluster_database_url)
+    monkeypatch.setenv("TWOBRAIN_DATABASE_URL", operator_case.url)
+    get_settings.cache_clear()
+
+    async def migrate(direction, target):
+        await asyncio.to_thread(getattr(command, direction), config, target)
+
+    try:
+        yield migrate
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.fixture
+async def isolated_operator_migrations(isolated_operator_case, monkeypatch):
+    server = Path(__file__).resolve().parents[2]
+    config = Config(str(server / "alembic.ini"))
+    config.set_main_option("script_location", str(server / "src/twobrain_rec_server/db/migrations"))
+    monkeypatch.setenv("TWOBRAIN_DATABASE_URL", isolated_operator_case.url)
     get_settings.cache_clear()
 
     async def migrate(direction, target):
@@ -717,10 +763,10 @@ async def test_nonempty_downgrade_refuses_without_losing_protection(operator_cas
 
 @pytest.mark.parametrize("conflict", ["reserved_action", "reserved_target", "unsafe_writer_login"])
 async def test_upgrade_conflict_rolls_back_schema_and_preserves_legacy(
-    operator_case, operator_migrations, conflict,
+    isolated_operator_case, isolated_operator_migrations, conflict,
 ):
-    c = operator_case
-    await operator_migrations("downgrade", "0112_storage_notifications")
+    c = isolated_operator_case
+    await isolated_operator_migrations("downgrade", "0112_storage_notifications")
     async with c.owner.begin() as conn:
         if conflict == "unsafe_writer_login":
             await conn.execute(text("ALTER ROLE twobrain_rec_fair_use_audit_writer LOGIN"))
@@ -735,7 +781,7 @@ async def test_upgrade_conflict_rolls_back_schema_and_preserves_legacy(
         policies = (await conn.execute(text("SELECT * FROM pg_policies WHERE schemaname='public' AND tablename IN ('fair_use_reviews','billing_audit_events') ORDER BY tablename,policyname"))).mappings().all()
     before = await source_snapshot(c)
     with pytest.raises(DBAPIError) as rejected:
-        await operator_migrations("upgrade", "head")
+        await isolated_operator_migrations("upgrade", "head")
     assert rejected.value.orig.sqlstate == "P0001"
     assert ("fair_use_writer_unsafe" if conflict == "unsafe_writer_login" else "fair_use_legacy_audit_conflict") in str(rejected.value.orig)
     assert await source_snapshot(c) == before
@@ -1055,8 +1101,8 @@ async def test_fair_use_bootstrap_rejects_all_missing_descendant_protection(
     "DROP FUNCTION public.rec_guard_fair_use_review(),public.rec_append_fair_use_audit(),public.rec_guard_fair_use_audit(),public.rec_guard_fair_use_truncate() CASCADE",
     "REVOKE INSERT (metadata_json) ON public.billing_audit_events FROM twobrain_rec_fair_use_audit_writer",
 ])
-async def test_bootstrap_rejects_owner_acl_helper_and_partial_schema_drift(operator_case, damage):
-    c = operator_case
+async def test_bootstrap_rejects_owner_acl_helper_and_partial_schema_drift(isolated_operator_case, damage):
+    c = isolated_operator_case
     await create_source(c)
     before = await source_snapshot(c)
     async with c.owner.begin() as conn:
@@ -1070,8 +1116,8 @@ async def test_bootstrap_rejects_owner_acl_helper_and_partial_schema_drift(opera
         assert not await conn.scalar(text("SELECT has_table_privilege(current_user,'public.fair_use_reviews','INSERT,UPDATE,DELETE')"))
 
 
-async def test_repeated_bootstrap_removes_runtime_and_public_function_privilege_drift(operator_case):
-    c = operator_case
+async def test_repeated_bootstrap_removes_runtime_and_public_function_privilege_drift(isolated_operator_case):
+    c = isolated_operator_case
     await create_source(c)
     async with c.owner.begin() as conn:
         for sql in (
@@ -1103,8 +1149,8 @@ async def test_repeated_bootstrap_removes_runtime_and_public_function_privilege_
     assert after[0]["state"] == "cleared" and len(after[1]) == 3 and after[2] == []
 
 
-async def test_public_review_privilege_contamination_refuses_atomically(operator_case):
-    c = operator_case
+async def test_public_review_privilege_contamination_refuses_atomically(isolated_operator_case):
+    c = isolated_operator_case
     await create_source(c)
     before = await source_snapshot(c)
     async with c.owner.begin() as conn:

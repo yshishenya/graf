@@ -31,25 +31,43 @@ from twobrain_rec_server.db.tenant_context import (
 pytestmark = pytest.mark.strict_rls
 
 
-@pytest.fixture
-def registry_database(postgres_isolated_cluster_database_url):
-    url = postgres_isolated_cluster_database_url
-
-    async def setup():
-        engine = create_async_engine(url)
-        try:
-            async with engine.begin() as conn:
-                for role in ("twobrain_rec_app", "twobrain_rec_maintenance", "registry_worker"):
+async def _setup_registry_roles(url: str, *, create_roles: bool = True) -> None:
+    engine = create_async_engine(url)
+    try:
+        async with engine.begin() as conn:
+            for role in ("twobrain_rec_app", "twobrain_rec_maintenance", "registry_worker"):
+                if create_roles:
                     password = (await conn.execute(select(func.quote_literal(make_url(url).password)))).scalar_one()
                     await conn.execute(text(f"CREATE ROLE {role} LOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT PASSWORD {password}"))
-                    await conn.execute(text(f"GRANT USAGE ON SCHEMA public TO {role}"))
-                    # Even a later broad bootstrap grant cannot weaken the exact RLS policy.
-                    await conn.execute(text(f"GRANT SELECT,INSERT,UPDATE,DELETE ON billing_registry_imports,billing_registry_gaps TO {role}"))
-                    await conn.execute(text(f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {role}"))
+                await conn.execute(text(f"GRANT USAGE ON SCHEMA public TO {role}"))
+                # Even a later broad bootstrap grant cannot weaken the exact RLS policy.
+                await conn.execute(text(f"GRANT SELECT,INSERT,UPDATE,DELETE ON billing_registry_imports,billing_registry_gaps TO {role}"))
+                await conn.execute(text(f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {role}"))
+            if create_roles:
                 await conn.execute(text("GRANT twobrain_rec_maintenance TO registry_worker"))
-        finally:
-            await engine.dispose()
-    asyncio.run(setup())
+    finally:
+        await engine.dispose()
+
+
+def _init_registry_cluster(url: str) -> dict[str, str]:
+    asyncio.run(_setup_registry_roles(url, create_roles=True))
+    return {}
+
+
+@pytest.fixture
+def registry_database(postgres_worker_cluster_registry):
+    with postgres_worker_cluster_registry.fresh_database(
+        "registry",
+        _init_registry_cluster,
+        connect_roles=("twobrain_rec_app", "twobrain_rec_maintenance", "registry_worker"),
+    ) as (url, _):
+        yield url
+
+
+@pytest.fixture
+def isolated_registry_database(postgres_isolated_cluster_database_url):
+    url = postgres_isolated_cluster_database_url
+    asyncio.run(_setup_registry_roles(url, create_roles=True))
     return url
 
 
@@ -381,19 +399,19 @@ def test_status_keeps_one_generation_while_replacement_waits(registry_database, 
     assert status(url)[0]["open_gaps"] == []
 
 
-def test_migration_roundtrip_and_history_blocks_downgrade(registry_database, tmp_path, monkeypatch):
+def test_migration_roundtrip_and_history_blocks_downgrade(isolated_registry_database, tmp_path, monkeypatch):
     server_root = Path(__file__).resolve().parents[2]
     config = Config(str(server_root / "alembic.ini"))
     config.set_main_option("script_location", str(server_root / "src/twobrain_rec_server/db/migrations"))
-    monkeypatch.setenv("TWOBRAIN_DATABASE_URL", registry_database)
+    monkeypatch.setenv("TWOBRAIN_DATABASE_URL", isolated_registry_database)
     get_settings.cache_clear()
     try:
         command.downgrade(config, "0106_activation_milestones")
         command.upgrade(config, "head")
-        accepted, code = invoke(registry_database, *files(tmp_path))
+        accepted, code = invoke(isolated_registry_database, *files(tmp_path))
         assert code == 0 and accepted["files_complete"]
         with pytest.raises(DBAPIError, match="registry history exists"):
             command.downgrade(config, "0106_activation_milestones")
-        assert status(registry_database)[0]["latest_accepted"]["receipt_id"] == accepted["receipt_id"]
+        assert status(isolated_registry_database)[0]["latest_accepted"]["receipt_id"] == accepted["receipt_id"]
     finally:
         get_settings.cache_clear()

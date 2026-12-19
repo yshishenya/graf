@@ -17,11 +17,12 @@ FORBIDDEN = (
     "continue-on-error: true",
 )
 
-SERVER_JOBS = ("server-static", "server-phases", "server-parallel")
+SERVER_JOBS = ("server-static", "server-strict", "server-performance", "server-parallel")
 SHARD_COUNT = 12
 RESULT_FILES = (
     "server-static-result.json",
-    "server-phases-result.json",
+    "server-strict-result.json",
+    "server-performance-result.json",
     *(f"server-shard-{index}-result.json" for index in range(SHARD_COUNT)),
     "macos-result.json",
 )
@@ -77,9 +78,10 @@ def validate(path: Path) -> list[str]:
         "server static job": r"(?ms)^\s*server-static:\s*\n.*?runs-on:\s*ubuntu-latest",
         "shard matrix": rf"(?ms)^\s*server-parallel:\s*\n.*?matrix:\s*\n\s*shard:\s*\[\s*{r'\s*,\s*'.join(str(index) for index in range(SHARD_COUNT))}\s*\]",
         "macOS job": r"(?ms)^\s*macos-full:\s*\n.*?runs-on:\s*macos-15",
-        "aggregate job": r"(?ms)^\s*aggregate:\s*\n.*?needs:\s*\[?reserve.*?server-static.*?server-phases.*?server-parallel.*?macos-full",
+        "aggregate job": r"(?ms)^\s*aggregate:\s*\n.*?needs:\s*\[?reserve.*?server-static.*?server-strict.*?server-performance.*?server-parallel.*?macos-full",
         "exact checkout": r"ref:\s*\$\{\{\s*inputs\.requested_sha\s*\}\}",
-        "postgres serial phases": r"run_local_postgres_tests\.sh\s+--focused\s+--partitioned\s+--phases\s+strict,performance",
+        "postgres strict phase": r"run_local_postgres_tests\.sh\s+--focused\s+--partitioned\s+--phases\s+strict\b",
+        "postgres performance phase": r"run_local_postgres_tests\.sh\s+--focused\s+--partitioned\s+--phases\s+performance\b",
         # Derived from SHARD_COUNT so the command and the checked count cannot drift.
         "postgres parallel shard": rf"run_local_postgres_tests\.sh\s+--focused\s+--partitioned\s+--phases\s+parallel\s+--shard\s+\$\{{\{{\s*matrix\.shard\s*\}}\}}/{SHARD_COUNT}",
         "release performance gate": r"GRAF_PERFORMANCE_GATE=required",
@@ -100,11 +102,11 @@ def validate(path: Path) -> list[str]:
         "component SHAs": r"--component-sha",
         "download artifact": r"actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
         "merged component download": r"(?ms)actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333\s*\n\s*with:\s*\n\s*pattern:.*\n\s*merge-multiple:\s*true",
-        "aggregate dependency": r"needs:\s*\[?reserve.*server-static.*server-phases.*server-parallel.*macos-full",
+        "aggregate dependency": r"needs:\s*\[?reserve.*server-static.*server-strict.*server-performance.*server-parallel.*macos-full",
         "candidate collision guard": r"candidate_already_reserved",
     }
     for label, pattern in required.items():
-        if not re.search(pattern, text if label not in ("postgres serial phases", "postgres parallel shard", "release performance gate", "release worker count") else commands):
+        if not re.search(pattern, text if label not in ("postgres strict phase", "postgres performance phase", "postgres parallel shard", "release performance gate", "release worker count") else commands):
             errors.append(f"missing workflow invariant: {label}")
     if re.search(r"(?m)^\s*pull_request\s*:", text):
         errors.append("release-full must not run on pull_request")
@@ -128,7 +130,7 @@ def validate(path: Path) -> list[str]:
     if "authoritative_full=true" not in text and "--authoritative-full" not in text:
         errors.append("aggregate must explicitly produce authoritative_full=true")
     blocks = {job: job_block(text, job) for job in (*SERVER_JOBS, "aggregate", "reserve", "macos-full")}
-    for job in ("server-phases", "server-parallel"):
+    for job in ("server-strict", "server-performance", "server-parallel"):
         if not re.search(r"(?m)^    runs-on:[ \t]*ubuntu-24\.04[ \t]*$", blocks[job]):
             errors.append(f"{job} must use ubuntu-24.04 for CI APT preparation")
     # A job-level env cannot use the runner context; only a step can.  GitHub
@@ -144,8 +146,14 @@ def validate(path: Path) -> list[str]:
             errors.append(f"missing job: {job}")
     if "run_local_postgres_tests.sh" in blocks["server-static"]:
         errors.append("static job must not run PostgreSQL tests; they belong to the phase jobs")
-    if "run_local_postgres_tests.sh" not in blocks["server-phases"]:
-        errors.append("server-phases must run the partitioned serial phases")
+    if "run_local_postgres_tests.sh" not in blocks["server-strict"]:
+        errors.append("server-strict must run the strict phase")
+    if "verify_rls_hardening.py" not in blocks["server-strict"]:
+        errors.append("server-strict must verify RLS hardening")
+    if "run_local_postgres_tests.sh" not in blocks["server-performance"]:
+        errors.append("server-performance must run the performance phase")
+    if "GRAF_PERFORMANCE_GATE=required" not in blocks["server-performance"]:
+        errors.append("server-performance must enforce the required performance gate")
     if "run_local_postgres_tests.sh" not in blocks["server-parallel"]:
         errors.append("server-parallel must run one parallel shard")
     if "--shard" not in blocks["server-parallel"]:
@@ -165,7 +173,7 @@ def validate(path: Path) -> list[str]:
         errors.append(f"aggregate must check all {SHARD_COUNT} shard coverage pairs")
     for job, block in blocks.items():
         match = re.search(r"(?m)^\s+timeout-minutes:\s*(\d+)\s*$", block)
-        maximum = 90 if job == "server-phases" else 60
+        maximum = 60
         if match is None:
             errors.append(f"job must declare a bounded timeout: {job}")
         elif not 1 <= int(match.group(1)) <= maximum:
@@ -217,16 +225,25 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: graf-full-component-server-${{ needs.reserve.outputs.artifact_key }}-${{ github.run_id }}-static
-  server-phases:
+  server-strict:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - run: GRAF_TEST_WORKERS=4 GRAF_PERFORMANCE_GATE=required bash apps/server/scripts/run_local_postgres_tests.sh --focused --partitioned --phases strict,performance -q
+      - run: GRAF_TEST_WORKERS=4 bash apps/server/scripts/run_local_postgres_tests.sh --focused --partitioned --phases strict -q
       - run: (cd apps/server && PYTHONPATH=src uv run python scripts/verify_rls_hardening.py)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: graf-full-component-server-${{ needs.reserve.outputs.artifact_key }}-${{ github.run_id }}-phases
+          name: graf-full-component-server-${{ needs.reserve.outputs.artifact_key }}-${{ github.run_id }}-strict
+  server-performance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: GRAF_TEST_WORKERS=4 GRAF_PERFORMANCE_GATE=required bash apps/server/scripts/run_local_postgres_tests.sh --focused --partitioned --phases performance -q
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: graf-full-component-server-${{ needs.reserve.outputs.artifact_key }}-${{ github.run_id }}-performance
   server-parallel:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -251,7 +268,7 @@ jobs:
       - run: bash apps/macos/Scripts/run-swift-tests.sh
       - run: swift run --package-path apps/macos ContractValidation
   aggregate:
-    needs: [reserve, server-static, server-phases, server-parallel, macos-full]
+    needs: [reserve, server-static, server-strict, server-performance, server-parallel, macos-full]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -276,7 +293,8 @@ jobs:
           if len(union) != len(set(union)):
               raise SystemExit("shard union repeats test cases")
           PY
-          for result in ("server-static-result.json", "server-phases-result.json",
+          for result in ("server-static-result.json", "server-strict-result.json",
+                         "server-performance-result.json",
                          "server-shard-0-result.json", "server-shard-1-result.json",
                          "server-shard-2-result.json", "server-shard-3-result.json",
                          "server-shard-4-result.json", "server-shard-5-result.json",
@@ -295,24 +313,24 @@ jobs:
         path.write_text(good, encoding="utf-8")
         errors = validate(path)
         assert errors == [], errors
-        for job in ("server-phases", "server-parallel"):
+        for job in ("server-strict", "server-performance", "server-parallel"):
             block = job_block(good, job)
             path.write_text(
                 good.replace(block, block.replace("runs-on: ubuntu-24.04", "runs-on: ubuntu-latest")),
                 encoding="utf-8",
             )
             assert any(job in item and "ubuntu-24.04" in item for item in validate(path))
-        phases = job_block(good, "server-phases")
+        strict = job_block(good, "server-strict")
         path.write_text(
-            good.replace(phases, phases.replace("timeout-minutes: 30", "timeout-minutes: 90")),
+            good.replace(strict, strict.replace("timeout-minutes: 30", "timeout-minutes: 60")),
             encoding="utf-8",
         )
         assert validate(path) == []
         path.write_text(
-            good.replace(phases, phases.replace("timeout-minutes: 30", "timeout-minutes: 91")),
+            good.replace(strict, strict.replace("timeout-minutes: 30", "timeout-minutes: 61")),
             encoding="utf-8",
         )
-        assert any("timeout" in item and "server-phases" in item for item in validate(path))
+        assert any("timeout" in item and "server-strict" in item for item in validate(path))
         static = job_block(good, "server-static")
         path.write_text(
             good.replace(static, static.replace("timeout-minutes: 20", "timeout-minutes: 61")),

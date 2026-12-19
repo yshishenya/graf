@@ -7,6 +7,34 @@ const publicAssets = path.join(__dirname, '../../src/twobrain_rec_server/public/
 const adminAssets = path.join(__dirname, '../../src/twobrain_rec_server/admin/static/admin');
 const pages = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const adminPage = fs.readFileSync(process.argv[3], 'utf8');
+const sectionArg = process.argv.find(arg => arg.startsWith('--section='));
+const requestedSection = sectionArg ? sectionArg.slice('--section='.length) : 'all';
+const VALID_SECTIONS = new Set([
+  'all', 'admin', 'period', 'renewal', 'cancel', 'copy',
+  'pages-0', 'pages-1', 'pages-2', 'pages-3', 'forms',
+]);
+if (!VALID_SECTIONS.has(requestedSection)) {
+  throw new Error(`Unknown billing accessibility section: ${requestedSection}`);
+}
+const assetCache = new Map();
+const cabinetCssText = fs.readFileSync(path.join(assets, 'cabinet.css'), 'utf8');
+function resolveAsset(dirs, filename) {
+  const key = `${dirs.join('|')}:${filename}`;
+  if (assetCache.has(key)) return assetCache.get(key);
+  const found = dirs.map(dir => path.join(dir, filename))
+    .find(file => fs.existsSync(file) && fs.statSync(file).isFile());
+  const contentTypes = { '.css': 'text/css; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+  const entry = found ? { body: fs.readFileSync(found), contentType: contentTypes[path.extname(found)] || 'application/octet-stream' } : null;
+  assetCache.set(key, entry);
+  return entry;
+}
+function fulfillCachedAsset(route, dirs, filename) {
+  const entry = resolveAsset(dirs, filename);
+  return entry ? route.fulfill({ contentType: entry.contentType, body: entry.body }) : route.fulfill({ status: 204 });
+}
+async function newContextFor(browser, options) {
+  return browser.newContext(options);
+}
 const visualDirectory = process.env.BILLING_VISUAL_OUTPUT_DIR;
 if (visualDirectory) {
   fs.mkdirSync(visualDirectory, { recursive: true });
@@ -49,21 +77,24 @@ async function checkTextContrast(page, label) {
 }
 
 async function checkCopyEnhancement(browser, tabKey) {
-  for (const [name, expected, sourceSelector] of [
-    ['invoice-future', 'INV-SYNTHETIC', 'details dd'],
-    ['history', 'support@example.test', 'a[href="mailto:support@example.test"]'],
-    ['referrals', 'https://graf.test/r/synthetic', '#referral-link'],
-    ['fair-use', 'FU-SYNTHETIC', '#fair-use-support-synthetic'],
-  ]) {
-    for (const javaScriptEnabled of [false, true]) {
-      const page = await browser.newPage({ javaScriptEnabled });
-      page.setDefaultTimeout(5000);
-      const requests = [];
-      await page.route('https://graf.test/**', route => {
-        requests.push(route.request().method());
-        return route.fulfill({ contentType: 'text/html; charset=utf-8',
-          body: `<html lang="ru"><meta charset="utf-8"><style>${fs.readFileSync(path.join(assets, 'cabinet.css'), 'utf8')}</style><body data-surface-mode="standalone_browser">${pages[name]}</body></html>` });
-      });
+  const contexts = new Map();
+  try {
+    for (const [name, expected, sourceSelector] of [
+      ['invoice-future', 'INV-SYNTHETIC', 'details dd'],
+      ['history', 'support@example.test', 'a[href="mailto:support@example.test"]'],
+      ['referrals', 'https://graf.test/r/synthetic', '#referral-link'],
+      ['fair-use', 'FU-SYNTHETIC', '#fair-use-support-synthetic'],
+    ]) {
+      for (const javaScriptEnabled of [false, true]) {
+        if (!contexts.has(javaScriptEnabled)) contexts.set(javaScriptEnabled, await newContextFor(browser, { javaScriptEnabled }));
+        const page = await contexts.get(javaScriptEnabled).newPage();
+        page.setDefaultTimeout(5000);
+        const requests = [];
+        await page.route('https://graf.test/**', route => {
+          requests.push(route.request().method());
+          return route.fulfill({ contentType: 'text/html; charset=utf-8',
+            body: `<html lang="ru"><meta charset="utf-8"><style>${cabinetCssText}</style><body data-surface-mode="standalone_browser">${pages[name]}</body></html>` });
+        });
       await page.goto('https://graf.test/billing');
       const copy = page.locator('[data-copy-value], [data-copy-target]');
       assert.equal(await copy.count(), 1, `${name}: existing copy caller exercised`);
@@ -122,33 +153,39 @@ async function checkCopyEnhancement(browser, tabKey) {
           assert(await source.isVisible(), `${name}: manual source survives ${mode}`);
         }
       }
-      assert.deepEqual(requests, ['GET'], `${name}: local copying sends no request`);
-      await page.close();
+        assert.deepEqual(requests, ['GET'], `${name}: local copying sends no request`);
+        await page.close();
+      }
     }
+  } finally {
+    for (const context of contexts.values()) await context.close();
   }
   console.log('copy: four callers, NoJS selection/tab order, JS success/fallback/failure, focus and repeated init passed');
 }
 
 async function checkAdminNavigation(browser, tabKey) {
-  for (const width of [320, 360, 980, 1280]) for (const theme of ['light', 'dark']) {
-    for (const javaScriptEnabled of [false, true]) {
-      const label = `admin: ${width}px, ${theme}, JS=${javaScriptEnabled}`;
-      const page = await browser.newPage({ javaScriptEnabled, viewport: { width, height: 900 } });
-      page.setDefaultTimeout(5000);
-      const documents = [];
-      const styles = new Set();
-      await page.route('https://graf.test/**', route => {
-        const request = route.request();
-        if (request.resourceType() === 'document') {
-          documents.push({ url: request.url(), method: request.method() });
-          return route.fulfill({ contentType: 'text/html; charset=utf-8', body: adminPage });
-        }
-        const filename = path.basename(new URL(request.url()).pathname);
-        const asset = [assets, adminAssets, publicAssets].map(dir => path.join(dir, filename))
-          .find(file => fs.existsSync(file) && fs.statSync(file).isFile());
-        if (request.resourceType() === 'stylesheet' && asset) styles.add(filename);
-        return asset ? route.fulfill({ path: asset }) : route.fulfill({ status: 204 });
-      });
+  const contexts = new Map();
+  try {
+    for (const width of [320, 360, 980, 1280]) for (const theme of ['light', 'dark']) {
+      for (const javaScriptEnabled of [false, true]) {
+        const label = `admin: ${width}px, ${theme}, JS=${javaScriptEnabled}`;
+        if (!contexts.has(javaScriptEnabled)) contexts.set(javaScriptEnabled, await newContextFor(browser, { javaScriptEnabled }));
+        const page = await contexts.get(javaScriptEnabled).newPage();
+        await page.setViewportSize({ width, height: 900 });
+        page.setDefaultTimeout(5000);
+        const documents = [];
+        const styles = new Set();
+        await page.route('https://graf.test/**', route => {
+          const request = route.request();
+          if (request.resourceType() === 'document') {
+            documents.push({ url: request.url(), method: request.method() });
+            return route.fulfill({ contentType: 'text/html; charset=utf-8', body: adminPage });
+          }
+          const filename = path.basename(new URL(request.url()).pathname);
+          const entry = resolveAsset([assets, adminAssets, publicAssets], filename);
+          if (request.resourceType() === 'stylesheet' && entry) styles.add(filename);
+          return entry ? route.fulfill({ contentType: entry.contentType, body: entry.body }) : route.fulfill({ status: 204 });
+        });
       await page.goto('https://graf.test/admin');
       await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
       assert(styles.has('cabinet.css') && styles.has('admin.css'), `${label}: actual shared and admin styles loaded`);
@@ -181,29 +218,34 @@ async function checkAdminNavigation(browser, tabKey) {
         { url: 'https://graf.test/admin', method: 'GET' },
         { url: 'https://graf.test/admin/users', method: 'GET' },
       ], `${label}: one native keyboard navigation without mutation`);
-      assert(await page.locator('[data-admin-shell] > .sidebar').isVisible(), `${label}: admin shell survives navigation`);
-      await page.close();
+        assert(await page.locator('[data-admin-shell] > .sidebar').isVisible(), `${label}: admin shell survives navigation`);
+        await page.close();
+      }
     }
+  } finally {
+    for (const context of contexts.values()) await context.close();
   }
   console.log('admin: 16 real-base cases, 320/360/980/1280, both themes, JS/NoJS, seven links and keyboard navigation passed');
 }
 
 async function checkPeriodReflow(browser, tabKey) {
-  for (const name of ['shell-checkout', 'shell-checkout-first-annual', 'shell-checkout-discount', 'shell-plans']) {
-    for (const width of [320, 360, 1280]) for (const theme of ['light', 'dark']) {
-      for (const zoom of [2, 1]) for (const javaScriptEnabled of [false, true]) {
-        const label = `${name} period: ${width}px, ${theme}, ${zoom * 100}%, JS=${javaScriptEnabled}`;
-        const page = await browser.newPage({ javaScriptEnabled, viewport: { width, height: 900 } });
-        page.setDefaultTimeout(5000);
-        await page.route('https://graf.test/**', route => {
-          if (route.request().resourceType() === 'document') {
-            return route.fulfill({ contentType: 'text/html; charset=utf-8', body: pages[name] });
-          }
-          const filename = path.basename(new URL(route.request().url()).pathname);
-          const asset = [assets, publicAssets].map(dir => path.join(dir, filename))
-            .find(file => fs.existsSync(file) && fs.statSync(file).isFile());
-          return asset ? route.fulfill({ path: asset }) : route.fulfill({ status: 204 });
-        });
+  const contexts = new Map();
+  try {
+    for (const name of ['shell-checkout', 'shell-checkout-first-annual', 'shell-checkout-discount', 'shell-plans']) {
+      for (const width of [320, 360, 1280]) for (const theme of ['light', 'dark']) {
+        for (const zoom of [2, 1]) for (const javaScriptEnabled of [false, true]) {
+          const label = `${name} period: ${width}px, ${theme}, ${zoom * 100}%, JS=${javaScriptEnabled}`;
+          if (!contexts.has(javaScriptEnabled)) contexts.set(javaScriptEnabled, await newContextFor(browser, { javaScriptEnabled }));
+          const page = await contexts.get(javaScriptEnabled).newPage();
+          await page.setViewportSize({ width, height: 900 });
+          page.setDefaultTimeout(5000);
+          await page.route('https://graf.test/**', route => {
+            if (route.request().resourceType() === 'document') {
+              return route.fulfill({ contentType: 'text/html; charset=utf-8', body: pages[name] });
+            }
+            const filename = path.basename(new URL(route.request().url()).pathname);
+            return fulfillCachedAsset(route, [assets, publicAssets], filename);
+          });
         await page.goto('https://graf.test/billing');
         await page.evaluate(({ theme, zoom }) => {
           document.documentElement.dataset.theme = theme;
@@ -294,29 +336,34 @@ async function checkPeriodReflow(browser, tabKey) {
         if (visualDirectory && [320, 360].includes(width) && zoom === 2) {
           await page.screenshot({ path: path.join(visualDirectory, `${name}-period-${width}-${theme}-200-js${javaScriptEnabled}.png`) });
         }
-        await page.close();
+          await page.close();
+        }
       }
     }
+  } finally {
+    for (const context of contexts.values()) await context.close();
   }
   console.log('period: 96 full-shell cases, checkout month/year/discount buttons and plan links; 72 atomic payable amount cases; JS/NoJS, 320/360/1280, both themes, 100/200%, keyboard and every text line passed');
 }
 
 async function checkRenewalTimingReflow(browser) {
   const explanation = 'Первая попытка списания планируется за 3 дня до конца оплаченного срока.';
-  for (const name of ['shell-subscription', 'shell-overview-renewal']) {
-    for (const width of [320, 360, 1280]) for (const theme of ['light', 'dark']) {
-      for (const zoom of [2, 1]) for (const javaScriptEnabled of [false, true]) {
-        const label = `${name} renewal timing: ${width}px, ${theme}, ${zoom * 100}%, JS=${javaScriptEnabled}`;
-        const page = await browser.newPage({ javaScriptEnabled, viewport: { width, height: 900 } });
-        await page.route('https://graf.test/**', route => {
-          if (route.request().resourceType() === 'document') {
-            return route.fulfill({ contentType: 'text/html; charset=utf-8', body: pages[name] });
-          }
-          const filename = path.basename(new URL(route.request().url()).pathname);
-          const asset = [assets, publicAssets].map(dir => path.join(dir, filename))
-            .find(file => fs.existsSync(file) && fs.statSync(file).isFile());
-          return asset ? route.fulfill({ path: asset }) : route.fulfill({ status: 204 });
-        });
+  const contexts = new Map();
+  try {
+    for (const name of ['shell-subscription', 'shell-overview-renewal']) {
+      for (const width of [320, 360, 1280]) for (const theme of ['light', 'dark']) {
+        for (const zoom of [2, 1]) for (const javaScriptEnabled of [false, true]) {
+          const label = `${name} renewal timing: ${width}px, ${theme}, ${zoom * 100}%, JS=${javaScriptEnabled}`;
+          if (!contexts.has(javaScriptEnabled)) contexts.set(javaScriptEnabled, await newContextFor(browser, { javaScriptEnabled }));
+          const page = await contexts.get(javaScriptEnabled).newPage();
+          await page.setViewportSize({ width, height: 900 });
+          await page.route('https://graf.test/**', route => {
+            if (route.request().resourceType() === 'document') {
+              return route.fulfill({ contentType: 'text/html; charset=utf-8', body: pages[name] });
+            }
+            const filename = path.basename(new URL(route.request().url()).pathname);
+            return fulfillCachedAsset(route, [assets, publicAssets], filename);
+          });
         await page.goto('https://graf.test/billing');
         await page.evaluate(({ theme, zoom }) => {
           document.documentElement.dataset.theme = theme;
@@ -340,18 +387,18 @@ async function checkRenewalTimingReflow(browser) {
       }
     }
   }
-  for (const name of Object.keys(pages).filter(name => /^shell-(overview|subscription)-missed-/.test(name))) {
-    for (const theme of ['light', 'dark']) for (const javaScriptEnabled of [false, true]) {
-      const page = await browser.newPage({ javaScriptEnabled, viewport: { width: 360, height: 900 } });
-      await page.route('https://graf.test/**', route => {
-        if (route.request().resourceType() === 'document') {
-          return route.fulfill({ contentType: 'text/html; charset=utf-8', body: pages[name] });
-        }
-        const filename = path.basename(new URL(route.request().url()).pathname);
-        const asset = [assets, publicAssets].map(dir => path.join(dir, filename))
-          .find(file => fs.existsSync(file) && fs.statSync(file).isFile());
-        return asset ? route.fulfill({ path: asset }) : route.fulfill({ status: 204 });
-      });
+    for (const name of Object.keys(pages).filter(name => /^shell-(overview|subscription)-missed-/.test(name))) {
+      for (const theme of ['light', 'dark']) for (const javaScriptEnabled of [false, true]) {
+        if (!contexts.has(javaScriptEnabled)) contexts.set(javaScriptEnabled, await newContextFor(browser, { javaScriptEnabled }));
+        const page = await contexts.get(javaScriptEnabled).newPage();
+        await page.setViewportSize({ width: 360, height: 900 });
+        await page.route('https://graf.test/**', route => {
+          if (route.request().resourceType() === 'document') {
+            return route.fulfill({ contentType: 'text/html; charset=utf-8', body: pages[name] });
+          }
+          const filename = path.basename(new URL(route.request().url()).pathname);
+          return fulfillCachedAsset(route, [assets, publicAssets], filename);
+        });
       await page.goto('https://graf.test/billing');
       await page.evaluate(theme => {
         document.documentElement.dataset.theme = theme;
@@ -365,28 +412,33 @@ async function checkRenewalTimingReflow(browser) {
         await date.scrollIntoViewIfNeeded();
         await page.screenshot({ path: path.join(visualDirectory, `${name}-${theme}-200-js${javaScriptEnabled}.png`) });
       }
-      await page.close();
+        await page.close();
+      }
     }
+  } finally {
+    for (const context of contexts.values()) await context.close();
   }
   console.log('renewal missed windows: 40 full-shell cases, both surfaces at72/60/48/24/12h,360px/200%,themes,JS/NoJS passed');
   console.log('renewal timing: 48 full-shell subscription/overview cases, JS/NoJS, 320/360/1280, both themes, 100/200%, complete visible explanation passed');
 }
 
 async function checkCancellationReflow(browser, tabKey) {
-  for (const width of [320, 360, 1280]) for (const theme of ['light', 'dark']) {
-    for (const zoom of [2, 1]) for (const javaScriptEnabled of [false, true]) {
-      const label = `cancel: ${width}px, ${theme}, ${zoom * 100}%, JS=${javaScriptEnabled}`;
-      const page = await browser.newPage({ javaScriptEnabled, viewport: { width, height: 900 } });
-      page.setDefaultTimeout(5000);
-      const posts = [];
-      await page.route('https://graf.test/**', route => {
-        const request = route.request();
-        if (request.resourceType() !== 'document') {
-          const filename = path.basename(new URL(request.url()).pathname);
-          const asset = [assets, publicAssets].map(dir => path.join(dir, filename))
-            .find(file => fs.existsSync(file) && fs.statSync(file).isFile());
-          return asset ? route.fulfill({ path: asset }) : route.fulfill({ status: 204 });
-        }
+  const contexts = new Map();
+  try {
+    for (const width of [320, 360, 1280]) for (const theme of ['light', 'dark']) {
+      for (const zoom of [2, 1]) for (const javaScriptEnabled of [false, true]) {
+        const label = `cancel: ${width}px, ${theme}, ${zoom * 100}%, JS=${javaScriptEnabled}`;
+        if (!contexts.has(javaScriptEnabled)) contexts.set(javaScriptEnabled, await newContextFor(browser, { javaScriptEnabled }));
+        const page = await contexts.get(javaScriptEnabled).newPage();
+        await page.setViewportSize({ width, height: 900 });
+        page.setDefaultTimeout(5000);
+        const posts = [];
+        await page.route('https://graf.test/**', route => {
+          const request = route.request();
+          if (request.resourceType() !== 'document') {
+            const filename = path.basename(new URL(request.url()).pathname);
+            return fulfillCachedAsset(route, [assets, publicAssets], filename);
+          }
         if (request.method() === 'POST') posts.push(request);
         return route.fulfill({ contentType: 'text/html; charset=utf-8', body: request.method() === 'POST'
           ? '<meta charset="utf-8"><p>Синтетическая отправка принята</p>' : pages['shell-subscription'] });
@@ -448,9 +500,12 @@ async function checkCancellationReflow(browser, tabKey) {
       assert.equal(posts.length, 1, `${label}: one native synthetic submit`);
       const fields = new URLSearchParams(posts[0].postData());
       assert.equal(fields.get('csrf_token'), 'synthetic');
-      assert.equal(fields.get('expected_authority_version'), '1');
-      await page.close();
+        assert.equal(fields.get('expected_authority_version'), '1');
+        await page.close();
+      }
     }
+  } finally {
+    for (const context of contexts.values()) await context.close();
   }
   console.log('cancel: 24 full-shell keyboard/native-submit cases, JS/NoJS, 320/360/1280, both themes, 100/200% passed');
 }
@@ -460,28 +515,36 @@ async function checkCancellationReflow(browser, tabKey) {
   const browser = await (isWebKit ? webkit : chromium).launch({ headless: true });
   // WebKit on macOS follows the system preference; Option-Tab reaches every control.
   const tabKey = isWebKit ? 'Alt+Tab' : 'Tab';
+  const runSection = name => requestedSection === 'all' || requestedSection === name;
   try {
-    await checkAdminNavigation(browser, tabKey);
-    await checkPeriodReflow(browser, tabKey);
-    await checkRenewalTimingReflow(browser);
-    await checkCancellationReflow(browser, tabKey);
-    await checkCopyEnhancement(browser, tabKey);
-    for (const [name, html] of Object.entries(pages)) {
-      const page = await browser.newPage();
-      page.setDefaultTimeout(5000);
-      const errors = [];
-      page.on('pageerror', error => errors.push(error.message));
-      const fullShell = name.startsWith('shell-');
-      await page.route('https://graf.test/**', route => {
-        if (route.request().resourceType() !== 'document') {
-          const filename = path.basename(new URL(route.request().url()).pathname);
-          const asset = [assets, publicAssets].map(dir => path.join(dir, filename)).find(file => fs.existsSync(file) && fs.statSync(file).isFile());
-          return asset ? route.fulfill({ path: asset }) : route.fulfill({ status: 204 });
-        }
-        return route.fulfill({
-          contentType: 'text/html; charset=utf-8', body: fullShell ? html : `<html lang="ru"><meta charset="utf-8"><body data-surface-mode="standalone_browser">${html}</body></html>`,
+    if (runSection('admin')) await checkAdminNavigation(browser, tabKey);
+    if (runSection('period')) await checkPeriodReflow(browser, tabKey);
+    if (runSection('renewal')) await checkRenewalTimingReflow(browser);
+    if (runSection('cancel')) await checkCancellationReflow(browser, tabKey);
+    if (runSection('copy')) await checkCopyEnhancement(browser, tabKey);
+    const allEntries = Object.entries(pages);
+    const selectedEntries = requestedSection === 'all'
+      ? allEntries
+      : requestedSection.startsWith('pages-')
+        ? allEntries.filter((_, index) => index % 4 === Number(requestedSection.slice('pages-'.length)))
+        : [];
+    const pagesContext = selectedEntries.length ? await newContextFor(browser, {}) : null;
+    try {
+      for (const [name, html] of selectedEntries) {
+        const page = await pagesContext.newPage();
+        page.setDefaultTimeout(5000);
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        const fullShell = name.startsWith('shell-');
+        await page.route('https://graf.test/**', route => {
+          if (route.request().resourceType() !== 'document') {
+            const filename = path.basename(new URL(route.request().url()).pathname);
+            return fulfillCachedAsset(route, [assets, publicAssets], filename);
+          }
+          return route.fulfill({
+            contentType: 'text/html; charset=utf-8', body: fullShell ? html : `<html lang="ru"><meta charset="utf-8"><body data-surface-mode="standalone_browser">${html}</body></html>`,
+          });
         });
-      });
       await page.goto('https://graf.test/billing');
       if (!fullShell) {
         await page.addStyleTag({ path: path.join(assets, 'cabinet.css') });
@@ -845,7 +908,11 @@ async function checkCancellationReflow(browser, tabKey) {
       }
       assert.deepEqual(errors, []);
       await page.close();
+      }
+    } finally {
+      if (pagesContext) await pagesContext.close();
     }
+    if (runSection('forms')) {
     // Reuse the checkout HTML to isolate tab/scope persistence from server money state.
     const preferenceContext = await browser.newContext();
     let scope = { user: 'synthetic-user', workspace: 'synthetic-workspace', session: 'synthetic-session' };
@@ -927,8 +994,10 @@ async function checkCancellationReflow(browser, tabKey) {
 
     // Submit the actual native form with scripting disabled. The intercepted
     // request proves browser validation and serialization, not provider success.
+    const noScriptContext = await newContextFor(browser, { javaScriptEnabled: false });
+    try {
     for (const recurring of [true, false]) {
-      const noScriptPage = await browser.newPage({ javaScriptEnabled: false });
+      const noScriptPage = await noScriptContext.newPage();
       noScriptPage.setDefaultTimeout(5000);
       const posts = [];
       await noScriptPage.route('https://graf.test/**', route => {
@@ -958,7 +1027,7 @@ async function checkCancellationReflow(browser, tabKey) {
     }
     // Native disclosure and consent work without page scripting; no provider is called.
     for (const name of ['subscription-off-ready', 'subscription']) {
-      const page = await browser.newPage({ javaScriptEnabled: false });
+      const page = await noScriptContext.newPage();
       const posts = [];
       await page.route('https://graf.test/**', route => {
         const request = route.request();
@@ -993,17 +1062,17 @@ async function checkCancellationReflow(browser, tabKey) {
     }
     for (const name of Object.keys(pages).filter(name => name.startsWith('subscription-restriction-') || name.startsWith('overview') ||
       ['packages-timeline-year', 'subscription-free', 'subscription-trial', 'subscription-expired', 'subscription-unknown-cycle', 'subscription-year'].includes(name))) {
-      const page = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 320, height: 900 } });
+      const page = await noScriptContext.newPage();
+      await page.setViewportSize({ width: 320, height: 900 });
       const requests = [];
       await page.route('https://graf.test/**', route => {
         if (route.request().resourceType() !== 'document') {
           const filename = path.basename(new URL(route.request().url()).pathname);
-          const asset = [assets, publicAssets].map(dir => path.join(dir, filename)).find(file => fs.existsSync(file) && fs.statSync(file).isFile());
-          return asset ? route.fulfill({ path: asset }) : route.fulfill({ status: 204 });
+          return fulfillCachedAsset(route, [assets, publicAssets], filename);
         }
         requests.push(route.request());
         const shell = name.startsWith('overview') && pages[`shell-${name}`];
-        return route.fulfill({ contentType: 'text/html; charset=utf-8', body: shell || `<html lang="ru"><meta charset="utf-8"><style>${fs.readFileSync(path.join(assets, 'cabinet.css'), 'utf8')}</style><body>${pages[name]}</body></html>` });
+        return route.fulfill({ contentType: 'text/html; charset=utf-8', body: shell || `<html lang="ru"><meta charset="utf-8"><style>${cabinetCssText}</style><body>${pages[name]}</body></html>` });
       });
       await page.goto('https://graf.test/billing');
       if (name.startsWith('overview')) {
@@ -1071,7 +1140,7 @@ async function checkCancellationReflow(browser, tabKey) {
     // Invoice disclosures and document/support links are native HTML with JS off.
     // We inspect mailto targets but never invoke an external mail application.
     for (const name of ['invoice-future', 'invoice-receipt', 'invoice-receipt-no-url']) {
-      const page = await browser.newPage({ javaScriptEnabled: false });
+      const page = await noScriptContext.newPage();
       const posts = [];
       await page.route('https://graf.test/**', route => {
         if (route.request().method() !== 'GET') posts.push(route.request().method());
@@ -1092,7 +1161,11 @@ async function checkCancellationReflow(browser, tabKey) {
       assert.deepEqual(posts, [], 'reading and disclosing invoice sends no mutations');
       await page.close();
     }
-    console.log('billing: initial/error focus, native consent keyboard, no focus steal, single status region passed');
+    } finally {
+      await noScriptContext.close();
+    }
+    }
+    console.log(`billing (${requestedSection}): accessibility checks passed`);
   } finally {
     await browser.close();
   }
