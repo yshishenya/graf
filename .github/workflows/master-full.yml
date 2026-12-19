@@ -44,6 +44,17 @@ jobs:
             echo "master_full=superseded pushed=${PUSHED_SHA} tip=${tip}"
             exit 0
           fi
+          existing_ci="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=graf-full-ci-rc-sha-${PUSHED_SHA}&per_page=1" --jq '[.artifacts[] | select(.expired == false)] | length')"
+          if [[ "${existing_ci:-0}" -gt 0 ]]; then
+            echo "master_full=already_verified candidate_id=rc-sha-${PUSHED_SHA}"
+            exit 0
+          fi
+          existing_lock="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=graf-full-lock-rc-sha-${PUSHED_SHA}&per_page=1" --jq '[.artifacts[] | select(.expired == false)] | length')"
+          if [[ "${existing_lock:-0}" -gt 0 ]]; then
+            echo "dispatched=true" >> "$GITHUB_OUTPUT"
+            echo "master_full=reused_existing candidate_id=rc-sha-${PUSHED_SHA}"
+            exit 0
+          fi
           gh workflow run release-full.yml --repo "$GITHUB_REPOSITORY" --ref master \
             -f "candidate_id=rc-sha-${PUSHED_SHA}" -f "requested_sha=${PUSHED_SHA}"
           echo "dispatched=true" >> "$GITHUB_OUTPUT"
