@@ -1209,7 +1209,9 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
                         candidateIdsToFinalize = Set(purgeableCandidates.map(\.id))
                     }
                 } catch {
-                    verificationOverride = .failed
+                    if !candidates.allSatisfy(hasVerifiedDeletedLocalArtifacts) {
+                        verificationOverride = .failed
+                    }
                 }
                 items = try queue.sync {
                     try loadDocumentOnQueue().items.filter { $0.ownerScope == scope }
@@ -1473,8 +1475,17 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
 
     private static func normalizedLeafPath(_ url: URL) -> String {
         let standardized = url.standardizedFileURL
-        return standardized.deletingLastPathComponent().resolvingSymlinksInPath()
-            .appendingPathComponent(standardized.lastPathComponent).path
+        var parent = standardized.deletingLastPathComponent()
+        var missing: [String] = [standardized.lastPathComponent]
+        while !FileManager.default.fileExists(atPath: parent.path), parent.path != "/" {
+            missing.append(parent.lastPathComponent)
+            parent.deleteLastPathComponent()
+        }
+        var resolved = parent.resolvingSymlinksInPath()
+        for component in missing.reversed() {
+            resolved.appendPathComponent(component)
+        }
+        return resolved.standardizedFileURL.path
     }
 
     private func verifiedLocalDeletionPlan(for item: DesktopUploadQueueItem) throws -> VerifiedLocalDeletionPlan {
@@ -1512,6 +1523,8 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             item.systemAudioPath,
             item.transcriptionAudioPath,
             item.reviewAudioPath,
+            directoryURL.appendingPathComponent("meeting-transcription.partial.wav").path,
+            directoryURL.appendingPathComponent("meeting-review.partial.m4a").path,
         ].filter { !$0.isEmpty && $0 != "metadata-only" }
         for rawPath in candidatePaths {
             let fileURL = URL(fileURLWithPath: rawPath).standardizedFileURL
