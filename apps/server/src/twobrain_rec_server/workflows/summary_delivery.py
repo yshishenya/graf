@@ -243,6 +243,7 @@ async def reserve_recipient(sessionmaker, *, settings, workspace_id, batch_id, r
         email = open_sealed(row.encrypted_address, key)
         workspace = await db.get(Workspace, workspace_id)
         identity = None
+        existing_access = None
         if workspace is not None:
             try:
                 await apply_tenant_context(
@@ -279,15 +280,17 @@ async def reserve_recipient(sessionmaker, *, settings, workspace_id, batch_id, r
                     )
                     if active_member is not None:
                         identity = candidate_identity
+                        await tenant(db, workspace_id, identity.user_id)
+                        existing_access = await decide_meeting_access(
+                            db,
+                            meeting,
+                            workspace_id=workspace_id,
+                            viewer_user_id=identity.user_id,
+                        )
             finally:
                 await tenant(db, workspace_id, batch.owner_user_id)
-        existing_access = None
-        if identity:
-            existing_access = await decide_meeting_access(
-                db, meeting, workspace_id=workspace_id, viewer_user_id=identity.user_id
-            )
         base = str(settings.public_base_url).rstrip("/")
-        if identity and existing_access.can_view:
+        if identity is not None and existing_access is not None and existing_access.can_view:
             row.user_id = identity.user_id
             # This notification references its own frozen document; no ACL mutation.
             read_url = f"{base}/api/v1/cabinet/summary-sharing/received/{row.id}?workspace_id={workspace_id}"

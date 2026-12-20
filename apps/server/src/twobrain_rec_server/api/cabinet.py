@@ -2016,7 +2016,22 @@ async def get_meeting_content_export_capabilities_route(
         workspace_id=tenant_scope.workspace_id,
         meeting_id=meeting_id,
     )
-    return await content_export_capabilities(db, meeting=meeting, access=decision, result=result)
+    pinned_summary_revision: tuple[str, UUID] | None = None
+    if decision.state != "deleted" and not decision.can_view_full_meeting:
+        grant = await _shared_summary_grant(
+            db,
+            meeting=meeting,
+            viewer_user_id=principal.user_id,
+        )
+        await _shared_summary_outcome(db, meeting=meeting, grant=grant)
+        pinned_summary_revision = _shared_summary_pin(grant)
+    return await content_export_capabilities(
+        db,
+        meeting=meeting,
+        access=decision,
+        result=result,
+        pinned_summary_revision=pinned_summary_revision,
+    )
 
 
 @router.post(
@@ -2067,7 +2082,24 @@ async def create_meeting_content_export_route(
         meeting_id=meeting_id,
     )
     pinned_summary_revision: tuple[str, UUID] | None = None
-    if payload.outcome_set_id is not None:
+    if decision.state != "deleted" and not decision.can_view_full_meeting:
+        grant = await _shared_summary_grant(
+            db,
+            meeting=meeting,
+            viewer_user_id=principal.user_id,
+        )
+        await _shared_summary_outcome(db, meeting=meeting, grant=grant)
+        pinned_summary_revision = _shared_summary_pin(grant)
+        if (
+            pinned_summary_revision is not None
+            and payload.outcome_set_id != pinned_summary_revision[1]
+        ):
+            raise ProblemDetail(
+                status=409,
+                code="summary_revision_stale",
+                title="Summary revision is stale",
+            )
+    elif decision.can_view_full_meeting and payload.outcome_set_id is not None:
         selected_slot = await db.scalar(
             select(MeetingSummarySlot).where(
                 MeetingSummarySlot.workspace_id == tenant_scope.workspace_id,

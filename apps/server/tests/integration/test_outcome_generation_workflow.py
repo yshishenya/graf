@@ -578,3 +578,108 @@ async def test_workflow_cancellation_projects_cancelled_not_failed(monkeypatch) 
     assert len(finalizer_payloads) == 1
     assert finalizer_payloads[0]["failure_code"] == "cancelled"
     assert finalizer_payloads[0]["failure_reason"] == "cancelled"
+
+
+@pytest.mark.anyio
+async def test_execute_outcome_generation_activity_heartbeats_and_propagates_terminal_failure(
+    monkeypatch,
+) -> None:
+    import asyncio
+    from uuid import uuid4
+
+    from twobrain_rec_server.outcomes.ai_service import OutcomeGenerationTerminalError
+    from twobrain_rec_server.workflows import worker as worker_module
+
+    workspace_id = uuid4()
+    candidate_id = uuid4()
+    payload = {
+        "workspace_id": str(workspace_id),
+        "candidate_id": str(candidate_id),
+        "snapshot_hash": "expected-hash",
+    }
+    monkeypatch.setattr(worker_module, "PROCESSING_ACTIVITY_HEARTBEAT_INTERVAL_SECONDS", 0.01)
+
+    heartbeats: list[dict[str, object]] = []
+    original_heartbeat = worker_module._heartbeat_processing_activity
+
+    def capture_heartbeat(activity_context, **details):
+        heartbeats.append(details)
+        original_heartbeat(activity_context, **details)
+
+    monkeypatch.setattr(worker_module, "_heartbeat_processing_activity", capture_heartbeat)
+
+    async def fake_execute_candidate_generation(
+        _sessionmaker,
+        *,
+        workspace_id,
+        candidate_id,
+        expected_snapshot_hash,
+        settings,
+    ):
+        await asyncio.sleep(0.03)
+        return {
+            "state": "accepted",
+            "candidate_id": str(candidate_id),
+            "snapshot_hash": expected_snapshot_hash,
+        }
+
+    monkeypatch.setattr(
+        worker_module,
+        "execute_candidate_generation",
+        fake_execute_candidate_generation,
+    )
+
+    result = await worker_module.execute_outcome_generation_activity(
+        payload,
+        sessionmaker=object(),
+    )
+    assert result["state"] == "accepted"
+    assert heartbeats
+    assert heartbeats[0] == {
+        "stage": "execute_outcome_generation",
+        "candidate_id": str(candidate_id),
+    }
+
+    terminal_marked: list[tuple[object, object, str]] = []
+
+    async def failing_execute_candidate_generation(*_args, **_kwargs):
+        raise OutcomeGenerationTerminalError("summary_response_invalid")
+
+    async def fake_mark_terminal(_sessionmaker, *, workspace_id, candidate_id, failure_code):
+        terminal_marked.append((workspace_id, candidate_id, failure_code))
+
+    monkeypatch.setattr(
+        worker_module,
+        "execute_candidate_generation",
+        failing_execute_candidate_generation,
+    )
+    monkeypatch.setattr(
+        worker_module,
+        "mark_candidate_generation_terminal_failure",
+        fake_mark_terminal,
+    )
+
+    with pytest.raises(OutcomeGenerationTerminalError, match="summary_response_invalid"):
+        await worker_module.execute_outcome_generation_activity(
+            payload,
+            sessionmaker=object(),
+        )
+    assert terminal_marked == [(workspace_id, candidate_id, "summary_response_invalid")]
+
+
+@pytest.mark.anyio
+async def test_workflow_is_running_bounds_describe_timeout(monkeypatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from twobrain_rec_server.outcomes import dispatch as dispatch_module
+
+    monkeypatch.setattr(dispatch_module, "DISPATCH_DESCRIBE_TIMEOUT_SECONDS", 0.02)
+
+    async def hung_describe():
+        await asyncio.sleep(1.0)
+
+    client = SimpleNamespace(
+        get_workflow_handle=lambda _workflow_id: SimpleNamespace(describe=hung_describe)
+    )
+    assert await dispatch_module._workflow_is_running(client, "outcome-generation-hung") is False

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from html import escape
 from math import ceil
@@ -209,7 +210,8 @@ def _processing_activity_is_cancelled(activity_context: Any) -> bool:
 
 
 def _heartbeat_processing_activity(activity_context: Any, **details: Any) -> None:
-    activity_context.heartbeat(details)
+    with suppress(RuntimeError):
+        activity_context.heartbeat(details)
     if _processing_activity_is_cancelled(activity_context):
         raise asyncio.CancelledError
 
@@ -277,25 +279,28 @@ async def _await_processing_operation(
     operation: Any,
     *,
     activity_context: Any,
-    state: str,
-    meeting_id: str,
-    heartbeat_interval_seconds: float = PROCESSING_ACTIVITY_HEARTBEAT_INTERVAL_SECONDS,
+    heartbeat_interval_seconds: float | None = None,
+    **heartbeat_details: Any,
 ) -> Any:
     """Keep long provider/storage awaits heartbeating and cancellation-aware."""
 
+    interval = (
+        PROCESSING_ACTIVITY_HEARTBEAT_INTERVAL_SECONDS
+        if heartbeat_interval_seconds is None
+        else heartbeat_interval_seconds
+    )
     task = asyncio.ensure_future(operation)
     try:
         while not task.done():
             done, _ = await asyncio.wait(
                 (task,),
-                timeout=heartbeat_interval_seconds,
+                timeout=interval,
             )
             if task in done:
                 break
             _heartbeat_processing_activity(
                 activity_context,
-                state=state,
-                meeting_id=meeting_id,
+                **heartbeat_details,
             )
         return await task
     except asyncio.CancelledError:

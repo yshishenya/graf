@@ -29,6 +29,7 @@ DISPATCH_LEASE = timedelta(seconds=60)
 # Provider start is deterministic by candidate id. Bound the client call so a
 # stalled SDK call cannot outlive its lease and race a maintenance retry.
 DISPATCH_START_TIMEOUT_SECONDS = 45.0
+DISPATCH_DESCRIBE_TIMEOUT_SECONDS = 5.0
 logger = logging.getLogger(__name__)
 
 
@@ -1014,7 +1015,10 @@ async def _workflow_is_running(temporal_client: object, workflow_id: str) -> boo
     try:
         from temporalio.client import WorkflowExecutionStatus
 
-        description = await get_handle(workflow_id).describe()
+        description = await asyncio.wait_for(
+            get_handle(workflow_id).describe(),
+            timeout=DISPATCH_DESCRIBE_TIMEOUT_SECONDS,
+        )
     except Exception:
         return False
     return getattr(description, "status", None) == WorkflowExecutionStatus.RUNNING
@@ -1023,7 +1027,10 @@ async def _workflow_is_running(temporal_client: object, workflow_id: str) -> boo
 async def _cancel_started_workflow(temporal_client: object, workflow_id: str) -> None:
     try:
         handle = temporal_client.get_workflow_handle(workflow_id)
-        await handle.cancel()
+        await asyncio.wait_for(
+            handle.cancel(),
+            timeout=DISPATCH_DESCRIBE_TIMEOUT_SECONDS,
+        )
     except Exception:
         # The durable cancellation fence remains authoritative if the provider
         # is unavailable; its retry/reconciliation path can observe the failure.
