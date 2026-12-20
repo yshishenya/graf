@@ -553,7 +553,7 @@
           document.querySelector('#meeting-list-region')?.after(inventoryState);
         }
         inventoryState.textContent = localRecordingState === 'checking'
-          ? 'Локальные записи проверяются. Показано последнее подтверждённое состояние.'
+          ? 'Локальные записи проверяются. Показано последнее подтвержденное состояние.'
           : 'Не удалось подтвердить список локальных записей. Это не означает, что записей нет. Используйте диагностику GRAF.';
       }
       const nextRows = Array.isArray(rows) ? rows : [];
@@ -2790,7 +2790,7 @@
     mediascribe_validation_failed: "Сервис транскрипции отклонил файл: проверьте формат и повторите обработку.",
     mediascribe_payload_too_large: "Файл записи превышает допустимый размер.",
     mediascribe_auth_failed: "Сервис транскрипции отклонил доступ; повторить можно после проверки настройки сервера.",
-    mediascribe_malformed_response: "Сервис транскрипции вернул некорректный ответ. Повторите обработку; если ошибка повторится, обратитесь к оператору.",
+    mediascribe_malformed_response: "Сервис транскрипции вернул некорректный ответ. Повторите обработку; если ошибка повторится, напишите в поддержку.",
   };
 
   const processingRecoveryCopy = (projection, transcriptReady, replacementPublished = false) => {
@@ -2956,7 +2956,7 @@
         return {
           state: "retryable",
           title: "Результат еще не подтвержден",
-          copy: reasonCopy || "MediaScribe не сообщил об ошибке. Автоматическое ожидание остановлено; проверьте обработку вручную.",
+          copy: reasonCopy || "Сервис расшифровки не сообщил об ошибке. Автоматическое ожидание остановлено; проверьте обработку вручную.",
           canCheck: projection?.manual_action === "check_now" && !inFlight,
           canStartNewAttempt: false,
           showRefresh: true,
@@ -6101,11 +6101,18 @@
       speakerTimelineResizeHandlers.set(shell, resetViewportBaseline);
       timeline.style.height = "";
       timeline.style.maxHeight = "";
-      handle.hidden = false;
+      handle.hidden = true;
       baselineBarTop = playback.getBoundingClientRect().top;
       refreshNaturalHeight();
       applyHeight(Math.min(defaultHeight, measureNaturalHeight()));
       const collapse = playback.querySelector("[data-playback-timeline-toggle]");
+      if (collapse && shell.classList.contains("is-collapsed")) {
+        shell.inert = true;
+        collapse.setAttribute("aria-expanded", "false");
+        collapse.setAttribute("aria-label", "Показать дорожки");
+      } else {
+        handle.hidden = contentHeight() <= minimumHeight + 1;
+      }
       collapse?.addEventListener("click", () => {
         const collapsed = shell.classList.toggle("is-collapsed");
         shell.inert = collapsed;

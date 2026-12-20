@@ -66,12 +66,12 @@
     {{ date_order_warning(view.filters.date_from, view.filters.date_to) }}
     {% if view.files.files %}
       <table class="admin-table">
-        <caption class="sr-only">Файлы и встречи рабочей области</caption>
+        <caption class="sr-only">Файлы и встречи рабочего пространства</caption>
         <thead><tr><th scope="col">Встреча</th><th scope="col">Владелец</th><th scope="col">Длительность</th><th scope="col">Размер</th><th scope="col">Обработка</th><th scope="col">Удаление</th><th scope="col">Доступ</th></tr></thead>
         <tbody>
           {% for file in view.files.files %}
             <tr>
-              <td><a href="/admin/files/{{ file.meeting_id }}">{{ file.title or file.meeting_id }}</a></td>
+              <td><a href="/admin/files/{{ file.meeting_id }}">{{ file.title or "Без названия" }}</a></td>
               <td><a href="/admin/users/{{ file.owner_user_id }}">{{ name_or_id(view.user_names, file.owner_user_id) }}</a></td>
               <td>{{ format_duration(file.duration_seconds) }}</td>
               <td>{{ format_bytes(file.total_size_bytes) }}</td>

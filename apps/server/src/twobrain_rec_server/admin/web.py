@@ -216,7 +216,7 @@ async def admin_user_detail_page(
             request,
             status_code=404,
             page_title="Пользователь не найден",
-            reason="Пользователь не найден в этой рабочей области.",
+            reason="Пользователь не найден в этом рабочем пространстве.",
             context=context,
             active="users",
             back_href="/admin/users",
@@ -324,7 +324,7 @@ async def admin_file_detail_page(
             request,
             status_code=404,
             page_title="Файл не найден",
-            reason="Файл не найден в этой рабочей области.",
+            reason="Файл не найден в этом рабочем пространстве.",
             context=context,
             active="files",
             back_href="/admin/files",
@@ -946,7 +946,7 @@ def _forbidden_response(request: Request) -> HTMLResponse:
         request,
         status_code=403,
         page_title="Нет доступа",
-        reason="Админка доступна только владельцам и администраторам рабочей области.",
+        reason="Админка доступна только владельцам и администраторам рабочего пространства.",
     )
 
 

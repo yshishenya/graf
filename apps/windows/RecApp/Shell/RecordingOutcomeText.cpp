@@ -17,8 +17,8 @@ ReasonCode effectiveFailureReason(ReasonCode reason, bool microphonePermissionGr
 std::wstring recordingFailureText(ReasonCode reason, bool trustedPrefixRetained) {
     switch (reason) {
         case ReasonCode::microphonePermissionDenied:
-            return L"Нет доступа к микрофону. Откройте «Настройки GRAF» → «Автозапись» → "
-                   L"«Разрешения Windows» и разрешите доступ, затем повторите запись.";
+            return L"Нет доступа к микрофону. Откройте «Разрешения Windows» и разрешите доступ к микрофону, "
+                   L"затем повторите запись.";
         case ReasonCode::microphoneEndpointUnavailable:
             return L"Микрофон недоступен. Выберите другое устройство записи в панели «Запись».";
         case ReasonCode::renderEndpointUnavailable:
@@ -40,7 +40,7 @@ std::wstring recordingFailureText(ReasonCode reason, bool trustedPrefixRetained)
         case ReasonCode::endpointInvalidated:
             return L"Устройство звука отключилось во время записи. Подключите его и повторите запись.";
         case ReasonCode::clockDiscontinuity:
-            return L"Нарушилась синхронизация звука. Скопируйте безопасную сводку, "
+            return L"Нарушилась синхронизация звука. Скопируйте диагностику, "
                    L"проверьте устройство звука и повторите запись.";
         case ReasonCode::activeSessionExists:
             return L"Запись уже идет. Остановите текущую запись перед новой.";

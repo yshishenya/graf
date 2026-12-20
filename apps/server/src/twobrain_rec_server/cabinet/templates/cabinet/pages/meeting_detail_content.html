@@ -104,19 +104,21 @@
         </div>
         <p class="processing-recovery-countdown" data-processing-countdown aria-live="off" hidden></p>
       </div>
-      <ol class="processing-stage-list" aria-label="Этапы обработки записи" data-processing-stage-list>
-        <li data-processing-stage-item="source"><span>Запись</span><span data-processing-stage-status>Проверяем…</span></li>
-        <li data-processing-stage-item="transcript"><span>Расшифровка</span><span data-processing-stage-status>Проверяем…</span></li>
-        <li data-processing-stage-item="diarization"><span>Спикеры</span><span data-processing-stage-status>Проверяем…</span></li>
-        <li data-processing-stage-item="summary"><span>Итоги</span><span data-processing-stage-status>Проверяем…</span></li>
-      </ol>
+      <details class="processing-stage-details">
+        <summary>Этапы обработки</summary>
+        <ol class="processing-stage-list" aria-label="Этапы обработки записи" data-processing-stage-list>
+          <li data-processing-stage-item="source"><span>Запись</span><span data-processing-stage-status>Проверяем…</span></li>
+          <li data-processing-stage-item="transcript"><span>Расшифровка</span><span data-processing-stage-status>Проверяем…</span></li>
+          <li data-processing-stage-item="diarization"><span>Спикеры</span><span data-processing-stage-status>Проверяем…</span></li>
+          <li data-processing-stage-item="summary"><span>Итоги</span><span data-processing-stage-status>Проверяем…</span></li>
+        </ol>
+      </details>
       <div class="processing-recovery-actions">
         <button type="button" class="button primary" data-processing-check aria-describedby="processing-recovery-copy" aria-busy="true" disabled>Проверить обработку</button>
         <button type="button" class="button primary" data-processing-new-attempt aria-describedby="processing-recovery-copy" aria-busy="false" hidden>Начать обработку заново</button>
         <button type="button" class="button primary" data-processing-reprocess-open aria-describedby="processing-recovery-copy" aria-haspopup="dialog" aria-controls="processing-reprocess-dialog" aria-busy="false"{% if not replacement_failed or not reprocess_available %} hidden{% endif %}>Попробовать снова</button>
         <a class="button primary" href="{{ base_path }}#manual-upload" data-processing-upload-another data-default-href="{{ base_path }}#manual-upload" data-no-archive-href="{{ base_path }}?archive_audio=false#manual-upload" hidden>Загрузить другой файл</a>
         <button type="button" class="button quiet" data-processing-refresh{% if processing_state not in ['failed', 'blocked'] %} hidden{% endif %}>Обновить страницу</button>
-        <a class="button quiet" href="{{ base_path }}">К списку встреч</a>
       </div>
     </section>
     <p class="sr-only" data-processing-live role="status" aria-live="polite" aria-atomic="true"></p>

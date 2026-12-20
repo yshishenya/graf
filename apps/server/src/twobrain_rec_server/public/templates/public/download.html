@@ -203,11 +203,8 @@
           </div>
         </section>
 
-        <section class="setup-path" id="code-signing-policy" aria-labelledby="code-signing-title">
-          <div>
-            <p class="eyebrow">Code signing policy</p>
-            <h2 id="code-signing-title">Политика подписи кода</h2>
-          </div>
+        <details class="setup-path setup-path--compact" id="code-signing-policy" aria-labelledby="code-signing-title">
+          <summary id="code-signing-title">Политика подписи кода</summary>
           <div>
             {% if windows_store %}
             <p>
@@ -242,7 +239,7 @@
               <a href="/privacy">какие данные обрабатывает ГРАФ</a>.
             </p>
           </div>
-        </section>
+        </details>
       </main>
     </div>
     {% include "public/_analytics.html" %}

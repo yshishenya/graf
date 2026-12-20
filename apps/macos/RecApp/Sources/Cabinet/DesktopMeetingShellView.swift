@@ -579,13 +579,6 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
         }.joined(separator: ";")
     }
 
-    private var showsLocalDeleteConfirmationCopy: Bool {
-        attentionCustodySummaries.contains { summary in
-            summary.primaryProjection.custodyState == .cannotSend ||
-                summary.primaryProjection.custodyState == .terminalUndelivered
-        }
-    }
-
     private func localRecordingRow(_ item: DesktopUploadQueueItem) -> some View {
         HStack(spacing: 12) {
             Image(systemName: localRecordingIcon(for: item))
@@ -964,10 +957,6 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
                             RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.sm)
                                 .fill(DesktopMeetingShellChrome.shellSurfaceColor)
                         )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.sm)
-                                .stroke(shellStrokeColor, lineWidth: 1)
-                        )
 
                     if attentionCustodyItemCount > 0 {
                         custodyDetailsDisclosure
@@ -1010,14 +999,6 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(attentionCustodySummaries, id: \.stableIdentity) { summary in
                     custodyDetailRow(summary)
-                }
-
-                if showsLocalDeleteConfirmationCopy {
-                    Text("Удаление локальной копии доступно только после отдельного подтверждения: «Удалить локальную копию на этом Mac. Серверные данные не изменятся.»")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityLabel("Удаление локальной копии доступно только после отдельного подтверждения. Серверные данные не изменятся.")
                 }
             }
             .padding(.top, 8)
@@ -1481,7 +1462,7 @@ private struct RecordingTitlebarHUD: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.card, style: .continuous)
-                    .stroke(DesktopMeetingShellChrome.recordingStripColor.opacity(0.58), lineWidth: 1)
+                    .stroke(CaptureStatusItem.indicatorColor(for: session).opacity(0.45), lineWidth: 1)
             )
             .background(DesktopNotificationProtectedRegion(card: notificationCard).allowsHitTesting(false))
 

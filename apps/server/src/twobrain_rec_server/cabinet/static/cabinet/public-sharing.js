@@ -48,13 +48,8 @@
     all('[data-public-seek]').forEach(link => link.addEventListener('click', () => {
       if (link.hash === location.hash) seek(Number(link.dataset.publicSeek));
     }));
-    const welcome = one('[data-public-welcome]');
-    let seen = false;
-    try { seen = sessionStorage.getItem('graf-shared-welcome') === 'seen'; } catch (_) { /* storage is optional */ }
-    function dismiss() { welcome.close(); try { sessionStorage.setItem('graf-shared-welcome', 'seen'); } catch (_) {} one('[data-public-tab]').focus(); }
-    all('[data-public-welcome-close]').forEach(button => button.addEventListener('click', dismiss));
-    welcome.addEventListener('cancel', () => { try { sessionStorage.setItem('graf-shared-welcome', 'seen'); } catch (_) {} });
-    if (!seen && root.dataset.authenticated !== 'true' && typeof welcome.showModal === 'function') welcome.showModal();
+    // Blocking welcome modal removed so guests can read the shared meeting immediately.
+    // The header and footer already expose sign-in and try-GRAF actions.
     async function copy(text) {
       try { await navigator.clipboard.writeText(text); tell('Скопировано'); }
       catch (_) { tell('Не удалось скопировать. Выделите нужный текст и скопируйте его вручную.'); }

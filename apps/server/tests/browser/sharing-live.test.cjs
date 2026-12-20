@@ -62,7 +62,7 @@ const {chromium} = require(require.resolve('playwright',{paths:[process.env.GRAF
     const guest=await browser.newContext({permissions:['clipboard-read','clipboard-write'],viewport:{width:1440,height:1000}});
     const reader=await guest.newPage();activePage=reader;stage="recipient";reader.setDefaultTimeout(10000);
     await reader.goto(share);
-    await reader.getByRole('button',{name:'Посмотреть встречу',exact:true}).click();
+    assert.equal(await reader.locator('[data-public-welcome]').isVisible(),false);
     assert.equal(await reader.locator('[data-sharing-invite-form]').count(),0);
     await reader.getByRole('link',{name:'Расшифровка',exact:true}).click();
     await reader.getByRole('searchbox').fill('Обсудили');

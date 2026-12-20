@@ -65,7 +65,6 @@
             </fieldset></form>
           </div>
         </details>{% endif %}
-        <a class="sidebar-profile-menu__item" href="{{ '/desktop/settings' if embedded else '/settings' }}" data-profile-menu-item="settings" data-analytics-action="settings_opened" data-analytics-target="settings">{{ icons.icon("settings") }}<span>Настройки</span></a>
         <div class="sidebar-profile-menu__separator" role="separator"></div>
         <form class="sidebar-logout" method="post" action="{{ '/desktop/meetings' if embedded else '/logout' }}">
           {{ csrf_field(csrf_token) }}
@@ -153,7 +152,7 @@
 <details class="billing-trial-confirmation" data-trial-confirmation>
   <summary class="button quiet"{% if primary %} data-billing-primary{% endif %}>Начать 7 дней бесплатно</summary>
   <p><strong>Карта не нужна. Автосписания не будет.</strong></p>
-  <p>Пробный период доступен один раз. После семи дней автоматически включится бесплатный тариф Free.</p>
+  <p>Пробный период доступен один раз. После семи дней автоматически включится тариф «Бесплатный».</p>
   {% if starts_at and ends_at %}<p>На момент открытия страницы предварительный период: с {{ starts_at }} до {{ ends_at }}.</p>{% endif %}
   <p>Семь дней начнутся после подтверждения. Точные даты появятся после запуска.</p>
   <form action="/billing/trial/activate" method="post">

@@ -74,7 +74,7 @@
       <form class="account-email-form" action="{{ account_email_start_action }}" method="post">
         {{ sections.csrf_field(csrf_token) }}
         {% if billing_return_path %}<input type="hidden" name="next" value="{{ billing_return_path }}">{% endif %}
-        <span class="account-email-form__heading"><label class="field-label" for="account-email-link">Email</label>{{ ui.tooltip("account-email-link-help", "Отправим код без пароля. Если email уже связан с профилем, сначала покажем результат подключения.") }}</span>
+        <span class="account-email-form__heading"><label class="field-label" for="account-email-link">Email</label>{{ ui.tooltip("account-email-link-help", "Отправим код без пароля. Если эта почта уже в другом профиле, спросим перед объединением.") }}</span>
         <span class="account-email-form__controls"><input id="account-email-link" name="email" type="email" autocomplete="email" required maxlength="240" placeholder="you@example.com" aria-describedby="account-email-link-help"><button class="button quiet" type="submit">Подключить</button></span>
       </form>
       {% if provider_link_options %}
@@ -154,7 +154,7 @@
         <summary><h2 id="account-close-title">Закрыть аккаунт</h2></summary>
         <form class="settings-confirmation-form" action="{{ account_path }}/close" method="post">
           {{ sections.csrf_field(csrf_token) }}
-          <p id="account-close-help" class="muted">Закроем через 7 дней. До этого можно отменить. Новые списания отключатся. {{ ui.tooltip("account-close-access", "До закрытия доступ к аккаунту и данным сохраняется.", "Что будет с доступом и данными") }}</p>
+          <p id="account-close-help" class="muted">Закроем через 7 дней. До этого можно отменить. Новые списания отключатся, а доступ сохранится.</p>
           <p id="account-close-effects" class="muted">Что произойдет после закрытия: доступ к аккаунту прекратится, платный тариф закончится, а все ваши встречи вместе с записями, расшифровками и итогами будут поставлены на удаление. Вернуть их после закрытия нельзя. Копии, которыми вы уже поделились за пределами GRAF, мы удалить не можем. Если в пространстве есть другие участники, сначала передайте им пространство. Подробнее: <a href="/privacy">Политика обработки персональных данных</a>.</p>
           <label class="field-label" for="account-close-confirm">Введите «Закрыть аккаунт»</label>
           <div class="settings-form-actions">

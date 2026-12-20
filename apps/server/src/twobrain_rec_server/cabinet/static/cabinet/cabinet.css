@@ -6130,7 +6130,7 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
 .sharing-general { display: grid; gap: 6px; }
 .sharing-general > label { color: var(--muted); }
 .sharing-audience-control { display: grid; grid-template-columns: 18px minmax(0, 1fr) 16px; align-items: center; column-gap: 10px; min-height: 44px; }
-.sharing-audience-control > svg { grid-row: 1; grid-column: 1; margin-left: 12px; pointer-events: none; z-index: 1; }
+.sharing-audience-control > svg, .sharing-audience-control > .sharing-audience-chevron { grid-row: 1; grid-column: 1; margin-left: 12px; pointer-events: none; z-index: 1; display: inline-flex; }
 .sharing-audience-control > .sharing-audience-chevron { grid-column: 3; margin: 0 12px 0 -12px; }
 .summary-share-dialog .sharing-audience-control select { grid-column: 1 / -1; grid-row: 1; appearance: none; -webkit-appearance: none; width: 100%; min-height: 44px; padding: 10px 36px 10px 40px; line-height: 1.4; }
 .summary-share-dialog .sharing-invitation-role { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; color: var(--muted); }
@@ -6296,8 +6296,8 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
 .sharing-access-list { min-width:0; padding:8px 0; border-block:1px solid var(--line-soft); }
 .sharing-access-list > summary { display:flex; align-items:center; gap:12px; min-height:44px; cursor:pointer; list-style:none; }
 .sharing-access-list > summary::-webkit-details-marker { display:none; }
-.sharing-access-list > summary > span { flex:1; min-width:0; overflow-wrap:anywhere; }
-.sharing-access-list > summary > svg { flex:none; color:var(--muted); }
+.sharing-access-list > summary > span:not(.sharing-access-chevron) { flex:1; min-width:0; overflow-wrap:anywhere; }
+.sharing-access-list > summary > svg, .sharing-access-list > summary > .sharing-access-chevron { flex:none; color:var(--muted); display:inline-flex; }
 .sharing-access-list > summary strong { font-weight:500; }
 .sharing-access-list > summary:hover { color:var(--accent); }
 .sharing-access-list > summary:focus-visible { outline:2px solid var(--focus-ring); outline-offset:2px; border-radius:6px; }
@@ -6409,4 +6409,42 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
 }
 @media (prefers-reduced-motion: reduce) {
   #meeting-list-region[aria-busy="true"] > [data-list-current-content]:not([hidden]) { transition: none; }
+}
+
+/* Wave 2: спокойный интерфейс без лишнего визуального шума */
+.processing-stage-details,
+.calendar-advanced-filters,
+.sharing-link-controls {
+  margin-top: 10px;
+}
+.processing-stage-details > summary,
+.calendar-advanced-filters > summary,
+.sharing-link-controls > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  color: var(--muted);
+  font-size: var(--font-size-helper);
+  font-weight: 500;
+  cursor: pointer;
+}
+.processing-stage-details > summary:hover,
+.calendar-advanced-filters > summary:hover,
+.sharing-link-controls > summary:hover {
+  color: var(--text);
+}
+.processing-stage-details[open] > .processing-stage-list,
+.calendar-advanced-filters[open] > .calendar-preference-list {
+  margin-top: 10px;
+}
+.sharing-link-controls[open] > p {
+  margin-top: 8px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .meeting-row .row-delete-form { opacity: 0; pointer-events: none; transition: opacity .14s ease; }
+  .meeting-row:hover .row-delete-form,
+  .meeting-row:focus-within .row-delete-form,
+  .meeting-row.is-selected .row-delete-form,
+  .meeting-row:has(.row-check:checked) .row-delete-form { opacity: 1; pointer-events: auto; }
 }

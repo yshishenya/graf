@@ -287,7 +287,7 @@ def test_settings_account_close_phrase_is_described_to_confirmation_field() -> N
 
     assert 'for="account-close-confirm">Введите «Закрыть аккаунт»</label>' in page
     assert 'aria-describedby="account-close-help account-close-effects"' in page
-    assert 'id="account-close-access"' in page
+    assert "доступ сохранится" in page
 
 
 def test_calendar_settings_keeps_sidebar_content_gap_after_late_rules() -> None:

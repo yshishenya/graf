@@ -514,7 +514,9 @@ struct WindowsTray::Impl {
             addItem(menu, snapshot.state == SessionState::paused ? L"Включить микрофон" : L"Выключить микрофон",
                     kPauseResumeCommand, false, !actions.pauseResume);
         }
-        addItem(menu, L"Остановить запись", kStopCommand, false, !actions.stop || !stopHandler);
+        if (actions.stop && stopHandler) {
+            addItem(menu, L"Остановить запись", kStopCommand, false);
+        }
         if (rows) {
             addItem(menu, L"", 0, true);
             addItem(menu, L"Ближайшие встречи", 0, false, true);
@@ -526,16 +528,22 @@ struct WindowsTray::Impl {
         addItem(menu, L"", 0, true);
         addItem(menu, L"Настройки", kSettingsCommand, false, !actions.settings || !settingsHandler);
         addItem(menu, L"Проверить обновления…", kUpdateCommand, false, !actions.settings || !updateHandler);
-        addItem(menu, L"Перейти к уведомлению", kFocusNotificationCommand, false,
-                !actions.settings || !notificationVisible || !focusNotificationHandler);
-        MenuScope historyScope{CreatePopupMenu(), nullptr};
-        const auto historyMenu = historyScope.menu;
-        if (historyMenu) {
-            if (notificationHistory.empty()) addItem(historyMenu, L"Уведомлений пока нет", 0, false, true);
-            else for (const auto& entry : notificationHistory) addItem(historyMenu, entry, 0, false, true);
-            addItem(menu, L"История уведомлений", reinterpret_cast<UINT_PTR>(historyMenu), false, false, true);
-            historyScope.menu = nullptr; // the parent menu now owns this submenu
+        if (actions.settings && notificationVisible && focusNotificationHandler) {
+            addItem(menu, L"Перейти к уведомлению", kFocusNotificationCommand, false);
         }
+        if (!notificationHistory.empty()) {
+            MenuScope historyScope{CreatePopupMenu(), nullptr};
+            const auto historyMenu = historyScope.menu;
+            if (historyMenu) {
+                const std::size_t shown = notificationHistory.size() > 5 ? 5 : notificationHistory.size();
+                for (std::size_t index = 0; index < shown; ++index) {
+                    addItem(historyMenu, notificationHistory[index], 0, false, true);
+                }
+                addItem(menu, L"История уведомлений", reinterpret_cast<UINT_PTR>(historyMenu), false, false, true);
+                historyScope.menu = nullptr; // the parent menu now owns this submenu
+            }
+        }
+        addItem(menu, L"", 0, true);
         addItem(menu, L"Закрыть GRAF", kQuitCommand, false);
         MENUINFO info{};
         info.cbSize = sizeof(info);

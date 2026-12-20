@@ -1672,7 +1672,7 @@ def test_feature_159_download_and_profile_surface_contract_is_surface_aware() ->
         assert menu_match is not None
         menu = menu_match.group(0)
         ordered_labels = (
-            "Длинное синтетическое имя пользователя", "Вид", "Настройки", "Выйти",
+            "Длинное синтетическое имя пользователя", "Вид", "Выйти",
         )
         assert all(menu.index(label) < menu.index(ordered_labels[index + 1]) for index, label in enumerate(ordered_labels[:-1]))
         assert ">Аккаунт</strong>" not in menu
@@ -1681,7 +1681,7 @@ def test_feature_159_download_and_profile_surface_contract_is_surface_aware() ->
         assert menu.count('aria-disabled="true"') == 0
         assert "disabled" not in menu.replace("<fieldset data-settings-inputs disabled>", "")
         assert f'href="{account_href}"' in menu
-        assert f'href="{settings_href}"' in menu
+        assert f'href="{settings_href}"' not in menu
         assert ('data-graf-app-quit' in menu) is quit_marker
         assert ("Закрыть GRAF" in menu) is quit_marker
         if quit_marker:

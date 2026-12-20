@@ -10,19 +10,19 @@ final class LocalCacheSurfaceTests: XCTestCase {
         XCTAssertEqual(LocalCacheCleanupCopy.actionTitle, "Освободить место")
         XCTAssertEqual(
             LocalCacheCleanupCopy.confirmationTitle,
-            "Удалить локальную копию транскрипции?"
+            "Удалить временную аудиокопию для расшифровки?"
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.confirmationBody,
-            "Будет удален только файл транскрипции этой записи. Аудио для прослушивания и описание записи " +
+            "Будет удалена только временная аудиокопия для расшифровки. Запись для прослушивания и описание " +
             "останутся на Mac. Встреча на сервере не удалится."
         )
         XCTAssertEqual(LocalCacheCleanupCopy.spaceLine(size: "1,2 ГБ"), "Освободится: 1,2 ГБ.")
-        XCTAssertEqual(LocalCacheCleanupCopy.confirmButtonTitle(size: "1,2 ГБ"), "Удалить текст, освободить 1,2 ГБ")
+        XCTAssertEqual(LocalCacheCleanupCopy.confirmButtonTitle(size: "1,2 ГБ"), "Удалить копию, освободить 1,2 ГБ")
         XCTAssertEqual(LocalCacheCleanupCopy.cancelTitle, "Отмена")
         XCTAssertEqual(
             LocalCacheCleanupCopy.success,
-            "Локальная копия транскрипции удалена. Аудио для прослушивания осталось."
+            "Временная аудиокопия для расшифровки удалена. Запись для прослушивания осталась."
         )
         XCTAssertEqual(LocalCacheCleanupCopy.noop, "Эта запись уже очищена.")
         XCTAssertEqual(
@@ -31,11 +31,11 @@ final class LocalCacheSurfaceTests: XCTestCase {
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.accessibilityAction,
-            "Освободить место. Будет удален только локальный файл транскрипции. Аудио и описание записи останутся."
+            "Освободить место. Будет удалена только временная аудиокопия для расшифровки. Запись и описание останутся."
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.accessibilityConfirmation,
-            "Подтвердите удаление локальной копии транскрипции. Серверная встреча не удаляется."
+            "Подтвердите удаление временной аудиокопии для расшифровки. Серверная встреча не удаляется."
         )
         XCTAssertFalse(LocalCacheCleanupCopy.confirmationBody.contains("сервер удалит"))
     }
@@ -44,8 +44,8 @@ final class LocalCacheSurfaceTests: XCTestCase {
         XCTAssertEqual(LocalCacheCleanupCopy.cacheTitle, "Локальные копии")
         XCTAssertEqual(
             LocalCacheCleanupCopy.cacheExplanation,
-            "GRAF может автоматически удалять только локальные файлы транскрипции подтвержденных записей. " +
-            "Аудио для прослушивания и описание записи остаются."
+            "GRAF автоматически удаляет только временные аудиокопии подтвержденных записей. " +
+            "Запись для прослушивания и итоги остаются."
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.autoEvictionToggle,
@@ -53,7 +53,7 @@ final class LocalCacheSurfaceTests: XCTestCase {
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.autoEvictionToggleDetail,
-            "Удаляются только файлы транскрипции записей, которые уже доступны на сервере."
+            "Удаляются только временные аудиокопии записей, которые уже доступны на сервере."
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.autoEvictionDisabled,
@@ -69,7 +69,7 @@ final class LocalCacheSurfaceTests: XCTestCase {
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.cacheWarning,
-            "Локальные копии занимают много места. Старые подтвержденные файлы транскрипции будут удалены автоматически."
+            "Локальные копии занимают много места. Старые подтвержденные аудиокопии будут удалены автоматически."
         )
         XCTAssertEqual(
             LocalCacheCleanupCopy.statusLine(used: "4,1 ГБ", budget: "5 ГБ"),

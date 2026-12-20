@@ -68,7 +68,7 @@ public enum DesktopNotificationCardContent: Equatable, Sendable {
         }
     }
     fileprivate var checkboxTitle: String? {
-        if case let .recordingPrompt(name, _, _) = self { return "Запомнить выбор для \(name)" }
+        if case .recordingPrompt = self { return "Запомнить выбор" }
         return nil
     }
     /// Что именно запомнится: зависит от кнопки, которую нажмут.

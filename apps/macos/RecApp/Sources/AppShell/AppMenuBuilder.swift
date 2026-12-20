@@ -71,12 +71,6 @@ enum AppMenuBuilder {
         )
         addItem(
             to: appMenu,
-            title: "Меню GRAF",
-            action: #selector(AppLifecycleDelegate.openGrafMenu(_:)),
-            target: zoomTarget
-        )
-        addItem(
-            to: appMenu,
             title: "Перейти к уведомлению",
             action: #selector(AppLifecycleDelegate.focusNotification(_:)),
             target: zoomTarget,

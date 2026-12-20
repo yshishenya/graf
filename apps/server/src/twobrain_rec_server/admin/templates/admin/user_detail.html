@@ -37,7 +37,7 @@
           </select>
         </label>
         <p class="admin-hint admin-consequences" id="role-consequences">
-          Новая роль сразу изменит права этого человека. Роль «Владелец» дает полный контроль над рабочей областью, включая оплату.
+          Новая роль сразу изменит права этого человека. Роль «Владелец» дает полный контроль над рабочим пространством, включая оплату.
           {% if view.user.role == "owner" %}
             Если понизить владельца, а он указан плательщиком подписки, повторяющиеся платежи по подписке будут отключены.
           {% endif %}
@@ -50,7 +50,7 @@
       </form>
     </section>
     <section class="admin-panel admin-panel--danger" aria-labelledby="user-access-title">
-      <h2 id="user-access-title">Доступ к рабочей области</h2>
+      <h2 id="user-access-title">Доступ к рабочему пространству</h2>
       {% if view.user.status != "active" %}
         <form class="admin-form admin-form--inline" method="post" action="/admin/users/{{ view.user.user_id }}/membership">
           <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
@@ -68,7 +68,7 @@
           </select>
         </label>
         <p class="admin-hint admin-consequences" id="access-consequences">
-          Пользователь потеряет доступ к рабочей области.
+          Пользователь потеряет доступ к рабочему пространству. «Заблокировать» — временно закрыть вход, «Отозвать доступ» — исключить из пространства, «Сделать неактивным» — приостановить без удаления истории.
           {% if view.user.role == "owner" %}
             Это владелец: если он указан плательщиком подписки, повторяющиеся платежи по подписке будут отключены.
           {% endif %}

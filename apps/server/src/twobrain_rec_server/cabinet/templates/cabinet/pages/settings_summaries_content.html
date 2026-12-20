@@ -21,7 +21,7 @@
           <div class="summary-template-list">
             {% for format in summary_formats %}
             <article class="summary-template-row" data-summary-template-built-in data-template-key="{{ format.key }}" data-template-name="{{ format.name }}" data-template-purpose="{{ format.purpose }}" data-template-sections="{{ format.sections|join(',') }}"><div class="settings-list-item__content"><span class="settings-list-item__title">{{ format.name }}</span><span class="settings-list-item__desc">{{ format.purpose }}</span></div>
-              <details class="summary-template-actions"><summary aria-label="Действия с форматом «{{ format.name }}»">⋯</summary><button type="button" class="button quiet" data-summary-template-copy>Создать копию</button></details>
+              <button type="button" class="button quiet" data-summary-template-copy aria-label="Создать копию формата «{{ format.name }}»">Создать копию</button>
             </article>
             {% endfor %}
           </div>
@@ -61,8 +61,8 @@
       <label class="settings-control-row"><span class="settings-control-row__copy"><strong>Предлагать отправить итоги</strong><span class="settings-control-row__description">Когда итоги готовы, покажем действие «Отправить итоги».</span></span><input type="checkbox" data-summary-pref-ask disabled></label>
       <label class="settings-control-row"><span class="settings-control-row__copy"><strong>Приостановить автоотправку</strong><span class="settings-control-row__description">Новые автоматические письма не отправятся. После возобновления отмененные отправки останутся отмененными.</span></span><input type="checkbox" data-summary-pref-pause disabled></label>
       <p class="muted">Автоотправка включается отдельно в окне «Поделиться встречей» (блок «Отправить итоги по почте») для встречи или следующих встреч серии.</p>
-      <h3>Автоотправка включена</h3><ul data-summary-pref-rules></ul>
-      <h3>Ожидают отправки</h3><ul data-summary-pref-queue></ul>
+      <h3 data-summary-pref-rules-heading hidden>Автоотправка включена</h3><ul data-summary-pref-rules hidden></ul>
+      <h3 data-summary-pref-queue-heading hidden>Ожидают отправки</h3><ul data-summary-pref-queue hidden></ul>
       <p data-summary-pref-status role="status" aria-live="polite" aria-atomic="true"></p>
       <noscript><a href="/api/v1/cabinet/summary-sharing/preferences/form">Изменить отправку итогов</a></noscript>
     </section>

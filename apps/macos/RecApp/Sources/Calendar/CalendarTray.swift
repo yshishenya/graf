@@ -368,7 +368,7 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
         let historyItem = addItem("Последние уведомления", id: "graf.menu.notification-history")
         let historyMenu = NSMenu(title: "Последние уведомления")
         historyMenu.autoenablesItems = false
-        let entries = notificationHistory().prefix(50)
+        let entries = notificationHistory().prefix(5)
         if entries.isEmpty {
             let empty = NSMenuItem(title: "Пока нет уведомлений", action: nil, keyEquivalent: "")
             empty.isEnabled = false

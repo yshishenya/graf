@@ -5,18 +5,18 @@
 {% endblock %}
 
 {% block content %}
-  <section class="admin-grid" aria-label="Сводка рабочей области">
+  <section class="admin-grid" aria-label="Сводка рабочего пространства">
     <article class="admin-panel">
       <h2>Пользователи</h2>
       <dl class="admin-metrics">
         <div><dt>Активные пользователи</dt><dd>{{ view.overview.user_counts.active }}</dd></div>
         <div><dt>Ожидают приглашения</dt><dd>{{ view.overview.user_counts.pending }}</dd></div>
-        <div><dt>Ограничены</dt><dd>{{ view.overview.user_counts.blocked + view.overview.user_counts.revoked }}</dd></div>
+        <div><dt>Ограничены</dt><dd>{{ view.overview.user_counts.blocked + view.overview.user_counts.revoked + view.overview.user_counts.inactive }}</dd></div>
       </dl>
       <p class="admin-panel__more"><a href="/admin/users">Все пользователи</a></p>
     </article>
     <article class="admin-panel">
-      <h2>Баланс и лимиты</h2>
+      <h2>Использование и лимиты</h2>
       <dl class="admin-metrics">
         <div><dt>Минуты записи</dt><dd>{{ format_minutes(view.overview.usage_summary.recording_minutes) }}</dd></div>
         <div><dt>Задачи обработки</dt><dd>{{ view.overview.usage_summary.processing_jobs }}</dd></div>

@@ -484,11 +484,18 @@
       speakerTimelineResizeHandlers.set(shell, resetViewportBaseline);
       timeline.style.height = "";
       timeline.style.maxHeight = "";
-      handle.hidden = false;
+      handle.hidden = true;
       baselineBarTop = playback.getBoundingClientRect().top;
       refreshNaturalHeight();
       applyHeight(Math.min(defaultHeight, measureNaturalHeight()));
       const collapse = playback.querySelector("[data-playback-timeline-toggle]");
+      if (collapse && shell.classList.contains("is-collapsed")) {
+        shell.inert = true;
+        collapse.setAttribute("aria-expanded", "false");
+        collapse.setAttribute("aria-label", "Показать дорожки");
+      } else {
+        handle.hidden = contentHeight() <= minimumHeight + 1;
+      }
       collapse?.addEventListener("click", () => {
         const collapsed = shell.classList.toggle("is-collapsed");
         shell.inert = collapsed;

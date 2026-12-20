@@ -60,7 +60,7 @@ async function checkPendingSeek(browser) {
     return route.fulfill({status:204});
    });
    await page.goto('https://graf.test/reader#recording?position_ms=15000',{waitUntil:'domcontentloaded'});
-   await page.getByRole('button',{name:'Посмотреть встречу',exact:true}).click();
+   assert.equal(await page.locator('[data-public-welcome]').isVisible(),false);
    assert.equal(await page.locator('audio').evaluate(a=>a.readyState),0);
    await page.evaluate(({hash,early,roundTrip})=>{
     const audio=document.querySelector('audio');
@@ -121,7 +121,7 @@ async function checkPendingSeek(browser) {
     if(/\/(comments|contacts|shares|recipients)(?:\?|$)/.test(url.pathname))privateRequests.push(url.pathname);
     return route.fulfill({status:204});});
    await page.goto('https://graf.test/reader');
-   await page.getByRole('button',{name:'Посмотреть встречу',exact:true}).click();
+   assert.equal(await page.locator('[data-public-welcome]').isVisible(),false);
    if(width===320) {
     await page.setViewportSize({width,height:480});
     await page.evaluate(()=>{ location.hash='#recording?position_ms=14000'; });
@@ -275,6 +275,9 @@ async function checkPendingSeek(browser) {
    await page.getByRole('button',{name:'Скорость воспроизведения',exact:true}).click();
    await page.locator('[data-playback-speed-option="1.5"]').click();
    assert.equal(await audio.evaluate(a=>a.playbackRate),1.5);
+   assert.equal(await page.locator('[data-speaker-timeline-shell]').evaluate(el=>el.classList.contains('is-collapsed')),true);
+   await page.getByRole('button',{name:'Показать дорожки',exact:true}).click();
+   assert.equal(await page.locator('[data-speaker-timeline-shell]').evaluate(el=>el.classList.contains('is-collapsed')),false);
    await page.getByRole('button',{name:'Скрыть дорожки',exact:true}).click();
    assert.equal(await page.locator('[data-speaker-timeline-shell]').evaluate(el=>el.classList.contains('is-collapsed')),true);
    await page.getByRole('button',{name:'Показать дорожки',exact:true}).click();
@@ -313,7 +316,7 @@ async function checkPendingSeek(browser) {
     return route.fulfill({status:204});
    });
    await page.goto(`https://graf.test/reader#recording?position_ms=${position}`,{waitUntil:'domcontentloaded'});
-   await page.getByRole('button',{name:'Посмотреть встречу',exact:true}).click();
+   assert.equal(await page.locator('[data-public-welcome]').isVisible(),false);
    assert.equal(await page.locator('audio').evaluate(a=>a.readyState),0);
    await checkContext(page,'recording',changed?null:String(position));
    releaseAudio();

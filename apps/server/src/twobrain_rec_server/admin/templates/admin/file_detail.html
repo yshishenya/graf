@@ -26,7 +26,7 @@
       {% if view.file.actions.review %}
         <form method="post" action="/admin/files/{{ view.file.meeting_id }}/review-access">
           <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
-          <button type="submit">Открыть просмотр встречи</button>
+          <button type="submit" title="Открытие записывается в журнал аудита">Открыть просмотр встречи</button>
         </form>
       {% else %}
         <button type="button" disabled>Просмотр недоступен</button>
@@ -58,6 +58,7 @@
       <p class="admin-danger-text" id="file-delete-consequences">
         Встреча «{{ meeting_title }}» (владелец: {{ owner_name }}, размер: {{ format_bytes(view.file.total_size_bytes) }}) будет удалена без возможности восстановления.
         Резервные копии на сервере исчезнут только после окончания срока их хранения. Копии на устройствах GRAF попросит удалить, но подтвердить это может только само устройство.
+        Журнал генераций GRAF, наблюдения Langfuse и история Temporal при удалении встречи не удаляются.
       </p>
       <form class="admin-form admin-form--inline" method="post" action="/admin/files/{{ view.file.meeting_id }}/deletion-requests">
         <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">

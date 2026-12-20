@@ -752,7 +752,9 @@ public struct DesktopNotificationsSettingsView: View {
                     .font(.callout).foregroundStyle(.secondary)
                 Button("Проверить уведомление") { Task { await presenter.testNotification() } }
                 if !presenter.canEdit { Text("Войдите в GRAF, чтобы сохранить настройки для своего аккаунта.") }
-                Text(presenter.message).font(.callout)
+                if !presenter.message.isEmpty {
+                    Text(presenter.message).font(.callout)
+                }
                 if presenter.saveFailed { Button("Повторить") { presenter.saveDraft() } }
             }
         }.formStyle(.columns).toggleStyle(.switch).font(.system(size: 13)).padding(24)

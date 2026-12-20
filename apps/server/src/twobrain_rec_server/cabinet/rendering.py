@@ -268,7 +268,7 @@ def account_merge_presentation(preview: MergePreview | None) -> AccountMergePres
     counts = preview.counts
     workspace_summary = (
         "Одно личное пространство. Корпоративные пространства останутся доступными "
-        "по приглашению или membership."
+        "по приглашению или участию."
     )
     preserved_counts = tuple(
         _count_label(int(value), one, few, many)
@@ -2045,10 +2045,11 @@ def _render_meeting_row_meta(
         "limited": "retryable",
     }.get(presentation.status_kind or "", "")
     retry_attr = f' data-processing-retry-class="{retry_class}"' if retry_class else ""
+    readiness_text = presentation.content_readiness_label
     readiness = (
         f'<span class="meeting-content-readiness" id="{readiness_id}"{retry_attr}>'
-        f"{escape(presentation.content_readiness_label)}</span>"
-        if presentation.content_readiness_label is not None
+        f"{escape(readiness_text)}</span>"
+        if readiness_text is not None and readiness_text != "Расшифровка и итоги готовы"
         else ""
     )
     return status + progress + readiness + action
@@ -2203,7 +2204,7 @@ def _render_home_upcoming(
         )
 
     return f"""
-      <details class="calendar-home-upcoming" data-calendar-live="upcoming" data-calendar-show-title="{str(calendar_surface.preferences.show_upcoming_title).lower()}" data-calendar-show-time="{str(calendar_surface.preferences.show_upcoming_time).lower()}" open{f' data-calendar-upcoming-refresh-at="{escape(upcoming_refresh_at.isoformat())}"' if upcoming_refresh_at is not None else ''}>
+      <details class="calendar-home-upcoming" data-calendar-live="upcoming" data-calendar-show-title="{str(calendar_surface.preferences.show_upcoming_title).lower()}" data-calendar-show-time="{str(calendar_surface.preferences.show_upcoming_time).lower()}"{' open' if preview else ''}{f' data-calendar-upcoming-refresh-at="{escape(upcoming_refresh_at.isoformat())}"' if upcoming_refresh_at is not None else ''}>
         <summary>
           <span>Ближайшие встречи</span>
           <small>{escape(state_copy)}</small>
@@ -2676,12 +2677,12 @@ def _render_available_playback(*, playback: PlaybackReviewState, speakers_state:
     return f"""
       <section class="playback-bar detail-playback" data-playback-shell data-playback-state="available" data-playback-reason="{escape(playback.reason_code)}" data-source-mode="{escape(playback.source_mode)}" {comment_attrs} aria-label="Воспроизведение записи" aria-describedby="playback-live-status">
         <audio class="playback-audio" data-playback-player preload="metadata" controls src="{escape(playback_path)}"></audio>
-        <div class="speaker-timeline-resize-row"{' hidden' if not has_speakers else ''}>
+        <div class="speaker-timeline-resize-row" hidden>
           <div class="speaker-timeline-resize" data-speaker-timeline-resize role="separator" aria-orientation="horizontal" aria-controls="speaker-timeline" aria-label="Изменить высоту дорожек спикеров" aria-valuemin="48" aria-valuemax="120" aria-valuenow="120" tabindex="0"></div>
         </div>
         <div class="playback-toolbar">
           <div class="playback-tools">
-            <button type="button" class="playback-round" data-playback-timeline-toggle aria-expanded="true" aria-controls="speaker-timeline" aria-label="Скрыть дорожки" title="Показать или скрыть дорожки"{' disabled' if not has_speakers else ''}>{_ui_icon("timeline")}</button>
+            <button type="button" class="playback-round" data-playback-timeline-toggle aria-expanded="false" aria-controls="speaker-timeline" aria-label="Показать дорожки" title="Показать или скрыть дорожки"{' disabled' if not has_speakers else ''}>{_ui_icon("timeline")}</button>
             <span class="playback-divider" aria-hidden="true"></span>
             <div class="playback-menu-anchor"{' hidden' if len(speakers) <= 1 else ''}>
               <button type="button" class="playback-round" data-playback-listen-toggle aria-expanded="false" aria-controls="playback-listen-menu" aria-label="Слушать спикеров" title="Слушать спикеров">{_ui_icon("audio")}<span data-listen-count class="playback-listen-count" hidden></span></button>
@@ -2790,7 +2791,7 @@ def _render_playback_speaker_timeline(
             </div>
         """)
     return f"""
-      <div class="speaker-timeline-shell" data-speaker-timeline-shell>
+      <div class="speaker-timeline-shell is-collapsed" data-speaker-timeline-shell inert>
         <div id="speaker-timeline" class="speaker-timeline" data-speaker-timeline data-speaker-timeline-count="{len(lanes)}" data-speaker-timeline-default-height="120">{"".join(lanes)}</div>
       </div>
     """, "".join(overview)
@@ -3117,8 +3118,8 @@ def _render_notes_outcomes(
       <section class="notes" data-outcome-source-basis="{source_basis}" aria-labelledby="meeting-outcomes-title">
         <div class="notes-header">
           <div class="notes-header-copy">
-            <h3 id="meeting-outcomes-title">{escape(_ui_text("Итоги встречи"))}</h3>
-            <p class="notes-source-line">Источник: {source}</p>
+            <h3 id="meeting-outcomes-title" class="sr-only">{escape(_ui_text("Итоги встречи"))}</h3>
+            {f'<p class="notes-source-line">Источник: {source}</p>' if source_basis != "stored_output" else ''}
           </div>
         </div>
         {aggregate_html}

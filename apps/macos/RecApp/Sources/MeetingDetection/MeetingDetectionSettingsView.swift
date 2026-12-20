@@ -79,7 +79,7 @@ public struct MeetingDetectionSettingsView: View {
                     Text(Self.pageTitle)
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(.primary)
-                    Text(Self.ruleExplanation(for: .ask) ?? "")
+                    Text("Выберите, что делать, когда начинается встреча.")
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)

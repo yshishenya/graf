@@ -1029,10 +1029,10 @@ private:
         auto statusCard = StackPanel();
         statusCard.Spacing(8);
         fallbackCabinetTitle_ = TextBlock();
-        fallbackCabinetTitle_.Text(L"Кабинет недоступен");
+        fallbackCabinetTitle_.Text(L"Загружаем встречи…");
         styleText(fallbackCabinetTitle_, 15, FontWeights::SemiBold());
         fallbackCabinetDetail_ = TextBlock();
-        fallbackCabinetDetail_.Text(L"Проверьте соединение или войдите снова — локальная запись не потеряется.");
+        fallbackCabinetDetail_.Text(L"Подождите немного — запись и локальная очередь работают отдельно.");
         styleText(fallbackCabinetDetail_, 13);
         statusCard.Children().Append(fallbackCabinetTitle_);
         statusCard.Children().Append(fallbackCabinetDetail_);
@@ -1077,6 +1077,7 @@ private:
         expandedInspector_.Background(themeBrush(L"LayerFillColorDefaultBrush"));
         auto scroll = ScrollViewer();
         auto body = StackPanel();
+        body.Padding(Thickness{16, 12, 16, 16});
         body.Spacing(12);
 
         expandedInspectorToggle_ = iconButton(Symbol::Forward, L"Скрыть панель управления");
@@ -1123,7 +1124,7 @@ private:
         setAccessible(stopButton_, L"Остановить запись");
         stopButton_.Click([this](auto const&, auto const&) { stopCapture(); });
         auto controls = StackPanel();
-        controls.Orientation(Orientation::Horizontal);
+        controls.Orientation(Orientation::Vertical);
         controls.Spacing(8);
         controls.Children().Append(pauseButton_);
         controls.Children().Append(stopButton_);
@@ -1131,8 +1132,8 @@ private:
         readinessText_ = TextBlock();
         styleText(readinessText_, 12);
         captureCard.Children().Append(readinessText_);
-        diagnosticsButton_ = styledButton(L"Скопировать безопасную сводку");
-        setAccessible(diagnosticsButton_, L"Скопировать безопасную сводку последней завершенной записи",
+        diagnosticsButton_ = styledButton(L"Скопировать диагностику");
+        setAccessible(diagnosticsButton_, L"Скопировать диагностику последней завершенной записи",
             L"Только технические состояния и счетчики, без аудио, текста встреч, путей и токенов");
         diagnosticsButton_.Visibility(Visibility::Collapsed);
         diagnosticsButton_.Click([this](auto const&, auto const&) {
@@ -1142,8 +1143,8 @@ private:
                 package.SetText(winrt::to_hstring(capture_->diagnostics()));
                 winrt::Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
                 winrt::Windows::ApplicationModel::DataTransfer::Clipboard::Flush();
-                localActionNotice_ = L"Безопасная сводка последней завершенной записи скопирована. Аудио и текст встреч в нее не входят.";
-            } catch (...) { localActionNotice_ = L"Не удалось скопировать сводку. Повторите действие."; }
+                localActionNotice_ = L"Диагностика последней завершенной записи скопирована. Аудио и текст встреч в нее не входят.";
+            } catch (...) { localActionNotice_ = L"Не удалось скопировать диагностику. Повторите действие."; }
             refreshNativeState();
         });
         captureCard.Children().Append(diagnosticsButton_);
@@ -1166,7 +1167,7 @@ private:
         styleText(microphoneSourceText_, 12);
         captureCard.Children().Append(microphoneSourceText_);
         privacyNotice_ = TextBlock();
-        privacyNotice_.Text(L"GRAF не может проверить, выключен ли микрофон во встрече. Чтобы ваша речь не попала в запись, используйте «Паузу» или «Остановить» в GRAF.");
+        privacyNotice_.Text(L"GRAF не видит статус микрофона во встрече. Используйте «Выключить микрофон» или «Остановить».");
         styleText(privacyNotice_, 12);
         captureCard.Children().Append(privacyNotice_);
         auto meters = StackPanel();
@@ -1235,21 +1236,17 @@ private:
         auto custody = StackPanel();
         custody.Spacing(6);
         auto custodyHeader = TextBlock();
-        custodyHeader.Text(L"Локальная сохранность");
+        custodyHeader.Text(L"Локальные копии");
         styleText(custodyHeader, 13, FontWeights::SemiBold());
         custody.Children().Append(custodyHeader);
         auto custodyBody = StackPanel();
         custodyBody.Spacing(6);
-        auto custodyTitle = TextBlock();
-        custodyTitle.Text(L"Запись сначала сохраняется на этом компьютере");
-        styleText(custodyTitle, 13, FontWeights::SemiBold());
         auto custodyDetail = TextBlock();
-        custodyDetail.Text(L"После финализации отправим ее автоматически. Если сеть или вход недоступны, пакет останется в очереди.");
+        custodyDetail.Text(L"Запись сохраняется здесь и отправляется сама, когда есть сеть и вход.");
         styleText(custodyDetail, 12);
         custodyStatus_ = TextBlock();
         custodyStatus_.Text(L"Локальная очередь загружается…");
         styleText(custodyStatus_, 12, FontWeights::SemiBold());
-        custodyBody.Children().Append(custodyTitle);
         custodyBody.Children().Append(custodyDetail);
         custodyBody.Children().Append(custodyStatus_);
         selectedRecordingPanel_ = ContentControl();
@@ -1261,7 +1258,7 @@ private:
         body.Children().Append(card(custody, 12));
 
         runtimeText_ = TextBlock();
-        runtimeText_.Text(L"WebView2: проверяем кабинет…");
+        runtimeText_.Text(L"Подключаемся к кабинету…");
         styleText(runtimeText_, 11);
         body.Children().Append(runtimeText_);
         trayFailureText_ = TextBlock();
@@ -2005,10 +2002,6 @@ private:
             winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationLiveSetting::Polite);
         body.Children().Append(localNotificationStatus_);
         refreshLocalNotificationSettings();
-        auto captureTitle = TextBlock();
-        captureTitle.Text(L"Запись и разрешения");
-        styleText(captureTitle, 16, FontWeights::SemiBold());
-        body.Children().Append(captureTitle);
         auto permissionTitle = TextBlock();
         permissionTitle.Text(L"Разрешения Windows");
         styleText(permissionTitle, 16, FontWeights::SemiBold());
@@ -2555,7 +2548,7 @@ private:
         winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetLiveSetting(updateDetail_,
             winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationLiveSetting::Polite);
         updateContent_.Children().Append(updateDetail_);
-        updateCheckButton_ = styledButton(L"Проверить снова", true);
+        updateCheckButton_ = styledButton(L"Проверить снова", false);
         setAccessible(updateCheckButton_, L"Проверить обновления GRAF", L"Проверка не прерывает запись и не устанавливает обновление");
         updateCheckButton_.Click([this](auto const&, auto const&) {
             if (shuttingDown_ || exitRequested_) return;
@@ -2796,6 +2789,7 @@ private:
         const auto state = capture_->indicator().state;
         return state == graf::windows::SessionState::failed ||
             state == graf::windows::SessionState::degraded ||
+            !capture_->microphonePermissionGranted() ||
             capture_->waitingAfterDrainTimeout() ||
             capture_->custodyAttentionCount() != 0 || !localActionNotice_.empty() || storageWarningAttention_;
     }
@@ -4108,10 +4102,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         current.Activated(token);
         return 0;
     } catch (const winrt::hresult_error& error) {
-        MessageBoxW(nullptr, error.message().c_str(), L"GRAF startup error", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, error.message().c_str(), L"Ошибка запуска GRAF", MB_OK | MB_ICONERROR);
         return static_cast<int>(error.code().value);
     } catch (...) {
-        MessageBoxW(nullptr, L"Unknown GRAF startup error", L"GRAF startup error", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, L"Неизвестная ошибка запуска GRAF", L"Ошибка запуска GRAF", MB_OK | MB_ICONERROR);
         return 1;
     }
 }

@@ -37,7 +37,7 @@ final class DesktopNotificationAccessibilityTests: XCTestCase {
         let (view, _) = try F277CardTestSupport.fitted(presenter)
         let checkbox = try F277CardTestSupport.checkbox(view)
         XCTAssertEqual(checkbox.accessibilityRole(), .checkBox)
-        XCTAssertEqual(checkbox.accessibilityLabel(), "Запомнить выбор для Zoom")
+        XCTAssertEqual(checkbox.accessibilityLabel(), "Запомнить выбор")
         XCTAssertEqual(checkbox.state, .on)
         XCTAssertEqual(checkbox.accessibilityValue() as? NSNumber, NSNumber(value: true))
         XCTAssertEqual(try F277CardTestSupport.close(view).accessibilityRole(), .button)
