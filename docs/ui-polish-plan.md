@@ -1,7 +1,7 @@
 # Поэкранный план полировки интерфейса GRAF (Web, macOS, Windows)
 
 Дата составления: `2026-12-20`
-Ветка: `scoped/ui-simplification-pass` (на базе `origin/master` @ `366423243`)
+Ветка: `scoped/ui-simplification-pass` (на базе актуального `origin/master` @ `232ccdb5f`)
 Режим работы: `scoped` lane ([spec-kit-flow.md](agent-guidance/spec-kit-flow.md), снятие запрета на инфраструктуру `#8464`, чистка `#8463`, Конституция `7.2.0`).
 
 ---
@@ -30,7 +30,7 @@
 ## 3. Пройденный задел (готово)
 
 - [x] **W0.1** Конституция обновлена до `7.2.0` (`22ec77fcc`), раздел `UX Reference Fidelity` в [product-gates.md](agent-guidance/product-gates.md) синхронизирован.
-- [x] **W0.2** Волна 1 базового упрощения и чистки (`6a43670c3`, `e3dd36473`, `a497bca7b`) и влит свежий `origin/master` (`366423243`: `#8463` `72816bd49` + снятие запрета на инфраструктуру `#8464` `366423243`).
+- [x] **W0.2** Волна 1 базового упрощения и чистки (`6a43670c3`, `e3dd36473`, `a497bca7b`) и влит свежий `origin/master` (`232ccdb5f`, включая `#8463`, `#8464`, `#8468`, `#8469`, `#8470`).
 - [x] **W0.3 (Пакет 1 багов веба, `0c338e5cc`):** исправлены `summary-sharing.js` (`pointerdown` поверх `GRAFConfirm` + `Escape` подсказок), `playback-comments.js`/`.css` (список при наличии комментариев, `Escape` на `document`, сетка `.playback-comment-count` и `.timestamp`), `b0-shell-chrome.js` и `30-meeting-list-init.js` (приоритет `Escape` и автозакрытие сортировки), `d0-detail-actions.js` (WebKit fallback копирования), `60-summary-formats.js` (`dispose()` очереди и закрытие меню), `queries.py`/`rendering.py` (`source_sync_by_id` и метастрока ближайших встреч без ведущей точки).
 
 ---

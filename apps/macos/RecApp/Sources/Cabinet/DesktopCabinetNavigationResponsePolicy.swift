@@ -24,6 +24,9 @@ public struct DesktopCabinetNavigationResponsePolicy: Equatable {
             return .cancel(.malformedResponse)
         }
         let state = DesktopCabinetState.state(forHTTPResponse: httpResponse)
+        if httpResponse.url?.path.split(separator: "/") == ["logout"] {
+            return .cancel(state ?? .malformedResponse)
+        }
         if isInteractiveFormDocument(httpResponse, state: state) {
             return .allow
         }
@@ -59,7 +62,7 @@ public struct DesktopCabinetNavigationResponsePolicy: Equatable {
         let decision = routePolicy.decision(for: url)
         guard decision.decision == .allow else { return false }
         if [.authLogin, .authSignup].contains(decision.route.kind) {
-            return true
+            return url.path.split(separator: "/") != ["logout"]
         }
         guard decision.route.kind == .settings,
               EmbeddedCabinetNavigationPolicy.isEmailLinkFormDocument(url),

@@ -82,7 +82,8 @@ public enum EmbeddedCabinetNavigationPolicy {
 
     fileprivate static func isTransientAuthDocument(_ url: URL) -> Bool {
         let components = url.path.split(separator: "/")
-        return components.count > 1 && ["login", "sign-up"].contains(components.first)
+        return components == ["logout"]
+            || (components.count > 1 && ["login", "sign-up"].contains(components.first))
     }
 
     public static func isEmailLinkFormDocument(_ url: URL?) -> Bool {

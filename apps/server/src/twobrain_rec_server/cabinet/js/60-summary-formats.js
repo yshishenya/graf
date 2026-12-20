@@ -1183,6 +1183,13 @@
       }[code] || "Не удалось сохранить формат. Проверьте поля и попробуйте снова.");
       const mutateTemplate = async (template, action) => {
         try {
+          const summaries = list ? Array.from(list.querySelectorAll("summary[data-template-actions-id]")) : [];
+          const currentIdx = template?.template_id
+            ? summaries.findIndex((node) => node.dataset.templateActionsId === String(template.template_id))
+            : -1;
+          const neighborId = currentIdx >= 0
+            ? (summaries[currentIdx + 1]?.dataset.templateActionsId || summaries[currentIdx - 1]?.dataset.templateActionsId || "")
+            : "";
           setStatus("Сохраняем…");
           if (action === "duplicate") {
             await request(`${endpoint}/${template.template_id}/duplicate`, "POST");
@@ -1199,6 +1206,14 @@
             await request(`${endpoint}/${template.template_id}`, "DELETE");
           }
           await loadTemplates();
+          if (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected) {
+            const nextSummaries = list ? Array.from(list.querySelectorAll("summary[data-template-actions-id]")) : [];
+            const targetId = action === "duplicate" && template?.template_id ? String(template.template_id) : neighborId;
+            const restoreNode = (targetId && nextSummaries.find((node) => node.dataset.templateActionsId === targetId))
+              || nextSummaries[0]
+              || createButton;
+            restoreNode?.focus({ preventScroll: true });
+          }
           setStatus(action === "duplicate" ? "Копия создана." : action === "archive" ? "Формат скрыт." : "Формат удален.");
         } catch (requestError) {
           setStatus(templateErrorCopy(requestError instanceof Error ? requestError.message : ""));
@@ -1243,7 +1258,9 @@
             button.className = "button quiet";
             button.textContent = text;
             button.addEventListener("click", () => {
+              const hadFocus = actions.contains(document.activeElement);
               actions.open = false;
+              if (hadFocus) summary.focus({ preventScroll: true });
               handler();
             });
             actions.append(button);

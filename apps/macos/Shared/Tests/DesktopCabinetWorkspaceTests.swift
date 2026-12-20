@@ -1484,7 +1484,8 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
             ("/login/email/start", false),
             ("/login/email/verify", false),
             ("/sign-up/email/start", false),
-            ("/sign-up/email/verify", false)
+            ("/sign-up/email/verify", false),
+            ("/logout", false)
         ] {
             let url = try XCTUnwrap(URL(string: "https://rec.2brain.dev\(path)"))
             let decision = policy.decision(for: url)
@@ -1519,7 +1520,8 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
             "/sign-up/email/start",
             "/sign-up/email/verify",
             "/desktop/settings/account/email-link/start",
-            "/desktop/settings/account/email-link/verify"
+            "/desktop/settings/account/email-link/verify",
+            "/logout"
         ] {
             XCTAssertFalse(
                 EmbeddedCabinetWebView.shouldTrackSwiftUIRequestIdentity(

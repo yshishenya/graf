@@ -967,7 +967,7 @@ public struct DesktopNotificationsSettingsView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
-                    .frame(width: 190, minHeight: 32, alignment: .trailing)
+                    .frame(width: 190, alignment: .trailing)
                     .accessibilityLabel("Когда напоминать")
                     .disabled(!presenter.draft.reminders)
                 }

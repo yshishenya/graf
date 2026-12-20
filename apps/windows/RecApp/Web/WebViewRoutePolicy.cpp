@@ -589,6 +589,7 @@ WebResponseEvaluation WebViewRoutePolicy::response(std::string_view url, const W
     });
     if (emailLinkForm(path) && mime == "text/html" &&
         (value.status < 400 || value.status == 400 || value.status == 429 || value.status == 503)) return {D::interactiveForm};
+    if (path == "/logout" && value.status < 400) return {D::malformed};
     if (value.status < 400) return {route.kind == RouteKind::authRecovery ? D::interactiveForm : D::cabinet};
     if (value.status == 403) return {D::accessDenied};
     if (value.status == 404) return {D::notFound};

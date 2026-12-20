@@ -530,6 +530,8 @@ private:
     void prepareHistoryAcceptance(std::string source);
     void finishHistoryAcceptance();
     std::uint64_t navigationId_ = 0;
+    std::uint64_t logoutNavigationId_ = 0;
+    bool logoutCookieReconcilePending_ = false;
     AuthContinuation authContinuation_ = AuthContinuation::none;
     std::chrono::steady_clock::time_point authStarted_{};
     unsigned authNavigations_ = 0;

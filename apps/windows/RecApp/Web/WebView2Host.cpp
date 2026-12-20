@@ -787,6 +787,8 @@ void WebView2Host::requestAccountStorageClear() {
     ++accountStorage_->requested;
     ++documentGeneration_;
     navigationId_ = 0;
+    logoutNavigationId_ = 0;
+    logoutCookieReconcilePending_ = false;
     clearAccountNavigation();
     clearHistorySession();
     resetDocumentResponse();
@@ -1045,6 +1047,12 @@ bool WebView2Host::reconcileAuthSessionForDocument(std::uint64_t generation, std
     const auto revision = userTimeRevision_;
     const auto handler = authSessionHandler_;
     if (signedOut) {
+        if (requestedDocumentUrl_.empty() && runtimeState_ == WebRuntimeState::authRequired) {
+            const auto entry = std::string_view(url).substr(0, std::string_view(url).find('?'));
+            if (entry == policy_.trustedOrigin() + "/login" || entry == policy_.trustedOrigin() + "/sign-up") {
+                requestedDocumentUrl_ = url;
+            }
+        }
         storageAccount_ = {};
         requestAccountStorageClear();
         // Revoke the old document before the owner callback can reenter it.
@@ -1109,6 +1117,8 @@ void WebView2Host::fail(std::string_view stage, std::int32_t code) noexcept {
     authContinuation_ = AuthContinuation::none;
     payment_.stop();
     navigationId_ = 0;
+    logoutNavigationId_ = 0;
+    logoutCookieReconcilePending_ = false;
     resetDocumentResponse();
     committedDocumentUrl_.clear();
     cancelDialog();
@@ -1232,6 +1242,18 @@ RouteEvaluation WebView2Host::beginDocumentNavigation(std::string_view url, std:
     recoveryReason_ = WebResponseDecision::unavailable;
     navigationSourceUrl_ = source;
     requestedDocumentUrl_.clear();
+    const auto urlBase = std::string_view(url).substr(0, std::string_view(url).find('#'));
+    const auto urlNoQuery = urlBase.substr(0, urlBase.find('?'));
+    const bool startsLogout = !redirected && id != 0 &&
+        urlNoQuery == policy_.trustedOrigin() + "/logout" &&
+        (method.empty() || method == "POST");
+    if (startsLogout) {
+        logoutNavigationId_ = id;
+        logoutCookieReconcilePending_ = false;
+    } else if (!redirected || id == 0 || id != logoutNavigationId_) {
+        logoutNavigationId_ = 0;
+        logoutCookieReconcilePending_ = false;
+    }
     navigationUrl_ = std::string(url);
     navigationMethod_ = std::string(method);
     revokeCalendarDocument();
@@ -1447,7 +1469,10 @@ WebResponseDecision WebView2Host::completeDocumentNavigation(std::string_view ur
         fail("document-changed", 0);
         return D::blocked;
     }
+    const bool completedLogout = id != 0 && id == logoutNavigationId_;
     navigationId_ = 0;
+    logoutNavigationId_ = 0;
+    logoutCookieReconcilePending_ = false;
     const auto result = policy_.response(url, response, activeAuthContinuation(), payment_.live(now)).decision;
     if (result != D::cabinet) clearAccountNavigation();
     payment_.loaded(policy_, url, now);
@@ -1461,6 +1486,7 @@ WebResponseDecision WebView2Host::completeDocumentNavigation(std::string_view ur
     } else if (result == D::interactiveForm) {
         committedDocumentUrl_ = std::string(url);
         const auto kind = policy_.evaluate(url).kind;
+        logoutCookieReconcilePending_ = completedLogout && kind == RouteKind::authRecovery;
         setRuntimeState(kind == RouteKind::authRecovery ? WebRuntimeState::authRequired : WebRuntimeState::unprivileged);
     } else if (result == D::cabinet && documentResponse_ && publicDocumentResponse(url, response)) {
         committedDocumentUrl_ = std::string(url);
@@ -1509,6 +1535,8 @@ void WebView2Host::closeControl(bool retainAccountStorage) noexcept {
     if (alive_) alive_->store(false);
     ++documentGeneration_;
     navigationId_ = 0;
+    logoutNavigationId_ = 0;
+    logoutCookieReconcilePending_ = false;
     authContinuation_ = AuthContinuation::none;
     payment_.stop();
     committedDocumentUrl_.clear();
@@ -3817,7 +3845,8 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                     if (result == WebResponseDecision::cabinet) finishHistoryAcceptance();
                     else {
                         historySingleForward_.clear(); cancelHistoryIntent();
-                        if (result == WebResponseDecision::interactiveForm &&
+                        if (std::exchange(logoutCookieReconcilePending_, false) &&
+                            result == WebResponseDecision::interactiveForm &&
                             runtimeState_ == WebRuntimeState::authRequired && nativeActivateDocument_) {
                             nativeActivateDocument_();
                         }
