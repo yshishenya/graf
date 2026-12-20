@@ -261,6 +261,7 @@ struct LocalCachePanelView: View {
                         .frame(minWidth: 24, minHeight: 24)
                 }
                 .buttonStyle(.borderless)
+                .disabled(cleanupInProgress)
                 .frame(minWidth: 40, minHeight: 40)
                 .help("Закрыть")
                 .accessibilityLabel("Закрыть локальные копии")

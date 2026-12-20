@@ -2787,6 +2787,10 @@ private:
         const auto dispatcher = root_.DispatcherQueue();
         try {
             dialog.ShowAsync().Completed([this, alive, dispatcher, fallbackNativeConfirm](auto const& operation, auto const status) {
+                if (!dispatcher) {
+                    if (alive->load()) quitDialogOpen_ = false;
+                    return;
+                }
                 const bool queued = dispatcher.TryEnqueue([this, alive, operation, status, fallbackNativeConfirm] {
                     if (!alive->load()) return;
                     quitDialogOpen_ = false;
@@ -4033,7 +4037,7 @@ private:
     std::unique_ptr<graf::windows::WindowsTray> tray_;
     HWND mainWindowHandle_ = nullptr;
     bool permissionDialogOpen_ = false;
-    bool quitDialogOpen_ = false;
+    std::atomic<bool> quitDialogOpen_{false};
     bool inspectorExpanded_ = false;
     bool attentionExpansionDismissed_ = false;
     bool storageWarningAttention_ = false;

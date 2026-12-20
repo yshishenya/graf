@@ -1835,8 +1835,23 @@
         });
       });
       if (details.hasAttribute("data-sort-disclosure")) {
+        let suppressAutoClose = false;
+        details.addEventListener("pointerdown", () => { suppressAutoClose = false; });
+        details.addEventListener("keydown", (event) => {
+          if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) {
+            suppressAutoClose = true;
+          } else if (event.key === "Enter" || event.key === " ") {
+            suppressAutoClose = false;
+          }
+        });
+        details.addEventListener("keyup", (event) => {
+          if (event.key === "Enter" || event.key === "Tab") suppressAutoClose = false;
+        });
         details.addEventListener("change", () => {
+          if (suppressAutoClose) return;
+          const hadFocus = details.contains(document.activeElement);
           details.open = false;
+          if (hadFocus) details.querySelector("summary")?.focus({ preventScroll: true });
         });
       }
     });

@@ -2181,7 +2181,7 @@ def _render_home_upcoming(
                 parts.append("данные могут быть устаревшими" if parts else "Данные могут быть устаревшими")
             elif item.sync_confidence_state == "updating":
                 parts.append("обновляется" if parts else "Обновляется")
-            return f'<small>{" · ".join(parts)}</small>' if parts else "<small></small>"
+            return f'<small>{" · ".join(parts)}</small>' if parts else ""
 
         rows = "".join(
             f"""
