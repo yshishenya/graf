@@ -939,21 +939,63 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
     func testDeletingRecordingDoesNotTriggerLocalAttentionIncident() throws {
         let now = Date(timeIntervalSince1970: 1_760_000_000)
 
-        var requested = custodyFixtureQueueItem(id: "del-req", state: .uploaded, updatedAt: now)
-        requested.serverTruth.deletionState = "requested"
-        var reqSnap = DesktopControlSnapshot(); reqSnap.uploadItems = [requested]
-        XCTAssertTrue(DesktopLocalNotificationIncident.incidents(in: reqSnap, now: now).isEmpty)
+        // Benign server deletion states suppress the transient attention card.
+        for state in ["requested", "deleting", "active_purge_complete", "pending_backup_expiry", "complete", "deleted", "purged"] {
+            var item = custodyFixtureQueueItem(id: "del-\(state)", state: .uploaded, updatedAt: now)
+            item.serverTruth.deletionState = state
+            var snap = DesktopControlSnapshot(); snap.uploadItems = [item]
+            XCTAssertTrue(DesktopLocalNotificationIncident.incidents(in: snap, now: now).isEmpty, state)
+        }
 
+        // Confirmed deletion with nil deletionState suppresses when no local purge/upload failure exists.
         var confirmed = custodyFixtureQueueItem(id: "del-conf", state: .uploaded, updatedAt: now)
+        confirmed.serverTruth.deletionState = nil
         confirmed.syncConflictState = .serverMeetingDeleted
         var confSnap = DesktopControlSnapshot(); confSnap.uploadItems = [confirmed]
         XCTAssertTrue(DesktopLocalNotificationIncident.incidents(in: confSnap, now: now).isEmpty)
 
-        var realFailure = custodyFixtureQueueItem(id: "real-fail", state: .failed, updatedAt: now)
-        realFailure.serverTruth.deletionState = "none"
-        var failSnap = DesktopControlSnapshot(); failSnap.uploadItems = [realFailure]
-        XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: failSnap, now: now).map(\.sessionID), [realFailure.sessionId])
+        // Failed, blocked, unverified, empty, or unknown deletion states must still alert.
+        for state in ["retryable_failed", "terminal_failed", "policy_blocked", "post_egress_limit", "local_purge_unverified", "unknown", "", "future_deletion_state"] {
+            var item = custodyFixtureQueueItem(id: "bad-\(state)", state: .uploaded, updatedAt: now)
+            item.serverTruth.deletionState = state
+            var snap = DesktopControlSnapshot(); snap.uploadItems = [item]
+            XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: snap, now: now).map(\.sessionID), [item.sessionId], state)
+        }
 
+        // Local purge failures or terminal .failed state must still alert even during benign server deletion.
+        for reason in ["local_purge_unverified", "local_purge_failed", "local_artifacts_still_present"] {
+            var item = custodyFixtureQueueItem(id: "purge-\(reason)", state: .uploaded, updatedAt: now)
+            item.serverTruth.deletionState = "active_purge_complete"
+            item.failureReason = reason
+            var snap = DesktopControlSnapshot(); snap.uploadItems = [item]
+            XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: snap, now: now).map(\.sessionID), [item.sessionId], reason)
+        }
+
+        var failedDuringDelete = custodyFixtureQueueItem(id: "fail-del", state: .failed, updatedAt: now)
+        failedDuringDelete.serverTruth.deletionState = "requested"
+        var failedDelSnap = DesktopControlSnapshot(); failedDelSnap.uploadItems = [failedDuringDelete]
+        XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: failedDelSnap, now: now).map(\.sessionID), [failedDuringDelete.sessionId])
+
+        // deletionState = nil / "none" with real upload failure still alerts.
+        for nilOrNone in [String?.none, "none"] {
+            var realFailure = custodyFixtureQueueItem(id: "real-fail", state: .failed, updatedAt: now)
+            realFailure.serverTruth.deletionState = nilOrNone
+            var failSnap = DesktopControlSnapshot(); failSnap.uploadItems = [realFailure]
+            XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: failSnap, now: now).map(\.sessionID), [realFailure.sessionId])
+        }
+
+        // Unrelated failing row in the same session is NOT hidden by a deleting sibling row.
+        var deletingSibling = custodyFixtureQueueItem(id: "sib-del", state: .uploaded, updatedAt: now)
+        deletingSibling.serverTruth.deletionState = "requested"
+        var failingSibling = custodyFixtureQueueItem(id: "sib-fail", state: .failed, updatedAt: now)
+        failingSibling.sessionId = deletingSibling.sessionId
+        failingSibling.serverTruth.deletionState = "none"
+        var sibSnap = DesktopControlSnapshot(); sibSnap.uploadItems = [deletingSibling, failingSibling]
+        XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: sibSnap, now: now).map(\.sessionID), [deletingSibling.sessionId])
+
+        // Active capture blocker is never suppressed.
+        var requested = custodyFixtureQueueItem(id: "del-req", state: .uploaded, updatedAt: now)
+        requested.serverTruth.deletionState = "requested"
         var blockedSnap = DesktopControlSnapshot()
         blockedSnap.uploadItems = [requested]
         blockedSnap.session = CaptureSession(id: requested.sessionId, mode: .audioRecording, state: .active,
