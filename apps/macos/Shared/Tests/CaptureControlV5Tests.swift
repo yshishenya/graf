@@ -1042,7 +1042,7 @@ final class CaptureControlTests: XCTestCase {
         XCTAssertFalse(summary.accessibilityLabel.localizedCaseInsensitiveContains("повтор"))
     }
 
-    func testUploadSummaryExposesSafeReportWithoutSupportSubmissionAction() throws {
+    func testUploadSummaryKeepsAttentionWithoutSafeReportAction() throws {
         let blocked = uploadItem(
             id: "support-blocked",
             state: .blocked,
@@ -1053,11 +1053,14 @@ final class CaptureControlTests: XCTestCase {
         )
 
         let summary = try XCTUnwrap(DesktopUploadCustodySummary.summary(for: [blocked]))
-        let report = try XCTUnwrap(summary.safeReport)
 
-        XCTAssertEqual(report.normalUserAction, .copySafeReport)
-        XCTAssertFalse(report.clipboardText.contains("/Users/private"))
-        XCTAssertFalse(report.clipboardText.contains("Bearer"))
+        XCTAssertEqual(summary.primaryProjection.owner, .workspaceAdmin)
+        XCTAssertEqual(summary.primaryProjection.normalUserAction, .none)
+        XCTAssertTrue(summary.primaryProjection.requiresUserAttention)
+        XCTAssertFalse(summary.detail.contains("/Users/private"))
+        XCTAssertFalse(summary.detail.contains("Bearer"))
+        XCTAssertFalse(summary.accessibilityLabel.contains("/Users/private"))
+        XCTAssertFalse(summary.accessibilityLabel.contains("Bearer"))
     }
 
     func testCompactCustodySurfaceOmitsSupportIncidentStrip() throws {

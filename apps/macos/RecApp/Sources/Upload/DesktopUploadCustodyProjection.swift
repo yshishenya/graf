@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import TwoBrainRecShared
 
@@ -19,7 +18,6 @@ public enum DesktopUploadCustodyOwner: String, Codable, CaseIterable, Sendable {
     case productAutomatic = "product_automatic"
     case meetingOwner = "meeting_owner"
     case workspaceAdmin = "workspace_admin"
-    case support
     case policyLifecycle = "policy_lifecycle"
 }
 
@@ -38,41 +36,11 @@ public enum DesktopUploadCustodyNormalUserAction: String, Codable, CaseIterable,
     case grantPermission = "grant_permission"
     case openReview = "open_review"
     case openDiagnostics = "open_diagnostics"
-    case copySafeReport = "copy_safe_report"
     case deleteLocalCopy = "delete_local_copy"
 }
 
 public enum DesktopUploadCustodyMetadataSafety: String, Codable, CaseIterable, Sendable {
     case metadataOnly = "metadata_only"
-}
-
-private enum DesktopUploadCustodySafeMetadata {
-    private static let allowedCodeScalars = CharacterSet(
-        charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
-    )
-
-    static func isSafeCode(_ value: String) -> Bool {
-        guard !value.isEmpty, value.count <= 120 else { return false }
-        return value.unicodeScalars.allSatisfy { allowedCodeScalars.contains($0) }
-    }
-
-    static func optionalPrefixedFingerprint(_ value: String?) -> String {
-        guard let value, !value.isEmpty else { return "not_applicable" }
-        return prefixedFingerprint(value)
-    }
-
-    static func prefixedFingerprint(_ value: String, prefix: String = "fpr", length: Int = 16) -> String {
-        "\(prefix)_\(shortFingerprint(value, length: length))"
-    }
-
-    static func shortFingerprint(_ value: String, length: Int = 8) -> String {
-        let digest = SHA256.hash(data: Data(value.utf8)).prefix(max(4, length))
-        return digest.map { String(format: "%02x", $0) }.joined()
-    }
-
-    static func isoDateText(_ date: Date) -> String {
-        ISO8601DateFormatter().string(from: date)
-    }
 }
 
 public enum DesktopUploadCustodyUploadState: String, Codable, CaseIterable, Sendable {
@@ -133,10 +101,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
     public let copyKey: String
     public let metadataSafety: DesktopUploadCustodyMetadataSafety
     public let progressFraction: Double
-
-    public var requiresUserAttention: Bool {
-        normalUserAction != .none || copyKey == "custody.retention_warning"
-    }
+    public let requiresUserAttention: Bool
 
     public init(item: DesktopUploadQueueItem, now: Date = Date()) {
         let rule = Self.rule(for: item, now: now)
@@ -159,6 +124,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
         self.copyKey = rule.copyKey
         self.metadataSafety = .metadataOnly
         self.progressFraction = item.progressFraction
+        self.requiresUserAttention = rule.requiresUserAttention
     }
 
     private struct Rule {
@@ -170,6 +136,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
         var reviewAvailable: Bool
         var retentionDeadline: Date?
         var copyKey: String
+        var requiresUserAttention: Bool = false
     }
 
     private static func rule(for item: DesktopUploadQueueItem, now: Date) -> Rule {
@@ -178,11 +145,12 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .retainedAwaitingCondition,
                 owner: .workspaceAdmin,
                 retryClass: .pausedUntilAdminAction,
-                normalUserAction: .copySafeReport,
+                normalUserAction: .none,
                 displayPriority: 1,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
-                copyKey: "custody.needs_admin"
+                copyKey: "custody.needs_admin",
+                requiresUserAttention: true
             )
         }
 
@@ -191,11 +159,12 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .retainedAwaitingCondition,
                 owner: .workspaceAdmin,
                 retryClass: .pausedUntilAdminAction,
-                normalUserAction: .copySafeReport,
+                normalUserAction: .none,
                 displayPriority: 1,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
-                copyKey: "custody.needs_admin"
+                copyKey: "custody.needs_admin",
+                requiresUserAttention: true
             )
         }
 
@@ -204,11 +173,12 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .terminalUndelivered,
                 owner: .policyLifecycle,
                 retryClass: .terminal,
-                normalUserAction: .copySafeReport,
+                normalUserAction: .none,
                 displayPriority: 0,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
-                copyKey: "custody.terminal_undelivered"
+                copyKey: "custody.terminal_undelivered",
+                requiresUserAttention: true
             )
         }
 
@@ -221,7 +191,8 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 displayPriority: 1,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
-                copyKey: "custody.needs_sign_in"
+                copyKey: "custody.needs_sign_in",
+                requiresUserAttention: true
             )
         }
 
@@ -230,18 +201,19 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .retainedAwaitingCondition,
                 owner: .workspaceAdmin,
                 retryClass: .pausedUntilAdminAction,
-                normalUserAction: .copySafeReport,
+                normalUserAction: .none,
                 displayPriority: 1,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
-                copyKey: "custody.needs_admin"
+                copyKey: "custody.needs_admin",
+                requiresUserAttention: true
             )
         }
 
         if item.hasUnsupportedRecordingSource && !item.state.isTerminal {
             return Rule(
                 custodyState: .cannotSend,
-                owner: .support,
+                owner: .policyLifecycle,
                 retryClass: .notRetryable,
                 normalUserAction: .none,
                 displayPriority: 2,
@@ -271,13 +243,14 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
         if isLocallyUnsendable(item) {
             return Rule(
                 custodyState: .cannotSend,
-                owner: .support,
+                owner: .meetingOwner,
                 retryClass: .notRetryable,
-                normalUserAction: .copySafeReport,
+                normalUserAction: .none,
                 displayPriority: 0,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
-                copyKey: "custody.cannot_send"
+                copyKey: "custody.cannot_send",
+                requiresUserAttention: true
             )
         }
 
@@ -292,7 +265,8 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 displayPriority: 2,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
-                copyKey: "custody.retention_warning"
+                copyKey: "custody.retention_warning",
+                requiresUserAttention: true
             )
         }
 
@@ -361,11 +335,12 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .terminalUndelivered,
                 owner: .policyLifecycle,
                 retryClass: .terminal,
-                normalUserAction: .copySafeReport,
+                normalUserAction: .none,
                 displayPriority: 1,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
-                copyKey: "custody.terminal_undelivered"
+                copyKey: "custody.terminal_undelivered",
+                requiresUserAttention: true
             )
         }
     }
@@ -380,33 +355,36 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .retainedAwaitingCondition,
                 owner: .workspaceAdmin,
                 retryClass: .pausedUntilAdminAction,
-                normalUserAction: .copySafeReport,
+                normalUserAction: .none,
                 displayPriority: 1,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
-                copyKey: "custody.needs_admin"
+                copyKey: "custody.needs_admin",
+                requiresUserAttention: true
             )
         case .processingFailed, .processingBlocked:
             return Rule(
                 custodyState: .processing,
-                owner: .support,
+                owner: .workspaceAdmin,
                 retryClass: .notRetryable,
-                normalUserAction: .copySafeReport,
+                normalUserAction: .none,
                 displayPriority: 2,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
-                copyKey: "custody.unknown_blocked"
+                copyKey: "custody.unknown_blocked",
+                requiresUserAttention: true
             )
         case .retentionExpired:
             return Rule(
                 custodyState: .terminalUndelivered,
                 owner: .policyLifecycle,
                 retryClass: .terminal,
-                normalUserAction: .copySafeReport,
+                normalUserAction: .none,
                 displayPriority: 0,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
-                copyKey: "custody.terminal_undelivered"
+                copyKey: "custody.terminal_undelivered",
+                requiresUserAttention: true
             )
         case .uploadSessionExpired, .dependencyUnavailable:
             return Rule(
@@ -453,7 +431,8 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
             displayPriority: reviewAvailable ? 9 : 5,
             reviewAvailable: reviewAvailable,
             retentionDeadline: item.state == .uploaded ? nil : item.retentionDeadline,
-            copyKey: state == .partialUploaded ? "custody.uploading" : "custody.known_by_server"
+            copyKey: state == .partialUploaded ? "custody.uploading" : "custody.known_by_server",
+            requiresUserAttention: reviewAvailable
         )
     }
 
@@ -642,8 +621,6 @@ public struct DesktopUploadCustodySummary: Equatable, Sendable {
             return "Владелец встречи"
         case .workspaceAdmin:
             return "Администратор"
-        case .support:
-            return "Поддержка"
         case .policyLifecycle:
             return "Политика хранения"
         }
@@ -651,10 +628,6 @@ public struct DesktopUploadCustodySummary: Equatable, Sendable {
 
     public var accessibilityLabel: String {
         "Доверие записи: \(title). \(detail). Ответственный: \(ownerLabel)."
-    }
-
-    public var safeReport: DesktopUploadCustodySafeReport? {
-        DesktopUploadCustodySafeReport(item: primaryItem, projection: primaryProjection)
     }
 
     public static func summary(
@@ -809,178 +782,6 @@ public struct DesktopUploadCustodySummary: Equatable, Sendable {
             return lhs.item.updatedAt > rhs.item.updatedAt
         }
         return lhs.item.id < rhs.item.id
-    }
-}
-
-public struct DesktopUploadCustodySafeReport: Equatable, Sendable {
-    public static let schemaVersion = "desktop-custody-safe-report.v1"
-
-    public let schemaVersion: String
-    public let safeRecordingIdentity: String
-    public let reasonCategory: String
-    public let problemCode: String
-    public let owner: DesktopUploadCustodyOwner
-    public let retryClass: DesktopUploadCustodyRetryClass
-    public let normalUserAction: DesktopUploadCustodyNormalUserAction
-    public let createdAt: Date
-    public let updatedAt: Date
-    public let lifecycleState: DesktopUploadCustodyState
-    public let retentionDeadline: Date?
-    public let serverIdentityPresent: Bool
-    public let localMediaRetained: Bool
-    public let metadataSafety: DesktopUploadCustodyMetadataSafety
-
-    public init?(
-        item: DesktopUploadQueueItem,
-        projection: DesktopUploadCustodyProjection
-    ) {
-        guard Self.safeIncidentAvailable(for: projection) else { return nil }
-        self.schemaVersion = Self.schemaVersion
-        self.safeRecordingIdentity = Self.safeRecordingIdentity(for: item, projection: projection)
-        self.reasonCategory = Self.reasonCategory(for: item, projection: projection)
-        self.problemCode = Self.problemCode(for: item, projection: projection)
-        self.owner = projection.owner
-        self.retryClass = projection.retryClass
-        self.normalUserAction = projection.normalUserAction
-        self.createdAt = item.createdAt
-        self.updatedAt = item.updatedAt
-        self.lifecycleState = projection.custodyState
-        self.retentionDeadline = projection.retentionDeadline
-        self.serverIdentityPresent = projection.serverMeetingId != nil
-        self.localMediaRetained = item.retentionDecision.localArtifactsRetained
-        self.metadataSafety = .metadataOnly
-    }
-
-    public var diagnosticManifest: [String: DiagnosticFieldValue] {
-        var incident: [String: DiagnosticFieldValue] = [
-            "safeRecordingIdentity": .string(safeRecordingIdentity),
-            "reasonCategory": .string(reasonCategory),
-            "problemCode": .string(problemCode),
-            "owner": .string(owner.rawValue),
-            "retryClass": .string(retryClass.rawValue),
-            "normalUserAction": .string(normalUserAction.rawValue),
-            "createdAt": .string(DesktopUploadCustodySafeMetadata.isoDateText(createdAt)),
-            "updatedAt": .string(DesktopUploadCustodySafeMetadata.isoDateText(updatedAt)),
-            "lifecycleState": .string(lifecycleState.rawValue),
-            "serverIdentityPresent": .bool(serverIdentityPresent),
-            "localMediaRetained": .bool(localMediaRetained),
-            "metadataSafety": .string(metadataSafety.rawValue)
-        ]
-        if let retentionDeadline {
-            incident["retentionDeadline"] = .string(DesktopUploadCustodySafeMetadata.isoDateText(retentionDeadline))
-        }
-        return [
-            "schemaVersion": .string(schemaVersion),
-            "redactionState": .string(metadataSafety.rawValue),
-            "custodyIncident": .object(incident)
-        ]
-    }
-
-    public var clipboardText: String {
-        [
-            "GRAF: безопасный отчет о локальной записи",
-            "Что произошло: \(humanProblemText).",
-            "Что делать: \(humanActionText)",
-            "Локальное хранение: \(localMediaRetained ? "политика считает локальные данные удерживаемыми на этом Mac" : "политика не удерживает локальные данные на этом Mac").",
-            "Связь с сервером: \(serverIdentityPresent ? "есть серверный идентификатор записи" : "серверная запись не подтверждена").",
-            "Безопасность: отчет содержит только метаданные, без звука, текста встречи, локальных путей и токенов.",
-            "",
-            "GRAF custody safe report",
-            "schema_version=\(schemaVersion)",
-            "safe_recording_identity=\(safeRecordingIdentity)",
-            "reason_category=\(reasonCategory)",
-            "problem_code=\(problemCode)",
-            "owner=\(owner.rawValue)",
-            "retry_class=\(retryClass.rawValue)",
-            "normal_user_action=\(normalUserAction.rawValue)",
-            "created_at=\(DesktopUploadCustodySafeMetadata.isoDateText(createdAt))",
-            "updated_at=\(DesktopUploadCustodySafeMetadata.isoDateText(updatedAt))",
-            "lifecycle_state=\(lifecycleState.rawValue)",
-            "retention_deadline=\(retentionDeadline.map(DesktopUploadCustodySafeMetadata.isoDateText) ?? "none")",
-            "server_identity_present=\(serverIdentityPresent)",
-            "local_media_retained=\(localMediaRetained)",
-            "metadata_safety=\(metadataSafety.rawValue)"
-        ].joined(separator: "\n")
-    }
-
-    private var humanProblemText: String {
-        switch lifecycleState {
-        case .terminalUndelivered:
-            return "истек срок автоматической отправки, запись не отправлена"
-        case .retainedAwaitingCondition where owner == .workspaceAdmin:
-            return "нужна проверка доступа или политики рабочего пространства"
-        case .retainedAwaitingCondition:
-            return "отправка остановлена до действия в приложении"
-        case .cannotSend:
-            return "локальную запись нельзя безопасно отправить"
-        case .processing:
-            return "серверная обработка требует проверки"
-        default:
-            return "нужна проверка поддержки"
-        }
-    }
-
-    private var humanActionText: String {
-        switch owner {
-        case .workspaceAdmin:
-            return "отправьте этот отчет администратору рабочего пространства или поддержке."
-        case .support:
-            return "отправьте этот отчет поддержке."
-        case .policyLifecycle:
-            return "отправьте этот отчет поддержке, если запись еще нужна."
-        case .meetingOwner:
-            return "выполните действие в приложении; отчет можно передать поддержке."
-        case .productAutomatic:
-            return "приложение продолжит автоматически; отчет можно передать поддержке."
-        }
-    }
-
-    private static func safeIncidentAvailable(for projection: DesktopUploadCustodyProjection) -> Bool {
-        switch projection.normalUserAction {
-        case .copySafeReport, .openDiagnostics:
-            return true
-        case .none, .signIn, .chooseWorkspace, .grantPermission, .openReview, .deleteLocalCopy:
-            return false
-        }
-    }
-
-    private static func safeRecordingIdentity(
-        for item: DesktopUploadQueueItem,
-        projection: DesktopUploadCustodyProjection
-    ) -> String {
-        if let serverMeetingId = projection.serverMeetingId, !serverMeetingId.isEmpty {
-            return "server:\(DesktopUploadCustodySafeMetadata.shortFingerprint(serverMeetingId))"
-        }
-        return "local:\(DesktopUploadCustodySafeMetadata.shortFingerprint(item.directoryId))"
-    }
-
-    private static func reasonCategory(
-        for item: DesktopUploadQueueItem,
-        projection: DesktopUploadCustodyProjection
-    ) -> String {
-        if item.syncConflictState != .none {
-            return item.syncConflictState.rawValue
-        }
-        if item.failureCategory != .none {
-            return item.failureCategory.rawValue
-        }
-        return projection.copyKey.replacingOccurrences(of: "custody.", with: "")
-    }
-
-    private static func problemCode(
-        for item: DesktopUploadQueueItem,
-        projection: DesktopUploadCustodyProjection
-    ) -> String {
-        if item.syncConflictState != .none {
-            return item.syncConflictState.rawValue
-        }
-        if item.failureCategory != .none {
-            return item.failureCategory.rawValue
-        }
-        if let reason = item.failureReason, DesktopUploadCustodySafeMetadata.isSafeCode(reason) {
-            return reason
-        }
-        return projection.copyKey.replacingOccurrences(of: "custody.", with: "")
     }
 }
 

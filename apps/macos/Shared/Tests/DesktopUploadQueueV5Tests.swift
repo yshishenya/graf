@@ -2015,7 +2015,7 @@ final class DesktopUploadQueueTests: XCTestCase {
         XCTAssertFalse(dependencyFailure.detail.contains("/Users/test"))
     }
 
-    func testCustodySafeReportRedactionKeepsIncidentMetadataOnly() throws {
+    func testCustodyServerDeletedKeepsAdminAttentionWithoutLeakingPath() throws {
         let item = makeQueueItem(
             state: .blocked,
             retryMode: .manualOnly,
@@ -2027,24 +2027,16 @@ final class DesktopUploadQueueTests: XCTestCase {
             item: item,
             now: Date(timeIntervalSince1970: 900)
         )
-        let report = try XCTUnwrap(DesktopUploadCustodySafeReport(item: item, projection: projection))
+        let summary = try XCTUnwrap(DesktopUploadCustodySummary.summary(for: [item], now: Date(timeIntervalSince1970: 900)))
 
-        let result = DiagnosticRedactor().redact(report.diagnosticManifest)
-        let incident = try XCTUnwrap(result.manifest["custodyIncident"])
-
-        XCTAssertEqual(result.status, .redacted)
-        guard case .object(let fields) = incident else {
-            return XCTFail("custodyIncident must be an object")
-        }
-        XCTAssertEqual(fields["owner"], .string("workspace_admin"))
-        XCTAssertEqual(fields["problemCode"], .string("server_meeting_deleted"))
-        XCTAssertEqual(fields["metadataSafety"], .string("metadata_only"))
-        XCTAssertNil(fields["privateLocalPath"])
-        XCTAssertNil(fields["signedUrl"])
-        XCTAssertFalse(report.clipboardText.contains("/Users/test"))
-        XCTAssertFalse(report.clipboardText.contains("Bearer"))
-        XCTAssertFalse(report.clipboardText.localizedCaseInsensitiveContains("transcript"))
-        XCTAssertFalse(report.clipboardText.localizedCaseInsensitiveContains("audio"))
+        XCTAssertEqual(projection.owner, .workspaceAdmin)
+        XCTAssertEqual(projection.normalUserAction, .none)
+        XCTAssertTrue(projection.requiresUserAttention)
+        XCTAssertEqual(projection.metadataSafety, .metadataOnly)
+        XCTAssertFalse(summary.detail.contains("/Users/test"))
+        XCTAssertFalse(summary.detail.contains("Bearer"))
+        XCTAssertFalse(summary.accessibilityLabel.contains("/Users/test"))
+        XCTAssertFalse(summary.accessibilityLabel.contains("Bearer"))
     }
 
     func testRetentionExpiryMarksRecoverableConflictWithoutDeletingArtifacts() throws {

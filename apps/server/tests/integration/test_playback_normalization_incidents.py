@@ -69,7 +69,6 @@ def test_cycle_exhaustion_incident_is_metadata_only_and_deduplicated(client) -> 
     incident = incidents[0]
     assert incident.status == "system_recorded"
     assert incident.affected_count == 1
-    assert incident.github_issue_number is None
     assert incident.latest_safe_report_json["redaction_state"] == "metadata_only"
     serialized = str(incident.latest_safe_report_json).casefold()
     for forbidden in (

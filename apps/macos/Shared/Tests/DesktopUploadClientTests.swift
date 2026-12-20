@@ -332,7 +332,7 @@ final class DesktopUploadClientTests: XCTestCase {
             "conflict": [
                 "state": "server_meeting_deleted",
                 "reason": "server_meeting_deleted",
-                "next_action": "copy_safe_report",
+                "next_action": "stop_upload",
             ],
         ]
         let data = try JSONSerialization.data(withJSONObject: responseObject)
@@ -365,7 +365,7 @@ final class DesktopUploadClientTests: XCTestCase {
         XCTAssertEqual(reconciliation?.serverTruth.transcriptAvailable, false)
         XCTAssertEqual(reconciliation?.serverTruth.summaryStatus, "failed")
         XCTAssertEqual(reconciliation?.serverTruth.conflictReason, "server_meeting_deleted")
-        XCTAssertEqual(reconciliation?.serverTruth.nextAction, "copy_safe_report")
+        XCTAssertEqual(reconciliation?.serverTruth.nextAction, "stop_upload")
         XCTAssertEqual(reconciliation?.conflictState, .serverMeetingDeleted)
     }
 
