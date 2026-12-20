@@ -32,6 +32,7 @@ router = APIRouter(tags=['cabinet-web'])
 Filter = Literal['unread', 'all']
 UNREAD_BADGE_CAP = 10
 READ_ALL_BATCH_SIZE = 500
+READ_ALL_MAX_BATCHES = 20
 
 
 async def _verified_unread_count(
@@ -206,10 +207,13 @@ async def notifications_read_all(request: Request,
             or_(Notice.expires_at.is_(None), Notice.expires_at > now),
             or_((Notice.family == 'result') & visible_meeting, Notice.family.in_(['share', 'comment'])),
             Notice.revision > Notice.read_revision]
-    # Authorize in a read-only pass per batch without holding FOR UPDATE row locks across nested sessions.
+    # Authorize in a read-only pass and commit each batch so UPDATE row locks
+    # are never held across nested authorized_card sessions on subsequent batches.
+    from twobrain_rec_server.db.tenant_context import apply_tenant_scope
+
     updated = 0
     cursor: tuple[datetime, UUID] | None = None
-    while True:
+    for _ in range(READ_ALL_MAX_BATCHES):
         query = select(Notice).where(*base)
         if cursor is not None:
             query = query.where(tuple_(Notice.updated_at, Notice.id) < cursor)
@@ -236,9 +240,10 @@ async def notifications_read_all(request: Request,
                 .values(read_revision=shown_revision)
             )
             updated += result.rowcount or 0
+        await db.commit()
         if len(rows) < READ_ALL_BATCH_SIZE:
             break
-    await db.commit()
+        await apply_tenant_scope(db, tenant_scope)
     if request.headers.get('accept') == 'application/json':
         return JSONResponse({'updated': updated}, headers={'Cache-Control': 'no-store'})
     form = await request.form()
