@@ -151,6 +151,27 @@ struct WebView2AccountStorageFixture {
             assert(f.host.accountStorageBlocked() && f.host.accountStorage_->failed.load());
             assert(f.navigates == 0 && f.clears.empty()); // A missing actual-context proof cannot bypass cleanup.
         }
+        {
+            WebView2AccountStorageFixture f;
+            f.account(a); f.document();
+            const std::string loginUrl = std::string(origin) + "/login?next=%2Fdesktop%2Fmeetings";
+            int signedOutCalls = 0;
+            f.host.setAuthSessionHandler([&](std::string token, bool known) {
+                if (known) {
+                    assert(token.empty());
+                    ++signedOutCalls;
+                }
+            });
+            assert(f.host.beginDocumentNavigation(loginUrl, 10, false, 1).decision == RouteDecision::allow);
+            assert(f.host.completeDocumentNavigation(loginUrl, 10, {200, true, "text/html"}, 2) ==
+                WebResponseDecision::interactiveForm);
+            assert(f.host.runtimeState() == WebRuntimeState::authRequired);
+            assert(f.host.documentNonce_.empty());
+            assert(f.host.authSessionDocumentCurrent(f.host.documentGeneration(), {}, loginUrl));
+            assert(!f.host.authSessionDocumentCurrent(f.host.documentGeneration(), "nonce", loginUrl));
+            assert(!f.host.reconcileAuthSessionForDocument(f.host.documentGeneration(), {}, loginUrl, {}, true));
+            assert(signedOutCalls == 1 && f.recreates == 1 && f.host.accountStorageBlocked());
+        }
     }
 };
 

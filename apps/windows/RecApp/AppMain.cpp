@@ -858,10 +858,16 @@ private:
         cancelPendingSharedActivation();
         openMainWindow();
         initializeWebView();
-        if (cabinet_) {
-            const auto url = cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/account";
-            (void)cabinet_->open(url);
+        if (!cabinet_) return;
+        const auto url = cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/account";
+        if (!webCabinetReachable()) {
+            if (!inspectorExpanded_) {
+                inspectorExpanded_ = true;
+                updateInspectorVisibility();
+            }
+            if (runtimeText_) runtimeText_.Text(L"Кабинет пока недоступен. Используйте «Локальные настройки» или войдите в кабинет.");
         }
+        (void)cabinet_->open(url);
     }
 
     bool focusBackgroundSurface() {

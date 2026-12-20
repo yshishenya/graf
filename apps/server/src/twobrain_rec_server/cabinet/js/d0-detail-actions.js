@@ -578,13 +578,25 @@
     fallback.value = value;
     fallback.setAttribute("readonly", "true");
     fallback.style.position = "fixed";
+    fallback.style.top = "0";
+    fallback.style.left = "0";
     fallback.style.opacity = "0";
     const focused = document.activeElement;
-    const openDialogs = typeof document.querySelectorAll === "function" ? document.querySelectorAll("dialog[open]") : null;
-    const lastOpenDialog = openDialogs?.length ? openDialogs[openDialogs.length - 1] : document.querySelector?.("dialog[open]");
-    const container = (focused && typeof focused.closest === "function" && focused.closest("dialog[open]"))
-      || lastOpenDialog
-      || document.body;
+    let lastModalDialog = null;
+    try {
+      const modalDialogs = typeof document.querySelectorAll === "function"
+        ? document.querySelectorAll("dialog[open]:modal")
+        : null;
+      if (modalDialogs?.length) lastModalDialog = modalDialogs[modalDialogs.length - 1];
+    } catch (_) { /* Selector fallback for lightweight DOM mocks */ }
+    const focusedDialog = focused && typeof focused.closest === "function" ? focused.closest("dialog[open]") : null;
+    let focusedModal = null;
+    try {
+      focusedModal = focused && typeof focused.closest === "function" ? focused.closest("dialog[open]:modal") : null;
+    } catch (_) {
+      focusedModal = focusedDialog;
+    }
+    const container = focusedModal || lastModalDialog || focusedDialog || document.body;
     container.append(fallback);
     fallback.select();
     try {

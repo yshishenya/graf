@@ -1011,6 +1011,8 @@ bool WebView2Host::authSessionDocumentCurrent(std::uint64_t generation, std::str
     if (accountStorageBlocked() || !alive_ || !alive_->load() || generation != documentGeneration_ || navigationId_ != 0 || historyBusy() ||
         url != currentUrl_ || url != committedDocumentUrl_ || nonce != documentNonce_) return false;
     if (runtimeState_ == WebRuntimeState::ready) return policy_.allowsNativeBridge(url);
+    if (runtimeState_ == WebRuntimeState::authRequired)
+        return nonce.empty() && policy_.evaluate(url).kind == RouteKind::authRecovery;
     return runtimeState_ == WebRuntimeState::unprivileged && nonce.empty() && documentResponse_ &&
         publicDocumentResponse(url, *documentResponse_);
 }
@@ -3472,9 +3474,11 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                     // Native acceptance must prove request/response correlation
                     // on WebView2. Never ignore a possible recovery header and
                     // install a bridge merely because NavigationCompleted says 200.
+                    const bool authRecoveryDocument = runtimeState_ == WebRuntimeState::authRequired &&
+                        documentResponse_ && policy_.evaluate(source).kind == RouteKind::authRecovery;
                     const bool publicDocument = runtimeState_ == WebRuntimeState::unprivileged && documentResponse_ &&
                         publicDocumentResponse(source, *documentResponse_);
-                    if (!documentResponse_ || (!publicDocument && !policy_.allowsNativeBridge(source))) {
+                    if (!documentResponse_ || (!publicDocument && !authRecoveryDocument && !policy_.allowsNativeBridge(source))) {
                         fail("response-metadata", E_ACCESSDENIED);
                         return;
                     }
@@ -3483,7 +3487,7 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                     ordinaryNavigation_ = false;
                     const auto generation = documentGeneration_;
                     std::string nonce;
-                    if (!publicDocument) {
+                    if (!publicDocument && !authRecoveryDocument) {
                         nonce = newNonce();
                         if (nonce.empty()) { fail("nonce", E_FAIL); return; }
                         setRuntimeState(WebRuntimeState::ready);
@@ -3527,7 +3531,7 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                     } catch (...) {
                         (void)reconcileAuthSessionForDocument(generation, nonce, source, {}, false);
                     }
-                    if (publicDocument) return; // Own-session observation grants no document capabilities.
+                    if (publicDocument || authRecoveryDocument) return; // Own-session/auth-recovery observation grants no document capabilities.
                     nativeReplyCalendarJoin_ = [this, alive, core, generation](const CalendarJoinRequest& request, CalendarJoinResult result) {
                         if (!alive->load() || generation != documentGeneration_ || !calendarDocumentCurrent(request) ||
                             utf8(core.Source()) != currentUrl_) return;
@@ -3811,7 +3815,13 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                     const auto result = tryFinishDocumentNavigation(now);
                     if (result == WebResponseDecision::ignore) return;
                     if (result == WebResponseDecision::cabinet) finishHistoryAcceptance();
-                    else { historySingleForward_.clear(); cancelHistoryIntent(); }
+                    else {
+                        historySingleForward_.clear(); cancelHistoryIntent();
+                        if (result == WebResponseDecision::interactiveForm &&
+                            runtimeState_ == WebRuntimeState::authRequired && nativeActivateDocument_) {
+                            nativeActivateDocument_();
+                        }
+                    }
                 } catch (const winrt::hresult_error& error) { fail("document", error.code().value); }
                 catch (...) { fail("document", E_FAIL); }
             };
