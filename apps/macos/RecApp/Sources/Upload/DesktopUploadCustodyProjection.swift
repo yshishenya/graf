@@ -38,7 +38,6 @@ public enum DesktopUploadCustodyNormalUserAction: String, Codable, CaseIterable,
     case grantPermission = "grant_permission"
     case openReview = "open_review"
     case openDiagnostics = "open_diagnostics"
-    case sendSupportReport = "send_support_report"
     case copySafeReport = "copy_safe_report"
     case deleteLocalCopy = "delete_local_copy"
 }
@@ -179,7 +178,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .retainedAwaitingCondition,
                 owner: .workspaceAdmin,
                 retryClass: .pausedUntilAdminAction,
-                normalUserAction: .sendSupportReport,
+                normalUserAction: .copySafeReport,
                 displayPriority: 1,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
@@ -192,7 +191,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .retainedAwaitingCondition,
                 owner: .workspaceAdmin,
                 retryClass: .pausedUntilAdminAction,
-                normalUserAction: .sendSupportReport,
+                normalUserAction: .copySafeReport,
                 displayPriority: 1,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
@@ -205,7 +204,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .terminalUndelivered,
                 owner: .policyLifecycle,
                 retryClass: .terminal,
-                normalUserAction: .sendSupportReport,
+                normalUserAction: .copySafeReport,
                 displayPriority: 0,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
@@ -231,7 +230,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .retainedAwaitingCondition,
                 owner: .workspaceAdmin,
                 retryClass: .pausedUntilAdminAction,
-                normalUserAction: .sendSupportReport,
+                normalUserAction: .copySafeReport,
                 displayPriority: 1,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
@@ -274,7 +273,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .cannotSend,
                 owner: .support,
                 retryClass: .notRetryable,
-                normalUserAction: .sendSupportReport,
+                normalUserAction: .copySafeReport,
                 displayPriority: 0,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
@@ -362,7 +361,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .terminalUndelivered,
                 owner: .policyLifecycle,
                 retryClass: .terminal,
-                normalUserAction: .sendSupportReport,
+                normalUserAction: .copySafeReport,
                 displayPriority: 1,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
@@ -381,7 +380,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .retainedAwaitingCondition,
                 owner: .workspaceAdmin,
                 retryClass: .pausedUntilAdminAction,
-                normalUserAction: .sendSupportReport,
+                normalUserAction: .copySafeReport,
                 displayPriority: 1,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
@@ -392,7 +391,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .processing,
                 owner: .support,
                 retryClass: .notRetryable,
-                normalUserAction: .sendSupportReport,
+                normalUserAction: .copySafeReport,
                 displayPriority: 2,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
@@ -403,7 +402,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 custodyState: .terminalUndelivered,
                 owner: .policyLifecycle,
                 retryClass: .terminal,
-                normalUserAction: .sendSupportReport,
+                normalUserAction: .copySafeReport,
                 displayPriority: 0,
                 reviewAvailable: false,
                 retentionDeadline: item.retentionDeadline,
@@ -813,941 +812,6 @@ public struct DesktopUploadCustodySummary: Equatable, Sendable {
     }
 }
 
-public struct DesktopSupportIncidentReportContext: Equatable, Sendable {
-    public let appName: String
-    public let bundleID: String
-    public let appVersion: String
-    public let buildVersion: String
-    public let macOSVersion: String
-    public let architecture: String
-    public let locale: String
-    public let timezone: String
-    public let environmentBaseURLIdentity: String
-    public let workspaceFingerprint: String
-    public let userFingerprint: String
-    public let deviceFingerprint: String
-    public let safeDeviceIdentifier: String
-
-    public init(
-        appName: String = "GRAF",
-        bundleID: String = Bundle.main.bundleIdentifier ?? "pro.2brain.graf",
-        appVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "local",
-        buildVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "local",
-        macOSVersion: String = Self.currentMacOSVersion(),
-        architecture: String = Self.currentArchitecture(),
-        locale: String = Locale.current.identifier,
-        timezone: String = TimeZone.current.identifier,
-        environmentBaseURLIdentity: String = "unknown",
-        workspaceFingerprint: String = "unknown",
-        userFingerprint: String = "unknown",
-        deviceFingerprint: String = "unknown",
-        safeDeviceIdentifier: String = "unknown"
-    ) {
-        self.appName = appName
-        self.bundleID = bundleID
-        self.appVersion = appVersion
-        self.buildVersion = buildVersion
-        self.macOSVersion = macOSVersion
-        self.architecture = architecture
-        self.locale = locale
-        self.timezone = timezone
-        self.environmentBaseURLIdentity = environmentBaseURLIdentity
-        self.workspaceFingerprint = workspaceFingerprint
-        self.userFingerprint = userFingerprint
-        self.deviceFingerprint = deviceFingerprint
-        self.safeDeviceIdentifier = safeDeviceIdentifier
-    }
-
-    public static var unknown: DesktopSupportIncidentReportContext {
-        DesktopSupportIncidentReportContext()
-    }
-
-    public static func currentMacOSVersion() -> String {
-        let version = ProcessInfo.processInfo.operatingSystemVersion
-        return "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
-    }
-
-    public static func currentArchitecture() -> String {
-        #if arch(arm64)
-        return "arm64"
-        #elseif arch(x86_64)
-        return "x86_64"
-        #else
-        return "unknown"
-        #endif
-    }
-}
-
-public struct DesktopSupportIncidentRangeMismatchMetadata: Codable, Equatable, Sendable {
-    public let hasMismatch: Bool
-    public let missingRangeCount: Int
-    public let corruptRangeCount: Int
-    public let expectedRangeCount: Int
-    public let uploadedRangeCount: Int
-
-    public init(
-        hasMismatch: Bool,
-        missingRangeCount: Int = 0,
-        corruptRangeCount: Int = 0,
-        expectedRangeCount: Int = 0,
-        uploadedRangeCount: Int = 0
-    ) {
-        self.hasMismatch = hasMismatch
-        self.missingRangeCount = max(0, missingRangeCount)
-        self.corruptRangeCount = max(0, corruptRangeCount)
-        self.expectedRangeCount = max(0, expectedRangeCount)
-        self.uploadedRangeCount = max(0, uploadedRangeCount)
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case hasMismatch = "has_mismatch"
-        case missingRangeCount = "missing_range_count"
-        case corruptRangeCount = "corrupt_range_count"
-        case expectedRangeCount = "expected_range_count"
-        case uploadedRangeCount = "uploaded_range_count"
-    }
-}
-
-public struct DesktopSupportIncidentLocalFileCompletenessProfile: Codable, Equatable, Sendable {
-    public let manifestPresent: Bool
-    public let manifestSchemaVersion: String
-    public let audioFilesPresent: Bool
-    public let microphonePresent: Bool
-    public let systemAudioPresent: Bool
-    public let missingFileCount: Int
-    public let corruptFileCount: Int
-    public let totalSizeBucket: String
-    public let durationBucket: String
-
-    public init(item: DesktopUploadQueueItem) {
-        let profile = item.artifactProfile
-        self.manifestPresent = profile.manifestPresent
-        self.manifestSchemaVersion = DesktopUploadCustodySafeMetadata.isSafeCode(profile.schemaVersion)
-            ? profile.schemaVersion
-            : "unknown"
-        self.audioFilesPresent = profile.microphonePresent && profile.systemAudioPresent
-        self.microphonePresent = profile.microphonePresent
-        self.systemAudioPresent = profile.systemAudioPresent
-        self.missingFileCount = [
-            profile.manifestPresent,
-            profile.microphonePresent,
-            profile.systemAudioPresent
-        ].filter { !$0 }.count
-        self.corruptFileCount = profile.trackCompleteness.filter { $0.present && !$0.uploadable }.count
-        self.totalSizeBucket = Self.sizeBucket(profile.totalUploadBytes)
-        self.durationBucket = Self.durationBucket(profile.durationSeconds)
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case manifestPresent = "manifest_present"
-        case manifestSchemaVersion = "manifest_schema_version"
-        case audioFilesPresent = "audio_files_present"
-        case microphonePresent = "microphone_present"
-        case systemAudioPresent = "system_audio_present"
-        case missingFileCount = "missing_file_count"
-        case corruptFileCount = "corrupt_file_count"
-        case totalSizeBucket = "total_size_bucket"
-        case durationBucket = "duration_bucket"
-    }
-
-    private static func sizeBucket(_ bytes: Int64) -> String {
-        switch max(0, bytes) {
-        case 0:
-            return "0"
-        case 1..<(1024 * 1024):
-            return "lt_1mb"
-        case ..<(100 * 1024 * 1024):
-            return "1mb_100mb"
-        case ..<(1024 * 1024 * 1024):
-            return "100mb_1gb"
-        default:
-            return "gt_1gb"
-        }
-    }
-
-    private static func durationBucket(_ seconds: Int) -> String {
-        switch max(0, seconds) {
-        case 0..<300:
-            return "lt_5m"
-        case ..<1800:
-            return "5m_30m"
-        case ..<7200:
-            return "30m_2h"
-        default:
-            return "gt_2h"
-        }
-    }
-}
-
-public struct DesktopSupportIncidentResponse: Decodable, Equatable, Sendable {
-    public let incidentId: String
-    public let incidentStatus: String
-    public let githubIssueNumber: Int?
-    public let githubIssueURL: String?
-    public let dedupeStatus: String
-    public let affectedCount: Int
-    public let copyFallbackAvailable: Bool
-    public let userMessage: String
-
-    public init(
-        incidentId: String,
-        incidentStatus: String,
-        githubIssueNumber: Int? = nil,
-        githubIssueURL: String? = nil,
-        dedupeStatus: String,
-        affectedCount: Int,
-        copyFallbackAvailable: Bool,
-        userMessage: String
-    ) {
-        self.incidentId = incidentId
-        self.incidentStatus = incidentStatus
-        self.githubIssueNumber = githubIssueNumber
-        self.githubIssueURL = githubIssueURL
-        self.dedupeStatus = dedupeStatus
-        self.affectedCount = affectedCount
-        self.copyFallbackAvailable = copyFallbackAvailable
-        self.userMessage = userMessage
-    }
-
-    public var isPendingSync: Bool {
-        incidentStatus == "pending_sync"
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case incidentId = "incident_id"
-        case incidentStatus = "incident_status"
-        case githubIssueNumber = "github_issue_number"
-        case githubIssueURL = "github_issue_url"
-        case dedupeStatus = "dedupe_status"
-        case affectedCount = "affected_count"
-        case copyFallbackAvailable = "copy_fallback_available"
-        case userMessage = "user_message"
-    }
-}
-
-public struct DesktopSupportIncidentTimelineEvent: Codable, Equatable, Sendable {
-    public let event: String
-    public let at: String
-    public let source: String
-
-    public init(event: String, at: String, source: String) {
-        self.event = event
-        self.at = at
-        self.source = source
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case event
-        case at
-        case source
-    }
-}
-
-public struct DesktopSupportIncidentRetryEvent: Codable, Equatable, Sendable {
-    public let attemptNumber: Int
-    public let startedAt: String
-    public let finishedAt: String
-    public let stateBefore: String
-    public let stateAfter: String
-    public let failureCategory: String
-    public let problemCode: String
-    public let httpStatus: String
-    public let nextRetryAt: String
-
-    public init(
-        attemptNumber: Int,
-        startedAt: String,
-        finishedAt: String,
-        stateBefore: String,
-        stateAfter: String,
-        failureCategory: String,
-        problemCode: String,
-        httpStatus: String,
-        nextRetryAt: String
-    ) {
-        self.attemptNumber = max(0, attemptNumber)
-        self.startedAt = startedAt
-        self.finishedAt = finishedAt
-        self.stateBefore = stateBefore
-        self.stateAfter = stateAfter
-        self.failureCategory = failureCategory
-        self.problemCode = problemCode
-        self.httpStatus = httpStatus
-        self.nextRetryAt = nextRetryAt
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case attemptNumber = "attempt_number"
-        case startedAt = "started_at"
-        case finishedAt = "finished_at"
-        case stateBefore = "state_before"
-        case stateAfter = "state_after"
-        case failureCategory = "failure_category"
-        case problemCode = "problem_code"
-        case httpStatus = "http_status"
-        case nextRetryAt = "next_retry_at"
-    }
-}
-
-public struct DesktopSupportIncidentReport: Encodable, Equatable, Sendable {
-    public static let schemaVersion = "desktop-support-incident.v2"
-    public static let ledgerSchemaVersion = "desktop-support-incident-ledger.v1"
-
-    public let schemaVersion: String
-    public let appName: String
-    public let bundleID: String
-    public let appVersion: String
-    public let buildVersion: String
-    public let macOSVersion: String
-    public let architecture: String
-    public let locale: String
-    public let timezone: String
-    public let environmentBaseURLIdentity: String
-    public let workspaceFingerprint: String
-    public let userFingerprint: String
-    public let deviceFingerprint: String
-    public let safeDeviceIdentifier: String
-    public let safeRecordingIdentity: String
-    public let localRecordingIDFingerprint: String
-    public let serverMeetingFingerprint: String
-    public let serverMediaRevisionFingerprint: String
-    public let serverMeetingPresent: Bool
-    public let serverMediaRevisionPresent: Bool
-    public let custodyLifecycleState: String
-    public let uploadQueueItemState: String
-    public let retryClass: String
-    public let retryMode: String
-    public let normalUserAction: String
-    public let failureCategory: String
-    public let problemCode: String
-    public let syncConflictState: String
-    public let createdAt: String
-    public let updatedAt: String
-    public let retentionDeadline: String
-    public let serverIdentityPresent: Bool
-    public let localMediaRetained: Bool
-    public let dataLossRisk: String
-    public let serverCopyKnown: Bool
-    public let uploadAttemptCount: Int
-    public let lastAttemptAt: String
-    public let nextRetryAt: String
-    public let lastSafeHTTPStatus: String
-    public let lastSafeProblemCode: String
-    public let uploadSessionPresent: Bool
-    public let uploadSessionFingerprint: String
-    public let expectedPartsCount: Int
-    public let uploadedPartsCount: Int
-    public let rangeMismatchMetadata: DesktopSupportIncidentRangeMismatchMetadata
-    public let localFileCompletenessProfile: DesktopSupportIncidentLocalFileCompletenessProfile
-    public let localPurgeState: String
-    public let localPurgeTasks: [String]
-    public let localPurgeAckState: String
-    public let processingStatus: String
-    public let appQueueSchemaVersion: String
-    public let ledgerSchemaVersion: String
-    public let redactionState: String
-    public let affectedCount: Int
-    public let safeAffectedIdentities: [String]
-    public let clientReportFingerprint: String
-    public let clientDedupeKey: String
-    public let canonicalStage: String
-    public let custodyOwner: String
-    public let uploadState: String
-    public let deletionState: String
-    public let localCopyState: String
-    public let serverCopyState: String
-    public let serverDeletionState: String
-    public let serverAccessState: String
-    public let serverStatus: String
-    public let serverUploadStatus: String
-    public let serverProcessingStatus: String
-    public let serverReviewAvailable: Bool
-    public let serverReviewStatus: String
-    public let lastReconciledAt: String
-    public let serverConflictReason: String
-    public let serverNextAction: String
-    public let timeline: [DesktopSupportIncidentTimelineEvent]
-    public let retryHistory: [DesktopSupportIncidentRetryEvent]
-
-    public init?(
-        item: DesktopUploadQueueItem,
-        projection: DesktopUploadCustodyProjection,
-        context: DesktopSupportIncidentReportContext = .unknown,
-        affectedItems: [DesktopUploadQueueItem] = []
-    ) {
-        guard Self.reportAvailable(for: projection) else { return nil }
-        let boundedAffectedItems = Self.affectedItems(primary: item, affectedItems: affectedItems)
-        let serverMeetingFingerprint = DesktopUploadCustodySafeMetadata.optionalPrefixedFingerprint(
-            projection.serverMeetingId
-        )
-        let serverMediaRevisionFingerprint = DesktopUploadCustodySafeMetadata.optionalPrefixedFingerprint(
-            projection.serverMediaRevisionId
-        )
-        let uploadSessionId = item.uploadSessionId ?? item.serverTruth.uploadSessionId
-        let expectedParts = max(item.artifactProfile.trackCompleteness.count, 3)
-        let uploadedParts = item.serverTruth.acceptedBytesByTrack.count
-        let localMediaRetained = item.retentionDecision.localArtifactsRetained && item.state != .terminalDeleted
-        let problemCode = Self.problemCode(
-            for: item,
-            projection: projection,
-            serverIdentityPresent: projection.serverMeetingId != nil,
-            localMediaRetained: localMediaRetained
-        )
-        let lastProblemCode = Self.lastSafeProblemCode(item: item, fallback: problemCode)
-        let serverCopyState = Self.serverCopyState(item: item, projection: projection)
-        let canonicalStage = Self.canonicalStage(item: item, projection: projection)
-        let serverDeletionState = Self.safeCode(item.serverTruth.deletionState)
-        let serverAccessState = Self.safeCode(item.serverTruth.accessState)
-        let serverStatus = Self.safeCode(item.serverTruth.serverStatus)
-        let serverUploadStatus = Self.safeCode(item.serverTruth.uploadStatus)
-        let serverProcessingStatus = Self.safeCode(
-            item.serverTruth.processingStatus ?? projection.processingState.rawValue
-        )
-        let serverReviewAvailable = item.serverTruth.reviewAvailable ?? projection.reviewAvailable
-        let serverReviewStatus = Self.safeCode(item.serverTruth.reviewStatus)
-        let localCopyState = Self.localCopyState(item)
-        let retryHistory = Self.retryHistory(item)
-        let timeline = Self.timeline(item: item, projection: projection)
-
-        self.schemaVersion = Self.schemaVersion
-        self.appName = context.appName
-        self.bundleID = context.bundleID
-        self.appVersion = context.appVersion
-        self.buildVersion = context.buildVersion
-        self.macOSVersion = context.macOSVersion
-        self.architecture = context.architecture
-        self.locale = context.locale
-        self.timezone = context.timezone
-        self.environmentBaseURLIdentity = context.environmentBaseURLIdentity
-        self.workspaceFingerprint = context.workspaceFingerprint
-        self.userFingerprint = context.userFingerprint
-        self.deviceFingerprint = context.deviceFingerprint
-        self.safeDeviceIdentifier = context.safeDeviceIdentifier
-        self.safeRecordingIdentity = projection.serverMeetingId.map {
-            "server:\(DesktopUploadCustodySafeMetadata.prefixedFingerprint($0))"
-        } ?? "local:\(DesktopUploadCustodySafeMetadata.prefixedFingerprint(item.directoryId))"
-        self.localRecordingIDFingerprint = DesktopUploadCustodySafeMetadata.prefixedFingerprint(item.directoryId)
-        self.serverMeetingFingerprint = serverMeetingFingerprint
-        self.serverMediaRevisionFingerprint = serverMediaRevisionFingerprint
-        self.serverMeetingPresent = projection.serverMeetingId != nil
-        self.serverMediaRevisionPresent = projection.serverMediaRevisionId != nil
-        self.custodyLifecycleState = projection.custodyState.rawValue
-        self.uploadQueueItemState = item.state.rawValue
-        self.retryClass = projection.retryClass.rawValue
-        self.retryMode = Self.retryMode(item: item, projection: projection)
-        self.normalUserAction = projection.normalUserAction.rawValue
-        self.failureCategory = Self.failureCategory(item: item, projection: projection)
-        self.problemCode = problemCode
-        self.syncConflictState = item.syncConflictState.rawValue
-        self.createdAt = DesktopUploadCustodySafeMetadata.isoDateText(item.createdAt)
-        self.updatedAt = DesktopUploadCustodySafeMetadata.isoDateText(item.updatedAt)
-        self.retentionDeadline = projection.retentionDeadline
-            .map(DesktopUploadCustodySafeMetadata.isoDateText) ?? "not_applicable"
-        self.serverIdentityPresent = projection.serverMeetingId != nil
-        self.localMediaRetained = localMediaRetained
-        self.dataLossRisk = serverCopyState == "confirmed" ? "low" : (localMediaRetained ? "possible" : "elevated")
-        self.serverCopyKnown = serverCopyState == "confirmed"
-        self.uploadAttemptCount = item.attemptCount
-        self.lastAttemptAt = Self.lastAttemptAt(item)
-            .map(DesktopUploadCustodySafeMetadata.isoDateText) ?? "not_applicable"
-        self.nextRetryAt = item.nextRetryAt.map(DesktopUploadCustodySafeMetadata.isoDateText) ?? "not_applicable"
-        self.lastSafeHTTPStatus = Self.lastSafeHTTPStatus(Self.lastFailureReason(item))
-        self.lastSafeProblemCode = lastProblemCode
-        self.uploadSessionPresent = uploadSessionId != nil
-        self.uploadSessionFingerprint = DesktopUploadCustodySafeMetadata.optionalPrefixedFingerprint(uploadSessionId)
-        self.expectedPartsCount = expectedParts
-        self.uploadedPartsCount = uploadedParts
-        self.rangeMismatchMetadata = DesktopSupportIncidentRangeMismatchMetadata(
-            hasMismatch: item.syncConflictState == .serverRangesInconsistent,
-            missingRangeCount: item.syncConflictState == .serverRangesInconsistent ? max(0, expectedParts - uploadedParts) : 0,
-            expectedRangeCount: expectedParts,
-            uploadedRangeCount: uploadedParts
-        )
-        self.localFileCompletenessProfile = DesktopSupportIncidentLocalFileCompletenessProfile(item: item)
-        self.localPurgeState = projection.localPurgeState.rawValue
-        self.localPurgeTasks = projection.localPurgeState == .pending ? ["pending"] : []
-        self.localPurgeAckState = projection.localPurgeState == .verified ? "acknowledged" : "not_applicable"
-        self.processingStatus = projection.processingState.rawValue
-        self.appQueueSchemaVersion = DesktopUploadQueueDocument.schemaVersion
-        self.ledgerSchemaVersion = Self.ledgerSchemaVersion
-        self.redactionState = DesktopUploadCustodyMetadataSafety.metadataOnly.rawValue
-        self.affectedCount = boundedAffectedItems.count
-        self.safeAffectedIdentities = Array(boundedAffectedItems.prefix(5)).map(Self.safeAffectedIdentity)
-        self.clientReportFingerprint = Self.clientReportFingerprint(
-            problemCode: problemCode,
-            item: item,
-            projection: projection,
-            context: context
-        )
-        self.clientDedupeKey = Self.clientDedupeKey(
-            problemCode: problemCode,
-            item: item,
-            projection: projection,
-            context: context
-        )
-        self.canonicalStage = canonicalStage
-        self.custodyOwner = projection.owner.rawValue
-        self.uploadState = Self.uploadState(item: item, projection: projection)
-        self.deletionState = projection.deletionState.rawValue
-        self.localCopyState = localCopyState
-        self.serverCopyState = serverCopyState
-        self.serverDeletionState = serverDeletionState
-        self.serverAccessState = serverAccessState
-        self.serverStatus = serverStatus
-        self.serverUploadStatus = serverUploadStatus
-        self.serverProcessingStatus = serverProcessingStatus
-        self.serverReviewAvailable = serverReviewAvailable
-        self.serverReviewStatus = serverReviewStatus
-        self.lastReconciledAt = item.lastReconciledAt
-            .map(DesktopUploadCustodySafeMetadata.isoDateText) ?? "unknown"
-        self.serverConflictReason = Self.safeCode(
-            item.serverTruth.conflictReason ?? item.failureReason
-        )
-        self.serverNextAction = Self.safeCode(
-            item.serverTruth.nextAction ?? projection.normalUserAction.rawValue
-        )
-        self.timeline = timeline
-        self.retryHistory = retryHistory
-    }
-
-    public var safeReportFingerprint: String {
-        DesktopUploadCustodySafeMetadata.prefixedFingerprint(
-            [
-                problemCode,
-                failureCategory,
-                retryClass,
-                syncConflictState,
-                workspaceFingerprint,
-                deviceFingerprint,
-                buildVersion,
-                localRecordingIDFingerprint,
-                updatedAt
-            ].joined(separator: "|"),
-            prefix: "report_fpr",
-            length: 16
-        )
-    }
-
-    public var dedupeKey: String {
-        DesktopUploadCustodySafeMetadata.prefixedFingerprint(
-            [
-                problemCode,
-                failureCategory,
-                retryClass,
-                syncConflictState,
-                workspaceFingerprint,
-                deviceFingerprint,
-                buildVersion,
-                localRecordingIDFingerprint
-            ].joined(separator: "|"),
-            prefix: "support_dedupe",
-            length: 24
-        )
-    }
-
-    public var clipboardText: String {
-        let json: String
-        if let data = try? JSONEncoder().encode(self) {
-            json = String(decoding: data, as: UTF8.self)
-        } else {
-            json = "{}"
-        }
-        return [
-            "GRAF: подробный безопасный отчет о проблеме отправки",
-            "Этап: \(canonicalStage)",
-            "Проблема: \(problemCode)",
-            "Следующее действие: \(serverNextAction)",
-            "Серверная копия: \(serverCopyState)",
-            "Локальная копия: \(localCopyState)",
-            "Схема: \(schemaVersion)",
-            "Безопасность: только метаданные; без аудио, текста встречи, путей и токенов.",
-            "",
-            "GRAF support incident report",
-            json
-        ].joined(separator: "\n")
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case schemaVersion = "schema_version"
-        case appName = "app_name"
-        case bundleID = "bundle_id"
-        case appVersion = "app_version"
-        case buildVersion = "build_version"
-        case macOSVersion = "macos_version"
-        case architecture
-        case locale
-        case timezone
-        case environmentBaseURLIdentity = "environment_base_url_identity"
-        case workspaceFingerprint = "workspace_fingerprint"
-        case userFingerprint = "user_fingerprint"
-        case deviceFingerprint = "device_fingerprint"
-        case safeDeviceIdentifier = "safe_device_identifier"
-        case safeRecordingIdentity = "safe_recording_identity"
-        case localRecordingIDFingerprint = "local_recording_id_fingerprint"
-        case serverMeetingFingerprint = "server_meeting_fingerprint"
-        case serverMediaRevisionFingerprint = "server_media_revision_fingerprint"
-        case serverMeetingPresent = "server_meeting_present"
-        case serverMediaRevisionPresent = "server_media_revision_present"
-        case custodyLifecycleState = "custody_lifecycle_state"
-        case uploadQueueItemState = "upload_queue_item_state"
-        case retryClass = "retry_class"
-        case retryMode = "retry_mode"
-        case normalUserAction = "normal_user_action"
-        case failureCategory = "failure_category"
-        case problemCode = "problem_code"
-        case syncConflictState = "sync_conflict_state"
-        case createdAt = "created_at"
-        case updatedAt = "updated_at"
-        case retentionDeadline = "retention_deadline"
-        case serverIdentityPresent = "server_identity_present"
-        case localMediaRetained = "local_media_retained"
-        case dataLossRisk = "data_loss_risk"
-        case serverCopyKnown = "server_copy_known"
-        case uploadAttemptCount = "upload_attempt_count"
-        case lastAttemptAt = "last_attempt_at"
-        case nextRetryAt = "next_retry_at"
-        case lastSafeHTTPStatus = "last_safe_http_status"
-        case lastSafeProblemCode = "last_safe_problem_code"
-        case uploadSessionPresent = "upload_session_present"
-        case uploadSessionFingerprint = "upload_session_fingerprint"
-        case expectedPartsCount = "expected_parts_count"
-        case uploadedPartsCount = "uploaded_parts_count"
-        case rangeMismatchMetadata = "range_mismatch_metadata"
-        case localFileCompletenessProfile = "local_file_completeness_profile"
-        case localPurgeState = "local_purge_state"
-        case localPurgeTasks = "local_purge_tasks"
-        case localPurgeAckState = "local_purge_ack_state"
-        case processingStatus = "processing_status"
-        case appQueueSchemaVersion = "app_queue_schema_version"
-        case ledgerSchemaVersion = "ledger_schema_version"
-        case redactionState = "redaction_state"
-        case affectedCount = "affected_count"
-        case safeAffectedIdentities = "safe_affected_identities"
-        case clientReportFingerprint = "client_report_fingerprint"
-        case clientDedupeKey = "client_dedupe_key"
-        case canonicalStage = "canonical_stage"
-        case custodyOwner = "custody_owner"
-        case uploadState = "upload_state"
-        case deletionState = "deletion_state"
-        case localCopyState = "local_copy_state"
-        case serverCopyState = "server_copy_state"
-        case serverDeletionState = "server_deletion_state"
-        case serverAccessState = "server_access_state"
-        case serverStatus = "server_status"
-        case serverUploadStatus = "server_upload_status"
-        case serverProcessingStatus = "server_processing_status"
-        case serverReviewAvailable = "server_review_available"
-        case serverReviewStatus = "server_review_status"
-        case lastReconciledAt = "last_reconciled_at"
-        case serverConflictReason = "server_conflict_reason"
-        case serverNextAction = "server_next_action"
-        case timeline
-        case retryHistory = "retry_history"
-    }
-
-    public static func reportAvailable(for projection: DesktopUploadCustodyProjection) -> Bool {
-        switch projection.normalUserAction {
-        case .sendSupportReport, .copySafeReport, .openDiagnostics:
-            return true
-        case .none, .signIn, .chooseWorkspace, .grantPermission, .openReview, .deleteLocalCopy:
-            return false
-        }
-    }
-
-    private static func retryMode(
-        item: DesktopUploadQueueItem,
-        projection: DesktopUploadCustodyProjection
-    ) -> String {
-        switch projection.retryClass {
-        case .terminal, .notRetryable:
-            return "not_retryable"
-        case .automatic, .pausedUntilUserAction, .pausedUntilAdminAction:
-            return item.retryMode.rawValue
-        }
-    }
-
-    private static func failureCategory(
-        item: DesktopUploadQueueItem,
-        projection: DesktopUploadCustodyProjection
-    ) -> String {
-        if projection.copyKey == "custody.terminal_undelivered" || item.syncConflictState == .retentionExpired {
-            return "retention_expired"
-        }
-        if item.syncConflictState != .none {
-            return item.syncConflictState.rawValue
-        }
-        if item.failureCategory != .none {
-            return item.failureCategory.rawValue
-        }
-        return "unknown"
-    }
-
-    private static func problemCode(
-        for item: DesktopUploadQueueItem,
-        projection: DesktopUploadCustodyProjection,
-        serverIdentityPresent: Bool,
-        localMediaRetained: Bool
-    ) -> String {
-        if projection.deletionState == .serverDeleted {
-            return "custody.server_meeting_deleted"
-        }
-        if projection.deletionState == .accessBlocked {
-            return "custody.server_access_blocked"
-        }
-        if projection.copyKey == "custody.terminal_undelivered" && !serverIdentityPresent && localMediaRetained {
-            return "custody.retention_expired.local_retained"
-        }
-        if projection.custodyState == .cannotSend {
-            return "custody.local_artifacts_unavailable"
-        }
-        if item.syncConflictState == .processingFailed || item.syncConflictState == .processingBlocked {
-            return "custody.\(item.syncConflictState.rawValue)"
-        }
-        if let reason = item.failureReason, DesktopUploadCustodySafeMetadata.isSafeCode(reason) {
-            return "custody.\(reason)"
-        }
-        return projection.copyKey
-    }
-
-    private static func safeCode(_ value: String?) -> String {
-        guard let value, DesktopUploadCustodySafeMetadata.isSafeCode(value) else { return "unknown" }
-        return value
-    }
-
-    private static func serverCopyState(
-        item: DesktopUploadQueueItem,
-        projection: DesktopUploadCustodyProjection
-    ) -> String {
-        if projection.deletionState == .serverDeleted {
-            return "deleted"
-        }
-        if projection.deletionState == .accessBlocked {
-            return "blocked"
-        }
-        if item.serverTruth.meetingId != nil ||
-            item.serverTruth.finalizedAt != nil ||
-            item.state == .uploaded {
-            return "confirmed"
-        }
-        return "unknown"
-    }
-
-    private static func canonicalStage(
-        item: DesktopUploadQueueItem,
-        projection: DesktopUploadCustodyProjection
-    ) -> String {
-        if projection.deletionState == .serverDeleted {
-            return "server_deletion"
-        }
-        if projection.deletionState == .accessBlocked {
-            return "server_access"
-        }
-        if projection.processingState != .notSubmitted ||
-            item.syncConflictState == .processingFailed ||
-            item.syncConflictState == .processingBlocked {
-            return "processing"
-        }
-        switch projection.uploadState {
-        case .finalized:
-            return "finalized"
-        case .partialUploaded, .sessionCreated:
-            return "upload"
-        case .blocked:
-            return "upload_blocked"
-        case .terminal:
-            return "retention"
-        case .notStarted:
-            return "local_queue"
-        }
-    }
-
-    private static func uploadState(
-        item: DesktopUploadQueueItem,
-        projection: DesktopUploadCustodyProjection
-    ) -> String {
-        projection.uploadState.rawValue
-    }
-
-    private static func localCopyState(_ item: DesktopUploadQueueItem) -> String {
-        if item.state == .terminalDeleted && !item.retentionDecision.localArtifactsRetained {
-            return "deleted"
-        }
-        if item.retentionDecision.localArtifactsRetained {
-            return "retained"
-        }
-        return "unknown"
-    }
-
-    private static func clientReportFingerprint(
-        problemCode: String,
-        item: DesktopUploadQueueItem,
-        projection: DesktopUploadCustodyProjection,
-        context: DesktopSupportIncidentReportContext
-    ) -> String {
-        DesktopUploadCustodySafeMetadata.prefixedFingerprint(
-            [problemCode, Self.failureCategory(item: item, projection: projection), projection.retryClass.rawValue,
-             item.syncConflictState.rawValue, context.workspaceFingerprint,
-             context.deviceFingerprint, context.buildVersion,
-             DesktopUploadCustodySafeMetadata.prefixedFingerprint(item.directoryId),
-             DesktopUploadCustodySafeMetadata.isoDateText(item.updatedAt)].joined(separator: "|"),
-            prefix: "report_fpr",
-            length: 16
-        )
-    }
-
-    private static func clientDedupeKey(
-        problemCode: String,
-        item: DesktopUploadQueueItem,
-        projection: DesktopUploadCustodyProjection,
-        context: DesktopSupportIncidentReportContext
-    ) -> String {
-        DesktopUploadCustodySafeMetadata.prefixedFingerprint(
-            [problemCode, Self.failureCategory(item: item, projection: projection), projection.retryClass.rawValue,
-             item.syncConflictState.rawValue, context.workspaceFingerprint,
-             context.deviceFingerprint, context.buildVersion,
-             DesktopUploadCustodySafeMetadata.prefixedFingerprint(item.directoryId)].joined(separator: "|"),
-            prefix: "support_dedupe",
-            length: 24
-        )
-    }
-
-    private static func retryHistory(_ item: DesktopUploadQueueItem) -> [DesktopSupportIncidentRetryEvent] {
-        item.retryRecords.suffix(5).map { record in
-            DesktopSupportIncidentRetryEvent(
-                attemptNumber: record.attemptNumber,
-                startedAt: DesktopUploadCustodySafeMetadata.isoDateText(record.startedAt),
-                finishedAt: record.finishedAt.map(DesktopUploadCustodySafeMetadata.isoDateText) ?? "not_applicable",
-                stateBefore: record.stateBefore.rawValue,
-                stateAfter: record.stateAfter.rawValue,
-                failureCategory: record.failureCategory.rawValue,
-                problemCode: safeProblemCode(from: record.failureReason),
-                httpStatus: lastSafeHTTPStatus(record.failureReason),
-                nextRetryAt: record.nextRetryAt.map(DesktopUploadCustodySafeMetadata.isoDateText) ?? "not_applicable"
-            )
-        }
-    }
-
-    private static func timeline(
-        item: DesktopUploadQueueItem,
-        projection: DesktopUploadCustodyProjection
-    ) -> [DesktopSupportIncidentTimelineEvent] {
-        var candidates: [(Date, DesktopSupportIncidentTimelineEvent)] = [
-            (item.createdAt, DesktopSupportIncidentTimelineEvent(
-                event: "created",
-                at: DesktopUploadCustodySafeMetadata.isoDateText(item.createdAt),
-                source: "local_queue"
-            ))
-        ]
-        for record in item.retryRecords {
-            candidates.append((record.startedAt, DesktopSupportIncidentTimelineEvent(
-                event: "attempt_started",
-                at: DesktopUploadCustodySafeMetadata.isoDateText(record.startedAt),
-                source: "local_queue"
-            )))
-            if let finishedAt = record.finishedAt {
-                candidates.append((finishedAt, DesktopSupportIncidentTimelineEvent(
-                    event: "attempt_finished",
-                    at: DesktopUploadCustodySafeMetadata.isoDateText(finishedAt),
-                    source: "local_queue"
-                )))
-            }
-        }
-        if let reconciledAt = item.lastReconciledAt {
-            candidates.append((reconciledAt, DesktopSupportIncidentTimelineEvent(
-                event: "reconciled",
-                at: DesktopUploadCustodySafeMetadata.isoDateText(reconciledAt),
-                source: "server_truth"
-            )))
-        }
-        if let nextRetryAt = item.nextRetryAt {
-            candidates.append((nextRetryAt, DesktopSupportIncidentTimelineEvent(
-                event: "next_retry",
-                at: DesktopUploadCustodySafeMetadata.isoDateText(nextRetryAt),
-                source: "local_queue"
-            )))
-        }
-        if let finalizedAt = item.serverTruth.finalizedAt {
-            candidates.append((finalizedAt, DesktopSupportIncidentTimelineEvent(
-                event: "finalized",
-                at: DesktopUploadCustodySafeMetadata.isoDateText(finalizedAt),
-                source: "server_truth"
-            )))
-        }
-        candidates.append((item.retentionDeadline, DesktopSupportIncidentTimelineEvent(
-            event: "retention_deadline",
-            at: DesktopUploadCustodySafeMetadata.isoDateText(item.retentionDeadline),
-            source: "local_queue"
-        )))
-        return candidates
-            .sorted { lhs, rhs in
-                if lhs.0 != rhs.0 { return lhs.0 < rhs.0 }
-                return lhs.1.event < rhs.1.event
-            }
-            .suffix(5)
-            .map(\.1)
-    }
-
-    private static func lastSafeProblemCode(
-        item: DesktopUploadQueueItem,
-        fallback: String
-    ) -> String {
-        if item.syncConflictState != .none {
-            return item.syncConflictState.rawValue
-        }
-        guard let reason = item.failureReason else { return fallback }
-        let code = reason.split(separator: ":").last.map(String.init) ?? reason
-        return DesktopUploadCustodySafeMetadata.isSafeCode(code) ? code : fallback
-    }
-
-    private static func safeProblemCode(from reason: String?) -> String {
-        guard let reason else { return "unknown" }
-        let code = reason.split(separator: ":").last.map(String.init) ?? reason
-        return DesktopUploadCustodySafeMetadata.isSafeCode(code) ? code : "unknown"
-    }
-
-    private static func lastFailureReason(_ item: DesktopUploadQueueItem) -> String? {
-        item.retryRecords.last?.failureReason ?? item.failureReason
-    }
-
-    private static func lastSafeHTTPStatus(_ reason: String?) -> String {
-        guard let reason, reason.hasPrefix("http_status_") else { return "unknown" }
-        let suffix = reason.dropFirst("http_status_".count)
-        let status = suffix.split(separator: ":").first.map(String.init) ?? ""
-        return status.allSatisfy(\.isNumber) ? status : "unknown"
-    }
-
-    private static func lastAttemptAt(_ item: DesktopUploadQueueItem) -> Date? {
-        guard let record = item.retryRecords.last else { return nil }
-        return record.finishedAt ?? record.startedAt
-    }
-
-    private static func affectedItems(
-        primary: DesktopUploadQueueItem,
-        affectedItems: [DesktopUploadQueueItem]
-    ) -> [DesktopUploadQueueItem] {
-        var seen = Set<String>()
-        var items: [DesktopUploadQueueItem] = []
-        for item in [primary] + affectedItems where !seen.contains(item.id) {
-            seen.insert(item.id)
-            items.append(item)
-        }
-        return items
-    }
-
-    private static func safeAffectedIdentity(_ item: DesktopUploadQueueItem) -> String {
-        DesktopUploadCustodySafeMetadata.prefixedFingerprint(
-            [
-                item.directoryId,
-                item.localMediaRevisionId,
-                item.serverTruth.meetingId ?? "server_unknown",
-                item.syncConflictState.rawValue
-            ].joined(separator: "|"),
-            prefix: "affected_fpr",
-            length: 20
-        )
-    }
-}
-
 public struct DesktopUploadCustodySafeReport: Equatable, Sendable {
     public static let schemaVersion = "desktop-custody-safe-report.v1"
 
@@ -1872,7 +936,12 @@ public struct DesktopUploadCustodySafeReport: Equatable, Sendable {
     }
 
     private static func safeIncidentAvailable(for projection: DesktopUploadCustodyProjection) -> Bool {
-        DesktopSupportIncidentReport.reportAvailable(for: projection)
+        switch projection.normalUserAction {
+        case .copySafeReport, .openDiagnostics:
+            return true
+        case .none, .signIn, .chooseWorkspace, .grantPermission, .openReview, .deleteLocalCopy:
+            return false
+        }
     }
 
     private static func safeRecordingIdentity(
@@ -1956,18 +1025,18 @@ public enum DesktopUploadCustodyCopy {
         case "custody.needs_admin":
             return "Проверьте доступ к рабочему пространству или обратитесь к администратору."
         case "custody.cannot_send":
-            return "Локальная копия сохранена на этом Mac. Свяжитесь с поддержкой, если проблема повторится."
+            return "Локальная копия сохранена на этом Mac. Проверьте подключение и попробуйте позже."
         case "custody.retention_warning":
             if let deadline {
                 return "Локальная копия сохранена до \(UserTime.format(deadline, showZone: true, timeZone: timeZone)) по политике хранения."
             }
             return "Локальная копия сохранена до срока политики хранения."
         case "custody.terminal_undelivered":
-            return "Автоматическая отправка не выполнится. Локальная копия сохранена на этом Mac. Свяжитесь с поддержкой, если запись еще нужна."
+            return "Автоматическая отправка не выполнится. Локальная копия сохранена на этом Mac."
         case "custody.known_by_server":
             return "Серверный список показывает актуальное состояние."
         default:
-            return "Локальная копия сохранена на этом Mac. Свяжитесь с поддержкой, если нужна помощь."
+            return "Локальная копия сохранена на этом Mac."
         }
     }
 

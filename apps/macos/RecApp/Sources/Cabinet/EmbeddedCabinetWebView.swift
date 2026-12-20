@@ -1238,226 +1238,6 @@ public enum EmbeddedCabinetLocalRecordingBridge {
     }
 }
 
-@MainActor
-public final class EmbeddedCabinetSupportIncidentBridge: DesktopSupportIncidentSubmitting {
-    public static let intakePath = "/api/v1/desktop/support-incidents"
-    public static let requestScript = """
-    const read = (name) => document.querySelector(`meta[name="${name}"]`)?.content ?? '';
-    if (location.origin !== request.origin || read('graf-time-user') !== request.actor ||
-        read('graf-workspace') !== request.workspace || read('graf-time-session') !== request.session) {
-      return JSON.stringify([409, JSON.stringify({code: 'recording_scope_changed'})]);
-    }
-    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
-    if (!csrfToken) {
-      return JSON.stringify([401, JSON.stringify({code: 'support_incident.auth_session_required'})]);
-    }
-    const headers = {
-      'Accept': 'application/json',
-      'X-CSRF-Token': csrfToken,
-      'X-Graf-Expected-Actor': request.actor,
-      'X-Graf-Expected-Workspace': request.workspace
-    };
-    if (request.hasBody) headers['Content-Type'] = 'application/json';
-    if (request.idempotencyKey) headers['Idempotency-Key'] = request.idempotencyKey;
-    try {
-      const response = await fetch(request.path, {
-        method: 'POST',
-        credentials: "same-origin",
-        headers,
-        body: request.hasBody ? request.body : undefined
-      });
-      return JSON.stringify([response.status, await response.text()]);
-    } catch (_error) {
-      return JSON.stringify([503, JSON.stringify({code: 'support_incident.network_unavailable'})]);
-    }
-    """
-
-    private weak var webView: WKWebView?
-    private var routePolicy: DesktopCabinetRoutePolicy?
-
-    public init() {}
-
-    public func attach(webView: WKWebView, routePolicy: DesktopCabinetRoutePolicy) {
-        self.webView = webView
-        self.routePolicy = routePolicy
-    }
-
-    public func detach(webView: WKWebView) {
-        guard self.webView === webView else { return }
-        self.webView = nil
-        routePolicy = nil
-    }
-
-    public func submitSupportIncident(
-        report: DesktopSupportIncidentReport,
-        context: DesktopSupportIncidentRequestContext
-    ) async throws -> DesktopSupportIncidentResponse {
-        let body = String(decoding: try JSONEncoder().encode(report), as: UTF8.self)
-        return try await execute(
-            path: Self.intakePath,
-            body: body,
-            idempotencyKey: "support-incident:\(report.safeReportFingerprint)",
-            context: context
-        )
-    }
-
-    public func syncSupportIncident(incidentID: String, context: DesktopSupportIncidentRequestContext) async throws -> DesktopSupportIncidentResponse {
-        guard incidentID.range(of: #"^CUST-[A-Z0-9-]{1,27}$"#, options: .regularExpression) != nil else {
-            throw DesktopUploadClientError.httpStatus(400, "support_incident.invalid_correlation_number")
-        }
-        return try await execute(
-            path: "\(Self.intakePath)/\(incidentID)/sync",
-            body: nil,
-            idempotencyKey: nil,
-            context: context
-        )
-    }
-
-    public nonisolated static func isAllowedCabinetDocument(
-        _ url: URL,
-        routePolicy: DesktopCabinetRoutePolicy
-    ) -> Bool {
-        let decision = routePolicy.decision(for: url)
-        guard decision.decision == .allow else { return false }
-        switch decision.route.kind {
-        case .meetingList, .meetingDetail, .meetingShare, .meetingDeletionReport:
-            return true
-        case .artifactDownload, .settings, .calendarSettings, .meetingDetectionSettings, .billing, .admin, .authLogin, .authSignup,
-             .authProvider, .authCallback, .unsupported, .external, .forbiddenAction:
-            return false
-        }
-    }
-
-    private func execute(
-        path: String,
-        body: String?,
-        idempotencyKey: String?,
-        context: DesktopSupportIncidentRequestContext
-    ) async throws -> DesktopSupportIncidentResponse {
-        try context.validate()
-        guard let scope = context.scope,
-              let preference = DesktopUserTimeContext.shared.preference,
-              preference.origin == scope.serverOrigin,
-              preference.userId.uuidString.lowercased() == scope.actorUserID,
-              let webView,
-              let routePolicy,
-              let documentURL = webView.url,
-              Self.isAllowedCabinetDocument(documentURL, routePolicy: routePolicy)
-        else {
-            throw DesktopUploadClientError.httpStatus(401, "support_incident.auth_session_required")
-        }
-
-        guard let origin = URLComponents(string: scope.serverOrigin),
-              documentURL.scheme?.lowercased() == origin.scheme,
-              documentURL.host?.lowercased() == origin.host,
-              (documentURL.port ?? (origin.scheme == "https" ? 443 : 80)) == (origin.port ?? (origin.scheme == "https" ? 443 : 80)) else {
-            throw CancellationError()
-        }
-        let request: [String: Any] = [
-            "origin": scope.serverOrigin,
-            "actor": scope.actorUserID,
-            "workspace": scope.workspaceID,
-            "session": preference.sessionId.uuidString.lowercased(),
-            "path": path,
-            "body": body ?? "",
-            "hasBody": body != nil,
-            "idempotencyKey": idempotencyKey ?? ""
-        ]
-        let rawResult = try await evaluate(script: Self.requestScript, arguments: ["request": request], in: webView)
-        try context.validate()
-        guard self.webView === webView, self.routePolicy == routePolicy,
-              DesktopUserTimeContext.shared.preference?.origin == preference.origin,
-              DesktopUserTimeContext.shared.preference?.userId == preference.userId,
-              DesktopUserTimeContext.shared.preference?.sessionId == preference.sessionId else { throw CancellationError() }
-        let result = try Self.decodeJavaScriptResult(rawResult)
-        guard let responseData = result.body.data(using: .utf8) else {
-            throw DesktopUploadClientError.invalidResponse
-        }
-        guard (200..<300).contains(result.status) else {
-            let problem = try? JSONDecoder().decode(ProblemCode.self, from: responseData)
-            throw DesktopUploadClientError.httpStatus(
-                result.status,
-                problem?.code ?? "support_incident.unavailable"
-            )
-        }
-        do {
-            return try JSONDecoder().decode(DesktopSupportIncidentResponse.self, from: responseData)
-        } catch {
-            throw DesktopUploadClientError.invalidResponse
-        }
-    }
-
-    private func evaluate(
-        script: String,
-        arguments: [String: Any],
-        in webView: WKWebView
-    ) async throws -> Any {
-        do {
-            guard let value = try await webView.callAsyncJavaScript(
-                script,
-                arguments: arguments,
-                in: nil,
-                contentWorld: .page
-            ) else {
-                throw DesktopUploadClientError.invalidResponse
-            }
-            return value
-        } catch let error as DesktopUploadClientError {
-            throw error
-        } catch {
-            throw DesktopUploadClientError.httpStatus(
-                503,
-                "support_incident.network_unavailable"
-            )
-        }
-    }
-
-    static func decodeJavaScriptResult(_ value: Any) throws -> JavaScriptResult {
-        let data: Data
-        if let rawResult = value as? String, let rawData = rawResult.data(using: .utf8) {
-            data = rawData
-        } else if JSONSerialization.isValidJSONObject(value) {
-            do {
-                data = try JSONSerialization.data(withJSONObject: value)
-            } catch {
-                throw DesktopUploadClientError.invalidResponse
-            }
-        } else {
-            throw DesktopUploadClientError.invalidResponse
-        }
-
-        if let result = try? JSONDecoder().decode(JavaScriptResult.self, from: data) {
-            return result
-        }
-        guard let pair = try? JSONSerialization.jsonObject(with: data) as? [Any],
-              pair.count == 2
-        else {
-            throw DesktopUploadClientError.invalidResponse
-        }
-        let status: Int
-        if let rawStatus = pair[0] as? Int {
-            status = rawStatus
-        } else if let rawStatus = pair[0] as? NSNumber {
-            status = rawStatus.intValue
-        } else {
-            throw DesktopUploadClientError.invalidResponse
-        }
-        guard let body = pair[1] as? String else {
-            throw DesktopUploadClientError.invalidResponse
-        }
-        return JavaScriptResult(status: status, body: body)
-    }
-
-    struct JavaScriptResult: Decodable, Equatable {
-        let status: Int
-        let body: String
-    }
-
-    private struct ProblemCode: Decodable {
-        let code: String?
-    }
-}
-
 public struct EmbeddedCabinetWebView: NSViewRepresentable {
     public typealias NavigationEventLogger = @MainActor @Sendable (_ event: String, _ detail: String) -> Void
     public typealias CheckForUpdatesAction = @MainActor @Sendable () -> Void
@@ -1474,7 +1254,6 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
     private let showsAppUpdateBadge: Bool
     private let onCheckForUpdates: CheckForUpdatesAction
     private let onOpenMeetingDetectionSettings: OpenMeetingDetectionSettingsAction
-    private let supportIncidentBridge: EmbeddedCabinetSupportIncidentBridge?
     private let recoveryRequired: Bool
     private let deletionOperations: [RecordingDeletionOperation]
     private let localRecordingRows: [EmbeddedCabinetLocalRecordingRow]
@@ -1496,7 +1275,6 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         showsAppUpdateBadge: Bool = false,
         onCheckForUpdates: @escaping CheckForUpdatesAction = {},
         onOpenMeetingDetectionSettings: @escaping OpenMeetingDetectionSettingsAction = {},
-        supportIncidentBridge: EmbeddedCabinetSupportIncidentBridge? = nil,
         localRecordingRows: [EmbeddedCabinetLocalRecordingRow] = [],
         deletionOperations: [RecordingDeletionOperation] = [],
         recoveryRequired: Bool = false,
@@ -1515,7 +1293,6 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         self.showsAppUpdateBadge = showsAppUpdateBadge
         self.onCheckForUpdates = onCheckForUpdates
         self.onOpenMeetingDetectionSettings = onOpenMeetingDetectionSettings
-        self.supportIncidentBridge = supportIncidentBridge
         self.localRecordingRows = localRecordingRows
         self.deletionOperations = deletionOperations
         self.recoveryRequired = recoveryRequired
@@ -1788,7 +1565,6 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         context.coordinator.observeAuthCookies(in: webView)
         if let url = request.url { DesktopUserTimeContext.shared.prepareForOrigin(url) }
         EmbeddedCabinetZoomBridge.apply(workspaceZoom, to: webView)
-        supportIncidentBridge?.attach(webView: webView, routePolicy: routePolicy)
         navigationController.attach(
             webView: webView,
             routePolicy: routePolicy,
@@ -1831,7 +1607,6 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             onVisibleRecordings: onVisibleRecordings,
             onDeleteRecordings: onDeleteRecordings
         )
-        supportIncidentBridge?.attach(webView: container.webView, routePolicy: routePolicy)
         navigationController.updateConfiguration(
             routePolicy: routePolicy,
             fallbackRequest: fallbackRequest,
@@ -1881,7 +1656,6 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             showsAppUpdateBadge: showsAppUpdateBadge,
             onCheckForUpdates: onCheckForUpdates,
             onOpenMeetingDetectionSettings: onOpenMeetingDetectionSettings,
-            supportIncidentBridge: supportIncidentBridge,
             notificationPresenter: notificationPresenter ?? .shared,
             navigationController: navigationController
         )
@@ -1889,7 +1663,6 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
 
     public static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         guard let container = nsView as? WebViewContainer else { return }
-        coordinator.detachSupportIncidentBridge(from: container.webView)
         coordinator.detachNavigationController(from: container.webView)
         container.webView.configuration.userContentController.removeScriptMessageHandler(forName: EmbeddedCabinetCalendarJoinBridge.handlerName, contentWorld: EmbeddedCabinetCalendarJoinBridge.contentWorld)
         container.webView.configuration.userContentController.removeScriptMessageHandler(
@@ -1935,7 +1708,6 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         private var showsAppUpdateBadge: Bool
         private var onCheckForUpdates: CheckForUpdatesAction
         private let onOpenMeetingDetectionSettings: OpenMeetingDetectionSettingsAction
-        private let supportIncidentBridge: EmbeddedCabinetSupportIncidentBridge?
         private let notificationPresenter: DesktopNotificationPresenter
         private let navigationController: EmbeddedCabinetNavigationController
         private var localRecordingRows: [EmbeddedCabinetLocalRecordingRow] = []
@@ -1968,7 +1740,6 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             showsAppUpdateBadge: Bool,
             onCheckForUpdates: @escaping CheckForUpdatesAction,
             onOpenMeetingDetectionSettings: @escaping OpenMeetingDetectionSettingsAction,
-            supportIncidentBridge: EmbeddedCabinetSupportIncidentBridge?,
             notificationPresenter: DesktopNotificationPresenter = .shared,
             navigationController: EmbeddedCabinetNavigationController
         ) {
@@ -1986,7 +1757,6 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             self.showsAppUpdateBadge = showsAppUpdateBadge
             self.onCheckForUpdates = onCheckForUpdates
             self.onOpenMeetingDetectionSettings = onOpenMeetingDetectionSettings
-            self.supportIncidentBridge = supportIncidentBridge
             self.navigationController = navigationController
             paymentNavigation = DesktopCabinetPaymentNavigation(sessionOrigin: routePolicy.cabinetBaseURL)
             _cabinetState = cabinetState
@@ -2121,11 +1891,6 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
                 EmbeddedCabinetLocalRecordingBridge.rowsScript(localRecordingRows, operations: deletionOperations, recoveryRequired: recoveryRequired),
                 completionHandler: nil
             )
-        }
-
-        @MainActor
-        public func detachSupportIncidentBridge(from webView: WKWebView) {
-            supportIncidentBridge?.detach(webView: webView)
         }
 
         @MainActor
@@ -3301,35 +3066,6 @@ extension WKFrameInfo {
 
 #else
 @MainActor
-public final class EmbeddedCabinetSupportIncidentBridge: DesktopSupportIncidentSubmitting {
-    public static let intakePath = "/api/v1/desktop/support-incidents"
-    public static let requestScript = ""
-
-    public init() {}
-
-    public nonisolated static func isAllowedCabinetDocument(
-        _: URL,
-        routePolicy _: DesktopCabinetRoutePolicy
-    ) -> Bool {
-        false
-    }
-
-    public func submitSupportIncident(
-        report _: DesktopSupportIncidentReport,
-        context _: DesktopSupportIncidentRequestContext
-    ) async throws -> DesktopSupportIncidentResponse {
-        throw DesktopUploadClientError.httpStatus(401, "support_incident.auth_session_required")
-    }
-
-    public func syncSupportIncident(
-        incidentID _: String,
-        context _: DesktopSupportIncidentRequestContext
-    ) async throws -> DesktopSupportIncidentResponse {
-        throw DesktopUploadClientError.httpStatus(401, "support_incident.auth_session_required")
-    }
-}
-
-@MainActor
 public final class EmbeddedCabinetNavigationController: ObservableObject {
     @Published public private(set) var canGoBack = false
     @Published public private(set) var canGoForward = false
@@ -3362,7 +3098,6 @@ public struct EmbeddedCabinetWebView: View {
         showsAppUpdateBadge _: Bool = false,
         onCheckForUpdates _: @escaping CheckForUpdatesAction = {},
         onOpenMeetingDetectionSettings _: @escaping OpenMeetingDetectionSettingsAction = {},
-        supportIncidentBridge _: EmbeddedCabinetSupportIncidentBridge? = nil,
         fallbackRequest _: URLRequest,
         navigationController _: EmbeddedCabinetNavigationController
     ) {

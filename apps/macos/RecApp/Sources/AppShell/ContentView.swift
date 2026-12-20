@@ -102,7 +102,6 @@ struct ContentView: View {
     @State private var cabinetReloadToken = UUID()
     @State private var activationReporter = ProductActivationAnalyticsReporter.configured()
     @State private var attributionHandoffs = ProductAttributionHandoffStore()
-    @State private var supportIncidentBridge = EmbeddedCabinetSupportIncidentBridge()
     @State private var permissionOnboardingStatus = DesktopPermissionOnboardingStatus.unknown
     @AppStorage("permissionOnboarding.active") private var permissionOnboardingPresented = false
     @State private var permissionOnboardingRequestInProgress = false
@@ -161,18 +160,6 @@ struct ContentView: View {
             },
             onCheckForUpdates: {
                 (NSApp.delegate as? AppLifecycleDelegate)?.checkForUpdates(nil)
-            },
-            onSupportIncidentReport: { itemIds in
-                try await submitSupportIncidentReport(itemIds: itemIds)
-            },
-            onSupportIncidentSync: { itemIds in
-                try await syncSupportIncident(itemIds: itemIds)
-            },
-            onCopySupportIncidentReport: { itemIds in
-                try copySupportIncidentReport(itemIds: itemIds)
-            },
-            onOpenSupportSignIn: {
-                openSupportSignIn()
             },
             onRefreshLocalCacheStatus: {
                 await localCacheStatus()
@@ -263,7 +250,6 @@ struct ContentView: View {
                 onOpenMeetingDetectionSettings: {
                     (NSApp.delegate as? AppLifecycleDelegate)?.openLocalRecordingSettings()
                 },
-                supportIncidentBridge: supportIncidentBridge,
                 localRecordingRows: localRecordingRows,
                 deletionOperations: recordingDeletionOperations,
                 recoveryRequired: uploadQueueItems.contains { !$0.lifecycleAccessAvailable },
@@ -768,11 +754,6 @@ struct ContentView: View {
         }
     }
 
-    /// Открывает вход в кабинете вместе с метками кампании (FR-022).
-    ///
-    /// Этот же путь используют все входы в кабинет: и первый, и повторный вход
-    /// из раздела поддержки. Маршрут собирает `DesktopCabinetWorkspace.signInRoute`,
-    /// поэтому метки не могут потеряться на одном из входов.
     private func openPendingSharedMeeting() {
         guard let configuration = desktopCabinetConfiguration,
               let route = SharedMeetingHandoffInbox.shared.take(
@@ -3001,78 +2982,6 @@ struct ContentView: View {
                 }
             }
         }
-    }
-
-    @MainActor
-    private func submitSupportIncidentReport(itemIds: [String]) async throws -> DesktopSupportIncidentResponse {
-        let service = desktopUploadQueueService
-        do {
-            let response = try await service.submitSupportIncident(
-                itemIds: itemIds,
-                using: supportIncidentBridge
-            )
-            uploadQueueItems = try service.loadItems()
-            AppLog.writeRaw(
-                event: "support_incident.submitted",
-                detail: "incident=\(response.incidentId) status=\(response.incidentStatus)"
-            )
-            return response
-        } catch {
-            uploadQueueItems = (try? service.loadItems()) ?? uploadQueueItems
-            AppLog.writeRaw(
-                event: "support_incident.failed",
-                detail: "code=\(safeSupportIncidentErrorCode(error))"
-            )
-            throw error
-        }
-    }
-
-    @MainActor
-    private func syncSupportIncident(itemIds: [String]) async throws -> DesktopSupportIncidentResponse {
-        let service = desktopUploadQueueService
-        do {
-            let response = try await service.syncSupportIncident(
-                itemIds: itemIds,
-                using: supportIncidentBridge
-            )
-            uploadQueueItems = try service.loadItems()
-            AppLog.writeRaw(
-                event: "support_incident.sync_checked",
-                detail: "incident=\(response.incidentId) status=\(response.incidentStatus)"
-            )
-            return response
-        } catch {
-            uploadQueueItems = (try? service.loadItems()) ?? uploadQueueItems
-            AppLog.writeRaw(
-                event: "support_incident.sync_failed",
-                detail: "code=\(safeSupportIncidentErrorCode(error))"
-            )
-            throw error
-        }
-    }
-
-    private func copySupportIncidentReport(itemIds: [String]) throws -> String? {
-        try desktopUploadQueueService.supportIncidentReportText(itemIds: itemIds)
-    }
-
-    @MainActor
-    private func openSupportSignIn() {
-        guard desktopCabinetConfiguration != nil else { return }
-        // Повторный вход открывает тот же маршрут с метками, что и первый
-        // (FR-022): иначе кампания теряется ровно на том входе, которым
-        // приложение связывает аккаунт.
-        openCabinetSignInWithAttributionHandoff(reason: "support_sign_in")
-        desktopCabinetState = .loading
-    }
-
-    private func safeSupportIncidentErrorCode(_ error: Error) -> String {
-        if case DesktopUploadClientError.httpStatus(_, let code) = error {
-            return code
-        }
-        if error is DesktopUploadQueueServiceError {
-            return "support_incident.local_queue_unavailable"
-        }
-        return "support_incident.unavailable"
     }
 
     @MainActor

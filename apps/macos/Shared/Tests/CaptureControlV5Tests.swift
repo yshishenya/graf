@@ -459,8 +459,7 @@ final class CaptureControlTests: XCTestCase {
         for forbidden in [
             "meetingDetectionHealth",
             "localRecordingLocation",
-            "UploadQueueStatusView",
-            "onSupportIncidentReport"
+            "UploadQueueStatusView"
         ] {
             XCTAssertFalse(ordinaryBody.contains(forbidden), forbidden)
         }
@@ -1043,7 +1042,7 @@ final class CaptureControlTests: XCTestCase {
         XCTAssertFalse(summary.accessibilityLabel.localizedCaseInsensitiveContains("повтор"))
     }
 
-    func testUploadSummaryExposesSafeReportForSupportAction() throws {
+    func testUploadSummaryExposesSafeReportWithoutSupportSubmissionAction() throws {
         let blocked = uploadItem(
             id: "support-blocked",
             state: .blocked,
@@ -1056,76 +1055,13 @@ final class CaptureControlTests: XCTestCase {
         let summary = try XCTUnwrap(DesktopUploadCustodySummary.summary(for: [blocked]))
         let report = try XCTUnwrap(summary.safeReport)
 
-        XCTAssertEqual(report.normalUserAction, .sendSupportReport)
+        XCTAssertEqual(report.normalUserAction, .copySafeReport)
         XCTAssertFalse(report.clipboardText.contains("/Users/private"))
         XCTAssertFalse(report.clipboardText.contains("Bearer"))
     }
 
-    func testSupportIncidentActionCopyDistinguishesSyncedPendingAndRejectedText() {
-        let sent = DesktopSupportIncidentSubmissionState.sent(
-            reportFingerprint: "report_fpr_test",
-            dedupeKey: "support_dedupe_test",
-            incidentNumber: "CUST-123",
-            githubIssueNumber: 123,
-            attemptedAt: Date(timeIntervalSince1970: 1),
-            copyFallbackAvailable: true
-        )
-        let failed = DesktopSupportIncidentSubmissionState.failedWithCopyFallback(
-            reportFingerprint: "report_fpr_test",
-            dedupeKey: "support_dedupe_test",
-            attemptedAt: Date(timeIntervalSince1970: 1),
-            failureCategory: "network",
-            failureCode: "support_incident.github_unavailable"
-        )
-        let pending = DesktopSupportIncidentSubmissionState.pendingSync(
-            reportFingerprint: "report_fpr_test",
-            dedupeKey: "support_dedupe_test",
-            incidentNumber: "CUST-123",
-            attemptedAt: Date(timeIntervalSince1970: 1),
-            copyFallbackAvailable: true
-        )
-
-        XCTAssertEqual(
-            DesktopSupportIncidentActionCopy.visibleMessage(for: sent),
-            "Запрос принят и передан в поддержку. Номер: CUST-123"
-        )
-        XCTAssertEqual(
-            DesktopSupportIncidentActionCopy.visibleMessage(for: failed),
-            "Запрос не принят. Проверьте подключение или скопируйте безопасную сводку."
-        )
-        XCTAssertEqual(
-            DesktopSupportIncidentActionCopy.visibleMessage(for: pending),
-            "Запрос принят сервером. Синхронизация с поддержкой ожидает проверки. Номер: CUST-123"
-        )
-        XCTAssertEqual(DesktopSupportIncidentActionCopy.sendTitle, DesktopSupportIncidentFixture.supportTitle)
-    }
-
-    func testSupportIncidentSuccessWithoutNumberDoesNotExposePlaceholderIdentifier() {
-        let sentWithoutNumber = DesktopSupportIncidentSubmissionState(
-            state: .sent,
-            localReportFingerprint: "report_fpr_test",
-            dedupeKey: "support_dedupe_test",
-            incidentNumber: nil,
-            githubIssueNumber: nil,
-            lastSubmissionAttemptAt: Date(timeIntervalSince1970: 1)
-        )
-
-        XCTAssertEqual(
-            DesktopSupportIncidentActionCopy.visibleMessage(for: sentWithoutNumber),
-            "Запрос принят и передан в поддержку."
-        )
-        XCTAssertEqual(sentWithoutNumber.accessibilityLabel, "Запрос принят и передан в поддержку.")
-        XCTAssertFalse(
-            DesktopSupportIncidentActionCopy.visibleMessage(for: sentWithoutNumber)?.contains("?") == true
-        )
-    }
-
-    func testCompactCustodySurfaceUsesAccessibleSupportIncidentActions() throws {
+    func testCompactCustodySurfaceOmitsSupportIncidentStrip() throws {
         let root = try repositoryRootForCaptureTests()
-        let stripSource = try String(
-            contentsOf: root.appendingPathComponent("apps/macos/RecApp/Sources/Upload/DesktopSupportIncidentActionStrip.swift"),
-            encoding: .utf8
-        )
         let shellSource = try String(
             contentsOf: root.appendingPathComponent("apps/macos/RecApp/Sources/Cabinet/DesktopMeetingShellView.swift"),
             encoding: .utf8
@@ -1133,17 +1069,8 @@ final class CaptureControlTests: XCTestCase {
 
         XCTAssertTrue(shellSource.contains("if attentionCustodyItemCount > 0"))
         XCTAssertTrue(shellSource.contains("attentionCustodySummaries"))
-        XCTAssertTrue(shellSource.contains("DesktopSupportIncidentActionStrip("))
-        XCTAssertTrue(shellSource.contains("onSubmit: onSupportIncidentReport"))
-        XCTAssertTrue(stripSource.contains("Label(sendButtonTitle, systemImage: \"questionmark.bubble\")"))
-        XCTAssertTrue(stripSource.contains(".accessibilityLabel(DesktopSupportIncidentActionCopy.sendTitle)"))
-        XCTAssertFalse(stripSource.contains("Скопировать отчет"))
-        XCTAssertFalse(stripSource.contains("Отправить отчет"))
-        XCTAssertTrue(stripSource.contains("lineLimit(3)"))
-        XCTAssertTrue(stripSource.contains("fixedSize(horizontal: false, vertical: true)"))
-        XCTAssertTrue(stripSource.contains("ProgressView().controlSize(.small)"))
-        XCTAssertTrue(stripSource.contains(".lineLimit(1)"))
-        XCTAssertTrue(stripSource.contains(".minimumScaleFactor(0.9)"))
+        XCTAssertFalse(shellSource.contains("DesktopSupportIncidentActionStrip"))
+        XCTAssertFalse(shellSource.contains("Связаться с поддержкой"))
     }
 
     func testConflictStateCopyIsSafeAndActionable() throws {

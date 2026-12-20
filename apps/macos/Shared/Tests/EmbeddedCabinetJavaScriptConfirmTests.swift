@@ -271,7 +271,7 @@ final class EmbeddedCabinetJavaScriptConfirmTests: XCTestCase {
             routePolicy: policy, desktopHeaders: [:], cabinetState: .constant(.ready),
             currentRoute: .constant(view.url), navigationEventLogger: nil,
             showsAppUpdateBadge: false, onCheckForUpdates: {},
-            onOpenMeetingDetectionSettings: {}, supportIncidentBridge: nil,
+            onOpenMeetingDetectionSettings: {},
             notificationPresenter: DesktopNotificationPresenter(
                 store: .init(defaults: UserDefaults(suiteName: UUID().uuidString)!),
                 model: DesktopControlModel()),

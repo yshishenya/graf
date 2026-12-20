@@ -332,7 +332,7 @@ final class DesktopUploadClientTests: XCTestCase {
             "conflict": [
                 "state": "server_meeting_deleted",
                 "reason": "server_meeting_deleted",
-                "next_action": "send_support_report",
+                "next_action": "copy_safe_report",
             ],
         ]
         let data = try JSONSerialization.data(withJSONObject: responseObject)
@@ -365,7 +365,7 @@ final class DesktopUploadClientTests: XCTestCase {
         XCTAssertEqual(reconciliation?.serverTruth.transcriptAvailable, false)
         XCTAssertEqual(reconciliation?.serverTruth.summaryStatus, "failed")
         XCTAssertEqual(reconciliation?.serverTruth.conflictReason, "server_meeting_deleted")
-        XCTAssertEqual(reconciliation?.serverTruth.nextAction, "send_support_report")
+        XCTAssertEqual(reconciliation?.serverTruth.nextAction, "copy_safe_report")
         XCTAssertEqual(reconciliation?.conflictState, .serverMeetingDeleted)
     }
 
@@ -1029,51 +1029,6 @@ final class DesktopUploadClientTests: XCTestCase {
         )
     }
 
-    func testSupportIncidentContextFingerprintsDesktopScopeHeaders() throws {
-        let client = DesktopUploadClient(
-            baseURL: try XCTUnwrap(URL(string: "https://rec.2brain.pro")),
-            headers: [
-                "X-Workspace-Id": "workspace-raw",
-                "X-User-Id": "user-raw",
-                "X-Device-Id": "device-raw"
-            ]
-        )
-
-        let context = client.supportIncidentContext()
-
-        XCTAssertEqual(context.environmentBaseURLIdentity, "rec.2brain.pro")
-        XCTAssertTrue(context.workspaceFingerprint.hasPrefix("ws_fpr_"))
-        XCTAssertTrue(context.userFingerprint.hasPrefix("usr_fpr_"))
-        XCTAssertTrue(context.deviceFingerprint.hasPrefix("dev_fpr_"))
-        XCTAssertEqual(context.safeDeviceIdentifier, "device:\(context.deviceFingerprint)")
-        XCTAssertFalse(context.workspaceFingerprint.contains("workspace-raw"))
-        XCTAssertFalse(context.userFingerprint.contains("user-raw"))
-        XCTAssertFalse(context.deviceFingerprint.contains("device-raw"))
-    }
-
-    func testSupportIncidentResponseDecodesCustodyNumber() throws {
-        let payload = """
-        {
-          "incident_id": "CUST-123",
-          "incident_status": "pending_sync",
-          "github_issue_number": null,
-          "github_issue_url": null,
-          "dedupe_status": "created",
-          "affected_count": 1,
-          "copy_fallback_available": true,
-          "user_message": "Запрос принят сервером. Синхронизация с поддержкой ожидает проверки. Номер: CUST-123"
-        }
-        """.data(using: .utf8)!
-
-        let response = try JSONDecoder().decode(DesktopSupportIncidentResponse.self, from: payload)
-
-        XCTAssertEqual(response.incidentId, "CUST-123")
-        XCTAssertNil(response.githubIssueNumber)
-        XCTAssertNil(response.githubIssueURL)
-        XCTAssertTrue(response.isPendingSync)
-        XCTAssertTrue(response.userMessage.contains("принят сервером"))
-    }
-
     func testQueueItemPreservesOptionalCalendarContextEventId() throws {
         var item = makeQueueItem()
         item.calendarContextEventId = "00000000-0000-0000-0000-000000000060"
@@ -1147,7 +1102,7 @@ final class DesktopUploadClientTests: XCTestCase {
         XCTAssertEqual(
             DesktopUploadClientError.failureCategory(
                 forHTTPStatus: 503,
-                code: "support_incident.github_unavailable"
+                code: "dependency_unavailable"
             ),
             .network
         )
@@ -1556,32 +1511,6 @@ final class DesktopUploadClientTests: XCTestCase {
         if let playback { object["playback"] = playback }
         if let finalizedUpload { object["finalized_upload"] = finalizedUpload }
         return try JSONSerialization.data(withJSONObject: object)
-    }
-
-    private func makeSupportIncidentReport() -> DesktopSupportIncidentReport? {
-        var item = makeQueueItem()
-        item = item.withTransition(
-            to: .blocked,
-            now: Date(timeIntervalSince1970: 20),
-            failureCategory: .serverValidation,
-            failureReason: "http_status_503:support_incident.github_unavailable",
-            retryMode: .manualOnly,
-            syncConflictState: .retentionExpired
-        )
-        let projection = DesktopUploadCustodyProjection(item: item, now: Date(timeIntervalSince1970: 20))
-        return DesktopSupportIncidentReport(
-            item: item,
-            projection: projection,
-            context: DesktopSupportIncidentReportContext(
-                appVersion: "2026.06.27",
-                buildVersion: "1234",
-                environmentBaseURLIdentity: "rec.2brain.pro",
-                workspaceFingerprint: "ws_fpr_7e57",
-                userFingerprint: "usr_fpr_7e57",
-                deviceFingerprint: "dev_fpr_7e57",
-                safeDeviceIdentifier: "device:dev_fpr_7e57"
-            )
-        )
     }
 
     private func makeQueueItem(recordingMetadata: RecordingDisplayMetadata? = nil) -> DesktopUploadQueueItem {

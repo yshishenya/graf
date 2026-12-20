@@ -671,7 +671,7 @@ final class CabinetSidebarRuntimeTests: XCTestCase {
             let coordinator = EmbeddedCabinetWebView.Coordinator(
                 routePolicy: policy, desktopHeaders: [:], cabinetState: .constant(.ready),
                 currentRoute: .constant(url), navigationEventLogger: nil, showsAppUpdateBadge: false,
-                onCheckForUpdates: {}, onOpenMeetingDetectionSettings: {}, supportIncidentBridge: nil,
+                onCheckForUpdates: {}, onOpenMeetingDetectionSettings: {},
                 notificationPresenter: DesktopNotificationPresenter(
                     store: .init(defaults: UserDefaults(suiteName: UUID().uuidString)!),
                     model: DesktopControlModel()),
