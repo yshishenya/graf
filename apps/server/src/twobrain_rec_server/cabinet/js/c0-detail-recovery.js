@@ -207,7 +207,7 @@
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     playbackRecoveryAbort = controller;
     const timeout = controller ? window.setTimeout(() => controller.abort(), 12000) : null;
-    const request = fetch(pollUrl, {
+    const request = (playbackRecoveryRequest = fetch(pollUrl, {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
@@ -216,8 +216,7 @@
         "HX-Request": "true",
         ...(detail.dataset.cabinetEmbedded === "true" ? { "X-GRAF-Client": "desktop" } : {}),
       }
-    });
-    playbackRecoveryRequest = request;
+    }));
     try {
       const response = await request;
       if (!isCurrentDetail()) return;
