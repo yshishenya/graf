@@ -135,7 +135,8 @@ std::optional<NotificationRequest> parseNotificationRequest(std::string_view jso
         if (raw != "0" && raw != "1" && raw != "5") return std::nullopt;
         result.field = "offsetMinutes"; result.offsetMinutes = raw[0] - '0';
     } else {
-        if (field != "\"reminders\"" && field != "\"showTitles\"" && field != "\"sound\"" && field != "\"quiet\"") return std::nullopt;
+        if (field != "\"reminders\"" && field != "\"showTitles\"" && field != "\"showShortRecordings\"" &&
+            field != "\"showSummaryReady\"" && field != "\"sound\"" && field != "\"quiet\"") return std::nullopt;
         if (value("value") != "true" && value("value") != "false") return std::nullopt;
         result.field = std::string(field.substr(1, field.size() - 2)); result.booleanValue = value("value") == "true";
     }
@@ -160,6 +161,8 @@ bool applyNotificationSetting(NotificationPreferences& preferences, const Notifi
     if (request.action != NotificationAction::set) return false;
     if (request.field == "reminders") preferences.reminders = request.booleanValue;
     else if (request.field == "showTitles") preferences.showTitles = request.booleanValue;
+    else if (request.field == "showShortRecordings") preferences.showShortRecordings = request.booleanValue;
+    else if (request.field == "showSummaryReady") preferences.showSummaryReady = request.booleanValue;
     else if (request.field == "sound") preferences.sound = request.booleanValue;
     else if (request.field == "quiet") preferences.quiet = request.booleanValue;
     else if (request.field == "offsetMinutes" && (request.offsetMinutes == 0 || request.offsetMinutes == 1 || request.offsetMinutes == 5))
@@ -174,6 +177,8 @@ std::string notificationSettingsReply(const NotificationPreferences& preferences
     std::string result = "{\"version\":2,\"preferences\":{\"reminders\":";
     result += boolean(preferences.reminders);
     result += ",\"showTitles\":"; result += boolean(preferences.showTitles);
+    result += ",\"showShortRecordings\":"; result += boolean(preferences.showShortRecordings);
+    result += ",\"showSummaryReady\":"; result += boolean(preferences.showSummaryReady);
     result += ",\"sound\":"; result += boolean(preferences.sound);
     result += ",\"quiet\":"; result += boolean(preferences.quiet);
     result += ",\"offsetMinutes\":" + std::to_string(preferences.offsetMinutes) + "},\"canEdit\":";
@@ -211,10 +216,6 @@ std::string_view documentScript() noexcept {
   });
   const handler = (name) => ({
     postMessage: (request) => new Promise((resolve, reject) => {
-      if (name === 'grafNotificationSettings' && request && request.version === 1) {
-        resolve({version: 2, error: 'Обновите окно настроек'});
-        return;
-      }
       const requestId = nextRequestId++;
       pending.set(requestId, {resolve, reject});
       window.dispatchEvent(new CustomEvent('graf:native-settings', {

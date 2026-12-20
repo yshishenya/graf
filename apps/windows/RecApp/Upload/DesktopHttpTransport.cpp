@@ -749,6 +749,27 @@ std::optional<BasicDesktopRemoteUploadState<String>> decodeSyncStateUsing(
         if (const auto status = jsonStringField<String>(*processing, "status"))
             result.truth.processingStatus = normalizedStatus(*status);
     }
+    const auto boundedState = [&](std::string_view raw) -> std::optional<String> {
+        if (raw == "null") return std::nullopt;
+        String value;
+        bool bounded = true;
+        if (!json_detail::decodeString(raw, 64 * 6 + 2, false, [&](char byte) {
+            json_detail::checkCancellation(cancellation);
+            if (value.size() < 64) value += byte;
+            else bounded = false;
+        }) || !bounded) return std::nullopt;
+        return normalizedStatus(value);
+    };
+    const auto reviewField = root->find("review");
+    if (reviewField != root->end() && reviewField->second != "null") {
+        UploadJsonReader<String> reviewReader(reviewField->second, 32, true, cancellation);
+        if (const auto review = reviewReader.read()) {
+            const auto summaryField = review->find("summary_status");
+            if (summaryField != review->end()) result.truth.summaryStatus = boundedState(summaryField->second);
+        }
+    }
+    const auto deletionField = meeting->find("deletion_state");
+    if (deletionField != meeting->end()) result.truth.deletionState = boundedState(deletionField->second);
     const auto conflictState = nestedStringField<String>(json, "conflict", "state");
     if (!conflictState) return std::nullopt;
     // The server owns the retry classification. The Windows port records it and

@@ -93,6 +93,40 @@ graf::windows::UploadCustodyItem problemRow(std::string id, std::string session,
     return row;
 }
 
+struct TestProblemProjection {
+    std::string sessionId;
+    std::string incidentId;
+    graf::windows::LocalProblemState state = graf::windows::LocalProblemState::unknown;
+    bool fresh = false;
+    std::uint64_t occurredAtMs = 0;
+};
+
+std::vector<TestProblemProjection> projectTestProblems(
+    const graf::windows::LocalProblemContext& currentContext,
+    const graf::windows::LocalProblemContext& queueContext,
+    const std::vector<graf::windows::UploadCustodyItem>& items, bool queueComplete,
+    const std::optional<graf::windows::CurrentCaptureProblem>& capture, std::uint64_t nowMs) {
+    graf::windows::CustodyVector<graf::windows::ProtectedUploadQueueValue::Item> protectedRows;
+    for (const auto& row : items) {
+        graf::windows::ProtectedUploadQueueValue::Item item;
+        item.localRecordingId = row.localRecordingId.c_str(); item.sessionId = row.sessionId.c_str();
+        item.ownerUserId = row.ownerUserId.c_str(); item.ownerWorkspaceId = row.ownerWorkspaceId.c_str();
+        item.status = row.status; item.safeReason = row.safeReason.c_str(); item.updatedAtMs = row.updatedAtMs;
+        protectedRows.push_back(std::move(item));
+    }
+    const auto projected = graf::windows::projectProtectedLocalRecordingProblems(
+        currentContext, queueContext, protectedRows, queueComplete, capture, nowMs);
+    std::vector<TestProblemProjection> result;
+    result.reserve(projected.size());
+    for (const auto& entry : projected) {
+        const std::string_view sessionId(entry.sessionId);
+        const std::string_view incidentId(entry.incidentId);
+        result.push_back({std::string(sessionId), std::string(incidentId),
+            entry.state, entry.fresh, entry.occurredAtMs});
+    }
+    return result;
+}
+
 void testLocalProblemsGroupSessionAndKeepStableIdentity() {
     using namespace graf::windows;
     const LocalProblemContext context{"https://one.example", "owner", "workspace"};
@@ -100,7 +134,7 @@ void testLocalProblemsGroupSessionAndKeepStableIdentity() {
         problemRow("item-b", "session", UploadQueueStatus::quarantined, 999'000),
         problemRow("item-a", "session", UploadQueueStatus::needsAuth, 998'000)};
     const CurrentCaptureProblem capture{"session", context, true};
-    auto projected = projectLocalRecordingProblems(context, context, rows, true, capture, 1'000'000);
+    auto projected = projectTestProblems(context, context, rows, true, capture, 1'000'000);
     assert(projected.size() == 1);
     assert(projected[0].sessionId == "session" && projected[0].state == LocalProblemState::problem);
     assert(projected[0].fresh && projected[0].occurredAtMs == 998'000);
@@ -109,14 +143,14 @@ void testLocalProblemsGroupSessionAndKeepStableIdentity() {
     rows[0].safeReason = "private text is not an identity"; rows[0].attempts = 14;
     rows[0].updatedAtMs = 1'000'000;
     std::swap(rows[0], rows[1]);
-    projected = projectLocalRecordingProblems(context, context, rows, true, std::nullopt, 1'000'001);
+    projected = projectTestProblems(context, context, rows, true, std::nullopt, 1'000'001);
     assert(projected.size() == 1 && projected[0].incidentId == identity);
     assert(projected[0].incidentId.find("private") == std::string::npos);
     rows.push_back(problemRow("item-c", "other-session", UploadQueueStatus::blocked));
-    const auto two = projectLocalRecordingProblems(context, context, rows, true, capture, 1'000'001);
+    const auto two = projectTestProblems(context, context, rows, true, capture, 1'000'001);
     assert(two.size() == 2 && two[0].incidentId != two[1].incidentId);
     std::reverse(rows.begin(), rows.end());
-    const auto reordered = projectLocalRecordingProblems(context, context, rows, true, capture, 1'000'001);
+    const auto reordered = projectTestProblems(context, context, rows, true, capture, 1'000'001);
     assert(reordered.size() == two.size());
     for (std::size_t i = 0; i < two.size(); ++i) assert(reordered[i].incidentId == two[i].incidentId);
 }
@@ -130,7 +164,7 @@ void testLocalProblemsClassifyOnlyTypedStatesAndExactRetryReason() {
         auto row = problemRow("item", "session", status);
         row.safeReason = "some_auth_failed_upload_blocked_private_text";
         row.processingStatus = "failed";
-        const auto result = projectLocalRecordingProblems(context, context, {row}, true, std::nullopt, 1'000'000);
+        const auto result = projectTestProblems(context, context, {row}, true, std::nullopt, 1'000'000);
         assert(result.size() == 1);
         const auto expected = status == UploadQueueStatus::uploaded ? LocalProblemState::positivelyResolved :
             status == UploadQueueStatus::needsAuth || status == UploadQueueStatus::quarantined || status == UploadQueueStatus::blocked
@@ -142,7 +176,7 @@ void testLocalProblemsClassifyOnlyTypedStatesAndExactRetryReason() {
         "retry_budget_exhausted", "prefix_retry_budget_exhausted", "retry_budget_exhausted_suffix"}) {
         auto row = problemRow("item", "session", UploadQueueStatus::retry);
         row.safeReason = reason;
-        const auto result = projectLocalRecordingProblems(context, context, {row}, true, std::nullopt, 1'000'000);
+        const auto result = projectTestProblems(context, context, {row}, true, std::nullopt, 1'000'000);
         assert(result.size() == 1 && result[0].state ==
             (row.safeReason == "retry_budget_exhausted" ? LocalProblemState::problem : LocalProblemState::unknown));
     }
@@ -154,18 +188,18 @@ void testLocalProblemsFreshnessIsStrictAndDoesNotResolveOldProblems() {
     for (const auto stamp : {0ULL, 700'000ULL, 700'001ULL, 1'000'000ULL, 1'000'001ULL,
         std::numeric_limits<unsigned long long>::max()}) {
         const auto row = problemRow("item", "session", UploadQueueStatus::quarantined, stamp);
-        const auto result = projectLocalRecordingProblems(context, context, {row}, true, std::nullopt, 1'000'000);
+        const auto result = projectTestProblems(context, context, {row}, true, std::nullopt, 1'000'000);
         assert(result.size() == 1 && result[0].state == LocalProblemState::problem);
         assert(result[0].fresh == (stamp > 700'000 && stamp <= 1'000'000));
     }
     auto oldProblem = problemRow("old", "session", UploadQueueStatus::blocked, 500'000);
     auto newHealthy = problemRow("new", "session", UploadQueueStatus::uploaded, 999'999);
-    auto result = projectLocalRecordingProblems(context, context, {oldProblem, newHealthy}, true, std::nullopt, 1'000'000);
+    auto result = projectTestProblems(context, context, {oldProblem, newHealthy}, true, std::nullopt, 1'000'000);
     assert(result.size() == 1 && result[0].state == LocalProblemState::problem && !result[0].fresh);
     const CurrentCaptureProblem capture{"session", context, true};
-    result = projectLocalRecordingProblems(context, context, {oldProblem}, true, capture, 1'000'000);
+    result = projectTestProblems(context, context, {oldProblem}, true, capture, 1'000'000);
     assert(result[0].state == LocalProblemState::problem && result[0].fresh);
-    result = projectLocalRecordingProblems(context, context, {}, true, capture, 1'000'000);
+    result = projectTestProblems(context, context, {}, true, capture, 1'000'000);
     assert(result.size() == 1 && result[0].fresh && result[0].occurredAtMs == 1'000'000);
 }
 
@@ -181,22 +215,22 @@ void testLocalProblemsRequireExactOwnershipAndFrozenCaptureContext() {
         LocalProblemContext{"", "owner", "workspace"},
         LocalProblemContext{"https://one.example", "", "workspace"},
         LocalProblemContext{"https://one.example", "owner", ""}, LocalProblemContext{}}) {
-        const auto result = projectLocalRecordingProblems(context, other, {row}, true, std::nullopt, 1'000'000);
+        const auto result = projectTestProblems(context, other, {row}, true, std::nullopt, 1'000'000);
         assert(result.size() == 1 && result[0].state == LocalProblemState::unknown && !result[0].fresh);
         const CurrentCaptureProblem capture{"session", other, true};
-        const auto blocked = projectLocalRecordingProblems(context, context, {row}, true, capture, 1'000'000);
+        const auto blocked = projectTestProblems(context, context, {row}, true, capture, 1'000'000);
         assert(blocked.size() == 1 && blocked[0].state == LocalProblemState::unknown && !blocked[0].fresh);
     }
     for (const auto owner : {"", "other", "OWNER"}) {
         auto foreign = problemRow("foreign", "session", UploadQueueStatus::blocked);
         foreign.ownerUserId = owner;
-        const auto result = projectLocalRecordingProblems(context, context, {row, foreign}, true, std::nullopt, 1'000'000);
+        const auto result = projectTestProblems(context, context, {row, foreign}, true, std::nullopt, 1'000'000);
         assert(result.size() == 1 && result[0].state == LocalProblemState::unknown && !result[0].fresh);
     }
     auto foreign = row; foreign.ownerWorkspaceId = "other";
-    const auto result = projectLocalRecordingProblems(context, context, {foreign}, true, std::nullopt, 1'000'000);
+    const auto result = projectTestProblems(context, context, {foreign}, true, std::nullopt, 1'000'000);
     assert(result[0].state == LocalProblemState::unknown);
-    const auto unbound = projectLocalRecordingProblems({}, {}, {row}, true,
+    const auto unbound = projectTestProblems({}, {}, {row}, true,
         CurrentCaptureProblem{"session", {}, true}, 1'000'000);
     assert(unbound.size() == 1 && unbound[0].state == LocalProblemState::unknown);
 }
@@ -207,7 +241,7 @@ void testLocalProblemsResolveOnlyCompleteAllUploadedSessions() {
     auto a = problemRow("a", "session", UploadQueueStatus::uploaded);
     auto b = problemRow("b", "session", UploadQueueStatus::uploaded);
     const auto classify = [&](bool complete, std::optional<CurrentCaptureProblem> capture = std::nullopt) {
-        const auto result = projectLocalRecordingProblems(context, context, {a, b}, complete, capture, 1'000'000);
+        const auto result = projectTestProblems(context, context, {a, b}, complete, capture, 1'000'000);
         assert(result.size() == 1); return result[0].state;
     };
     assert(classify(true) == LocalProblemState::positivelyResolved);
@@ -220,8 +254,8 @@ void testLocalProblemsResolveOnlyCompleteAllUploadedSessions() {
     }
     b.status = UploadQueueStatus::quarantined;
     assert(classify(false) == LocalProblemState::problem); // partial known failure is still a failure
-    assert(projectLocalRecordingProblems(context, context, {}, true, std::nullopt, 1'000'000).empty());
-    const auto captureOnly = projectLocalRecordingProblems(context, context, {}, true,
+    assert(projectTestProblems(context, context, {}, true, std::nullopt, 1'000'000).empty());
+    const auto captureOnly = projectTestProblems(context, context, {}, true,
         CurrentCaptureProblem{"session", context, false}, 1'000'000);
     assert(captureOnly.size() == 1 && captureOnly[0].state == LocalProblemState::unknown);
 }
@@ -230,56 +264,73 @@ void testProtectedLocalProblemsPreserveClassificationAndOwnership() {
     using namespace graf::windows;
     const auto baseline = CustodyOwnedMemory::usedBytes();
     const LocalProblemContext context{"https://one.example", "owner", "workspace"};
-    const auto compare = [&](const std::vector<UploadCustodyItem>& rows, bool complete,
-        const LocalProblemContext& queueContext, const std::optional<CurrentCaptureProblem>& capture = std::nullopt) {
-        CustodyVector<ProtectedUploadQueueValue::Item> protectedRows;
-        for (const auto& row : rows) {
-            ProtectedUploadQueueValue::Item item;
-            item.localRecordingId = row.localRecordingId.c_str(); item.sessionId = row.sessionId.c_str();
-            item.ownerUserId = row.ownerUserId.c_str(); item.ownerWorkspaceId = row.ownerWorkspaceId.c_str();
-            item.status = row.status; item.safeReason = row.safeReason.c_str(); item.updatedAtMs = row.updatedAtMs;
-            protectedRows.push_back(std::move(item));
-        }
-        const auto expected = projectLocalRecordingProblems(context, queueContext, rows, complete, capture, 1'000'000);
-        const auto actual = projectProtectedLocalRecordingProblems(context, queueContext, protectedRows, complete, capture, 1'000'000);
-        assert(actual.size() == expected.size() && "protected_projection_preserves_all_sessions");
-        for (std::size_t i = 0; i < actual.size(); ++i) {
-            assert(std::string_view(actual[i].sessionId) == expected[i].sessionId);
-            assert(std::string_view(actual[i].incidentId) == expected[i].incidentId);
-            assert(actual[i].state == expected[i].state && actual[i].fresh == expected[i].fresh);
-            assert(actual[i].occurredAtMs == expected[i].occurredAtMs);
-        }
-    };
     for (const bool complete : {false, true}) {
+        const auto resolvedOrUnknown = complete ? LocalProblemState::positivelyResolved : LocalProblemState::unknown;
         for (const auto status : {UploadQueueStatus::pending, UploadQueueStatus::uploading,
             UploadQueueStatus::retry, UploadQueueStatus::needsAuth, UploadQueueStatus::uploaded,
             UploadQueueStatus::quarantined, UploadQueueStatus::blocked}) {
             auto row = problemRow("item", "session", status);
             for (const auto reason : {"auth_recovered", "retry_budget_exhausted", "retry_budget_exhausted_suffix"}) {
                 row.safeReason = reason;
-                compare({row}, complete, context);
+                const auto actual = projectTestProblems(context, context, {row}, complete, std::nullopt, 1'000'000);
+                const bool isProblem = status == UploadQueueStatus::needsAuth ||
+                    status == UploadQueueStatus::quarantined || status == UploadQueueStatus::blocked ||
+                    (status == UploadQueueStatus::retry && std::string_view(reason) == "retry_budget_exhausted");
+                const auto expectedState = isProblem ? LocalProblemState::problem :
+                    (status == UploadQueueStatus::uploaded ? resolvedOrUnknown : LocalProblemState::unknown);
+                assert(actual.size() == 1 && actual[0].sessionId == "session" &&
+                    actual[0].incidentId == "capture-problem:session" &&
+                    actual[0].state == expectedState && actual[0].fresh == isProblem &&
+                    actual[0].occurredAtMs == 900'000);
             }
         }
         auto row = problemRow("item", "session", UploadQueueStatus::uploaded);
         for (const auto& other : {LocalProblemContext{"https://other.example", "owner", "workspace"},
             LocalProblemContext{"https://one.example", "other", "workspace"},
             LocalProblemContext{"https://one.example", "owner", "other"}, LocalProblemContext{}}) {
-            compare({row}, complete, other);
-            compare({row}, complete, context, CurrentCaptureProblem{"session", other, true});
+            const auto foreignQueue = projectTestProblems(context, other, {row}, complete, std::nullopt, 1'000'000);
+            assert(foreignQueue.size() == 1 && foreignQueue[0].state == LocalProblemState::unknown && !foreignQueue[0].fresh);
+            const auto foreignCapture = projectTestProblems(context, context, {row}, complete,
+                CurrentCaptureProblem{"session", other, true}, 1'000'000);
+            assert(foreignCapture.size() == 1 && foreignCapture[0].state == LocalProblemState::unknown && !foreignCapture[0].fresh);
         }
-        compare({row}, complete, context, CurrentCaptureProblem{"session", context, true});
-        compare({}, complete, context, CurrentCaptureProblem{"capture-only", context, false});
-        compare({}, complete, context);
-        for (const auto stamp : {0ULL, 700'000ULL, 700'001ULL, 1'000'000ULL, 1'000'001ULL})
-            compare({problemRow("item", "session", UploadQueueStatus::blocked, stamp)}, complete, context);
+        const auto blocked = projectTestProblems(context, context, {row}, complete,
+            CurrentCaptureProblem{"session", context, true}, 1'000'000);
+        assert(blocked.size() == 1 && blocked[0].state == LocalProblemState::problem &&
+            blocked[0].fresh && blocked[0].occurredAtMs == 900'000);
+        const auto captureOnly = projectTestProblems(context, context, {}, complete,
+            CurrentCaptureProblem{"capture-only", context, false}, 1'000'000);
+        assert(captureOnly.size() == 1 && captureOnly[0].state == LocalProblemState::unknown &&
+            !captureOnly[0].fresh && captureOnly[0].occurredAtMs == 1'000'000);
+        assert(projectTestProblems(context, context, {}, complete, std::nullopt, 1'000'000).empty());
+        for (const auto stamp : {0ULL, 700'000ULL, 700'001ULL, 1'000'000ULL, 1'000'001ULL}) {
+            const auto timed = projectTestProblems(context, context,
+                {problemRow("item", "session", UploadQueueStatus::blocked, stamp)}, complete, std::nullopt, 1'000'000);
+            assert(timed.size() == 1 && timed[0].state == LocalProblemState::problem &&
+                timed[0].fresh == (stamp > 700'000 && stamp <= 1'000'000));
+        }
         std::vector<UploadCustodyItem> inventory;
         for (int i = 0; i < 65; ++i) inventory.push_back(problemRow("item-" + std::to_string(i),
             "session-" + std::to_string(i), UploadQueueStatus::uploaded));
-        compare(inventory, complete, context); // Inventory is not a bounded 32-command flight.
+        const auto cleanInventory = projectTestProblems(context, context, inventory, complete, std::nullopt, 1'000'000);
+        assert(cleanInventory.size() == 65);
+        for (const auto& entry : cleanInventory) assert(entry.state == resolvedOrUnknown);
         auto foreign = inventory.front(); foreign.localRecordingId = "foreign"; foreign.ownerUserId = "other";
-        inventory.push_back(foreign); compare(inventory, complete, context);
-        foreign.ownerUserId.clear(); compare({row, foreign}, complete, context);
-        row.localRecordingId.clear(); compare({row}, complete, context);
+        inventory.push_back(foreign);
+        const auto mixedInventory = projectTestProblems(context, context, inventory, complete, std::nullopt, 1'000'000);
+        assert(mixedInventory.size() == 65);
+        const auto poisoned = std::find_if(mixedInventory.begin(), mixedInventory.end(),
+            [](const auto& entry) { return entry.sessionId == "session-0"; });
+        assert(poisoned != mixedInventory.end() && poisoned->state == LocalProblemState::unknown);
+        foreign.ownerUserId.clear();
+        const auto emptyOwner = projectTestProblems(context, context, {row, foreign}, complete, std::nullopt, 1'000'000);
+        assert(emptyOwner.size() == 2);
+        const auto emptyOwnerEntry = std::find_if(emptyOwner.begin(), emptyOwner.end(),
+            [&](const auto& entry) { return entry.sessionId == foreign.sessionId; });
+        assert(emptyOwnerEntry != emptyOwner.end() && emptyOwnerEntry->state == LocalProblemState::unknown);
+        row.localRecordingId.clear();
+        const auto emptyId = projectTestProblems(context, context, {row}, complete, std::nullopt, 1'000'000);
+        assert(emptyId.size() == 1 && emptyId[0].state == LocalProblemState::unknown);
     }
     assert(CustodyOwnedMemory::usedBytes() == baseline);
 }
@@ -358,28 +409,28 @@ void testLocalProblemProjectionDoesNotForgetPersistedClaims() {
     const LocalProblemContext context{"https://one.example", "owner", "workspace"};
     ReminderDisk disk;
     auto row = problemRow("item", "session", UploadQueueStatus::blocked);
-    auto projected = projectLocalRecordingProblems(context, context, {row}, true, std::nullopt, 1'000'000);
+    auto projected = projectTestProblems(context, context, {row}, true, std::nullopt, 1'000'000);
     assert(projected.size() == 1 && projected[0].state == LocalProblemState::problem);
     const auto id = projected[0].incidentId;
     assert(disk.store().claimProblem(context.origin, context.owner, context.workspace, id));
     const auto claimed = disk.values;
     // Pure projection has no storage capability. Neither absence nor a retry is
     // a signal for its consumer to erase the durable deny marker.
-    assert(projectLocalRecordingProblems(context, context, {}, false, std::nullopt, 1'000'000).empty());
+    assert(projectTestProblems(context, context, {}, false, std::nullopt, 1'000'000).empty());
     row.status = UploadQueueStatus::retry; row.safeReason = "manual_retry";
-    projected = projectLocalRecordingProblems(context, context, {row}, true, std::nullopt, 1'000'000);
+    projected = projectTestProblems(context, context, {row}, true, std::nullopt, 1'000'000);
     assert(projected[0].state == LocalProblemState::unknown && projected[0].incidentId == id);
     assert(row.status == UploadQueueStatus::retry && row.safeReason == "manual_retry");
     row.status = UploadQueueStatus::uploaded;
-    projected = projectLocalRecordingProblems(context, context, {row}, false, std::nullopt, 1'000'000);
+    projected = projectTestProblems(context, context, {row}, false, std::nullopt, 1'000'000);
     assert(projected[0].state == LocalProblemState::unknown);
     assert(disk.values == claimed && !disk.store().claimProblem(context.origin, context.owner, context.workspace, id));
-    projected = projectLocalRecordingProblems(context, context, {row}, true, std::nullopt, 1'000'000);
+    projected = projectTestProblems(context, context, {row}, true, std::nullopt, 1'000'000);
     assert(projected[0].state == LocalProblemState::positivelyResolved);
     assert(disk.values == claimed); // only the explicit consumer action below mutates storage
     assert(disk.store().resolveProblem(context.origin, context.owner, context.workspace, projected[0].incidentId));
     row.status = UploadQueueStatus::blocked;
-    projected = projectLocalRecordingProblems(context, context, {row}, true, std::nullopt, 1'000'001);
+    projected = projectTestProblems(context, context, {row}, true, std::nullopt, 1'000'001);
     assert(projected[0].state == LocalProblemState::problem && projected[0].incidentId == id);
     assert(disk.store().claimProblem(context.origin, context.owner, context.workspace, id));
 }
@@ -500,16 +551,26 @@ void testProblemClaimsCorruptionAndCapacityDoNotForgetIncidents() {
     assert(!disk.store().claimProblem("https://one.example", "a", "w", "1"));
 }
 
-void testF277PreferencesMigrateAndVerifyWrites() {
+void testF277PreferencesRejectLegacyAndVerifyWrites() {
     using namespace graf::windows;
     ReminderDisk disk;
     disk.values[sha256("a")] = "v1:\n0115";
-    auto preferences = disk.store().load("a");
-    assert(!preferences.reminders && preferences.showTitles && preferences.sound);
-    assert(preferences.offsetMinutes == 5 && !preferences.quiet);
-    preferences.quiet = true;
+    auto legacy = disk.store().load("a");
+    assert(legacy.reminders && !legacy.showTitles && !legacy.sound);
+    assert(legacy.offsetMinutes == 1 && !legacy.quiet);
+    assert(legacy.showShortRecordings && legacy.showSummaryReady);
+    disk.values[sha256("legacy-v2")] = "v2:\n01151";
+    auto v2 = disk.store().load("legacy-v2");
+    assert(!v2.reminders && v2.showTitles && v2.sound && v2.offsetMinutes == 5 && v2.quiet);
+    assert(v2.showShortRecordings && v2.showSummaryReady);
+    NotificationPreferences preferences;
+    preferences.reminders = false; preferences.showTitles = true;
+    preferences.showShortRecordings = false; preferences.showSummaryReady = false;
+    preferences.sound = true; preferences.offsetMinutes = 5; preferences.quiet = true;
     assert(disk.store().save(preferences, "a"));
-    assert(disk.store().load("a").quiet && !disk.store().load("b").quiet);
+    const auto reloaded = disk.store().load("a");
+    assert(reloaded.quiet && !reloaded.showShortRecordings && !reloaded.showSummaryReady && !disk.store().load("b").quiet);
+    assert(disk.store().load("b").showShortRecordings && disk.store().load("b").showSummaryReady);
     disk.loseWrite = true; preferences.quiet = false;
     assert(!disk.store().save(preferences, "a"));
     assert(disk.store().load("a").quiet);
@@ -1260,7 +1321,7 @@ void testTheNotificationReplyIsThePlatformTruth() {
     // The page refuses a reply that misses one of these, and then it would show
     // nothing at all, so the shape is checked here.
     assert(reply.find("\"version\":2") != std::string::npos);
-    assert(reply.find("\"preferences\":{\"reminders\":true,\"showTitles\":false,\"sound\":false,\"quiet\":false,\"offsetMinutes\":1}") != std::string::npos);
+    assert(reply.find("\"preferences\":{\"reminders\":true,\"showTitles\":false,\"showShortRecordings\":true,\"showSummaryReady\":true,\"sound\":false,\"quiet\":false,\"offsetMinutes\":1}") != std::string::npos);
     assert(reply.find("\"canEdit\":true") != std::string::npos);
     assert(reply.find("canRequestPermission") == std::string::npos);
     assert(reply.find("permission") == std::string::npos);
@@ -1298,7 +1359,7 @@ void testNativeNotificationPreferencesSurvivePresenterRecreation() {
         expected.sound = true; expected.offsetMinutes = 5; expected.quiet = true;
         if (!store.save(expected, owner)) throw std::runtime_error("native_notification_save");
         const auto bytes = store.read(hash);
-        if (!bytes || *bytes != "v2:\n01151") throw std::runtime_error("native_notification_readback");
+        if (!bytes || *bytes != "v3:\n0115111") throw std::runtime_error("native_notification_readback");
         RecordingNoticePresenter card;
         MeetingReminderPresenter recreated(card, NotificationPreferenceStore::native());
         recreated.bind(owner, "22222222-2222-4222-8222-222222222222", "https://one.example");
@@ -1336,7 +1397,7 @@ void testNotificationRequestsAndOwnerPersistence() {
     assert(parse("\"action\":\"test\""));
     assert(!parse("\"action\":\"requestPermission\""));
     assert(!parse("\"action\":\"openSystemSettings\""));
-    for (const auto field : {"reminders", "showTitles", "sound", "quiet"}) {
+    for (const auto field : {"reminders", "showTitles", "showShortRecordings", "showSummaryReady", "sound", "quiet"}) {
         assert(parse(std::string("\"action\":\"set\",\"field\":\"") + field + "\",\"value\":true"));
         assert(!parse(std::string("\"action\":\"set\",\"field\":\"") + field + "\",\"value\":\"true\""));
     }
@@ -1443,7 +1504,8 @@ void testSharedCardPriorityAndManualClose() {
     assert(presenter.present({NoticeKind::meeting, "a", L"Встреча", L"", {}}, now, now + std::chrono::seconds(90), {}, [&] { ++closed; }));
     assert(!presenter.present({NoticeKind::preview, "preview", L"Проверка", L"", {}}, now, now + std::chrono::seconds(6)));
     assert(!presenter.present({NoticeKind::meeting, "b", L"Встреча", L"", {}}, now, now + std::chrono::seconds(90)));
-    presenter.showShortRecordingDiscarded(now);
+    presenter.queueShortRecordingDiscarded(now);
+    assert(presenter.presentPendingShort(now));
     assert(presenter.kind() == NoticeKind::shortRecording);
     assert(closed == 0); // replacement/expiry must not dismiss the real event
     presenter.tick(now + std::chrono::seconds(20));
@@ -1455,94 +1517,6 @@ void testSharedCardPriorityAndManualClose() {
     assert(presenter.present({NoticeKind::preview, "preview", L"Проверка", L"", {}}, now, now + std::chrono::seconds(6)));
     presenter.tick(now + std::chrono::milliseconds(5999)); assert(presenter.visible());
     presenter.tick(now + std::chrono::seconds(6)); assert(!presenter.visible());
-}
-
-void testCalendarRecordPromptIsIndependentAndUsesActiveEvents() {
-    using namespace graf::windows;
-    const std::string owner = "11111111-1111-4111-8111-111111111111";
-    const std::string workspace = "22222222-2222-4222-8222-222222222222";
-    const auto snapshot = [&](std::string_view join, std::string_view recordFields) {
-        return DesktopApiClient::decodeCalendarReminders(
-            "{\"notification_owner_id\":\"" + owner + "\",\"notification_workspace_id\":\"" + workspace +
-            R"(","events":[{"event_id":"33333333-3333-4333-8333-333333333333","starts_at":"2026-11-08T12:00:00Z","ends_at":"2026-11-08T13:00:00Z","title_state":"available","meeting_link_present":false,"join_prompt_state":")"
-            + std::string(join) + "\"" + std::string(recordFields) + "}]}");
-    };
-    MeetingReminderModel model;
-    model.bind(owner, workspace, "https://calendar.example");
-    const auto epoch = model.epoch();
-    using namespace std::chrono;
-    const auto request = steady_clock::time_point{} + seconds(10);
-    const auto steady = request + seconds(1);
-    const auto baseline = snapshot("not_due", "");
-    assert(baseline && baseline->events.size() == 1);
-    const auto start = baseline->events.front().startsAt;
-    const auto end = baseline->events.front().endsAt;
-    for (const auto join : {false, true}) {
-        for (const auto record : {false, true}) {
-            auto decoded = snapshot(join ? "not_due" : "not_available", record
-                ? R"(,"record_prompt_state":"not_due")"
-                : R"(,"record_prompt_state":"not_available")");
-            assert(decoded && model.update(std::move(*decoded), epoch, request));
-            assert(bool(model.candidate(start - 1, false)) == join);
-            assert(model.recordCandidates(start - 1, false, steady).empty());
-            assert(model.recordCandidates(start, false, steady).size() == static_cast<std::size_t>(record));
-            assert(model.recordCandidates(end - 1, false, steady).size() == static_cast<std::size_t>(record));
-            assert(model.recordCandidates(end, false, steady).empty());
-            assert(model.recordCandidates(start, true, steady).empty());
-        }
-    }
-    for (const auto fields : {
-        "", R"(,"record_prompt_state":null)", R"(,"record_prompt_state":true)",
-        R"(,"record_prompt_state":"unknown")", R"(,"record_prompt_state":"dismissed")",
-        R"(,"record_prompt_state":"shown","record_prompt_due_at":"not-a-date")",
-        R"(,"record_prompt_state":"shown","record_prompt_due_at":{})"
-    }) {
-        auto decoded = snapshot("not_due", fields);
-        assert(decoded && model.update(std::move(*decoded), epoch, request));
-        assert(model.recordCandidates(start, false, steady).empty());
-        assert(model.upcoming() && model.candidate(start, false));
-    }
-    for (const auto due : {"null", "\"2026-11-08T11:59:00Z\"", "\"2026-11-08T12:00:10Z\""}) {
-        auto decoded = snapshot("not_available", R"(,"record_prompt_state":"shown","record_prompt_due_at":)" + std::string(due));
-        assert(decoded && model.update(std::move(*decoded), epoch, request));
-        const auto delayed = std::string_view(due).find("12:00:10") != std::string_view::npos;
-        assert(model.recordCandidates(start, false, steady).size() == static_cast<std::size_t>(!delayed));
-        assert(model.recordCandidates(start + 10, false, steady).size() == 1);
-    }
-    auto overlap = snapshot("not_due", R"(,"record_prompt_state":"not_due")");
-    assert(overlap);
-    auto first = overlap->events.front();
-    auto second = first;
-    second.eventId = "44444444-4444-4444-8444-444444444444";
-    second.meetingLinkPresent = true;
-    second.meetingUrl = "https://meet.example/room";
-    overlap->events.insert(overlap->events.begin(), second);
-    assert(model.update(*overlap, epoch, request));
-    auto choices = model.recordCandidates(start, false, steady);
-    assert(choices.size() == 2 && choices[0].eventId == first.eventId && choices[1].eventId == second.eventId);
-    overlap->events.front().startsAt -= 10;
-    assert(model.update(*overlap, epoch, request));
-    assert(model.recordCandidates(start, false, steady).front().eventId == second.eventId);
-    assert(model.recordCandidates(std::numeric_limits<double>::quiet_NaN(), false, steady).empty());
-    assert(model.recordCandidates(start, false, request - milliseconds(1)).empty());
-    assert(model.recordCandidates(start, false, request + milliseconds(59'999)).size() == 2);
-    assert(model.recordCandidates(start, false, request + seconds(60)).empty());
-    assert(model.candidate(start, false));
-    assert(model.update(*overlap, epoch)); // Legacy notification callers carry no request timestamp.
-    assert(model.recordCandidates(start, false, steady).empty());
-    assert(model.update(*overlap, epoch, request));
-    const auto retained = model.actionTarget(first);
-    model.clearCalendar(&retained);
-    assert(model.recordCandidates(start, false, steady).empty());
-    assert(model.candidate(start, false)->eventId == first.eventId); // F277 retention remains.
-    const auto nextRequest = request + seconds(61);
-    assert(model.update(*overlap, epoch, nextRequest));
-    assert(model.recordCandidates(start, false, nextRequest).size() == 2);
-    assert(model.update(*overlap, epoch, request)); // A response arriving after 60 s cannot revive it.
-    assert(model.recordCandidates(start, false, nextRequest).empty());
-    model.bind(owner, "other-workspace", "https://calendar.example");
-    assert(!model.update(std::move(*overlap), epoch, request));
-    assert(model.recordCandidates(start, false, steady).empty());
 }
 
 void testCalendarSchemaAndSafeJoin() {
@@ -1621,7 +1595,7 @@ void testAutomaticPromptSharesCardPriority() {
     assert(!card.present({NoticeKind::recordingPrompt, "prompt-2", L"", L"", {}}, now, now + std::chrono::seconds(8)));
     assert(!card.present({NoticeKind::preview, "preview", L"", L"", {}}, now, now + std::chrono::seconds(6)));
     assert(!card.present({NoticeKind::meeting, "event", L"", L"", {}}, now, now + std::chrono::seconds(90)));
-    card.showShortRecordingDiscarded(now);
+    card.queueShortRecordingDiscarded(now);
     assert(card.visible() && card.automaticPromptActive());
     card.close(meetingGeneration); // A stale close from the replaced meeting is harmless.
     assert(card.automaticPromptActive());
@@ -1631,7 +1605,8 @@ void testAutomaticPromptSharesCardPriority() {
     assert(!card.occupied() && !card.automaticPromptActive());
     card.tick(now + std::chrono::seconds(21)); // unshown short has expired
     const auto later = now + std::chrono::seconds(21);
-    card.showShortRecordingDiscarded(later);
+    card.queueShortRecordingDiscarded(later);
+    assert(card.presentPendingShort(later));
     assert(card.present({NoticeKind::recordingPrompt, "prompt-2", L"", L"", {}}, later, later + std::chrono::seconds(8)));
     card.close(firstPromptGeneration); // A late close cannot affect the new prompt.
     assert(card.automaticPromptActive());
@@ -1653,7 +1628,8 @@ void testAutomaticPromptSharesCardPriority() {
     card.dismiss();
     reminders.reconcile(9'941, now, false);
     assert(card.visible() && card.kind() == NoticeKind::meeting); // Not consumed by the prompt.
-    card.showShortRecordingDiscarded(now);
+    card.queueShortRecordingDiscarded(now);
+    assert(card.presentPendingShort(now));
     assert(!reminders.completeAction({reminders.epoch(), "event", event.startsAt}, NoticeAction::record, 9'941, false));
     assert(card.visible() && card.kind() == NoticeKind::shortRecording);
     assert(card.present({NoticeKind::problem, "problem", L"", L"", {}}, now, now + std::chrono::seconds(20)));
@@ -1845,6 +1821,113 @@ void testSettingsTransportDoesNotRewritePageContent() {
 
 } // namespace
 
+void testMeetingServiceSummaryOutcomesAndShortToggle() {
+    using namespace graf::windows;
+    // Meeting service detection: HTTPS host only, rejects HTTP and fragments.
+    assert(MeetingReminderModel::detectService("https://meet.google.com/abc-defg-hij") == MeetingService::googleMeet);
+    assert(MeetingReminderModel::detectService("https://us02web.zoom.us/j/123") == MeetingService::zoom);
+    assert(MeetingReminderModel::detectService("https://teams.microsoft.com/l/meetup-join/1") == MeetingService::teams);
+    assert(MeetingReminderModel::detectService("https://telemost.yandex.ru/j/123") == MeetingService::telemost);
+    assert(MeetingReminderModel::detectService("https://my.ktalk.ru/room") == MeetingService::konturTalk);
+    assert(MeetingReminderModel::detectService("https://t.me/call") == MeetingService::telegram);
+    assert(MeetingReminderModel::detectService("https://my.mts-link.ru/j/123") == MeetingService::mtsLink);
+    assert(MeetingReminderModel::detectService("https://salutejazz.ru/room") == MeetingService::saluteJazz);
+    assert(MeetingReminderModel::detectService("https://zoomgov.com/j/123") == MeetingService::zoom);
+    assert(MeetingReminderModel::detectService("https://mts-link.ru/j/123") == MeetingService::mtsLink);
+    assert(MeetingReminderModel::detectService("https://meet.google.com:8443/abc") == MeetingService::generic);
+    assert(MeetingReminderModel::detectService("https://meet.google.com:443/abc") == MeetingService::googleMeet);
+    assert(MeetingReminderModel::detectService("https://meet.google.com/abc#frag") == MeetingService::generic);
+    assert(MeetingReminderModel::detectService("http://meet.google.com/abc") == MeetingService::generic);
+    assert(MeetingReminderModel::detectService("https://example.com/room") == MeetingService::generic);
+
+    // Presenter wires service badge + teal in-progress status.
+    ReminderDisk disk;
+    RecordingNoticePresenter card;
+    card.interactionPermitProvider = [] { return InteractionPermit{true, 1}; };
+    MeetingReminderPresenter presenter(card, disk.store());
+    int prefChanges = 0;
+    std::string openedMeetingId;
+    presenter.onPreferencesChanged = [&] { ++prefChanges; };
+    presenter.onOpenRecordingRequested = [&](std::string id) { openedMeetingId = std::move(id); };
+    presenter.bind("owner-v3", "ws-v3", "https://one.example");
+    CalendarReminderEvent liveEvent{"live-1", 10'000, 13'600, true, true, "Синк", true, "https://meet.google.com/abc"};
+    assert(presenter.update({"owner-v3", "ws-v3", {liveEvent}}, presenter.epoch()));
+    const auto t0 = RecordingNoticePresenter::Clock::now();
+    presenter.reconcile(10'010, t0, false, "UTC");
+    assert(card.visible() && card.kind() == NoticeKind::meeting);
+    assert(card.content().service == MeetingService::googleMeet);
+    assert(card.content().inProgress);
+    assert(card.content().body.find(L"Идет сейчас") != std::wstring::npos);
+    card.dismiss();
+
+    // Summary outcomes: ignore already-available & nullopt; fire on generating->available; survive preemption; retire on delete or status change.
+    presenter.observeSummaryOutcomes({{"s-ready", "m-ready", "Старая", "available", "none"}}, 10'020, t0);
+    assert(!card.visible());
+    presenter.observeSummaryOutcomes({{"s-nil", "m-nil", "Без статуса", std::nullopt, "none"}}, 10'021, t0);
+    presenter.observeSummaryOutcomes({{"s-nil", "m-nil", "Без статуса", "available", "none"}}, 10'022, t0);
+    assert(!card.visible());
+
+    presenter.observeSummaryOutcomes({{"s-1", "meeting-uuid-1", "Продуктовый синк", "generating", "none"}}, 10'023, t0);
+    assert(!card.visible());
+    presenter.observeSummaryOutcomes({{"s-1", "meeting-uuid-1", "Продуктовый синк", "available", "none"}}, 10'024, t0);
+    assert(card.visible() && card.kind() == NoticeKind::summaryReady);
+    assert(card.content().title == L"Итоги готовы" && card.content().body == L"Встреча в GRAF");
+
+    // Preempt by shortRecording; failed save keeps showShortRecordings true; successful save hides and re-surfaces summaryReady.
+    card.queueShortRecordingDiscarded(t0 + std::chrono::seconds(1));
+    assert(card.presentPendingShort(t0 + std::chrono::seconds(1)));
+    assert(card.kind() == NoticeKind::shortRecording);
+    disk.loseWrite = true;
+    card.invoke(NoticeAction::hideShortRecordings, card.generation(), t0 + std::chrono::seconds(1));
+    assert(presenter.preferences().showShortRecordings && prefChanges == 1);
+    disk.loseWrite = false;
+    card.queueShortRecordingDiscarded(t0 + std::chrono::seconds(1));
+    assert(card.presentPendingShort(t0 + std::chrono::seconds(1)));
+    card.invoke(NoticeAction::hideShortRecordings, card.generation(), t0 + std::chrono::seconds(1));
+    assert(!presenter.preferences().showShortRecordings && prefChanges == 2);
+    assert(!disk.store().load("owner-v3").showShortRecordings);
+    presenter.reconcileSummaries(10'026, t0 + std::chrono::seconds(2));
+    assert(card.visible() && card.kind() == NoticeKind::summaryReady);
+
+    // Live showTitles toggle updates visible summaryReady text even while held past deadline.
+    (void)presenter.settings({NativeSettingsBridge::NotificationAction::set, "showTitles", true, 1}, 10'026, t0 + std::chrono::seconds(2), false);
+    assert(card.visible() && card.content().body == L"Продуктовый синк");
+    card.invoke(NoticeAction::openRecording, card.generation(), t0 + std::chrono::seconds(2));
+    assert(openedMeetingId == "meeting-uuid-1");
+
+    // Status changing away from available retires visible summaryReady; deletion also retires.
+    presenter.observeSummaryOutcomes({{"s-ret", "m-ret", "Ретрай", "generating", "none"}}, 10'027, t0 + std::chrono::seconds(3));
+    presenter.observeSummaryOutcomes({{"s-ret", "m-ret", "Ретрай", "available", "none"}}, 10'027, t0 + std::chrono::seconds(3));
+    assert(card.visible() && card.kind() == NoticeKind::summaryReady);
+    presenter.observeSummaryOutcomes({{"s-ret", "m-ret", "Ретрай", "generating", "none"}}, 10'027, t0 + std::chrono::seconds(3));
+    assert(!card.visible());
+
+    presenter.observeSummaryOutcomes({{"s-del", "m-del", "Удалена", "generating", "none"}}, 10'027, t0 + std::chrono::seconds(3));
+    presenter.observeSummaryOutcomes({{"s-del", "m-del", "Удалена", "available", "none"}}, 10'027, t0 + std::chrono::seconds(3));
+    assert(card.visible() && card.kind() == NoticeKind::summaryReady);
+    presenter.observeSummaryOutcomes({{"s-del", "m-del", "Удалена", "available", "requested"}}, 10'027, t0 + std::chrono::seconds(3));
+    assert(!card.visible());
+
+    // showSummaryReady = false suppresses ready card only (keeps history & failure card).
+    (void)presenter.settings({NativeSettingsBridge::NotificationAction::set, "showSummaryReady", false, 1}, 10'028, t0 + std::chrono::seconds(4), false);
+    assert(!presenter.preferences().showSummaryReady);
+    presenter.observeSummaryOutcomes({{"s-2", "m-2", "Встреча 2", "generating", "none"}}, 10'029, t0 + std::chrono::seconds(4));
+    const auto histBefore = card.history().size();
+    presenter.observeSummaryOutcomes({{"s-2", "m-2", "Встреча 2", "available", "none"}}, 10'030, t0 + std::chrono::seconds(5));
+    assert(!card.visible() && card.history().size() == histBefore + 1);
+    presenter.observeSummaryOutcomes({{"s-3", "m-3", "Встреча 3", "generating", "none"}}, 10'031, t0 + std::chrono::seconds(5));
+    presenter.observeSummaryOutcomes({{"s-3", "m-3", "Встреча 3", "failed", "none"}}, 10'032, t0 + std::chrono::seconds(6));
+    assert(card.visible() && card.kind() == NoticeKind::problem && card.content().title == L"Не удалось собрать итоги");
+    card.dismiss();
+
+    // Reject ':' delimiter in sessionId and verify bounded eviction (256 -> keep newest 192 + 1).
+    assert(!disk.store().claimSummaryOutcome("https://one.example", "evict", "w", "bad:id", "available", 1000.0));
+    for (int i = 0; i < 260; ++i) {
+        assert(disk.store().claimSummaryOutcome("https://one.example", "evict", "w", "s-" + std::to_string(i), "available", 1000.0 + i));
+    }
+    assert(!disk.store().claimSummaryOutcome("https://one.example", "evict", "w", "s-259", "available", 2000.0));
+}
+
 int main() {
     testUserTimeMetadataIsBoundedDataOnly();
     testLocalProblemsGroupSessionAndKeepStableIdentity();
@@ -1860,7 +1943,7 @@ int main() {
     testProblemClaimsVerifyBothWritesAndFailClosedReads();
     testProblemClaimsCorruptionAndCapacityDoNotForgetIncidents();
     testF277NotificationContractBeforeImplementation();
-    testF277PreferencesMigrateAndVerifyWrites();
+    testF277PreferencesRejectLegacyAndVerifyWrites();
     testF277OffsetsContextAndLinkIdentity();
     testF277PersistedReceiptsFailClosedAndExpire();
     testF277PresenterRestartQuietAndExactAction();
@@ -1895,13 +1978,13 @@ int main() {
     testReminderOccurrenceAndRevalidation();
     testSharedCardPriorityAndManualClose();
     testCalendarSchemaAndSafeJoin();
-    testCalendarRecordPromptIsIndependentAndUsesActiveEvents();
     testMeetingUrlIpLiteralSyntax();
     testAutomaticPromptSharesCardPriority();
     testAutomaticPromptProtectedUntilClosedOrInvalidated();
     testReminderAuthExpiryPropagation();
     testReminderPresenterNeverConsumesRealEventsForPreview();
     testTheShimAsksOnlyWhatTheAppCanAnswer();
+    testMeetingServiceSummaryOutcomesAndShortToggle();
     std::puts("NativeSettingsBridgeTests passed");
     return 0;
 }

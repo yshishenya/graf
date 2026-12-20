@@ -1,6 +1,7 @@
 #pragma once
 #include "../Contracts/WindowsDesktopContracts.h"
 #include "InteractionPermit.h"
+#include "MeetingReminderModel.h"
 #include <chrono>
 #include <functional>
 #include <optional>
@@ -9,8 +10,8 @@
 #include <vector>
 
 namespace graf::windows {
-enum class NoticeKind { preview = 0, meeting = 1, shortRecording = 2, problem = 3, recordingPrompt = 4 };
-enum class NoticeAction { joinAndRecord, join, record, skip, openRecording };
+enum class NoticeKind { preview = 0, summaryReady = 1, meeting = 2, shortRecording = 3, problem = 4, recordingPrompt = 5 };
+enum class NoticeAction { joinAndRecord, join, record, skip, openRecording, hideShortRecordings };
 struct NoticeButton { std::wstring title; NoticeAction action; };
 struct NoticeContent {
     NoticeKind kind = NoticeKind::preview;
@@ -19,6 +20,8 @@ struct NoticeContent {
     std::vector<NoticeButton> buttons;
     std::wstring checkboxTitle{};
     bool rememberChoice = false;
+    MeetingService service = MeetingService::generic;
+    bool inProgress = false;
 };
 
 struct NoticePresentationHooks {
@@ -51,7 +54,6 @@ public:
     [[nodiscard]] bool present(NoticeContent content, Clock::time_point now, Clock::time_point deadline,
         std::function<void(NoticeAction)> onAction = {}, std::function<void()> onClose = {},
         NoticePresentationHooks hooks = {});
-    void showShortRecordingDiscarded(Clock::time_point now, std::function<void()> onPresented = {});
     // Record immediately; replace the single pending candidate without showing it.
     void queueShortRecordingDiscarded(Clock::time_point now, std::function<void()> onPresented = {});
     void tick(Clock::time_point now);
@@ -67,10 +69,15 @@ public:
     void focus();
     void setInteraction(bool hovered, bool focused, Clock::time_point now);
     void setQuiet(bool quiet);
+    void setShowShortRecordings(bool show);
+    void setShowSummaryReady(bool show);
     void resetContext(); // account/workspace/origin change, clears memory history
     // Call after the domain's durable claim, before quiet/pending arbitration.
     // History is not presentation; the bounded receipt retains its unshown state.
-    void recordProblemHistory(const std::string& id, Clock::time_point until);
+    void recordProblemHistory(const std::string& id, Clock::time_point until, Clock::time_point now = Clock::now());
+    void recordSummaryReadyHistory(const std::string& id, Clock::time_point until, Clock::time_point now = Clock::now());
+    void allowSummaryRequeue(const std::string& id, NoticeKind kind = NoticeKind::summaryReady); // resets seen->shown without duplicating history
+    void updateVisibleText(const std::string& id, std::wstring title, std::wstring body);
     void resolveProblem(const std::string& id); // confirmed resolution, not an incomplete snapshot
     void invalidate(); // sleep/lock/domain invalidation; no expiry/start callback
     void invalidatePresentation(); // lifecycle: discard pending, preserve history, never restore focus
@@ -84,6 +91,8 @@ public:
     // A validated manual close can wake the shell's candidate reconciliation.
     // This hook only schedules work; it must not show a new window synchronously.
     std::function<void()> onPendingShortUnblocked;
+    // Invoked after dismissing a shortRecording card via "Не показывать".
+    std::function<void()> onHideShortRecordings;
     [[nodiscard]] const std::vector<NoticeHistoryEntry>& history() const noexcept { return history_; }
     [[nodiscard]] static std::wstring_view historyMessage(NoticeKind kind) noexcept;
     [[nodiscard]] std::uint64_t generation() const noexcept { return generation_; }
@@ -99,6 +108,9 @@ public:
     [[nodiscard]] const NoticeContent& content() const noexcept { return content_; }
     [[nodiscard]] bool expired(Clock::time_point now) const noexcept { return visible_ && !holdStarted_ && now >= deadline_; }
     [[nodiscard]] static std::wstring_view message() noexcept { return L"Запись не сохранена — короче 30 секунд"; }
+    [[nodiscard]] static std::wstring_view shortBody() noexcept { return L"Записи короче 30 секунд не сохраняются."; }
+    [[nodiscard]] bool showShortRecordings() const noexcept { return showShortRecordings_; }
+    [[nodiscard]] bool showSummaryReady() const noexcept { return showSummaryReady_; }
 private:
     NoticeContent content_;
     bool visible_ = false;
@@ -107,7 +119,7 @@ private:
     std::function<void()> onClose_;
     NoticePresentationHooks hooks_;
     std::uint64_t generation_ = 0, shortSequence_ = 0, historySequence_ = 0;
-    bool quiet_ = false, dark_ = false, themeExplicit_ = false, preparing_ = false, actionPending_ = false;
+    bool quiet_ = false, showShortRecordings_ = true, showSummaryReady_ = true, dark_ = false, themeExplicit_ = false, preparing_ = false, actionPending_ = false;
     std::optional<Clock::time_point> holdStarted_;
     Clock::time_point lastTick_{};
     struct Seen { std::size_t identity; NoticeKind kind; Clock::time_point until; bool shown; };
@@ -124,9 +136,10 @@ private:
         std::uint64_t interactionEpoch;
     };
     std::optional<PendingShort> pendingShort_;
-    void finish(bool invalidated);
+    void finish(bool invalidated, bool allowExitAnimation = false);
     void recordHistory(const NoticeContent& content, Clock::time_point until);
     void markConsumed(const NoticeContent& content);
+    [[nodiscard]] bool suppressedByPreference(NoticeKind kind) const noexcept;
     [[nodiscard]] InteractionPermit readInteractionPermit() const noexcept;
     [[nodiscard]] bool requireInteraction();
     std::uint64_t interactionEpoch_ = 0;
@@ -135,12 +148,22 @@ private:
     [[nodiscard]] bool createWindow();
     [[nodiscard]] bool updateWindow();
     [[nodiscard]] bool showWindow();
-    void destroyWindow();
+    void destroyWindow(bool allowExitAnimation = false);
+    void destroyExitingWindow();
     void* window_ = nullptr;
+    void* exitingWindow_ = nullptr;
     void* font_ = nullptr;
     void* background_ = nullptr;
     void* selectedMonitor_ = nullptr;
     void* previousForeground_ = nullptr;
+    int targetX_ = 0;
+    int targetY_ = 0;
+    int cardOuterWidth_ = 0;
+    int cardOuterHeight_ = 0;
+    int animClipWidth_ = 0;
+    std::uint64_t enterStartedMs_ = 0;
+    bool animatingIn_ = false;
+    bool closeRevealed_ = false;
     bool explicitFocus_ = false;
     bool updatingWindow_ = false;
 #endif
