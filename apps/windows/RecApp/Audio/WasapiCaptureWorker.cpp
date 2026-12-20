@@ -637,9 +637,12 @@ bool WasapiCaptureWorker::decodePcmSamples(
         const auto* bytes = static_cast<const std::uint8_t*>(data);
         for (std::size_t i = 0; i < sampleCount; ++i) {
             const auto* p = bytes + i * 3;
-            const std::int32_t sample = static_cast<std::int32_t>(p[0]) |
-                (static_cast<std::int32_t>(p[1]) << 8) |
-                (static_cast<std::int32_t>(static_cast<std::int8_t>(p[2])) << 16);
+            std::uint32_t raw = static_cast<std::uint32_t>(p[0]) |
+                (static_cast<std::uint32_t>(p[1]) << 8U) |
+                (static_cast<std::uint32_t>(p[2]) << 16U);
+            if ((raw & 0x00800000U) != 0U) raw |= 0xFF000000U;
+            std::int32_t sample = 0;
+            std::memcpy(&sample, &raw, sizeof(sample));
             destination[i] = static_cast<float>(sample) / 8388608.0F;
         }
         return true;

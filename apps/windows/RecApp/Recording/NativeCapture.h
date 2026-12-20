@@ -147,30 +147,33 @@ inline std::string newSessionId() {
 }
 
 inline bool mediaFoundationAacReady() noexcept {
-    static const bool ready = []() noexcept {
-        if (FAILED(MFStartup(MF_VERSION))) return false;
-        MFT_REGISTER_TYPE_INFO typeInfo{MFMediaType_Audio, MFAudioFormat_AAC};
-        const auto hasCategory = [&](const GUID& category, bool decoder) noexcept {
-            IMFActivate** activations = nullptr;
-            UINT32 activationCount = 0;
-            const auto result = MFTEnumEx(
-                category,
-                MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_LOCALMFT | MFT_ENUM_FLAG_SORTANDFILTER,
-                decoder ? &typeInfo : nullptr,
-                decoder ? nullptr : &typeInfo,
-                &activations, &activationCount);
+    static std::atomic<int> cachedState{0}; // 0 = unknown, 1 = ready, -1 = confirmed missing
+    const int current = cachedState.load(std::memory_order_acquire);
+    if (current != 0) return current > 0;
+    if (FAILED(MFStartup(MF_VERSION))) return false;
+    MFT_REGISTER_TYPE_INFO typeInfo{MFMediaType_Audio, MFAudioFormat_AAC};
+    const auto hasCategory = [&](const GUID& category, bool decoder) noexcept {
+        IMFActivate** activations = nullptr;
+        UINT32 activationCount = 0;
+        const auto result = MFTEnumEx(
+            category,
+            MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_LOCALMFT | MFT_ENUM_FLAG_SORTANDFILTER,
+            decoder ? &typeInfo : nullptr,
+            decoder ? nullptr : &typeInfo,
+            &activations, &activationCount);
+        if (activations != nullptr) {
             for (UINT32 index = 0; index < activationCount; ++index) {
                 if (activations[index] != nullptr) activations[index]->Release();
             }
             CoTaskMemFree(activations);
-            return SUCCEEDED(result) && activationCount > 0;
-        };
-        const bool available = hasCategory(MFT_CATEGORY_AUDIO_DECODER, true) ||
-            hasCategory(MFT_CATEGORY_AUDIO_ENCODER, false);
-        MFShutdown();
-        return available;
-    }();
-    return ready;
+        }
+        return SUCCEEDED(result) && activationCount > 0;
+    };
+    const bool available = hasCategory(MFT_CATEGORY_AUDIO_DECODER, true) ||
+        hasCategory(MFT_CATEGORY_AUDIO_ENCODER, false);
+    MFShutdown();
+    cachedState.store(available ? 1 : -1, std::memory_order_release);
+    return available;
 }
 
 } // namespace native_capture_detail

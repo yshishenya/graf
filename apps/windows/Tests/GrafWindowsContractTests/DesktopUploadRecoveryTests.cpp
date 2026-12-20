@@ -1542,6 +1542,7 @@ void testMultiPartMissingRangeAlignment(const std::filesystem::path& root) {
     config.sessionToken = "synthetic-session";
     config.workspaceId = owner.workspaceId;
     config.confirmedIdentity = owner;
+    config.partSizeBytes = 131'072;
 #ifndef _WIN32
     assert(DesktopHttpTransport(config).upload(queue.items()[0], [](const auto&, const auto&) {
         return DesktopHttpTransport::UploadResponse{503, ""};
@@ -1655,6 +1656,7 @@ void testSyncNotRetryableRecovery(const std::filesystem::path& root) {
     config.sessionToken = "synthetic-session";
     config.workspaceId = owner.workspaceId;
     config.confirmedIdentity = owner;
+    config.partSizeBytes = 131'072;
 #ifndef _WIN32
     unsigned refusedSends = 0;
     const auto refused = DesktopHttpTransport(config).upload(queue.items()[0], [&](const auto&, const auto&) {

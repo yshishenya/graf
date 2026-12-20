@@ -3196,20 +3196,59 @@ def _export_manifest(
     return manifest
 
 
-def _bounded_public_stream(body, *, expected_length):
-    """Storage yields bounded chunks; validate length without buffering the representation."""
-    received = 0
-    try:
-        for chunk in body:
-            if not isinstance(chunk, bytes) or len(chunk) > 4 * 1024 * 1024:
-                raise ReviewAudioBuildError("storage_object_size_mismatch")
-            received += len(chunk)
-            if received > expected_length:
-                raise ReviewAudioBuildError("storage_object_size_mismatch")
-            yield chunk
-        if received != expected_length:
+class _BoundedPublicStream:
+    """Storage yields bounded chunks; validate length and guarantee deterministic close."""
+
+    def __init__(self, body: object, *, expected_length: int) -> None:
+        self._body = body
+        self._expected_length = expected_length
+        self._received = 0
+        self._iterator: object | None = None
+        self._finished = False
+        self._closed = False
+
+    def __iter__(self) -> _BoundedPublicStream:
+        return self
+
+    def __next__(self) -> bytes:
+        if self._closed or self._finished:
+            raise StopIteration
+        if self._iterator is None:
+            self._iterator = iter(self._body)  # type: ignore[arg-type]
+        try:
+            chunk = next(self._iterator)  # type: ignore[call-overload]
+        except StopIteration:
+            self._finished = True
+            self.close()
+            if self._received != self._expected_length:
+                raise ReviewAudioBuildError("storage_object_size_mismatch") from None
+            raise
+        except BaseException:
+            self.close()
+            raise
+        if not isinstance(chunk, bytes) or len(chunk) > 4 * 1024 * 1024:
+            self.close()
             raise ReviewAudioBuildError("storage_object_size_mismatch")
-    finally:
-        close = getattr(body, "close", None)
-        if close:
-            close()
+        self._received += len(chunk)
+        if self._received > self._expected_length:
+            self.close()
+            raise ReviewAudioBuildError("storage_object_size_mismatch")
+        return chunk
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            close_iter = getattr(self._iterator, "close", None)
+            if callable(close_iter):
+                close_iter()
+        finally:
+            close_body = getattr(self._body, "close", None)
+            if callable(close_body):
+                close_body()
+
+
+def _bounded_public_stream(body, *, expected_length):
+    """Wrap raw storage chunks so length checks and close() work even before iteration."""
+    return _BoundedPublicStream(body, expected_length=expected_length)

@@ -203,9 +203,52 @@ async def accept_part(
         byte_length = data.byte_length
         stream = data.stream
 
+    stream_closed = False
+
     def close_upload_stream() -> None:
-        if stream is not None:
+        nonlocal stream_closed
+        if stream is not None and not stream_closed:
+            stream_closed = True
             stream.close()
+
+    try:
+        return await _accept_part_inner(
+            settings=settings,
+            tenant_scope=tenant_scope,
+            db=db,
+            storage=storage,
+            session_id=session_id,
+            track_role=track_role,
+            part_number=part_number,
+            byte_offset=byte_offset,
+            content_sha256=content_sha256,
+            data=data,
+            actual_sha=actual_sha,
+            byte_length=byte_length,
+            stream=stream,
+            close_upload_stream=close_upload_stream,
+        )
+    finally:
+        close_upload_stream()
+
+
+async def _accept_part_inner(
+    *,
+    settings: Settings,
+    tenant_scope: TenantScope,
+    db: AsyncSession | None,
+    storage: object | None,
+    session_id: UUID,
+    track_role: TrackRole,
+    part_number: int,
+    byte_offset: int,
+    content_sha256: str,
+    data: BoundedUploadBody | bytes,
+    actual_sha: str,
+    byte_length: int,
+    stream: object | None,
+    close_upload_stream,
+) -> UploadPartRecord:
 
     if part_number < 0 or part_number > MAX_UPLOAD_PART_NUMBER:
         close_upload_stream()

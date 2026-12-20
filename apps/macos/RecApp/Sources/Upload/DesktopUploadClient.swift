@@ -1250,24 +1250,12 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
         alreadyAcceptedBytes: Int64,
         onProgress: @escaping @Sendable (Int64) async throws -> Void
     ) async throws -> Int64 {
-        let handle = try FileHandle(forReadingFrom: descriptor.url)
-        defer { try? handle.close() }
-
-        var offset = max(0, alreadyAcceptedBytes)
-        try handle.seek(toOffset: UInt64(offset))
-        while offset < descriptor.byteCount {
-            let data = try handle.read(upToCount: min(partSizeBytes, Int(descriptor.byteCount - offset))) ?? Data()
-            guard !data.isEmpty else { break }
-            let response = try await uploadPart(
-                sessionId: sessionId,
-                descriptor: descriptor,
-                data: data,
-                byteOffset: offset
-            )
-            offset = max(offset + Int64(data.count), response.byte_offset + response.byte_length)
-            try await onProgress(offset)
-        }
-        return offset
+        try await uploadRange(
+            descriptor: descriptor,
+            sessionId: sessionId,
+            range: MissingRange(start: alreadyAcceptedBytes, end: descriptor.byteCount),
+            onProgress: onProgress
+        )
     }
 
     private func uploadRange(
@@ -1295,7 +1283,12 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
                 data: data,
                 byteOffset: offset
             )
-            offset = max(offset + Int64(data.count), response.byte_offset + response.byte_length)
+            let sequentialNext = offset + Int64(data.count)
+            let nextOffset = max(sequentialNext, response.byte_offset + response.byte_length)
+            if nextOffset != sequentialNext, nextOffset < clampedEnd {
+                try handle.seek(toOffset: UInt64(nextOffset))
+            }
+            offset = nextOffset
             try await onProgress(offset)
         }
         return offset

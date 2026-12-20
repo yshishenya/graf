@@ -110,6 +110,8 @@ struct ContentView: View {
     @AppStorage("permissionOnboarding.systemAudioAttempted") private var systemAudioPermissionAttempted = false
     @State private var permissionSettingsError: String?
     @State private var permissionFunctionalProbeInProgress = false
+    @State private var localFootprintRefreshInProgress = false
+    @State private var localRecordingRowsGeneration: UInt64 = 0
 
     let workspaceZoom: WorkspaceZoomPreference
 
@@ -569,15 +571,17 @@ struct ContentView: View {
         )
         guard localRecordingActive, !recordingStopInProgress else { return }
         Task { @MainActor in
-            await stopManualRecording(
+            let stopped = await stopManualRecording(
                 reason: .failed,
                 evidenceInitiator: .systemFailClosed,
                 enqueueReason: "microphone_disconnected"
             )
-            recordingBlocker = .init(
-                kind: .capture,
-                message: RecordingMicrophoneDisconnectPolicy.recoveryAction
-            )
+            if stopped {
+                recordingBlocker = .init(
+                    kind: .capture,
+                    message: RecordingMicrophoneDisconnectPolicy.recoveryAction
+                )
+            }
         }
     }
 
@@ -669,6 +673,8 @@ struct ContentView: View {
     private func refreshLocalRecordingRows(for items: [DesktopUploadQueueItem]) {
         let root = desktopUploadQueueService.recordingsRootURL
         let timeZone = userTimeContext.timeZone
+        localRecordingRowsGeneration &+= 1
+        let generation = localRecordingRowsGeneration
         Task {
             let offerableCleanupIDs = await probeLocalCacheCleanupAvailability(items: items)
             let rows = await Task.detached(priority: .utility) {
@@ -679,7 +685,7 @@ struct ContentView: View {
                     offerableCleanupItemIDs: offerableCleanupIDs
                 )
             }.value
-            guard uploadQueueItems == items else { return }
+            guard generation == localRecordingRowsGeneration, uploadQueueItems == items else { return }
             localRecordingRows = rows
         }
     }
@@ -1756,6 +1762,11 @@ struct ContentView: View {
             storageWarning = nil
             return .mustDegradeOrStop
         }
+        guard !localFootprintRefreshInProgress else {
+            return localFootprintRisk
+        }
+        localFootprintRefreshInProgress = true
+        defer { localFootprintRefreshInProgress = false }
         let risk = force
             ? await localFootprintProvider.refresh()
             : await localFootprintProvider.risk()
@@ -2751,12 +2762,13 @@ struct ContentView: View {
     }
 
     @MainActor
+    @discardableResult
     private func stopManualRecording(
         reason: RecordingStopReason = .userRequested,
         evidenceInitiator: RecordingEvidenceInitiator = .user,
         enqueueReason: String = "manual_stop_finalized"
-    ) async {
-        guard !recordingStartInProgress, !recordingStopInProgress else { return }
+    ) async -> Bool {
+        guard !recordingStartInProgress, !recordingStopInProgress else { return false }
         let detectorBundleID = activeMeetingDetectionBundleID
         if reason == .userRequested, let detectorBundleID {
             manuallyStoppedMeetingDetectionBundleID = detectorBundleID
@@ -2802,7 +2814,7 @@ struct ContentView: View {
                 DesktopNotificationPresenter.shared.presentShortRecording()
                 AppLog.writeRaw(event: "recording.short_discarded", detail: "reason=short_recording_threshold")
                 refreshUploadQueueAndProcess(reason: "short_recording_discarded")
-                return
+                return true
             }
             let localEvent: AuditEventName = switch manifest.status {
             case .saved:
@@ -2843,6 +2855,7 @@ struct ContentView: View {
                     resultPendingState: manifest.status == .saved ? "upload_pending" : "degraded"
                 )
             }
+            return true
         } catch {
             let failureCategory = recordingStopFailureCategory(for: error)
             if let failed = try? captureController.fail(stopReason: .failed, failureCategory: failureCategory) {
@@ -2880,6 +2893,7 @@ struct ContentView: View {
                 event: AuditEventName.recordingFailed.rawValue,
                 detail: "category=\(failureCategory.rawValue) error=\(error)"
             )
+            return false
         }
     }
 
@@ -3390,22 +3404,26 @@ struct ContentView: View {
                     liveRecordingLevels = recordingLevels
                 }
                 if recordingLevels.reachedMaximumDuration,
-                   [.active, .paused, .degraded].contains(captureSession?.state) {
+                   [.active, .paused, .degraded].contains(captureSession?.state),
+                   !recordingStopInProgress {
                     Task { @MainActor in
-                        await stopManualRecording(
+                        let stopped = await stopManualRecording(
                             reason: .userRequested,
                             evidenceInitiator: .systemFailClosed,
                             enqueueReason: "maximum_duration_reached"
                         )
-                        recordingBlocker = .init(
-                            kind: .capture,
-                            message: "Достигнута максимальная длительность записи (4 часа). Запись сохранена и отправляется."
-                        )
+                        if stopped {
+                            recordingBlocker = .init(
+                                kind: .capture,
+                                message: "Достигнута максимальная длительность записи (4 часа). Запись сохранена и отправляется."
+                            )
+                        }
                     }
                     return
                 }
                 if let failureCode = recordingLevels.integrityFailureCode,
-                   [.active, .paused, .degraded].contains(captureSession?.state) {
+                   [.active, .paused, .degraded].contains(captureSession?.state),
+                   !recordingStopInProgress {
                     if captureSession?.state != .degraded,
                        let degraded = try? captureController.markDegraded(
                            source: failureCode == "source_stopped" ? "microphone" : "capture_integrity",
@@ -3415,22 +3433,25 @@ struct ContentView: View {
                     }
                     let sessionID = captureSession?.id
                     Task { @MainActor in
-                        await stopManualRecording(
+                        let stopped = await stopManualRecording(
                             reason: .failed,
                             evidenceInitiator: .systemFailClosed,
                             enqueueReason: "capture_integrity_failure"
                         )
-                        recordingBlocker = .init(
-                            kind: .capture,
-                            message: localCaptureFailureCopy(
-                                failureCode: failureCode,
-                                sessionID: sessionID
+                        if stopped {
+                            recordingBlocker = .init(
+                                kind: .capture,
+                                message: localCaptureFailureCopy(
+                                    failureCode: failureCode,
+                                    sessionID: sessionID
+                                )
                             )
-                        )
+                        }
                     }
                     return
                 }
-                if localFootprintMeasuredAt.map({ Date().timeIntervalSince($0) >= 15 }) ?? true {
+                if !localFootprintRefreshInProgress,
+                   localFootprintMeasuredAt.map({ Date().timeIntervalSince($0) >= 15 }) ?? true {
                     Task { @MainActor in
                         let risk = await refreshLocalFootprintRisk(force: true)
                         guard risk == .mustDegradeOrStop,
@@ -3438,15 +3459,17 @@ struct ContentView: View {
                               !recordingStopInProgress else {
                             return
                         }
-                        await stopManualRecording(
+                        let stopped = await stopManualRecording(
                             reason: .storageUnsafe,
                             evidenceInitiator: .systemFailClosed,
                             enqueueReason: "storage_reserve_reached"
                         )
-                        recordingBlocker = .init(
-                            kind: .storage,
-                            message: "Запись остановлена: недостаточно свободного места на диске. Записанная часть сохранена."
-                        )
+                        if stopped {
+                            recordingBlocker = .init(
+                                kind: .storage,
+                                message: "Запись остановлена: недостаточно свободного места на диске. Записанная часть сохранена."
+                            )
+                        }
                     }
                 }
             }

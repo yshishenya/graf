@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import gc
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -14,6 +15,7 @@ import pytest
 from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.api.upload_stream import BoundedUploadBody
 from twobrain_rec_server.auth.context import TenantScope
+from twobrain_rec_server.cabinet.egress import _bounded_public_stream
 from twobrain_rec_server.config import Settings
 from twobrain_rec_server.deletion.service import _request_mediascribe_job_deletions
 from twobrain_rec_server.domain.statuses import (
@@ -23,10 +25,11 @@ from twobrain_rec_server.domain.statuses import (
     TrackRole,
     UploadSessionStatus,
 )
+from twobrain_rec_server.ingest import parts as parts_module
 from twobrain_rec_server.ingest import store as store_module
 from twobrain_rec_server.ingest.desktop_sync import _mark_expired_if_needed
 from twobrain_rec_server.ingest.manual_media_upload import accept_manual_media_upload
-from twobrain_rec_server.ingest.parts import get_session_for_tenant
+from twobrain_rec_server.ingest.parts import accept_part, get_session_for_tenant
 from twobrain_rec_server.ingest.store import (
     _MAX_RETAINED_CACHE_ENTRIES,
     InMemoryIngestStore,
@@ -74,6 +77,51 @@ def test_managed_minio_stream_detects_truncated_body_and_closes() -> None:
         list(stream)
     assert response.closed
     assert response.released
+
+
+def test_bounded_public_stream_closes_raw_stream_even_before_iteration() -> None:
+    response = _FakeMinioResponse(b"0123456789")
+    raw_stream = _ManagedMinioObjectStream(response, length=10, chunk_size=4)
+    wrapped = _bounded_public_stream(raw_stream, expected_length=10)
+    wrapped.close()
+    assert response.closed
+    assert response.released
+
+
+@pytest.mark.asyncio
+async def test_accept_part_closes_spooled_stream_on_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spool = SpooledTemporaryFile(max_size=1024, mode="w+b")  # noqa: SIM115
+    spool.write(b"abc")
+    spool.seek(0)
+    bounded = BoundedUploadBody(
+        byte_length=3,
+        sha256=sha256(b"abc").hexdigest(),
+        stream=spool,
+    )
+
+    async def cancel_lookup(*_args, **_kwargs):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(parts_module, "get_session_for_tenant", cancel_lookup)
+    with pytest.raises(asyncio.CancelledError):
+        await accept_part(
+            settings=Settings(),
+            tenant_scope=TenantScope(
+                organization_id=uuid4(),
+                workspace_id=uuid4(),
+                user_id=uuid4(),
+                device_id=uuid4(),
+            ),
+            session_id=uuid4(),
+            track_role=TrackRole.MEDIA,
+            part_number=0,
+            byte_offset=0,
+            content_sha256=bounded.sha256,
+            data=bounded,
+        )
+    assert spool.closed
 
 
 def test_in_memory_ingest_store_bounds_retained_meetings_and_sessions() -> None:
