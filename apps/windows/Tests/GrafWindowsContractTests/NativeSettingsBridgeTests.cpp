@@ -1926,6 +1926,13 @@ void testMeetingServiceSummaryOutcomesAndShortToggle() {
         assert(disk.store().claimSummaryOutcome("https://one.example", "evict", "w", "s-" + std::to_string(i), "available", 1000.0 + i));
     }
     assert(!disk.store().claimSummaryOutcome("https://one.example", "evict", "w", "s-259", "available", 2000.0));
+    // Reload rejects a corrupted 257-entry summaries-v1 store cleanly.
+    MeetingReminderModel evictCtx;
+    evictCtx.bind("evict-cap", "w", "https://one.example");
+    std::string overflow = "summaries-v1\n";
+    for (int i = 0; i < 257; ++i) overflow += sha256("overflow-" + std::to_string(i)) + " 1000\n";
+    disk.values[evictCtx.contextKey() + ".summaries"] = overflow;
+    assert(!disk.store().claimSummaryOutcome("https://one.example", "evict-cap", "w", "extra", "available", 2000.0));
 }
 
 int main() {

@@ -265,7 +265,7 @@ bool NotificationPreferenceStore::claimSummaryOutcome(std::string_view origin, s
                 std::istringstream row(line); row.imbue(std::locale::classic());
                 std::string digest; double stamped = 0;
                 if (!(row >> digest >> stamped) || !digestKey(digest) || !std::isfinite(stamped) ||
-                    stamped <= 0 || !(row >> std::ws).eof() || claims.count(digest) || claims.size() > 256)
+                    stamped <= 0 || !(row >> std::ws).eof() || claims.count(digest) || claims.size() >= 256)
                     return false;
                 claims.emplace(std::move(digest), stamped);
             }

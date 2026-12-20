@@ -198,6 +198,7 @@
     }
     return row;
   };
+  const allowedGroups = new Set(['Сегодня', 'Вчера', 'Ранее']);
   // Revalidate every loaded page and reuse unchanged nodes, preserving keyboard focus.
   const render = items => {
     const existing = new Map(Array.from(list.children).map(node => [node.dataset.id, node]));
@@ -210,7 +211,7 @@
       const old = existing.get(item.id);
       const node = old?.dataset.content === JSON.stringify(item) ? old : cardFor(item);
       if (!node) continue;
-      const group = groupFor(item.updated_at);
+      const group = allowedGroups.has(item.date_group) ? item.date_group : groupFor(item.updated_at);
       if (group !== lastGroup) {
         lastGroup = group;
         const gid = 'group:' + group;
