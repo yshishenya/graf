@@ -1215,6 +1215,8 @@ class ProcessingCheckRequest(BaseModel):
 
     command_id: SafeClientText | None = Field(default=None, max_length=240)
     schedule_generation: int | None = Field(default=None, ge=0)
+    media_revision_id: UUID | None = None
+    attempt_ordinal: int | None = Field(default=None, ge=1)
 
 
 class ProcessingCheckResponse(ProcessingStatusResponse):

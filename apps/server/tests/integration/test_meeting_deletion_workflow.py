@@ -1441,3 +1441,98 @@ async def _load_calendar_rollback_truth(client, meeting_id):
             "artifact_states": artifact_states,
             "context": context,
         }
+
+
+def test_reconcile_deletion_purges_respects_future_retry_across_meeting_files(client) -> None:
+    seeds = seed_cabinet_meetings(client)
+
+    async def exercise():
+        async with client.app_state["sessionmaker"]() as db:
+            future_at = datetime.now(UTC) + timedelta(minutes=10)
+            m1 = await db.get(Meeting, seeds.ready_id)
+            m2 = await db.get(Meeting, seeds.processing_id)
+            assert m1 is not None and m2 is not None
+            for idx, m in enumerate((m1, m2)):
+                m.deleted_at = datetime.now(UTC) - timedelta(minutes=5 - idx)
+                m.deletion_requested_at = m.deleted_at
+                m.deletion_state = "retryable_failed"
+                m.deletion_epoch = 1
+                req = MeetingDeletionRequest(
+                    workspace_id=m.workspace_id,
+                    meeting_id=m.id,
+                    request_source="owner",
+                    reason_code="user_requested",
+                    confirmation_boundary=BOUNDED_COPY,
+                )
+                db.add(req)
+                await db.flush()
+                db.add(
+                    MeetingDeletionReport(
+                        workspace_id=m.workspace_id,
+                        meeting_id=m.id,
+                        deletion_request_id=req.id,
+                        overall_state="retryable_failed",
+                        summary_label="test",
+                        bounded_copy=BOUNDED_COPY,
+                    )
+                )
+            # Meeting 1 has file 1 in future retry_wait, file 2 still pending.
+            db.add_all(
+                [
+                    PurgeJournal(
+                        workspace_id=m1.workspace_id,
+                        meeting_id=m1.id,
+                        artifact_class="track_source",
+                        object_key="organizations/org/workspaces/ws/meetings/m1/a.wav",
+                        state="retryable_failed",
+                        attempt_count=1,
+                        next_retry_at=future_at,
+                    ),
+                    PurgeJournal(
+                        workspace_id=m1.workspace_id,
+                        meeting_id=m1.id,
+                        artifact_class="track_playback",
+                        object_key="organizations/org/workspaces/ws/meetings/m1/b.m4a",
+                        state="pending",
+                        attempt_count=0,
+                        next_retry_at=None,
+                    ),
+                    # Meeting 2 is due now.
+                    PurgeJournal(
+                        workspace_id=m2.workspace_id,
+                        meeting_id=m2.id,
+                        artifact_class="track_source",
+                        object_key="organizations/org/workspaces/ws/meetings/m2/a.wav",
+                        state="retryable_failed",
+                        attempt_count=1,
+                        next_retry_at=datetime.now(UTC) - timedelta(seconds=5),
+                    ),
+                ]
+            )
+            await db.commit()
+
+        async with client.app_state["sessionmaker"]() as db:
+            from twobrain_rec_server.db.tenant_context import MaintenanceTenantContext, apply_tenant_context
+
+            await apply_tenant_context(
+                db,
+                MaintenanceTenantContext(
+                    operation_name="deletion_purge_reconciliation",
+                    actor_id="test-reconciler",
+                    reason_category="durable_deletion_retry",
+                    feature_area="content_regeneration",
+                ),
+            )
+            reconciled = await deletion_service.reconcile_deletion_purges(
+                db,
+                storage=client.app_state["storage"],
+                limit=1,
+            )
+            assert reconciled == 1
+            m1_after = await db.get(Meeting, seeds.ready_id)
+            m2_after = await db.get(Meeting, seeds.processing_id)
+            # Meeting 1 stayed untouched until its retry deadline; Meeting 2 converged.
+            assert m1_after.deletion_state == "retryable_failed"
+            assert m2_after.deletion_state in {"active_purge_complete", "purged"}
+
+    asyncio.run(exercise())

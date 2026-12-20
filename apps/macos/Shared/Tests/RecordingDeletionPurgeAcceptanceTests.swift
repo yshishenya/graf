@@ -94,6 +94,27 @@ final class RecordingDeletionPurgeAcceptanceTests: XCTestCase {
         XCTAssertEqual(final.count, 2, "The acknowledged task is terminal")
     }
 
+    func testServerAcknowledgedTaskRestoresTerminalDeletedAndRetainedFalseAfterRestart() async throws {
+        let fixture = try PurgeAcceptanceFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        try FileManager.default.removeItem(atPath: fixture.items[0].directoryPath)
+        let ackedTasks = try fixture.tasks(state: "acknowledged")
+        let client = PurgeAcceptanceClient(tasks: ackedTasks)
+        let firstRestart = fixture.service(client)
+        _ = try await firstRestart.acknowledgePendingLocalPurgeTasks()
+        let itemAfterFirst = try XCTUnwrap(try firstRestart.loadItems().first)
+        XCTAssertEqual(itemAfterFirst.state, .terminalDeleted)
+        XCTAssertFalse(itemAfterFirst.retentionDecision.localArtifactsRetained)
+
+        let secondRestart = fixture.service(client)
+        _ = try await secondRestart.acknowledgePendingLocalPurgeTasks()
+        let itemAfterSecond = try XCTUnwrap(try secondRestart.loadItems().first)
+        XCTAssertEqual(itemAfterSecond.state, .terminalDeleted)
+        XCTAssertFalse(itemAfterSecond.retentionDecision.localArtifactsRetained)
+        let acknowledgements = await client.acknowledgements
+        XCTAssertTrue(acknowledgements.isEmpty)
+    }
+
     func testMissingMappingAndSymlinkNeverClaimVerifiedCleanup() async throws {
         let fixture = try PurgeAcceptanceFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }

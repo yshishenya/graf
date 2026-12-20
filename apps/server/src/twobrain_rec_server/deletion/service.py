@@ -614,6 +614,66 @@ async def fanout_account_close_deletions(
             accepted.append(meeting_id)
         if len(meeting_ids) < batch_size:
             break
+    # Ensure previously initiated deletions and active normalization jobs in this
+    # workspace have finished purging before account closure can finalize (F140 T022).
+    incomplete_meetings = list(
+        await db.scalars(
+            select(Meeting)
+            .where(
+                Meeting.workspace_id == workspace_id,
+                Meeting.deleted_at.is_not(None),
+                Meeting.deletion_state.in_(
+                    {
+                        DeletionState.DELETING.value,
+                        DeletionState.RETRYABLE_FAILED.value,
+                    }
+                ),
+            )
+            .order_by(Meeting.created_at, Meeting.id)
+            .limit(batch_size)
+        )
+    )
+    for pending_meeting in incomplete_meetings:
+        if not storage_checked:
+            _ensure_storage_delete_capability(storage)
+            storage_checked = True
+        response = await retry_meeting_deletion(
+            db,
+            meeting=pending_meeting,
+            storage=storage,
+            temporal_client=temporal_client,
+            _allow_in_progress=True,
+            _automatic_reconciliation=True,
+        )
+        if response.lifecycle.state not in _COMPLETED_DELETION_STATES:
+            raise RuntimeError("account_close_deletion_pending")
+
+    from twobrain_rec_server.db.models import PlaybackNormalizationJob
+
+    has_unresolved_purge = bool(
+        await db.scalar(
+            select(PurgeJournal.id)
+            .where(
+                PurgeJournal.workspace_id == workspace_id,
+                PurgeJournal.state.in_({"pending", "deleting", "retryable_failed"}),
+            )
+            .limit(1)
+        )
+    )
+    has_active_normalization = bool(
+        await db.scalar(
+            select(PlaybackNormalizationJob.id)
+            .where(
+                PlaybackNormalizationJob.workspace_id == workspace_id,
+                PlaybackNormalizationJob.state.in_(
+                    {"queued", "running", "publishing", "cleanup_pending"}
+                ),
+            )
+            .limit(1)
+        )
+    )
+    if has_unresolved_purge or has_active_normalization:
+        raise RuntimeError("account_close_purge_pending")
     return tuple(accepted)
 
 
@@ -992,11 +1052,23 @@ async def reconcile_deletion_purges(
     # Orphan cleanup intents are also emitted by upload/finalize races for an
     # otherwise active meeting. They are independent of a deletion report and
     # must not be stranded behind the deleted_at/report filter.
+    def _meeting_has_future_retry_at(meeting_id_col, workspace_id_col, check_ts: datetime):
+        return exists(
+            select(PurgeJournal.id).where(
+                PurgeJournal.meeting_id == meeting_id_col,
+                PurgeJournal.workspace_id == workspace_id_col,
+                PurgeJournal.state.in_({"pending", "deleting", "retryable_failed"}),
+                PurgeJournal.next_retry_at.is_not(None),
+                PurgeJournal.next_retry_at > check_ts,
+            )
+        )
+
     pending_meeting_ids = select(Meeting.id).where(
         or_(
             Meeting.id.in_(pending_report_meeting_ids),
             Meeting.id.in_(due_journal_meeting_ids),
-        )
+        ),
+        ~_meeting_has_future_retry_at(Meeting.id, Meeting.workspace_id, now),
     )
     # Keep only immutable identifiers across iterations. A failed cleanup can
     # roll back the session and expire every ORM instance, so carrying Meeting
@@ -1021,6 +1093,13 @@ async def reconcile_deletion_purges(
             .execution_options(populate_existing=True)
         )
         if meeting is None:
+            continue
+        if bool(
+            await db.scalar(
+                select(_meeting_has_future_retry_at(meeting.id, meeting.workspace_id, datetime.now(UTC)))
+            )
+        ):
+            await db.rollback()
             continue
         report = await db.scalar(
             select(MeetingDeletionReport)

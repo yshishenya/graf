@@ -573,6 +573,23 @@ async def check_processing(
         if meeting is None or meeting.created_by_user_id != principal.user_id:
             raise ProblemDetail(status=404, code="meeting_not_found", title="Meeting not found")
     check = payload or ProcessingCheckRequest()
+    if (
+        (check.media_revision_id is not None and check.media_revision_id != current.media_revision_id)
+        or (check.attempt_ordinal is not None and check.attempt_ordinal != current.attempt_ordinal)
+    ):
+        return _processing_check_response(
+            current,
+            request_result="stale_schedule",
+            command_id=store._processing_manual_command_id(
+                workspace_id=tenant_scope.workspace_id,
+                meeting_id=meeting_id,
+                media_revision_id=current.media_revision_id,
+                workflow_id=None,
+                command_key=check.command_id,
+                command_version=0,
+            ),
+            same_job_check=False,
+        )
     claim = await store.claim_processing_manual_check(
         db,
         workspace_id=tenant_scope.workspace_id,
@@ -581,6 +598,8 @@ async def check_processing(
         owner_user_id=principal.user_id,
         command_key=check.command_id,
         expected_schedule_generation=check.schedule_generation,
+        expected_media_revision_id=check.media_revision_id,
+        expected_attempt_ordinal=check.attempt_ordinal,
     )
     workflow_id = claim.workflow.id if claim.workflow is not None else None
     manual_command_version = (
