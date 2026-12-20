@@ -163,11 +163,15 @@ Use this file with `.specify/memory/constitution.md`,
 - Review measures reference fidelity and documents deviations required by
   accessibility, localization, privacy, security, deletion truth or a known
   reference defect; first-glance brand distance is not required.
-- Implementation code must be independently written. Extracted assets, source,
-  binaries, private APIs, protocols, secrets and private user content remain
-  prohibited. Third-party assets, logos and trademarks require documented
-  usage rights. GRAF-specific legal, consent, privacy, plan/pricing and
-  marketing claims remain independently truthful and applicable.
+- Ordinary black-box visual/behavioral product inspection and metadata-only
+  installed-app inspection of Krisp are permitted as UX/UI/IA research, aligned
+  with Constitution VII.
+- Implementation code must be independently written. Decompilation,
+  circumvention, and reusing extracted assets, source, binaries, private APIs,
+  protocols, secrets or private user content remain prohibited. Third-party
+  assets, logos and trademarks require documented usage rights. GRAF-specific
+  legal, consent, privacy, plan/pricing and marketing claims remain
+  independently truthful and applicable.
 - High-risk UX includes tray/widget, onboarding, deletion, admin policy,
   accessibility, localization, and unavailable/degraded states.
 
