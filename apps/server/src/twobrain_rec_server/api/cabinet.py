@@ -126,6 +126,7 @@ from twobrain_rec_server.db.models import (
     MeetingOutcomeItem,
     MeetingOutcomeSet,
     MeetingShareGrant,
+    MeetingSummarySlot,
     UserIdentity,
     Workspace,
 )
@@ -2065,6 +2066,17 @@ async def create_meeting_content_export_route(
         workspace_id=tenant_scope.workspace_id,
         meeting_id=meeting_id,
     )
+    pinned_summary_revision: tuple[str, UUID] | None = None
+    if payload.outcome_set_id is not None:
+        selected_slot = await db.scalar(
+            select(MeetingSummarySlot).where(
+                MeetingSummarySlot.workspace_id == tenant_scope.workspace_id,
+                MeetingSummarySlot.meeting_id == meeting_id,
+                MeetingSummarySlot.current_outcome_set_id == payload.outcome_set_id,
+            )
+        )
+        if selected_slot is not None and not selected_slot.is_meeting_default:
+            pinned_summary_revision = (selected_slot.template_key, payload.outcome_set_id)
     generated = await create_content_export(
         db,
         meeting=meeting,
@@ -2081,6 +2093,7 @@ async def create_meeting_content_export_route(
         ),
         actor_user_id=principal.user_id,
         device_id=device.device_id,
+        pinned_summary_revision=pinned_summary_revision,
         meeting_url=f"{str(request.app.state.settings.public_base_url or '').rstrip('/')}/meetings/{meeting_id}",
     )
     await db.commit()
@@ -2264,63 +2277,6 @@ async def acknowledge_desktop_local_purge_task_route(
     )
     await db.commit()
     return task
-
-
-    # The candidate and its retryable dispatch are already durable. Return the
-    # accepted async request so the client can keep polling the authoritative
-    # summary state instead of showing a false transport failure.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 _STREAM_END = object()
