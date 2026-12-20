@@ -18,7 +18,6 @@ from twobrain_rec_server.cabinet.view_models import AccountProfileView
 from twobrain_rec_server.cabinet.web_routes import (
     billing,
     deletion,
-    desktop,
     fair_use,
     referrals,
     settings,
@@ -32,12 +31,8 @@ from twobrain_rec_server.db.models import TrialActivation, WorkspaceSubscription
 async def test_deletion_full_page_loads_profile_but_fragment_does_not(
     monkeypatch, embedded, fragment
 ):
-    module = desktop if embedded else deletion
-    handler = (
-        module.embedded_meeting_deletion_report_page
-        if embedded
-        else module.meeting_deletion_report_page
-    )
+    module = deletion
+    handler = deletion.meeting_deletion_report_page
     monkeypatch.setattr(
         module,
         "_authorized_lifecycle_meeting",
@@ -63,11 +58,13 @@ async def test_deletion_full_page_loads_profile_but_fragment_does_not(
         tenant_scope=SimpleNamespace(user_id=UUID(int=2), workspace_id=UUID(int=3)),
     )
     assert response.status_code == 200
+    body = response.body.decode()
+    assert ('href="/desktop/meetings"' if embedded else 'href="/meetings"') in body
     if fragment:
         db.get.assert_not_awaited()
     else:
-        assert 'data-theme="dark"' in response.body.decode()
-        assert "Synthetic Profile" in response.body.decode()
+        assert 'data-theme="dark"' in body
+        assert "Synthetic Profile" in body
         db.get.assert_awaited_once()
 
 
@@ -267,7 +264,6 @@ def test_all_billing_and_deletion_shell_callers_supply_profile():
         (fair_use, "_page_shell"),
         (referrals, "_page_shell"),
         (deletion, "render_deletion_report_page"),
-        (desktop, "render_deletion_report_page"),
     ):
         calls = [
             node
