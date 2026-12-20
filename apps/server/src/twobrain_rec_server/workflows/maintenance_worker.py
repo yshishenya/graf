@@ -28,6 +28,11 @@ from twobrain_rec_server.workflows.billing_reconciliation_workflow import (
     BillingReconciliationWorkflow,
     billing_reconciliation_task_queue,
 )
+from twobrain_rec_server.workflows.billing_renewal_workflow import (
+    BILLING_RENEWAL_ACTIVITY_NAME,
+    BillingRenewalWorkflow,
+    billing_renewal_task_queue,
+)
 from twobrain_rec_server.workflows.summary_delivery import reconcile_summary_delivery_once
 from twobrain_rec_server.workflows.temporal_client import connect_temporal_client
 from twobrain_rec_server.workflows.worker import (
@@ -35,6 +40,7 @@ from twobrain_rec_server.workflows.worker import (
     run_billing_notification_reconciler,
     run_billing_reconciliation_activity,
     run_billing_reconciliation_reconciler,
+    run_billing_renewal_activity,
     run_billing_renewal_reconciler,
     run_deletion_purge_reconciler,
     run_dispatch_reconciler,
@@ -63,12 +69,14 @@ async def run_maintenance_worker() -> None:
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def _create_billing_reconciliation_worker(settings: Settings, client):
+def _create_billing_reconciliation_worker(settings: Settings, client, sessionmaker=None):
     from temporalio import activity
     from temporalio.worker import Worker
 
     @activity.defn(name=BILLING_RECONCILIATION_ACTIVITY_NAME)
     async def reconcile(payload: dict[str, str]) -> dict[str, int | str]:
+        if sessionmaker is not None:
+            return await run_billing_reconciliation_activity(payload, sessionmaker=sessionmaker)
         return await run_billing_reconciliation_activity(payload)
 
     return Worker(
@@ -80,21 +88,52 @@ def _create_billing_reconciliation_worker(settings: Settings, client):
     )
 
 
+def _create_billing_renewal_worker(settings: Settings, client, sessionmaker=None):
+    from temporalio import activity
+    from temporalio.worker import Worker
+
+    @activity.defn(name=BILLING_RENEWAL_ACTIVITY_NAME)
+    async def observe_renewal(payload: dict[str, str]) -> dict[str, str]:
+        if sessionmaker is not None:
+            return await run_billing_renewal_activity(payload, sessionmaker=sessionmaker)
+        return await run_billing_renewal_activity(payload)
+
+    return Worker(
+        client,
+        task_queue=billing_renewal_task_queue(settings),
+        workflows=[BillingRenewalWorkflow],
+        activities=[observe_renewal],
+        identity="graf-maintenance:billing-renewal",
+    )
+
+
 async def _run_billing_reconciliation_worker(worker) -> None:
     await worker.run()
     raise RuntimeError("billing reconciliation poller stopped")
+
+
+async def _run_billing_renewal_worker(worker) -> None:
+    await worker.run()
+    raise RuntimeError("billing renewal poller stopped")
 
 
 async def _run_temporal_maintenance(settings) -> None:
     """Temporal outages must not stop independent calendar maintenance."""
     while True:
         client = None
+        engine = None
         tasks = []
         try:
             client = await connect_temporal_client(settings, identity="graf-maintenance")
             await verify_billing_maintenance_database(settings)
-            billing_worker = _create_billing_reconciliation_worker(settings, client)
-            tasks = [asyncio.create_task(_run_billing_reconciliation_worker(billing_worker))]
+            engine = create_engine(settings)
+            sessionmaker = create_sessionmaker(engine)
+            billing_worker = _create_billing_reconciliation_worker(settings, client, sessionmaker)
+            renewal_worker = _create_billing_renewal_worker(settings, client, sessionmaker)
+            tasks = [
+                asyncio.create_task(_run_billing_reconciliation_worker(billing_worker)),
+                asyncio.create_task(_run_billing_renewal_worker(renewal_worker)),
+            ]
             tasks.extend(
                 asyncio.create_task(reconcile(settings, client))
                 for reconcile in (
@@ -117,6 +156,8 @@ async def _run_temporal_maintenance(settings) -> None:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            if engine is not None:
+                await engine.dispose()
             close = getattr(client, "close", None)
             if close is not None:
                 try:

@@ -679,6 +679,8 @@ async def create_admin_meeting_deletion(
             code="deletion_confirmation_required",
             title="Deletion confirmation required",
         )
+    from twobrain_rec_server.workflows.temporal_client import get_app_temporal_client
+
     meeting = await _load_admin_meeting(db, context.workspace_id, meeting_id)
     response = await request_meeting_deletion(
         db,
@@ -691,7 +693,7 @@ async def create_admin_meeting_deletion(
         request_source=DeletionRequestSource.ADMIN,
         reason_code=payload.reason_code,
         storage=storage,
-        temporal_client=getattr(request.app.state, "temporal_client", None),
+        temporal_client=await get_app_temporal_client(request.app),
     )
     await db.commit()
     return response

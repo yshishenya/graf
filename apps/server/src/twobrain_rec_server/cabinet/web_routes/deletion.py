@@ -63,16 +63,17 @@ async def meeting_deletion_report_page(
     )
     report = await deletion_report_response(db, meeting=meeting)
     meeting_title = meeting.title or "Deleted meeting"
+    embedded = request.url.path.startswith("/desktop/")
     if _is_hx_request(request):
         return cabinet_html_response(
-            render_deletion_report_fragment(meeting_title, report, embedded=request.url.path.startswith("/desktop/")),
+            render_deletion_report_fragment(meeting_title, report, embedded=embedded),
             hx_request=True,
         )
     return cabinet_html_response(
         render_deletion_report_page(
             meeting_title,
             report,
-            embedded=request.url.path.startswith("/desktop/"),
+            embedded=embedded,
             profile=await get_account_profile_view(db, tenant_scope),
             csrf_token=_csrf_token_for_principal(request, principal),
             product_analytics_provider=build_request_browser_provider_context(
@@ -80,6 +81,7 @@ async def meeting_deletion_report_page(
                 "deletion",
                 principal=principal,
                 tenant_scope=tenant_scope,
+                **({"device_class": "desktop_webview"} if embedded else {}),
             ),
         )
     )
@@ -116,6 +118,8 @@ async def meeting_deletion_request_page(
         meeting_id=meeting_id,
         viewer_user_id=principal.user_id,
     )
+    from twobrain_rec_server.workflows.temporal_client import get_app_temporal_client
+
     await request_meeting_deletion(
         db,
         meeting=meeting,
@@ -125,7 +129,7 @@ async def meeting_deletion_request_page(
         backup_expiry_days=request.app.state.settings.retention_backup_expiry_days,
         local_buffer_expiry_days=request.app.state.settings.retention_local_buffer_expiry_days,
         storage=storage,
-        temporal_client=getattr(request.app.state, "temporal_client", None),
+        temporal_client=await get_app_temporal_client(request.app),
     )
     await db.commit()
     embedded = request.url.path.startswith("/desktop/")

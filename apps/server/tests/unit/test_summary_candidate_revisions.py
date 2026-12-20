@@ -37,15 +37,14 @@ from twobrain_rec_server.outcomes.ai_service import (
     _cas_summary_slot,
     _stored_prompt_snapshot,
     create_summary_candidate,
+    ensure_automatic_summary_candidate,
     execute_candidate_generation,
     publish_model_generated_outcome,
-    resolve_summary_candidate,
 )
 from twobrain_rec_server.outcomes.generator import canonical_transcript
 from twobrain_rec_server.outcomes.models import OutcomeTranscriptSegment
 from twobrain_rec_server.outcomes.prompts import (
     meeting_protocol_config,
-    outcome_config,
     prompt_snapshot_hash,
 )
 from twobrain_rec_server.processing.store import latest_processing_result as latest_store_result
@@ -137,7 +136,7 @@ def test_invalid_pinned_prompt_is_terminal_and_not_retryable() -> None:
         prompt_name="graf/meeting-outcome/auto",
         prompt_version=1,
         prompt_definition=[{"role": "user", "content": "{{unexpected}}"}],
-        prompt_config=outcome_config(schema_name="graf_meeting_outcome_auto_v1"),
+        prompt_config=meeting_protocol_config(model="gpt-5.6-luna"),
         prompt_source="verified_promoted_snapshot",
         prompt_hash="not-used-after-validation",
     )
@@ -154,7 +153,19 @@ def test_historical_snapshot_is_readable_only_for_delivery_and_still_checks_hash
     prompt = [{"role": "user", "content": (
         "{{transcript_json}} {{output_language}} {{detail_level}} {{template_sections_json}}"
     )}]
-    config = outcome_config(schema_name="graf_meeting_outcome_auto_v1")
+    config = {
+        "config_contract_version": 2,
+        "model": "gpt-5.6-luna",
+        "temperature": 0.1,
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "graf_meeting_outcome_auto_v1",
+                "strict": True,
+                "schema": {"type": "object", "properties": {}, "additionalProperties": False},
+            },
+        },
+    }
     attempt = MeetingOutcomeGenerationAttempt(
         prompt_name="graf/meeting-outcome/auto", prompt_version=1,
         prompt_definition=prompt, prompt_config=config,
@@ -1315,75 +1326,78 @@ def test_personal_candidate_pins_template_and_generator_provenance(client) -> No
     assert template_key == "personal-provenance"
 
 
-def test_retired_candidate_resolution_is_fail_closed_without_state_change(client) -> None:
-    meeting_id = create_outcome_ready_meeting(client)
+def test_automatic_candidate_supports_active_personal_default_and_falls_back_when_archived(
+    client,
+) -> None:
+    from twobrain_rec_server.db.models import Workspace
 
-    async def run():
-        async with client.app_state["sessionmaker"]() as db:
-            meeting = await db.scalar(select(Meeting).where(Meeting.id == meeting_id))
-            assert meeting is not None
-            attempt = await create_summary_candidate(
-                db,
-                workspace_id=meeting.workspace_id,
-                meeting_id=meeting.id,
-                requested_by_user_id=meeting.created_by_user_id,
-                template_key="graf-auto-v1",
-                template_id=None,
-                template_version=1,
-                expected_current_outcome_set_id=None,
-            )
-            candidate = MeetingOutcomeSet(
-                workspace_id=meeting.workspace_id,
-                meeting_id=meeting.id,
-                media_revision_id=attempt.media_revision_id,
-                processing_result_id=attempt.source_result_id,
-                candidate_id=attempt.candidate_id,
-                status="available",
-                generator_version=f"test:{attempt.candidate_id}",
-                revision_state="candidate",
-            )
-            db.add(candidate)
-            await db.flush()
-            attempt.outcome_set_id = candidate.id
-            attempt.status = "candidate"
-            with pytest.raises(
-                OutcomeGenerationTerminalError, match="summary_candidate_deprecated"
-            ):
-                await resolve_summary_candidate(
-                    db,
-                    workspace_id=meeting.workspace_id,
-                    meeting_id=meeting.id,
-                    candidate_id=attempt.candidate_id,
-                    requested_by_user_id=meeting.created_by_user_id,
-                    accept=True,
-                    expected_current_outcome_set_id=None,
-                )
-            slot = await db.scalar(
-                select(MeetingSummarySlot).where(
-                    MeetingSummarySlot.meeting_id == meeting.id,
-                    MeetingSummarySlot.template_key == "graf-auto-v1",
-                )
-            )
-            current_id = slot.current_outcome_set_id if slot else None
-            state = candidate.revision_state
-            status = attempt.status
-            await db.rollback()
-            return current_id, state, status
+    meeting_id = create_outcome_ready_meeting(client, "personal-default-auto-summary")
+    second_meeting_id = create_outcome_ready_meeting(client, "archived-personal-default-fallback")
 
-    current_id, state, status = asyncio.run(run())
-    assert current_id is None
-    assert state == "candidate"
-    assert status == "candidate"
-
-
-def test_retired_resolution_does_not_mutate_after_speaker_change(client) -> None:
-    meeting_id = create_outcome_ready_meeting(client, "speaker-freshness-fence")
-
-    async def run() -> tuple[str, str | None, str]:
+    async def run() -> tuple[str | None, str | None, str | None]:
         async with client.app_state["sessionmaker"]() as db:
             meeting = await db.get(Meeting, meeting_id)
             assert meeting is not None
-            attempt = await create_summary_candidate(
+            workspace = await db.get(Workspace, meeting.workspace_id)
+            assert workspace is not None
+            personal = SummaryTemplate(
+                workspace_id=workspace.id,
+                owner_user_id=meeting.created_by_user_id,
+                kind="personal",
+                template_key="personal-weekly",
+                version=1,
+                status="active",
+                name="Еженедельный синк",
+                purpose="Фокус на блокерах и решениях",
+                sections_json=["summary", "decisions", "action_items"],
+                output_language="ru",
+                detail_level="standard",
+            )
+            db.add(personal)
+            await db.flush()
+            workspace.default_summary_template_id = personal.id
+            workspace.default_summary_template_key = personal.template_key
+            workspace.default_summary_template_version = personal.version
+            await db.flush()
+
+            first_attempt = await ensure_automatic_summary_candidate(
+                db,
+                workspace_id=workspace.id,
+                meeting_id=meeting_id,
+            )
+            assert first_attempt is not None
+            personal_purpose = (first_attempt.metadata_json or {}).get("template_purpose")
+
+            personal.status = "archived"
+            await db.flush()
+            fallback_attempt = await ensure_automatic_summary_candidate(
+                db,
+                workspace_id=workspace.id,
+                meeting_id=second_meeting_id,
+            )
+            assert fallback_attempt is not None
+            await db.rollback()
+            return (
+                first_attempt.template_key,
+                str(personal_purpose) if personal_purpose is not None else None,
+                fallback_attempt.template_key,
+            )
+
+    assert asyncio.run(run()) == (
+        "personal-weekly",
+        "Фокус на блокерах и решениях",
+        "graf-auto-v1",
+    )
+
+
+def test_retryable_failed_candidate_reset_clears_pinned_prompt_snapshot(client) -> None:
+    meeting_id = create_outcome_ready_meeting(client, "retry-clears-pinned-prompt")
+
+    async def run() -> tuple[object, object, object]:
+        async with client.app_state["sessionmaker"]() as db:
+            meeting = await db.get(Meeting, meeting_id)
+            assert meeting is not None
+            first = await create_summary_candidate(
                 db,
                 workspace_id=meeting.workspace_id,
                 meeting_id=meeting.id,
@@ -1393,68 +1407,33 @@ def test_retired_resolution_does_not_mutate_after_speaker_change(client) -> None
                 template_version=1,
                 expected_current_outcome_set_id=None,
             )
-            candidate = MeetingOutcomeSet(
+            first.status = "failed"
+            first.failure_code = "litellm_unavailable"
+            first.prompt_version = 3
+            first.prompt_source = "langfuse_production"
+            first.prompt_definition = [{"role": "user", "content": "{{transcript_json}}"}]
+            first.prompt_config = meeting_protocol_config(model="broken-model")
+            first.prompt_hash = "a" * 64
+            first.model_route = "broken-model"
+            await db.flush()
+
+            retried = await create_summary_candidate(
+                db,
                 workspace_id=meeting.workspace_id,
                 meeting_id=meeting.id,
-                media_revision_id=attempt.media_revision_id,
-                processing_result_id=attempt.source_result_id,
-                candidate_id=attempt.candidate_id,
-                status="available",
-                generator_version=f"test:{attempt.candidate_id}",
-                revision_state="candidate",
+                requested_by_user_id=meeting.created_by_user_id,
+                template_key="graf-auto-v1",
+                template_id=None,
+                template_version=1,
+                expected_current_outcome_set_id=None,
+                request_intent="manual_refresh",
+                request_intent_id=uuid4(),
             )
-            db.add(candidate)
-            await db.flush()
-            attempt.outcome_set_id = candidate.id
-            attempt.status = "candidate"
-            candidate_id = attempt.candidate_id
-            workspace_id = meeting.workspace_id
-            creator_id = meeting.created_by_user_id
-            await db.commit()
+            result = (retried.status, retried.prompt_version, retried.model_route)
+            await db.rollback()
+            return result
 
-        assert candidate_id is not None
-        async with client.app_state["sessionmaker"]() as db:
-            await save_speaker_name(
-                db,
-                workspace_id=workspace_id,
-                meeting_id=meeting_id,
-                speaker_key="speaker_00",
-                display_name="Алексей",
-                actor_user_id=creator_id,
-                known_speaker_keys={"speaker_00"},
-            )
-            await db.commit()
-
-        async with client.app_state["sessionmaker"]() as db:
-            with pytest.raises(
-                OutcomeGenerationTerminalError,
-                match="summary_candidate_deprecated",
-            ):
-                await resolve_summary_candidate(
-                    db,
-                    workspace_id=workspace_id,
-                    meeting_id=meeting_id,
-                    candidate_id=candidate_id,
-                    requested_by_user_id=creator_id,
-                    accept=True,
-                    expected_current_outcome_set_id=None,
-                )
-            await db.commit()
-            persisted = await db.scalar(
-                select(MeetingOutcomeGenerationAttempt).where(
-                    MeetingOutcomeGenerationAttempt.candidate_id == candidate_id
-                )
-            )
-            outcome = await db.scalar(
-                select(MeetingOutcomeSet).where(MeetingOutcomeSet.candidate_id == candidate_id)
-            )
-            assert persisted is not None and outcome is not None
-            return persisted.status, persisted.failure_code, outcome.revision_state
-
-    status, failure_code, revision_state = asyncio.run(run())
-    assert status == "candidate"
-    assert failure_code is None
-    assert revision_state == "candidate"
+    assert asyncio.run(run()) == ("queued", None, None)
 
 
 def test_speaker_name_change_rekeys_generation_and_stales_active_attempt(client) -> None:
@@ -1511,179 +1490,6 @@ def test_speaker_name_change_rekeys_generation_and_stales_active_attempt(client)
     assert first_revision == ""
     assert isinstance(second_revision, str) and second_revision
     assert count == 2
-
-
-def test_retired_resolution_does_not_close_stale_candidate(client) -> None:
-    meeting_id = create_outcome_ready_meeting(client)
-
-    async def run():
-        async with client.app_state["sessionmaker"]() as db:
-            meeting = await db.scalar(select(Meeting).where(Meeting.id == meeting_id))
-            assert meeting is not None
-            source = await db.scalar(
-                select(ProcessingResult)
-                .where(ProcessingResult.meeting_id == meeting_id)
-                .order_by(ProcessingResult.imported_at.desc())
-            )
-            assert source is not None
-            attempt = await create_summary_candidate(
-                db,
-                workspace_id=meeting.workspace_id,
-                meeting_id=meeting.id,
-                requested_by_user_id=meeting.created_by_user_id,
-                template_key="graf-auto-v1",
-                template_id=None,
-                template_version=1,
-                expected_current_outcome_set_id=None,
-            )
-            candidate = MeetingOutcomeSet(
-                workspace_id=meeting.workspace_id,
-                meeting_id=meeting.id,
-                media_revision_id=attempt.media_revision_id,
-                processing_result_id=attempt.source_result_id,
-                candidate_id=attempt.candidate_id,
-                status="available",
-                generator_version=f"test:{attempt.candidate_id}",
-                revision_state="candidate",
-            )
-            db.add(candidate)
-            await db.flush()
-            attempt.outcome_set_id = candidate.id
-            attempt.status = "candidate"
-            job = await db.get(MediaScribeJob, source.mediascribe_job_id)
-            assert job is not None
-            newer = ProcessingResult(
-                workspace_id=meeting.workspace_id,
-                meeting_id=meeting.id,
-                media_revision_id=source.media_revision_id,
-                mediascribe_job_id=job.id,
-                result_version=source.result_version + 1,
-                status="imported",
-                transcript_status="available",
-                source_result_hash="new-transcript",
-                imported_at=datetime.now(UTC) + timedelta(seconds=1),
-            )
-            db.add(newer)
-            await db.flush()
-
-            with pytest.raises(
-                OutcomeGenerationTerminalError, match="summary_candidate_deprecated"
-            ):
-                await resolve_summary_candidate(
-                    db,
-                    workspace_id=meeting.workspace_id,
-                    meeting_id=meeting.id,
-                    candidate_id=attempt.candidate_id,
-                    requested_by_user_id=meeting.created_by_user_id,
-                    accept=False,
-                    expected_current_outcome_set_id=None,
-                )
-            await db.commit()
-            return attempt.status, attempt.failure_code, candidate.revision_state
-
-    status, failure_code, revision_state = asyncio.run(run())
-    assert status == "candidate"
-    assert failure_code is None
-    assert revision_state == "candidate"
-
-
-def test_retired_resolution_does_not_reject_the_current_pointer(
-    client,
-) -> None:
-    meeting_id = create_outcome_ready_meeting(client)
-
-    async def run():
-        async with client.app_state["sessionmaker"]() as db:
-            meeting = await db.scalar(select(Meeting).where(Meeting.id == meeting_id))
-            assert meeting is not None
-            source = await db.scalar(
-                select(ProcessingResult)
-                .where(ProcessingResult.meeting_id == meeting_id)
-                .order_by(ProcessingResult.imported_at.desc())
-            )
-            assert source is not None
-            attempt = await create_summary_candidate(
-                db,
-                workspace_id=meeting.workspace_id,
-                meeting_id=meeting.id,
-                requested_by_user_id=meeting.created_by_user_id,
-                template_key="graf-auto-v1",
-                template_id=None,
-                template_version=1,
-                expected_current_outcome_set_id=None,
-            )
-            candidate = MeetingOutcomeSet(
-                workspace_id=meeting.workspace_id,
-                meeting_id=meeting.id,
-                media_revision_id=attempt.media_revision_id,
-                processing_result_id=attempt.source_result_id,
-                candidate_id=attempt.candidate_id,
-                status="available",
-                generator_version=f"test:{attempt.candidate_id}",
-                revision_state="candidate",
-            )
-            db.add(candidate)
-            await db.flush()
-            attempt.outcome_set_id = candidate.id
-            attempt.status = "candidate"
-            with pytest.raises(
-                OutcomeGenerationTerminalError, match="summary_candidate_deprecated"
-            ):
-                await resolve_summary_candidate(
-                    db,
-                    workspace_id=meeting.workspace_id,
-                    meeting_id=meeting.id,
-                    candidate_id=attempt.candidate_id,
-                    requested_by_user_id=meeting.created_by_user_id,
-                    accept=True,
-                    expected_current_outcome_set_id=None,
-                )
-            await db.commit()
-
-            job = await db.get(MediaScribeJob, source.mediascribe_job_id)
-            assert job is not None
-            db.add(
-                ProcessingResult(
-                    workspace_id=meeting.workspace_id,
-                    meeting_id=meeting.id,
-                    media_revision_id=source.media_revision_id,
-                    mediascribe_job_id=job.id,
-                    result_version=source.result_version + 1,
-                    status="imported",
-                    transcript_status="available",
-                    source_result_hash="new-transcript",
-                    imported_at=datetime.now(UTC) + timedelta(seconds=1),
-                )
-            )
-            await db.flush()
-            with pytest.raises(
-                OutcomeGenerationTerminalError, match="summary_candidate_deprecated"
-            ):
-                await resolve_summary_candidate(
-                    db,
-                    workspace_id=meeting.workspace_id,
-                    meeting_id=meeting.id,
-                    candidate_id=attempt.candidate_id,
-                    requested_by_user_id=meeting.created_by_user_id,
-                    accept=False,
-                    expected_current_outcome_set_id=None,
-                )
-            slot = await db.scalar(
-                select(MeetingSummarySlot).where(
-                    MeetingSummarySlot.meeting_id == meeting.id,
-                    MeetingSummarySlot.template_key == "graf-auto-v1",
-                )
-            )
-            current_id = slot.current_outcome_set_id if slot else None
-            revision_state = candidate.revision_state
-            status = attempt.status
-            await db.rollback()
-            return current_id, revision_state, status
-
-    current_id, revision_state, status = asyncio.run(run())
-    assert current_id is None
-    assert revision_state == "candidate"
-    assert status == "candidate"
 
 
 def test_new_source_after_reservation_is_blocked_before_litellm_egress(

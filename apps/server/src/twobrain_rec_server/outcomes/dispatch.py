@@ -7,7 +7,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import exists, or_, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -29,6 +29,7 @@ DISPATCH_LEASE = timedelta(seconds=60)
 # Provider start is deterministic by candidate id. Bound the client call so a
 # stalled SDK call cannot outlive its lease and race a maintenance retry.
 DISPATCH_START_TIMEOUT_SECONDS = 45.0
+DISPATCH_DESCRIBE_TIMEOUT_SECONDS = 5.0
 logger = logging.getLogger(__name__)
 
 
@@ -130,10 +131,18 @@ async def reconcile_orphaned_summary_candidates(
 
     if limit <= 0:
         return 0
-    candidate_has_attempt = exists(
+    result_has_ai_attempt = exists(
         select(MeetingOutcomeGenerationAttempt.id).where(
             MeetingOutcomeGenerationAttempt.workspace_id == MeetingOutcomeSet.workspace_id,
-            MeetingOutcomeGenerationAttempt.candidate_id == MeetingOutcomeSet.candidate_id,
+            MeetingOutcomeGenerationAttempt.meeting_id == MeetingOutcomeSet.meeting_id,
+            or_(
+                MeetingOutcomeGenerationAttempt.candidate_id == MeetingOutcomeSet.candidate_id,
+                and_(
+                    MeetingOutcomeGenerationAttempt.processing_result_id
+                    == MeetingOutcomeSet.processing_result_id,
+                    MeetingOutcomeGenerationAttempt.provider_kind == "litellm",
+                ),
+            ),
         )
     )
     orphaned = (
@@ -160,7 +169,7 @@ async def reconcile_orphaned_summary_candidates(
                 ProcessingResult.segment_count > 0,
                 Meeting.deleted_at.is_(None),
                 or_(Meeting.deletion_state.is_(None), Meeting.deletion_state == "none"),
-                ~candidate_has_attempt,
+                ~result_has_ai_attempt,
             )
             .order_by(MeetingOutcomeSet.created_at.asc(), MeetingOutcomeSet.id.asc())
             .limit(limit)
@@ -230,7 +239,10 @@ async def reconcile_unrequested_summary_candidates(
         select(MeetingSummarySlot.id).where(
             MeetingSummarySlot.workspace_id == Workspace.id,
             MeetingSummarySlot.meeting_id == Meeting.id,
-            MeetingSummarySlot.template_key == Workspace.default_summary_template_key,
+            or_(
+                MeetingSummarySlot.template_key == Workspace.default_summary_template_key,
+                MeetingSummarySlot.is_meeting_default.is_(True),
+            ),
             MeetingSummarySlot.current_outcome_set_id.is_not(None),
         )
     )
@@ -284,6 +296,7 @@ async def reconcile_unrequested_summary_candidates(
                 meeting_id=meeting_id,
             )
             if attempt is not None:
+                await db.commit()
                 backfilled += 1
             else:
                 await db.rollback()
@@ -714,6 +727,17 @@ async def reconcile_dispatch_intent(
         attempt.failure_code = "summary_dispatch_stale"
         await db.commit()
         return False
+    if intent.external_workflow_id and await _workflow_is_running(
+        temporal_client, intent.external_workflow_id
+    ):
+        intent.state = "started"
+        intent.reconciliation_state = "started"
+        intent.failure_code = None
+        intent.next_attempt_at = None
+        intent.lease_expires_at = datetime.now(UTC) + DISPATCH_LEASE
+        intent.last_reconciled_at = datetime.now(UTC)
+        await db.commit()
+        return True
     if intent.attempt_count >= MAX_DISPATCH_ATTEMPTS:
         failure_code = "summary_dispatch_retries_exhausted"
         attempt.status = "failed"
@@ -966,6 +990,8 @@ async def reconcile_dispatch_intent(
         if lifecycle_stale:
             await _cancel_started_workflow(temporal_client, started.workflow_id)
         return False
+    if started.reused and not started.ambiguous and current_intent is not None:
+        current_intent.attempt_count = max(1, dispatch_attempt_count - 1)
     current_attempt.workflow_id = started.workflow_id
     if started.run_id is not None:
         current_attempt.workflow_run_id = started.run_id
@@ -982,10 +1008,29 @@ async def reconcile_dispatch_intent(
     return True
 
 
+async def _workflow_is_running(temporal_client: object, workflow_id: str) -> bool:
+    get_handle = getattr(temporal_client, "get_workflow_handle", None)
+    if not callable(get_handle):
+        return False
+    try:
+        from temporalio.client import WorkflowExecutionStatus
+
+        description = await asyncio.wait_for(
+            get_handle(workflow_id).describe(),
+            timeout=DISPATCH_DESCRIBE_TIMEOUT_SECONDS,
+        )
+    except Exception:
+        return False
+    return getattr(description, "status", None) == WorkflowExecutionStatus.RUNNING
+
+
 async def _cancel_started_workflow(temporal_client: object, workflow_id: str) -> None:
     try:
         handle = temporal_client.get_workflow_handle(workflow_id)
-        await handle.cancel()
+        await asyncio.wait_for(
+            handle.cancel(),
+            timeout=DISPATCH_DESCRIBE_TIMEOUT_SECONDS,
+        )
     except Exception:
         # The durable cancellation fence remains authoritative if the provider
         # is unavailable; its retry/reconciliation path can observe the failure.

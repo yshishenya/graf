@@ -640,13 +640,16 @@ async def finalize_session(
         processing_requested=request.app.state.settings.processing_enabled,
     )
     await commit_if_available(db)
+    from twobrain_rec_server.workflows.temporal_client import get_app_temporal_client
+
+    temporal_client = await get_app_temporal_client(request.app)
     if session.archive_audio:
         await dispatch_normalization_after_accepted_commit(
             db=db,
             settings=request.app.state.settings,
             tenant_scope=tenant_scope,
             media_revision_id=session.media_revision_id or meeting.media_revision_id,
-            temporal_client=getattr(request.app.state, "temporal_client", None),
+            temporal_client=temporal_client,
         )
     processing = await dispatch_processing_after_finalize(
         db=db,
@@ -654,7 +657,7 @@ async def finalize_session(
         tenant_scope=tenant_scope,
         meeting=meeting,
         session=session,
-        temporal_client=getattr(request.app.state, "temporal_client", None),
+        temporal_client=temporal_client,
     )
     await commit_if_available(db)
     return FinalizeUploadResponse(
@@ -686,12 +689,14 @@ async def cancel_desktop_recording(
         db, workspace_id=tenant_scope.workspace_id, user_id=tenant_scope.user_id,
         device_id=tenant_scope.device_id, action_key="recording_deletion",
     )
+    from twobrain_rec_server.workflows.temporal_client import get_app_temporal_client
+
     receipt = await cancel_recording_origin(
         db, scope=tenant_scope, local_recording_id=local_recording_id,
         confirmation_boundary=payload.confirmation_boundary, storage=storage,
         backup_expiry_days=request.app.state.settings.retention_backup_expiry_days,
         local_buffer_expiry_days=request.app.state.settings.retention_local_buffer_expiry_days,
-        temporal_client=getattr(request.app.state, "temporal_client", None),
+        temporal_client=await get_app_temporal_client(request.app),
     )
     await db.commit()
     return receipt

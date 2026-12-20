@@ -1924,7 +1924,17 @@ async def get_cabinet_meeting_review(
             ),
             artifacts=await artifact_egress_states(db, meeting=meeting, access=decision, result=result),
             content_exports=await content_export_capabilities(
-                db, meeting=meeting, access=decision, result=result
+                db,
+                meeting=meeting,
+                access=decision,
+                result=result,
+                pinned_summary_revision=(
+                    (selected_summary_template_key, outcome_set.id)
+                    if selected_summary_template_key
+                    and outcome_set is not None
+                    and outcome_set.template_key == selected_summary_template_key
+                    else None
+                ),
             ),
             review_playback=await review_playback_state(
                 db,

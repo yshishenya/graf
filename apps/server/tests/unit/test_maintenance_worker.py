@@ -82,8 +82,14 @@ async def test_calendar_runs_during_temporal_outage_and_all_tasks_stop(
     )
     monkeypatch.setattr(worker, "connect_temporal_client", connect)
     monkeypatch.setattr(worker, "verify_billing_maintenance_database", AsyncMock())
+    monkeypatch.setattr(worker, "create_engine", lambda _: SimpleNamespace(dispose=AsyncMock()))
+    monkeypatch.setattr(worker, "create_sessionmaker", lambda _: "synthetic-sessions")
     monkeypatch.setattr(
         worker, "_create_billing_reconciliation_worker",
+        lambda *_args: SimpleNamespace(run=dependent),
+    )
+    monkeypatch.setattr(
+        worker, "_create_billing_renewal_worker",
         lambda *_args: SimpleNamespace(run=dependent),
     )
     monkeypatch.setattr(worker, "TEMPORAL_RETRY_SECONDS", 0, raising=False)
@@ -269,7 +275,14 @@ async def test_billing_poller_reconnect_waits_for_old_tasks_and_closes_clients(
     verify = AsyncMock()
     monkeypatch.setattr(worker, "verify_billing_maintenance_database", verify)
     monkeypatch.setattr(worker, "connect_temporal_client", connect)
+    monkeypatch.setattr(worker, "create_engine", lambda _: SimpleNamespace(dispose=AsyncMock()))
+    monkeypatch.setattr(worker, "create_sessionmaker", lambda _: "synthetic-sessions")
     monkeypatch.setattr(worker, "_create_billing_reconciliation_worker", poller_factory)
+    monkeypatch.setattr(
+        worker,
+        "_create_billing_renewal_worker",
+        lambda *_args: SimpleNamespace(run=independent),
+    )
     monkeypatch.setattr(worker, "TEMPORAL_RETRY_SECONDS", 0)
     monkeypatch.setattr(worker, "run_calendar_sync_reconciler", independent)
     monkeypatch.setattr(worker, "run_billing_notification_reconciler", independent)
@@ -311,3 +324,52 @@ async def test_reconnect_role_mismatch_closes_client_before_poller(monkeypatch):
         await worker._run_temporal_maintenance(settings)
     create_poller.assert_not_called()
     client.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_billing_renewal_poller_runs_in_maintenance_worker_not_processing_worker(
+    monkeypatch,
+):
+    from pathlib import Path
+
+    from temporalio import activity
+
+    from twobrain_rec_server.config import Settings
+    from twobrain_rec_server.workflows.billing_renewal_workflow import (
+        BILLING_RENEWAL_ACTIVITY_NAME,
+        BillingRenewalWorkflow,
+        billing_renewal_task_queue,
+    )
+
+    registrations = []
+
+    def registered_worker(client, **kwargs):
+        registrations.append({"client": client, **kwargs})
+        return SimpleNamespace(run=AsyncMock())
+
+    monkeypatch.setattr("temporalio.worker.Worker", registered_worker)
+    execute = AsyncMock(return_value={"operation_id": "op", "status": "succeeded"})
+    monkeypatch.setattr(worker, "run_billing_renewal_activity", execute)
+    settings = Settings(temporal_task_queue="graf-processing")
+    client = object()
+    worker._create_billing_renewal_worker(settings, client)
+
+    assert len(registrations) == 1
+    reg = registrations[0]
+    assert reg["client"] is client
+    assert reg["task_queue"] == billing_renewal_task_queue(settings)
+    assert reg["workflows"] == [BillingRenewalWorkflow]
+    assert reg["identity"] == "graf-maintenance:billing-renewal"
+    definition = activity._Definition.must_from_callable(reg["activities"][0])
+    assert definition.name == BILLING_RENEWAL_ACTIVITY_NAME
+    assert await reg["activities"][0]({"operation_id": "op"}) == {
+        "operation_id": "op",
+        "status": "succeeded",
+    }
+
+    processing_source = (
+        Path(__file__).resolve().parents[2] / "src/twobrain_rec_server/workflows/worker.py"
+    ).read_text(encoding="utf-8")
+    run_worker_body = processing_source.split("async def run_worker() -> None:", 1)[1]
+    assert "billing_renewal_worker" not in run_worker_body
+    assert "BillingRenewalWorkflow" not in run_worker_body

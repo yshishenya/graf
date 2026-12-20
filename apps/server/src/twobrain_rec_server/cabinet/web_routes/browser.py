@@ -91,6 +91,7 @@ from twobrain_rec_server.product_analytics.browser_context import (
 )
 from twobrain_rec_server.workflows.temporal_client import (
     connect_temporal_client,
+    get_app_temporal_client,
     start_account_created_email_workflow,
 )
 
@@ -342,9 +343,10 @@ async def _dispatch_account_created_email(
                 failure_code="postal_delivery_disabled",
             )
             return
-        temporal_client = getattr(request.app.state, "temporal_client", None)
+        temporal_client = await get_app_temporal_client(request.app)
         if temporal_client is None:
             temporal_client = await connect_temporal_client(settings)
+            request.app.state.temporal_client = temporal_client
         await start_account_created_email_workflow(
             temporal_client=temporal_client,
             settings=settings,

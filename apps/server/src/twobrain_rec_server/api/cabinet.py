@@ -126,6 +126,7 @@ from twobrain_rec_server.db.models import (
     MeetingOutcomeItem,
     MeetingOutcomeSet,
     MeetingShareGrant,
+    MeetingSummarySlot,
     UserIdentity,
     Workspace,
 )
@@ -155,6 +156,7 @@ from twobrain_rec_server.outcomes.service import (
 from twobrain_rec_server.workflows.temporal_client import (
     cancel_invitation_delivery_workflow,
     connect_temporal_client,
+    get_app_temporal_client,
     start_invitation_delivery_workflow,
 )
 
@@ -589,7 +591,7 @@ async def create_cabinet_manual_media_upload_route(
         duration_seconds=upload.duration_seconds,
         title=upload.title,
         local_recording_id=upload.local_recording_id,
-        temporal_client=getattr(request.app.state, "temporal_client", None),
+        temporal_client=await get_app_temporal_client(request.app),
         archive_audio=upload.archive_audio,
     )
     await commit_if_available(db)
@@ -784,7 +786,7 @@ async def create_meeting_deletion_request_route(
         local_buffer_expiry_days=request.app.state.settings.retention_local_buffer_expiry_days,
         reason_code=payload.reason_code,
         storage=storage,
-        temporal_client=getattr(request.app.state, "temporal_client", None),
+        temporal_client=await get_app_temporal_client(request.app),
     )
     await db.commit()
     if _is_hx_request(request):
@@ -875,7 +877,7 @@ async def retry_meeting_deletion_route(
         db,
         meeting=meeting,
         storage=storage,
-        temporal_client=getattr(request.app.state, "temporal_client", None),
+        temporal_client=await get_app_temporal_client(request.app),
     )
     await db.commit()
     return response
@@ -1202,9 +1204,10 @@ async def create_meeting_share_invitation_route(
             can_edit=invitation.can_edit,
         )
     try:
-        temporal_client = getattr(request.app.state, "temporal_client", None)
+        temporal_client = await get_app_temporal_client(request.app)
         if temporal_client is None:
             temporal_client = await connect_temporal_client(settings)
+            request.app.state.temporal_client = temporal_client
         await start_invitation_delivery_workflow(
             temporal_client=temporal_client,
             settings=settings,
@@ -1265,7 +1268,7 @@ async def revoke_meeting_share_invitation_route(
         invitation_id=invitation_id,
     )
     await db.commit()
-    temporal_client = getattr(request.app.state, "temporal_client", None)
+    temporal_client = await get_app_temporal_client(request.app)
     if temporal_client is not None:
         await cancel_invitation_delivery_workflow(
             temporal_client=temporal_client,
@@ -2013,7 +2016,22 @@ async def get_meeting_content_export_capabilities_route(
         workspace_id=tenant_scope.workspace_id,
         meeting_id=meeting_id,
     )
-    return await content_export_capabilities(db, meeting=meeting, access=decision, result=result)
+    pinned_summary_revision: tuple[str, UUID] | None = None
+    if decision.state != "deleted" and not decision.can_view_full_meeting:
+        grant = await _shared_summary_grant(
+            db,
+            meeting=meeting,
+            viewer_user_id=principal.user_id,
+        )
+        await _shared_summary_outcome(db, meeting=meeting, grant=grant)
+        pinned_summary_revision = _shared_summary_pin(grant)
+    return await content_export_capabilities(
+        db,
+        meeting=meeting,
+        access=decision,
+        result=result,
+        pinned_summary_revision=pinned_summary_revision,
+    )
 
 
 @router.post(
@@ -2063,6 +2081,34 @@ async def create_meeting_content_export_route(
         workspace_id=tenant_scope.workspace_id,
         meeting_id=meeting_id,
     )
+    pinned_summary_revision: tuple[str, UUID] | None = None
+    if decision.state != "deleted" and not decision.can_view_full_meeting:
+        grant = await _shared_summary_grant(
+            db,
+            meeting=meeting,
+            viewer_user_id=principal.user_id,
+        )
+        await _shared_summary_outcome(db, meeting=meeting, grant=grant)
+        pinned_summary_revision = _shared_summary_pin(grant)
+        if (
+            pinned_summary_revision is not None
+            and payload.outcome_set_id != pinned_summary_revision[1]
+        ):
+            raise ProblemDetail(
+                status=409,
+                code="summary_revision_stale",
+                title="Summary revision is stale",
+            )
+    elif decision.can_view_full_meeting and payload.outcome_set_id is not None:
+        selected_slot = await db.scalar(
+            select(MeetingSummarySlot).where(
+                MeetingSummarySlot.workspace_id == tenant_scope.workspace_id,
+                MeetingSummarySlot.meeting_id == meeting_id,
+                MeetingSummarySlot.current_outcome_set_id == payload.outcome_set_id,
+            )
+        )
+        if selected_slot is not None and not selected_slot.is_meeting_default:
+            pinned_summary_revision = (selected_slot.template_key, payload.outcome_set_id)
     generated = await create_content_export(
         db,
         meeting=meeting,
@@ -2079,6 +2125,7 @@ async def create_meeting_content_export_route(
         ),
         actor_user_id=principal.user_id,
         device_id=device.device_id,
+        pinned_summary_revision=pinned_summary_revision,
         meeting_url=f"{str(request.app.state.settings.public_base_url or '').rstrip('/')}/meetings/{meeting_id}",
     )
     await db.commit()
@@ -2262,63 +2309,6 @@ async def acknowledge_desktop_local_purge_task_route(
     )
     await db.commit()
     return task
-
-
-    # The candidate and its retryable dispatch are already durable. Return the
-    # accepted async request so the client can keep polling the authoritative
-    # summary state instead of showing a false transport failure.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 _STREAM_END = object()

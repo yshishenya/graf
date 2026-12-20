@@ -21829,7 +21829,7 @@ components:
           maxLength: 64
           minLength: 1
           title: Template Key
-          default: meeting_minutes
+          default: graf-auto-v1
         expires_in_days:
           type: integer
           enum:

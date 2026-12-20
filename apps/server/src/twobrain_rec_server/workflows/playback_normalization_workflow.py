@@ -19,16 +19,29 @@ def playback_normalization_retry_policy():
     )
 
 
+def _playback_activity_timeouts(payload: dict[str, str]) -> tuple[timedelta, timedelta]:
+    try:
+        activity_seconds = max(60, int(payload.get("activity_timeout_seconds", 21600)))
+    except (TypeError, ValueError):
+        activity_seconds = 21600
+    try:
+        heartbeat_seconds = max(30, int(payload.get("heartbeat_timeout_seconds", 90)))
+    except (TypeError, ValueError):
+        heartbeat_seconds = 90
+    return timedelta(seconds=activity_seconds), timedelta(seconds=heartbeat_seconds)
+
+
 if workflow is not None:
     @workflow.defn
     class PlaybackNormalizationWorkflow:
         @workflow.run
         async def run(self, payload: dict[str, str]) -> dict[str, str]:
+            start_to_close, heartbeat = _playback_activity_timeouts(payload)
             return await workflow.execute_activity(
                 "run_playback_normalization_activity",
                 payload,
-                start_to_close_timeout=timedelta(hours=6),
-                heartbeat_timeout=timedelta(seconds=60),
+                start_to_close_timeout=start_to_close,
+                heartbeat_timeout=heartbeat,
                 retry_policy=playback_normalization_retry_policy(),
             )
 

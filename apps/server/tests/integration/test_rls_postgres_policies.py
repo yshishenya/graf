@@ -5128,3 +5128,168 @@ async def test_independent_billing_handoff_crosses_rls_contexts_atomically(
         assert len(rows) == 2 and all(row.status == 'active' for row in rows)
         assert len({row.device_id for row in rows}) == 2
         assert all(row.expires_at == source.expires_at for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_summary_delivery_rls_delivers_internally_to_workspace_colleague(
+    rls_engine: AsyncEngine,
+    migrated_postgres_urls: MigratedPostgresUrls,
+    tmp_path,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from cryptography.fernet import Fernet
+
+    from twobrain_rec_server.cabinet.access import hash_invitation_address
+    from twobrain_rec_server.cabinet.summary_sharing import seal
+    from twobrain_rec_server.db.models.summary_sharing import (
+        PublishedMeetingSummary,
+        SummaryDeliveryBatch,
+        SummaryRecipientDelivery,
+    )
+    from twobrain_rec_server.workflows.summary_delivery import deliver_summary_batch
+
+    ids = await _seed_probe_rows(rls_engine)
+    colleague_id = uuid4()
+    colleague_email = f"colleague-{uuid4().hex[:8]}@example.test"
+    key = Fernet.generate_key()
+    key_file = tmp_path / "summary-delivery-rls-key"
+    key_file.write_bytes(key)
+    batch_id = uuid4()
+    recipient_id = uuid4()
+    snapshot_id = uuid4()
+
+    async with rls_engine.begin() as conn:
+        await apply_tenant_context_to_connection(
+            conn,
+            MaintenanceTenantContext(
+                operation_name="migration_verification",
+                actor_id="test_rls_postgres_policies",
+                reason_category="rls_probe_seed",
+                feature_area="security",
+            ),
+        )
+        await conn.execute(
+            text(
+                """
+                insert into user_identities (id, organization_id, external_subject, display_name, status)
+                values (:user_id, :org_id, :external_subject, 'RLS Colleague', 'active')
+                """
+            ),
+            {
+                "user_id": colleague_id,
+                "org_id": ids["org_a"],
+                "external_subject": f"rls-colleague-{colleague_id.hex[:8]}",
+            },
+        )
+        await conn.execute(
+            text(
+                """
+                insert into workspace_memberships (workspace_id, user_id, role, status)
+                values (:workspace_id, :user_id, 'member', 'active')
+                """
+            ),
+            {"workspace_id": ids["workspace_a"], "user_id": colleague_id},
+        )
+        await conn.execute(
+            text(
+                """
+                insert into external_identities (
+                    id, user_id, provider, provider_subject, email, is_verified, is_active
+                )
+                values (:id, :user_id, 'email', :email, :email, true, true)
+                """
+            ),
+            {"id": uuid4(), "user_id": colleague_id, "email": colleague_email},
+        )
+        await conn.execute(
+            text("update meetings set visibility = 'team' where id = :meeting_id"),
+            {"meeting_id": ids["meeting_a"]},
+        )
+
+    now = datetime.now(UTC)
+    settings = Settings(
+        database_url=migrated_postgres_urls.app_url,
+        credential_encryption_key_file=key_file,
+        share_external_invitations_enabled=False,
+        public_base_url="https://graf.example.test",
+    )
+    sender = AsyncMock()
+    sender.send_summary_delivery.return_value = "msg-rls-1"
+
+    async with _exact_app_role_engine(migrated_postgres_urls.migration_url) as app_engine:
+        app_sessionmaker = async_sessionmaker(app_engine, expire_on_commit=False)
+        async with app_sessionmaker() as db:
+            await apply_tenant_context(
+                db,
+                TenantDatabaseContext(
+                    organization_id=ids["org_a"],
+                    workspace_id=ids["workspace_a"],
+                    user_id=ids["user_a"],
+                ),
+            )
+            db.add(
+                PublishedMeetingSummary(
+                    id=snapshot_id,
+                    workspace_id=ids["workspace_a"],
+                    meeting_id=ids["meeting_a"],
+                    owner_user_id=ids["user_a"],
+                    source_outcome_id=uuid4(),
+                    template_key="graf-auto-v1",
+                    schema_version=1,
+                    projection_json={"meeting_label": "Командная встреча", "summary_sections": []},
+                )
+            )
+            await db.flush()
+            db.add(
+                SummaryDeliveryBatch(
+                    id=batch_id,
+                    workspace_id=ids["workspace_a"],
+                    meeting_id=ids["meeting_a"],
+                    owner_user_id=ids["user_a"],
+                    published_summary_id=snapshot_id,
+                    idempotency_key=f"rls-batch-{batch_id.hex[:8]}",
+                    request_fingerprint="f" * 64,
+                    state="pending",
+                    scheduled_at=now - timedelta(seconds=5),
+                    deadline_at=now + timedelta(hours=1),
+                )
+            )
+            await db.flush()
+            db.add(
+                SummaryRecipientDelivery(
+                    id=recipient_id,
+                    workspace_id=ids["workspace_a"],
+                    batch_id=batch_id,
+                    normalized_address_hash=hash_invitation_address(colleague_email),
+                    encrypted_address=seal(colleague_email, key),
+                    state="pending",
+                )
+            )
+            await db.commit()
+
+        await deliver_summary_batch(
+            app_sessionmaker,
+            settings=settings,
+            workspace_id=ids["workspace_a"],
+            batch_id=batch_id,
+            mail_client=sender,
+        )
+
+        async with app_sessionmaker() as db:
+            await apply_tenant_context(
+                db,
+                TenantDatabaseContext(
+                    organization_id=ids["org_a"],
+                    workspace_id=ids["workspace_a"],
+                    user_id=ids["user_a"],
+                ),
+            )
+            row = await db.get(SummaryRecipientDelivery, recipient_id)
+            assert row is not None
+            assert row.state == "accepted"
+            assert row.user_id == colleague_id
+            assert row.invitation_id is None
+            assert row.failure_code is None
+    assert sender.send_summary_delivery.await_count == 1
+    assert "/api/v1/cabinet/summary-sharing/received/" in sender.send_summary_delivery.call_args.kwargs["read_url"]

@@ -12,10 +12,6 @@ from twobrain_rec_server.auth.context import AuthenticatedPrincipal, TenantScope
 from twobrain_rec_server.auth.dependencies import (
     set_desktop_calendar_auth_cookie,
 )
-from twobrain_rec_server.cabinet.deletion_rendering import (
-    render_deletion_report_fragment,
-    render_deletion_report_page,
-)
 from twobrain_rec_server.cabinet.queries import (
     get_account_profile_view,
     get_cabinet_meeting_review,
@@ -61,13 +57,11 @@ from twobrain_rec_server.cabinet.web_routes.support import (
     WebCSRFDependency,
     WebDbDependency,
     WebTenantDependency,
-    _authorized_lifecycle_meeting,
     _csrf_token_for_principal,
     _is_hx_request,
     _normalize_web_meeting_status_filter,
     _request_path_with_query,
 )
-from twobrain_rec_server.deletion.service import deletion_report_response
 from twobrain_rec_server.product_analytics.browser_context import (
     build_request_browser_provider_context,
 )
@@ -429,50 +423,3 @@ async def embedded_calendar_settings_page(
         tenant_scope=tenant_scope,
     )
     return response
-
-
-@router.get(
-    "/desktop/meetings/{meeting_id}/deletion-report",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-async def embedded_meeting_deletion_report_page(
-    request: Request,
-    meeting_id: UUID,
-    tenant_scope: TenantScope = WebTenantDependency,
-    principal: AuthenticatedPrincipal = PrincipalDependency,
-    db: AsyncSession | None = WebDbDependency,
-) -> HTMLResponse:
-    if db is None:
-        raise ProblemDetail(
-            status=503, code="cabinet_store_unavailable", title="Cabinet store unavailable"
-        )
-    meeting = await _authorized_lifecycle_meeting(
-        db,
-        workspace_id=tenant_scope.workspace_id,
-        meeting_id=meeting_id,
-        viewer_user_id=principal.user_id,
-    )
-    report = await deletion_report_response(db, meeting=meeting)
-    meeting_title = meeting.title or "Deleted meeting"
-    if _is_hx_request(request):
-        return cabinet_html_response(
-            render_deletion_report_fragment(meeting_title, report, embedded=True),
-            hx_request=True,
-        )
-    return cabinet_html_response(
-        render_deletion_report_page(
-            meeting_title,
-            report,
-            embedded=True,
-            profile=await get_account_profile_view(db, tenant_scope),
-            csrf_token=_csrf_token_for_principal(request, principal),
-            product_analytics_provider=build_request_browser_provider_context(
-                request,
-                "deletion",
-                principal=principal,
-                tenant_scope=tenant_scope,
-                device_class="desktop_webview",
-            ),
-        )
-    )

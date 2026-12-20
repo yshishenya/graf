@@ -5,8 +5,10 @@ from typing import Any
 import pytest
 
 from twobrain_rec_server.outcomes.generator import LiteLLMError, LiteLLMGateway
-from twobrain_rec_server.outcomes.prompt_bundle import route_binding_hash
-from twobrain_rec_server.outcomes.prompts import outcome_config, validate_prompt_snapshot
+from twobrain_rec_server.outcomes.prompts import (
+    meeting_protocol_config,
+    validate_prompt_snapshot,
+)
 
 
 def _snapshot():
@@ -18,12 +20,13 @@ def _snapshot():
             {
                 "role": "system",
                 "content": (
-                    "{{output_language}} {{detail_level}} {{template_sections_json}}"
+                    "{{output_language}} {{detail_level}} "
+                    "{{template_sections_json}} {{meeting_metadata_json}}"
                 ),
             },
             {"role": "user", "content": "{{transcript_json}}"},
         ],
-        config=outcome_config(schema_name="graf_meeting_outcome_auto_v1"),
+        config=meeting_protocol_config(model="gpt-5.6-luna", temperature=0.1),
     )
 
 
@@ -92,29 +95,16 @@ async def test_gateway_projects_only_pinned_config_and_does_not_retry(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_gateway_ignores_historical_route_binding_and_sends_no_binding_header(monkeypatch) -> None:
-    import dataclasses
-
+async def test_gateway_sends_no_legacy_binding_header_and_preserves_zero_cost(monkeypatch) -> None:
     import httpx
 
-    descriptor = {
-        "alias": "gpt-5.6-luna",
-        "binding_version": "graf-litellm-route-v1",
-        "allowed_provider_models": [{"provider": "provider-a", "model": "provider-model"}],
-        "request_compiler_hash": "b" * 64,
-        "request_compiler_version": "graf-chat-compiler-v1",
-    }
-    binding = {**descriptor, "binding_hash": route_binding_hash(descriptor)}
-    snapshot = dataclasses.replace(
-        _snapshot(),
-        root_bundle_hash="c" * 64,
-        root_prompt_version=7,
-        route_binding_hash=binding["binding_hash"],
-        route_binding=binding,
-    )
-
     class BoundResponse(_Response):
-        headers = {"X-GRAF-Route-Binding-Hash": binding["binding_hash"]}
+        headers = {"X-GRAF-Route-Binding-Hash": "c" * 64}
+
+        def json(self) -> dict[str, Any]:
+            payload = super().json()
+            payload["response_cost"] = 0.0
+            return payload
 
     class BoundClient(_AsyncClient):
         async def post(self, *args, **kwargs):
@@ -127,37 +117,20 @@ async def test_gateway_ignores_historical_route_binding_and_sends_no_binding_hea
         base_url="https://litellm.example/v1",
         api_key="secret",
         timeout_seconds=19,
-    ).generate(snapshot=snapshot, messages=[{"role": "user", "content": "full"}])
+    ).generate(snapshot=_snapshot(), messages=[{"role": "user", "content": "full"}])
     assert result.actual_model == "provider-model"
+    assert result.cost_details == {"total": 0.0}
     assert "X-GRAF-Route-Binding-Hash" not in _AsyncClient.requests[0]["headers"]
     assert _AsyncClient.requests[0]["headers"]["Authorization"] == "Bearer secret"
 
 
 @pytest.mark.asyncio
 async def test_gateway_does_not_invent_provenance_missing_from_retained_response(monkeypatch) -> None:
-    import dataclasses
-
     import httpx
-
-    descriptor = {
-        "alias": "gpt-5.6-luna",
-        "binding_version": "graf-litellm-route-v1",
-        "allowed_provider_models": [{"provider": "openai", "model": "gpt-5.6-luna"}],
-        "request_compiler_hash": "b" * 64,
-        "request_compiler_version": "graf-chat-compiler-v1",
-    }
-    binding = {**descriptor, "binding_hash": route_binding_hash(descriptor)}
-    snapshot = dataclasses.replace(
-        _snapshot(),
-        root_bundle_hash="c" * 64,
-        root_prompt_version=7,
-        route_binding_hash=binding["binding_hash"],
-        route_binding=binding,
-    )
 
     class HeaderOnlyResponse(_Response):
         headers = {
-            "X-GRAF-Route-Binding-Hash": binding["binding_hash"],
+            "X-GRAF-Route-Binding-Hash": "c" * 64,
             "X-GRAF-Actual-Provider": "openai",
             "X-GRAF-Actual-Model": "gpt-5.6-luna",
         }
@@ -166,6 +139,7 @@ async def test_gateway_does_not_invent_provenance_missing_from_retained_response
             value = super().json()
             value.pop("provider")
             value["model"] = None
+            value["usage"]["cost"] = 0.0125
             return value
 
     class HeaderOnlyClient(_AsyncClient):
@@ -179,10 +153,11 @@ async def test_gateway_does_not_invent_provenance_missing_from_retained_response
         base_url="https://litellm.example/v1",
         api_key="secret",
         timeout_seconds=19,
-    ).generate(snapshot=snapshot, messages=[{"role": "user", "content": "full"}])
+    ).generate(snapshot=_snapshot(), messages=[{"role": "user", "content": "full"}])
 
     assert result.actual_provider is None
     assert result.actual_model is None
+    assert result.cost_details == {"total": 0.0125}
 
 
 @pytest.mark.asyncio
