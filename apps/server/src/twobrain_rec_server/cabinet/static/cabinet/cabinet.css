@@ -4027,7 +4027,11 @@ form[data-state="invalid"] .settings-form-status { color: var(--muted); }
 .meeting-duration {
   flex: 0 0 auto;
   font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
   line-height: 16px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
   white-space: nowrap;
 }
 .meeting-title:focus-visible {

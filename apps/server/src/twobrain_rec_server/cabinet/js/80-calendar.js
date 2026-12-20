@@ -175,6 +175,7 @@
 
   let calendarRefreshInFlight = false;
   let calendarRefreshListenersReady = false;
+  let lastCalendarRefreshAt = 0;
 
   // Only server-rendered display regions are replaced. Forms and dialogs retain
   // their DOM identity, entered values and focus while a provider is syncing.
@@ -185,6 +186,7 @@
     const pageURL = window.location.href;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 10000);
+    let domChanged = false;
     try {
       const response = await fetch(pageURL, {
         credentials: "same-origin", cache: "no-store", signal: controller.signal,
@@ -197,6 +199,18 @@
         const replacement = [...next.querySelectorAll("[data-calendar-live]")]
           .find((item) => item.dataset.calendarLive === region.dataset.calendarLive);
         if (!replacement) return;
+        const showTitleNext = replacement.dataset.calendarShowTitle || '';
+        const showTimeNext = replacement.dataset.calendarShowTime || '';
+        const refreshAtNext = replacement.dataset.calendarUpcomingRefreshAt || '';
+        const openChanged = "open" in region && region.open !== replacement.open;
+        const unchanged = !openChanged
+          && (region.dataset.calendarShowTitle || '') === showTitleNext
+          && (region.dataset.calendarShowTime || '') === showTimeNext
+          && (region.dataset.calendarUpcomingRefreshAt || '') === refreshAtNext
+          && region.innerHTML === replacement.innerHTML;
+        if (unchanged) return;
+        domChanged = true;
+        if ("open" in region) region.open = replacement.open;
         const active = document.activeElement;
         const samePrivacy = region.dataset.calendarShowTitle === replacement.dataset.calendarShowTitle
           && region.dataset.calendarShowTime === replacement.dataset.calendarShowTime;
@@ -222,8 +236,10 @@
             panel.dispatchEvent(new CustomEvent('graf:calendar-series-refresh',{bubbles:true}));
           }
         });
-        region.dataset.calendarShowTitle = replacement.dataset.calendarShowTitle || '';
-        region.dataset.calendarShowTime = replacement.dataset.calendarShowTime || '';
+        region.dataset.calendarShowTitle = showTitleNext;
+        region.dataset.calendarShowTime = showTimeNext;
+        if (refreshAtNext) region.dataset.calendarUpcomingRefreshAt = refreshAtNext;
+        else delete region.dataset.calendarUpcomingRefreshAt;
         if (focusedLink && !seriesFocus?.isConnected) {
           const link = [...region.querySelectorAll("a[href]")]
             .find((item) => item.getAttribute("href") === focusedLink);
@@ -234,10 +250,14 @@
         const replacement = [...next.querySelectorAll("[data-calendar-source]")]
           .find((item) => item.dataset.calendarSource === source.dataset.calendarSource);
         if (!replacement) return;
-        source.dataset.state = replacement.dataset.state;
+        if (source.dataset.state !== replacement.dataset.state) {
+          source.dataset.state = replacement.dataset.state;
+          domChanged = true;
+        }
         const sync = source.querySelector("[data-calendar-mutation='sync'] button[type='submit']");
         const nextSync = replacement.querySelector("[data-calendar-mutation='sync'] button[type='submit']");
         if (sync && nextSync && sync.form?.dataset.state !== "submitting") {
+          if (sync.disabled !== nextSync.disabled || sync.textContent !== nextSync.textContent) domChanged = true;
           sync.disabled = nextSync.disabled;
           sync.setAttribute("aria-disabled", String(nextSync.disabled));
           sync.textContent = nextSync.textContent;
@@ -247,6 +267,7 @@
               ? "Календарь обновлен."
               : replacement.querySelector(".calendar-source-card__states")?.textContent?.trim() || "Проверьте состояние подключения.";
             delete sync.form.dataset.syncPending;
+            domChanged = true;
           }
         }
         const form = source.querySelector(".calendar-selection-form");
@@ -254,7 +275,10 @@
         if ((!form || (form.dataset.state === "pristine" && !form.contains(document.activeElement))) && Boolean(form) !== Boolean(nextForm)) {
           const pickerRegion = source.querySelector("[data-calendar-picker-region]");
           const nextPickerRegion = replacement.querySelector("[data-calendar-picker-region]");
-          if (pickerRegion && nextPickerRegion) pickerRegion.innerHTML = nextPickerRegion.innerHTML;
+          if (pickerRegion && nextPickerRegion && pickerRegion.innerHTML !== nextPickerRegion.innerHTML) {
+            pickerRegion.innerHTML = nextPickerRegion.innerHTML;
+            domChanged = true;
+          }
         }
         if (form && nextForm && form.dataset.state === "pristine" && !form.contains(document.activeElement)) {
           const picker = form.querySelector(".calendar-picker");
@@ -263,11 +287,16 @@
             picker.innerHTML = nextPicker.innerHTML;
             // Reset baseline after a provider catalog update, without replacing the form.
             form.dispatchEvent(new CustomEvent("calendar:baseline"));
+            domChanged = true;
           }
         }
       });
-      initCalendarSettings();
-      initSettingsFormState();
+      lastCalendarRefreshAt = Date.now();
+      if (domChanged) {
+        initCalendarSettings();
+        initSettingsFormState();
+        window.GRAFSettings?.init?.();
+      }
       document.querySelectorAll("[data-calendar-refresh-status]").forEach((status) => { status.hidden = true; });
     } catch (_) {
       document.querySelectorAll("[data-calendar-refresh-status]").forEach((status) => {
@@ -287,7 +316,7 @@
     if (!calendarRefreshListenersReady) {
       calendarRefreshListenersReady = true;
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) void refreshCalendarDisplay();
+        if (!document.hidden && Date.now() - lastCalendarRefreshAt >= 5000) void refreshCalendarDisplay();
       });
       window.addEventListener("online", () => { void refreshCalendarDisplay(); });
     }

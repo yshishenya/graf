@@ -2016,7 +2016,11 @@ def recording_display_title(
         meeting.local_recording_id or ""
     ):
         return "Загруженная запись"
-    return _generated_recording_title(meeting) or "Запись без названия"
+    return (
+        _generated_recording_title(meeting) or "Запись без названия"
+        if include_recording_time
+        else "Запись без названия"
+    )
 
 
 def _authoritative_title(title: str) -> str:
