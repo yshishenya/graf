@@ -1,5 +1,4 @@
 import json
-import re
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 
@@ -288,6 +287,8 @@ def test_public_landing_uses_fingerprinted_local_assets(client) -> None:
     for asset in (
         "landing.css",
         "landing.js",
+        "graf-hero-packshot.png",
+        "graf-hero-packshot-mobile.png",
         "graf-recording-landing.png",
         "graf-transcript-landing.png",
         "graf-transcript-landing-mobile.png",
@@ -504,15 +505,14 @@ def test_public_download_page_names_no_numbers_without_proof(client, monkeypatch
     assert "МБ" not in response.text and "КБ" not in response.text
 
 
-def test_public_landing_hero_shows_a_product_illustration(client) -> None:
+def test_public_landing_hero_shows_product_packshot(client) -> None:
     response = client.get("/")
 
     assert response.status_code == 200
     assert response.text.count("data-hero-product") == 1
-    assert re.search(r'role="img"\s+aria-label="Иллюстрация окна GRAF', response.text)
-    assert "Иллюстрация, а не снимок экрана" in response.text
-    for copy in ("Итоги", "Расшифровка", "Следующие действия", "Источник: 02:10"):
-        assert copy in response.text
+    assert "/static/public/graf-hero-packshot.png?v=" in response.text
+    assert "/static/public/graf-hero-packshot-mobile.png?v=" in response.text
+    assert "Название встречи, участники и задачи вымышлены." in response.text
 
 
 def test_public_legal_and_discovery_routes_are_available(client) -> None:
