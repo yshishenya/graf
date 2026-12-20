@@ -6,6 +6,8 @@
   const panel = root.querySelector('[data-notification-panel]');
   const heading = panel.querySelector('h2');
   const dot = root.querySelector('[data-notification-dot]');
+  const readAll = panel.querySelector('[data-notification-read-all]');
+  const unreadCountEl = panel.querySelector('[data-notification-unread-count]');
   const list = panel.querySelector('[data-notification-items]');
   const status = panel.querySelector('[data-notification-status]');
   const more = panel.querySelector('[data-notification-more]');
@@ -16,6 +18,7 @@
   const mobileMedia = window.matchMedia('(max-width: 980px)');
   const syncLocation = () => {
     const target = mobileNav && mobileMedia.matches ? mobileNav : sidebarFoot;
+    if (!target) return;
     const profile = target.querySelector('[data-profile-menu-root]');
     target.insertBefore(root, profile);
   };
@@ -59,90 +62,198 @@
         body:new URLSearchParams({revision:String(pending.revision)})
       });
       if (response.ok && !response.redirected && root.isConnected) await load(false, true);
-    } catch (_) { /* An unconfirmed read remains available through “Просмотрено”. */ }
+    } catch (_) { /* An unconfirmed read remains available through the check button. */ }
   };
-  let filter = 'important', next = null, epoch = 0, scopeEpoch = 0, controller = null, pageCount = 1;
-  const setDot = value => {
-    dot.hidden = !value;
-    bell.setAttribute('aria-label', value ? 'Уведомления: есть новое важное' : 'Уведомления');
+  let filter = 'unread', next = null, epoch = 0, scopeEpoch = 0, controller = null, pageCount = 1;
+  const setUnreadState = (count, hasAction) => {
+    const safeCount = Number.isFinite(count) && count > 0 ? count : 0;
+    const label = safeCount >= 10 ? '9+' : String(safeCount);
+    dot.hidden = safeCount === 0;
+    dot.textContent = safeCount ? label : '';
+    dot.dataset.tone = hasAction ? 'action' : 'default';
+    if (unreadCountEl) {
+      unreadCountEl.hidden = safeCount === 0;
+      unreadCountEl.textContent = safeCount ? label : '';
+    }
+    if (readAll) {
+      readAll.hidden = safeCount === 0;
+      readAll.disabled = false;
+    }
+    bell.setAttribute(
+      'aria-label',
+      safeCount ? `Уведомления: ${label} непрочитанных` : 'Уведомления'
+    );
   };
   const clear = () => {
-    epoch++; scopeEpoch++; controller?.abort(); list.replaceChildren(); setDot(false);
+    epoch++; scopeEpoch++; controller?.abort(); list.replaceChildren(); setUnreadState(0, false);
     next = null; more.hidden = true; pageCount = 1; status.textContent = '';
   };
   const close = (restore = false) => { panel.hidden = true; bell.setAttribute('aria-expanded', 'false'); if (restore) bell.focus(); };
   const text = (tag, value) => { const node = document.createElement(tag); node.textContent = value; return node; };
   bell.setAttribute('aria-controls', panel.id); bell.setAttribute('aria-expanded', 'false');
+  const iconFor = key => {
+    const template = panel.querySelector(`[data-notification-icon="${key}"]`);
+    return template?.content?.firstElementChild?.cloneNode(true) || null;
+  };
+  const startOfDay = value => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  const groupFor = isoString => {
+    const date = new Date(isoString);
+    if (!Number.isFinite(date.getTime())) return 'Ранее';
+    const diffDays = Math.round((startOfDay(new Date()) - startOfDay(date)) / 86400000);
+    if (diffDays <= 0) return 'Сегодня';
+    if (diffDays === 1) return 'Вчера';
+    return 'Ранее';
+  };
+  const relativeTime = date => {
+    const now = new Date();
+    const diffMin = Math.floor((now.getTime() - date.getTime()) / 60000);
+    if (diffMin >= 0 && diffMin < 1) return 'сейчас';
+    if (diffMin >= 1 && diffMin < 60) return `${diffMin} мин`;
+    const diffDays = Math.round((startOfDay(now) - startOfDay(date)) / 86400000);
+    if (diffDays === 0) return `${Math.max(1, Math.floor(diffMin / 60))} ч`;
+    if (diffDays === 1) return 'вчера';
+    return date.toLocaleString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '');
+  };
   const cardFor = item => {
     const url = new URL(item.href, location.origin);
     if (url.origin !== location.origin || !/^\/(meetings|shared-meetings)\/[0-9a-f-]+$/.test(url.pathname)) return null;
-    const card = text('article', ''); card.className = 'notification-card';
-    card.dataset.id = item.id; card.dataset.content = JSON.stringify(item);
-    card.append(text('h3', item.title), text('p', item.meeting_title), text('p', item.body));
-    const date = new Date(item.updated_at);
-    if (Number.isFinite(date.getTime())) {
-      const time = text('time', date.toLocaleString('ru-RU', {day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}));
-      time.dateTime = item.updated_at; card.append(time);
-    }
-    if (item.personal) card.append(text('p', 'Лично вам'));
-    if (item.resolved) card.append(text('p', 'Проблема решена'));
-    const link = text('a', 'Открыть встречу'); link.href = (embedded && url.pathname.startsWith('/meetings/') ? '/desktop' : '') + url.pathname + url.search; card.append(link);
+    const isComment = item.kind === 'mentioned' || (item.personal && (url.searchParams.has('comment_id') || /упомян/i.test(item.title || '')));
+    const isAction = Boolean(item.requires_action && !item.resolved);
+    const tone = isAction ? 'action' : (item.resolved || item.kind === 'result_ready') ? 'resolved' : item.personal ? 'personal' : 'ready';
+    const iconKey = isAction ? 'action' : (item.resolved || item.kind === 'result_ready') ? 'resolved' : isComment ? 'comment' : item.personal ? 'share' : 'ready';
+    const row = text('article', ''); row.className = 'notification-row';
+    row.dataset.id = item.id; row.dataset.content = JSON.stringify(item);
+    row.dataset.tone = tone; row.dataset.unseen = String(Boolean(item.unseen));
+    const link = text('a', ''); link.className = 'notification-row__link';
+    link.href = (embedded && url.pathname.startsWith('/meetings/') ? '/desktop' : '') + url.pathname + url.search;
     link.onclick = event => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       try {
         sessionStorage.removeItem(openedNoticeKey);
-        if (item.unseen && csrf && card.isConnected) sessionStorage.setItem(openedNoticeKey, JSON.stringify({
-          id:item.id, revision:item.revision, target:link.pathname + link.search, createdAt:Date.now(), csrf
+        if (item.unseen && csrf && row.isConnected) sessionStorage.setItem(openedNoticeKey, JSON.stringify({
+          id: item.id, revision: item.revision, target: link.pathname + link.search, createdAt: Date.now(), csrf
         }));
       } catch (_) { /* Navigation remains available when storage is disabled. */ }
     };
-    if (item.requires_action && item.unseen) {
-      const read = text('button', 'Просмотрено'); read.type = 'button';
+    const badge = text('span', '');
+    badge.className = `notification-card__icon notification-card__icon--${tone}`;
+    badge.setAttribute('aria-hidden', 'true');
+    const icon = iconFor(iconKey);
+    if (icon) badge.append(icon);
+    const content = text('span', ''); content.className = 'notification-row__content';
+    const head = text('span', ''); head.className = 'notification-row__head';
+    const title = text('strong', item.title); title.className = 'notification-row__title';
+    head.append(title);
+    const meta = text('span', ''); meta.className = 'notification-row__meta';
+    const date = new Date(item.updated_at);
+    if (Number.isFinite(date.getTime())) {
+      const time = text('time', relativeTime(date));
+      time.dateTime = item.updated_at;
+      time.title = date.toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      meta.append(time);
+    }
+    if (item.unseen) {
+      const unseenDot = text('span', ''); unseenDot.className = 'notification-row__dot';
+      unseenDot.setAttribute('aria-label', 'Непрочитанное');
+      meta.append(unseenDot);
+    }
+    head.append(meta);
+    const sub = text('span', isAction ? `${item.meeting_title} · ${item.body}` : item.meeting_title);
+    sub.className = 'notification-row__sub';
+    content.append(head, sub);
+    link.append(badge, content);
+    row.append(link);
+    if (item.unseen) {
+      const read = text('button', ''); read.type = 'button';
+      read.className = 'notification-row__ack';
+      read.setAttribute('aria-label', 'Отметить прочитанным');
+      read.title = 'Отметить прочитанным';
+      const checkIcon = iconFor('check');
+      if (checkIcon) read.append(checkIcon);
       read.onclick = async () => {
         const scope = scopeEpoch; read.disabled = true;
         try {
           const response = await fetch('/api/v1/notifications/' + item.id + '/read', {
-            method:'POST', credentials:'same-origin', headers:{Accept:'application/json','X-CSRF-Token':csrf},
-            body:new URLSearchParams({revision:String(item.revision)})
+            method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'X-CSRF-Token': csrf },
+            body: new URLSearchParams({ revision: String(item.revision) })
           });
-          if (scope !== scopeEpoch || !card.isConnected) return;
-          if (response.redirected || [401,403,404,410].includes(response.status)) {
+          if (scope !== scopeEpoch || !row.isConnected) return;
+          if (response.redirected || [401, 403, 404, 410].includes(response.status)) {
             clear();
             status.textContent = 'Доступ изменился. Откройте уведомления заново.';
-            heading.focus({preventScroll:true});
+            heading.focus({ preventScroll: true });
             return;
           }
           if (!response.ok) throw new Error('read_failed');
-          link.focus({preventScroll:true}); await load();
+          heading.focus({ preventScroll: true });
+          await load();
         } catch (_) {
-          if (scope === scopeEpoch && card.isConnected) { status.textContent = 'Не удалось сохранить просмотр. Повторите попытку.'; read.disabled = false; }
+          if (scope === scopeEpoch && row.isConnected) {
+            status.textContent = 'Не удалось отметить прочитанным. Повторите.';
+            read.disabled = false;
+          }
         }
-      }; card.append(read);
-    } else if (item.requires_action) card.append(text('p', 'Просмотрено · Требует действия'));
-    return card;
+      };
+      row.append(read);
+    }
+    return row;
   };
+  const allowedGroups = new Set(['Сегодня', 'Вчера', 'Ранее']);
   // Revalidate every loaded page and reuse unchanged nodes, preserving keyboard focus.
   const render = items => {
     const existing = new Map(Array.from(list.children).map(node => [node.dataset.id, node]));
     const keep = new Set();
+    const activeEl = document.activeElement;
     let index = 0;
+    let lastGroup = '';
     for (const item of items) {
+      if (keep.has(item.id)) continue;
       const old = existing.get(item.id);
       const node = old?.dataset.content === JSON.stringify(item) ? old : cardFor(item);
-      if (!node || keep.has(item.id)) continue;
+      if (!node) continue;
+      const group = allowedGroups.has(item.date_group) ? item.date_group : groupFor(item.updated_at);
+      if (group !== lastGroup) {
+        lastGroup = group;
+        const gid = 'group:' + group;
+        if (!keep.has(gid)) {
+          keep.add(gid);
+          let header = existing.get(gid);
+          if (!header) {
+            header = text('h3', group);
+            header.className = 'notification-group__label';
+            header.dataset.id = gid;
+          }
+          const position = list.children[index] || null;
+          if (header !== position) list.insertBefore(header, position);
+          index++;
+        }
+      }
       keep.add(item.id);
-      const hadFocus = old?.contains(document.activeElement);
+      const hadFocus = old?.contains(activeEl);
       const position = list.children[index] || null;
       if (node !== position) list.insertBefore(node, position);
       index++;
-      if (old && old !== node) { old.remove(); if (hadFocus) node.querySelector('a').focus({preventScroll:true}); }
+      if (old && old !== node) { old.remove(); if (hadFocus) node.querySelector('a')?.focus({ preventScroll: true }); }
+      else if (hadFocus && activeEl && document.activeElement !== activeEl) { activeEl.focus({ preventScroll: true }); }
     }
     Array.from(list.children).forEach(node => {
-      if (!keep.has(node.dataset.id)) { const focused = node.contains(document.activeElement); node.remove(); if (focused) heading.focus({preventScroll:true}); }
+      if (!keep.has(node.dataset.id)) { const focused = node.contains(document.activeElement); node.remove(); if (focused) heading.focus({ preventScroll: true }); }
     });
-    if (!keep.size) list.append(text('p', filter === 'important'
-      ? 'Сейчас ничего не требует вашего действия. Готовые результаты — в списке встреч и истории.'
-      : 'Здесь появятся готовые результаты и встречи, которыми с вами поделились.'));
+    if (!items.length) {
+      const empty = text('div', '');
+      empty.className = 'notification-empty';
+      if (filter === 'unread') {
+        const iconWrap = text('span', '');
+        iconWrap.className = 'notification-empty__icon';
+        iconWrap.setAttribute('aria-hidden', 'true');
+        const check = iconFor('check');
+        if (check) iconWrap.append(check);
+        empty.append(iconWrap, text('strong', 'Все прочитано'), text('p', 'Новые итоги, упоминания и сбои появятся здесь.'));
+      } else {
+        empty.append(text('strong', 'Пока нет уведомлений'), text('p', 'Здесь появятся готовые итоги, упоминания и встречи, которыми с вами поделились.'));
+      }
+      list.append(empty);
+    }
   };
   const load = async (append = false, background = false) => {
     const generation = ++epoch;
@@ -152,15 +263,17 @@
     try {
       const items = []; let cursor = null, data, fetched = 0;
       do {
-        const params = new URLSearchParams({filter: panel.hidden ? 'important' : filter, limit: panel.hidden ? '1' : '30'});
+        const params = new URLSearchParams({ filter: panel.hidden ? 'unread' : filter, limit: panel.hidden ? '1' : '30' });
         if (cursor) params.set('cursor', cursor);
-        const response = await fetch('/api/v1/notifications?' + params, {credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{Accept:'application/json'}});
+        const response = await fetch('/api/v1/notifications?' + params, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal, headers: { Accept: 'application/json' } });
         if (!response.ok || response.redirected) throw new Error('unavailable');
         data = await response.json();
         if (generation !== epoch) return;
         items.push(...data.items); cursor = data.next_cursor; fetched++;
       } while (!panel.hidden && cursor && fetched < wanted);
-      setDot(data.has_unseen_action_required); status.textContent = '';
+      const count = typeof data.unread_count === 'number' ? data.unread_count : (data.has_unseen_action_required ? 1 : 0);
+      setUnreadState(count, Boolean(data.has_unseen_action_required));
+      status.textContent = '';
       if (!panel.hidden) { render(items); next = cursor; pageCount = fetched; more.hidden = !next; }
     } catch (error) {
       if (generation !== epoch || error.name === 'AbortError') return;
@@ -168,16 +281,43 @@
       clear();
       if (!panel.hidden) {
         status.textContent = 'Не удалось проверить уведомления.';
-        const retry = text('button', 'Повторить'); retry.type = 'button'; retry.onclick = () => load(); list.append(retry);
-        if (!panel.contains(document.activeElement)) heading.focus({preventScroll:true});
+        const retry = text('button', 'Повторить'); retry.type = 'button'; retry.className = 'button quiet notification-panel__retry'; retry.onclick = () => load(); list.append(retry);
+        if (!panel.contains(document.activeElement)) heading.focus({ preventScroll: true });
       }
     }
   };
+  if (readAll) {
+    readAll.onclick = async () => {
+      const scope = scopeEpoch;
+      readAll.disabled = true;
+      try {
+        const response = await fetch('/api/v1/notifications/read-all', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { Accept: 'application/json', 'X-CSRF-Token': csrf }
+        });
+        if (scope !== scopeEpoch) return;
+        if (response.redirected || [401, 403, 404, 410].includes(response.status)) {
+          clear();
+          status.textContent = 'Доступ изменился. Откройте уведомления заново.';
+          heading.focus({ preventScroll: true });
+          return;
+        }
+        if (!response.ok) throw new Error('read_all_failed');
+        heading.focus({ preventScroll: true });
+        await load();
+      } catch (_) {
+        if (scope === scopeEpoch) {
+          status.textContent = 'Не удалось отметить все прочитанными.';
+          readAll.disabled = false;
+        }
+      }
+    };
+  }
   bell.onclick = event => {
     event.preventDefault(); if (!panel.hidden) { close(true); return; }
-    clear(); filter = 'important';
+    clear(); filter = 'unread';
     panel.querySelectorAll('[data-notification-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.notificationFilter === filter)));
-    panel.hidden = false; bell.setAttribute('aria-expanded','true'); positionPanel(); heading.focus({preventScroll:true}); load();
+    panel.hidden = false; bell.setAttribute('aria-expanded', 'true'); positionPanel(); heading.focus({ preventScroll: true }); load();
   };
   panel.querySelector('[data-notification-close]').onclick = () => close(true);
   panel.querySelectorAll('[data-notification-filter]').forEach(button => button.onclick = () => {
@@ -188,7 +328,13 @@
   more.onclick = () => load(true);
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); close(true); event.stopPropagation(); } });
   document.addEventListener('click', event => { if (!root.contains(event.target) && !panel.contains(event.target)) close(); });
-  window.addEventListener('resize', () => { if (!panel.hidden) close(panel.contains(document.activeElement)); });
+  let lastMobile = mobileMedia.matches;
+  window.addEventListener('resize', () => {
+    const isMobile = mobileMedia.matches;
+    if (panel.hidden) { lastMobile = isMobile; return; }
+    if (isMobile !== lastMobile) { lastMobile = isMobile; close(panel.contains(document.activeElement)); return; }
+    positionPanel();
+  });
   document.addEventListener('scroll', event => { if (!panel.hidden && !panel.contains(event.target)) positionPanel(); }, true);
   document.addEventListener('visibilitychange', () => { clear(); if (!document.hidden) load(); });
   window.addEventListener('pageshow', () => { clear(); load(); consumeOpenedNotice(); });

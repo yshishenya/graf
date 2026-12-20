@@ -30,7 +30,6 @@ template<class String> struct BasicLocalProblemProjection {
     bool fresh = false; // problem updated in [now-300s, now], with strict age <300s
     std::uint64_t occurredAtMs = 0; // oldest known non-future row time; capture-only: now
 };
-using LocalProblemProjection = BasicLocalProblemProjection<std::string>;
 using ProtectedLocalProblemProjection = BasicLocalProblemProjection<CustodyString>;
 
 // Pure, no claims/history/UI. Caller supplies only current-generation native
@@ -39,21 +38,32 @@ using ProtectedLocalProblemProjection = BasicLocalProblemProjection<CustodyStrin
 // reads supply no rows; absence from the returned vector is always unknown.
 // Resolution requires a nonempty, fully owned, all-uploaded session in a complete
 // queue, with no current capture blocker. Retry/auth recovery alone is unknown.
-[[nodiscard]] std::vector<LocalProblemProjection> projectLocalRecordingProblems(
-    const LocalProblemContext& currentContext, const LocalProblemContext& queueContext,
-    const std::vector<UploadCustodyItem>& items, bool queueComplete,
-    const std::optional<CurrentCaptureProblem>& capture, std::uint64_t nowMs);
-
-// Same classification, charged intermediate/output storage. The input remains
-// borrowed for this call; returned identities own their bytes, not native leases.
+// Charged intermediate/output storage: the input remains borrowed for this call;
+// returned identities own their bytes, not native leases.
 [[nodiscard]] CustodyVector<ProtectedLocalProblemProjection> projectProtectedLocalRecordingProblems(
     const LocalProblemContext& currentContext, const LocalProblemContext& queueContext,
     const CustodyVector<BasicUploadCustodyItem<CustodyString, CustodyString>>& items, bool queueComplete,
     const std::optional<CurrentCaptureProblem>& capture, std::uint64_t nowMs);
 
+// Meeting platform inferred strictly from a validated HTTPS join URL host (no fragments).
+// Independent clean-room geometric glyphs are drawn without copying third-party assets.
+enum class MeetingService {
+    generic,
+    googleMeet,
+    zoom,
+    teams,
+    telemost,
+    konturTalk,
+    telegram,
+    mtsLink,
+    saluteJazz,
+};
+
 struct NotificationPreferences {
     bool reminders = true;
     bool showTitles = false;
+    bool showShortRecordings = true;
+    bool showSummaryReady = true;
     bool sound = false;
     int offsetMinutes = 1;
     bool quiet = false;
@@ -77,6 +87,10 @@ struct NotificationPreferenceStore {
     // or expiry exists; true means the removal/absence was verified.
     [[nodiscard]] bool resolveProblem(std::string_view origin, std::string_view owner,
         std::string_view workspace, std::string_view incidentIdentity) const;
+    // Durable per-session dedup for summary ready/failed notices with bounded eviction
+    // (keeps newest 192 entries when reaching 256, never drops the whole map).
+    [[nodiscard]] bool claimSummaryOutcome(std::string_view origin, std::string_view owner,
+        std::string_view workspace, std::string_view sessionId, std::string_view status, double now) const;
     [[nodiscard]] static NotificationPreferenceStore native();
 };
 
@@ -111,9 +125,6 @@ public:
     void invalidateUpcoming() noexcept { upcomingAvailable_ = false; recordSnapshotRequestedAt_.reset(); }
     [[nodiscard]] bool update(CalendarReminderSnapshot snapshot, std::uint64_t epoch,
         std::optional<std::chrono::steady_clock::time_point> requestedAt = std::nullopt);
-    // Separate from the F277 card. No action is granted by this projection.
-    [[nodiscard]] std::vector<CalendarReminderEvent> recordCandidates(double now, bool recording,
-        std::chrono::steady_clock::time_point steadyNow) const;
     [[nodiscard]] std::optional<CalendarReminderSnapshot> upcoming() const;
     // Frozen menu identity, not card eligibility or launch/capture authority.
     [[nodiscard]] bool upcomingCurrent(const CalendarReminderEvent&, std::uint64_t epoch, double now) const;
@@ -133,6 +144,7 @@ public:
     [[nodiscard]] static double deadline(const CalendarReminderEvent& event, int offsetMinutes = 1);
     [[nodiscard]] static bool eligible(const CalendarReminderEvent& event, double now, bool recording, int offsetMinutes = 1);
     [[nodiscard]] static bool safeMeetingUrl(std::string_view url);
+    [[nodiscard]] static MeetingService detectService(std::string_view url);
 private:
     [[nodiscard]] const CalendarReminderEvent* currentEvent(const ReminderActionTarget&, double, bool, int) const;
     std::string owner_, workspace_, origin_;

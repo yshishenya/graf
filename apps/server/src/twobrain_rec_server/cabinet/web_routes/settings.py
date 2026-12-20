@@ -704,7 +704,7 @@ async def save_settings_notifications(
         response = await _render_settings(request, category="notifications",
             embedded=request.url.path.startswith("/desktop/"), tenant_scope=tenant_scope,
             principal=principal, db=db, notification_draft=draft,
-            notification="conflict")
+            notification="conflict" if exc.status == 409 else "invalid")
         response.status_code = exc.status
         return response
     return RedirectResponse("/settings/notifications?notification=saved", status_code=303)
@@ -1696,7 +1696,7 @@ async def save_embedded_settings_notifications(
         response = await _render_settings(request, category="notifications",
             embedded=request.url.path.startswith("/desktop/"), tenant_scope=tenant_scope,
             principal=principal, db=db, notification_draft=draft,
-            notification="conflict")
+            notification="conflict" if exc.status == 409 else "invalid")
         response.status_code = exc.status
         return response
     return RedirectResponse("/desktop/settings/notifications?notification=saved", status_code=303)

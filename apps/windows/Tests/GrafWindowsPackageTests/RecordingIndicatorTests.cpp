@@ -885,7 +885,7 @@ void testLocalNotificationSettingsWiring() {
     // installed Windows run. The model/bridge suites exercise persistence.
     const auto app = source("AppMain.cpp");
     const auto settings = section(app, "    void openNativeSettings()", "    void bindNotificationContext()");
-    for (const auto field : {"reminders", "showTitles", "sound", "quiet", "offsetMinutes"})
+    for (const auto field : {"reminders", "showTitles", "showShortRecordings", "showSummaryReady", "sound", "quiet", "offsetMinutes"})
         assert(settings.find(std::string("\"") + field + "\"") != std::string::npos);
     assert(settings.find("NotificationAction::test") != std::string::npos);
     assert(settings.find("AutomationLiveSetting::Polite") != std::string::npos);

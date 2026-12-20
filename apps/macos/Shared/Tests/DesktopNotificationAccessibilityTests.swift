@@ -66,7 +66,10 @@ final class DesktopNotificationAccessibilityTests: XCTestCase {
 
     func testSurfaceIncludingCloseHitRegionHasEightPointScreenMargin() throws {
         try F277CardTestSupport.requireScreen()
-        let presenter = DesktopNotificationCardPresenter()
+        // Disable automatic ticks/entrance slide-in so this checks the resting frame on the real screen.
+        var environment = NotificationCardEnvironment()
+        environment.automaticallyTicks = false
+        let presenter = DesktopNotificationCardPresenter(environment: environment)
         defer { presenter.dismiss() }
         presenter.present(F277CardTestSupport.prompt(), onAction: { _ in })
         let window = try XCTUnwrap(presenter.window)
@@ -84,7 +87,8 @@ final class DesktopNotificationAccessibilityTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(try contrast(DesktopNotificationCardView.primaryText(dark: dark), background), 4.5)
             XCTAssertGreaterThanOrEqual(try contrast(DesktopNotificationCardView.secondaryText(dark: dark), background), 4.5)
             XCTAssertGreaterThanOrEqual(try contrast(.white, DesktopNotificationCardView.accent(dark: dark)), 4.5)
-            XCTAssertGreaterThanOrEqual(try contrast(DesktopNotificationCardView.cardBorder(dark: dark), background), 3)
+            // Elevated card edges are shadow-separated (exempt from WCAG 1.4.11); interactive checkboxes require >= 3:1.
+            XCTAssertGreaterThanOrEqual(try contrast(DesktopNotificationCardView.checkboxBorder(dark: dark), background), 3)
         }
     }
 

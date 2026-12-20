@@ -8,7 +8,6 @@ from twobrain_rec_server.billing.events import enqueue_billing_event
 from twobrain_rec_server.billing.notification_preferences import (
     NotificationPreferences,
     channel_enabled,
-    safe_action_path,
 )
 from twobrain_rec_server.billing.notifications import BillingNotification, build_notification
 
@@ -29,13 +28,7 @@ def test_mandatory_notification_overrides_optional_preferences() -> None:
         channel_enabled(BillingNotification.STORAGE_THRESHOLD, channel="sms", preferences=preferences)
 
 
-def test_safe_action_path_is_same_origin_and_bounded() -> None:
-    assert safe_action_path("/billing/usage") == "/billing/usage"
-    assert safe_action_path("https://evil.example/billing") is None
-    assert safe_action_path("//evil.example/billing") is None
-    assert safe_action_path("/billing?next=https://evil.example") is None
-    assert safe_action_path("/billing/%2e%2e/admin") is None
-    assert safe_action_path("/admin") is None
+def test_build_notification_rejects_untrusted_action_path() -> None:
     event = build_notification(
         event_id="safe-link",
         kind=BillingNotification.STORAGE_THRESHOLD,

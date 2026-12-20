@@ -18,6 +18,13 @@ struct UpcomingMeetingRow {
             a.label == b.label && a.enabled == b.enabled;
     }
 };
+struct SummaryOutcomeObservation {
+    std::string sessionId;
+    std::string meetingId;
+    std::string title;
+    std::optional<std::string> summaryStatus;
+    std::optional<std::string> deletionState;
+};
 // UI-thread coordination. AppMain supplies fresh, account-bound calendar reads
 // before completing a user action; the model never grants capture authority.
 class MeetingReminderPresenter final {
@@ -43,15 +50,23 @@ public:
     [[nodiscard]] bool upcomingCurrent(const CalendarReminderEvent& event, std::uint64_t epoch, double now) const {
         return model_.upcomingCurrent(event, epoch, now);
     }
-    void reconcile(double now, RecordingNoticePresenter::Clock::time_point steadyNow, bool recording);
+    void reconcile(double now, RecordingNoticePresenter::Clock::time_point steadyNow, bool recording,
+        std::string_view preferredZone = {});
+    // Tracks explicit pending -> available/failed transitions of summary status
+    // (ignores nullopt so launch never spams) and retires cards immediately on deletion.
+    void observeSummaryOutcomes(const std::vector<SummaryOutcomeObservation>& observations,
+        double now, RecordingNoticePresenter::Clock::time_point steadyNow);
+    void reconcileSummaries(double now, RecordingNoticePresenter::Clock::time_point steadyNow);
     [[nodiscard]] std::string settings(const NativeSettingsBridge::NotificationRequest& request,
-        double now, RecordingNoticePresenter::Clock::time_point steadyNow, bool recording);
+        double now, RecordingNoticePresenter::Clock::time_point steadyNow, bool recording,
+        std::string_view preferredZone = {});
     [[nodiscard]] std::optional<CalendarReminderEvent> completeAction(const ReminderActionTarget& target,
         NoticeAction action, double now, bool recording);
     // Native applicability only, no URL/launch authority or worker completion.
     [[nodiscard]] std::optional<RecordingNoticePresenter::Clock::time_point> pendingActionExpiry(
         const ReminderActionTarget&, NoticeAction, double now, bool recording) const;
-    void failAction(const ReminderActionTarget&, NoticeAction, CalendarJoinReason, double now, bool recording);
+    void failAction(const ReminderActionTarget&, NoticeAction, CalendarJoinReason, double now, bool recording,
+        std::string_view preferredZone = {});
     [[nodiscard]] bool handoffRecordingCurrent(const ReminderActionTarget&, double now, bool recording) const;
     [[nodiscard]] std::uint64_t epoch() const { return model_.epoch(); }
     [[nodiscard]] const std::string& owner() const { return model_.owner(); }
@@ -62,8 +77,16 @@ public:
     // Native integration plays one optional sound here; never called for a
     // refresh, preview, quiet mode, blocked surface or active capture.
     std::function<void()> onMeetingPresented;
+    std::function<void(std::string meetingId)> onOpenRecordingRequested;
+    std::function<void()> onPreferencesChanged;
 private:
+    struct PendingSummary {
+        std::string id, sessionId, meetingId, title;
+        RecordingNoticePresenter::Clock::time_point expires, occurredAt;
+        bool isFailure = false;
+    };
     void retirePresented(bool completingHandoff = false);
+    void handleHideShortRecordings();
     RecordingNoticePresenter& card_;
     NotificationPreferenceStore store_;
     MeetingReminderModel model_;
@@ -75,5 +98,8 @@ private:
     RecordingNoticePresenter::Clock::time_point presentedSteadyDeadline_{};
     std::optional<RecordingNoticePresenter::Clock::time_point> failedJoinUntil_;
     std::wstring joinFailure_;
+    std::map<std::string, bool> seenPendingSummaries_;
+    std::map<std::string, PendingSummary> pendingSummaries_;
+    std::optional<PendingSummary> activeSummary_;
 };
 } // namespace graf::windows

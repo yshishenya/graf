@@ -142,30 +142,6 @@ public enum BrowserMeetingPageState: String, Codable, Hashable, Sendable {
     case unknown
 }
 
-public enum MeetingDetectionCalendarJoinIntentSource: String, Codable, Sendable {
-    case calendarJoinPrompt = "calendar_join_prompt"
-    case calendarRecordPrompt = "calendar_record_prompt"
-}
-
-public struct MeetingDetectionCalendarJoinIntentHint: Codable, Equatable, Sendable {
-    public let serviceFamily: String
-    public let source: MeetingDetectionCalendarJoinIntentSource
-    public let matchingEventCount: Int
-    public let isAmbiguous: Bool
-
-    public init(
-        serviceFamily: String,
-        source: MeetingDetectionCalendarJoinIntentSource,
-        matchingEventCount: Int,
-        isAmbiguous: Bool = false
-    ) {
-        self.serviceFamily = serviceFamily
-        self.source = source
-        self.matchingEventCount = matchingEventCount
-        self.isAmbiguous = isAmbiguous
-    }
-}
-
 public enum BrowserMeetingServiceFamilyResolver {
     public static func serviceFamily(for url: URL) -> String? {
         guard let host = url.host?.lowercased() else {

@@ -294,8 +294,16 @@ public struct CaptureControlView: View {
     }
 
     public static func storageWarningText(for risk: LocalBufferRiskState?) -> String? {
-        guard risk == .warning else { return nil }
-        return "Запись разрешена, но старые локальные записи скоро нужно будет удалить. Освободите место на Mac."
+        switch risk {
+        case .warning:
+            return "Запись разрешена, но старые локальные записи скоро нужно будет удалить. Освободите место на Mac."
+        case .critical:
+            return "На Mac почти не осталось места. Освободите диск, чтобы новая запись могла начаться."
+        case .mustDegradeOrStop:
+            return "Недостаточно безопасного места на Mac для новой записи. Освободите диск."
+        case .healthy, .none:
+            return nil
+        }
     }
 
     public static func readinessSummary(for status: DesktopPermissionOnboardingStatus) -> String? {

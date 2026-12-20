@@ -4,7 +4,7 @@ import hashlib
 import json
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -272,15 +272,14 @@ async def sync_mentions(db, meeting, row, mentions):
                 requires_action=False,
                 created_at=now,
                 updated_at=now,
+                expires_at=now + timedelta(days=30),
             )
             db.add(notice)
-        else:
+        elif notice.source_revision != str(row.version):
             notice.revision += 1
             notice.source_revision = str(row.version)
             notice.updated_at = now
-        from datetime import timedelta
-
-        notice.expires_at = now + timedelta(days=30)
+            notice.expires_at = now + timedelta(days=30)
     await db.flush()
 
 

@@ -44,16 +44,23 @@ std::wstring wide(std::string_view value) {
     return result;
 #endif
 }
-std::wstring startText(double instant) {
-    const auto time = static_cast<std::time_t>(instant); std::tm local{};
-#ifdef _WIN32
-    if (localtime_s(&local, &time) != 0) return L"Встреча скоро начнется";
-#else
-    if (!localtime_r(&time, &local)) return L"Встреча скоро начнется";
-#endif
-    wchar_t formatted[32]{};
-    std::wcsftime(formatted, 32, L"Начало в %H:%M", &local);
-    return formatted;
+bool blankTitle(std::wstring_view value) noexcept {
+    // Match Mac's whitespace-only empty title without a process-global locale.
+    return value.find_first_not_of(
+        L" \t\r\n\v\f\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000") == std::wstring_view::npos;
+}
+std::wstring startText(double instant, double endsAt, double now, std::string_view preferredZone) {
+    const auto formatted = MeetingReminderPresenter::upcomingTime(instant, preferredZone);
+    if (std::isfinite(now) && std::isfinite(endsAt) && now >= instant && now < endsAt) {
+        if (!formatted || formatted->empty()) return L"Идет сейчас";
+        return L"Идет сейчас · " + *formatted;
+    }
+    if (!formatted || formatted->empty()) return L"Встреча скоро начнется";
+    return L"Начало в " + *formatted;
+}
+bool isPendingSummaryStatus(std::string_view status) {
+    return status == "queued" || status == "generating" ||
+        status == "blocked_dependency" || status == "not_requested";
 }
 }
 std::optional<std::wstring> MeetingReminderPresenter::upcomingTime(double instant,
@@ -93,8 +100,13 @@ std::optional<std::wstring> MeetingReminderPresenter::upcomingTime(double instan
     return std::wstring(label);
 }
 MeetingReminderPresenter::MeetingReminderPresenter(RecordingNoticePresenter& card, NotificationPreferenceStore store)
-    : card_(card), store_(std::move(store)) {}
-MeetingReminderPresenter::~MeetingReminderPresenter() { retirePresented(); }
+    : card_(card), store_(std::move(store)) {
+    card_.onHideShortRecordings = [this] { handleHideShortRecordings(); };
+}
+MeetingReminderPresenter::~MeetingReminderPresenter() {
+    card_.onHideShortRecordings = {};
+    retirePresented();
+}
 std::optional<RecordingNoticePresenter::Clock::time_point> MeetingReminderPresenter::upcomingExpiry(
     double endsAt, double wallNow, RecordingNoticePresenter::Clock::time_point steadyNow) {
     using Clock = RecordingNoticePresenter::Clock;
@@ -122,10 +134,8 @@ std::optional<std::vector<UpcomingMeetingRow>> MeetingReminderPresenter::upcomin
         auto title = std::wstring(L"Встреча");
         if (snapshot->showUpcomingTitle && event.titleAvailable && event.title.size() <= 4096) {
             const auto decoded = wide(event.title);
-            // Match Mac's whitespace-only empty title without a process-global locale.
             if (event.title.empty() || !decoded.empty()) {
-                title = decoded.find_first_not_of(L" \t\r\n\v\f\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000") == std::wstring::npos
-                    ? L"Без названия" : decoded;
+                title = blankTitle(decoded) ? L"Без названия" : decoded;
             }
         }
         const bool enabled = model_.upcomingCurrent(event, model_.epoch(), now);
@@ -139,9 +149,18 @@ void MeetingReminderPresenter::bind(std::string owner, std::string workspace, st
     if (model_.epoch() == epoch) return;
     retainedCalendar_ = false;
     presented_.reset(); pendingAction_.reset(); failedJoinUntil_.reset(); joinFailure_.clear(); card_.resetContext();
-    preferences_ = store_.load(model_.owner()); card_.setQuiet(preferences_.quiet);
+    preferences_ = store_.load(model_.owner());
+    seenPendingSummaries_.clear(); pendingSummaries_.clear(); activeSummary_.reset();
+    card_.setQuiet(preferences_.quiet);
+    card_.setShowShortRecordings(preferences_.showShortRecordings);
+    card_.setShowSummaryReady(preferences_.showSummaryReady);
 }
-void MeetingReminderPresenter::invalidate() { model_.invalidate(); retainedCalendar_ = false; presented_.reset(); pendingAction_.reset(); failedJoinUntil_.reset(); joinFailure_.clear(); card_.resetContext(); preferences_ = {}; }
+void MeetingReminderPresenter::invalidate() {
+    model_.invalidate(); retainedCalendar_ = false; presented_.reset(); pendingAction_.reset();
+    failedJoinUntil_.reset(); joinFailure_.clear();
+    seenPendingSummaries_.clear(); pendingSummaries_.clear(); activeSummary_.reset();
+    card_.resetContext(); preferences_ = {};
+}
 void MeetingReminderPresenter::retirePresented(bool completingHandoff) {
     if (presented_) {
         CalendarReminderEvent event{}; event.eventId = presented_->eventId; event.startsAt = presented_->startsAt;
@@ -178,7 +197,8 @@ bool MeetingReminderPresenter::update(CalendarReminderSnapshot snapshot, std::ui
     else { failedJoinUntil_.reset(); joinFailure_.clear(); }
     return true;
 }
-void MeetingReminderPresenter::reconcile(double now, RecordingNoticePresenter::Clock::time_point steadyNow, bool recording) {
+void MeetingReminderPresenter::reconcile(double now, RecordingNoticePresenter::Clock::time_point steadyNow,
+    bool recording, std::string_view preferredZone) {
     card_.tick(steadyNow);
     if (model_.owner().empty()) return;
     if (!store_.pruneMeetingReceipts(model_.contextKey(), now) || !preferences_.reminders || preferences_.quiet) {
@@ -204,13 +224,15 @@ void MeetingReminderPresenter::reconcile(double now, RecordingNoticePresenter::C
     auto title = std::wstring(L"Встреча в календаре");
     if (preferences_.showTitles && event->titleAvailable) {
         title = wide(event->title);
-        if (title.find_first_not_of(L" \r\n\t") == std::wstring::npos) title = L"Без названия";
+        if (blankTitle(title)) title = L"Без названия";
     }
     NoticeContent content{NoticeKind::meeting, model_.dismissalKey(*event), std::move(title),
-        joinFailure_.empty() ? startText(event->startsAt) : joinFailure_, {}};
+        joinFailure_.empty() ? startText(event->startsAt, event->endsAt, now, preferredZone) : joinFailure_, {}};
+    content.service = event->meetingLinkPresent ? MeetingReminderModel::detectService(event->meetingUrl) : MeetingService::generic;
+    content.inProgress = std::isfinite(now) && now >= event->startsAt && now < event->endsAt;
     if (event->meetingLinkPresent && MeetingReminderModel::safeMeetingUrl(event->meetingUrl)) {
-        content.buttons = {{joinFailure_.empty() ? L"Подключиться" : L"Повторить подключение", NoticeAction::join},
-            {L"Подключиться и начать запись", NoticeAction::joinAndRecord}};
+        content.buttons = {{joinFailure_.empty() ? L"Открыть" : L"Повторить", NoticeAction::join},
+            {L"Открыть и записать", NoticeAction::joinAndRecord}};
     } else content.buttons = {{L"Начать запись", NoticeAction::record}};
     const auto target = model_.actionTarget(*event);
     const auto deadline = MeetingReminderModel::deadline(*event, preferences_.offsetMinutes);
@@ -244,7 +266,8 @@ void MeetingReminderPresenter::reconcile(double now, RecordingNoticePresenter::C
     }
 }
 std::string MeetingReminderPresenter::settings(const NativeSettingsBridge::NotificationRequest& request,
-    double now, RecordingNoticePresenter::Clock::time_point steadyNow, bool recording) {
+    double now, RecordingNoticePresenter::Clock::time_point steadyNow, bool recording,
+    std::string_view preferredZone) {
     using namespace NativeSettingsBridge;
     std::string message, error;
     const bool editable = !model_.owner().empty();
@@ -252,7 +275,21 @@ std::string MeetingReminderPresenter::settings(const NativeSettingsBridge::Notif
     else if (request.action == NotificationAction::set) {
         auto next = preferences_;
         if (!applyNotificationSetting(next, request) || !store_.save(next, model_.owner())) error = "Не сохранено. Действуют прежние настройки.";
-        else { preferences_ = next; card_.setQuiet(preferences_.quiet); message = "Сохранено на этом компьютере"; reconcile(now, steadyNow, recording); }
+        else {
+            preferences_ = next;
+            card_.setQuiet(preferences_.quiet);
+            card_.setShowShortRecordings(preferences_.showShortRecordings);
+            card_.setShowSummaryReady(preferences_.showSummaryReady);
+            if (preferences_.quiet) pendingSummaries_.clear();
+            else if (!preferences_.showSummaryReady) {
+                for (auto it = pendingSummaries_.begin(); it != pendingSummaries_.end();) {
+                    if (!it->second.isFailure) it = pendingSummaries_.erase(it); else ++it;
+                }
+            }
+            message = "Сохранено на этом компьютере";
+            reconcile(now, steadyNow, recording, preferredZone);
+            reconcileSummaries(now, steadyNow);
+        }
     } else if (request.action == NotificationAction::test) {
         if (card_.present({NoticeKind::preview, "preview", L"Проверка уведомлений GRAF", L"Так выглядит напоминание о встрече.", {}},
             steadyNow, steadyNow + std::chrono::seconds(6))) message = "Проверочное уведомление показано в правом верхнем углу.";
@@ -284,7 +321,7 @@ std::optional<RecordingNoticePresenter::Clock::time_point> MeetingReminderPresen
     return failedJoinUntil_ ? std::min(presentedSteadyDeadline_, *failedJoinUntil_) : presentedSteadyDeadline_;
 }
 void MeetingReminderPresenter::failAction(const ReminderActionTarget& target, NoticeAction action,
-    CalendarJoinReason reason, double now, bool recording) {
+    CalendarJoinReason reason, double now, bool recording, std::string_view preferredZone) {
     if (!pendingActionExpiry(target, action, now, recording)) return;
     if (reason == CalendarJoinReason::authRequired || reason == CalendarJoinReason::eventUnavailable ||
         reason == CalendarJoinReason::stale || reason == CalendarJoinReason::cancelled) { retirePresented(); return; }
@@ -293,10 +330,207 @@ void MeetingReminderPresenter::failAction(const ReminderActionTarget& target, No
     failedJoinUntil_ = failedJoinUntil_ ? std::min(*failedJoinUntil_, until) : until;
     joinFailure_ = reason == CalendarJoinReason::busy ? L"Подключение еще завершается. Повторите после завершения." :
         L"Не удалось подключиться. Повторите подключение или откройте календарь GRAF.";
-    reconcile(now, RecordingNoticePresenter::Clock::now(), recording);
+    reconcile(now, RecordingNoticePresenter::Clock::now(), recording, preferredZone);
 }
 bool MeetingReminderPresenter::handoffRecordingCurrent(const ReminderActionTarget& target, double now, bool recording) const {
     return !presented_ && !pendingAction_ && !card_.visible() && !card_.automaticPromptActive() &&
         preferences_.reminders && !preferences_.quiet && model_.matchesHandoffTarget(target, now, recording, preferences_.offsetMinutes);
+}
+
+void MeetingReminderPresenter::handleHideShortRecordings() {
+    if (model_.owner().empty()) return;
+    auto next = preferences_;
+    next.showShortRecordings = false;
+    // Match settings(): never lie about persistence if store_.save fails.
+    if (!store_.save(next, model_.owner())) {
+        if (onPreferencesChanged) onPreferencesChanged();
+        return;
+    }
+    preferences_ = next;
+    card_.setShowShortRecordings(false);
+    // Do not call reconcileSummaries synchronously inside cardProc/WM_COMMAND;
+    // onPreferencesChanged wakes AppMain's guarded reconciliation loop.
+    if (onPreferencesChanged) onPreferencesChanged();
+}
+
+void MeetingReminderPresenter::observeSummaryOutcomes(const std::vector<SummaryOutcomeObservation>& observations,
+    double now, RecordingNoticePresenter::Clock::time_point steadyNow) {
+    if (model_.owner().empty()) return;
+    std::map<std::string, bool> presentIds;
+    auto retireSession = [&](const std::string& sessionId) {
+        pendingSummaries_.erase("graf.local.summary-ready." + sessionId);
+        pendingSummaries_.erase("graf.local.summary-failed." + sessionId);
+        if (activeSummary_ && activeSummary_->sessionId == sessionId) {
+            const auto id = activeSummary_->id;
+            activeSummary_.reset();
+            if (card_.visible() && card_.id() == id) card_.invalidate();
+        }
+    };
+    for (const auto& obs : observations) {
+        if (obs.sessionId.empty()) continue;
+        presentIds[obs.sessionId] = true;
+        const bool deleted = obs.deletionState.has_value() && *obs.deletionState != "none";
+        if (deleted) {
+            seenPendingSummaries_.erase(obs.sessionId);
+            retireSession(obs.sessionId);
+            continue;
+        }
+        if (!obs.summaryStatus.has_value()) continue;
+        const auto& status = *obs.summaryStatus;
+        if (status != "available") {
+            const auto readyId = "graf.local.summary-ready." + obs.sessionId;
+            pendingSummaries_.erase(readyId);
+            if (activeSummary_ && !activeSummary_->isFailure && activeSummary_->id == readyId) {
+                activeSummary_.reset();
+                if (card_.visible() && card_.id() == readyId) card_.invalidate();
+            }
+        }
+        if (status != "failed") {
+            const auto failedId = "graf.local.summary-failed." + obs.sessionId;
+            pendingSummaries_.erase(failedId);
+            if (activeSummary_ && activeSummary_->isFailure && activeSummary_->id == failedId) {
+                activeSummary_.reset();
+                if (card_.visible() && card_.id() == failedId) card_.invalidate();
+            }
+        }
+        if (isPendingSummaryStatus(status)) {
+            if (seenPendingSummaries_.size() < 512 || seenPendingSummaries_.count(obs.sessionId))
+                seenPendingSummaries_[obs.sessionId] = true;
+            continue;
+        }
+        if (!seenPendingSummaries_.count(obs.sessionId)) continue;
+        if (status == "available") {
+            seenPendingSummaries_.erase(obs.sessionId);
+            if (!store_.claimSummaryOutcome(model_.origin(), model_.owner(), model_.workspace(), obs.sessionId, "available", now)) continue;
+            const auto id = "graf.local.summary-ready." + obs.sessionId;
+            const auto expires = steadyNow + std::chrono::seconds(300);
+            card_.recordSummaryReadyHistory(id, expires, steadyNow);
+            if (!preferences_.quiet && preferences_.showSummaryReady) {
+                pendingSummaries_[id] = PendingSummary{id, obs.sessionId, obs.meetingId, obs.title, expires, steadyNow, false};
+            }
+        } else if (status == "failed") {
+            seenPendingSummaries_.erase(obs.sessionId);
+            if (!store_.claimSummaryOutcome(model_.origin(), model_.owner(), model_.workspace(), obs.sessionId, "failed", now)) continue;
+            const auto id = "graf.local.summary-failed." + obs.sessionId;
+            const auto expires = steadyNow + std::chrono::seconds(300);
+            card_.recordProblemHistory(id, expires, steadyNow);
+            if (!preferences_.quiet) {
+                pendingSummaries_[id] = PendingSummary{id, obs.sessionId, obs.meetingId, obs.title, expires, steadyNow, true};
+            }
+        }
+    }
+    // Prune tracking and retire cards for sessions absent from the snapshot.
+    for (auto it = seenPendingSummaries_.begin(); it != seenPendingSummaries_.end();) {
+        if (!presentIds.count(it->first)) it = seenPendingSummaries_.erase(it); else ++it;
+    }
+    for (auto it = pendingSummaries_.begin(); it != pendingSummaries_.end();) {
+        if (!presentIds.count(it->second.sessionId)) it = pendingSummaries_.erase(it); else ++it;
+    }
+    if (activeSummary_ && !presentIds.count(activeSummary_->sessionId)) {
+        const auto id = activeSummary_->id;
+        activeSummary_.reset();
+        if (card_.visible() && card_.id() == id) card_.invalidate();
+    }
+    reconcileSummaries(now, steadyNow);
+}
+
+void MeetingReminderPresenter::reconcileSummaries(double, RecordingNoticePresenter::Clock::time_point steadyNow) {
+    if (model_.owner().empty()) return;
+    for (auto it = pendingSummaries_.begin(); it != pendingSummaries_.end();) {
+        const bool suppressed = preferences_.quiet || (!it->second.isFailure && !preferences_.showSummaryReady);
+        if (suppressed || steadyNow >= it->second.expires) it = pendingSummaries_.erase(it); else ++it;
+    }
+    if (activeSummary_) {
+        const bool suppressed = preferences_.quiet || (!activeSummary_->isFailure && !preferences_.showSummaryReady);
+        const bool stillVisible = card_.visible() && card_.id() == activeSummary_->id;
+        if (suppressed) {
+            const auto id = activeSummary_->id;
+            activeSummary_.reset();
+            if (stillVisible) card_.invalidate();
+        } else if (!stillVisible) {
+            activeSummary_.reset();
+        } else if (!activeSummary_->isFailure) {
+            // Update live title without touching deadline or losing hooks (works even while held past deadline).
+            auto displayTitle = std::wstring(L"Встреча в GRAF");
+            if (preferences_.showTitles && !activeSummary_->title.empty()) {
+                const auto decoded = wide(activeSummary_->title);
+                if (!decoded.empty() && !blankTitle(decoded)) displayTitle = decoded;
+            }
+            card_.updateVisibleText(activeSummary_->id, L"Итоги готовы", std::move(displayTitle));
+        }
+    }
+    if (card_.automaticPromptActive()) return;
+    auto pick = [&](bool failure) -> std::optional<PendingSummary> {
+        std::optional<PendingSummary> best;
+        for (const auto& [id, candidate] : pendingSummaries_) {
+            if (candidate.isFailure != failure) continue;
+            if (!best || candidate.occurredAt < best->occurredAt ||
+                (candidate.occurredAt == best->occurredAt && candidate.id < best->id)) best = candidate;
+        }
+        return best;
+    };
+    if (auto failure = pick(true); failure && (!card_.visible() || static_cast<int>(card_.kind()) < static_cast<int>(NoticeKind::problem))) {
+        NoticeContent content{NoticeKind::problem, failure->id, L"Не удалось собрать итоги",
+            L"Расшифровка на месте — можно повторить.",
+            {{L"Открыть запись", NoticeAction::openRecording}}};
+        activeSummary_ = *failure;
+        NoticePresentationHooks hooks;
+        hooks.onExpired = [this, id = failure->id] {
+            if (activeSummary_ && activeSummary_->id == id) activeSummary_.reset();
+        };
+        hooks.onInvalidated = [this, id = failure->id] {
+            if (activeSummary_ && activeSummary_->id == id) {
+                if (!preferences_.quiet) {
+                    card_.allowSummaryRequeue(id, NoticeKind::problem);
+                    pendingSummaries_[id] = *activeSummary_;
+                }
+                activeSummary_.reset();
+            }
+        };
+        if (card_.present(std::move(content), steadyNow, steadyNow + std::chrono::seconds(20),
+            [this, meetingId = failure->meetingId](NoticeAction action) {
+                activeSummary_.reset();
+                if (action == NoticeAction::openRecording && onOpenRecordingRequested)
+                    onOpenRecordingRequested(meetingId);
+            }, [this, id = failure->id] {
+                if (activeSummary_ && activeSummary_->id == id) activeSummary_.reset();
+            }, std::move(hooks))) {
+            pendingSummaries_.erase(failure->id);
+        } else activeSummary_.reset();
+        return;
+    }
+    if (auto ready = pick(false); ready && (!card_.visible() || static_cast<int>(card_.kind()) < static_cast<int>(NoticeKind::summaryReady))) {
+        auto displayTitle = std::wstring(L"Встреча в GRAF");
+        if (preferences_.showTitles && !ready->title.empty()) {
+            const auto decoded = wide(ready->title);
+            if (!decoded.empty() && !blankTitle(decoded)) displayTitle = decoded;
+        }
+        NoticeContent content{NoticeKind::summaryReady, ready->id, L"Итоги готовы",
+            std::move(displayTitle), {{L"Открыть запись", NoticeAction::openRecording}}};
+        activeSummary_ = *ready;
+        NoticePresentationHooks hooks;
+        hooks.onExpired = [this, id = ready->id] {
+            if (activeSummary_ && activeSummary_->id == id) activeSummary_.reset();
+        };
+        hooks.onInvalidated = [this, id = ready->id] {
+            if (activeSummary_ && activeSummary_->id == id) {
+                if (!preferences_.quiet && preferences_.showSummaryReady) {
+                    card_.allowSummaryRequeue(id);
+                    pendingSummaries_[id] = *activeSummary_;
+                }
+                activeSummary_.reset();
+            }
+        };
+        if (card_.present(std::move(content), steadyNow, steadyNow + std::chrono::seconds(20),
+            [this, meetingId = ready->meetingId](NoticeAction action) {
+                activeSummary_.reset();
+                if (action == NoticeAction::openRecording && onOpenRecordingRequested)
+                    onOpenRecordingRequested(meetingId);
+            }, [this, id = ready->id] {
+                if (activeSummary_ && activeSummary_->id == id) activeSummary_.reset();
+            }, std::move(hooks))) {
+            pendingSummaries_.erase(ready->id);
+        } else activeSummary_.reset();
+    }
 }
 } // namespace graf::windows

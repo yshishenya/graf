@@ -23,15 +23,15 @@ const source = require('node:fs').readFileSync(process.argv[1], 'utf8');
     document: {querySelector:selector => selector.includes('data-meeting-id') ? detail : shared},
     fetch:async (url, options) => { requests.push({url, options}); return {ok:true, redirected:false}; },
     URLSearchParams, Date, root:{isConnected:true}, load:async () => {},
-    link:{pathname:path, search:''}, card:{isConnected:true},
+    link:{pathname:path, search:''}, row:{isConnected:true},
     item:{id, revision:3, unseen:true}, csrf:'synthetic-source-session-token',
   };
   vm.createContext(context);
   const start = source.indexOf("  const openedNoticeKey =");
-  vm.runInContext(source.slice(start, source.indexOf("  let filter = 'important'", start))
+  vm.runInContext(source.slice(start, source.indexOf("  let filter = 'unread'", start))
     + '\nglobalThis.consume = consumeOpenedNotice;', context);
   const click = source.indexOf('    link.onclick = event => {', start);
-  vm.runInContext(source.slice(click, source.indexOf('    if (item.requires_action && item.unseen)', click)), context);
+  vm.runInContext(source.slice(click, source.indexOf('    const badge = text', click)), context);
   const event = {button:0};
   const prepare = () => {
     store.clear(); requests.length = 0;
@@ -96,7 +96,7 @@ const source = require('node:fs').readFileSync(process.argv[1], 'utf8');
     subprocess.run([node, '-e', harness, str(script)], check=True, capture_output=True, text=True)
 
 
-def test_inbox_clears_revoked_content_and_reopens_important():
+def test_inbox_clears_revoked_content_and_reopens_unread():
     script = Path(__file__).resolve().parents[2] / 'src/twobrain_rec_server/cabinet/static/cabinet/notification-inbox.js'
     harness = r"""
 const assert = require('node:assert/strict');
@@ -105,32 +105,32 @@ const source = require('node:fs').readFileSync(process.argv[1], 'utf8');
 (async () => {
   let cleared = 0;
   const context = {
-    read:{}, scopeEpoch:0, card:{isConnected:true}, item:{id:'synthetic',revision:1},
+    read:{}, scopeEpoch:0, row:{isConnected:true}, item:{id:'synthetic',revision:1},
     csrf:'synthetic', URLSearchParams, status:{textContent:''},
-    clear:() => { cleared++; context.card.isConnected = false; },
-    heading:{focus:()=>{}}, link:{focus:()=>{}}, load:async()=>{},
+    clear:() => { cleared++; context.row.isConnected = false; },
+    heading:{focus:()=>{}}, load:async()=>{},
     fetch:async()=>({ok:false,status:404,redirected:false}),
   };
   vm.createContext(context);
   const start = source.indexOf('      read.onclick = async () => {', source.indexOf('const openedNoticeKey'));
-  vm.runInContext(source.slice(start, source.indexOf('      }; card.append(read);', start)) + '      };', context);
+  vm.runInContext(source.slice(start, source.indexOf('      };\n      row.append(read);', start)) + '      };', context);
   for (const code of [401,403,404,410]) {
-    context.card.isConnected = true;
+    context.row.isConnected = true;
     context.fetch = async()=>({ok:false,status:code,redirected:false});
     await context.read.onclick();
-    assert.equal(context.card.isConnected,false);
+    assert.equal(context.row.isConnected,false);
   }
   assert.equal(cleared,4);
-  context.card.isConnected=true;
+  context.row.isConnected=true;
   context.fetch=async()=>({ok:false,status:500,redirected:false});
   await context.read.onclick();
   assert.equal(cleared,4); assert.equal(context.read.disabled,false);
-  const filters = ['important','history'].map(value=>({dataset:{notificationFilter:value},setAttribute:(name,v)=>{ if(name==='aria-pressed') context[value]=v; }}));
-  Object.assign(context,{bell:{setAttribute:()=>{}},panel:{hidden:true,querySelectorAll:()=>filters},filter:'history',positionPanel:()=>{}});
+  const filters = ['unread','all'].map(value=>({dataset:{notificationFilter:value},setAttribute:(name,v)=>{ if(name==='aria-pressed') context[value]=v; }}));
+  Object.assign(context,{bell:{setAttribute:()=>{}},panel:{hidden:true,querySelectorAll:()=>filters},filter:'all',positionPanel:()=>{}});
   const open=source.indexOf('  bell.onclick = event => {',start);
   vm.runInContext(source.slice(open,source.indexOf("  panel.querySelector('[data-notification-close]')",open)),context);
   context.bell.onclick({preventDefault:()=>{}});
-  assert.equal(context.filter,'important'); assert.equal(context.important,'true'); assert.equal(context.history,'false');
+  assert.equal(context.filter,'unread'); assert.equal(context.unread,'true'); assert.equal(context.all,'false');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
     subprocess.run([shutil.which('node'), '-e', harness, str(script)], check=True, capture_output=True, text=True)

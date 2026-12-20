@@ -22,7 +22,7 @@ final class DesktopNotificationTrayTests: XCTestCase {
         let focus = try XCTUnwrap(tray.menu.items.first { $0.identifier?.rawValue == "graf.menu.notification-focus" })
         XCTAssertFalse(focus.isEnabled)
         let history = try XCTUnwrap(tray.menu.items.first { $0.identifier?.rawValue == "graf.menu.notification-history" }?.submenu)
-        XCTAssertEqual(history.items.count, 50)
+        XCTAssertEqual(history.items.count, 5)
         XCTAssertTrue(history.items.allSatisfy { $0.action == nil && $0.representedObject == nil })
         XCTAssertTrue(history.items.allSatisfy { $0.toolTip?.contains("Запись") == true })
         XCTAssertEqual(focused, 0)

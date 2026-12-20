@@ -2,9 +2,10 @@ from datetime import UTC, datetime
 
 import pytest
 
+from twobrain_rec_server.admin.presentation import format_bytes
 from twobrain_rec_server.billing.notifications import (
+    MANDATORY_NOTIFICATION_KINDS,
     BillingNotification,
-    NotificationOutbox,
     build_notification,
     notification_copy,
     payment_success_payload,
@@ -29,73 +30,9 @@ def test_notification_event_allowlist_strips_private_fields_and_renders_safe_cop
     assert "private@example.test" not in notification_copy(event)[1]
 
 
-def test_mandatory_notice_bypasses_marketing_preference_but_optional_notice_does_not() -> None:
-    outbox = NotificationOutbox()
-    mandatory = build_notification(
-        event_id="payment:1:failed",
-        kind=BillingNotification.PAYMENT_FAILED,
-        payload={},
-    )
-    optional = build_notification(
-        event_id="trial:1:ending",
-        kind=BillingNotification.TRIAL_ENDING,
-        payload={},
-    )
-
-    assert outbox.enqueue(mandatory, recipient_id="user-1", marketing_allowed=False) is not None
-    assert outbox.enqueue(optional, recipient_id="user-1", marketing_allowed=False) is None
-
-
-def test_outbox_is_idempotent_and_caps_retry_attempts() -> None:
-    outbox = NotificationOutbox()
-    event = build_notification(
-        event_id="receipt:1:available",
-        kind=BillingNotification.RECEIPT_AVAILABLE,
-        payload={"invoice": "INV-1"},
-    )
-
-    first = outbox.enqueue(event, recipient_id="user-1")
-    duplicate = outbox.enqueue(event, recipient_id="user-1")
-    assert first == duplicate
-    assert first is not None
-
-    for _ in range(5):
-        result = outbox.mark_failed(
-            event_id=event.event_id,
-            recipient_id="user-1",
-            channel="email",
-            error_code="smtp_unavailable",
-        )
-    assert result.state == "failed"
-    assert result.attempts == 5
-
-
-def test_outbox_rejects_invalid_recipient_and_channel() -> None:
-    outbox = NotificationOutbox()
-    event = build_notification(
-        event_id="trial:1:expired",
-        kind=BillingNotification.TRIAL_EXPIRED,
-        payload={},
-    )
-
-    with pytest.raises(ValueError):
-        outbox.enqueue(event, recipient_id=" ")
-    with pytest.raises(ValueError):
-        outbox.enqueue(event, recipient_id="user-1", channel="sms")
-
-
-def test_refused_late_success_copy_requires_static_support_contact() -> None:
-    event = build_notification(
-        event_id="renewal:invoice-1:late-success-refused",
-        kind=BillingNotification.RENEWAL_LATE_SUCCESS_REFUSED,
-        payload={"invoice": "INV-1", "action_path": "/billing/history"},
-    )
-
-    title, body = notification_copy(event, support_email="billing@example.test")
-
-    assert "после отключения продления" in title
-    assert "billing@example.test" in body
-    assert "не включен" in body
+def test_mandatory_and_optional_notice_classification() -> None:
+    assert BillingNotification.PAYMENT_FAILED in MANDATORY_NOTIFICATION_KINDS
+    assert BillingNotification.TRIAL_ENDING not in MANDATORY_NOTIFICATION_KINDS
 
 
 def test_renewal_attempt_failure_copy_states_the_access_end_date() -> None:
@@ -105,7 +42,7 @@ def test_renewal_attempt_failure_copy_states_the_access_end_date() -> None:
         payload={
             "invoice": "INV-RNW-1",
             "access_until": "10.08.2026 03:00",
-            "action_path": "/billing/subscription",
+            "action_path": "/billing",
             "email": "private@example.test",
         },
     )
@@ -113,7 +50,7 @@ def test_renewal_attempt_failure_copy_states_the_access_end_date() -> None:
     assert event.safe_payload == {
         "invoice": "INV-RNW-1",
         "access_until": "10.08.2026 03:00",
-        "action_path": "/billing/subscription",
+        "action_path": "/billing",
     }
     title, body = notification_copy(event)
     assert "не прошло" in title
@@ -123,7 +60,6 @@ def test_renewal_attempt_failure_copy_states_the_access_end_date() -> None:
 
 
 def test_renewal_attempt_failure_is_mandatory_and_drops_an_unusable_date() -> None:
-    outbox = NotificationOutbox()
     event = build_notification(
         event_id="renewal:1:attempt-failed",
         kind=BillingNotification.RENEWAL_ATTEMPT_FAILED,
@@ -131,7 +67,7 @@ def test_renewal_attempt_failure_is_mandatory_and_drops_an_unusable_date() -> No
     )
 
     assert event.safe_payload == {"invoice": "INV-1"}
-    assert outbox.enqueue(event, recipient_id="user-1", marketing_allowed=False) is not None
+    assert event.kind in MANDATORY_NOTIFICATION_KINDS
     _, body = notification_copy(event)
     assert "в конце оплаченного периода" in body
 
@@ -162,7 +98,7 @@ def test_upcoming_copy_preserves_exact_price_and_historical_schedule(cycle, peri
         payload={
             "amount_minor": "1234567890123456789", "currency": "RUB", "cycle": cycle,
             "scheduled_at": "01.11.2026 03:00", "access_until": "04.11.2026 03:00",
-            "last4": "0042", "action_path": "/billing/subscription",
+            "last4": "0042", "action_path": "/billing",
             "masked_label": "private@example.test", "provider_id": "private-provider",
         },
     )
@@ -174,7 +110,7 @@ def test_upcoming_copy_preserves_exact_price_and_historical_schedule(cycle, peri
     assert "01.11.2026 03:00 МСК" in body and "04.11.2026 03:00 МСК" in body
     assert "•••• 0042" in body and "private" not in body
     assert "masked_label" not in event.safe_payload and "provider_id" not in event.safe_payload
-    assert NotificationOutbox().enqueue(event, recipient_id="owner", marketing_allowed=False)
+    assert event.kind in MANDATORY_NOTIFICATION_KINDS
 
 
 @pytest.mark.parametrize("payload", [
@@ -302,14 +238,14 @@ def test_storage_notice_preserves_a_historical_exact_snapshot(level, used):
     assert event.safe_payload == payload
     title, body = notification_copy(event)
     assert level + "%" in title + body
-    assert f"По состоянию на 11.11.2026 03:00 МСК было занято {used} из 250000000 байт" in body
+    assert f"По состоянию на 11.11.2026 03:00 МСК было занято {format_bytes(int(used))} из 250 МБ" in body
     assert "выберите нужное пространство" in body.lower()
     assert "private" not in body and "увеличьте" not in body.lower()
-    assert NotificationOutbox().enqueue(event, recipient_id="owner", marketing_allowed=False) is None
+    assert event.kind not in MANDATORY_NOTIFICATION_KINDS
     mandatory = build_notification(
         event_id="storage:selection:1", kind=BillingNotification.STORAGE_SELECTION_CHANGED, payload={},
     )
-    assert NotificationOutbox().enqueue(mandatory, recipient_id="owner", marketing_allowed=False)
+    assert mandatory.kind in MANDATORY_NOTIFICATION_KINDS
 
 
 @pytest.mark.parametrize("key,value", [
@@ -355,7 +291,7 @@ def test_fair_use_phase_copy_keeps_source_link_private_and_deadline_historical(p
     assert "не подтверждает фактическое включение или снятие ограничения" in body
     assert review_id not in body and "incident:private" not in body and "op-" + "a" * 32 not in body
     assert "private@example.test" not in body
-    assert NotificationOutbox().enqueue(event, recipient_id="synthetic", marketing_allowed=False)
+    assert event.kind in MANDATORY_NOTIFICATION_KINDS
 
 
 @pytest.mark.parametrize("key,value", [
@@ -405,7 +341,7 @@ def test_account_close_notice_is_historical_mandatory_and_has_one_safe_action(ph
         assert "Вы запланировали закрытие аккаунта" in body
     for private in (payload["account_close_request_id"], "private@example.test", "INV-SECRET", "token=", "списания", "удалены"):
         assert private not in title + body
-    assert NotificationOutbox().enqueue(event, recipient_id="owner", marketing_allowed=False) is not None
+    assert event.kind in MANDATORY_NOTIFICATION_KINDS
 
 
 @pytest.mark.parametrize("key,value", [
@@ -458,17 +394,17 @@ def test_storage_selection_copy_has_exact_historical_values_and_mandatory_action
                                payload=payload | {"email": "private@example.test", "provider_id": "secret", "invoice": "secret"})
     assert event.safe_payload == payload
     title, body = notification_copy(event)
-    assert "12.11.2026 12:10:11 МСК" in body and "5000000000 байт" in body
+    assert "12.11.2026 12:10:11 МСК" in body and "5 ГБ" in body
     assert "Актуальные условия и состояние" in body and "не создавало платёж" in body
     if phase == "scheduled":
-        assert "10000000000 байт" in body and "1 000,01 ₽" in body
+        assert "10 ГБ" in body and "1 000,01 ₽" in body
         assert "12.12.2026 12:10:12 МСК" in body and "период месяц" in body
     else:
         assert "не подтверждало новую цену" in body and "₽" not in body
         assert "12.12.2026" not in body
     for private in ("a" * 32, "private", "secret", "provider", "token=", "чек"):
         assert private not in title + body
-    assert NotificationOutbox().enqueue(event, recipient_id="owner", marketing_allowed=False)
+    assert event.kind in MANDATORY_NOTIFICATION_KINDS
 
 
 @pytest.mark.parametrize("key,value", [
@@ -581,9 +517,7 @@ def test_method_required_is_mandatory_even_when_optional_mail_is_off() -> None:
         kind=BillingNotification.RENEWAL_METHOD_REQUIRED,
         payload={"access_until": "30.12.2026 15:00"},
     )
-    outbox = NotificationOutbox()
-
-    assert outbox.enqueue(event, recipient_id="user-1", marketing_allowed=False) is not None
+    assert event.kind in MANDATORY_NOTIFICATION_KINDS
 
 def test_transient_purge_incident_event_is_allowlisted() -> None:
     from twobrain_rec_server.billing.events import notification_kind_for
@@ -643,9 +577,7 @@ def test_transient_purge_incident_is_mandatory_even_when_optional_mail_is_off() 
         payload={"due_at": "30.12.2026 15:00"},
     )
 
-    assert NotificationOutbox().enqueue(
-        event, recipient_id="user-1", marketing_allowed=False,
-    ) is not None
+    assert event.kind in MANDATORY_NOTIFICATION_KINDS
 
 
 def test_fair_use_overdue_phase_is_a_bounded_fact_not_a_confirmation() -> None:

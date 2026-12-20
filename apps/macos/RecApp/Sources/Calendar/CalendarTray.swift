@@ -368,16 +368,15 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
         let historyItem = addItem("Последние уведомления", id: "graf.menu.notification-history")
         let historyMenu = NSMenu(title: "Последние уведомления")
         historyMenu.autoenablesItems = false
-        let entries = notificationHistory().prefix(50)
+        let entries = notificationHistory().prefix(5)
         if entries.isEmpty {
             let empty = NSMenuItem(title: "Пока нет уведомлений", action: nil, keyEquivalent: "")
             empty.isEnabled = false
             historyMenu.addItem(empty)
         } else {
-            let formatter = DateFormatter()
-            formatter.dateStyle = .none
-            formatter.timeStyle = .short
-            formatter.timeZone = DesktopUserTimeContext.shared.timeZone
+            let formatter = Self.historyTimeFormatter
+            let zone = DesktopUserTimeContext.shared.timeZone
+            if formatter.timeZone != zone { formatter.timeZone = zone }
             for entry in entries {
                 let title = formatter.string(from: entry.occurredAt) + " · " + entry.message
                 let item = NSMenuItem(title: Self.truncatedMenuTitle(title, maxWidth: 380), action: nil, keyEquivalent: "")
@@ -444,19 +443,31 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
         return item
     }
 
-    private func timeText(for event: DesktopCalendarPromptEvent) -> String {
-        if event.allDay == true { return "Весь день" }
+    private static let historyTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    private static let eventTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "ru_RU")
-        formatter.timeZone = DesktopUserTimeContext.shared.timeZone
         formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    private func timeText(for event: DesktopCalendarPromptEvent) -> String {
+        if event.allDay == true { return "Весь день" }
+        let formatter = Self.eventTimeFormatter
+        let zone = DesktopUserTimeContext.shared.timeZone
+        if formatter.timeZone != zone { formatter.timeZone = zone }
         return formatter.string(from: event.startsAt)
     }
 
     private func safeMeetingLink(for event: DesktopCalendarPromptEvent) -> URL? {
-        guard event.meetingLinkPresent, let url = event.openMeetingURL,
-              url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty else { return nil }
-        return url
+        guard event.meetingLinkPresent else { return nil }
+        return DesktopNotificationPresenter.safeMeetingURL(event.openMeetingURL)
     }
 
     // Redrawn from GRAF's owned phi/equalizer mark for the 22 pt menu-bar grid.
