@@ -87,7 +87,7 @@ struct ExportSavePanel::State : std::enable_shared_from_this<State> {
         if (auto callback = result) callback(std::move(path), fromUser);
     }
 
-    struct DialogEvents final : winrt::implements<DialogEvents, IFileDialogEvents, winrt::non_agile> {
+    struct DialogEvents : winrt::implements<DialogEvents, IFileDialogEvents, winrt::non_agile> {
         std::weak_ptr<State> weakState;
 
         explicit DialogEvents(std::weak_ptr<State> state) : weakState(std::move(state)) {}
