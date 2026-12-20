@@ -1882,23 +1882,45 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         @MainActor
         public func applyUpdateVisibility(to webView: WKWebView) {
             guard !navigationController.isLoading else { return }
+            let url = webView.url
             let script = EmbeddedCabinetUpdateBridge.visibilityScript(showsBadge: showsAppUpdateBadge)
-            if let last = lastAppliedUpdateScript, last.url == webView.url, last.script == script {
+            if let last = lastAppliedUpdateScript, last.url == url, last.script == script {
                 return
             }
-            lastAppliedUpdateScript = (webView.url, script)
-            webView.evaluateJavaScript(script, completionHandler: nil)
+            lastAppliedUpdateScript = (url, script)
+            webView.evaluateJavaScript(script) { [weak self, weak webView] _, error in
+                guard error != nil else { return }
+                Task { @MainActor in
+                    guard let self, let webView,
+                          let current = self.lastAppliedUpdateScript,
+                          current.url == url, current.script == script else { return }
+                    if webView.url == url {
+                        self.lastAppliedUpdateScript = nil
+                    }
+                }
+            }
         }
 
         @MainActor
         public func applyLocalRecordingRows(to webView: WKWebView) {
             guard !navigationController.isLoading else { return }
+            let url = webView.url
             let script = EmbeddedCabinetLocalRecordingBridge.rowsScript(localRecordingRows, operations: deletionOperations, recoveryRequired: recoveryRequired)
-            if let last = lastAppliedLocalRecordingsScript, last.url == webView.url, last.script == script {
+            if let last = lastAppliedLocalRecordingsScript, last.url == url, last.script == script {
                 return
             }
-            lastAppliedLocalRecordingsScript = (webView.url, script)
-            webView.evaluateJavaScript(script, completionHandler: nil)
+            lastAppliedLocalRecordingsScript = (url, script)
+            webView.evaluateJavaScript(script) { [weak self, weak webView] _, error in
+                guard error != nil else { return }
+                Task { @MainActor in
+                    guard let self, let webView,
+                          let current = self.lastAppliedLocalRecordingsScript,
+                          current.url == url, current.script == script else { return }
+                    if webView.url == url {
+                        self.lastAppliedLocalRecordingsScript = nil
+                    }
+                }
+            }
         }
 
         @MainActor

@@ -477,10 +477,11 @@
     }
     trigger.setAttribute("aria-expanded", "false");
     trigger.addEventListener("click", async () => {
-      if (!aside.hidden && !composer) { hide(); return; }
+      if (composer) { composer.querySelector("textarea")?.focus(); return; }
+      if (!aside.hidden) { hide(); return; }
       returnFocus = trigger;
       await load();
-      if (loading) return;
+      if (loading || composer) return;
       if (capabilities.can_comment && roots.length === 0) edit();
       else { show(); close.focus(); }
     });
@@ -490,7 +491,7 @@
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (event.target instanceof Element && event.target.closest("dialog")) return;
       if (picker) { event.preventDefault(); event.stopPropagation(); dismissPicker(); composer?.querySelector("textarea")?.focus(); }
-      else if (composer) { event.preventDefault(); event.stopPropagation(); if (composer.dataset.pending !== "true") { dismissEditor(); (aside.hidden ? trigger : add).focus(); } }
+      else if (composer) { event.preventDefault(); event.stopPropagation(); if (composer.dataset.pending !== "true") { dismissEditor(); (aside.hidden ? trigger : (!add.hidden ? add : close)).focus(); } }
       else if (!aside.hidden) { event.preventDefault(); event.stopPropagation(); hide(); }
     };
     document.addEventListener("keydown", onKeydown);

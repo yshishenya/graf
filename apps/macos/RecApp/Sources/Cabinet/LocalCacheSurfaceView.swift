@@ -246,6 +246,7 @@ struct LocalCachePanelView: View {
 
     @State private var status: LocalCacheStatusPresentation?
     @State private var refreshInProgress = false
+    @State private var refreshPending = false
     @State private var confirmPrompt: LocalCacheCleanupPrompt?
     @State private var cleanupInProgress = false
     @State private var cleanupFeedbackMessage: String?
@@ -395,6 +396,7 @@ struct LocalCachePanelView: View {
             }
             Spacer(minLength: 8)
             Button(LocalCacheCleanupCopy.actionTitle) {
+                guard !cleanupInProgress else { return }
                 confirmPrompt = LocalCacheCleanupPrompt(itemID: candidate.itemID, bytes: candidate.bytes)
             }
             .buttonStyle(DesktopWebButtonStyle(.secondary))
@@ -410,9 +412,18 @@ struct LocalCachePanelView: View {
 
     @MainActor
     private func refresh() async {
-        guard !refreshInProgress else { return }
+        if refreshInProgress {
+            refreshPending = true
+            return
+        }
         refreshInProgress = true
-        defer { refreshInProgress = false }
-        status = await onRefreshStatus()
+        defer {
+            refreshInProgress = false
+            refreshPending = false
+        }
+        repeat {
+            refreshPending = false
+            status = await onRefreshStatus()
+        } while refreshPending
     }
 }

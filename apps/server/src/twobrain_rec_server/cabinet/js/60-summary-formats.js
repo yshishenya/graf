@@ -1274,8 +1274,9 @@
           if (!openMenu) return;
           event.preventDefault();
           event.stopPropagation();
+          const hadFocus = openMenu.contains(document.activeElement);
           openMenu.open = false;
-          openMenu.querySelector("summary")?.focus({ preventScroll: true });
+          if (hadFocus) openMenu.querySelector("summary")?.focus({ preventScroll: true });
         });
       }
       const loadTemplates = async () => {

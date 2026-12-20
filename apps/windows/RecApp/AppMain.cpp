@@ -1300,7 +1300,7 @@ private:
         body.Children().Append(trayFailureText_);
         trayExitButton_ = styledButton(L"Закрыть GRAF");
         trayExitButton_.Visibility(Visibility::Collapsed);
-        trayExitButton_.Click([this](auto const&, auto const&) { requestExit(); });
+        trayExitButton_.Click([this](auto const&, auto const&) { confirmQuitDuringRecording(); });
         setAccessible(trayExitButton_, L"Закрыть GRAF после сохранения записи");
         body.Children().Append(trayExitButton_);
         scroll.Content(body);
@@ -1854,7 +1854,8 @@ private:
     }
 
     void confirmLocalAction(hstring title, hstring body, hstring button, std::function<void()> confirmed) {
-        if (exitRequested_ || !capture_ || localActionDialogOpen_) return;
+        if (shuttingDown_ || exitRequested_ || !capture_ || !root_ || !root_.XamlRoot() ||
+            localActionDialogOpen_->load() || permissionDialogOpen_->load() || quitDialogOpen_->load()) return;
         ContentDialog dialog;
         dialog.XamlRoot(root_.XamlRoot());
         dialog.Title(box_value(title));
@@ -1864,12 +1865,17 @@ private:
         dialog.DefaultButton(ContentDialogButton::Close);
         const auto dispatcher = root_.DispatcherQueue();
         const auto alive = alive_;
-        localActionDialogOpen_ = true;
+        const auto localActionOpen = localActionDialogOpen_;
+        localActionOpen->store(true);
         try {
-            dialog.ShowAsync().Completed([this, alive, dispatcher, confirmed = std::move(confirmed)](auto const& operation, auto const&) {
-                dispatcher.TryEnqueue([this, alive, operation, confirmed] {
+            dialog.ShowAsync().Completed([this, alive, localActionOpen, dispatcher, confirmed = std::move(confirmed)](auto const& operation, auto const&) {
+                if (!dispatcher) {
+                    localActionOpen->store(false);
+                    return;
+                }
+                const bool queued = dispatcher.TryEnqueue([this, alive, localActionOpen, operation, confirmed] {
+                    localActionOpen->store(false);
                     if (!alive->load()) return;
-                    localActionDialogOpen_ = false;
                     try {
                         if (operation.GetResults() == ContentDialogResult::Primary) {
                             if (exitRequested_ || !capture_)
@@ -1881,8 +1887,9 @@ private:
                         updateLocalRecordings();
                     } catch (...) { localActionNotice_ = L"Не удалось завершить действие с локальной записью."; }
                 });
+                if (!queued) localActionOpen->store(false);
             });
-        } catch (...) { localActionDialogOpen_ = false; localActionNotice_ = L"Закройте другое диалоговое окно и повторите действие."; }
+        } catch (...) { localActionOpen->store(false); localActionNotice_ = L"Закройте другое диалоговое окно и повторите действие."; }
     }
 
     void showCabinetFallback(std::wstring title, std::wstring detail) {
@@ -2349,7 +2356,8 @@ private:
         result.oneActionStopAvailable = result.visibleIndicatorAvailable && indicatorStop_ &&
             indicatorStop_.Visibility() == Visibility::Visible &&
             (!capture_->indicator().visible || capture_->indicator().stopAvailable);
-        result.suppressed = shuttingDown_ || exitRequested_ || capture_->updateAdmissionBlocked() || permissionDialogOpen_ || localActionDialogOpen_ ||
+        result.suppressed = shuttingDown_ || exitRequested_ || capture_->updateAdmissionBlocked() ||
+            permissionDialogOpen_->load() || localActionDialogOpen_->load() || quitDialogOpen_->load() ||
             !interactionPermit().allowed;
         return result;
     }
@@ -2652,8 +2660,10 @@ private:
     }
 
     void showPermissionOnboarding() {
-        if (permissionDialogOpen_ || !root_.XamlRoot()) return;
-        permissionDialogOpen_ = true;
+        if (shuttingDown_ || exitRequested_ || permissionDialogOpen_->load() ||
+            localActionDialogOpen_->load() || quitDialogOpen_->load() || !root_ || !root_.XamlRoot()) return;
+        const auto permissionOpen = permissionDialogOpen_;
+        permissionOpen->store(true);
         ContentDialog dialog;
         dialog.XamlRoot(root_.XamlRoot());
         dialog.Title(box_value(L"Разрешите запись звука"));
@@ -2668,10 +2678,14 @@ private:
         const auto dispatcher = root_.DispatcherQueue();
         const auto alive = alive_;
         try {
-            dialog.ShowAsync().Completed([this, alive, dispatcher](auto const& operation, auto const&) {
-                dispatcher.TryEnqueue([this, alive, operation] {
+            dialog.ShowAsync().Completed([this, alive, permissionOpen, dispatcher](auto const& operation, auto const&) {
+                if (!dispatcher) {
+                    permissionOpen->store(false);
+                    return;
+                }
+                const bool queued = dispatcher.TryEnqueue([this, alive, permissionOpen, operation] {
+                    permissionOpen->store(false);
                     if (!alive->load()) return;
-                    permissionDialogOpen_ = false;
                     try {
                         const auto result = operation.GetResults();
                         if (result == ContentDialogResult::Primary) {
@@ -2679,9 +2693,10 @@ private:
                         } else if (result == ContentDialogResult::Secondary) refreshNativeState();
                     } catch (...) {}
                 });
+                if (!queued) permissionOpen->store(false);
             });
         } catch (...) {
-            permissionDialogOpen_ = false;
+            permissionOpen->store(false);
         }
     }
 
@@ -2773,7 +2788,7 @@ private:
         };
         if (quitDialogOpen->load()) return;
         openMainWindow();
-        if (!root_ || !root_.XamlRoot() || permissionDialogOpen_ || localActionDialogOpen_) {
+        if (!root_ || !root_.XamlRoot() || permissionDialogOpen_->load() || localActionDialogOpen_->load()) {
             fallbackNativeConfirm();
             return;
         }
@@ -4037,7 +4052,7 @@ private:
     bool placementSubscribed_ = false;
     std::unique_ptr<graf::windows::WindowsTray> tray_;
     HWND mainWindowHandle_ = nullptr;
-    bool permissionDialogOpen_ = false;
+    std::shared_ptr<std::atomic_bool> permissionDialogOpen_ = std::make_shared<std::atomic_bool>(false);
     std::shared_ptr<std::atomic_bool> quitDialogOpen_ = std::make_shared<std::atomic_bool>(false);
     bool inspectorExpanded_ = false;
     bool attentionExpansionDismissed_ = false;
@@ -4118,7 +4133,7 @@ private:
     std::shared_ptr<std::atomic_bool> alive_ = std::make_shared<std::atomic_bool>(true);
     std::wstring localActionNotice_;
     std::wstring previousLocalActionNotice_;
-    bool localActionDialogOpen_ = false;
+    std::shared_ptr<std::atomic_bool> localActionDialogOpen_ = std::make_shared<std::atomic_bool>(false);
     graf::windows::WindowsAppUpdateController appUpdate_;
     Window updateWindow_{nullptr};
     StackPanel updateContent_{nullptr};

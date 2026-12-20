@@ -1904,6 +1904,10 @@ def _ui_icon(name: str) -> str:
     return render_icon(name)
 
 
+def _row_shows_readiness(label: str | None) -> bool:
+    return label is not None and label != "Расшифровка и итоги готовы"
+
+
 def _render_meeting_row(
     item: MeetingListItem,
     *,
@@ -1935,7 +1939,7 @@ def _render_meeting_row(
     described_by = [duration_id]
     if presentation.status_label is not None:
         described_by.append(status_id)
-    if presentation.content_readiness_label is not None:
+    if _row_shows_readiness(presentation.content_readiness_label):
         described_by.append(readiness_id)
     described_by.append(time_id)
     link_described_by_value = " ".join(
@@ -2049,7 +2053,7 @@ def _render_meeting_row_meta(
     readiness = (
         f'<span class="meeting-content-readiness" id="{readiness_id}"{retry_attr}>'
         f"{escape(readiness_text)}</span>"
-        if readiness_text is not None and readiness_text != "Расшифровка и итоги готовы"
+        if _row_shows_readiness(readiness_text)
         else ""
     )
     return status + progress + readiness + action

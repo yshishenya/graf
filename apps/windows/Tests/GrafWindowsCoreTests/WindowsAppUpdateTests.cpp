@@ -429,6 +429,7 @@ void testUpdateDetailIsPlainLanguage() {
     const auto available = appUpdateDetail(AppUpdateResult{AppUpdateState::available});
     assert(available.find(L"Доступна новая версия") != std::wstring::npos);
     assert(available.find(L"Запись не прерывается") != std::wstring::npos);
+    assert(available.find(L"Если в окне нет кнопки") != std::wstring::npos);
 }
 
 int main(int argc, char** argv) {

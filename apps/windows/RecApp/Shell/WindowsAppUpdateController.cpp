@@ -384,8 +384,8 @@ std::wstring appUpdateDetail(AppUpdateResult result, bool operationPending) {
     case AppUpdateState::idle: return L"Проверьте, есть ли обновление GRAF.";
     case AppUpdateState::checking: return L"Проверяем обновления через Windows… Запись продолжает работать.";
     case AppUpdateState::current: return L"Обновлений нет: у вас последняя версия GRAF.";
-    case AppUpdateState::available: return L"Доступна новая версия GRAF. Запись не прерывается.";
-    case AppUpdateState::required: return L"Вышло обязательное обновление GRAF. Запись не прерывается.";
+    case AppUpdateState::available: return L"Доступна новая версия GRAF. Запись не прерывается. Если в окне нет кнопки «Установить обновление», установите новую версию так же, как вы ставили GRAF.";
+    case AppUpdateState::required: return L"Вышло обязательное обновление GRAF. Запись не прерывается. Если в окне нет кнопки «Установить обновление», установите новую версию так же, как вы ставили GRAF.";
     case AppUpdateState::unknown: return L"Windows не смогла определить наличие обновлений. Повторите проверку позже.";
     case AppUpdateState::unavailable: return L"Проверка обновлений сейчас недоступна. Повторите ее позже.";
     case AppUpdateState::error: return L"Не удалось выполнить операцию обновления. Проверьте подключение к интернету и повторите попытку.";

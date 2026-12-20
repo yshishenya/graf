@@ -283,6 +283,12 @@
         return;
       }
       if (playbackChanged && !refreshPlaybackContent(currentPlayback, nextPlayback)) {
+        const blockingForm = Boolean(
+          detail.querySelector?.("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])")
+          || currentPlayback.querySelector?.("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden]), .playback-comment-editor")
+          || (typeof document !== "undefined" && document.querySelector?.("dialog[open]"))
+        );
+        if (blockingForm) return;
         currentPlayback.querySelector("audio")?.pause();
         currentPlayback.replaceWith(nextPlayback);
       }
@@ -411,8 +417,13 @@
         if (!document.hidden) void refreshPlaybackRecovery();
       });
       document.addEventListener("visibilitychange", () => {
-        if (document.hidden) playbackRecoveryAbort?.abort();
-        else refreshPlaybackRecovery();
+        if (document.hidden) {
+          playbackRecoveryAbort?.abort();
+          playbackRecoveryAbort = null;
+          playbackRecoveryRequest = null;
+        } else {
+          refreshPlaybackRecovery();
+        }
       });
     }
   };

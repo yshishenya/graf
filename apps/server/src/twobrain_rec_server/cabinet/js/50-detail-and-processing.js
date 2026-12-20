@@ -820,10 +820,8 @@
         )
       );
       const activeCommentDraft = playbackContentWillReplace
-        && typeof currentPlayback.querySelectorAll === "function"
-        && Array.from(currentPlayback.querySelectorAll(".playback-comment-editor textarea, .playback-comments textarea")).some(
-          (node) => typeof node.value === "string" && node.value.trim().length > 0
-        );
+        && typeof currentPlayback.querySelector === "function"
+        && Boolean(currentPlayback.querySelector(".playback-comment-editor, .playback-comments textarea"));
       const blockingDialogSelector = playbackContentWillReplace
         ? "dialog[open]"
         : "dialog[open]:not([data-timeline-interval-dialog])";

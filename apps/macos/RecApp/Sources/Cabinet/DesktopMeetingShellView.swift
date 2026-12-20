@@ -326,6 +326,7 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
             Task { await refreshCleanupAvailability() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .twoBrainRecOpenLocalCacheFromTray)) { _ in
+            guard !cleanupInProgress, cleanupPrompt == nil else { return }
             Task { await refreshCleanupAvailability() }
             showsLocalCachePanel = true
         }
@@ -336,8 +337,11 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
                 onConfirm: {
                     Task { await runLocalCacheCleanup(prompt) }
                 },
-                onCancel: { cleanupPrompt = nil }
+                onCancel: {
+                    if !cleanupInProgress { cleanupPrompt = nil }
+                }
             )
+            .interactiveDismissDisabled(cleanupInProgress)
         }
         .sheet(isPresented: $showsLocalCachePanel) {
             LocalCachePanelView(
@@ -667,8 +671,8 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
         let message = LocalCacheCleanupCopy.outcomeMessage(outcome)
         if publishBanner {
             cleanupResultMessage = message
+            await refreshLocalCacheStatus()
         }
-        await refreshLocalCacheStatus()
         await refreshCleanupAvailability()
         return message
     }
