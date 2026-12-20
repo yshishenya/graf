@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -102,9 +103,9 @@ def _aware_utc(value: datetime) -> datetime:
 
 
 def _dispatch_lease_duration(settings: Settings) -> timedelta:
-    return timedelta(
-        seconds=max(120, int(settings.playback_normalization_reconcile_interval_seconds) * 3)
-    )
+    interval = max(1, int(settings.playback_normalization_reconcile_interval_seconds))
+    # Keep dispatch lease well within the 60s reconcile recovery budget (F099 quickstart §4).
+    return timedelta(seconds=min(30, max(5, interval // 2)))
 
 
 async def claim_due_normalization_job(
@@ -318,6 +319,19 @@ async def dispatch_normalization_after_accepted_commit(
             started=not started.reused,
             reused=started.reused,
         )
+    except asyncio.CancelledError:
+        if started is None:
+            try:
+                await asyncio.shield(
+                    _release_dispatch_lease(
+                        db,
+                        job_id=job.id,
+                        owner_sha256=lease.owner_sha256,
+                    )
+                )
+            except Exception:
+                pass
+        raise
     except Exception:
         if temporal_client is not None:
             await cancel_workflow_best_effort(

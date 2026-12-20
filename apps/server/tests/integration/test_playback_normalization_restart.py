@@ -1207,3 +1207,107 @@ def test_real_directory_failure_keeps_durable_retry_and_source(client, tmp_path)
     asyncio.run(exercise())
     assert storage.objects == source
     assert list(tmp_path.iterdir()) == [blocked]
+
+
+def test_lost_dispatch_lease_is_picked_up_within_60_seconds(client):
+    meeting, result = _accept_first_party_recording(
+        client,
+        local_recording_id="normalization-lost-dispatch-60s",
+        include_playback=True,
+    )
+    assert result["status_code"] == 200
+    revision_id = UUID(str(meeting["media_revision"]["media_revision_id"]))
+    settings = client.app.state.settings
+    settings.playback_normalization_enabled = True
+    settings.playback_normalization_reconcile_interval_seconds = 60
+    temporal = FakeTemporalClient()
+    now = datetime(2026, 12, 20, 8, 0, tzinfo=UTC)
+
+    async def exercise():
+        async with client.app_state["sessionmaker"]() as db:
+            job = await db.scalar(
+                select(PlaybackNormalizationJob).where(
+                    PlaybackNormalizationJob.media_revision_id == revision_id
+                )
+            )
+            await apply_job_worker_scope(db, job)
+            lease = await pickup_module.claim_due_normalization_job(
+                db=db,
+                job_id=job.id,
+                lease_owner="crashed-api-dispatch",
+                lease_duration=pickup_module._dispatch_lease_duration(settings),
+                now=now,
+            )
+            assert lease.claimed
+            await db.refresh(job)
+            assert job.lease_expires_at is not None
+            assert job.lease_expires_at <= now + timedelta(seconds=60)
+            await db.commit()
+
+        reconciled = await reconcile_normalization_jobs(
+            sessionmaker=client.app_state["media_sessionmaker"],
+            settings=settings,
+            storage=client.app_state["storage"],
+            temporal_client=temporal,
+            now=now + timedelta(seconds=60),
+            actor_id="reconcile-60s-test",
+        )
+        assert reconciled.dispatched == 1
+        assert list(temporal.starts) == [f"playback-normalization/{revision_id}/v1"]
+
+    asyncio.run(exercise())
+
+
+def test_cancelled_dispatch_before_temporal_releases_lease(client, monkeypatch):
+    meeting, result = _accept_first_party_recording(
+        client,
+        local_recording_id="normalization-cancelled-dispatch",
+        include_playback=True,
+    )
+    assert result["status_code"] == 200
+    revision_id = UUID(str(meeting["media_revision"]["media_revision_id"]))
+    settings = client.app.state.settings
+    settings.playback_normalization_enabled = True
+    settings.temporal_address = "127.0.0.1:7233"
+
+    async def fail_with_cancel(**_kwargs):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(pickup_module, "start_playback_normalization_workflow", fail_with_cancel)
+
+    class _NoopClient:
+        async def close(self):
+            return None
+
+    async def exercise():
+        async with client.app_state["sessionmaker"]() as db:
+            job = await db.scalar(
+                select(PlaybackNormalizationJob).where(
+                    PlaybackNormalizationJob.media_revision_id == revision_id
+                )
+            )
+            await apply_job_worker_scope(db, job)
+            scope = TenantScope(
+                workspace_id=job.workspace_id,
+                organization_id=UUID(int=0),
+                user_id=UUID(int=0),
+                device_id=None,
+            )
+            with pytest.raises(asyncio.CancelledError):
+                await pickup_module.dispatch_normalization_after_accepted_commit(
+                    db=db,
+                    settings=settings,
+                    tenant_scope=scope,
+                    media_revision_id=revision_id,
+                    temporal_client=_NoopClient(),
+                    now=datetime(2026, 12, 20, 8, 5, tzinfo=UTC),
+                )
+            job = await db.scalar(
+                select(PlaybackNormalizationJob).where(
+                    PlaybackNormalizationJob.media_revision_id == revision_id
+                )
+            )
+            assert job.lease_owner_sha256 is None
+            assert job.lease_expires_at is None
+
+    asyncio.run(exercise())
