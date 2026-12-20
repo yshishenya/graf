@@ -65,19 +65,8 @@ public enum VisibleIndicatorState: String, Codable, Sendable {
 }
 
 public enum AudioTrackRole: String, Codable, Sendable {
-    case localMic = "local_mic"
-    case remoteSpeaker = "remote_speaker"
-    case derivedLocalMic = "derived_local_mic"
     case mixedMeetingAudio = "mixed_meeting_audio"
     case reviewPlayback = "review_playback"
-}
-
-public enum AudioTrackState: String, Codable, Sendable {
-    case pending
-    case capturing
-    case degraded
-    case missing
-    case finalized
 }
 
 public enum RecordingStartBlocker: String, Codable, Sendable {
@@ -159,14 +148,12 @@ public enum LocalRecordingFailureReason: String, Codable, Sendable {
     case stoppedBeforeFrames = "stopped_before_frames"
     case deviceUnavailable = "device_unavailable"
     case appClosed = "app_closed"
-    case historicalPackage = "historical_package"
     case unknown
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let rawValue = try container.decode(String.self)
-
-        self = Self(rawValue: rawValue) ?? .historicalPackage
+        self = Self(rawValue: rawValue) ?? .unknown
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -174,69 +161,16 @@ public enum LocalRecordingFailureReason: String, Codable, Sendable {
         try container.encode(rawValue)
     }
 }
-
 
 public enum TranscriptionReadinessState: String, Codable, Sendable {
     case ready
     case degraded
     case failed
-    case historicalPackage = "historical_package"
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        self = Self(rawValue: try container.decode(String.self)) ?? .historicalPackage
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(rawValue)
-    }
 }
 
-// Historical wire values are retained for decoding saved manifests, never new upload requests.
 public enum MediaScribeTrackField: String, Codable, Sendable {
-    case micFile = "mic_file"
-    case incomingFile = "incoming_file"
-    case derivedMicFile = "derived_mic_file"
-    case mixedAudioFile = "mixed_audio_file"
     case mediaFile = "media_file"
     case playbackFile = "playback_file"
-}
-
-public enum LocalBufferArtifactType: String, Codable, Sendable {
-    case audioChunk = "audio_chunk"
-    case trackManifest = "track_manifest"
-    case sessionManifest = "session_manifest"
-    case diagnosticManifest = "diagnostic_manifest"
-}
-
-public enum UploadState: String, Codable, Sendable {
-    case notReady = "not_ready"
-    case queued
-    case uploading
-    case retrying
-    case uploaded
-    case degraded
-    case failed
-    case blocked
-    case terminalDeleted = "terminal_deleted"
-    case serverUnavailable = "server_unavailable"
-    case networkUnavailable = "network_unavailable"
-}
-
-public enum PurgeState: String, Codable, Sendable {
-    case retained
-    case pendingPurge = "pending_purge"
-    case purged
-    case purgeFailed = "purge_failed"
-    case expiredUnreachable = "expired_unreachable"
-}
-
-public enum DeletionReportState: String, Codable, Sendable {
-    case notRequested = "not_requested"
-    case acknowledged
-    case pendingClient = "pending_client"
-    case outsideControl = "outside_control"
 }
 
 public enum DiagnosticRedactionStatus: String, Codable, Sendable {

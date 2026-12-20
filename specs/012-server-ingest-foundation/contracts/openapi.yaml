@@ -16348,8 +16348,6 @@ components:
       type: string
       enum:
       - purge_local_buffers
-      - purge_local_exports
-      - confirm_local_expiry
       title: LocalPurgeTaskType
     ManualMediaUploadResponse:
       properties:

@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
+from anyio import to_thread
 from fastapi import APIRouter, Depends, Header, Query, Request, status
 from fastapi.responses import (
     JSONResponse,
@@ -1665,9 +1666,9 @@ async def play_cabinet_meeting_audio_route(
         device_id=device.device_id,
         range_header=range_header,
     )
-    await db.commit()
+    await _commit_or_close_stream(db, playback.body)
     return StreamingResponse(
-        playback.body,
+        _stream_with_close(playback.body),
         media_type=playback.media_type,
         status_code=playback.status_code,
         headers=playback.headers,
@@ -1713,14 +1714,16 @@ async def download_meeting_artifact_route(
         actor_user_id=principal.user_id,
         device_id=device.device_id,
     )
-    await db.commit()
+    await _commit_or_close_stream(db, download.body)
     headers = {
+        "Cache-Control": "private, no-store",
         "Content-Disposition": f'attachment; filename="{download.filename}"',
         "Content-Length": str(download.byte_length),
+        "X-Content-Type-Options": "nosniff",
     }
     if not isinstance(download.body, bytes):
         return StreamingResponse(
-            download.body,
+            _stream_with_close(download.body),
             media_type=download.media_type,
             headers=headers,
         )
@@ -1777,9 +1780,9 @@ async def play_shared_meeting_audio_route(
         range_header=range_header,
         recipient_proof=recipient_proof,
     )
-    await db.commit()
+    await _commit_or_close_stream(db, playback.body)
     return StreamingResponse(
-        playback.body,
+        _stream_with_close(playback.body),
         media_type=playback.media_type,
         status_code=playback.status_code,
         headers=playback.headers,
@@ -1826,14 +1829,16 @@ async def download_shared_meeting_artifact_route(
         device_id=device.device_id,
         recipient_proof=recipient_proof,
     )
-    await db.commit()
+    await _commit_or_close_stream(db, download.body)
     headers = {
+        "Cache-Control": "private, no-store",
         "Content-Disposition": f'attachment; filename="{download.filename}"',
         "Content-Length": str(download.byte_length),
+        "X-Content-Type-Options": "nosniff",
     }
     if not isinstance(download.body, bytes):
         return StreamingResponse(
-            download.body,
+            _stream_with_close(download.body),
             media_type=download.media_type,
             headers=headers,
         )
@@ -2316,6 +2321,36 @@ async def acknowledge_desktop_local_purge_task_route(
 
 
 
+_STREAM_END = object()
+
+
+async def _commit_or_close_stream(db: AsyncSession, body: object) -> None:
+    try:
+        await db.commit()
+    except BaseException:
+        close = getattr(body, "close", None)
+        if callable(close):
+            close()
+        raise
+
+
+async def _stream_with_close(body: object):
+    iterator = iter(body)  # type: ignore[arg-type]
+    try:
+        while True:
+            chunk = await to_thread.run_sync(next, iterator, _STREAM_END)
+            if chunk is _STREAM_END:
+                break
+            yield chunk
+    finally:
+        close_iter = getattr(iterator, "close", None)
+        if callable(close_iter):
+            close_iter()
+        close_body = getattr(body, "close", None)
+        if callable(close_body):
+            close_body()
+
+
 async def _authorized_meeting(
     db: AsyncSession,
     *,
@@ -2557,9 +2592,13 @@ async def play_public_meeting_audio(request: Request, share_token: str,
     artifact = await playback_artifact(db, storage=storage, meeting=meeting, access=public_access(),
           actor_user_id=None, device_id=None, range_header=range_header,
           public_proof=proof, media_version=media_version)
-    await db.commit()
-    response = StreamingResponse(artifact.body, media_type=artifact.media_type,
-                                 status_code=artifact.status_code, headers=artifact.headers)
+    await _commit_or_close_stream(db, artifact.body)
+    response = StreamingResponse(
+        _stream_with_close(artifact.body),
+        media_type=artifact.media_type,
+        status_code=artifact.status_code,
+        headers=artifact.headers,
+    )
     _mark_share_secret_response(response)
     return response
 

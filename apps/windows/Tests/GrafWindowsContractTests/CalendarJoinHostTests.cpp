@@ -768,6 +768,33 @@ void testProtectedInventoryTimings() {
         incomplete->rows.resize(1);
         update(incomplete); check(false); // No prefix metadata attachment.
         update(timings); check(true);
+        // Protected inventory must also drive cabinetRows() and deletion gating
+        // (deletable synthetic-row-0 allowed, actively uploading synthetic-row-1 rejected).
+        const auto protectedRows = f.host.cabinetRows();
+        assert(protectedRows.size() == 2);
+        assert(protectedRows[0].id == "synthetic-row-0" && protectedRows[0].canDelete);
+        assert(protectedRows[1].id == "synthetic-row-1" && !protectedRows[1].canDelete);
+        assert(f.host.deletionSelectionFrom(
+            {1, "deleteSelection", "33333333-3333-4333-8333-333333333333", {"synthetic-row-0"}, {}},
+            f.host.currentUrl()).has_value());
+        assert(!f.host.deletionSelectionFrom(
+            {1, "deleteSelection", "44444444-4444-4444-8444-444444444444", {"synthetic-row-1"}, {}},
+            f.host.currentUrl()).has_value());
+
+        // Partial playable recordings surface showsPartialDuration == true only
+        // when playableDegraded && canOpen && saved duration < session elapsed.
+        auto partialTimings = std::allocate_shared<ProtectedLocalRecordingTimings>(CustodyAllocator<ProtectedLocalRecordingTimings>{}, *timings);
+        partialTimings->rows[0] = ProtectedLocalRecordingTiming{2000, started, started + 5000, 180, true, true};
+        update(partialTimings);
+        {
+            const auto partialMsg = f.inventoryMessage();
+            const auto fields = json_detail::JsonReader<>(partialMsg).read(); assert(fields);
+            const auto rows = json_detail::JsonReader<>(fields->at("rows")).readArray(); assert(rows && rows->size() == 2);
+            const auto first = json_detail::JsonReader<>(rows->at(0)).read(); assert(first);
+            assert(first->at("durationSeconds") == "2" && first->at("sessionDurationSeconds") == "5");
+            assert(first->at("showsPartialDuration") == "true");
+        }
+        update(timings); check(true);
         f.timeAccount("synthetic-session", 2, "11111111-1111-4111-8111-111111111111", "55555555-5555-4555-8555-555555555555");
         f.finishTime(0, f.timeMetadata()); // Stale document callback cannot expose retained timings.
         const auto revoked = f.inventoryMessage();

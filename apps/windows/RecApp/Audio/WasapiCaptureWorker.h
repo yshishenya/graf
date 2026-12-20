@@ -58,6 +58,14 @@ struct CaptureReleaseResult {
     std::int32_t hresult = -1;
 };
 
+enum class PcmSampleFormat : std::uint8_t {
+    unsupported = 0,
+    float32,
+    pcm16,
+    pcm24,
+    pcm32,
+};
+
 using CaptureBatchCallback = std::function<bool(AudioBatch)>;
 
 class WasapiCaptureWorker final {
@@ -82,6 +90,9 @@ public:
     [[nodiscard]] bool running() const noexcept;
     [[nodiscard]] CaptureWorkerError lastError() const noexcept;
     [[nodiscard]] CaptureClockDiagnostics clockDiagnostics() const noexcept;
+    [[nodiscard]] static bool decodePcmSamples(
+        PcmSampleFormat sampleFormat, const void* data, std::size_t sampleCount,
+        std::vector<float>& destination) noexcept;
 
 private:
     friend class WindowsCaptureSessionController;
@@ -118,6 +129,10 @@ private:
     // The device loop and packet regressions share copy/release/normalization.
     [[nodiscard]] bool consumePacket(ClockMapper& mapper, AudioNormalizer& normalizer,
         ClockObservation packet, const void* data, std::uint16_t channels, bool float32,
+        const std::function<CaptureReleaseResult(std::uint32_t)>& releaseBuffer,
+        std::optional<std::uint64_t> privacyEpoch);
+    [[nodiscard]] bool consumePacket(ClockMapper& mapper, AudioNormalizer& normalizer,
+        ClockObservation packet, const void* data, std::uint16_t channels, PcmSampleFormat sampleFormat,
         const std::function<CaptureReleaseResult(std::uint32_t)>& releaseBuffer,
         std::optional<std::uint64_t> privacyEpoch);
 #ifdef _WIN32

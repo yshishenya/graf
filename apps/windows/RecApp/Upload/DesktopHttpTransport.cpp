@@ -312,10 +312,12 @@ Response request(const Config& config, const CustodyWideString& method, const Cu
                      std::optional<std::chrono::steady_clock::time_point> operationDeadline = {},
                      std::chrono::steady_clock::time_point (*now)() = std::chrono::steady_clock::now,
                      std::size_t deadlineResponseLimit = 65536,
-                     std::optional<std::uint64_t> sendBeforeUtcMs = {}, bool readCacheControl = false) {
+                     std::optional<std::uint64_t> sendBeforeUtcMs = {}, bool readCacheControl = false,
+                     int defaultTransferTimeoutMs = 10'000) {
     Response result;
     if (body.size() > std::numeric_limits<DWORD>::max()) { result.transportFailed = true; return result; }
-    const auto deadline = operationDeadline.value_or(now() + std::chrono::seconds(30));
+    const auto defaultWindowSeconds = std::max(30, (defaultTransferTimeoutMs + 999) / 1000 + 20);
+    const auto deadline = operationDeadline.value_or(now() + std::chrono::seconds(defaultWindowSeconds));
     const auto active = [&] { return !cancelled(config) && (!operationDeadline || now() < deadline); };
     // Synchronous handles belong to this worker. Cancellation never closes a
     // handle from another thread; a late OS completion is discarded instead.
@@ -347,8 +349,11 @@ Response request(const Config& config, const CustodyWideString& method, const Cu
     components.dwSchemeLength = static_cast<DWORD>(-1);
     components.dwHostNameLength = static_cast<DWORD>(-1);
     components.dwUrlPathLength = static_cast<DWORD>(-1);
+    const bool allowLoopbackHttp = DesktopUploadQueueService::validServerOrigin(config.baseOrigin);
     if (!phase([&] { return WinHttpCrackUrl(url.data(), 0, 0, &components) != FALSE; }) ||
-        components.nScheme != INTERNET_SCHEME_HTTPS || components.lpszHostName == nullptr) {
+        components.lpszHostName == nullptr ||
+        (components.nScheme != INTERNET_SCHEME_HTTPS &&
+         !(allowLoopbackHttp && components.nScheme == INTERNET_SCHEME_HTTP))) {
         result.transportFailed = true;
         return result;
     }
@@ -366,11 +371,12 @@ Response request(const Config& config, const CustodyWideString& method, const Cu
         result.transportFailed = true; return result;
     }
     if (!phase([&] { return operationDeadline ? true :
-            WinHttpSetTimeouts(session, 5'000, 5'000, 10'000, 10'000) != FALSE; }, session)) {
+            WinHttpSetTimeouts(session, 5'000, 5'000, defaultTransferTimeoutMs, defaultTransferTimeoutMs) != FALSE; }, session)) {
         result.transportFailed = true;
         return result;
     }
     const CustodyWideString host(components.lpszHostName, components.dwHostNameLength);
+    const DWORD requestFlags = components.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
     HINTERNET connection = nullptr, handle = nullptr;
     const bool connected = phase([&] {
         connectionOwner.reset(WinHttpConnect(session, host.c_str(), components.nPort, 0));
@@ -379,7 +385,7 @@ Response request(const Config& config, const CustodyWideString& method, const Cu
     }, session);
     const bool requested = connected && phase([&] {
         requestOwner.reset(WinHttpOpenRequest(connection, method.c_str(), path.c_str(), nullptr,
-                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
+                                            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, requestFlags));
         handle = requestOwner.get();
         return handle != nullptr;
     }, session);
@@ -569,8 +575,11 @@ Response sendUploadRequest(const Config& config, const Request& call) {
     const auto held = call.protectedBody;
     const auto body = call.bodyView();
     if (!body) return {0, {}, true};
+    const bool longTransfer = !call.jsonBody ||
+        std::string_view(call.path).find("/finalize") != std::string_view::npos;
     return request<Response>(config, utf8ToWide(call.method), utf8ToWide(call.path), *body, call.jsonBody,
-                   call.idempotencyKey, call.byteOffset, call.contentSha256);
+                   call.idempotencyKey, call.byteOffset, call.contentSha256, {}, std::chrono::steady_clock::now,
+                   65536, {}, false, longTransfer ? 120'000 : 10'000);
 }
 
 #endif
@@ -605,7 +614,8 @@ template<class Response, class Result> void uploadResponse(const Response& respo
             const auto code = fields->find("code");
             if (code != fields->end() &&
                 (code->second == "\"unsupported_recording_source_kind\"" ||
-                 code->second == "\"invalid_recording_source_mode\"")) {
+                 code->second == "\"invalid_recording_source_mode\"" ||
+                 code->second == "\"recording_duration_exceeded\"")) {
                 result.safeReason = code->second.substr(1, code->second.size() - 2);
                 result.retryClass = "not_retryable";
             }
@@ -1326,10 +1336,13 @@ DesktopTransportStatus uploadFile(const Config& config, const Send& send,
                 return finish(DesktopTransportStatus::serverRejected);
             for (std::uint64_t offset = range.start; offset < range.end;) {
                 if (cancelled(config)) return finish(DesktopTransportStatus::retryableFailure);
-                const auto length = static_cast<std::size_t>(std::min<std::uint64_t>(partSize, range.end - offset));
+                const auto partNumber = offset / partSize;
+                const auto nextBoundary = (partNumber + 1) * partSize;
+                const auto chunkEnd = std::min<std::uint64_t>(range.end, nextBoundary);
+                const auto length = static_cast<std::size_t>(chunkEnd - offset);
                 String path("/api/v1/upload-sessions/");
                 path.append(sessionId.data(), sessionId.size()); path += "/tracks/";
-                path += track.role; path += "/parts/"; appendNumber(path, offset / partSize);
+                path += track.role; path += "/parts/"; appendNumber(path, partNumber);
                 typename DesktopHttpTransport::BasicUploadRequest<String> call{"PUT", path, "", false, {}, offset};
 #ifdef _WIN32
                 if (track.stream) {

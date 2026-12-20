@@ -24,6 +24,7 @@ from twobrain_rec_server.ingest.status import require_calendar_upload_access
 from twobrain_rec_server.ingest.store import (
     UploadPartRecord,
     UploadSessionRecord,
+    load_meeting_record,
     load_upload_session_record,
     mark_temporary_upload_object_cleanup_status,
     persist_audit_event,
@@ -46,8 +47,9 @@ async def get_session_for_tenant(
     for_update: bool = False,
     require_persisted: bool = False,
 ) -> UploadSessionRecord:
+    del require_persisted
     session = await load_upload_session_record(db, session_id, for_update=for_update)
-    if session is None and not (require_persisted and db is not None):
+    if session is None and db is None:
         session = store_module.store.sessions.get(session_id)
     if session is None or session.workspace_id != tenant_scope.workspace_id:
         raise ProblemDetail(
@@ -201,9 +203,52 @@ async def accept_part(
         byte_length = data.byte_length
         stream = data.stream
 
+    stream_closed = False
+
     def close_upload_stream() -> None:
-        if stream is not None:
+        nonlocal stream_closed
+        if stream is not None and not stream_closed:
+            stream_closed = True
             stream.close()
+
+    try:
+        return await _accept_part_inner(
+            settings=settings,
+            tenant_scope=tenant_scope,
+            db=db,
+            storage=storage,
+            session_id=session_id,
+            track_role=track_role,
+            part_number=part_number,
+            byte_offset=byte_offset,
+            content_sha256=content_sha256,
+            data=data,
+            actual_sha=actual_sha,
+            byte_length=byte_length,
+            stream=stream,
+            close_upload_stream=close_upload_stream,
+        )
+    finally:
+        close_upload_stream()
+
+
+async def _accept_part_inner(
+    *,
+    settings: Settings,
+    tenant_scope: TenantScope,
+    db: AsyncSession | None,
+    storage: object | None,
+    session_id: UUID,
+    track_role: TrackRole,
+    part_number: int,
+    byte_offset: int,
+    content_sha256: str,
+    data: BoundedUploadBody | bytes,
+    actual_sha: str,
+    byte_length: int,
+    stream: object | None,
+    close_upload_stream,
+) -> UploadPartRecord:
 
     if part_number < 0 or part_number > MAX_UPLOAD_PART_NUMBER:
         close_upload_stream()
@@ -276,7 +321,14 @@ async def accept_part(
         close_upload_stream()
         raise
 
-    meeting = store_module.store.meetings[session.meeting_id]
+    meeting = store_module.store.meetings.get(session.meeting_id)
+    if meeting is None and db is not None:
+        meeting = await load_meeting_record(db, meeting_id=session.meeting_id)
+    if meeting is None:
+        close_upload_stream()
+        raise ProblemDetail(
+            status=404, code="upload_session_not_found", title="Upload session not found"
+        )
     deletion_epoch_at_start: int | None = None
     if db is not None:
         persisted_meeting = await db.scalar(

@@ -257,73 +257,60 @@ final class CanonicalRecordingManifestTests: XCTestCase {
 }
 
 final class HistoricalRecordingPackageCompatibilityTests: XCTestCase {
-    func testV3AndV4PackagesRemainReadableButAreNeverV5() throws {
+    func testUnsupportedSchemaVersionsAreNeverCompleteOrV5() throws {
         let service = LocalRecordingManifestService()
 
         for version in ["local-recording-manifest.v3", "local-recording-manifest.v4"] {
             let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("historical-manifest-\(UUID().uuidString).json")
+                .appendingPathComponent("unsupported-manifest-\(UUID().uuidString).json")
             defer { try? FileManager.default.removeItem(at: url) }
-            let historical = historicalManifest(schemaVersion: version)
-            try service.write(historical, to: url)
+            let legacy = LocalRecordingManifest(
+                schemaVersion: version,
+                sessionId: "retired-session",
+                createdAt: Date(timeIntervalSince1970: 30),
+                startedAt: Date(timeIntervalSince1970: 10),
+                stoppedAt: Date(timeIntervalSince1970: 20),
+                status: .saved,
+                directoryId: "retired-dir",
+                transcriptionReadiness: .ready,
+                tracks: canonicalTracks(),
+                scopeApproval: acceptedScopeApproval(),
+                permissions: grantedPermissions()
+            )
+            try service.write(legacy, to: url)
             let decoded = try service.read(from: url)
 
-            XCTAssertTrue(decoded.isHistoricCompatibilityPackage)
-            XCTAssertTrue(decoded.isComplete)
             XCTAssertFalse(decoded.isV5Package)
-            XCTAssertEqual(decoded.transcriptionReadiness, .ready)
-            XCTAssertNil(decoded.echoProcessor)
-            XCTAssertNil(decoded.echoProcessingHealth)
+            XCTAssertFalse(decoded.isComplete)
         }
     }
 
-    func testUnknownHistoricalFailureDecodesToNeutralCompatibilityState() throws {
-        let historical = historicalManifest(schemaVersion: "local-recording-manifest.v3")
+    func testUnknownFailureDecodesToUnknownFallback() throws {
+        let base = LocalRecordingManifest(
+            sessionId: "v5-unknown-failure",
+            createdAt: Date(timeIntervalSince1970: 30),
+            startedAt: Date(timeIntervalSince1970: 10),
+            stoppedAt: Date(timeIntervalSince1970: 20),
+            status: .degraded,
+            directoryId: "v5-dir",
+            transcriptionReadiness: .degraded,
+            tracks: canonicalTracks(),
+            scopeApproval: acceptedScopeApproval(),
+            permissions: grantedPermissions()
+        )
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         var object = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: encoder.encode(historical)) as? [String: Any]
+            JSONSerialization.jsonObject(with: encoder.encode(base)) as? [String: Any]
         )
-        object["failureReason"] = "retired_capture_state"
+        object["failureReason"] = "unrecognized_future_state"
         let data = try JSONSerialization.data(withJSONObject: object)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
 
         let decoded = try decoder.decode(LocalRecordingManifest.self, from: data)
 
-        XCTAssertEqual(decoded.failureReason, .historicalPackage)
-        XCTAssertTrue(decoded.isHistoricCompatibilityPackage)
-    }
-
-    func testHistoricalPackageRemainsReadableButCannotUploadThroughQueue() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("historical-upload-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let directory = root.appendingPathComponent("historical-recording", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try Data(repeating: 0, count: 128).write(to: directory.appendingPathComponent("mic.wav"))
-        try Data(repeating: 0, count: 128).write(to: directory.appendingPathComponent("incoming.wav"))
-
-        let manifest = historicalManifest(schemaVersion: "local-recording-manifest.v3")
-        try LocalRecordingManifestService().write(manifest, to: directory.appendingPathComponent("manifest.json"))
-        let queue = DesktopUploadQueueService(
-            queueURL: root.appendingPathComponent("queue.json"),
-            recordingsRootURL: root,
-            client: nil,
-            clock: { Date(timeIntervalSince1970: 100) }
-        )
-
-        let item = try XCTUnwrap(queue.scanAndEnqueueCompletedRecordings().first)
-        let descriptors = DesktopUploadClient.uploadFileDescriptors(for: item)
-        XCTAssertThrowsError(try DesktopUploadClient.createMeetingPayload(for: item))
-
-        XCTAssertFalse(item.isV5Package)
-        XCTAssertFalse(item.artifactProfile.isUploadable)
-        XCTAssertEqual(item.state, .blocked)
-        XCTAssertEqual(item.failureReason, "unsupported_recording_source")
-        XCTAssertTrue(descriptors.isEmpty)
-        XCTAssertFalse(try queue.retry(itemId: item.id).artifactProfile.isUploadable)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("mic.wav").path))
+        XCTAssertEqual(decoded.failureReason, .unknown)
     }
 }
 
@@ -378,59 +365,6 @@ private func completedEchoHealth() -> EchoProcessingHealth {
         echoReturnLossDb: 10,
         echoReturnLossEnhancementDb: 25,
         processingTimeP95Ms: 1
-    )
-}
-
-private func historicalManifest(schemaVersion: String) -> LocalRecordingManifest {
-    LocalRecordingManifest(
-        schemaVersion: schemaVersion,
-        sessionId: "historical-\(schemaVersion)",
-        createdAt: Date(timeIntervalSince1970: 30),
-        startedAt: Date(timeIntervalSince1970: 10),
-        stoppedAt: Date(timeIntervalSince1970: 20),
-        status: .saved,
-        directoryId: "historical",
-        transcriptionReadiness: .ready,
-        mediaScribeSourceMode: "dual",
-        canonicalMixProfile: nil,
-        tracks: [
-            LocalRecordingTrack(
-                trackId: "mic",
-                role: .localMic,
-                sourceKind: .microphone,
-                mediaScribeField: .micFile,
-                status: .saved,
-                fileName: "mic.wav",
-                format: "wav-pcm-s16le",
-                sampleRate: 16_000,
-                channelCount: 1,
-                bitsPerSample: 16,
-                durationMs: 10_000,
-                byteCount: 320_044,
-                frameCount: 160_000,
-                timelineStartMs: 0,
-                timelineAligned: true
-            ),
-            LocalRecordingTrack(
-                trackId: "system",
-                role: .remoteSpeaker,
-                sourceKind: .systemAudio,
-                mediaScribeField: .incomingFile,
-                status: .saved,
-                fileName: "incoming.wav",
-                format: "wav-pcm-s16le",
-                sampleRate: 16_000,
-                channelCount: 1,
-                bitsPerSample: 16,
-                durationMs: 10_000,
-                byteCount: 320_044,
-                frameCount: 160_000,
-                timelineStartMs: 0,
-                timelineAligned: true
-            )
-        ],
-        scopeApproval: acceptedScopeApproval(),
-        permissions: grantedPermissions()
     )
 }
 

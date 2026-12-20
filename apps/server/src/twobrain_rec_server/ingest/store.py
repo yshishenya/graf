@@ -136,6 +136,7 @@ class AuditEvent:
 
 
 _MAX_RETAINED_AUDIT_EVENTS = 1000
+_MAX_RETAINED_CACHE_ENTRIES = 1024
 
 
 class InMemoryIngestStore:
@@ -146,6 +147,31 @@ class InMemoryIngestStore:
         # Nothing reads these events back (they are persisted by the caller);
         # keep only a bounded tail so a long-running process does not grow.
         self.audit_events: deque[AuditEvent] = deque(maxlen=_MAX_RETAINED_AUDIT_EVENTS)
+
+    def remember_meeting(self, meeting: MeetingRecord) -> None:
+        key = (meeting.workspace_id, meeting.created_by_user_id, meeting.local_recording_id)
+        if meeting.id in self.meetings:
+            self.meetings.pop(meeting.id, None)
+        while len(self.meetings) >= _MAX_RETAINED_CACHE_ENTRIES:
+            oldest_id, oldest = next(iter(self.meetings.items()))
+            self.meetings.pop(oldest_id, None)
+            oldest_key = (
+                oldest.workspace_id,
+                oldest.created_by_user_id,
+                oldest.local_recording_id,
+            )
+            if self.meetings_by_local_id.get(oldest_key) == oldest_id:
+                self.meetings_by_local_id.pop(oldest_key, None)
+        self.meetings[meeting.id] = meeting
+        self.meetings_by_local_id[key] = meeting.id
+
+    def remember_session(self, session: UploadSessionRecord) -> None:
+        if session.id in self.sessions:
+            self.sessions.pop(session.id, None)
+        while len(self.sessions) >= _MAX_RETAINED_CACHE_ENTRIES:
+            oldest_id = next(iter(self.sessions))
+            self.sessions.pop(oldest_id, None)
+        self.sessions[session.id] = session
 
     def create_or_get_meeting(
         self,
@@ -189,8 +215,7 @@ class InMemoryIngestStore:
             created_at=created_at,
         )
         if retain_in_memory:
-            self.meetings[meeting.id] = meeting
-            self.meetings_by_local_id[key] = meeting.id
+            self.remember_meeting(meeting)
         return meeting
 
     def create_upload_session(
@@ -225,7 +250,7 @@ class InMemoryIngestStore:
         )
         meeting.status = MeetingStatus.UPLOADING
         if retain_in_memory:
-            self.sessions[session.id] = session
+            self.remember_session(session)
         return session
 
 
@@ -515,8 +540,7 @@ async def load_meeting_record(
         created_at=model.created_at,
     )
     if retain_in_memory:
-        store.meetings[record.id] = record
-        store.meetings_by_local_id[(record.workspace_id, record.created_by_user_id, record.local_recording_id)] = record.id
+        store.remember_meeting(record)
     return record
 
 
@@ -649,7 +673,7 @@ async def load_upload_session_record(
             object_key=part.storage_object_key,
             data=b"",
         )
-    store.sessions[record.id] = record
+    store.remember_session(record)
     return record
 
 

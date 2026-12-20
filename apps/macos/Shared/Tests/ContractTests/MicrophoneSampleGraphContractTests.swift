@@ -39,7 +39,7 @@ final class MicrophoneSampleGraphContractTests: XCTestCase {
             status: .saved,
             directoryId: "dir",
             transcriptionReadiness: .ready,
-            tracks: [contractCompleteTrack(role: .localMic), contractCompleteTrack(role: .remoteSpeaker)],
+            tracks: [contractCompleteTrack(role: .mixedMeetingAudio), contractCompleteTrack(role: .reviewPlayback)],
             scopeApproval: contractAcceptedScopeApproval(),
             permissions: contractGrantedPermissions(),
             microphoneSelection: selection,
@@ -94,15 +94,13 @@ final class MicrophoneSampleGraphContractTests: XCTestCase {
         let manifest = try decoder.decode(LocalRecordingManifest.self, from: data)
         let json = String(decoding: data, as: UTF8.self)
 
-        // The fixture documents a historical dual package. It remains decode-
-        // compatible but cannot describe the active v5 writer contract.
-        XCTAssertEqual(manifest.schemaVersion, LocalRecordingManifest.legacySchemaVersion)
+        XCTAssertEqual(manifest.schemaVersion, LocalRecordingManifest.schemaVersion)
         XCTAssertEqual(manifest.microphoneSelection?.selectionResult, .accepted)
         XCTAssertEqual(manifest.microphoneStream?.streamKind, .appOwnedSampleSource)
         XCTAssertEqual(manifest.microphoneStreamHealth?.cleanupReadiness, .readyForFutureProcessing)
         XCTAssertEqual(manifest.microphoneStreamHealth?.lastLevel, 0.42)
         XCTAssertNotNil(manifest.microphoneStreamHealth?.lastLevelAt)
-        XCTAssertEqual(Set(manifest.tracks.map(\.role)), Set([.localMic, .remoteSpeaker]))
+        XCTAssertEqual(Set(manifest.tracks.map(\.role)), Set([.mixedMeetingAudio, .reviewPlayback]))
         XCTAssertFalse(json.contains("rawAudio"))
         XCTAssertFalse(json.contains("transcriptText"))
         XCTAssertFalse(json.contains("signedUrl"))
@@ -128,14 +126,16 @@ private func contractCompleteTrack(role: AudioTrackRole) -> LocalRecordingTrack 
         trackId: role.rawValue,
         role: role,
         status: .saved,
-        fileName: role == .localMic ? "mic.wav" : "incoming.wav",
-        format: "wav-pcm-s16le",
-        sampleRate: 16_000,
+        fileName: role == .mixedMeetingAudio ? "meeting-transcription.wav" : "meeting-review.m4a",
+        format: role == .mixedMeetingAudio ? "wav-pcm-s16le" : "m4a-aac-lc",
+        sampleRate: role == .mixedMeetingAudio ? 16_000 : 48_000,
         channelCount: 1,
-        bitsPerSample: 16,
+        bitsPerSample: role == .mixedMeetingAudio ? 16 : 0,
         durationMs: 1000,
         byteCount: 32_044,
-        frameCount: 16_000,
+        sha256: String(repeating: "a", count: 64),
+        frameCount: role == .mixedMeetingAudio ? 16_000 : 48_000,
+        aacPresentationFrameDelta: role == .reviewPlayback ? 0 : nil,
         timelineStartMs: 0,
         timelineAligned: true
     )

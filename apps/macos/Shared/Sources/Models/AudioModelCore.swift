@@ -224,43 +224,6 @@ public struct RecordingEvidenceEvent: Codable, Equatable, Sendable {
     }
 }
 
-public struct AudioTrack: Codable, Equatable, Sendable {
-    public var id: String
-    public var sessionId: String
-    public var role: AudioTrackRole
-    public var state: AudioTrackState
-    public var sampleRate: Double
-    public var channelLayout: String
-    public var timebase: String
-    public var clockDriftMs: Double?
-    public var dropoutMarkerIds: [String]
-    public var finalizedAt: Date?
-
-    public init(
-        id: String,
-        sessionId: String,
-        role: AudioTrackRole,
-        state: AudioTrackState,
-        sampleRate: Double,
-        channelLayout: String,
-        timebase: String,
-        clockDriftMs: Double? = nil,
-        dropoutMarkerIds: [String] = [],
-        finalizedAt: Date? = nil
-    ) {
-        self.id = id
-        self.sessionId = sessionId
-        self.role = role
-        self.state = state
-        self.sampleRate = sampleRate
-        self.channelLayout = channelLayout
-        self.timebase = timebase
-        self.clockDriftMs = clockDriftMs
-        self.dropoutMarkerIds = dropoutMarkerIds
-        self.finalizedAt = finalizedAt
-    }
-}
-
 public struct LocalRecordingTrack: Codable, Equatable, Sendable {
     /// At 48 kHz, 100 ms is the maximum tolerated difference between the
     /// canonical timeline and the decoded AAC presentation timeline.
@@ -376,12 +339,6 @@ public struct LocalRecordingTrack: Codable, Equatable, Sendable {
 
     public static func defaultMediaScribeField(for role: AudioTrackRole) -> MediaScribeTrackField {
         switch role {
-        case .localMic:
-            .micFile
-        case .remoteSpeaker:
-            .incomingFile
-        case .derivedLocalMic:
-            .derivedMicFile
         case .mixedMeetingAudio:
             .mediaFile
         case .reviewPlayback:
@@ -391,10 +348,6 @@ public struct LocalRecordingTrack: Codable, Equatable, Sendable {
 
     public static func defaultSourceKind(for role: AudioTrackRole) -> AudioCaptureSourceKind {
         switch role {
-        case .localMic, .derivedLocalMic:
-            .microphone
-        case .remoteSpeaker:
-            .systemAudio
         case .mixedMeetingAudio, .reviewPlayback:
             .canonicalMix
         }
@@ -604,11 +557,7 @@ public enum LocalRecordingStartAcceptance: String, Codable, Sendable {
 public struct LocalRecordingManifest: Codable, Equatable, Sendable {
     public static let schemaVersion = "local-recording-manifest.v5"
     public static let canonicalMixProfileVersion = "canonical-mix.v1"
-    public static let legacySchemaVersion = "local-recording-manifest.v3"
-    public static let historicCompatibilitySchemaVersions: Set<String> = [
-        "local-recording-manifest.v3",
-        "local-recording-manifest.v4"
-    ]
+    public static let maximumRecordingDurationSeconds = 14_400
 
     /// Durable local-only decision; absent in historical packages.
     public var shortRecordingDiscarded: Bool? = nil
@@ -764,36 +713,19 @@ public struct LocalRecordingManifest: Codable, Equatable, Sendable {
             return false
         }
 
-        if isV5Package {
-            let v5Roles: Set<AudioTrackRole> = [.mixedMeetingAudio, .reviewPlayback]
-            guard tracks.count == v5Roles.count,
-                  Set(tracks.map(\.role)) == v5Roles,
-                  let media = tracks.first(where: { $0.role == .mixedMeetingAudio }),
-                  let playback = tracks.first(where: { $0.role == .reviewPlayback }),
-                  durationDifferenceSeconds <= 0.1
-            else {
-                return false
-            }
-            return media.isCanonicalTranscriptionArtifact && playback.isReviewPlaybackArtifact
-        }
-
-        guard isHistoricCompatibilityPackage else {
+        guard isV5Package else {
             return false
         }
-
-        // Structural historical readability only; upload admission is v5-only.
-        if mediaScribeSourceMode == "dual" {
-            return Set(tracks.map(\.role)) == Set([.localMic, .remoteSpeaker]) &&
-                tracks.allSatisfy { $0.sourceKind != nil } &&
-                tracks.allSatisfy(\.isMediaScribeReady)
+        let v5Roles: Set<AudioTrackRole> = [.mixedMeetingAudio, .reviewPlayback]
+        guard tracks.count == v5Roles.count,
+              Set(tracks.map(\.role)) == v5Roles,
+              let media = tracks.first(where: { $0.role == .mixedMeetingAudio }),
+              let playback = tracks.first(where: { $0.role == .reviewPlayback }),
+              durationDifferenceSeconds <= 0.1
+        else {
+            return false
         }
-
-        if mediaScribeSourceMode == "derived_dual" {
-            return tracks.contains(where: { $0.role == .derivedLocalMic && $0.isMediaScribeReady }) &&
-                tracks.contains(where: { $0.role == .remoteSpeaker && $0.isMediaScribeReady })
-        }
-
-        return false
+        return media.isCanonicalTranscriptionArtifact && playback.isReviewPlaybackArtifact
     }
 
     public var isV5Package: Bool {
@@ -801,68 +733,19 @@ public struct LocalRecordingManifest: Codable, Equatable, Sendable {
             mediaScribeSourceMode == "single_wav_v1" &&
             canonicalMixProfile == Self.canonicalMixProfileVersion
     }
-
-    public var isHistoricCompatibilityPackage: Bool {
-        Self.historicCompatibilitySchemaVersions.contains(schemaVersion) &&
-            ["dual", "derived_dual"].contains(mediaScribeSourceMode)
-    }
-}
-
-public struct LocalBufferItem: Codable, Equatable, Sendable {
-    public var id: String
-    public var sessionId: String
-    public var trackId: String?
-    public var artifactType: LocalBufferArtifactType
-    public var encryptedSizeBytes: Int64
-    public var createdAt: Date
-    public var retentionDeadline: Date
-    public var uploadState: UploadState
-    public var purgeState: PurgeState
-    public var deletionReportState: DeletionReportState
-
-    public init(
-        id: String,
-        sessionId: String,
-        trackId: String?,
-        artifactType: LocalBufferArtifactType,
-        encryptedSizeBytes: Int64,
-        createdAt: Date,
-        retentionDeadline: Date,
-        uploadState: UploadState,
-        purgeState: PurgeState,
-        deletionReportState: DeletionReportState
-    ) {
-        self.id = id
-        self.sessionId = sessionId
-        self.trackId = trackId
-        self.artifactType = artifactType
-        self.encryptedSizeBytes = encryptedSizeBytes
-        self.createdAt = createdAt
-        self.retentionDeadline = retentionDeadline
-        self.uploadState = uploadState
-        self.purgeState = purgeState
-        self.deletionReportState = deletionReportState
-    }
 }
 
 public enum DesktopUploadTransportRole: String, Codable, CaseIterable, Sendable {
-    // Historical serialized roles remain readable for accounting and deletion only.
-    case microphone
-    case system
     case media
     case manifest
     case playback
 
     public static func role(forLocalTrackRole role: AudioTrackRole) -> DesktopUploadTransportRole? {
         switch role {
-        case .localMic, .remoteSpeaker:
-            return nil
         case .mixedMeetingAudio:
             return .media
         case .reviewPlayback:
             return .playback
-        case .derivedLocalMic:
-            return nil
         }
     }
 }
@@ -954,9 +837,9 @@ public enum UploadFailureCategory: String, Codable, CaseIterable, Sendable {
 
     public var isAutomaticallyRetryable: Bool {
         switch self {
-        case .none, .network, .storageQuota, .unknown:
+        case .none, .network, .unknown:
             return true
-        case .authSession, .serverValidation, .schemaIncompatibility, .localResource, .cancelled:
+        case .authSession, .serverValidation, .schemaIncompatibility, .localResource, .storageQuota, .cancelled:
             return false
         }
     }
@@ -1011,30 +894,78 @@ public struct UploadTrackCompleteness: Codable, Equatable, Sendable {
 public struct ArtifactCompletenessProfile: Codable, Equatable, Sendable {
     public var schemaVersion: String
     public var manifestPresent: Bool
-    public var microphonePresent: Bool
-    public var systemAudioPresent: Bool
     public var manifestSha256: String?
-    public var microphoneSha256: String?
-    public var systemAudioSha256: String?
     public var manifestSizeBytes: Int64
-    public var microphoneSizeBytes: Int64
-    public var systemAudioSizeBytes: Int64
     public var durationSeconds: Int
     public var trackCompleteness: [UploadTrackCompleteness]
     public var isUploadable: Bool
     public var qualityWarningReason: String?
 
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case manifestPresent
+        case manifestSha256
+        case manifestSizeBytes
+        case durationSeconds
+        case trackCompleteness
+        case isUploadable
+        case qualityWarningReason
+    }
+
+    private struct DecodableTrackCompleteness: Decodable {
+        let transportRole: String
+        let fileName: String
+        let present: Bool
+        let byteCount: Int64
+        let sha256: String?
+        let durationSeconds: Int?
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        manifestPresent = try container.decode(Bool.self, forKey: .manifestPresent)
+        manifestSha256 = try container.decodeIfPresent(String.self, forKey: .manifestSha256)
+        manifestSizeBytes = try container.decode(Int64.self, forKey: .manifestSizeBytes)
+        durationSeconds = max(0, try container.decode(Int.self, forKey: .durationSeconds))
+        let rawTracks = try container.decode([DecodableTrackCompleteness].self, forKey: .trackCompleteness)
+        var decodedTracks: [UploadTrackCompleteness] = []
+        decodedTracks.reserveCapacity(rawTracks.count)
+        for raw in rawTracks {
+            if let role = DesktopUploadTransportRole(rawValue: raw.transportRole) {
+                decodedTracks.append(
+                    UploadTrackCompleteness(
+                        transportRole: role,
+                        fileName: raw.fileName,
+                        present: raw.present,
+                        byteCount: raw.byteCount,
+                        sha256: raw.sha256,
+                        durationSeconds: raw.durationSeconds
+                    )
+                )
+            } else if raw.transportRole == "microphone" || raw.transportRole == "system" {
+                // Pre-v5 dual-track entries stay retired, but omitting their
+                // track entries preserves active v5 items and deletion state
+                // inside mixed desktop-upload-queue.v3 files.
+                continue
+            } else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .trackCompleteness,
+                    in: container,
+                    debugDescription: "Unsupported upload transport role: \(raw.transportRole)"
+                )
+            }
+        }
+        trackCompleteness = decodedTracks
+        isUploadable = try container.decode(Bool.self, forKey: .isUploadable)
+        qualityWarningReason = try container.decodeIfPresent(String.self, forKey: .qualityWarningReason)
+    }
+
     public init(
         schemaVersion: String,
         manifestPresent: Bool,
-        microphonePresent: Bool,
-        systemAudioPresent: Bool,
         manifestSha256: String?,
-        microphoneSha256: String?,
-        systemAudioSha256: String?,
         manifestSizeBytes: Int64,
-        microphoneSizeBytes: Int64,
-        systemAudioSizeBytes: Int64,
         durationSeconds: Int,
         trackCompleteness: [UploadTrackCompleteness],
         isUploadable: Bool,
@@ -1042,14 +973,8 @@ public struct ArtifactCompletenessProfile: Codable, Equatable, Sendable {
     ) {
         self.schemaVersion = schemaVersion
         self.manifestPresent = manifestPresent
-        self.microphonePresent = microphonePresent
-        self.systemAudioPresent = systemAudioPresent
         self.manifestSha256 = manifestSha256
-        self.microphoneSha256 = microphoneSha256
-        self.systemAudioSha256 = systemAudioSha256
         self.manifestSizeBytes = manifestSizeBytes
-        self.microphoneSizeBytes = microphoneSizeBytes
-        self.systemAudioSizeBytes = systemAudioSizeBytes
         // A finalized package may contain only its manifest when capture fails
         // before the first audio frame. Preserve that truthful zero instead of
         // substituting the wall-clock session duration at the model boundary.
@@ -1060,26 +985,12 @@ public struct ArtifactCompletenessProfile: Codable, Equatable, Sendable {
     }
 
     public func totalUploadBytes(limitedToRoles roles: Set<String>? = nil) -> Int64 {
-        let legacySizes: [DesktopUploadTransportRole: Int64] = [
-            .manifest: manifestSizeBytes,
-            .microphone: microphoneSizeBytes,
-            .system: systemAudioSizeBytes
-        ]
         let roleMatches: (DesktopUploadTransportRole) -> Bool = { role in
             roles?.contains(role.rawValue) ?? true
         }
-        if !trackCompleteness.isEmpty {
-            let total = trackCompleteness.reduce(Int64(0)) { result, track in
-                guard roleMatches(track.transportRole) else { return result }
-                return result + max(0, track.byteCount)
-            }
-            if total > 0 || roles == nil {
-                return total
-            }
-        }
-        return legacySizes.reduce(Int64(0)) { result, item in
-            guard roleMatches(item.key) else { return result }
-            return result + max(0, item.value)
+        return trackCompleteness.reduce(Int64(0)) { result, track in
+            guard roleMatches(track.transportRole) else { return result }
+            return result + max(0, track.byteCount)
         }
     }
 
@@ -1212,21 +1123,9 @@ public struct ServerTruthFingerprint: Codable, Equatable, Sendable {
     public func hasAcceptedAll(profile: ArtifactCompletenessProfile) -> Bool {
         let roles = uploadProgressRoles
         let tracks = profile.trackCompleteness.filter { roles?.contains($0.transportRole.rawValue) ?? true }
-        if !tracks.isEmpty {
-            for track in tracks {
-                guard acceptedBytesByTrack[track.transportRole.rawValue, default: 0] >= track.byteCount else {
-                    return false
-                }
-            }
-            return true
-        }
-        let legacySizes: [(String, Int64)] = [
-            (DesktopUploadTransportRole.manifest.rawValue, profile.manifestSizeBytes),
-            (DesktopUploadTransportRole.microphone.rawValue, profile.microphoneSizeBytes),
-            (DesktopUploadTransportRole.system.rawValue, profile.systemAudioSizeBytes)
-        ]
-        for (role, byteCount) in legacySizes where roles?.contains(role) ?? true {
-            guard acceptedBytesByTrack[role, default: 0] >= max(0, byteCount) else {
+        guard !tracks.isEmpty else { return false }
+        for track in tracks {
+            guard acceptedBytesByTrack[track.transportRole.rawValue, default: 0] >= track.byteCount else {
                 return false
             }
         }
@@ -1294,7 +1193,6 @@ public enum DesktopSyncConflictState: String, Codable, CaseIterable, Sendable {
     case localFilesMissing = "local_files_missing"
     case localChecksumChanged = "local_checksum_changed"
     case queueDocumentMalformed = "queue_document_malformed"
-    case queueSchemaMigrationBlocked = "queue_schema_migration_blocked"
     case serverMeetingDeleted = "server_meeting_deleted"
     case accessRevoked = "access_revoked"
     case authRequired = "auth_required"
@@ -1313,7 +1211,7 @@ public enum DesktopSyncConflictState: String, Codable, CaseIterable, Sendable {
              .serverExpectedMetadataMismatch, .dependencyUnavailable:
             return true
         case .none, .localFilesMissing, .localChecksumChanged, .queueDocumentMalformed,
-             .queueSchemaMigrationBlocked, .serverRangesInconsistent, .uploadSessionExpired,
+             .serverRangesInconsistent, .uploadSessionExpired,
              .processingFailed, .processingBlocked, .retentionExpired:
             return false
         }
@@ -1325,7 +1223,7 @@ public enum DesktopSyncConflictState: String, Codable, CaseIterable, Sendable {
             return nil
         case .localFilesMissing, .localChecksumChanged:
             return "локальные файлы изменились, нужна проверка"
-        case .queueDocumentMalformed, .queueSchemaMigrationBlocked:
+        case .queueDocumentMalformed:
             return "очередь отправки требует проверки"
         case .serverMeetingDeleted:
             return "запись удалена на сервере, нужна проверка"
@@ -1388,8 +1286,6 @@ public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable
     public var localMediaRevisionId: String
     public var directoryPath: String
     public var manifestPath: String
-    public var microphonePath: String
-    public var systemAudioPath: String
     public var state: UploadItemState
     public var failureCategory: UploadFailureCategory
     public var failureReason: String?
@@ -1439,27 +1335,8 @@ public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable
         artifactProfile.schemaVersion != LocalRecordingManifest.schemaVersion
     }
 
-    /// A persisted `isUploadable` flag is evidence about files, never permission
-    /// to revive a retired transport format.
     public var isUploadEligible: Bool {
         isV5Package && artifactProfile.isUploadable
-    }
-
-    public func retiringUnsupportedUpload(at now: Date) -> Self {
-        guard hasUnsupportedRecordingSource else { return self }
-        var next = self
-        next.artifactProfile.isUploadable = false
-        next.nextRetryAt = nil
-        next.retryMode = state.isTerminal ? .terminal : .manualOnly
-        // Preserve confirmed deletion, terminal server truth and recovery reasons.
-        if !state.isTerminal && !hasConfirmedDeletion && deletionOperation?.blocksContent != true &&
-            syncConflictState != .queueDocumentMalformed {
-            next.state = .blocked
-            next.failureCategory = .schemaIncompatibility
-            next.failureReason = Self.unsupportedRecordingSourceReason
-        }
-        if next != self { next.updatedAt = now }
-        return next
     }
 
     public init(
@@ -1469,8 +1346,6 @@ public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable
         localMediaRevisionId: String? = nil,
         directoryPath: String,
         manifestPath: String,
-        microphonePath: String,
-        systemAudioPath: String,
         state: UploadItemState,
         failureCategory: UploadFailureCategory = .none,
         failureReason: String? = nil,
@@ -1502,8 +1377,6 @@ public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable
         self.localMediaRevisionId = localMediaRevisionId ?? Self.initialMediaRevisionId(directoryId: directoryId)
         self.directoryPath = directoryPath
         self.manifestPath = manifestPath
-        self.microphonePath = microphonePath
-        self.systemAudioPath = systemAudioPath
         self.state = state
         self.failureCategory = failureCategory
         self.failureReason = failureReason
@@ -1621,8 +1494,6 @@ public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable
         case localMediaRevisionId
         case directoryPath
         case manifestPath
-        case microphonePath
-        case systemAudioPath
         case state
         case failureCategory
         case failureReason
@@ -1660,8 +1531,6 @@ public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable
             localMediaRevisionId: try container.decodeIfPresent(String.self, forKey: .localMediaRevisionId),
             directoryPath: try container.decode(String.self, forKey: .directoryPath),
             manifestPath: try container.decode(String.self, forKey: .manifestPath),
-            microphonePath: try container.decode(String.self, forKey: .microphonePath),
-            systemAudioPath: try container.decode(String.self, forKey: .systemAudioPath),
             state: try container.decode(UploadItemState.self, forKey: .state),
             failureCategory: try container.decodeIfPresent(UploadFailureCategory.self, forKey: .failureCategory) ?? .none,
             failureReason: try container.decodeIfPresent(String.self, forKey: .failureReason),
@@ -1695,7 +1564,6 @@ public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable
 
 public struct DesktopUploadQueueDocument: Codable, Equatable, Sendable {
     public static let schemaVersion = "desktop-upload-queue.v3"
-    private static let retiredSchemaVersions: Set<String> = ["desktop-upload-queue.v1", "desktop-upload-queue.v2"]
 
     public var schemaVersion: String
     public var updatedAt: Date
@@ -1720,14 +1588,14 @@ public struct DesktopUploadQueueDocument: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let schema = try values.decode(String.self, forKey: .schemaVersion)
+        if schema == "desktop-upload-queue.v1" || schema == "desktop-upload-queue.v2" {
+            throw DecodingError.dataCorruptedError(
+                forKey: .schemaVersion,
+                in: values,
+                debugDescription: "Retired upload queue schema"
+            )
+        }
         guard schema == Self.schemaVersion else {
-            // Older queues are no longer read: they count as damaged and are quarantined.
-            // A newer or unknown queue stays untouched so an older app never overwrites it.
-            if Self.retiredSchemaVersions.contains(schema) {
-                throw DecodingError.dataCorruptedError(
-                    forKey: .schemaVersion, in: values, debugDescription: "Retired queue schema"
-                )
-            }
             throw RecordingDeletionError.unsupportedQueueSchema
         }
         self.init(

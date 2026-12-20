@@ -832,21 +832,6 @@ final class CaptureControlTests: XCTestCase {
         )
     }
 
-    func testTrackEvidenceUsesCurrentSession() throws {
-        let controller = CaptureSessionController(
-            clock: { Date(timeIntervalSince1970: 10) },
-            idFactory: { "track-test-id" },
-            policySnapshotProvider: { "policy-test" }
-        )
-
-        let session = try controller.beginPreparing(mode: .audioRecording, sourceAppEligibility: .eligible)
-        let track = try controller.makeTrackEvidence(role: .localMic)
-
-        XCTAssertEqual(track.sessionId, session.id)
-        XCTAssertEqual(track.role, .localMic)
-        XCTAssertEqual(track.state, .capturing)
-    }
-
     func testUploadSummaryUsesCustodyCopyForAutomaticWait() {
         let queued = uploadItem(id: "queued", state: .queued, updatedAt: Date(timeIntervalSince1970: 20))
         let retrying = uploadItem(id: "retrying", state: .retrying, updatedAt: Date(timeIntervalSince1970: 30))
@@ -875,7 +860,7 @@ final class CaptureControlTests: XCTestCase {
             id: "blocked-local",
             state: .blocked,
             updatedAt: Date(timeIntervalSince1970: 20),
-            failureReason: LocalRecordingFailureReason.historicalPackage.rawValue,
+            failureReason: LocalRecordingFailureReason.silentInput.rawValue,
             retryMode: .manualOnly
         )
 
@@ -1173,8 +1158,6 @@ final class CaptureControlTests: XCTestCase {
             directoryId: "directory-\(id)",
             directoryPath: "/tmp/\(id)",
             manifestPath: "/tmp/\(id)/manifest.json",
-            microphonePath: "/tmp/\(id)/meeting-transcription.wav",
-            systemAudioPath: "/tmp/\(id)/meeting-review.m4a",
             state: state,
             failureReason: failureReason,
             retryMode: retryMode,
