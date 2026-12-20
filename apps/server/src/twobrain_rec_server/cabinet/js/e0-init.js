@@ -51,6 +51,7 @@
     initSpeakerNameForms();
     initContentExport();
     initMeetingDeleteDialog();
+    initMeetingDetailQuickTools();
     initCalendarSettings();
     initCalendarUpcomingRefresh();
     initSettingsFormState();

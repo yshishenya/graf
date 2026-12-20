@@ -1406,6 +1406,11 @@ def _render_meeting_detail_content(
         processing_reason_code=review.processing.reason_code or "",
         processing_reason_label=_ui_text(review.processing.reason_label or ""),
         transcript_available=review.transcript.available,
+        transcript_language_code=(
+            review.transcript.language.strip().split("-")[0].upper()
+            if review.transcript.available and review.transcript.language
+            else ""
+        ),
         transcript_degraded_reason=review.transcript.degraded_reason or "",
         stored_outcomes_available=review.notes_action_truth.source_basis == "stored_output",
         summary_rendered_state="available" if review.notes_action_truth.source_basis == "stored_output" else review.notes_action_truth.summary.state,
@@ -1457,7 +1462,7 @@ def _render_meeting_detail_content(
         current_summary_format=(
             current_summary_format.name
             if current_summary_format is not None
-            else review.template.label
+            else ("Авто" if review.template.label == "Template" else review.template.label)
         ),
         current_outcome_set_id=(
             str(review.template.outcome_set_id or "")
@@ -1656,15 +1661,41 @@ def _render_meeting_workspace_actions(
         form_query["workspace_id"] = str(shared_workspace_id)
     form_url += "?" + urlencode(form_query)
     form_link = f'<noscript><a href="{escape(form_url)}">Поделиться встречей</a></noscript>' if share_available else ""
+    share_state = review.share
+    access_state = (review.access or review.meeting.access).state
+    is_shared = (
+        access_state in {"team", "shared"}
+        or (
+            share_state is not None
+            and (
+                share_state.team_visibility != "disabled"
+                or bool(share_state.active_grants)
+                or bool(share_state.active_invitations)
+                or share_state.public_link_state == "enabled"
+            )
+        )
+    )
+    share_tone = "shared" if is_shared else "private"
+    share_icon = render_icon("globe" if is_shared else "lock")
+    quick_link_path = (
+        f"/shared-meetings/{review.meeting.meeting_id}?workspace_id={shared_workspace_id}"
+        if shared_workspace_id is not None
+        else f"/meetings/{review.meeting.meeting_id}"
+    )
+    quick_link_disabled = "" if share_available else ' disabled aria-disabled="true"'
     more_action = ""
     if more_actions_available:
-        more_action = """
-      <button type="button" id="meeting-actions-trigger" data-meeting-panel-open="more"
+        more_action = f"""
+      <button type="button" id="meeting-actions-trigger" class="icon-button" data-meeting-panel-open="more"
               aria-haspopup="menu" aria-controls="meeting-context-more"
-              aria-expanded="false">Еще</button>
+              aria-expanded="false" aria-label="Еще" title="Еще">{render_icon("more-vertical")}</button>
         """
     return f"""
-      <button type="button" data-share-dialog-open aria-controls="meeting-share-dialog" hx-get="{share_url}" hx-target="#meeting-share-host" hx-swap="innerHTML"{share_attributes}>Поделиться</button>
+      <div class="detail-share-split" data-share-state="{share_tone}">
+        <button type="button" class="detail-share-button" data-share-dialog-open aria-controls="meeting-share-dialog" hx-get="{share_url}" hx-target="#meeting-share-host" hx-swap="innerHTML"{share_attributes}>{share_icon}<span>Поделиться</span></button>
+        <button type="button" class="detail-share-quick-link" data-detail-quick-link data-quick-link-path="{escape(quick_link_path)}" aria-label="Скопировать ссылку на встречу" title="Скопировать ссылку"{quick_link_disabled}><span data-quick-link-icon>{render_icon("link")}</span><span data-quick-link-check hidden>{render_icon("check")}</span></button>
+      </div>
+      <span class="sr-only" data-detail-quick-link-status role="status" aria-live="polite"></span>
       {share_reason}
       {form_link}
       {more_action}
@@ -1763,13 +1794,63 @@ def _render_content_export_dialog(
         for group_label, group_formats in format_groups
         if any(format_name in initial_formats for format_name in group_formats)
     )
+    pill_scope_order = (
+        ("summary", "Итоги"),
+        ("transcript", "Расшифровка"),
+        ("combined", "Все вместе"),
+    )
+    scope_pills_html = "".join(
+        (
+            f'<button type="button" class="content-export-scope-pill'
+            f'{" is-active" if scope_key == initial_scope else ""}" '
+            f'data-export-scope-pill="{scope_key}" '
+            f'aria-pressed="{"true" if scope_key == initial_scope else "false"}"'
+            + (
+                ""
+                if (
+                    scope_states[scope_key].state == "available"
+                    or (scope_key == "summary" and scope_states[scope_key].state == "partial")
+                )
+                else f' disabled title="{escape(state_labels[scope_states[scope_key].state])}"'
+            )
+            + f">{escape(pill_label)}</button>"
+        )
+        for scope_key, pill_label in pill_scope_order
+    )
+    pill_format_meta = (
+        ("txt", "Текст", ".txt"),
+        ("md", "Markdown", ".md"),
+        ("srt", "Субтитры", ".srt"),
+        ("vtt", "WebVTT", ".vtt"),
+        ("json", "JSON", ".json"),
+        ("csv", "CSV", ".csv"),
+        ("xlsx", "Excel", ".xlsx"),
+    )
+    first_format = next(
+        (fmt for fmt, _, _ in pill_format_meta if fmt in initial_formats),
+        next(iter(initial_formats), "txt"),
+    )
+    format_pills_html = "".join(
+        f'<button type="button" class="content-export-format-pill'
+        f'{" is-active" if fmt == first_format else ""}" '
+        f'data-export-format-pill="{fmt}" '
+        f'aria-pressed="{"true" if fmt == first_format else "false"}">'
+        f"<strong>{escape(short_label)}</strong><span>{escape(ext_label)}</span></button>"
+        for fmt, short_label, ext_label in pill_format_meta
+        if fmt in initial_formats
+    )
+    options_hidden = (
+        "" if initial_scope != "summary" and first_format in {"txt", "md"} else " hidden"
+    )
     result_id = str(capability.processing_result_id or "")
     outcome_id = str(capability.outcome_set_id or "")
     submit_label = "Сохранить…" if embedded else "Скачать файл"
     delivery_mode = "save" if embedded else "download"
     audio_row = (
-        '<div class="content-export-file-row"><span>Аудиозапись</span>'
-        f'<a class="mini-link" href="{escape(audio_download_href)}">Скачать запись</a></div>'
+        '<div class="content-export-file-row">'
+        f'<span class="content-export-file-row__label">{_ui_icon("audio")}<span>Аудиозапись</span></span>'
+        f'<a class="content-export-audio-btn" href="{escape(audio_download_href)}">'
+        f'{_ui_icon("download")}<span>Скачать запись</span></a></div>'
         if audio_download_href
         else ""
     )
@@ -1790,31 +1871,26 @@ def _render_content_export_dialog(
             <button type="button" class="icon-button content-export-close" aria-label="Закрыть экспорт" data-export-dialog-close>{_ui_icon("x")}</button>
           </header>
           <div class="content-export-body">
-            <label class="content-export-field">
-              <span>Что сохранить</span>
-              <select name="content_scope" data-export-scope>{scope_options}</select>
-            </label>
-            <label class="content-export-field">
-              <span>Формат</span>
-              <select name="format" data-export-format>{format_options}</select>
-            </label>
-            <details class="content-export-details" data-export-options-details>
-              <summary>Дополнительно</summary>
-              <div class="content-export-options">
-                <label data-export-option-speakers><input type="checkbox" name="include_speaker_labels" checked> Указывать участников</label>
-                <label data-export-option-timestamps><input type="checkbox" name="include_timestamps" checked> Добавлять время</label>
-                <button type="button" class="quiet content-export-copy" data-export-copy>Скопировать текст</button>
-              </div>
-            </details>
-            {audio_row}
-          </div>
-          <footer class="content-export-footer">
+            <div class="sr-only" aria-hidden="true">
+              <label>Что сохранить<select name="content_scope" data-export-scope>{scope_options}</select></label>
+              <label>Формат<select name="format" data-export-format>{format_options}</select></label>
+            </div>
+            <div class="content-export-scope-pills" data-export-scope-pills role="group" aria-label="Что сохранить">{scope_pills_html}</div>
+            <div class="content-export-format-section">
+              <span class="content-export-section-label">Формат</span>
+              <div class="content-export-format-pills" data-export-format-pills role="group" aria-label="Формат файла">{format_pills_html}</div>
+            </div>
+            <div class="content-export-options" data-export-options-row{options_hidden}>
+              <label data-export-option-speakers><input type="checkbox" name="include_speaker_labels" checked><span>Спикеры</span></label>
+              <label data-export-option-timestamps><input type="checkbox" name="include_timestamps" checked><span>Таймкоды</span></label>
+            </div>
             <p class="content-export-status" data-export-status role="status" aria-live="polite" aria-atomic="true"></p>
             <div class="content-export-actions">
-              <button type="button" class="quiet" data-export-dialog-cancel>Отмена</button>
+              <button type="button" class="quiet content-export-copy" data-export-copy>{_ui_icon("copy")}<span>Скопировать</span></button>
               <button type="submit" class="primary" data-export-submit>{submit_label}</button>
             </div>
-          </footer>
+          </div>
+          {f'<footer class="content-export-footer">{audio_row}</footer>' if audio_row else ""}
         </form>
       </dialog>
     """
@@ -2798,6 +2874,7 @@ def _render_available_playback(*, playback: PlaybackReviewState, speakers_state:
             </div>
             <button type="button" class="playback-round" data-playback-comment aria-label="Комментарии" title="Комментарий"{' hidden' if not comments_available else ''}>{_ui_icon("comment")}</button>
             {speaker_manager}
+            <button type="button" class="playback-round" data-detail-find-open aria-label="Найти в расшифровке" title="Найти в расшифровке (⌘F)">{_ui_icon("search")}</button>
             <button type="button" class="playback-round" data-playback-shortcuts-open aria-haspopup="dialog" aria-label="Горячие клавиши плеера" title="Горячие клавиши плеера">{_ui_icon("keyboard")}</button>
           </div>
           <div class="playback-controls" aria-label="Управление воспроизведением">

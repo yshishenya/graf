@@ -9287,6 +9287,22 @@
     const copy = form.querySelector("[data-export-copy]");
     const speakers = form.querySelector("input[name='include_speaker_labels']");
     const timestamps = form.querySelector("input[name='include_timestamps']");
+    const scopePills = form.querySelector?.("[data-export-scope-pills]") || null;
+    const formatPills = form.querySelector?.("[data-export-format-pills]") || null;
+    const optionsRow = form.querySelector?.("[data-export-options-row]") || null;
+    if (scopePills?.querySelectorAll) {
+      scope?.setAttribute?.("tabindex", "-1");
+      format?.setAttribute?.("tabindex", "-1");
+    }
+    const pillFormatMeta = [
+      ["txt", "Текст", ".txt"],
+      ["md", "Markdown", ".md"],
+      ["srt", "Субтитры", ".srt"],
+      ["vtt", "WebVTT", ".vtt"],
+      ["json", "JSON", ".json"],
+      ["csv", "CSV", ".csv"],
+      ["xlsx", "Excel", ".xlsx"]
+    ];
     const formatGroups = [
       ["Текст", [["txt", "Текст (.txt)"], ["md", "Markdown (.md)"]]],
       ["Таблицы", [["csv", "Таблица CSV (.csv)"], ["xlsx", "Excel (.xlsx)"]]],
@@ -9310,9 +9326,44 @@
         && !!option && !option.disabled
         && (form.dataset[key] || "").split(",").includes(requestedFormat);
     };
+    const directCopyLabel = directCopy?.querySelector("[data-detail-copy-label]") || null;
+    const directCopyIcon = directCopy?.querySelector("[data-detail-copy-icon]") || null;
+    const directCopyCheck = directCopy?.querySelector("[data-detail-copy-check]") || null;
+    let copyResetTimer = null;
+    const clearCopiedFeedback = () => {
+      if (copyResetTimer) {
+        clearTimeout(copyResetTimer);
+        copyResetTimer = null;
+      }
+      if (directCopy?.dataset) delete directCopy.dataset.copyState;
+      if (directCopyIcon) directCopyIcon.hidden = false;
+      if (directCopyCheck) directCopyCheck.hidden = true;
+    };
+    const syncScopePills = () => {
+      if (!scopePills?.querySelectorAll || !scope) return;
+      scopePills.querySelectorAll("[data-export-scope-pill]").forEach((pill) => {
+        const value = pill.dataset.exportScopePill || "";
+        const opt = Array.from(scope.options || []).find((item) => item.value === value);
+        const active = scope.value === value;
+        pill.disabled = submitting || !opt || opt.disabled || main?.dataset.processingReplacementActive === "true";
+        pill.classList.toggle("is-active", active);
+        pill.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    };
+    const syncFormatPills = () => {
+      if (!formatPills?.querySelectorAll || !format) return;
+      formatPills.querySelectorAll("[data-export-format-pill]").forEach((pill) => {
+        const active = format.value === pill.dataset.exportFormatPill;
+        pill.disabled = submitting;
+        pill.classList.toggle("is-active", active);
+        pill.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    };
     const syncAvailability = () => {
       if (submit) submit.disabled = submitting || !available(scope?.value || "", format?.value);
       if (copy) copy.disabled = submitting || !available(scope?.value || "", "txt");
+      syncScopePills();
+      syncFormatPills();
       if (directCopy) {
         const allowed = available(detailScope(), "txt");
         directCopy.hidden = false;
@@ -9320,25 +9371,67 @@
         directCopy.setAttribute("aria-busy", submitting ? "true" : "false");
         const copyLabel = detailScope() === "summary" ? "Копировать итоги" : "Копировать расшифровку";
         directCopy.title = copyLabel;
-        directCopy.textContent = copyLabel;
-        if (!allowed && !submitting) setStatus("Содержимое этой вкладки пока недоступно для копирования.", "unavailable", directStatus);
-        else if (directStatus?.dataset.state === "unavailable") setStatus("", "", directStatus);
+        directCopy.setAttribute("aria-label", copyLabel);
+        if (directCopyLabel) {
+          const isCopied = directCopy.dataset?.copyState === "copied" && allowed && !submitting;
+          directCopyLabel.textContent = isCopied ? "Скопировано" : "Копировать";
+          if (directCopyIcon) directCopyIcon.hidden = isCopied;
+          if (directCopyCheck) directCopyCheck.hidden = !isCopied;
+        } else {
+          directCopy.textContent = copyLabel;
+        }
+        if (!allowed && !submitting) {
+          clearCopiedFeedback();
+          setStatus("Содержимое этой вкладки пока недоступно для копирования.", "unavailable", directStatus);
+        } else if (directStatus?.dataset.state === "unavailable") setStatus("", "", directStatus);
       }
     };
-    main?.addEventListener("detail-tab-change", syncAvailability);
+    main?.addEventListener("detail-tab-change", () => {
+      clearCopiedFeedback();
+      syncAvailability();
+    });
     form.addEventListener("export-availability-change", syncAvailability);
     const updateOptions = () => {
       if (!scope || !format) return;
       const machineFormat = ["csv", "xlsx", "json"].includes(format.value);
+      const fixedTiming = machineFormat || format.value === "srt" || format.value === "vtt";
       if (speakers) {
         if (machineFormat) speakers.checked = true;
         speakers.disabled = machineFormat;
       }
       if (timestamps) {
-        if (machineFormat || format.value === "srt" || format.value === "vtt") timestamps.checked = true;
-        timestamps.disabled = machineFormat || format.value === "srt" || format.value === "vtt";
+        if (fixedTiming) timestamps.checked = true;
+        timestamps.disabled = fixedTiming;
+      }
+      if (optionsRow && "hidden" in optionsRow) {
+        optionsRow.hidden = scope.value === "summary" || fixedTiming;
       }
       syncAvailability();
+    };
+    const renderFormatPills = (values) => {
+      if (!formatPills?.replaceChildren || !format || typeof document === "undefined") return;
+      const buttons = pillFormatMeta
+        .filter(([value]) => values.includes(value))
+        .map(([value, shortLabel, extLabel]) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "content-export-format-pill" + (format.value === value ? " is-active" : "");
+          btn.dataset.exportFormatPill = value;
+          btn.setAttribute("aria-pressed", format.value === value ? "true" : "false");
+          const strong = document.createElement("strong");
+          strong.textContent = shortLabel;
+          const ext = document.createElement("span");
+          ext.textContent = extLabel;
+          btn.append(strong, ext);
+          btn.addEventListener("click", () => {
+            if (submitting || format.value === value) return;
+            format.value = value;
+            setStatus("");
+            updateOptions();
+          });
+          return btn;
+        });
+      formatPills.replaceChildren(...buttons);
     };
     const updateFormats = () => {
       if (!scope || !format) return;
@@ -9360,9 +9453,20 @@
       }).filter(Boolean);
       format.replaceChildren(...groups);
       if (values.includes(previous)) format.value = previous;
+      renderFormatPills(values);
       setStatus("");
       updateOptions();
     };
+    scopePills?.querySelectorAll?.("[data-export-scope-pill]").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        const nextScope = pill.dataset.exportScopePill || "";
+        if (submitting || !scope || !nextScope || scope.value === nextScope) return;
+        const opt = Array.from(scope.options || []).find((item) => item.value === nextScope);
+        if (!opt || opt.disabled) return;
+        scope.value = nextScope;
+        updateFormats();
+      });
+    });
     const close = () => {
       if (submitting) return;
       if (typeof dialog.close === "function") dialog.close();
@@ -9372,6 +9476,12 @@
     };
     const open = (trigger) => {
       returnFocus = trigger;
+      const preferredScope = detailScope();
+      const preferredOption = Array.from(scope?.options || []).find((item) => item.value === preferredScope);
+      if (scope && preferredOption && !preferredOption.disabled && scope.value !== preferredScope) {
+        scope.value = preferredScope;
+        updateFormats();
+      }
       setStatus("");
       if (typeof dialog.showModal === "function") dialog.showModal();
       else dialog.setAttribute("open", "");
@@ -9509,6 +9619,17 @@
               await navigator.clipboard.writeText(text);
             })());
         setStatus("Текст скопирован.", "success", feedback);
+        if (trigger === directCopy && directCopyLabel) {
+          if (copyResetTimer) clearTimeout(copyResetTimer);
+          directCopy.dataset.copyState = "copied";
+          copyResetTimer = setTimeout(() => {
+            copyResetTimer = null;
+            if (!directCopy.isConnected) return;
+            delete directCopy.dataset.copyState;
+            syncAvailability();
+          }, 2000);
+          copyResetTimer?.unref?.();
+        }
       } catch (error) {
         const code = error instanceof Error ? error.message : "export_failed";
         setStatus(errorMessage(code), "error", feedback);
@@ -9568,6 +9689,77 @@
     });
     closeOnBackdropClick(dialog, () => close());
     dialog.addEventListener("keydown", (event) => trapModalFocus(dialog, event, { cycleAll: true }));
+  };
+
+  const initMeetingDetailQuickTools = () => {
+    document.querySelectorAll("[data-detail-quick-link]").forEach((button) => {
+      if (button.dataset.quickLinkReady === "true") return;
+      button.dataset.quickLinkReady = "true";
+      let resetTimer = null;
+      button.addEventListener("click", async () => {
+        if (button.disabled) return;
+        const path = button.dataset.quickLinkPath || window.location.pathname;
+        const href = new URL(path, window.location.origin).href;
+        const status = button.closest(".action-row")?.querySelector("[data-detail-quick-link-status]");
+        const linkIcon = button.querySelector("[data-quick-link-icon]");
+        const checkIcon = button.querySelector("[data-quick-link-check]");
+        try {
+          await writeClipboardText(href);
+          if (resetTimer) clearTimeout(resetTimer);
+          button.dataset.copyState = "copied";
+          if (linkIcon) linkIcon.hidden = true;
+          if (checkIcon) checkIcon.hidden = false;
+          if (status) status.textContent = "Ссылка на встречу скопирована.";
+          resetTimer = setTimeout(() => {
+            resetTimer = null;
+            if (!button.isConnected) return;
+            delete button.dataset.copyState;
+            if (linkIcon) linkIcon.hidden = false;
+            if (checkIcon) checkIcon.hidden = true;
+          }, 2000);
+          resetTimer?.unref?.();
+        } catch {
+          if (status) status.textContent = "Не удалось скопировать ссылку.";
+        }
+      });
+    });
+
+    const openTranscriptFind = () => {
+      const main = document.querySelector(".detail-page-main");
+      const transcript = main?.querySelector("[data-playback-transcript]");
+      const input = main?.querySelector("[data-transcript-search-input]");
+      if (!main || !input || !transcript || transcript.hidden) return false;
+      const recordingTab = main.querySelector('[data-detail-tab="recording"]');
+      if (recordingTab && recordingTab.getAttribute("aria-selected") !== "true") {
+        activateDetailTab("recording", { focusPanel: false });
+      }
+      const form = input.closest("[data-transcript-search]");
+      if (form) form.hidden = false;
+      input.focus({ preventScroll: true });
+      input.select?.();
+      return true;
+    };
+
+    document.querySelectorAll("[data-detail-find-open]").forEach((button) => {
+      if (button.dataset.findOpenReady === "true") return;
+      button.dataset.findOpenReady = "true";
+      const main = document.querySelector(".detail-page-main");
+      const transcript = main?.querySelector("[data-playback-transcript]");
+      if (!transcript || transcript.hidden) button.hidden = true;
+      button.addEventListener("click", () => {
+        openTranscriptFind();
+      });
+    });
+
+    if (document.body.dataset.detailFindShortcutReady !== "true") {
+      document.body.dataset.detailFindShortcutReady = "true";
+      document.addEventListener("keydown", (event) => {
+        if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") {
+          if (document.querySelector("dialog[open]")) return;
+          if (openTranscriptFind()) event.preventDefault();
+        }
+      });
+    }
   };
 
   const writeClipboardText = async (value) => {
@@ -9970,6 +10162,7 @@
     initSpeakerNameForms();
     initContentExport();
     initMeetingDeleteDialog();
+    initMeetingDetailQuickTools();
     initCalendarSettings();
     initCalendarUpcomingRefresh();
     initSettingsFormState();

@@ -34,7 +34,7 @@
         <p class="meeting-about"><span class="meeting-meta-label">{{ 'О чем встреча' if protocol_about else 'Тип встречи' }}:</span> {{ protocol.meeting_type }}</p>
         {% endif %}
         <div class="row-meta">
-          <span>{{ meeting_date }}</span><span>·</span><span>{{ meeting_duration }}</span><span data-meeting-status-label>{{ status_label }}</span>
+          <span class="row-meta__date">{{ icons.icon("calendar-days") }}<span>{{ meeting_date }}</span></span><span aria-hidden="true">·</span><span>{{ meeting_duration }}</span><span class="detail-status-pill" data-meeting-status-label>{{ status_label }}</span>
         </div>
         {% if protocol %}
         <p class="meeting-participants"><span class="meeting-meta-label">Участники:</span> {{ protocol.participants | join(', ') or 'Не определено' }}</p>
@@ -52,8 +52,9 @@
       <div class="summary-format-toolbar" data-summary-format-controls{% if not outcomes_selected %} hidden{% endif %} data-meeting-id="{{ meeting_id }}" data-summary-result-state="{{ summary_lifecycle.result_state }}" data-summary-generation-state="{{ summary_lifecycle.generation_state }}" data-summary-source-state="{{ summary_lifecycle.source_state }}" data-summary-availability-state="{{ summary_lifecycle.availability_state }}" data-summary-reason-code="{{ summary_lifecycle.reason_code }}" data-current-outcome-set-id="{{ current_outcome_set_id }}" data-current-summary-format-key="{{ current_summary_format_key }}" data-current-summary-format-template-id="{{ current_summary_format_template_id }}" data-current-summary-format-version="{{ current_summary_format_version }}" data-current-template-id="{{ current_summary_format_id }}" data-current-template-key="{{ current_summary_format_key }}" data-current-template-version="{{ current_summary_format_version }}" data-current-template-name="{{ current_summary_format }}">
         <div class="summary-format-picker">
           <button type="button" class="summary-format-button" data-summary-format-button aria-haspopup="listbox" aria-controls="summary-format-listbox" aria-expanded="false" aria-describedby="summary-format-help">
+            <span class="summary-format-button__spark" aria-hidden="true">{{ icons.icon("sparkles") }}</span>
             <span><span class="sr-only">Формат: </span><strong data-summary-format-label>{{ current_summary_format }}</strong></span>
-            <span aria-hidden="true">⌄</span>
+            <span class="summary-format-button__chevron" aria-hidden="true">{{ icons.icon("chevron-down") }}</span>
           </button>
           <span class="summary-format-pending" data-summary-pending-format-label hidden aria-hidden="true"></span>
           <div class="summary-format-popover" data-summary-format-popover popover="manual" hidden>
@@ -77,14 +78,19 @@
             <p class="summary-format-help" id="summary-format-help">{% if current_outcome_set_id %}Выбор другого формата создаст новую версию. Текущие итоги останутся доступны до полной проверки новой версии, после чего она заменит их автоматически.{% elif summary_lifecycle.generation_state in ['preparing', 'updating', 'blocked'] %}Готовим итоги. Они появятся здесь автоматически. Расшифровку и запись уже можно открыть.{% else %}Расшифровка готова. Выберите формат, чтобы подготовить итоги.{% endif %}</p>
           </div>
         </details>
-        {% if current_outcome_set_id %}<button type="button" class="button quiet" data-summary-refresh-button aria-describedby="summary-format-help">Обновить итоги</button>{% endif %}
-        {% if not current_outcome_set_id %}<button type="button" class="button quiet" data-summary-refresh-button aria-describedby="summary-format-help">Создать итоги</button>{% endif %}
+        {% if current_outcome_set_id %}<button type="button" class="button quiet summary-refresh-button" data-summary-refresh-button data-summary-refresh-mode="update" aria-describedby="summary-format-help">{{ icons.icon("refresh") }}<span>Обновить итоги</span></button>{% endif %}
+        {% if not current_outcome_set_id %}<button type="button" class="button primary summary-refresh-button summary-refresh-button--generate" data-summary-refresh-button data-summary-refresh-mode="generate" aria-describedby="summary-format-help">{{ icons.icon("sparkles") }}<span>Создать итоги</span></button>{% endif %}
       </div>
     {% endif %}
-    {% if content_export_available %}
-    <button type="button" class="meeting-detail-copy" data-detail-copy aria-describedby="detail-copy-status" hidden disabled>Копировать</button>
-    <p id="detail-copy-status" class="meeting-detail-copy-status" data-detail-copy-status role="status" aria-live="polite"></p>
-    {% endif %}
+    <div class="meeting-detail-utility">
+      {% if transcript_language_code %}
+      <span class="meeting-detail-lang" title="Язык встречи: {{ transcript_language_code }}">{{ icons.icon("globe") }}<span>{{ transcript_language_code }}</span></span>
+      {% endif %}
+      {% if content_export_available %}
+      <button type="button" class="meeting-detail-copy" data-detail-copy aria-describedby="detail-copy-status" hidden disabled><span class="meeting-detail-copy__icon" data-detail-copy-icon>{{ icons.icon("copy") }}</span><span class="meeting-detail-copy__icon meeting-detail-copy__icon--check" data-detail-copy-check hidden>{{ icons.icon("check") }}</span><span data-detail-copy-label>Копировать</span></button>
+      <p id="detail-copy-status" class="sr-only meeting-detail-copy-status" data-detail-copy-status role="status" aria-live="polite"></p>
+      {% endif %}
+    </div>
     </div>
     <noscript>
       <nav class="meeting-detail-fallback" aria-label="Содержимое встречи"><a href="#detail-panel-outcomes">Итоги</a> · <a href="#detail-panel-recording">Расшифровка</a></nav>

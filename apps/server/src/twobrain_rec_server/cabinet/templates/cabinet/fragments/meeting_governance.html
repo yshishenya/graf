@@ -3,10 +3,18 @@
      data-meeting-context-panel="more" role="menu" aria-label="Действия со встречей"
      aria-labelledby="meeting-actions-trigger"
      tabindex="-1" hidden>
+  {% if transcript_available %}
+    <button type="button" class="meeting-action-item" role="menuitem" tabindex="-1"
+            data-detail-find-open>
+      <span class="meeting-action-item__icon">{{ icons.icon("search") }}</span>
+      <span class="meeting-action-item__body"><strong>Найти в расшифровке</strong></span>
+      <kbd class="meeting-action-item__kbd" aria-hidden="true">⌘F</kbd>
+    </button>
+  {% endif %}
   {% if export_dialog_available and (content_export_available or audio_download_available) %}
     <button type="button" class="meeting-action-item" role="menuitem" tabindex="-1"
             data-export-dialog-open aria-haspopup="dialog" aria-controls="content-export-dialog">
-      <span class="meeting-action-item__icon">{{ icons.icon("transcript") }}</span>
+      <span class="meeting-action-item__icon">{{ icons.icon("download") }}</span>
       <span class="meeting-action-item__body">
         <strong>Экспорт и файлы…</strong>
         <small>Расшифровка, итоги и запись</small>
@@ -15,7 +23,7 @@
   {% elif audio_download_available %}
     <a class="meeting-action-item" role="menuitem" tabindex="-1"
        href="{{ audio_download_href }}">
-      <span class="meeting-action-item__icon">{{ icons.icon("audio") }}</span>
+      <span class="meeting-action-item__icon">{{ icons.icon("download") }}</span>
       <span class="meeting-action-item__body">
         <strong>Скачать аудио…</strong>
         <small>Исходная запись</small>
@@ -34,7 +42,7 @@
     <button type="button" class="meeting-action-item" role="menuitem" tabindex="-1"
             data-processing-reprocess-open aria-haspopup="dialog"
             aria-controls="processing-reprocess-dialog">
-      <span class="meeting-action-item__icon">{{ icons.icon("transcript") }}</span>
+      <span class="meeting-action-item__icon">{{ icons.icon("refresh") }}</span>
       <span class="meeting-action-item__body">
         <strong>Повторно обработать запись</strong>
         <small>Подготовить новую версию</small>

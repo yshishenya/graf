@@ -3865,9 +3865,10 @@ def test_120_meeting_detail_renders_one_accessible_metadata_only_export_dialog()
     assert "SAFE_TRANSCRIPT_TEXT" not in page
     assert "data-export-status" in page
     assert 'aria-live="polite"' in page
-    assert "<summary>Дополнительно</summary>" in page
-    assert "data-export-options-details" in page
-    assert "open data-export-options-details" not in page
+    assert "data-export-scope-pills" in page
+    assert "data-export-format-pills" in page
+    assert "data-export-options-row" in page
+    assert "<summary>Дополнительно</summary>" not in page
     assert "Технические детали" not in page
     assert "data-export-technical-details" not in page
     assert "data-export-preview" not in page
