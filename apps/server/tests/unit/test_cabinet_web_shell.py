@@ -3976,3 +3976,52 @@ def test_recovery_login_without_active_providers_omits_method_heading_and_keeps_
     assert "Способ входа" not in page
     assert 'href="/login?next=%2Fsettings%2Faccount"' in page
     assert "Вернуться на экран обычного входа" in page
+
+
+def test_billing_usage_approaching_threshold_omits_dangling_or_when_billing_disabled() -> None:
+    from twobrain_rec_server.cabinet.templates import render_template
+
+    common = {
+        "embedded": False,
+        "plan_code": "free",
+        "billing_owner": True,
+        "processing_unlimited": False,
+        "processing_reserved": 0,
+        "processing_used_label": "250 минут",
+        "free_processing_limit_label": "300 минут",
+        "processing_remaining_label": "50 минут",
+        "processing_reset_at_label": "01.01.2027, 00:00 (МСК)",
+        "processing_threshold": "approaching",
+        "storage_used_label": "0 МБ",
+        "storage_reserved_label": "0 МБ",
+        "storage_available_label": "250 МБ",
+        "storage_capacity_label": "250 МБ",
+        "storage_threshold": "normal",
+    }
+    trial_only = render_template(
+        "cabinet/pages/billing_usage_content.html",
+        **common,
+        trial_eligible=True,
+        billing_enabled=False,
+    )
+    assert '>Начать 7 дней бесплатно</a>. Подождать сброса можно без перехода.' in trial_only
+    assert "или  Подождать" not in trial_only
+
+    both = render_template(
+        "cabinet/pages/billing_usage_content.html",
+        **common,
+        trial_eligible=True,
+        billing_enabled=True,
+    )
+    assert (
+        '>Начать 7 дней бесплатно</a> или <a href="/billing">Выбрать «Личный»</a>. '
+        "Подождать сброса можно без перехода."
+    ) in both
+
+    neither = render_template(
+        "cabinet/pages/billing_usage_content.html",
+        **common,
+        trial_eligible=False,
+        billing_enabled=False,
+    )
+    assert "01.01.2027, 00:00 (МСК). Подождать сброса можно без перехода." in neither
