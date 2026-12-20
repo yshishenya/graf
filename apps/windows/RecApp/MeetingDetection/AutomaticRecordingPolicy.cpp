@@ -33,10 +33,10 @@ bool sameProcess(const TargetObservation& first, const TargetObservation& second
 std::string_view automaticRecordingPreferenceLabel(AutomaticRecordingPreference value) noexcept {
     switch (value) {
         case AutomaticRecordingPreference::always: return "Всегда";
-        case AutomaticRecordingPreference::ask: return "Записывать после отсчета";
+        case AutomaticRecordingPreference::ask: return "Спрашивать";
         case AutomaticRecordingPreference::never: return "Никогда";
     }
-    return "Записывать после отсчета";
+    return "Спрашивать";
 }
 
 std::string_view automaticRecordingPreferenceToken(AutomaticRecordingPreference value) noexcept {

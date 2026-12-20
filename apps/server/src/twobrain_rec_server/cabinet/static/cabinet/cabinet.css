@@ -6525,3 +6525,6 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
   .meeting-row.is-selected .row-delete-form,
   .meeting-row:has(.row-check:checked) .row-delete-form { opacity: 1; pointer-events: auto; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .meeting-row .row-delete-form { transition: none; }
+}

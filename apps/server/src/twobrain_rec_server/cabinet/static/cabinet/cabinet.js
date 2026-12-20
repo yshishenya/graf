@@ -1829,11 +1829,9 @@
       if (details.dataset.disclosureReady === "true") return;
       details.dataset.disclosureReady = "true";
       let keyboardBrowsing = false;
-      let navKeyAt = 0;
       details.addEventListener("toggle", () => {
         if (!details.open) {
           keyboardBrowsing = false;
-          navKeyAt = 0;
           return;
         }
         document.querySelectorAll("[data-filter-disclosure], [data-sort-disclosure]").forEach((peer) => {
@@ -1843,13 +1841,14 @@
       if (details.hasAttribute("data-sort-disclosure")) {
         details.addEventListener("pointerdown", () => {
           keyboardBrowsing = false;
-          navKeyAt = 0;
+        });
+        details.addEventListener("focusout", () => {
+          keyboardBrowsing = false;
         });
         details.addEventListener("keydown", (event) => {
           if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)
             || (event.key.length === 1 && event.key !== " " && !event.metaKey && !event.ctrlKey && !event.altKey)) {
             keyboardBrowsing = true;
-            navKeyAt = Date.now();
           } else if (event.key === "Enter" || event.key === " ") {
             if (event.key === "Enter" && keyboardBrowsing && details.open && event.target instanceof HTMLSelectElement) {
               const hadFocus = details.contains(document.activeElement);
@@ -1857,19 +1856,16 @@
               if (hadFocus) details.querySelector("summary")?.focus({ preventScroll: true });
             }
             keyboardBrowsing = false;
-            navKeyAt = 0;
           }
         });
         details.addEventListener("keyup", (event) => {
           if (event.key === "Enter" || event.key === "Tab") {
             keyboardBrowsing = false;
-            navKeyAt = 0;
           }
         });
-        details.addEventListener("change", () => {
-          if (keyboardBrowsing && Date.now() - navKeyAt < 180) return;
+        details.addEventListener("change", (event) => {
+          if (keyboardBrowsing && event.target instanceof HTMLSelectElement) return;
           keyboardBrowsing = false;
-          navKeyAt = 0;
           const hadFocus = details.contains(document.activeElement);
           details.open = false;
           if (hadFocus) details.querySelector("summary")?.focus({ preventScroll: true });

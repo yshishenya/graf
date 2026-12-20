@@ -296,7 +296,9 @@
           fallback.style.position = "fixed";
           fallback.style.opacity = "0";
           const focused = document.activeElement;
-          document.body.append(fallback);
+          const modals = typeof document.querySelectorAll === "function" ? document.querySelectorAll("dialog[open]:modal") : [];
+          const container = (modals.length ? modals[modals.length - 1] : null) || focused?.closest?.("dialog[open]") || document.body;
+          container.append(fallback);
           fallback.select();
           try { copied = document.execCommand("copy"); } catch {}
           fallback.remove();

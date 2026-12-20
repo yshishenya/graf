@@ -1442,12 +1442,10 @@ private:
             winrt::Microsoft::UI::Dispatching::DispatcherQueue dispatcher{nullptr};
             if (root_) dispatcher = root_.DispatcherQueue();
             else if (window_) dispatcher = window_.DispatcherQueue();
-            if (dispatcher && dispatcher.TryEnqueue([this, alive]() {
-                    if (alive->load()) confirmQuitDuringRecording();
-                })) {
-                return;
-            }
-            if (alive->load()) confirmQuitDuringRecording();
+            if (!dispatcher) return;
+            (void)dispatcher.TryEnqueue([this, alive]() {
+                if (alive->load()) confirmQuitDuringRecording();
+            });
         });
         host.setUpdateHandler([this] { openUpdateWindow(); });
         host.setAppUpdateAvailable(appUpdate_.available());
@@ -2021,7 +2019,7 @@ private:
             body.Children().Append(empty);
         }
         auto rules = TextBlock();
-        rules.Text(L"«Записывать после отсчета»: запись начнется через 8 секунд. При наведении курсора таймер останавливается. «Записать» и «Не записывать» действуют на текущую встречу. «Запомнить выбор» сохраняет «Всегда» или «Никогда» только после нажатия.");
+        rules.Text(L"«Спрашивать»: запись начнется через 8 секунд. При наведении курсора таймер останавливается. «Записать» и «Не записывать» действуют на текущую встречу. «Запомнить выбор» сохраняет «Всегда» или «Никогда» только после нажатия.");
         styleText(rules, 12);
         body.Children().Append(rules);
         automaticSettingsError_ = TextBlock();
@@ -2117,7 +2115,7 @@ private:
                 inspectorExpanded_ = true;
                 updateInspectorVisibility();
                 openMainWindow();
-                runtimeText_.Text(L"Кабинет пока не готов. Откройте настройки в главном окне.");
+                if (runtimeText_) runtimeText_.Text(L"Кабинет пока не готов. Откройте настройки в главном окне.");
             }
         });
         setAccessible(account, L"Открыть настройки аккаунта");
@@ -2851,6 +2849,7 @@ private:
         quitDialogOpen->store(true);
         ContentDialog dialog;
         dialog.XamlRoot(root_.XamlRoot());
+        dialog.RequestedTheme(shellIsDark_ ? ElementTheme::Dark : ElementTheme::Light);
         dialog.Title(box_value(L"Остановить запись и выйти?"));
         dialog.Content(box_value(L"Сейчас идет запись. Если закрыть GRAF, она остановится и сохранится на этом компьютере."));
         dialog.PrimaryButtonText(L"Остановить и выйти");

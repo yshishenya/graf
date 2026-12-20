@@ -65,7 +65,9 @@
       box.style.position = 'fixed';
       box.style.opacity = '0';
       const focused = document.activeElement;
-      document.body.append(box);
+      const modals = typeof document.querySelectorAll === 'function' ? document.querySelectorAll('dialog[open]:modal') : [];
+      const container = (modals.length ? modals[modals.length - 1] : null) || focused?.closest?.('dialog[open]') || document.body;
+      container.append(box);
       box.select();
       let copied = false;
       try { copied = document.execCommand('copy'); } catch (_) {}

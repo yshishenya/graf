@@ -1048,7 +1048,8 @@ bool WebView2Host::reconcileAuthSessionForDocument(std::uint64_t generation, std
     const auto handler = authSessionHandler_;
     if (signedOut) {
         if (requestedDocumentUrl_.empty() && runtimeState_ == WebRuntimeState::authRequired) {
-            const auto entry = std::string_view(url).substr(0, std::string_view(url).find('?'));
+            const auto base = std::string_view(url).substr(0, std::string_view(url).find('#'));
+            const auto entry = base.substr(0, base.find('?'));
             if (entry == policy_.trustedOrigin() + "/login" || entry == policy_.trustedOrigin() + "/sign-up") {
                 requestedDocumentUrl_ = url;
             }
