@@ -421,13 +421,13 @@ bool highContrast() {
         (value.dwFlags & HCF_HIGHCONTRASTON);
 }
 COLORREF background(HWND window) {
-    return highContrast() ? GetSysColor(COLOR_WINDOW) : GetPropW(window, kDark) ? RGB(31, 31, 31) : RGB(255, 255, 255);
+    return highContrast() ? GetSysColor(COLOR_WINDOW) : GetPropW(window, kDark) ? RGB(29, 31, 35) : RGB(255, 255, 255);
 }
 COLORREF foreground(HWND window) {
-    return highContrast() ? GetSysColor(COLOR_WINDOWTEXT) : GetPropW(window, kDark) ? RGB(250, 250, 250) : RGB(31, 31, 31);
+    return highContrast() ? GetSysColor(COLOR_WINDOWTEXT) : GetPropW(window, kDark) ? RGB(240, 241, 244) : RGB(29, 34, 43);
 }
 COLORREF border(HWND window) {
-    return highContrast() ? GetSysColor(COLOR_WINDOWTEXT) : GetPropW(window, kDark) ? RGB(148, 148, 148) : RGB(115, 115, 115);
+    return highContrast() ? GetSysColor(COLOR_WINDOWTEXT) : GetPropW(window, kDark) ? RGB(126, 136, 152) : RGB(122, 132, 148);
 }
 void interaction(HWND window, RecordingNoticePresenter& presenter) {
     auto focus = GetFocus();
@@ -526,7 +526,8 @@ LRESULT CALLBACK cardProc(HWND window, UINT message, WPARAM wparam, LPARAM lpara
         const auto dpi = GetDpiForWindow(window);
         const auto scale = [dpi](int value) { return MulDiv(value, static_cast<int>(dpi ? dpi : 96), 96); };
         const bool primary = item->CtlID == 101 || item->CtlID == 103 || item->CtlID == 105;
-        const auto fill = primary ? (highContrast() ? GetSysColor(COLOR_HIGHLIGHT) : RGB(97, 77, 230)) : background(window);
+        const bool isDark = GetPropW(window, kDark) != nullptr;
+        const auto fill = primary ? (highContrast() ? GetSysColor(COLOR_HIGHLIGHT) : (isDark ? RGB(112, 86, 233) : RGB(98, 72, 213))) : background(window);
         const auto ink = primary ? (highContrast() ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(255, 255, 255)) : foreground(window);
         auto brush = CreateSolidBrush(fill); auto pen = CreatePen(PS_SOLID, scale(1), border(window));
         FillRect(item->hDC, &item->rcItem, brush);

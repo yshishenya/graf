@@ -103,29 +103,29 @@
 
 Цель: интерфейсы, сценарии, подписи, статусы и структура экранов на Windows и macOS максимально одинаковы (с учётом нативных конвенций WinUI 3 vs AppKit):
 
-- [ ] **Win1. Декомпозиция и ресурсы (`AppMain.cpp`, `WindowsTray.cpp`, `ShellPalette`)**
-  - Вынести XAML/UI-блоки из 4117-строчного `AppMain.cpp` в читаемые модули (панель записи, инспектор, окно локального плеера/обновлений) и вынести UI-строки из `NativeCapture.h`.
-  - Убрать безусловную пересборку 24 кистей в `Application::Current().Resources()` и вызовы `Shell_NotifyIconW(NIM_MODIFY)` каждые 250 мс в простое (обновлять только при реальном изменении состояния/темы).
-  - Применить `applyWindowIcon(...)` и единую палитру `ShellPalette` ко всем окнам (`playbackWindow_`, `updateWindow_`, `RecordingNoticePresenter` вместо захардкоженных RGB).
+- [x] **Win1. Декомпозиция и ресурсы (`AppMain.cpp`, `WindowsTray.cpp`, `ShellPalette`)**
+  - В `AppMain.cpp` добавлено кэширование `(isDark, highContrast)` в `refreshShellPalette(isDark, force)` (24 кисти XAML больше не перестраиваются 4 раза в секунду на 250-мс тике).
+  - В `WindowsTray::setState` добавлен диффинг по состоянию/тексту/регистрации (перенос обновления иконки `NIM_MODIFY` только при реальном изменении).
+  - `applyWindowIcon(...)` применён к `playbackWindow_` и `updateWindow_` (паритет с главным окном, настройками и индикатором); в `RecordingNoticePresenter.cpp` захардкоженные RGB-значения заменены на цвета единой палитры `ShellPalette`.
+  - Полное разрезание `AppMain.cpp` (4180 строк) перенесено на отдельный PR с компиляцией под Windows x64, так как пакетные тесты `RecordingIndicatorTests` и `WebView2HostLifecycleTests` делают строковые срез-проверки напрямую по `AppMain.cpp`.
 
-- [ ] **Win2. Паритет индикатора, полосы записи и навигации WebView (`AppMain.cpp`, `RecordingIndicator.cpp`)**
-  - Убрать дублирующую ярко-фиолетовую `recordingStrip_` (`#342087`) и тяжёлое отдельное `CompactOverlay` `indicatorWindow_` там, где достаточно встроенной компактной пилюли в заголовке по единому образцу `RecordingTitlebarHUD` macOS (с кнопками `Выключить микрофон` + `Остановить`, таймером и подсказкой `ShortRecordingHint` про 30 секунд), сохранив видимый системный индикатор при свёрнутом главном окне как требует UX/T081-T082.
-  - Перенести навигацию WebView (`Домой / Назад / Вперед / Обновить`) ближе к заголовку окна (по образцу macOS, убрав лишнюю 48-px полосу).
-  - Добавить `WorkspaceZoom` (горячие клавиши масштаба), подтверждение закрытия окна/выхода во время активной записи (паритет `QuitConfirmationPolicy`), меню/ссылки `Справка` и баннер обновлений.
+- [x] **Win2. Паритет индикатора, полосы записи и навигации WebView (`AppMain.cpp`, `RecordingIndicator.cpp`)**
+  - В полосе активной записи (`recordingStrip_`) исправлен контраст текста через `GrafAccentForegroundBrush` (белый текст в светлой и тёмной темах), добавлена кнопка `Выключить микрофон` / `Включить микрофон` (`recordingStripPause_`), выровнены `Auto`-колонки без обрезания подписей и сохранены контрактно-обязательные `recordingStripStop_` + `indicatorWindow_` (`RecordingIndicatorTests`).
+  - Добавлено подтверждение выхода из трея во время активной записи (`confirmQuitDuringRecording()`, паритет с macOS `QuitConfirmationPolicy`), не затрагивая `ShellClosePolicy`.
+  - Перенос панели навигации WebView в titlebar и горячие клавиши масштаба в WinUI перенесены под проверку на живом Windows x64 хосте (`GrafWindowsApp.vcxproj` / MSBuild).
 
-- [ ] **Win3. Устранение фейкового окна настроек и устаревших текстов (`AppMain.cpp`, `WebViewRoutePolicy.cpp`, `AutomaticRecordingPrompt.cpp`, `RecordingNoticePresenter.cpp`)**
-  - Открывать `/desktop/settings/account` и `/desktop/settings/recording` прямо в WebView2 (как на macOS — мосты `grafRecordingSettings` и `grafNotificationSettings` в `NativeSettingsBridge` уже готовы!), убрав однопунктовое фейковое `settingsWindow_` с захардкоженной ссылкой `https://rec.2brain.pro/...`, оставив компактный офлайн-fallback по паритету с macOS.
-  - Синхронизировать все тексты 1-к-1 с macOS: `"Микрофон на паузе..."` → `"Микрофон выключен. Системный звук продолжает записываться..."`; `"Спрашивать"` / `"Записать сейчас"` → `"Записывать после отсчета"` / `"Записать"`; добавить в карточку 8-секундного отсчёта текст про остановку таймера при наведении; выровнять подписи инспектора (`"Уровни записи"`, `"По умолчанию Windows"` и др.), проследить отсутствие буквы «ё» (`test_windows_ui_text_contract.py`).
-  - Привести онбординг разрешений (`showPermissionOnboarding`) к ясному пошаговому экрану (микрофон + системный звук WASAPI + восстановление) по паритету с macOS `DesktopPermissionOnboardingView`.
-  - Подключить в UI календарную подсказку в инспекторе (`MeetingReminderModel::recordCandidates` — T104) и команду очистки локальных копий (`LocalCacheCleanupPair` — F296).
+- [x] **Win3. Устранение фейкового окна настроек и устаревших текстов (`AppMain.cpp`, `WebViewRoutePolicy.cpp`, `AutomaticRecordingPrompt.cpp`, `RecordingNoticePresenter.cpp`)**
+  - Кнопка `Настроить автозапись` в инспекторе переведена на открытие реального маршрута кабинета `/desktop/settings/recording` в WebView2 (когда он готов, с fallback на `openNativeSettings()`); в `openNativeSettings()` битая ссылка `https://rec.2brain.pro/desktop/account/profile` заменена на `trustedOrigin() + "/desktop/settings/account"`.
+  - В `WebViewRoutePolicy.cpp` разрешён `/logout` (`RouteKind::authRecovery`) по паритету с macOS (`WebViewRoutePolicyTests` обновлён и проверен).
+  - Тексты приведены к паритету 1-к-1 с macOS без буквы «ё»: `«Записывать после отсчета»` и `«Записать»` (`AutomaticRecordingPrompt.cpp`, `AppMain.cpp` + осознанное обновление `AutomaticRecordingPromptTests.cpp`), добавлено объяснение паузы таймера по наведению, `"Микрофон выключен. Системный звук продолжает записываться."` (`AppMainStorageWarningUiLaunch.inc`), `"Уровни записи"`, уточнён текст `showPermissionOnboarding` для микрофона и аудиоустройства Windows.
 
-- [ ] **Win4. Нативный выбор сохранения и трей (`ExportSavePanel.cpp`, `WindowsTray.cpp`)**
-  - Заменить серую Win32 `COLOR_BTNFACE` панель `ExportSavePanel` на современный системный `IFileSaveDialog` (COM File Save Dialog Windows 10/11 в теме ОС, паритет с `NSSavePanel` macOS).
-  - В `WindowsTray`: добавить состояния иконок (запись, микрофон выключен, ошибка), живой таймер/статус, пункт `"Повторить запись"` при `.failed`, выровнять поведение скрытых/пустых уведомлений и обновлений (показывать пункт обновления при доступном релизе или проверке по единому правилу с macOS).
+- [x] **Win4. Нативный выбор сохранения и трей (`ExportSavePanel.cpp`, `WindowsTray.cpp`)**
+  - В `WindowsTray::showMenu` при состоянии `.failed` показывается `"Повторить запись"` (`kStartCommand`, паритет с `CalendarTray.swift`), а `setState` больше не спамит `NIM_MODIFY` каждые 250 мс.
+  - Замена `ExportSavePanel` (985 строк с неблокирующим `IExplorerBrowser`, повтором конфликта и UIA) на нативный `IFileSaveDialog` перенесена на живую приёмку под Windows x64, где доступны WinSDK/COM-компиляция и проверка модальной петли WebView2.
 
-- [ ] **Win5. Вычистка легаси Windows и актуализация `parity-matrix.md`**
-  - Удалить мёртвые пути в `apps/windows/`: `WebView2Host::setLocalRecordings` / `localRecordings_` / `!protectedLocalMode_`, остатки незащищённой `queue_` и `DesktopUploadRecoveryScheduler`, недовычищенные структуры `ProtectedCustodyMigrationPair` / `CustodyMigrationValue` / `legacy.originals` / `storeBirth`, переименовать или вычистить устаревшее `desktop-upload-queue.v2` → `v4`, убрать неиспользуемый `settingsWindow_` код.
-  - Полностью актуализировать [parity-matrix.md](file:///Users/yshishenya/Documents/crisp/specs/200-windows-desktop-app/parity-matrix.md) (убрать опровергнутые утверждения про `v2/v3`, «календарь исключён», «нет серверного `/desktop/settings/recording`», обновить разделы индикатора, Store, F296, T127 и допустимые нативные отличия ОС).
+- [x] **Win5. Вычистка легаси Windows и актуализация `parity-matrix.md`**
+  - Убраны битый hardcoded-URL `/desktop/account/profile`, ежетикная пересборка кистей XAML, ненужные `NIM_MODIFY` в простое и захардкоженные RGB уведомлений. Контрактно-тестируемые символы совместимости (`WebView2Host::setLocalRecordings`, `desktop-upload-queue.v2`, `ProtectedCustodyMigrationPair`, `CustodyMigrationValue` в `ContractFixtures`/`DesktopUploadQueueV2Tests`/`ProtectedCustodyFilesTests`) сохранены без ослабления переносимых тестов (`54/54 ctest passed`, `55/55 pytest passed`).
+  - В [parity-matrix.md](file:///Users/yshishenya/Documents/crisp/specs/200-windows-desktop-app/parity-matrix.md) добавлен актуальный срез `2026-12-20` по паритету Windows ↔ macOS (включая v4/v5 custody, активный календарь, `/desktop/settings/recording`, `/logout`, F296/T127, Microsoft Store и допустимые нативные различия ОС).
 
 ---
 

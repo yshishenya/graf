@@ -509,7 +509,7 @@ struct WindowsTray::Impl {
         addItem(menu, L"", 0, true);
         addItem(menu, L"Открыть GRAF", kOpenCommand, false);
         SetMenuDefaultItem(menu, kOpenCommand, FALSE);
-        addItem(menu, L"Начать запись", kStartCommand, false, !actions.start || !startHandler);
+        addItem(menu, snapshot.state == SessionState::failed ? L"Повторить запись" : L"Начать запись", kStartCommand, false, !actions.start || !startHandler);
         if (pauseResumeHandler && (snapshot.state == SessionState::recording || snapshot.state == SessionState::paused)) {
             addItem(menu, snapshot.state == SessionState::paused ? L"Включить микрофон" : L"Выключить микрофон",
                     kPauseResumeCommand, false, !actions.pauseResume);
@@ -682,13 +682,14 @@ void WindowsTray::setState(const RecordingIndicatorSnapshot& snapshot, bool reco
     if (!impl_) return;
     const auto actions = menuAvailability(snapshot, recordingReady, exiting, privacyPending);
     const auto& old = impl_->snapshot;
+    const bool iconChanged = !impl_->registered || old.state != snapshot.state || old.statusText != snapshot.statusText;
     if (old.visible != snapshot.visible || old.stopAvailable != snapshot.stopAvailable || old.state != snapshot.state ||
         old.reason != snapshot.reason || old.accessibleName != snapshot.accessibleName || old.statusText != snapshot.statusText ||
         impl_->actions.start != actions.start || impl_->actions.pauseResume != actions.pauseResume ||
         impl_->actions.stop != actions.stop || impl_->actions.settings != actions.settings) impl_->invalidateMenu();
     impl_->snapshot = snapshot;
     impl_->actions = actions;
-    impl_->updateIcon();
+    if (iconChanged) impl_->updateIcon();
 }
 
 bool WindowsTray::available() noexcept {

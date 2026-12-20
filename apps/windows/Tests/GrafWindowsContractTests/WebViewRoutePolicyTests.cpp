@@ -598,6 +598,8 @@ int main() {
     assert(policy.evaluate("https://rec.2brain.pro/desktop/meetings/123/deletion-report").kind == RouteKind::deletionReport);
     assert(policy.evaluate("https://rec.2brain.pro/api/v1/cabinet/meetings/123/downloads/audio").kind == RouteKind::artifactDownload);
     assert(policy.evaluate("https://rec.2brain.pro/sign-up").kind == RouteKind::authRecovery);
+    assert(policy.evaluate("https://rec.2brain.pro/logout").decision == RouteDecision::allow);
+    assert(policy.evaluate("https://rec.2brain.pro/logout").kind == RouteKind::authRecovery);
     assert(policy.evaluate("https://rec.2brain.pro/api/v1/auth/callback/google").kind == RouteKind::authRecovery);
     assert(policy.evaluate("https://rec.2brain.pro/billing/plans").kind == RouteKind::billing);
     assert(policy.evaluate("https://rec.2brain.pro/desktop/settings/meeting-detection").kind == RouteKind::nativeSettings);
