@@ -157,8 +157,8 @@ async function offlineNativePendingCopy(browser) {
     await page.locator('[data-delete-confirm]').click();
     assert.equal(await page.locator('[data-delete-dialog]').evaluate(node => node.open), false);
     assert.match(await page.locator('#delete-feedback-region').textContent(), /Удалено из списка: 0.*Ожидают подтверждения: 1/);
-    assert.match(await page.locator('[data-native-deletion-status]').textContent(), /Ожидаем подключения для подтверждения удаления/);
-    assert.doesNotMatch(await page.locator('[data-native-deletion-status]').textContent(), /Запись удалена|Данные этой записи очищены/);
+    assert.equal(await page.locator('[data-native-deletion-status]').count(), 0, 'list screen has no deletion block');
+    assert.match(await page.locator('[data-meeting-row] .row-meta').textContent(), /Удаление ожидает подтверждения/);
     assert.equal(await page.locator('[data-meeting-select]').isDisabled(), true);
     assert.equal(await page.locator('[data-meeting-open]').isDisabled(), true);
     assert.equal(await page.locator('[data-meeting-row]').count(), 1, 'unconfirmed delete keeps honest pending row');

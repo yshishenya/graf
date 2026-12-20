@@ -124,9 +124,9 @@ const prepareHarness = async page => {
         }
         // Deletion copy is composed at render time; the title remains byte-for-byte Mac wording.
         await page.goto(`${origin}/desktop/meetings`);
-        await page.evaluate(userText => window.GRAFLocalRecordings.update([
+        await page.evaluate(userText => { document.body.insertAdjacentHTML('beforeend', '<div class="deletion-index"></div>'); window.GRAFLocalRecordings.update([
           {id: 'synthetic-local', title: userText, localDeletionPending: true}
-        ], [{phase: 'verified'}], false), userText);
+        ], [{phase: 'verified'}], false); }, userText);
         const localCopy = await page.locator('[data-native-deletion-status]').textContent();
         assert(localCopy.includes(userText + (platform === 'windows'
           ? ': очистка файлов на этом компьютере' : ': очистка файлов на этом Mac')));
@@ -194,9 +194,9 @@ const prepareHarness = async page => {
       await page.locator('#synthetic-swap span').waitFor();
       assert.equal(await page.locator('#synthetic-swap span').textContent(), 'Подсказки в Windows');
       checks++;
-      await page.evaluate(userText => window.GRAFLocalRecordings.update([
+      await page.evaluate(userText => { document.body.insertAdjacentHTML('beforeend', '<div class="deletion-index"></div>'); window.GRAFLocalRecordings.update([
         {id: 'synthetic-local', title: userText, localDeletionPending: true}
-      ], [{phase: 'verified'}, {phase: 'queued', waitReason: 'localCleanup'}], false), userText);
+      ], [{phase: 'verified'}, {phase: 'queued', waitReason: 'localCleanup'}], false); }, userText);
       const deletion = await page.locator('[data-native-deletion-status]').textContent();
       assert(deletion.includes(userText + ': очистка файлов на этом компьютере'));
       assert(deletion.includes('Данные этой записи очищены на этом компьютере'));

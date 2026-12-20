@@ -2,6 +2,11 @@
 
 <main id="cabinet-main" class="cabinet-main" tabindex="-1" data-hx-history="false">
   <div class="cabinet-workspace">
+    {% if upcoming_content %}
+    <section class="upcoming cabinet-card" aria-label="Ближайшие встречи">
+      {{ upcoming_content }}
+    </section>
+    {% endif %}
     <header class="cabinet-topbar">
       <div class="cabinet-titleline">
         <h1 data-list-title tabindex="-1">Мои встречи</h1>
@@ -68,16 +73,11 @@
         </details>
 
         <a class="icon-button icon-button--bordered cabinet-filter-reset" href="{{ filter_reset_url }}" data-filter-reset aria-label="Сбросить поиск и фильтры"{% if not filters_active %} hidden{% endif %}>{{ icons.icon("x") }}<span class="cabinet-control-label">Сбросить</span></a>
-        <button class="button primary manual-upload-trigger" type="button" data-manual-upload-open aria-label="Загрузить запись">
+        <button class="icon-button manual-upload-trigger" type="button" data-manual-upload-open aria-label="Загрузить запись" title="Загрузить запись">
           {{ icons.icon("upload") }}<span>Загрузить запись</span>
         </button>
       </form>
     </header>
-    {% if upcoming_content %}
-    <section class="upcoming cabinet-card" aria-label="Ближайшие встречи">
-      {{ upcoming_content }}
-    </section>
-    {% endif %}
     <div class="meeting-toolbar">
       <div class="selection-toolbar" role="toolbar" aria-label="Действия с выбранными встречами" data-selection-toolbar hidden>
         <label class="selection-toggle-label">

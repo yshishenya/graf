@@ -917,7 +917,7 @@ def test_refined_result_count_discloses_when_the_visible_page_is_truncated() -> 
 
     assert "Найдено:" not in unfiltered_page
     assert 'data-meeting-result-complete="false"' in unfiltered_page
-    assert "Показаны последние 1 встреч." in unfiltered_page
+    assert "Показаны последние" not in unfiltered_page
     assert "data-meeting-list-more-link" in unfiltered_page
 
 
@@ -933,7 +933,7 @@ def test_truncated_meeting_list_offers_more_and_keeps_filters() -> None:
         response, poll_url="/meetings?q=%D1%81%D0%B8%D0%BD%D0%BA&status=ready&limit=50", limit=50
     )
 
-    assert "Показаны последние 3 встреч." in page
+    assert "Показаны последние" not in page
     assert "Показать еще" in page
     href = re.search(r'data-meeting-list-more-link href="([^"]+)"', page)
     assert href is not None
@@ -949,7 +949,7 @@ def test_truncated_meeting_list_offers_more_and_keeps_filters() -> None:
     )
     assert "data-meeting-list-more" not in render_meeting_list_page(complete)
 
-    capped = render_meeting_list_page(response, limit=200)
+    capped = render_meeting_list_page(response, limit=1000)
     assert "data-meeting-list-more-link" not in capped
     assert "Уточните поиск или фильтры" in capped
 
@@ -959,7 +959,7 @@ def test_truncated_meeting_list_offers_more_and_keeps_filters() -> None:
         generated_at=datetime.now(UTC),
     )
     oldest_first._has_more = True
-    assert "Показаны первые 1 встреч." in render_meeting_list_page(oldest_first)
+    assert "data-meeting-list-more-link" in render_meeting_list_page(oldest_first)
 
 
 def test_expanded_meeting_list_marks_first_new_row_for_scroll() -> None:
@@ -1363,7 +1363,7 @@ def test_legacy_embedded_render_helpers_keep_webview_shell_contract() -> None:
 
     assert "data-manual-upload-open" in list_page
     assert (
-        'class="button primary manual-upload-trigger" type="button" data-manual-upload-open'
+        'class="icon-button manual-upload-trigger" type="button" data-manual-upload-open'
         in list_page
     )
     assert "data-manual-upload-dialog" in list_page

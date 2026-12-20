@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from html import escape
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -85,7 +85,7 @@ from twobrain_rec_server.outcomes.templates import (
 )
 
 MEETING_LIST_PAGE_SIZE = 50
-MEETING_LIST_MAX_LIMIT = 200
+MEETING_LIST_MAX_LIMIT = 1000
 # Пока идет обработка, список обновляется сначала часто, потом реже.
 MEETING_LIST_POLL_FAST_STEPS = 60
 MEETING_LIST_POLL_MEDIUM_STEPS = 160
@@ -980,28 +980,20 @@ def _render_meeting_list_more(
     embedded: bool,
     poll_url: str | None,
     limit: int,
-    sort_value: str,
 ) -> str:
-    """Подпись о том, что список обрезан, и кнопка «Показать ещё»."""
+    """Хвост списка: ссылка «Показать еще» (скрипт нажимает её сам при прокрутке до конца)."""
     if not response._has_more:
         return ""
-    shown = len(response.items)
-    newest_first = sort_value in {"started_desc", "updated_desc"}
-    summary = (
-        f"Показаны последние {shown} встреч."
-        if newest_first
-        else f"Показаны первые {shown} встреч."
-    )
     if limit >= MEETING_LIST_MAX_LIMIT:
         return (
             '<p class="meeting-list-more muted" data-meeting-list-more>'
-            f"{summary} Уточните поиск или фильтры, чтобы найти остальные.</p>"
+            "Показаны не все встречи. Уточните поиск или фильтры, чтобы найти остальные.</p>"
         )
     next_limit = min(max(limit, MEETING_LIST_PAGE_SIZE) + MEETING_LIST_PAGE_SIZE, MEETING_LIST_MAX_LIMIT)
     href = escape(_meeting_list_more_url(embedded=embedded, poll_url=poll_url, next_limit=next_limit))
+    # Скрипт подгружает следующую порцию сам, когда конец списка виден; ссылка нужна без скрипта.
     return (
         '<p class="meeting-list-more" data-meeting-list-more>'
-        f'<span class="muted">{summary}</span> '
         f'<a class="button" data-meeting-list-more-link href="{href}">Показать еще</a></p>'
     )
 
@@ -1075,7 +1067,7 @@ def _render_meeting_list_region(
         else:
             list_content = _render_meeting_list_empty(embedded=embedded)
     more_content = _render_meeting_list_more(
-        response, embedded=embedded, poll_url=poll_url, limit=limit, sort_value=sort_value
+        response, embedded=embedded, poll_url=poll_url, limit=limit
     )
     poll_attrs = _meeting_list_poll_attrs(
         response, poll_url=poll_url, poll_empty=embedded, poll_step=poll_step
@@ -1991,10 +1983,18 @@ def _render_meeting_row(
         else ("Загружено " if item.started_at is None and item.source == "manual_upload" else "")
     )
     time_markup = f"{time_prefix}{user_time_element(time_value)}" if time_value else "Без даты"
+    access_icon = (
+        f'<span class="row-access-icon" title="{escape(item.access.label)}" aria-hidden="true">'
+        f'{render_icon("users-round")}</span>'
+        if item.access.state in {"team", "shared"}
+        else ""
+    )
     return f"""
       <li class="meeting-row cabinet-row{row_state_classes}" data-meeting-row data-meeting-id="{item.meeting_id}" data-summary-pending="{'true' if item.notes_action_truth.summary.state == 'processing' else 'false'}" data-processing-transcript-visible="{str(item.transcript_available).lower()}" data-sort-started="{instant_attribute(start_value)}" data-sort-updated="{instant_attribute(item.updated_at)}" data-sort-duration="{item.duration_seconds}" data-sort-title="{title}">
-        {selection_control}
-        <span class="row-icon" data-media-kind="{source_label}" aria-hidden="true">{source_icon}</span>
+        <span class="row-leading">
+          {selection_control}
+          <span class="row-icon" data-media-kind="{source_label}" aria-hidden="true">{source_icon}</span>
+        </span>
         <div class="meeting-content">
           <span class="meeting-heading">
             <a class="meeting-title" data-meeting-open href="{meeting_path}" aria-label="{escape(presentation.open_accessible_name)}" aria-describedby="{link_described_by_value}"><span class="row-title">{title}</span></a>
@@ -2003,6 +2003,7 @@ def _render_meeting_row(
           {meta_html}
         </div>
         {delete_control}
+        {access_icon}
         <span class="meeting-date" id="{time_id}">{time_markup}</span>
       </li>
     """
@@ -2124,6 +2125,40 @@ def _render_upcoming_recurring(response: MeetingListResponse, *, embedded: bool)
     return ""
 
 
+_SHORT_MONTHS_RU = (
+    "",
+    "Янв",
+    "Фев",
+    "Мар",
+    "Апр",
+    "Май",
+    "Июн",
+    "Июл",
+    "Авг",
+    "Сен",
+    "Окт",
+    "Ноя",
+    "Дек",
+)
+
+
+def _render_calendar_date_badge(target_date: date, today: date) -> str:
+    if target_date == today:
+        return (
+            '<span class="calendar-date-badge is-today" aria-hidden="true">'
+            '<span class="calendar-date-badge__month">Сегодня</span>'
+            f'<span class="calendar-date-badge__day">{target_date.day}</span>'
+            "</span>"
+        )
+    month_label = _SHORT_MONTHS_RU[target_date.month]
+    return (
+        '<span class="calendar-date-badge" aria-hidden="true">'
+        f'<span class="calendar-date-badge__month">{month_label}</span>'
+        f'<span class="calendar-date-badge__day">{target_date.day}</span>'
+        "</span>"
+    )
+
+
 def _render_home_upcoming(
     response: MeetingListResponse,
     *,
@@ -2152,26 +2187,28 @@ def _render_home_upcoming(
     source_states = {source.sync_health_state for source in calendar_surface.sources}
     credential_issue = bool(source_states & {"credential_failed", "failed_closed"})
     provider_issue = bool(source_states & {"provider_unavailable", "rate_limited"})
-    if credential_issue:
-        state_copy = "Нужно переподключить календарь"
-    elif provider_issue:
-        state_copy = "Сервис временно недоступен"
-    elif "stale" in source_states:
-        state_copy = "Данные могут быть устаревшими"
-    elif source_states & {"queued", "syncing", "never_synced", "partial_sync"}:
-        state_copy = "Календарь обновляется"
-    else:
-        state_copy = "Из выбранных календарей"
+    today = local_datetime(datetime.now(UTC)).date()
+    today_badge = _render_calendar_date_badge(today, today)
 
     if credential_issue and not preview:
         body = (
+            '<div class="calendar-home-upcoming__list">'
+            '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
+            f"{today_badge}"
             '<div class="calendar-home-upcoming__empty"><strong>Календарь нужно переподключить</strong>'
             "<p>Откройте настройки и восстановите доступ. Ручная запись по-прежнему доступна.</p></div>"
+            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">Настроить</a>'
+            "</div></div>"
         )
     elif provider_issue and not preview:
         body = (
+            '<div class="calendar-home-upcoming__list">'
+            '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
+            f"{today_badge}"
             '<div class="calendar-home-upcoming__empty"><strong>Календарный сервис недоступен</strong>'
             "<p>Попробуйте позже. GRAF не показывает устаревшее событие как актуальное.</p></div>"
+            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">Настроить</a>'
+            "</div></div>"
         )
     elif preview:
         def _upcoming_meta(item: cabinet_view_models.UpcomingPreviewItemView) -> str:
@@ -2188,51 +2225,89 @@ def _render_home_upcoming(
                 parts.append("обновляется" if parts else "Обновляется")
             return f'<small>{" · ".join(parts)}</small>' if parts else ""
 
+        def _upcoming_time_range(item: cabinet_view_models.UpcomingPreviewItemView) -> str:
+            if not calendar_surface.preferences.show_upcoming_time:
+                return '<span class="calendar-home-upcoming__time-hidden">Время скрыто настройкой</span>'
+            if item.all_day:
+                label = "Весь день"
+            else:
+                start_t = format_user_datetime(item.starts_at, time_only=True)
+                end_t = format_user_datetime(item.ends_at, time_only=True)
+                label = f"{start_t} – {end_t}" if end_t != start_t else start_t
+            full_label = format_user_datetime(
+                item.starts_at.date() if item.all_day else item.starts_at, show_zone=True
+            )
+            return (
+                f'<time datetime="{escape(item.starts_at.isoformat())}" '
+                f'title="{escape(full_label)}" aria-label="{escape(full_label)}">{escape(label)}</time>'
+            )
+
+        has_today = any(local_datetime(item.starts_at).date() == today for item in preview)
+        today_empty_row = (
+            '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--today-empty">'
+            f"{today_badge}"
+            '<div class="calendar-home-upcoming__today-copy"><span class="muted">На сегодня встреч нет</span></div>'
+            "</div>"
+            if not has_today
+            else ""
+        )
         rows = "".join(
             f"""
             <article class="calendar-home-upcoming__row">
-              {f'<time datetime="{escape(item.starts_at.isoformat())}" title="{escape(format_user_datetime(item.starts_at.date() if item.all_day else item.starts_at, show_zone=True))}" aria-label="{escape(format_user_datetime(item.starts_at.date() if item.all_day else item.starts_at, show_zone=True))}">{escape(_home_upcoming_time_label(item.starts_at, display_timezone, all_day=item.all_day))}</time>' if calendar_surface.preferences.show_upcoming_time else '<span class="calendar-home-upcoming__time-hidden">Время скрыто настройкой</span>'}
-              <div>
+              {_render_calendar_date_badge(local_datetime(item.starts_at).date(), today)}
+              <div class="calendar-home-upcoming__body">
                 <strong>{escape(item.title if calendar_surface.preferences.show_upcoming_title else "Название скрыто настройкой")}</strong>
-                {_upcoming_meta(item)}
+                <div class="calendar-home-upcoming__sub">
+                  {_upcoming_time_range(item)}
+                  {_upcoming_meta(item)}
+                </div>
               </div>
-              {f'<a class="button quiet calendar-home-upcoming__join" data-calendar-join="{escape(item.event_id)}" target="_blank" rel="noopener noreferrer" href="/api/v1/calendar/events/{escape(item.event_id)}/open">Подключиться</a>' if item.open_meeting_available else ""}
-              <span data-calendar-join-status role="status" aria-live="polite"></span>
+              <div class="calendar-home-upcoming__actions">
+                {f'<a class="button quiet calendar-home-upcoming__join" data-calendar-join="{escape(item.event_id)}" target="_blank" rel="noopener noreferrer" href="/api/v1/calendar/events/{escape(item.event_id)}/open">Подключиться</a>' if item.open_meeting_available else ""}
+                <span data-calendar-join-status role="status" aria-live="polite"></span>
+              </div>
               {_render_calendar_series(item.series_key, embedded=embedded) if item.series_key else ''}
             </article>
             """
             for item in preview
         )
-        body = f'<div class="calendar-home-upcoming__list">{rows}</div>'
+        body = f'<div class="calendar-home-upcoming__list">{today_empty_row}{rows}</div>'
     elif not calendar_surface.sources:
-        state_copy = "Календарь не подключен"
         body = (
+            '<div class="calendar-home-upcoming__list">'
+            '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
+            f"{today_badge}"
             '<div class="calendar-home-upcoming__empty"><strong>Подключите календарь</strong>'
             '<p data-platform-copy="GRAF покажет ближайшие встречи здесь и в меню приложения, но не начнет запись автоматически.">GRAF покажет ближайшие встречи здесь и в строке меню macOS, но не начнет запись автоматически.</p></div>'
+            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">Настроить</a>'
+            "</div></div>"
         )
     elif calendar_surface.selected_calendar_count_total == 0:
-        state_copy = "Нужно выбрать календари"
         body = (
+            '<div class="calendar-home-upcoming__list">'
+            '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
+            f"{today_badge}"
             '<div class="calendar-home-upcoming__empty"><strong>Выберите календари внутри источника</strong>'
             "<p>До выбора календарей встречи и подсказки не появляются.</p></div>"
+            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">Выбрать</a>'
+            "</div></div>"
         )
     else:
         body = (
-            '<div class="calendar-home-upcoming__empty"><strong>Ближайших встреч нет</strong>'
-            "<p>Когда появится подходящее событие, оно будет показано здесь.</p></div>"
+            '<div class="calendar-home-upcoming__list">'
+            '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--today-empty">'
+            f"{today_badge}"
+            '<div class="calendar-home-upcoming__today-copy"><span class="muted">На сегодня встреч нет</span></div>'
+            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">Календарь</a>'
+            "</div></div>"
         )
 
     return f"""
-      <details class="calendar-home-upcoming" data-calendar-live="upcoming" data-calendar-show-title="{str(calendar_surface.preferences.show_upcoming_title).lower()}" data-calendar-show-time="{str(calendar_surface.preferences.show_upcoming_time).lower()}"{' open' if preview else ''}{f' data-calendar-upcoming-refresh-at="{escape(upcoming_refresh_at.isoformat())}"' if upcoming_refresh_at is not None else ''}>
-        <summary>
-          <span>Ближайшие встречи</span>
-          <small>{escape(state_copy)}</small>
-        </summary>
+      <div class="calendar-home-upcoming" data-calendar-live="upcoming" data-calendar-show-title="{str(calendar_surface.preferences.show_upcoming_title).lower()}" data-calendar-show-time="{str(calendar_surface.preferences.show_upcoming_time).lower()}"{f' data-calendar-upcoming-refresh-at="{escape(upcoming_refresh_at.isoformat())}"' if upcoming_refresh_at is not None else ''}>
         {body}
         {recurring_content}
-        <a class="calendar-home-upcoming__settings" href="{settings_href}">Настроить календарь</a>
         <p data-calendar-refresh-status role="status" aria-live="polite" hidden></p>
-      </details>
+      </div>
     """
 
 

@@ -496,7 +496,9 @@
   const renderNativeDeletionStatus = (operations) => {
     let details = document.querySelector("[data-native-deletion-status]");
     const localPending = localRecordingRows.filter(item => item.localDeletionPending);
-    if (!operations.length && !localPending.length) { details?.remove(); return; }
+    // На главном экране списка встреч статус удаления не показываем: он живет на странице отчетов.
+    const host = document.querySelector(".deletion-index");
+    if (!host || (!operations.length && !localPending.length)) { details?.remove(); return; }
     if (!details) {
       details = document.createElement("details");
       details.dataset.nativeDeletionStatus = "";
@@ -504,7 +506,7 @@
       const summary = document.createElement("summary");
       summary.textContent = "Удаления";
       details.append(summary, document.createElement("ul"));
-      (document.querySelector("#meeting-list-region") || document.querySelector(".deletion-index"))?.after(details);
+      host.after(details);
     }
     const list = details.querySelector("ul");
     list.replaceChildren();
@@ -1912,6 +1914,41 @@
     }
   };
 
+
+  // Автоподгрузка списка: когда конец виден, сама запрашивает следующую порцию.
+  // Без скрипта или после ошибки остается обычная ссылка «Показать еще».
+  const initMeetingListAutoLoad = () => {
+    if (document.body.dataset.meetingListAutoLoadReady !== "true") {
+      document.body.dataset.meetingListAutoLoadReady = "true";
+      document.body.addEventListener("htmx:afterSettle", () => initMeetingListAutoLoad());
+    }
+    const link = document.querySelector("[data-meeting-list-more-link]");
+    const more = link?.closest("[data-meeting-list-more]");
+    if (!link || !more || more.hasAttribute("data-meeting-list-more-armed")) return;
+    if (!("IntersectionObserver" in window) || typeof window.htmx?.ajax !== "function") return;
+    more.setAttribute("data-meeting-list-more-armed", "");
+    const url = new URL(link.href, window.location.href);
+    url.hash = "";
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some(entry => entry.isIntersecting) || more.dataset.loading === "true") return;
+      more.dataset.loading = "true";
+      observer.disconnect();
+      const scroller = document.querySelector(".cabinet-main");
+      const prevScrollTop = scroller ? scroller.scrollTop : window.scrollY;
+      window.htmx.ajax("GET", url.pathname + url.search, {
+        target: "#meeting-list-region",
+        select: "#meeting-list-region",
+        swap: "outerHTML show:none",
+      }).then(() => {
+        if (scroller) scroller.scrollTop = prevScrollTop;
+        else window.scrollTo(window.scrollX, prevScrollTop);
+      }).catch(() => {
+        more.removeAttribute("data-meeting-list-more-armed");
+        more.dataset.loading = "false";
+      });
+    }, { rootMargin: "0px 0px 400px 0px" });
+    observer.observe(more);
+  };
   const initCodeForms = () => {
     document.querySelectorAll("[data-code-form]").forEach((form) => {
       if (form.dataset.codeReady === "true") return;
@@ -9883,6 +9920,7 @@
     initBillingStatusRefresh({ deferScheduling: deferBillingStatus });
     initBillingFocus();
     initMeetingList();
+    initMeetingListAutoLoad();
     announceUploadProgress();
     initManualUpload();
     initSharedLinkPosition();

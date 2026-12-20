@@ -367,3 +367,38 @@
     }
   };
 
+
+  // Автоподгрузка списка: когда конец виден, сама запрашивает следующую порцию.
+  // Без скрипта или после ошибки остается обычная ссылка «Показать еще».
+  const initMeetingListAutoLoad = () => {
+    if (document.body.dataset.meetingListAutoLoadReady !== "true") {
+      document.body.dataset.meetingListAutoLoadReady = "true";
+      document.body.addEventListener("htmx:afterSettle", () => initMeetingListAutoLoad());
+    }
+    const link = document.querySelector("[data-meeting-list-more-link]");
+    const more = link?.closest("[data-meeting-list-more]");
+    if (!link || !more || more.hasAttribute("data-meeting-list-more-armed")) return;
+    if (!("IntersectionObserver" in window) || typeof window.htmx?.ajax !== "function") return;
+    more.setAttribute("data-meeting-list-more-armed", "");
+    const url = new URL(link.href, window.location.href);
+    url.hash = "";
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some(entry => entry.isIntersecting) || more.dataset.loading === "true") return;
+      more.dataset.loading = "true";
+      observer.disconnect();
+      const scroller = document.querySelector(".cabinet-main");
+      const prevScrollTop = scroller ? scroller.scrollTop : window.scrollY;
+      window.htmx.ajax("GET", url.pathname + url.search, {
+        target: "#meeting-list-region",
+        select: "#meeting-list-region",
+        swap: "outerHTML show:none",
+      }).then(() => {
+        if (scroller) scroller.scrollTop = prevScrollTop;
+        else window.scrollTo(window.scrollX, prevScrollTop);
+      }).catch(() => {
+        more.removeAttribute("data-meeting-list-more-armed");
+        more.dataset.loading = "false";
+      });
+    }, { rootMargin: "0px 0px 400px 0px" });
+    observer.observe(more);
+  };

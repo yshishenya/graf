@@ -6528,3 +6528,383 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
 @media (prefers-reduced-motion: reduce) {
   .meeting-row .row-delete-form { transition: none; }
 }
+
+/* Главный экран списка встреч: 1-в-1 с эталоном Krisp (чистый календарь, иконочная панель, плоские строки). */
+.cabinet-workspace > .upcoming.cabinet-card {
+  margin: 0 0 28px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  overflow: hidden;
+}
+.calendar-home-upcoming__list {
+  border-top: 0;
+}
+.calendar-home-upcoming__row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  min-height: 52px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.calendar-home-upcoming__row:last-child {
+  border-bottom: 0;
+}
+.calendar-home-upcoming__row--today-empty {
+  min-height: 48px;
+}
+.calendar-date-badge {
+  width: 44px;
+  height: 38px;
+  border-radius: 7px;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: 14px 1fr;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  text-align: center;
+  flex-shrink: 0;
+}
+.calendar-date-badge__month {
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-transform: uppercase;
+  letter-spacing: .02em;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.calendar-date-badge.is-today .calendar-date-badge__month {
+  background: #e5484d;
+  color: #ffffff;
+  text-transform: none;
+  font-size: 8.5px;
+  letter-spacing: 0;
+}
+.calendar-date-badge__day {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 22px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.calendar-home-upcoming__body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.calendar-home-upcoming__body > strong {
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.calendar-home-upcoming__sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: var(--font-size-helper);
+  font-variant-numeric: tabular-nums;
+}
+.calendar-home-upcoming__today-copy {
+  font-size: var(--font-size-body);
+}
+.calendar-home-upcoming__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.calendar-home-upcoming__join {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: var(--font-size-helper);
+  border-radius: 7px;
+  white-space: nowrap;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  color: var(--text);
+}
+.calendar-home-upcoming__join:hover {
+  background: var(--surface-3);
+  border-color: var(--line);
+}
+.calendar-home-upcoming__row--notice .calendar-home-upcoming__empty {
+  padding: 0;
+}
+.calendar-home-upcoming__settings {
+  margin: 0;
+  font-size: var(--font-size-helper);
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.calendar-home-upcoming .calendar-series {
+  grid-column: 2 / -1;
+}
+
+.cabinet-topbar {
+  min-height: 36px;
+  margin-bottom: 10px;
+}
+.cabinet-topbar + .meeting-toolbar {
+  margin-bottom: 10px;
+}
+.cabinet-titleline h1 {
+  font-size: var(--font-size-subtitle);
+  font-weight: 500;
+  color: var(--muted);
+}
+.cabinet-list-controls {
+  align-items: center;
+  gap: 4px;
+}
+.cabinet-search-control {
+  width: clamp(160px, 20vw, 230px);
+}
+.cabinet-search-control input[type="search"] {
+  height: 32px;
+  min-height: 32px;
+  padding-inline-start: 34px;
+  padding-inline-end: 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-body-compact);
+  transition: background-color .14s ease, border-color .14s ease;
+}
+.cabinet-search-control input[type="search"]:hover {
+  background: var(--surface-2);
+}
+.cabinet-search-control input[type="search"]:focus,
+.cabinet-search-control input[type="search"]:not(:placeholder-shown) {
+  background: var(--surface-2);
+  border-color: var(--line-soft);
+}
+.cabinet-control-disclosure > .icon-button,
+.cabinet-filter-reset.icon-button,
+.cabinet-list-controls .manual-upload-trigger {
+  position: relative;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  display: inline-grid;
+  place-items: center;
+}
+.cabinet-control-disclosure > .icon-button:hover,
+.cabinet-filter-reset.icon-button:hover,
+.cabinet-list-controls .manual-upload-trigger:hover,
+.cabinet-control-disclosure[open] > .icon-button {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.cabinet-control-disclosure.is-active > .icon-button::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.cabinet-control-disclosure > .icon-button .cabinet-control-label,
+.cabinet-filter-reset .cabinet-control-label,
+.cabinet-list-controls .manual-upload-trigger > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+/* Список встреч: без внешней рамки, плоские строки с разделителем. */
+.list-card.cabinet-card {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+  animation: none;
+}
+.meeting-row.cabinet-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  height: auto;
+  padding: 10px 8px;
+  background: transparent;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 0;
+  position: relative;
+}
+.meeting-row.cabinet-row:last-child {
+  border-bottom: 0;
+}
+.meeting-row.cabinet-row:hover,
+.meeting-row.cabinet-row:focus-within {
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  border-bottom-color: transparent;
+}
+.row-leading {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  display: grid;
+  place-items: center;
+}
+.row-leading > .row-icon,
+.row-leading > .row-select-hit {
+  grid-area: 1 / 1;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  transition: opacity .12s ease;
+}
+.meeting-row.cabinet-row .row-leading > .row-icon {
+  opacity: 1;
+  color: var(--muted);
+  pointer-events: none;
+}
+.meeting-row.cabinet-row:not(:hover):not(:focus-within):not(.is-selected) .row-leading > .row-select-hit,
+.meeting-row.cabinet-row .row-leading > .row-select-hit {
+  opacity: 0;
+  position: relative;
+  z-index: 1;
+}
+.meeting-row.cabinet-row:has(.row-check):hover .row-leading > .row-icon,
+.meeting-row.cabinet-row:has(.row-check):focus-within .row-leading > .row-icon,
+.meeting-row.cabinet-row.is-selected .row-leading > .row-icon {
+  opacity: 0;
+}
+.meeting-row.cabinet-row:has(.row-check):hover .row-leading > .row-select-hit,
+.meeting-row.cabinet-row:has(.row-check):focus-within .row-leading > .row-select-hit,
+.meeting-row.cabinet-row.is-selected .row-leading > .row-select-hit {
+  opacity: 1;
+}
+.meeting-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.meeting-heading {
+  gap: 8px;
+}
+.meeting-title {
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  color: var(--text);
+}
+.meeting-duration {
+  font-size: var(--font-size-helper);
+  font-weight: 400;
+  color: var(--muted);
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+}
+.row-access-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--green);
+  flex: 0 0 auto;
+}
+.row-access-icon .ui-icon {
+  width: 15px;
+  height: 15px;
+}
+.meeting-date {
+  flex: 0 0 auto;
+  font-size: var(--font-size-body-compact);
+  color: var(--muted);
+  white-space: nowrap;
+  padding-right: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .meeting-row .row-delete-form {
+    width: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .12s ease;
+  }
+  .meeting-row:hover .row-delete-form,
+  .meeting-row:focus-within .row-delete-form,
+  .meeting-row.is-selected .row-delete-form,
+  .meeting-row:has(.row-check:checked) .row-delete-form {
+    width: 28px;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@media (hover: none), (pointer: coarse) {
+  .row-leading {
+    width: 50px;
+    flex-basis: 50px;
+    grid-template-columns: 24px 22px;
+    gap: 4px;
+  }
+  .row-leading > .row-icon {
+    grid-area: auto;
+    opacity: 1;
+  }
+  .row-leading > .row-select-hit {
+    grid-area: auto;
+    opacity: 1;
+  }
+}
+@media (max-width: 720px) {
+  .meeting-row.cabinet-row {
+    display: flex;
+    flex-wrap: nowrap;
+    min-height: 48px;
+    padding: 10px 6px;
+  }
+  .calendar-home-upcoming__row {
+    grid-template-columns: 36px minmax(0, 1fr);
+  }
+  .calendar-home-upcoming__actions,
+  .calendar-home-upcoming .calendar-series {
+    grid-column: 2 / -1;
+  }
+}
+
+/* Автоподгрузка: подпись и кнопка нужны только без скрипта и при фокусе с клавиатуры. */
+.meeting-list-more { margin: 0; min-height: 44px; color: var(--muted); }
+.meeting-list-more[data-meeting-list-more-armed] > .button:not(:focus-visible) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.meeting-list-more[data-meeting-list-more-armed]::after {
+  content: "";
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: meeting-list-more-spin .8s linear infinite;
+}
+@keyframes meeting-list-more-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .meeting-list-more[data-meeting-list-more-armed]::after { animation: none; }
+}

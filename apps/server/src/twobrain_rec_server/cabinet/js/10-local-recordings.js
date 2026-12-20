@@ -314,7 +314,9 @@
   const renderNativeDeletionStatus = (operations) => {
     let details = document.querySelector("[data-native-deletion-status]");
     const localPending = localRecordingRows.filter(item => item.localDeletionPending);
-    if (!operations.length && !localPending.length) { details?.remove(); return; }
+    // На главном экране списка встреч статус удаления не показываем: он живет на странице отчетов.
+    const host = document.querySelector(".deletion-index");
+    if (!host || (!operations.length && !localPending.length)) { details?.remove(); return; }
     if (!details) {
       details = document.createElement("details");
       details.dataset.nativeDeletionStatus = "";
@@ -322,7 +324,7 @@
       const summary = document.createElement("summary");
       summary.textContent = "Удаления";
       details.append(summary, document.createElement("ul"));
-      (document.querySelector("#meeting-list-region") || document.querySelector(".deletion-index"))?.after(details);
+      host.after(details);
     }
     const list = details.querySelector("ul");
     list.replaceChildren();

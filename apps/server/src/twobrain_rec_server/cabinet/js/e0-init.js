@@ -30,6 +30,7 @@
     initBillingStatusRefresh({ deferScheduling: deferBillingStatus });
     initBillingFocus();
     initMeetingList();
+    initMeetingListAutoLoad();
     announceUploadProgress();
     initManualUpload();
     initSharedLinkPosition();
