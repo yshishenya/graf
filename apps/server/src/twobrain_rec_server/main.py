@@ -41,6 +41,7 @@ from twobrain_rec_server.public.templates import (
 )
 from twobrain_rec_server.public.web import router as public_web_router
 from twobrain_rec_server.storage.minio_client import get_storage
+from twobrain_rec_server.workflows.temporal_client import close_app_temporal_clients
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -63,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if calendar_task is not None:
                 calendar_task.cancel()
                 await asyncio.gather(calendar_task, return_exceptions=True)
+            await close_app_temporal_clients(app)
             close_storage = getattr(app.state.storage, "close", None)
             if close_storage is not None:
                 close_storage()

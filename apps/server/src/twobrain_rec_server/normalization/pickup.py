@@ -231,7 +231,10 @@ async def dispatch_normalization_after_accepted_commit(
     )
     if not lease.claimed:
         return NormalizationDispatchResult(attempted=True, reused=lease.reused)
+    from twobrain_rec_server.workflows.temporal_client import close_temporal_client
+
     started = None
+    owned_temporal_client = None
     deterministic_workflow_id = playback_normalization_workflow_id(media_revision_id)
     try:
         job = await db.get(PlaybackNormalizationJob, job.id)
@@ -245,7 +248,8 @@ async def dispatch_normalization_after_accepted_commit(
                     owner_sha256=lease.owner_sha256,
                 )
                 return NormalizationDispatchResult(attempted=True)
-            temporal_client = await connect_temporal_client(settings)
+            owned_temporal_client = await connect_temporal_client(settings)
+            temporal_client = owned_temporal_client
         started = await start_playback_normalization_workflow(
             temporal_client=temporal_client,
             settings=settings,
@@ -326,6 +330,8 @@ async def dispatch_normalization_after_accepted_commit(
             owner_sha256=lease.owner_sha256,
         )
         return NormalizationDispatchResult(attempted=True)
+    finally:
+        await close_temporal_client(owned_temporal_client)
 
 
 async def enumerate_normalization_pickup_candidates(

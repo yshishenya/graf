@@ -155,6 +155,7 @@ from twobrain_rec_server.outcomes.service import (
 from twobrain_rec_server.workflows.temporal_client import (
     cancel_invitation_delivery_workflow,
     connect_temporal_client,
+    get_app_temporal_client,
     start_invitation_delivery_workflow,
 )
 
@@ -589,7 +590,7 @@ async def create_cabinet_manual_media_upload_route(
         duration_seconds=upload.duration_seconds,
         title=upload.title,
         local_recording_id=upload.local_recording_id,
-        temporal_client=getattr(request.app.state, "temporal_client", None),
+        temporal_client=await get_app_temporal_client(request.app),
         archive_audio=upload.archive_audio,
     )
     await commit_if_available(db)
@@ -784,7 +785,7 @@ async def create_meeting_deletion_request_route(
         local_buffer_expiry_days=request.app.state.settings.retention_local_buffer_expiry_days,
         reason_code=payload.reason_code,
         storage=storage,
-        temporal_client=getattr(request.app.state, "temporal_client", None),
+        temporal_client=await get_app_temporal_client(request.app),
     )
     await db.commit()
     if _is_hx_request(request):
@@ -875,7 +876,7 @@ async def retry_meeting_deletion_route(
         db,
         meeting=meeting,
         storage=storage,
-        temporal_client=getattr(request.app.state, "temporal_client", None),
+        temporal_client=await get_app_temporal_client(request.app),
     )
     await db.commit()
     return response
@@ -1202,9 +1203,10 @@ async def create_meeting_share_invitation_route(
             can_edit=invitation.can_edit,
         )
     try:
-        temporal_client = getattr(request.app.state, "temporal_client", None)
+        temporal_client = await get_app_temporal_client(request.app)
         if temporal_client is None:
             temporal_client = await connect_temporal_client(settings)
+            request.app.state.temporal_client = temporal_client
         await start_invitation_delivery_workflow(
             temporal_client=temporal_client,
             settings=settings,
@@ -1265,7 +1267,7 @@ async def revoke_meeting_share_invitation_route(
         invitation_id=invitation_id,
     )
     await db.commit()
-    temporal_client = getattr(request.app.state, "temporal_client", None)
+    temporal_client = await get_app_temporal_client(request.app)
     if temporal_client is not None:
         await cancel_invitation_delivery_workflow(
             temporal_client=temporal_client,

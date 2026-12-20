@@ -1059,7 +1059,7 @@ async def resolve_candidate_prompt(
                 snapshot=stored,
             )
             await db.commit()
-            return _prompt_result(stored)
+            return _prompt_result(stored, settings=settings)
         prompt_name = attempt.prompt_name
     project_identity = _content_hash([
         str(settings.langfuse_base_url), _read_secret(settings.langfuse_public_key_file),
@@ -1127,7 +1127,7 @@ async def resolve_candidate_prompt(
                 snapshot=concurrent,
             )
             await db.commit()
-            return _prompt_result(concurrent)
+            return _prompt_result(concurrent, settings=settings)
         attempt.prompt_version = snapshot.version
         attempt.prompt_source = snapshot.source
         attempt.prompt_definition = snapshot.prompt
@@ -1149,7 +1149,7 @@ async def resolve_candidate_prompt(
         )
         attempt.status = "generating"
         await db.commit()
-    return _prompt_result(snapshot)
+    return _prompt_result(snapshot, settings=settings)
 
 
 async def snapshot_candidate_transcript(
@@ -1491,6 +1491,21 @@ async def execute_candidate_generation(
         )
         db.add(call)
         attempt.attempt_count += 1
+        active_intent = await db.scalar(
+            select(DispatchIntent)
+            .where(
+                DispatchIntent.workspace_id == workspace_id,
+                DispatchIntent.candidate_id == candidate_id,
+            )
+            .order_by(DispatchIntent.created_at.desc())
+            .with_for_update()
+        )
+        if active_intent is not None and active_intent.state in {"dispatching", "started"}:
+            active_intent.state = "started"
+            active_intent.reconciliation_state = "started"
+            active_intent.lease_expires_at = started_at + timedelta(
+                seconds=max(180, int(settings.litellm_request_timeout_seconds) + 180)
+            )
         await db.commit()
         call_id = call.id
         meeting_id = attempt.meeting_id
@@ -2321,6 +2336,20 @@ async def finalize_candidate_generation_failure(
         if attempt.status not in ACTIVE_CANDIDATE_STATUSES:
             return
         preserved_code = attempt.failure_code or failure_code
+        if preserved_code in {"cancelled", "meeting_deleting", "meeting_deleted"}:
+            attempt.status = "cancelled"
+            attempt.failure_code = preserved_code
+            attempt.failure_reason = attempt.failure_reason or failure_reason or preserved_code
+            attempt.ended_at = datetime.now(UTC)
+            await finalize_dispatch_for_candidate(
+                db,
+                workspace_id=workspace_id,
+                candidate_id=candidate_id,
+                outcome="cancelled",
+                failure_code=preserved_code,
+            )
+            await db.commit()
+            return
         attempt.status = "failed"
         attempt.failure_code = preserved_code
         attempt.failure_reason = attempt.failure_reason or failure_reason or preserved_code
@@ -2900,12 +2929,22 @@ def _stored_prompt_snapshot(
     return snapshot
 
 
-def _prompt_result(snapshot: PromptSnapshot) -> dict[str, object]:
+def _prompt_result(
+    snapshot: PromptSnapshot,
+    *,
+    settings: Settings | None = None,
+) -> dict[str, object]:
+    timeout_seconds = (
+        max(360, int(settings.litellm_request_timeout_seconds) + 120)
+        if settings is not None
+        else 360
+    )
     return {
         "prompt_name": snapshot.name,
         "prompt_version": snapshot.version,
         "prompt_hash": snapshot.canonical_hash,
         "model_route": snapshot.model,
+        "generation_activity_timeout_seconds": timeout_seconds,
     }
 
 

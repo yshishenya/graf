@@ -714,6 +714,17 @@ async def reconcile_dispatch_intent(
         attempt.failure_code = "summary_dispatch_stale"
         await db.commit()
         return False
+    if intent.external_workflow_id and await _workflow_is_running(
+        temporal_client, intent.external_workflow_id
+    ):
+        intent.state = "started"
+        intent.reconciliation_state = "started"
+        intent.failure_code = None
+        intent.next_attempt_at = None
+        intent.lease_expires_at = datetime.now(UTC) + DISPATCH_LEASE
+        intent.last_reconciled_at = datetime.now(UTC)
+        await db.commit()
+        return True
     if intent.attempt_count >= MAX_DISPATCH_ATTEMPTS:
         failure_code = "summary_dispatch_retries_exhausted"
         attempt.status = "failed"
@@ -966,6 +977,8 @@ async def reconcile_dispatch_intent(
         if lifecycle_stale:
             await _cancel_started_workflow(temporal_client, started.workflow_id)
         return False
+    if started.reused and not started.ambiguous and current_intent is not None:
+        current_intent.attempt_count = max(1, dispatch_attempt_count - 1)
     current_attempt.workflow_id = started.workflow_id
     if started.run_id is not None:
         current_attempt.workflow_run_id = started.run_id
@@ -980,6 +993,19 @@ async def reconcile_dispatch_intent(
     )
     await db.commit()
     return True
+
+
+async def _workflow_is_running(temporal_client: object, workflow_id: str) -> bool:
+    get_handle = getattr(temporal_client, "get_workflow_handle", None)
+    if not callable(get_handle):
+        return False
+    try:
+        from temporalio.client import WorkflowExecutionStatus
+
+        description = await get_handle(workflow_id).describe()
+    except Exception:
+        return False
+    return getattr(description, "status", None) == WorkflowExecutionStatus.RUNNING
 
 
 async def _cancel_started_workflow(temporal_client: object, workflow_id: str) -> None:

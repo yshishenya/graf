@@ -141,9 +141,6 @@ from twobrain_rec_server.workflows.billing_reconciliation_workflow import (
     validate_billing_reconciliation_payload,
 )
 from twobrain_rec_server.workflows.billing_renewal_workflow import (
-    BILLING_RENEWAL_ACTIVITY_NAME,
-    BillingRenewalWorkflow,
-    billing_renewal_task_queue,
     start_billing_renewal_workflow,
     validate_billing_renewal_payload,
 )
@@ -160,11 +157,10 @@ from twobrain_rec_server.workflows.processing_workflow import (
     PROCESSING_ACTIVITY_MAX_ATTEMPTS,
     MediaScribeProcessingWorkflow,
 )
-from twobrain_rec_server.workflows.summary_delivery import (
-    SummaryDeliveryWorkflow,
-    deliver_summary_batch_activity,
-)
+from twobrain_rec_server.workflows.summary_delivery import deliver_summary_batch
+from twobrain_rec_server.workflows.summary_delivery_workflow import SummaryDeliveryWorkflow
 from twobrain_rec_server.workflows.temporal_client import (
+    close_temporal_client,
     connect_temporal_client,
     outcome_generation_task_queue,
     processing_worker_identity,
@@ -238,43 +234,15 @@ async def _load_processing_workflow_for_activity(
     active_only: bool,
 ) -> ProcessingWorkflow:
     if processing_workflow_id is None:
-        # ponytail: legacy histories omit the row UUID; remove this fallback
-        # after every such execution has closed.
         if media_revision_id is None:
-            # Legacy callbacks omitted revision identity. Discover the
-            # workflow, then let the accepted-revision fence reject it.
-            query = (
-                select(ProcessingWorkflow)
-                .where(
-                    ProcessingWorkflow.workspace_id == workspace_id,
-                    ProcessingWorkflow.meeting_id == meeting_id,
-                    ProcessingWorkflow.purpose == "transcription",
-                )
-                .order_by(
-                    ProcessingWorkflow.attempt_ordinal.desc(),
-                    ProcessingWorkflow.created_at.desc(),
-                )
-            )
-            if active_only:
-                query = query.where(
-                    ProcessingWorkflow.status.notin_(
-                        {
-                            ProcessingStatus.PROCESSED.value,
-                            ProcessingStatus.BLOCKED.value,
-                            ProcessingStatus.FAILED_TERMINAL.value,
-                            ProcessingStatus.CANCELED.value,
-                        }
-                    )
-                )
-            workflow = await db.scalar(query)
-        else:
-            workflow = await store.get_processing_workflow(
-                db,
-                workspace_id=workspace_id,
-                meeting_id=meeting_id,
-                media_revision_id=media_revision_id,
-                active_only=active_only,
-            )
+            raise store.ProcessingLifecycleBlocked("processing_source_revision_unavailable")
+        workflow = await store.get_processing_workflow(
+            db,
+            workspace_id=workspace_id,
+            meeting_id=meeting_id,
+            media_revision_id=media_revision_id,
+            active_only=active_only,
+        )
     else:
         query = select(ProcessingWorkflow).where(
             ProcessingWorkflow.id == processing_workflow_id,
@@ -1189,12 +1157,16 @@ async def run_account_closure_reconciler(
         await engine.dispose()
 
 
-async def run_billing_reconciliation_activity(payload: dict[str, str]) -> dict[str, int | str]:
+async def run_billing_reconciliation_activity(
+    payload: dict[str, str],
+    *,
+    sessionmaker: Any | None = None,
+) -> dict[str, int | str]:
     """Observe the actual attempt without changing its financial result or retries."""
     attempt = current_reconciliation_attempt()
     await record_reconciliation_observation(attempt, "started")
     try:
-        result = await _run_billing_reconciliation_activity(payload)
+        result = await _run_billing_reconciliation_activity(payload, sessionmaker=sessionmaker)
     except asyncio.CancelledError:
         await record_reconciliation_observation(attempt, "canceled")
         raise
@@ -1205,7 +1177,11 @@ async def run_billing_reconciliation_activity(payload: dict[str, str]) -> dict[s
     return result
 
 
-async def _run_billing_reconciliation_activity(payload: dict[str, str]) -> dict[str, int | str]:
+async def _run_billing_reconciliation_activity(
+    payload: dict[str, str],
+    *,
+    sessionmaker: Any | None = None,
+) -> dict[str, int | str]:
     """Run one bounded billing maintenance pass; provider mutations are out of scope."""
     from temporalio.exceptions import ApplicationError
 
@@ -1218,8 +1194,8 @@ async def _run_billing_reconciliation_activity(payload: dict[str, str]) -> dict[
             non_retryable=True,
         ) from exc
     settings = get_settings()
-    engine = create_engine(settings)
-    sessionmaker = create_sessionmaker(engine)
+    owned_engine = create_engine(settings) if sessionmaker is None else None
+    sessionmaker = sessionmaker or create_sessionmaker(owned_engine)
     context = MaintenanceTenantContext(
         operation_name="billing_reconciliation",
         actor_id="graf-workflow-worker",
@@ -1255,10 +1231,15 @@ async def _run_billing_reconciliation_activity(payload: dict[str, str]) -> dict[
             **{f"initial_checkout_{k}": v for k, v in initial_checkout_counters.items()},
         }
     finally:
-        await engine.dispose()
+        if owned_engine is not None:
+            await owned_engine.dispose()
 
 
-async def run_billing_renewal_activity(payload: dict[str, str]) -> dict[str, str]:
+async def run_billing_renewal_activity(
+    payload: dict[str, str],
+    *,
+    sessionmaker: Any | None = None,
+) -> dict[str, str]:
     """Observe provider truth for one persisted renewal operation.
 
     This activity is deliberately observation-only at the provider boundary.
@@ -1279,8 +1260,8 @@ async def run_billing_renewal_activity(payload: dict[str, str]) -> dict[str, str
     operation_id = UUID(safe_payload["operation_id"])
     workspace_id = UUID(safe_payload["workspace_id"])
     settings = get_settings()
-    engine = create_engine(settings)
-    sessionmaker = create_sessionmaker(engine)
+    owned_engine = create_engine(settings) if sessionmaker is None else None
+    sessionmaker = sessionmaker or create_sessionmaker(owned_engine)
     context = MaintenanceTenantContext(
         operation_name="billing_reconciliation",
         actor_id="graf-workflow-worker",
@@ -1548,7 +1529,8 @@ async def run_billing_renewal_activity(payload: dict[str, str]) -> dict[str, str
                 )
             return {"operation_id": str(operation_id), "status": result_state}
     finally:
-        await engine.dispose()
+        if owned_engine is not None:
+            await owned_engine.dispose()
 
 
 async def run_dispatch_reconciler(settings: Any, temporal_client: object) -> None:
@@ -2241,10 +2223,36 @@ async def run_processing_pipeline_activity(
             await owned_engine.dispose()
 
 
-async def resolve_outcome_prompt_config_activity(payload: dict[str, Any]) -> dict[str, Any]:
+_TRANSCRIPT_SNAPSHOT_CACHE: dict[tuple[str, str], tuple[dict[str, Any], list[dict[str, Any]]]] = {}
+_TRANSCRIPT_SNAPSHOT_CACHE_LIMIT = 8
+
+
+def _cache_transcript_snapshot(
+    workspace_id: UUID,
+    candidate_id: UUID,
+    metadata: dict[str, Any],
+    chunks: list[dict[str, Any]],
+) -> None:
+    key = (str(workspace_id), str(candidate_id))
+    _TRANSCRIPT_SNAPSHOT_CACHE.pop(key, None)
+    _TRANSCRIPT_SNAPSHOT_CACHE[key] = (metadata, chunks)
+    while len(_TRANSCRIPT_SNAPSHOT_CACHE) > _TRANSCRIPT_SNAPSHOT_CACHE_LIMIT:
+        oldest_key = next(iter(_TRANSCRIPT_SNAPSHOT_CACHE))
+        _TRANSCRIPT_SNAPSHOT_CACHE.pop(oldest_key, None)
+
+
+def _evict_transcript_snapshot(workspace_id: UUID, candidate_id: UUID) -> None:
+    _TRANSCRIPT_SNAPSHOT_CACHE.pop((str(workspace_id), str(candidate_id)), None)
+
+
+async def resolve_outcome_prompt_config_activity(
+    payload: dict[str, Any],
+    *,
+    sessionmaker: Any | None = None,
+) -> dict[str, Any]:
     settings = get_settings()
-    engine = create_engine(settings)
-    sessionmaker = create_sessionmaker(engine)
+    owned_engine = create_engine(settings) if sessionmaker is None else None
+    sessionmaker = sessionmaker or create_sessionmaker(owned_engine)
     try:
         try:
             return await resolve_candidate_prompt(
@@ -2262,120 +2270,187 @@ async def resolve_outcome_prompt_config_activity(payload: dict[str, Any]) -> dic
             )
             raise
     finally:
-        await engine.dispose()
+        if owned_engine is not None:
+            await owned_engine.dispose()
 
 
 async def snapshot_outcome_transcript_metadata_activity(
     payload: dict[str, Any],
+    *,
+    sessionmaker: Any | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
-    engine = create_engine(settings)
-    sessionmaker = create_sessionmaker(engine)
+    owned_engine = create_engine(settings) if sessionmaker is None else None
+    sessionmaker = sessionmaker or create_sessionmaker(owned_engine)
+    workspace_id = UUID(payload["workspace_id"])
+    candidate_id = UUID(payload["candidate_id"])
     try:
         try:
-            metadata, _ = await snapshot_candidate_transcript(
+            metadata, chunks = await snapshot_candidate_transcript(
                 sessionmaker,
-                workspace_id=UUID(payload["workspace_id"]),
-                candidate_id=UUID(payload["candidate_id"]),
+                workspace_id=workspace_id,
+                candidate_id=candidate_id,
                 settings=settings,
             )
         except (OutcomeGenerationTerminalError, TranscriptSnapshotError) as exc:
             await mark_candidate_generation_terminal_failure(
                 sessionmaker,
-                workspace_id=UUID(payload["workspace_id"]),
-                candidate_id=UUID(payload["candidate_id"]),
+                workspace_id=workspace_id,
+                candidate_id=candidate_id,
                 failure_code=str(exc),
             )
             raise
+        if owned_engine is None:
+            _cache_transcript_snapshot(workspace_id, candidate_id, metadata, chunks)
         return metadata
     finally:
-        await engine.dispose()
+        if owned_engine is not None:
+            await owned_engine.dispose()
 
 
 async def snapshot_outcome_transcript_chunk_activity(
     payload: dict[str, Any],
+    *,
+    sessionmaker: Any | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
-    engine = create_engine(settings)
-    sessionmaker = create_sessionmaker(engine)
+    workspace_id = UUID(str(payload["workspace_id"]))
+    candidate_id = UUID(str(payload["candidate_id"]))
+    cached = (
+        _TRANSCRIPT_SNAPSHOT_CACHE.get((str(workspace_id), str(candidate_id)))
+        if sessionmaker is not None
+        else None
+    )
+    expected_source_result_id = str(payload.get("source_result_id") or "")
+    if (
+        cached is not None
+        and (
+            not expected_source_result_id
+            or str(cached[0].get("source_result_id")) == expected_source_result_id
+        )
+    ):
+        chunks = cached[1]
+        index = int(payload["chunk_index"])
+        if index < 0 or index >= len(chunks):
+            raise ValueError("outcome transcript chunk index is invalid")
+        if index == len(chunks) - 1:
+            _evict_transcript_snapshot(workspace_id, candidate_id)
+        return chunks[index]
+
+    owned_engine = create_engine(settings) if sessionmaker is None else None
+    sessionmaker = sessionmaker or create_sessionmaker(owned_engine)
     try:
         try:
-            _, chunks = await snapshot_candidate_transcript(
+            metadata, chunks = await snapshot_candidate_transcript(
                 sessionmaker,
-                workspace_id=UUID(str(payload["workspace_id"])),
-                candidate_id=UUID(str(payload["candidate_id"])),
+                workspace_id=workspace_id,
+                candidate_id=candidate_id,
                 settings=settings,
             )
         except (OutcomeGenerationTerminalError, TranscriptSnapshotError) as exc:
             await mark_candidate_generation_terminal_failure(
                 sessionmaker,
-                workspace_id=UUID(str(payload["workspace_id"])),
-                candidate_id=UUID(str(payload["candidate_id"])),
+                workspace_id=workspace_id,
+                candidate_id=candidate_id,
                 failure_code=str(exc),
             )
             raise
+        if owned_engine is None:
+            _cache_transcript_snapshot(workspace_id, candidate_id, metadata, chunks)
         index = int(payload["chunk_index"])
         if index < 0 or index >= len(chunks):
             raise ValueError("outcome transcript chunk index is invalid")
+        if index == len(chunks) - 1:
+            _evict_transcript_snapshot(workspace_id, candidate_id)
         return chunks[index]
     finally:
-        await engine.dispose()
+        if owned_engine is not None:
+            await owned_engine.dispose()
 
 
-async def execute_outcome_generation_activity(payload: dict[str, Any]) -> dict[str, Any]:
+async def execute_outcome_generation_activity(
+    payload: dict[str, Any],
+    *,
+    sessionmaker: Any | None = None,
+) -> dict[str, Any]:
+    from temporalio import activity
+
     settings = get_settings()
-    engine = create_engine(settings)
-    sessionmaker = create_sessionmaker(engine)
+    workspace_id = UUID(str(payload["workspace_id"]))
+    candidate_id = UUID(str(payload["candidate_id"]))
+    _evict_transcript_snapshot(workspace_id, candidate_id)
+    owned_engine = create_engine(settings) if sessionmaker is None else None
+    sessionmaker = sessionmaker or create_sessionmaker(owned_engine)
     try:
         try:
-            return await execute_candidate_generation(
-                sessionmaker,
-                workspace_id=UUID(str(payload["workspace_id"])),
-                candidate_id=UUID(str(payload["candidate_id"])),
-                expected_snapshot_hash=str(payload["snapshot_hash"]),
-                settings=settings,
+            return await _await_processing_operation(
+                execute_candidate_generation(
+                    sessionmaker,
+                    workspace_id=workspace_id,
+                    candidate_id=candidate_id,
+                    expected_snapshot_hash=str(payload["snapshot_hash"]),
+                    settings=settings,
+                ),
+                activity_context=activity,
+                stage="execute_outcome_generation",
+                candidate_id=str(candidate_id),
             )
         except OutcomeGenerationTerminalError as exc:
             await mark_candidate_generation_terminal_failure(
                 sessionmaker,
-                workspace_id=UUID(str(payload["workspace_id"])),
-                candidate_id=UUID(str(payload["candidate_id"])),
+                workspace_id=workspace_id,
+                candidate_id=candidate_id,
                 failure_code=str(exc),
             )
             raise
     finally:
-        await engine.dispose()
+        if owned_engine is not None:
+            await owned_engine.dispose()
 
 
 async def finalize_outcome_generation_failure_activity(
     payload: dict[str, Any],
+    *,
+    sessionmaker: Any | None = None,
 ) -> dict[str, str]:
     settings = get_settings()
-    engine = create_engine(settings)
-    sessionmaker = create_sessionmaker(engine)
+    workspace_id = UUID(str(payload["workspace_id"]))
+    candidate_id = UUID(str(payload["candidate_id"]))
+    _evict_transcript_snapshot(workspace_id, candidate_id)
+    owned_engine = create_engine(settings) if sessionmaker is None else None
+    sessionmaker = sessionmaker or create_sessionmaker(owned_engine)
+    failure_code = str(payload.get("failure_code") or "summary_generation_retries_exhausted")[:120]
     try:
         await finalize_candidate_generation_failure(
             sessionmaker,
-            workspace_id=UUID(str(payload["workspace_id"])),
-            candidate_id=UUID(str(payload["candidate_id"])),
-            failure_code=str(payload.get("failure_code") or "summary_generation_retries_exhausted")[
-                :120
-            ],
+            workspace_id=workspace_id,
+            candidate_id=candidate_id,
+            failure_code=failure_code,
             failure_reason=(
                 str(payload["failure_reason"]) if payload.get("failure_reason") else None
             ),
         )
-        return {"candidate_id": str(payload["candidate_id"]), "status": "failed"}
+        terminal_status = (
+            "cancelled"
+            if failure_code in {"cancelled", "meeting_deleting", "meeting_deleted"}
+            else "failed"
+        )
+        return {"candidate_id": str(candidate_id), "status": terminal_status}
     finally:
-        await engine.dispose()
+        if owned_engine is not None:
+            await owned_engine.dispose()
 
 
-async def publish_outcome_observability_activity(payload: dict[str, Any]) -> dict[str, Any]:
+async def publish_outcome_observability_activity(
+    payload: dict[str, Any],
+    *,
+    sessionmaker: Any | None = None,
+) -> dict[str, Any]:
     from temporalio import activity
 
     settings = get_settings()
-    engine = create_engine(settings)
-    sessionmaker = create_sessionmaker(engine)
+    owned_engine = create_engine(settings) if sessionmaker is None else None
+    sessionmaker = sessionmaker or create_sessionmaker(owned_engine)
     try:
         info = activity.info()
         result = await publish_candidate_generation_calls(
@@ -2390,10 +2465,15 @@ async def publish_outcome_observability_activity(payload: dict[str, Any]) -> dic
         )
         return {"candidate_id": str(payload["candidate_id"]), **result}
     finally:
-        await engine.dispose()
+        if owned_engine is not None:
+            await owned_engine.dispose()
 
 
-async def deliver_meeting_invitation_activity(payload: dict[str, str]) -> dict[str, str]:
+async def deliver_meeting_invitation_activity(
+    payload: dict[str, str],
+    *,
+    sessionmaker: Any | None = None,
+) -> dict[str, str]:
     from temporalio.exceptions import ApplicationError
 
     from twobrain_rec_server.api.problems import ProblemDetail
@@ -2402,7 +2482,11 @@ async def deliver_meeting_invitation_activity(payload: dict[str, str]) -> dict[s
         open_invitation_delivery,
     )
     from twobrain_rec_server.cabinet.egress import record_egress_audit_event
-    from twobrain_rec_server.db.tenant_context import TenantDatabaseContext, apply_tenant_context
+    from twobrain_rec_server.db.tenant_context import (
+        TenantDatabaseContext,
+        WorkspaceAuthContext,
+        apply_tenant_context,
+    )
 
     settings = get_settings()
     invitation_id = UUID(payload["invitation_id"])
@@ -2410,8 +2494,8 @@ async def deliver_meeting_invitation_activity(payload: dict[str, str]) -> dict[s
     if settings.credential_encryption_key_file is None:
         raise ApplicationError("invitation_key_unavailable", non_retryable=True)
     key = settings.credential_encryption_key_file.read_bytes().strip()
-    engine = create_engine(settings)
-    sessionmaker = create_sessionmaker(engine)
+    owned_engine = create_engine(settings) if sessionmaker is None else None
+    sessionmaker = sessionmaker or create_sessionmaker(owned_engine)
     tenant_context = TenantDatabaseContext(
         organization_id=UUID(int=0),
         workspace_id=workspace_id,
@@ -2591,7 +2675,20 @@ async def deliver_meeting_invitation_activity(payload: dict[str, str]) -> dict[s
             if meeting is None:
                 await cancel_invitation(invitation, "meeting_unavailable_after_reservation")
                 return {"invitation_id": str(invitation_id), "status": "meeting_unavailable"}
-            inviter = await db.get(UserIdentity, invitation.invited_by_user_id)
+            workspace = await db.get(Workspace, workspace_id)
+            inviter = None
+            if workspace is not None:
+                await apply_tenant_context(
+                    db,
+                    WorkspaceAuthContext(
+                        workspace_id=workspace_id,
+                        organization_id=workspace.organization_id,
+                        user_id=invitation.invited_by_user_id,
+                        context_kind="auth_bootstrap",
+                    ),
+                )
+                inviter = await db.get(UserIdentity, invitation.invited_by_user_id)
+                await apply_tenant_context(db, tenant_context)
             try:
                 await send_meeting_invitation(
                     settings=settings,
@@ -2642,10 +2739,15 @@ async def deliver_meeting_invitation_activity(payload: dict[str, str]) -> dict[s
             await db.commit()
             return {"invitation_id": str(invitation_id), "status": "sent"}
     finally:
-        await engine.dispose()
+        if owned_engine is not None:
+            await owned_engine.dispose()
 
 
-async def send_account_created_email_activity(payload: dict[str, str]) -> dict[str, str]:
+async def send_account_created_email_activity(
+    payload: dict[str, str],
+    *,
+    sessionmaker: Any | None = None,
+) -> dict[str, str]:
     from temporalio.exceptions import ApplicationError
 
     from twobrain_rec_server.api.problems import ProblemDetail
@@ -2662,8 +2764,8 @@ async def send_account_created_email_activity(payload: dict[str, str]) -> dict[s
     workspace_id = UUID(payload["workspace_id"])
     organization_id = UUID(payload["organization_id"])
     user_id = UUID(payload["user_id"])
-    engine = create_engine(settings)
-    sessionmaker = create_sessionmaker(engine)
+    owned_engine = create_engine(settings) if sessionmaker is None else None
+    sessionmaker = sessionmaker or create_sessionmaker(owned_engine)
     tenant_context = TenantDatabaseContext(
         organization_id=organization_id,
         workspace_id=workspace_id,
@@ -2882,7 +2984,8 @@ async def send_account_created_email_activity(payload: dict[str, str]) -> dict[s
             await db.commit()
             return {"invitation_id": str(invitation_id), "status": "sent"}
     finally:
-        await engine.dispose()
+        if owned_engine is not None:
+            await owned_engine.dispose()
 
 
 def _processing_status_for_client_error(exc: MediaScribeClientError) -> ProcessingStatus:
@@ -3066,34 +3169,71 @@ async def run_worker() -> None:
     processing_activity = activity.defn(name="run_processing_pipeline_activity")(
         processing_activity_impl
     )
-    billing_renewal_activity = activity.defn(name=BILLING_RENEWAL_ACTIVITY_NAME)(
-        run_billing_renewal_activity
-    )
+
+    async def resolve_prompt_impl(payload: dict[str, Any]) -> dict[str, Any]:
+        return await resolve_outcome_prompt_config_activity(
+            payload, sessionmaker=processing_sessionmaker
+        )
+
+    async def snapshot_metadata_impl(payload: dict[str, Any]) -> dict[str, Any]:
+        return await snapshot_outcome_transcript_metadata_activity(
+            payload, sessionmaker=processing_sessionmaker
+        )
+
+    async def snapshot_chunk_impl(payload: dict[str, Any]) -> dict[str, Any]:
+        return await snapshot_outcome_transcript_chunk_activity(
+            payload, sessionmaker=processing_sessionmaker
+        )
+
+    async def execute_generation_impl(payload: dict[str, Any]) -> dict[str, Any]:
+        return await execute_outcome_generation_activity(
+            payload, sessionmaker=processing_sessionmaker
+        )
+
+    async def finalize_failure_impl(payload: dict[str, Any]) -> dict[str, str]:
+        return await finalize_outcome_generation_failure_activity(
+            payload, sessionmaker=processing_sessionmaker
+        )
+
+    async def publish_observability_impl(payload: dict[str, Any]) -> dict[str, Any]:
+        return await publish_outcome_observability_activity(
+            payload, sessionmaker=processing_sessionmaker
+        )
+
+    async def deliver_invitation_impl(payload: dict[str, str]) -> dict[str, str]:
+        return await deliver_meeting_invitation_activity(
+            payload, sessionmaker=processing_sessionmaker
+        )
+
+    async def send_account_email_impl(payload: dict[str, str]) -> dict[str, str]:
+        return await send_account_created_email_activity(
+            payload, sessionmaker=processing_sessionmaker
+        )
+
+    async def deliver_summary_batch_impl(payload: dict[str, str]) -> dict[str, str]:
+        return await deliver_summary_batch(
+            processing_sessionmaker,
+            settings=settings,
+            workspace_id=UUID(payload["workspace_id"]),
+            batch_id=UUID(payload["batch_id"]),
+        )
+
     outcome_activities = [
-        activity.defn(name="resolve_outcome_prompt_config_activity")(
-            resolve_outcome_prompt_config_activity
-        ),
-        activity.defn(name="snapshot_outcome_transcript_metadata_activity")(
-            snapshot_outcome_transcript_metadata_activity
-        ),
-        activity.defn(name="snapshot_outcome_transcript_chunk_activity")(
-            snapshot_outcome_transcript_chunk_activity
-        ),
-        activity.defn(name="execute_outcome_generation_activity")(
-            execute_outcome_generation_activity
-        ),
-        activity.defn(name="finalize_outcome_generation_failure_activity")(
-            finalize_outcome_generation_failure_activity
-        ),
-        activity.defn(name="publish_outcome_observability_activity")(
-            publish_outcome_observability_activity
-        ),
+        activity.defn(name="resolve_outcome_prompt_config_activity")(resolve_prompt_impl),
+        activity.defn(name="snapshot_outcome_transcript_metadata_activity")(snapshot_metadata_impl),
+        activity.defn(name="snapshot_outcome_transcript_chunk_activity")(snapshot_chunk_impl),
+        activity.defn(name="execute_outcome_generation_activity")(execute_generation_impl),
+        activity.defn(name="finalize_outcome_generation_failure_activity")(finalize_failure_impl),
+        activity.defn(name="publish_outcome_observability_activity")(publish_observability_impl),
     ]
     invitation_activity = activity.defn(name="deliver_meeting_invitation_activity")(
-        deliver_meeting_invitation_activity
+        deliver_invitation_impl
     )
     account_created_email_activity = activity.defn(name="send_account_created_email_activity")(
-        send_account_created_email_activity
+        send_account_email_impl
+    )
+    summary_delivery_activity = activity.defn(name="deliver_summary_batch_activity")(
+        deliver_summary_batch_impl
     )
     processing_worker = Worker(
         processing_client,
@@ -3104,39 +3244,38 @@ async def run_worker() -> None:
             SummaryDeliveryWorkflow,
             AccountCreatedEmailWorkflow,
         ],
-        activities=[processing_activity, invitation_activity, account_created_email_activity,
-                    deliver_summary_batch_activity],
+        activities=[
+            processing_activity,
+            invitation_activity,
+            account_created_email_activity,
+            summary_delivery_activity,
+        ],
         identity=processing_worker_identity(),
     )
-    billing_renewal_worker = Worker(
-        processing_client,
-        task_queue=billing_renewal_task_queue(settings),
-        workflows=[BillingRenewalWorkflow],
-        activities=[billing_renewal_activity],
-        identity=f"{processing_worker_identity()}:billing-renewal",
-    )
-    workers = [processing_worker, billing_renewal_worker]
+    workers = [processing_worker]
+    traced_client = None
     if settings.outcome_generation_enabled:
         traced_client = await connect_temporal_client(
             settings,
             identity=f"{processing_worker_identity()}:ai",
             outcome_tracing=True,
         )
-        if settings.outcome_generation_enabled:
-            outcome_worker = Worker(
-                traced_client,
-                task_queue=outcome_generation_task_queue(settings),
-                workflows=[
-                    OutcomeGenerationWorkflow,
-                    OutcomeObservabilityReconcilerWorkflow,
-                ],
-                activities=outcome_activities,
-                identity=f"{processing_worker_identity()}:outcomes",
-            )
-            workers.append(outcome_worker)
+        outcome_worker = Worker(
+            traced_client,
+            task_queue=outcome_generation_task_queue(settings),
+            workflows=[
+                OutcomeGenerationWorkflow,
+                OutcomeObservabilityReconcilerWorkflow,
+            ],
+            activities=outcome_activities,
+            identity=f"{processing_worker_identity()}:outcomes",
+        )
+        workers.append(outcome_worker)
     try:
         await _run_temporal_workers(workers)
     finally:
+        await close_temporal_client(traced_client)
+        await close_temporal_client(processing_client)
         if processing_mediascribe_client is not None:
             await processing_mediascribe_client.aclose()
         close_storage = getattr(processing_storage, "close", None)

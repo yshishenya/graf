@@ -349,6 +349,93 @@ def validate_playback_normalization_workflow_id(workflow_id: str) -> None:
         )
 
 
+async def close_temporal_client(client: object | None) -> None:
+    if client is None:
+        return
+    langfuse_client = getattr(client, "_graf_langfuse_client", None)
+    if langfuse_client is not None:
+        from twobrain_rec_server.observability.langfuse import shutdown_langfuse
+
+        shutdown_langfuse(langfuse_client)
+    close = getattr(client, "close", None)
+    if close is not None:
+        result = close()
+        if hasattr(result, "__await__"):
+            await result
+
+
+async def get_app_temporal_client(
+    app: object,
+    *,
+    outcome_tracing: bool = False,
+    connect_fn=None,
+) -> object | None:
+    """Return a cached process-scoped Temporal client when Temporal is reachable."""
+    import asyncio
+    from time import monotonic
+
+    state = getattr(app, "state", None)
+    if state is None:
+        return None
+    attr_name = "outcome_temporal_client" if outcome_tracing else "temporal_client"
+    existing = getattr(state, attr_name, None)
+    if existing is not None:
+        return existing
+    settings = getattr(state, "settings", None)
+    if settings is None or not getattr(settings, "temporal_address", None):
+        return None
+    backoff_attr = f"_{attr_name}_unavailable_until"
+    if monotonic() < float(getattr(state, backoff_attr, 0.0)):
+        return None
+    lock_attr = f"{attr_name}_connect_lock"
+    lock = getattr(state, lock_attr, None)
+    if lock is None:
+        lock = asyncio.Lock()
+        setattr(state, lock_attr, lock)
+    connector = connect_fn or connect_temporal_client
+    async with lock:
+        existing = getattr(state, attr_name, None)
+        if existing is not None:
+            return existing
+        if monotonic() < float(getattr(state, backoff_attr, 0.0)):
+            return None
+        try:
+            if outcome_tracing:
+                public_key_file = getattr(settings, "langfuse_public_key_file", None)
+                secret_key_file = getattr(settings, "langfuse_secret_key_file", None)
+                tracing_ready = bool(
+                    public_key_file
+                    and secret_key_file
+                    and public_key_file.is_file()
+                    and secret_key_file.is_file()
+                )
+                client = await asyncio.wait_for(
+                    connector(settings, outcome_tracing=tracing_ready),
+                    timeout=2.0,
+                )
+            else:
+                client = await asyncio.wait_for(connector(settings), timeout=2.0)
+        except Exception:
+            setattr(state, backoff_attr, monotonic() + 5.0)
+            return None
+        setattr(state, backoff_attr, 0.0)
+        setattr(state, attr_name, client)
+        return client
+
+
+async def close_app_temporal_clients(app: object) -> None:
+    state = getattr(app, "state", None)
+    if state is None:
+        return
+    seen: set[int] = set()
+    for attr_name in ("outcome_temporal_client", "temporal_client"):
+        client = getattr(state, attr_name, None)
+        setattr(state, attr_name, None)
+        if client is not None and id(client) not in seen:
+            seen.add(id(client))
+            await close_temporal_client(client)
+
+
 async def connect_temporal_client(
     settings: Settings,
     *,
@@ -783,6 +870,12 @@ async def start_playback_normalization_workflow(
         "profile_version": profile_version,
         "validation_version": validation_version,
         "requested_by": "playback-normalization-dispatch",
+        "activity_timeout_seconds": str(
+            int(settings.playback_normalization_activity_timeout_seconds)
+        ),
+        "heartbeat_timeout_seconds": str(
+            max(60, int(settings.playback_normalization_heartbeat_seconds) * 3)
+        ),
     }
     if tenant_scope.auth_session_id is not None:
         payload["auth_session_id"] = str(tenant_scope.auth_session_id)

@@ -94,6 +94,7 @@ from twobrain_rec_server.processing.store import (
 )
 from twobrain_rec_server.workflows.temporal_client import (
     connect_temporal_client,
+    get_app_temporal_client,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["cabinet"])
@@ -1050,13 +1051,11 @@ async def create_summary_candidate_route(
             template_key=attempt.template_key,
         )
         return await _summary_candidate_response_async(db, attempt, current_id)
-    temporal_client = getattr(request.app.state, "outcome_temporal_client", None)
-    if temporal_client is None:
-        try:
-            temporal_client = await connect_temporal_client(settings, outcome_tracing=True)
-            request.app.state.outcome_temporal_client = temporal_client
-        except Exception:
-            temporal_client = None
+    temporal_client = await get_app_temporal_client(
+        request.app,
+        outcome_tracing=True,
+        connect_fn=connect_temporal_client,
+    )
     await reconcile_dispatch_intent(
         db,
         intent=dispatch_intent,
@@ -1361,13 +1360,11 @@ async def _dispatch_summary_type_attempt(
         "expired",
     }:
         return
-    temporal_client = getattr(request.app.state, "outcome_temporal_client", None)
-    if temporal_client is None:
-        try:
-            temporal_client = await connect_temporal_client(settings, outcome_tracing=True)
-            request.app.state.outcome_temporal_client = temporal_client
-        except Exception:
-            temporal_client = None
+    temporal_client = await get_app_temporal_client(
+        request.app,
+        outcome_tracing=True,
+        connect_fn=connect_temporal_client,
+    )
     await reconcile_dispatch_intent(
         db,
         intent=dispatch_intent,

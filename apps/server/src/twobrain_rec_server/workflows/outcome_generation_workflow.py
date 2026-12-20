@@ -194,16 +194,39 @@ def outcome_generation_retry_policy():
 def outcome_observability_retry_policy():
     from temporalio.common import RetryPolicy
 
-    # Generation is already committed before this activity starts. Keep the
-    # observability delivery durable without replaying model inference and
-    # without adding a timer/activity pair to workflow history every five minutes.
+    # Generation is already committed before this activity starts. Retry export
+    # with bounded exponential backoff without replaying model inference.
     return RetryPolicy(
         initial_interval=timedelta(seconds=10),
         backoff_coefficient=2,
         maximum_interval=timedelta(minutes=5),
-        maximum_attempts=0,
+        maximum_attempts=12,
         non_retryable_error_types=["OutcomeGenerationTerminalError"],
     )
+
+
+def _is_workflow_cancellation(exc: BaseException) -> bool:
+    import asyncio
+
+    if isinstance(exc, asyncio.CancelledError):
+        return True
+    try:
+        from temporalio.exceptions import is_cancelled_exception
+
+        return bool(is_cancelled_exception(exc))
+    except Exception:
+        return False
+
+
+def _generation_activity_timeout(resolved: dict[str, Any], payload: dict[str, Any]) -> timedelta:
+    raw = resolved.get("generation_activity_timeout_seconds") or payload.get(
+        "generation_activity_timeout_seconds"
+    )
+    try:
+        seconds = int(raw) if raw is not None else 360
+    except (TypeError, ValueError):
+        seconds = 360
+    return timedelta(seconds=max(360, seconds))
 
 
 try:
@@ -219,43 +242,21 @@ if workflow is not None:
     class OutcomeObservabilityReconcilerWorkflow:
         @workflow.run
         async def run(self, payload: dict[str, Any]) -> dict[str, Any]:
-            cycles = 0
-            while True:
-                state = await workflow.execute_activity(
-                    "publish_outcome_observability_activity",
-                    payload,
-                    start_to_close_timeout=timedelta(minutes=2),
-                    retry_policy=outcome_observability_retry_policy(),
-                )
-                if state["candidate_terminal"] and int(state["pending_count"]) == 0:
-                    return state
-                cycles += 1
-                if cycles >= 1_000:
-                    workflow.continue_as_new(payload)
-                await workflow.sleep(timedelta(seconds=15))
+            return await workflow.execute_activity(
+                "publish_outcome_observability_activity",
+                payload,
+                start_to_close_timeout=timedelta(minutes=2),
+                retry_policy=outcome_observability_retry_policy(),
+            )
 
     @workflow.defn
     class OutcomeGenerationWorkflow:
         @workflow.run
         async def run(self, payload: dict[str, Any]) -> dict[str, Any]:
-            reconciler_enabled = workflow.patched("outcome-observability-reconciler-v1")
+            import asyncio
+
+            should_start_observability = False
             try:
-                if reconciler_enabled:
-                    info = workflow.info()
-                    await workflow.start_child_workflow(
-                        OutcomeObservabilityReconcilerWorkflow.run,
-                        {
-                            **payload,
-                            "generation_workflow_id": info.workflow_id,
-                            "generation_workflow_run_id": info.run_id,
-                        },
-                        # Parent retries get a new run ID while an abandoned
-                        # reconciler may still be draining. Keep child IDs
-                        # unique per parent run; the publish activity is durable
-                        # and idempotent on the candidate/call locks.
-                        id=f"outcome-observability/{payload['candidate_id']}/{info.run_id}",
-                        parent_close_policy=ParentClosePolicy.ABANDON,
-                    )
                 resolved = await workflow.execute_activity(
                     "resolve_outcome_prompt_config_activity",
                     payload,
@@ -278,6 +279,7 @@ if workflow is not None:
                     )
                     chunks.append(chunk)
                 validate_plaintext_snapshot(metadata, chunks)
+                should_start_observability = True
                 generated = await workflow.execute_activity(
                     "execute_outcome_generation_activity",
                     {
@@ -286,14 +288,11 @@ if workflow is not None:
                         "snapshot_hash": metadata["snapshot_hash"],
                         "chunk_count": metadata["chunk_count"],
                     },
-                    start_to_close_timeout=timedelta(minutes=5),
+                    start_to_close_timeout=_generation_activity_timeout(resolved, payload),
+                    heartbeat_timeout=timedelta(seconds=90),
                     retry_policy=outcome_generation_retry_policy(),
                 )
             except TranscriptSnapshotError as exc:
-                # This validation runs inside the deterministic workflow, not
-                # inside an activity wrapper. Preserve the bounded terminal
-                # code instead of projecting a malformed snapshot as a
-                # retryable provider failure.
                 await workflow.execute_activity(
                     "finalize_outcome_generation_failure_activity",
                     {**payload, "failure_code": str(exc)},
@@ -301,26 +300,43 @@ if workflow is not None:
                     retry_policy=outcome_generation_retry_policy(),
                 )
                 raise
-            except Exception as exc:
-                failure_code = _safe_failure_code(exc)
-                await workflow.execute_activity(
-                    "finalize_outcome_generation_failure_activity",
-                    {
-                        **payload,
-                        "failure_code": failure_code,
-                        "failure_reason": failure_code,
-                    },
-                    start_to_close_timeout=timedelta(minutes=2),
-                    retry_policy=outcome_generation_retry_policy(),
+            except BaseException as exc:
+                failure_code = (
+                    "cancelled" if _is_workflow_cancellation(exc) else _safe_failure_code(exc)
+                )
+                await asyncio.shield(
+                    workflow.execute_activity(
+                        "finalize_outcome_generation_failure_activity",
+                        {
+                            **payload,
+                            "failure_code": failure_code,
+                            "failure_reason": failure_code,
+                        },
+                        start_to_close_timeout=timedelta(minutes=2),
+                        retry_policy=outcome_generation_retry_policy(),
+                    )
                 )
                 raise
-            if not reconciler_enabled:
-                await workflow.execute_activity(
-                    "publish_outcome_observability_activity",
-                    {**payload, "generation_call_id": generated["generation_call_id"]},
-                    start_to_close_timeout=timedelta(minutes=2),
-                    retry_policy=outcome_observability_retry_policy(),
-                )
+            finally:
+                if should_start_observability:
+                    from contextlib import suppress
+
+                    info = workflow.info()
+                    with suppress(BaseException):
+                        # Candidate publication or terminal failure is already durable;
+                        # never fail or block the user-visible outcome on trace export kickoff.
+                        await asyncio.shield(
+                            workflow.start_child_workflow(
+                                OutcomeObservabilityReconcilerWorkflow.run,
+                                {
+                                    **payload,
+                                    "generation_workflow_id": info.workflow_id,
+                                    "generation_workflow_run_id": info.run_id,
+                                },
+                                id=f"outcome-observability/{payload['candidate_id']}/{info.run_id}",
+                                parent_close_policy=ParentClosePolicy.ABANDON,
+                            )
+                        )
             return generated
 
 else:

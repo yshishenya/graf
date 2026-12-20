@@ -44,9 +44,22 @@ from twobrain_rec_server.db.session import create_engine, create_sessionmaker
 from twobrain_rec_server.db.tenant_context import (
     MaintenanceTenantContext,
     TenantDatabaseContext,
+    WorkspaceAuthContext,
     apply_tenant_context,
 )
 from twobrain_rec_server.workflows.summary_delivery_workflow import SummaryDeliveryWorkflow
+
+
+def _sending_lease_duration(settings) -> timedelta:
+    postal_timeout = int(getattr(settings, "postal_request_timeout_seconds", 30) or 30)
+    return timedelta(seconds=max(120, postal_timeout + 60))
+
+
+def _heartbeat_summary_delivery(batch_id: UUID, recipient_id: UUID) -> None:
+    try:
+        activity.heartbeat({"batch_id": str(batch_id), "recipient_id": str(recipient_id)})
+    except RuntimeError:
+        return
 
 
 async def tenant(db, workspace_id, user_id):
@@ -157,7 +170,7 @@ async def reserve_recipient(sessionmaker, *, settings, workspace_id, batch_id, r
         if row is None:
             return None
         if row.state == "sending":
-            if row.reserved_at and row.reserved_at + timedelta(minutes=2) <= now:
+            if row.reserved_at and row.reserved_at + _sending_lease_duration(settings) <= now:
                 row.state, row.failure_code = "unknown", "summary_attempt_interrupted"
                 await refresh_batch_state(db, batch)
                 await db.commit()
@@ -228,17 +241,44 @@ async def reserve_recipient(sessionmaker, *, settings, workspace_id, batch_id, r
                 )
                 db.add(suppression)
         email = open_sealed(row.encrypted_address, key)
-        identity = await db.scalar(
-            select(ExternalIdentity)
-            .join(WorkspaceMembership, WorkspaceMembership.user_id == ExternalIdentity.user_id)
-            .where(
-                WorkspaceMembership.workspace_id == workspace_id,
-                WorkspaceMembership.status == "active",
-                func.lower(ExternalIdentity.email) == email,
-                ExternalIdentity.is_active.is_(True),
-                ExternalIdentity.is_verified.is_(True),
+        workspace = await db.get(Workspace, workspace_id)
+        identity = None
+        if workspace is not None:
+            await apply_tenant_context(
+                db,
+                WorkspaceAuthContext(
+                    workspace_id=workspace_id,
+                    organization_id=workspace.organization_id,
+                    context_kind="auth_bootstrap",
+                ),
             )
-        )
+            candidate_identity = await db.scalar(
+                select(ExternalIdentity).where(
+                    func.lower(ExternalIdentity.email) == email,
+                    ExternalIdentity.is_active.is_(True),
+                    ExternalIdentity.is_verified.is_(True),
+                )
+            )
+            if candidate_identity is not None:
+                await apply_tenant_context(
+                    db,
+                    WorkspaceAuthContext(
+                        workspace_id=workspace_id,
+                        organization_id=workspace.organization_id,
+                        user_id=candidate_identity.user_id,
+                        context_kind="auth_bootstrap",
+                    ),
+                )
+                active_member = await db.scalar(
+                    select(WorkspaceMembership.user_id).where(
+                        WorkspaceMembership.workspace_id == workspace_id,
+                        WorkspaceMembership.user_id == candidate_identity.user_id,
+                        WorkspaceMembership.status == "active",
+                    )
+                )
+                if active_member is not None:
+                    identity = candidate_identity
+            await tenant(db, workspace_id, UUID(int=0))
         existing_access = None
         if identity:
             existing_access = await decide_meeting_access(
@@ -321,6 +361,7 @@ async def deliver_summary_batch(
             )
         )
     for recipient_id in ids:
+        _heartbeat_summary_delivery(batch_id, recipient_id)
         payload = await reserve_recipient(
             sessionmaker,
             settings=settings,
@@ -552,6 +593,7 @@ async def reconcile_summary_delivery_once(
     await recover_finished_dispatches(
         sessionmaker, temporal_client=temporal_client, now=now, limit=limit
     )
+    lease_cutoff = now - _sending_lease_duration(settings)
     async with sessionmaker() as db:
         await apply_tenant_context(
             db,
@@ -567,7 +609,7 @@ async def reconcile_summary_delivery_once(
                 select(SummaryRecipientDelivery.batch_id)
                 .where(
                     SummaryRecipientDelivery.state == "sending",
-                    SummaryRecipientDelivery.reserved_at <= now - timedelta(minutes=2),
+                    SummaryRecipientDelivery.reserved_at <= lease_cutoff,
                 )
                 .distinct()
                 .limit(limit)
@@ -604,7 +646,7 @@ async def reconcile_summary_delivery_once(
                     .where(
                         SummaryRecipientDelivery.batch_id == stale_id,
                         SummaryRecipientDelivery.state == "sending",
-                        SummaryRecipientDelivery.reserved_at <= now - timedelta(minutes=2),
+                        SummaryRecipientDelivery.reserved_at <= lease_cutoff,
                     )
                     .with_for_update()
                 )

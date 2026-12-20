@@ -131,7 +131,6 @@ def test_full_content_publisher_has_one_explicit_generation_owner() -> None:
     assert '"publish_outcome_observability_activity"' in workflow_source
     assert "OutcomeObservabilityReconcilerWorkflow" in workflow_source
     assert "ParentClosePolicy.ABANDON" in workflow_source
-    assert 'workflow.patched("outcome-observability-reconciler-v1")' in workflow_source
     assert workflow_source.count('"execute_outcome_generation_activity"') == 1
 
 
