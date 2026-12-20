@@ -19,10 +19,7 @@ auto shellClose = std::make_shared<ShellCloseState>();
 {
     requireProblemUi(!capture_ && !cabinet_ && !attribution_ && !webViewAttached_ && !webView_ &&
         !std::filesystem::exists(shellClose->root), "shared_activation_prestartup_empty");
-    {
-        std::lock_guard<std::mutex> lock(activationMutex);
-        requireProblemUi(!pendingActivation.closed && !pendingActivation.sharedRoute, "shared_activation_initial_empty");
-    }
+    requireProblemUi(!isPendingActivationClosed() && !hasPendingSharedRoute(), "shared_activation_initial_empty");
     const std::string workspace = "ABCDEFAB-CDEF-4ABC-8DEF-ABCDEFABCDEF";
     const std::string version = "0123456789abcdef01234567";
     const auto publicA = "grafrec://shared-meeting?v=1&workspace_id=" + workspace +
@@ -37,12 +34,10 @@ auto shellClose = std::make_shared<ShellCloseState>();
         *routeB == "/api/v1/cabinet/public-shares/" + std::string(43, 'b') +
             "?workspace_id=abcdefab-cdef-4abc-8def-abcdefabcdef#outcomes", "shared_activation_generated_intents");
     const auto pending = [] {
-        std::lock_guard<std::mutex> lock(activationMutex);
-        return pendingActivation.sharedRoute;
+        return pendingSharedRouteSnapshot();
     };
     const auto revision = [] {
-        std::lock_guard<std::mutex> lock(activationMutex);
-        return pendingActivation.sharedRevision;
+        return currentPendingSharedRevision();
     };
     requireProblemUi(receiveProtocolActivation("grafrec://attribution?utm_source=generated-shared-check"),
         "shared_activation_existing_attribution_received");
@@ -142,11 +137,7 @@ auto shellClose = std::make_shared<ShellCloseState>();
     requireProblemUi(receiveProtocolActivation(publicA) && pending() == routeA,
         "shared_activation_pending_until_actual_shell_exit");
     window_.Closed([shellClose, publicA](auto const&, auto const&) {
-        bool cancelled = false;
-        {
-            std::lock_guard<std::mutex> lock(activationMutex);
-            cancelled = pendingActivation.closed && !pendingActivation.sharedRoute;
-        }
+        const bool cancelled = isPendingActivationClosed() && !hasPendingSharedRoute();
         const bool rejected = !receiveProtocolActivation(publicA);
         if (!cancelled || !rejected) shellClose->failed = true;
         std::fprintf(stderr, "SHARED_ACTIVATION closed=1 cancelled=%u rejected_after_exit=%u\n",

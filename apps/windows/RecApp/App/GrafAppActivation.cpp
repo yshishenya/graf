@@ -59,6 +59,21 @@ std::uint64_t currentPendingSharedRevision() {
     return pendingActivation.sharedRevision;
 }
 
+std::optional<std::string> pendingSharedRouteSnapshot() {
+    std::lock_guard<std::mutex> lock(activationMutex);
+    return pendingActivation.sharedRoute;
+}
+
+bool hasPendingSharedRoute() {
+    std::lock_guard<std::mutex> lock(activationMutex);
+    return pendingActivation.sharedRoute.has_value();
+}
+
+bool isPendingActivationClosed() {
+    std::lock_guard<std::mutex> lock(activationMutex);
+    return pendingActivation.closed;
+}
+
 bool clearPendingSharedRouteIfRevision(std::uint64_t revision) {
     std::lock_guard<std::mutex> lock(activationMutex);
     if (pendingActivation.sharedRevision == revision) {

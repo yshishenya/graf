@@ -32,6 +32,9 @@ struct PendingActivationSnapshot {
 void cancelPendingSharedActivation(bool closing = false);
 [[nodiscard]] PendingActivationSnapshot takePendingActivation();
 [[nodiscard]] std::uint64_t currentPendingSharedRevision();
+[[nodiscard]] std::optional<std::string> pendingSharedRouteSnapshot();
+[[nodiscard]] bool hasPendingSharedRoute();
+[[nodiscard]] bool isPendingActivationClosed();
 [[nodiscard]] bool clearPendingSharedRouteIfRevision(std::uint64_t revision);
 
 bool receiveProtocolActivation(std::string_view uri) noexcept;

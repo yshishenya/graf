@@ -441,7 +441,7 @@ private:
                 attributionSignInRequested_ = false;
             }
         }
-        const bool sharedPending = currentPendingSharedRevision() != activation.sharedRevision;
+        const bool sharedPending = hasPendingSharedRoute();
         if (!activation.sharedRoute && !sharedPending && attributionSignInRequested_ && cabinet_) {
             attributionSignInRequested_ = false;
             (void)cabinet_->open(cabinet_->webView().signInUrl());
@@ -3034,10 +3034,7 @@ private:
 
     bool calendarSourceCurrent() {
         if (!calendarFlight_) return false;
-        {
-            std::lock_guard<std::mutex> lock(activationMutex);
-            if (pendingActivation.sharedRoute) return false;
-        }
+        if (hasPendingSharedRoute()) return false;
         const auto& flight = *calendarFlight_;
         const auto& context = flight.context;
         bool source = calendarAuthCurrent(context, flight.interactionEpoch);

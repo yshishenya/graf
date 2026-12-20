@@ -3284,7 +3284,6 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                                         if (picker->work) {
                                             picker->awaitingRetryPath = false;
                                             if (picker->work->retryDestination(destination)) return;
-                                            picker->revoked = true;
                                             picker->dismiss();
                                             publish(*picker, ExportSaveResult::ioError);
                                             finish(*picker);
