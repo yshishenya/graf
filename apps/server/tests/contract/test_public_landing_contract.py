@@ -45,6 +45,8 @@ def test_public_landing_assets_and_templates_are_local() -> None:
         "landing.css",
         "landing.js",
         "analytics.js",
+        "graf-hero-packshot.png",
+        "graf-hero-packshot-mobile.png",
         "graf-recording-landing.png",
         "graf-transcript-landing.png",
         "graf-transcript-landing-mobile.png",
@@ -61,6 +63,8 @@ def test_public_landing_assets_and_templates_are_local() -> None:
 
 def test_public_product_assets_have_expected_dimensions_and_no_metadata() -> None:
     expected = {
+        "graf-hero-packshot.png": (1600, 1000),
+        "graf-hero-packshot-mobile.png": (1200, 900),
         "graf-recording-landing.png": (1600, 1000),
         "graf-transcript-landing.png": (1600, 1000),
         "graf-transcript-landing-mobile.png": (1200, 900),
@@ -236,56 +240,40 @@ def _hero_figure() -> str:
     return match.group(0)
 
 
-def test_hero_product_illustration_is_an_honest_accessible_drawing() -> None:
+def test_hero_product_packshot_uses_local_responsive_assets_and_honest_caption() -> None:
     figure = _hero_figure()
 
-    # A drawing in HTML/SVG: no screenshot, no outside resource, no inline style.
+    # Local fingerprinted responsive <picture> only: no external URLs, iframes, videos, or inline styles.
     for forbidden in (
-        "<img",
-        "<picture",
         "<video",
         "<iframe",
         "http://",
         "https://",
-        "url(",
         "style=",
     ):
         assert forbidden not in figure
     assert "krisp" not in figure.lower()
+    assert "graf-hero-packshot.png" in figure
+    assert "graf-hero-packshot-mobile.png" in figure
+    assert 'media="(max-width: 680px)"' in figure
+    assert 'width="1600"' in figure and 'height="1000"' in figure
 
-    # One text alternative on the drawing, in Russian, saying that it is made up.
-    labels = re.findall(r'role="img"\s+aria-label="([^"]+)"', figure)
-    assert len(labels) == 1
-    assert re.search(r"[А-Яа-я]{4}", labels[0]) and "вымышлен" in labels[0]
-    assert 'aria-hidden="true"' in figure  # the decorative timeline is hidden
+    # Descriptive Russian alt text and caption explicitly noting fictional demonstration data.
+    alts = re.findall(r'alt="([^"]+)"', figure)
+    assert len(alts) == 1
+    assert re.search(r"[А-Яа-я]{4}", alts[0]) and "вымышлен" in alts[0]
 
-    # The caption tells a visitor that this is not a screenshot of real data.
     caption = re.search(r"<figcaption>(.*?)</figcaption>", figure, re.S)
-    assert caption and "не снимок экрана" in caption.group(1) and "вымышлены" in caption.group(1)
-
-    # Fictional neutral speakers only: no personal names in the example.
-    speakers = set(re.findall(r">(Спикер \d)<", figure))
-    assert speakers == {"Спикер 1", "Спикер 2", "Спикер 3"}
+    assert caption and "вымышлены" in caption.group(1)
 
 
-def test_hero_product_illustration_keeps_the_public_spelling() -> None:
-    # The public pages are written without the letter yo; the drawing follows.
+def test_hero_product_packshot_keeps_the_public_spelling() -> None:
+    # The public pages are written without the letter yo; the hero packshot markup follows.
     assert "ё" not in _hero_figure().lower()
 
 
-def test_hero_product_illustration_text_is_readable() -> None:
+def test_hero_product_caption_and_download_facts_are_readable() -> None:
     css = (PUBLIC_STATIC_DIR / "landing.css").read_text(encoding="utf-8")
-    backgrounds = ("#14182a", "#181d33", "#0f1322")  # window, list rows, title bar
-
-    rules = re.findall(r"(\.illustration-[\w-]+|\.timeline-[\w-]+)[^{,]*\{([^}]*)\}", css)
-    assert rules
-    colors = []
-    for _selector, body in rules:
-        colors += re.findall(r"(?<![-\w])color:\s*(#[0-9a-fA-F]{6})", body)
-    assert len(colors) >= 8
-    for color in colors:
-        for background in backgrounds:
-            assert _contrast(color, _hex_to_rgb(background)) >= 4.5, (color, background)
 
     # The caption and the download facts sit on the page background.
     night = "#090b12"
