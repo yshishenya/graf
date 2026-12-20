@@ -39,10 +39,10 @@
 
 Двигаемся строго экран за экраном:
 
-- [ ] **W1. Публичная читалка и браузерное копирование (`public-sharing` / `shared_meeting_*`)**
+- [x] **W1. Публичная читалка и браузерное копирование (`public-sharing` / `shared_meeting_*`)**
   - Починить падение [public-sharing.test.cjs](file:///Users/yshishenya/Documents/crisp/apps/server/tests/browser/public-sharing.test.cjs) (порядок раскрытия дорожек спикеров перед `target24(track)` и проверить отсутствие перекрытия слоёв в `.speaker-timeline-shell.is-collapsed`).
   - Добавить WebKit fallback копирования (`textarea` + `execCommand`) в `public-sharing.js`.
-  - Консолидировать/упростить дублирующийся старый шаблон `shared_meeting_summary_content.html` + `public_summary_shell.html` с `shared_meeting_reader.html` (или оставить 1 канонический шаблон публичной читалки, проверив `test_recording_share_ui_contract.py` и `test_meeting_sharing_parity_ui.py`), сохранив гостевой модал F292.
+  - Консолидировать/выровнять внешний вид `public_summary_shell.html` + `shared_meeting_summary_content.html` (шапка `.public-reader__header` и читаемая колонка без лишних рамок, сохранены DOM-контракты `test_recording_share_ui_contract.py` и F292 в `shared_meeting_reader.html`).
   - Добавить прямой Playwright-тест клика мыши (`pointerdown` + `click`) по `GRAFConfirm` поверх `#meeting-share-dialog`.
 
 - [ ] **W2. Каркас, навигация, загрузка JS/CSS и меню профиля (`base.html`, `sections.html`, `b0-shell-chrome.js`, `cabinet.css`)**

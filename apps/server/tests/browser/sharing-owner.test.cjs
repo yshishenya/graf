@@ -27,6 +27,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
         await page.addInitScript(()=>{
           window.__grafConfirmAnswer=true;window.__grafConfirmTexts=[];
           new MutationObserver(()=>document.querySelectorAll('dialog[data-graf-confirm-dialog]:not([data-answered])').forEach(dialog=>{
+            if(window.__grafConfirmManual)return;
             dialog.dataset.answered='true';window.__grafConfirmTexts.push(dialog.textContent);
             dialog.querySelector(window.__grafConfirmAnswer?'[data-confirm-accept]':'[data-confirm-cancel]').click();
           })).observe(document,{childList:true,subtree:true});
@@ -439,6 +440,17 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       await page.reload();await loadSharing();
       await page.locator('[data-sharing-access-list] .share-viewer-row').first().waitFor({state:'attached'});
       assert.equal(await page.locator('[data-sharing-access-details]').evaluate(el=>el.open),false,'Opening afresh must collapse access management');
+      if(useDialog&&width===1440){
+        await page.evaluate(()=>{window.__grafConfirmManual=true;});
+        await page.locator('[data-sharing-audience]:enabled').waitFor();
+        await page.locator('[data-sharing-audience]').selectOption('link');
+        const confirmDialog=page.locator('dialog[data-graf-confirm-dialog][open]');
+        await confirmDialog.waitFor();
+        await confirmDialog.locator('[data-confirm-cancel]').click();
+        assert.equal(await confirmDialog.count(),0);
+        assert.equal(await panel.evaluate(el=>el.open),true,'Real mouse click on GRAFConfirm must not dismiss parent sharing dialog');
+        await page.evaluate(()=>{window.__grafConfirmManual=false;});
+      }
       await page.getByText('Отправить итоги по почте',{exact:true}).click();
       await page.locator('[data-share-recipient-input]').fill('recipient@example.test');
       await page.locator('[data-summary-share-send]').click();

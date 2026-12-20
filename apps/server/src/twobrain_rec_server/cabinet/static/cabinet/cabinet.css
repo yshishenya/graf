@@ -4598,18 +4598,19 @@ form[data-state="invalid"] .settings-form-status { color: var(--muted); }
   border-color: var(--focus-ring);
   font-weight: 700;
 }
-.shared-summary { display: grid; gap: 18px; max-width: 760px; }
+.shared-summary { display: grid; gap: 20px; max-width: 720px; font-size: 16px; line-height: 1.6; }
 .shared-summary > .muted { margin: 0; }
 .shared-summary h1,
 .shared-summary h2,
 .shared-summary p { overflow-wrap: anywhere; }
-.shared-summary__notice { margin: 0; color: var(--muted); }
-.shared-summary__sections { display: grid; gap: 12px; }
-.shared-summary__section { border: 1px solid var(--line-soft); border-radius: var(--radius-card); padding: 16px; background: var(--surface-2); }
+.shared-summary__notice { margin: 0; color: var(--muted); font-size: 14px; }
+.shared-summary__sections { display: grid; gap: 18px; }
+.shared-summary__section { border-bottom: 1px solid var(--line-soft); padding-bottom: 16px; }
+.shared-summary__section:last-child { border-bottom: 0; padding-bottom: 0; }
 .shared-summary__section h2,
 .shared-summary__section p { margin: 0; }
 .shared-summary__section p { margin-top: 8px; white-space: pre-wrap; }
-.shared-summary__cta { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 18px; }
+.shared-summary__cta { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 20px; }
 .shared-summary__cta p { margin: 0; }
 .shared-summary__cta .button { white-space: normal; }
 
@@ -6109,9 +6110,9 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
 .summary-sharing-settings ul { list-style: none; padding: 0; }
 .summary-sharing-settings li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; }
 .summary-sharing-settings li span { min-width: 0; overflow-wrap: anywhere; }
-.public-summary-shell { max-width: 808px; margin: 0 auto; padding: 24px; }
-.public-summary-shell > header { margin-bottom: 24px; }
-.public-summary-shell .main { padding: 0; min-width: 0; }
+.public-summary-shell { min-height: 100vh; }
+.public-summary-shell > .main { max-width: 768px; margin: 36px auto 0; padding: 0 24px 48px; min-width: 0; }
+.public-summary-shell .shared-summary.panel { background: transparent; border: 0; padding: 0; box-shadow: none; }
 @media (max-width: 390px) {
   .summary-share-dialog .share-dialog__surface { padding: 18px; gap: 16px; }
   .summary-share-dialog .share-recipient-row { grid-template-columns: minmax(0, 1fr); }
