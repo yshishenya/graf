@@ -1359,6 +1359,8 @@
       body: JSON.stringify({
         command_id: processingClientCommandId(),
         schedule_generation: Number.parseInt(detail.dataset.processingScheduleGeneration || "0", 10) || 0,
+        media_revision_id: detail.dataset.mediaRevisionId || null,
+        attempt_ordinal: Number.parseInt(detail.dataset.processingAttemptOrdinal || "0", 10) || null,
       }),
     });
     processingRecoveryActionRequest = request;

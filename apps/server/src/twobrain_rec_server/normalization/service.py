@@ -2107,9 +2107,10 @@ async def request_normalization_retry_now(
             job_id=job.id,
             media_revision_id=job.media_revision_id,
         )
-    job.next_attempt_at = current_time
-    job.priority_class = PriorityClass.DUE_RETRY.value
-    job.trigger_kind = TriggerKind.RECONCILE.value
+    if job.cycle_attempt_count >= 4:
+        job.cycle_attempt_count = 0
+        job.workflow_run_id = None
+    ensure_job_transition(JobState.RETRY_WAIT, JobState.QUEUED)
     _add_job_audit_event(
         db,
         job=job,
@@ -2120,6 +2121,13 @@ async def request_normalization_retry_now(
         },
         created_at=current_time,
     )
+    job.state = JobState.QUEUED.value
+    job.reason_code = None
+    job.next_attempt_at = None
+    job.priority_class = PriorityClass.DUE_RETRY.value
+    job.trigger_kind = TriggerKind.RECONCILE.value
+    job.lease_owner_sha256 = None
+    job.lease_expires_at = None
     await db.commit()
     return NormalizationManualRetryResult(
         result="accepted",

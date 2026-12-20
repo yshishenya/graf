@@ -1094,3 +1094,96 @@ def test_finalize_autostart_audit_metadata_is_content_safe(client) -> None:
     serialized = str(metadata).lower()
     forbidden = {"transcript", "audio_download_url", "api_key", "signed_url", "/users/"}
     assert all(token not in serialized for token in forbidden)
+
+
+def test_manual_check_rejects_stale_revision_or_attempt_even_with_matching_schedule_generation(
+    client,
+    monkeypatch,
+) -> None:
+    from twobrain_rec_server.api import processing as processing_api
+
+    enable_processing_autostart(client, FakeTemporalClient())
+    finalized = create_finalized_meeting(client, "processing-stale-revision-attempt")
+    meeting_id = UUID(finalized["meeting"]["meeting_id"])
+    workspace_id = UUID(finalized["meeting"]["workspace_id"])
+    revision_id = UUID(finalized["meeting"]["media_revision"]["media_revision_id"])
+
+    async def seed_retry() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            workflow = await db.scalar(
+                select(ProcessingWorkflow).where(
+                    ProcessingWorkflow.workspace_id == workspace_id,
+                    ProcessingWorkflow.meeting_id == meeting_id,
+                )
+            )
+            assert workflow is not None
+            workflow.attempt_ordinal = 2
+            workflow.schedule_generation = 7
+            workflow.status = "waiting_retry"
+            workflow.retry_class = "retryable"
+            workflow.next_attempt_at = datetime.now(UTC) + timedelta(minutes=15)
+            db.add(
+                MediaScribeJob(
+                    workspace_id=workspace_id,
+                    meeting_id=meeting_id,
+                    media_revision_id=revision_id,
+                    processing_workflow_id=workflow.id,
+                    idempotency_key="stale-revision-attempt-key",
+                    external_job_id="ms-stale-revision-attempt",
+                    status="running",
+                )
+            )
+            await db.commit()
+
+    dispatched: list[str] = []
+
+    async def dispatch_manual_check(**kwargs):
+        dispatched.append(str(kwargs["workflow_id"]))
+        return SimpleNamespace(dispatch="update")
+
+    asyncio.run(seed_retry())
+    client.app.state.temporal_client = object()
+    monkeypatch.setattr(processing_api, "request_processing_manual_check", dispatch_manual_check)
+
+    stale_revision = client.post(
+        f"/api/v1/meetings/{meeting_id}/processing/check",
+        headers=auth_headers(),
+        json={
+            "command_id": "stale-rev-cmd",
+            "schedule_generation": 7,
+            "media_revision_id": str(UUID(int=999)),
+            "attempt_ordinal": 2,
+        },
+    )
+    stale_attempt = client.post(
+        f"/api/v1/meetings/{meeting_id}/processing/check",
+        headers=auth_headers(),
+        json={
+            "command_id": "stale-att-cmd",
+            "schedule_generation": 7,
+            "media_revision_id": str(revision_id),
+            "attempt_ordinal": 1,
+        },
+    )
+    assert stale_revision.status_code == 200
+    assert stale_revision.json()["request_result"] == "stale_schedule"
+    assert stale_revision.json()["same_job_check"] is False
+    assert stale_attempt.status_code == 200
+    assert stale_attempt.json()["request_result"] == "stale_schedule"
+    assert stale_attempt.json()["same_job_check"] is False
+    assert dispatched == []
+
+    accepted = client.post(
+        f"/api/v1/meetings/{meeting_id}/processing/check",
+        headers=auth_headers(),
+        json={
+            "command_id": "fresh-rev-att-cmd",
+            "schedule_generation": 7,
+            "media_revision_id": str(revision_id),
+            "attempt_ordinal": 2,
+        },
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["request_result"] == "accepted"
+    assert accepted.json()["same_job_check"] is True
+    assert len(dispatched) == 1

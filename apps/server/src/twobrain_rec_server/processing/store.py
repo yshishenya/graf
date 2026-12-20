@@ -311,6 +311,8 @@ async def claim_processing_manual_check(
     owner_user_id: UUID | None = None,
     command_key: str | None = None,
     expected_schedule_generation: int | None = None,
+    expected_media_revision_id: UUID | None = None,
+    expected_attempt_ordinal: int | None = None,
 ) -> ProcessingManualCheckClaim:
     """Atomically claim one user check and invalidate the old durable timer.
 
@@ -356,7 +358,10 @@ async def claim_processing_manual_check(
         meeting_id=meeting_id,
     )
     current_revision_id = current_revision.id if current_revision is not None else None
-    if current_revision_id != media_revision_id:
+    if current_revision_id != media_revision_id or (
+        expected_media_revision_id is not None
+        and current_revision_id != expected_media_revision_id
+    ):
         return ProcessingManualCheckClaim(
             request_result="stale_schedule",
             command_id=_processing_manual_command_id(
@@ -430,8 +435,14 @@ async def claim_processing_manual_check(
     )
     status_value = getattr(workflow.status, "value", workflow.status)
     if (
-        expected_schedule_generation is not None
-        and int(workflow.schedule_generation or 0) != expected_schedule_generation
+        (
+            expected_schedule_generation is not None
+            and int(workflow.schedule_generation or 0) != expected_schedule_generation
+        )
+        or (
+            expected_attempt_ordinal is not None
+            and int(workflow.attempt_ordinal or 1) != expected_attempt_ordinal
+        )
     ):
         return ProcessingManualCheckClaim(
             request_result="stale_schedule",

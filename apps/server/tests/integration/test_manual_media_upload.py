@@ -205,6 +205,83 @@ def test_manual_normalization_retry_projects_countdown_and_manual_due_now(client
     assert repeated.json()["request_result"] == "already_in_flight"
 
 
+def test_concurrent_manual_retry_preparation_accepts_only_once(client) -> None:
+    from twobrain_rec_server.db.models import IngestAuditEvent, PlaybackNormalizationJob
+    from twobrain_rec_server.normalization.service import request_normalization_retry_now
+
+    client.app.state.settings.processing_enabled = True
+    client.app.state.settings.playback_normalization_enabled = True
+    client.app.state.temporal_client = FakeTemporalClient()
+    response = client.post(
+        "/api/v1/media-uploads",
+        headers=auth_headers(),
+        data={
+            "title": "Concurrent Retry Meeting",
+            "duration_seconds": "60",
+            "local_recording_id": "concurrent-manual-retry",
+        },
+        files={"file": ("meeting.wav", deterministic_wav_bytes(128), "audio/wav")},
+    )
+    assert response.status_code == 202
+    meeting_id = UUID(response.json()["meeting"]["meeting_id"])
+
+    async def exercise():
+        async with client.app_state["sessionmaker"]() as db:
+            job = await db.scalar(
+                select(PlaybackNormalizationJob).where(
+                    PlaybackNormalizationJob.meeting_id == meeting_id
+                )
+            )
+            assert job is not None
+            job.state = "retry_wait"
+            job.reason_code = "temporary_storage_unavailable"
+            job.next_attempt_at = datetime.now(UTC) + timedelta(minutes=10)
+            job.lease_owner_sha256 = None
+            job.lease_expires_at = None
+            revision_id = job.media_revision_id
+            workspace_id = job.workspace_id
+            await db.commit()
+
+        async def call_retry():
+            async with client.app_state["sessionmaker"]() as db:
+                from twobrain_rec_server.auth.context import TenantScope
+                from twobrain_rec_server.db.tenant_context import apply_tenant_scope
+
+                await apply_tenant_scope(
+                    db,
+                    TenantScope(
+                        workspace_id=workspace_id,
+                        organization_id=UUID(int=0),
+                        user_id=UUID(int=0),
+                        device_id=None,
+                    ),
+                )
+                return await request_normalization_retry_now(
+                    db,
+                    workspace_id=workspace_id,
+                    meeting_id=meeting_id,
+                    media_revision_id=revision_id,
+                )
+
+        r1, r2 = await asyncio.gather(call_retry(), call_retry())
+        results = sorted([r1.result, r2.result])
+        assert results == ["accepted", "already_in_flight"]
+
+        async with client.app_state["sessionmaker"]() as db:
+            events = list(
+                await db.scalars(
+                    select(IngestAuditEvent).where(
+                        IngestAuditEvent.meeting_id == meeting_id,
+                        IngestAuditEvent.event_type
+                        == "playback_normalization_manual_retry_requested",
+                    )
+                )
+            )
+            assert len(events) == 1
+
+    asyncio.run(exercise())
+
+
 def test_terminal_manual_normalization_does_not_offer_impossible_processing_attempt(client) -> None:
     client.app.state.settings.processing_enabled = True
     client.app.state.settings.playback_normalization_enabled = True
