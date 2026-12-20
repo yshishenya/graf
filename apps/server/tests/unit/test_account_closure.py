@@ -615,3 +615,177 @@ def test_account_close_deletion_fanout_reuses_meeting_purge_path(client) -> None
     assert deleted_at
     assert request_source == "account_close"
     assert reason_code == "account_close"
+
+
+def test_account_close_fanout_blocks_on_incomplete_deletion_or_active_normalization(
+    client,
+) -> None:
+    from twobrain_rec_server.auth.context import TenantScope
+    from twobrain_rec_server.db.models import (
+        MediaRevision,
+        MeetingDeletionReport,
+        MeetingDeletionRequest,
+        PlaybackNormalizationJob,
+        PurgeJournal,
+    )
+    from twobrain_rec_server.db.tenant_context import apply_tenant_scope
+
+    async def exercise():
+        async with client.app_state["sessionmaker"]() as db:
+            personal = Workspace(
+                organization_id=ORG_ID,
+                slug=f"account-close-inc-{uuid4()}",
+                name="Account Close Incomplete Deletion",
+                kind="corporate",
+                owner_user_id=USER_ID,
+            )
+            db.add(personal)
+            await db.flush()
+            await apply_tenant_scope(
+                db,
+                TenantScope(
+                    workspace_id=personal.id,
+                    organization_id=ORG_ID,
+                    user_id=USER_ID,
+                    device_id=None,
+                ),
+            )
+            device = RegisteredDevice(
+                workspace_id=personal.id,
+                user_id=USER_ID,
+                device_public_id=f"account-close-incomplete-{uuid4()}",
+            )
+            db.add(device)
+            await db.flush()
+
+            # Case 1: previously deleted meeting still has retryable_failed purge journal.
+            deleted_meeting = Meeting(
+                workspace_id=personal.id,
+                created_by_user_id=USER_ID,
+                device_id=device.id,
+                local_recording_id=f"account-close-retryable-{uuid4()}",
+                duration_seconds=1,
+                status="ready",
+                deleted_at=datetime.now(UTC),
+                deletion_state="retryable_failed",
+                deletion_epoch=1,
+            )
+            db.add(deleted_meeting)
+            await db.flush()
+            del_req = MeetingDeletionRequest(
+                workspace_id=personal.id,
+                meeting_id=deleted_meeting.id,
+                request_source="owner",
+                reason_code="user_requested",
+                confirmation_boundary="test",
+            )
+            db.add(del_req)
+            await db.flush()
+            db.add(
+                MeetingDeletionReport(
+                    workspace_id=personal.id,
+                    meeting_id=deleted_meeting.id,
+                    deletion_request_id=del_req.id,
+                    overall_state="retryable_failed",
+                    summary_label="test",
+                    bounded_copy="test",
+                )
+            )
+            db.add(
+                PurgeJournal(
+                    workspace_id=personal.id,
+                    meeting_id=deleted_meeting.id,
+                    artifact_class="track_source",
+                    object_key="organizations/org/workspaces/ws/meetings/m/source.wav",
+                    state="retryable_failed",
+                    attempt_count=1,
+                    next_retry_at=datetime.now(UTC) + timedelta(minutes=5),
+                )
+            )
+            await db.flush()
+
+            class _FailDeleteStorage(FakeMinioStorage):
+                async def delete_object(self, key: str) -> None:
+                    raise TimeoutError("transient timeout")
+
+            with pytest.raises(RuntimeError, match=r"account_close_(deletion|purge)_pending"):
+                await fanout_account_close_deletions(
+                    db,
+                    workspace_id=personal.id,
+                    storage=_FailDeleteStorage(),
+                )
+
+            # Case 2: active normalization job in workspace also blocks finalization.
+            active_norm_workspace = Workspace(
+                organization_id=ORG_ID,
+                slug=f"account-close-norm-{uuid4()}",
+                name="Account Close Active Normalization",
+                kind="corporate",
+                owner_user_id=USER_ID,
+            )
+            db.add(active_norm_workspace)
+            await db.flush()
+            await apply_tenant_scope(
+                db,
+                TenantScope(
+                    workspace_id=active_norm_workspace.id,
+                    organization_id=ORG_ID,
+                    user_id=USER_ID,
+                    device_id=None,
+                ),
+            )
+            norm_device = RegisteredDevice(
+                workspace_id=active_norm_workspace.id,
+                user_id=USER_ID,
+                device_public_id=f"account-close-norm-dev-{uuid4()}",
+            )
+            db.add(norm_device)
+            await db.flush()
+            norm_meeting = Meeting(
+                workspace_id=active_norm_workspace.id,
+                created_by_user_id=USER_ID,
+                device_id=norm_device.id,
+                local_recording_id=f"account-close-norm-mtg-{uuid4()}",
+                duration_seconds=1,
+                status="ready",
+                deleted_at=datetime.now(UTC),
+                deletion_state="active_purge_complete",
+                deletion_epoch=1,
+            )
+            db.add(norm_meeting)
+            await db.flush()
+            norm_rev = MediaRevision(
+                workspace_id=active_norm_workspace.id,
+                meeting_id=norm_meeting.id,
+                local_media_revision_id="rev-1",
+                revision_number=1,
+                status="accepted",
+            )
+            db.add(norm_rev)
+            await db.flush()
+            db.add(
+                PlaybackNormalizationJob(
+                    organization_id=ORG_ID,
+                    workspace_id=active_norm_workspace.id,
+                    requested_by_user_id=USER_ID,
+                    source_device_id=norm_device.id,
+                    meeting_id=norm_meeting.id,
+                    media_revision_id=norm_rev.id,
+                    trigger_kind="finalize",
+                    priority_class="new_ingest",
+                    source_kind="first_party",
+                    source_fingerprint_sha256="a" * 64,
+                    planned_action="normalize_source",
+                    workflow_id=f"playback-normalization/{norm_rev.id}/v1",
+                    state="running",
+                )
+            )
+            await db.flush()
+            with pytest.raises(RuntimeError, match="account_close_purge_pending"):
+                await fanout_account_close_deletions(
+                    db,
+                    workspace_id=active_norm_workspace.id,
+                    storage=FakeMinioStorage(),
+                )
+
+    asyncio.run(exercise())
