@@ -2678,7 +2678,7 @@ class GrafLocalAdapter:
                 # Dev has no external provider work; inspect actual values, never log them.
                 values = dict(v.split("=", 1) for v in info.get("Config", {}).get("Env", []) if "=" in v)
                 if service in {"api", "rec-processing-worker", "rec-media-worker", "rec-maintenance"}:
-                    empty = ("TWOBRAIN_MEDIASCRIBE_BASE_URL", "TWOBRAIN_MEDIASCRIBE_API_KEY_FILE", "TWOBRAIN_LITELLM_BASE_URL", "TWOBRAIN_LITELLM_API_KEY_FILE", "TWOBRAIN_LANGFUSE_BASE_URL", "TWOBRAIN_YANDEX_CLIENT_ID", "TWOBRAIN_VK_CLIENT_ID", "TWOBRAIN_TELEGRAM_CLIENT_ID", "TWOBRAIN_SUPPORT_INCIDENT_GITHUB_TOKEN_FILE")
+                    empty = ("TWOBRAIN_MEDIASCRIBE_BASE_URL", "TWOBRAIN_MEDIASCRIBE_API_KEY_FILE", "TWOBRAIN_LITELLM_BASE_URL", "TWOBRAIN_LITELLM_API_KEY_FILE", "TWOBRAIN_LANGFUSE_BASE_URL", "TWOBRAIN_YANDEX_CLIENT_ID", "TWOBRAIN_VK_CLIENT_ID", "TWOBRAIN_TELEGRAM_CLIENT_ID")
                     if any(values.get(k) != "" for k in empty) or values.get("TWOBRAIN_OUTCOME_GENERATION_ENABLED") != "false" or any(values.get(k, "false") != "false" for k in ("TWOBRAIN_EMAIL_LOGIN_DELIVERY_ENABLED", "TWOBRAIN_GOOGLE_CALENDAR_ENABLED", "TWOBRAIN_BILLING_CHECKOUT_ENABLED")):
                         raise HarnessError("schema transition requires disabled external integrations")
             if owned and service in {"rec-postgres", "rec-minio"}:

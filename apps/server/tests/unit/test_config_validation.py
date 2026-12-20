@@ -543,25 +543,6 @@ def test_legacy_calendar_credential_key_env_is_supported(monkeypatch, tmp_path) 
     assert settings.credential_encryption_key_file == secret
 
 
-def test_empty_support_incident_github_token_file_is_unset() -> None:
-    settings = _production_settings(support_incident_github_token_file="")
-
-    assert settings.support_incident_github_token_file is None
-
-
-def test_production_rejects_wrong_support_incident_repo() -> None:
-    with pytest.raises(ValidationError, match="yshishenya/crisp"):
-        _production_settings(support_incident_github_repo="public-triage")
-
-
-def test_production_rejects_empty_support_incident_github_token_file(tmp_path) -> None:
-    token_file = tmp_path / "support-token"
-    token_file.write_text("")
-
-    with pytest.raises(ValidationError, match="GitHub token file"):
-        _production_settings(support_incident_github_token_file=token_file)
-
-
 def test_production_rejects_empty_yandex_client_secret_file(tmp_path) -> None:
     secret_file = tmp_path / "yandex-client-secret"
     secret_file.write_text("")

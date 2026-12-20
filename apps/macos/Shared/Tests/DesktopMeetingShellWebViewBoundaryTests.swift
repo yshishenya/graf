@@ -98,7 +98,7 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
         XCTAssertTrue(shellSource.contains("summary.stableIdentity"))
         XCTAssertTrue(shellSource.contains("Требуется внимание"))
         XCTAssertFalse(shellSource.contains("Требуется действие"))
-        XCTAssertTrue(shellSource.contains("DesktopSupportIncidentActionStrip("))
+        XCTAssertFalse(shellSource.contains("DesktopSupportIncidentActionStrip"))
     }
 
     func testRemovedNativeMainWindowFragmentsHaveNoCurrentEntryPoint() throws {
@@ -382,18 +382,14 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
         XCTAssertNil(DesktopCabinetState.notConfigured.recoveryActionTitle)
     }
 
-    func testRightNativeCustodyPanelUsesAccessibleSupportIncidentActions() throws {
+    func testRightNativeCustodyPanelUsesCombinedAccessibilityWithoutSupportIncidentStrip() throws {
         let root = try repositoryRootForMeetingShellBoundaryTests()
         let shellSource = try String(
             contentsOf: root.appendingPathComponent("apps/macos/RecApp/Sources/Cabinet/DesktopMeetingShellView.swift"),
             encoding: .utf8
         )
-        let stripSource = try String(
-            contentsOf: root.appendingPathComponent("apps/macos/RecApp/Sources/Upload/DesktopSupportIncidentActionStrip.swift"),
-            encoding: .utf8
-        )
 
-        XCTAssertTrue(shellSource.contains("DesktopSupportIncidentActionStrip("))
+        XCTAssertFalse(shellSource.contains("DesktopSupportIncidentActionStrip"))
         XCTAssertTrue(shellSource.contains("ScrollView(.vertical, showsIndicators: true)"))
         XCTAssertTrue(shellSource.contains(".clipShape(RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.card, style: .continuous))"))
         XCTAssertTrue(shellSource.contains("NSTitlebarAccessoryViewController()"))
@@ -401,14 +397,7 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
         XCTAssertTrue(shellSource.contains("controller.fullScreenMinHeight = DesktopMeetingShellChrome.recordingStripHeight"))
         XCTAssertTrue(shellSource.contains("RecordingTitlebarHUD("))
         XCTAssertFalse(shellSource.contains("recordingStrip(for:"))
-        XCTAssertTrue(shellSource.contains("leadingPadding: 22"))
-        XCTAssertTrue(shellSource.contains("onSubmit: onSupportIncidentReport"))
-        XCTAssertTrue(shellSource.contains("accessibilityElement(children: summary.safeReport == nil ? .combine : .contain)"))
-        XCTAssertTrue(stripSource.contains(DesktopSupportIncidentActionCopy.sendTitle))
-        XCTAssertTrue(stripSource.contains(DesktopSupportIncidentActionCopy.rejectedMessage))
-        XCTAssertTrue(stripSource.contains(".accessibilityLabel(DesktopSupportIncidentActionCopy.sendTitle)"))
-        XCTAssertFalse(stripSource.contains("Скопировать отчет"))
-        XCTAssertFalse(stripSource.contains("Отправить отчет"))
+        XCTAssertTrue(shellSource.contains(".accessibilityElement(children: .combine)"))
     }
 
     func testEmbeddedCabinetWebViewIsClippedInsideNativeShell() throws {

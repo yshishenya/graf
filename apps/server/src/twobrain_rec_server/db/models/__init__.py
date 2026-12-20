@@ -161,7 +161,7 @@ from twobrain_rec_server.db.models.summary_sharing import (
     SummaryEmailSuppression,
     SummaryRecipientDelivery,
 )
-from twobrain_rec_server.db.models.support import SupportIncident, SupportIncidentRateLimitBucket
+from twobrain_rec_server.db.models.support import SupportIncident
 
 __all__ = [
     "PublicAnalyticsChoice",
@@ -297,7 +297,6 @@ __all__ = [
     "WorkspaceConsentCopy",
     "WorkspaceProviderLinkState",
     "SupportIncident",
-    "SupportIncidentRateLimitBucket",
     "AnonymousPageAggregateBucket",
     "ClientAcquisitionAttribute",
     "ProductActivationMilestone",

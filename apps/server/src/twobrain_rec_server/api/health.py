@@ -89,11 +89,6 @@ async def readiness_checks(request: Request) -> tuple[str, dict[str, str]]:
         "temporal": temporal_status,
         "mediascribe": mediascribe_status,
         "langfuse": "not_configured" if settings.langfuse_base_url is None else "configured",
-        "support_incidents": getattr(
-            request.app.state,
-            "support_incident_integration_status",
-            "configuration_invalid",
-        ),
         # Billing is an operational launch diagnostic, not an infrastructure
         # dependency: a disabled checkout must not make the general API
         # readiness probe fail.
@@ -109,7 +104,6 @@ async def readiness_checks(request: Request) -> tuple[str, dict[str, str]]:
         "not_configured",
         "disabled",
         "enabled",
-        "configuration_invalid",
         "ready",
     }
     status = "ready" if all(v in non_blocking_statuses for v in checks.values()) else "not_ready"

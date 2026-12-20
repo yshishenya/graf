@@ -1375,166 +1375,6 @@ public struct RetentionDecision: Codable, Equatable, Sendable {
     }
 }
 
-public enum DesktopSupportIncidentSubmissionStatus: String, Codable, CaseIterable, Sendable {
-    case notSent = "not_sent"
-    case sending
-    case pendingSync = "pending_sync"
-    case sent
-    case failedWithCopyFallback = "failed_with_copy_fallback"
-    case unavailable
-}
-
-public struct DesktopSupportIncidentSubmissionState: Codable, Equatable, Sendable {
-    public var state: DesktopSupportIncidentSubmissionStatus
-    public var localReportFingerprint: String?
-    public var dedupeKey: String?
-    public var incidentNumber: String?
-    public var githubIssueNumber: Int?
-    public var lastSubmissionAttemptAt: Date?
-    public var lastFailureCategory: String?
-    public var lastFailureCode: String?
-    public var copyFallbackAvailable: Bool
-    public var accessibilityLabel: String
-
-    public init(
-        state: DesktopSupportIncidentSubmissionStatus,
-        localReportFingerprint: String? = nil,
-        dedupeKey: String? = nil,
-        incidentNumber: String? = nil,
-        githubIssueNumber: Int? = nil,
-        lastSubmissionAttemptAt: Date? = nil,
-        lastFailureCategory: String? = nil,
-        lastFailureCode: String? = nil,
-        copyFallbackAvailable: Bool = true,
-        accessibilityLabel: String? = nil
-    ) {
-        self.state = state
-        self.localReportFingerprint = localReportFingerprint
-        self.dedupeKey = dedupeKey
-        self.incidentNumber = incidentNumber
-        self.githubIssueNumber = githubIssueNumber
-        self.lastSubmissionAttemptAt = lastSubmissionAttemptAt
-        self.lastFailureCategory = lastFailureCategory
-        self.lastFailureCode = lastFailureCode
-        self.copyFallbackAvailable = copyFallbackAvailable
-        self.accessibilityLabel = accessibilityLabel ?? Self.defaultAccessibilityLabel(
-            state: state,
-            incidentNumber: incidentNumber
-        )
-    }
-
-    public static func sending(
-        reportFingerprint: String,
-        dedupeKey: String,
-        attemptedAt: Date
-    ) -> DesktopSupportIncidentSubmissionState {
-        DesktopSupportIncidentSubmissionState(
-            state: .sending,
-            localReportFingerprint: reportFingerprint,
-            dedupeKey: dedupeKey,
-            lastSubmissionAttemptAt: attemptedAt,
-            accessibilityLabel: "Отправляем запрос в поддержку…"
-        )
-    }
-
-    public static func sent(
-        reportFingerprint: String,
-        dedupeKey: String,
-        incidentNumber: String,
-        githubIssueNumber: Int?,
-        attemptedAt: Date,
-        copyFallbackAvailable: Bool
-    ) -> DesktopSupportIncidentSubmissionState {
-        DesktopSupportIncidentSubmissionState(
-            state: .sent,
-            localReportFingerprint: reportFingerprint,
-            dedupeKey: dedupeKey,
-            incidentNumber: incidentNumber,
-            githubIssueNumber: githubIssueNumber,
-            lastSubmissionAttemptAt: attemptedAt,
-            copyFallbackAvailable: copyFallbackAvailable,
-            accessibilityLabel: "Запрос принят и передан в поддержку. Номер: \(incidentNumber)."
-        )
-    }
-
-    public static func pendingSync(
-        reportFingerprint: String,
-        dedupeKey: String,
-        incidentNumber: String,
-        attemptedAt: Date,
-        copyFallbackAvailable: Bool,
-        failureCode: String? = nil
-    ) -> DesktopSupportIncidentSubmissionState {
-        DesktopSupportIncidentSubmissionState(
-            state: .pendingSync,
-            localReportFingerprint: reportFingerprint,
-            dedupeKey: dedupeKey,
-            incidentNumber: incidentNumber,
-            lastSubmissionAttemptAt: attemptedAt,
-            lastFailureCategory: failureCode == nil ? nil : UploadFailureCategory.network.rawValue,
-            lastFailureCode: failureCode,
-            copyFallbackAvailable: copyFallbackAvailable,
-            accessibilityLabel: "Запрос принят сервером. Синхронизация с поддержкой ожидает проверки. Номер: \(incidentNumber)."
-        )
-    }
-
-    public static func failedWithCopyFallback(
-        reportFingerprint: String,
-        dedupeKey: String,
-        attemptedAt: Date,
-        failureCategory: String,
-        failureCode: String
-    ) -> DesktopSupportIncidentSubmissionState {
-        DesktopSupportIncidentSubmissionState(
-            state: .failedWithCopyFallback,
-            localReportFingerprint: reportFingerprint,
-            dedupeKey: dedupeKey,
-            lastSubmissionAttemptAt: attemptedAt,
-            lastFailureCategory: failureCategory,
-            lastFailureCode: failureCode,
-            copyFallbackAvailable: true,
-            accessibilityLabel: "Запрос не принят. Проверьте подключение или скопируйте безопасную сводку."
-        )
-    }
-
-    public static func unavailable(attemptedAt: Date) -> DesktopSupportIncidentSubmissionState {
-        DesktopSupportIncidentSubmissionState(
-            state: .unavailable,
-            lastSubmissionAttemptAt: attemptedAt,
-            copyFallbackAvailable: false,
-            accessibilityLabel: "Поддержка сейчас недоступна. Попробуйте позже."
-        )
-    }
-
-    private static func defaultAccessibilityLabel(
-        state: DesktopSupportIncidentSubmissionStatus,
-        incidentNumber: String?
-    ) -> String {
-        switch state {
-        case .notSent:
-            return "Запрос в поддержку не отправлен."
-        case .sending:
-            return "Отправляем запрос в поддержку…"
-        case .pendingSync:
-            guard let incidentNumber = incidentNumber?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !incidentNumber.isEmpty else {
-                return "Запрос принят сервером. Синхронизация с поддержкой ожидает проверки."
-            }
-            return "Запрос принят сервером. Синхронизация с поддержкой ожидает проверки. Номер: \(incidentNumber)."
-        case .sent:
-            guard let incidentNumber = incidentNumber?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !incidentNumber.isEmpty else {
-                return "Запрос принят и передан в поддержку."
-            }
-            return "Запрос принят и передан в поддержку. Номер: \(incidentNumber)."
-        case .failedWithCopyFallback:
-            return "Запрос не принят. Проверьте подключение или скопируйте безопасную сводку."
-        case .unavailable:
-            return "Поддержка сейчас недоступна. Попробуйте позже."
-        }
-    }
-}
-
 public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable {
     public var ownerScope: RecordingDeletionScope?
     public var isLocalUnbound: Bool?
@@ -1578,7 +1418,6 @@ public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable
     public var serverTruth: ServerTruthFingerprint
     public var retryRecords: [RetryRecord]
     public var retentionDecision: RetentionDecision
-    public var supportIncidentSubmission: DesktopSupportIncidentSubmissionState?
 
     public var reviewAudioPath: String {
         guard !directoryPath.isEmpty && directoryPath != "metadata-only" else { return "metadata-only" }
@@ -1655,7 +1494,6 @@ public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable
         serverTruth: ServerTruthFingerprint = ServerTruthFingerprint(),
         retryRecords: [RetryRecord] = [],
         retentionDecision: RetentionDecision,
-        supportIncidentSubmission: DesktopSupportIncidentSubmissionState? = nil,
         partialContinuity: Bool? = nil
     ) {
         self.id = id
@@ -1689,7 +1527,6 @@ public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable
         self.serverTruth = serverTruth
         self.retryRecords = retryRecords
         self.retentionDecision = retentionDecision
-        self.supportIncidentSubmission = supportIncidentSubmission
         self.partialContinuity = partialContinuity
     }
 
@@ -1810,7 +1647,6 @@ public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable
         case serverTruth
         case retryRecords
         case retentionDecision
-        case supportIncidentSubmission
     }
 
     public init(from decoder: Decoder) throws {
@@ -1849,10 +1685,6 @@ public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable
             serverTruth: serverTruth,
             retryRecords: try container.decodeIfPresent([RetryRecord].self, forKey: .retryRecords) ?? [],
             retentionDecision: try container.decode(RetentionDecision.self, forKey: .retentionDecision),
-            supportIncidentSubmission: try container.decodeIfPresent(
-                DesktopSupportIncidentSubmissionState.self,
-                forKey: .supportIncidentSubmission
-            ),
             partialContinuity: try container.decodeIfPresent(Bool.self, forKey: .partialContinuity)
         )
         ownerScope = try container.decodeIfPresent(RecordingDeletionScope.self, forKey: .ownerScope)

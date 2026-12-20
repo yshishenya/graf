@@ -184,27 +184,6 @@ class PreviousRecurringMeetingReadiness(StrEnum):
     UNAVAILABLE = "unavailable"
 
 
-class SupportIncidentReportRequest(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
-    schema_version: str
-    redaction_state: Literal["metadata_only"]
-    range_mismatch_metadata: dict[str, Any] = Field(default_factory=dict)
-    local_file_completeness_profile: dict[str, Any] = Field(default_factory=dict)
-    local_purge_tasks: list[Any] = Field(default_factory=list)
-
-
-class SupportIncidentResponse(BaseModel):
-    incident_id: Annotated[str, Field(pattern=r"^CUST-[A-Z0-9-]{1,27}$")]
-    incident_status: Literal["synced", "pending_sync"]
-    github_issue_number: int | None = Field(default=None, gt=0)
-    github_issue_url: str | None = None
-    dedupe_status: Literal["created", "updated"]
-    affected_count: int = Field(ge=1)
-    copy_fallback_available: bool = True
-    user_message: str
-
-
 class CalendarProviderPreset(BaseModel):
     provider_family: str
     label: str

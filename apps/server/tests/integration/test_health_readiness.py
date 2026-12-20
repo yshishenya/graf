@@ -58,8 +58,13 @@ def test_ready_reports_ready_without_dependency_detail(client) -> None:
     assert internal.json()["status"] == "ready"
     assert internal.json()["checks"]["postgres"] == "ok"
     assert internal.json()["checks"]["minio"] == "ok"
-    assert internal.json()["checks"]["support_incidents"] == "not_configured"
+    assert "support_incidents" not in internal.json()["checks"]
     assert "token" not in str(internal.json()["checks"]).lower()
+
+
+def test_support_incident_routes_are_not_mounted(client) -> None:
+    assert client.post("/api/v1/desktop/support-incidents", json={}).status_code == 404
+    assert client.post("/api/v1/desktop/support-incidents/CUST-123/sync").status_code == 404
 
 
 def test_ready_reports_not_ready_when_database_schema_is_empty(postgres_clean_database_url: str) -> None:

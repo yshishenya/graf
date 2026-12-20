@@ -84,7 +84,6 @@ Tables:
 - `calendar_settings_preferences`
 - `calendar_audit_events`
 - `support_incidents`
-- `support_incident_rate_limit_buckets`
 - `workspace_join_offers`
 - `workspace_quota_policies`
 - `workspace_usage_daily`

@@ -4,30 +4,6 @@ import TwoBrainRecShared
 
 public typealias DesktopUploadProgressHandler = @Sendable (ServerTruthFingerprint) async throws -> Void
 
-/// The native caller pins a session before building a support request.
-public struct DesktopSupportIncidentRequestContext: Sendable {
-    public let scope: RecordingDeletionScope?
-    public let sessionGeneration: UInt64
-    public let validateScope: @Sendable () throws -> Void
-
-    public init(scope: RecordingDeletionScope?, sessionGeneration: UInt64,
-                validateScope: @escaping @Sendable () throws -> Void) {
-        self.scope = scope
-        self.sessionGeneration = sessionGeneration
-        self.validateScope = validateScope
-    }
-
-    public func validate() throws {
-        guard DesktopCabinetSessionBridge.isCurrentSession(sessionGeneration) else { throw CancellationError() }
-        try validateScope()
-    }
-}
-
-public protocol DesktopSupportIncidentSubmitting: Sendable {
-    func submitSupportIncident(report: DesktopSupportIncidentReport, context: DesktopSupportIncidentRequestContext) async throws -> DesktopSupportIncidentResponse
-    func syncSupportIncident(incidentID: String, context: DesktopSupportIncidentRequestContext) async throws -> DesktopSupportIncidentResponse
-}
-
 public protocol DesktopUploadClientProtocol: Sendable {
     var recordingSessionFingerprint: String? { get }
     func recordingLifecycle(origins: [String], scope: RecordingDeletionScope) async throws -> [DesktopRecordingLifecycleEntry]
@@ -39,7 +15,6 @@ public protocol DesktopUploadClientProtocol: Sendable {
         _ item: DesktopUploadQueueItem,
         onProgress: @escaping DesktopUploadProgressHandler
     ) async throws -> DesktopUploadResult
-    func supportIncidentContext() -> DesktopSupportIncidentReportContext
     func ensureLocalPurgeTask(meetingID: String, scope: RecordingDeletionScope) async throws -> DesktopLocalPurgeTask?
     func listLocalPurgeTasks() async throws -> [DesktopLocalPurgeTask]
     func acknowledgeLocalPurgeTask(
@@ -70,10 +45,6 @@ public extension DesktopUploadClientProtocol {
         let result = try await upload(item)
         try await onProgress(result.serverTruth)
         return result
-    }
-
-    func supportIncidentContext() -> DesktopSupportIncidentReportContext {
-        .unknown
     }
 
 }
@@ -981,29 +952,6 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
         return response.tasks
     }
 
-    public func supportIncidentContext() -> DesktopSupportIncidentReportContext {
-        let deviceFingerprint = Self.safeFingerprint(
-            for: headers["X-Device-Id"],
-            prefix: "dev_fpr",
-            length: 12
-        )
-        return DesktopSupportIncidentReportContext(
-            environmentBaseURLIdentity: baseOrigin.host ?? "unknown",
-            workspaceFingerprint: Self.safeFingerprint(
-                for: headers["X-Workspace-Id"],
-                prefix: "ws_fpr",
-                length: 12
-            ),
-            userFingerprint: Self.safeFingerprint(
-                for: headers["X-User-Id"],
-                prefix: "usr_fpr",
-                length: 12
-            ),
-            deviceFingerprint: deviceFingerprint,
-            safeDeviceIdentifier: deviceFingerprint == "unknown" ? "unknown" : "device:\(deviceFingerprint)"
-        )
-    }
-
     public func listDesktopCalendarUpcoming(
         beforeMinutes: Int = 15,
         afterMinutes: Int = 60
@@ -1513,14 +1461,6 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
 
     public static func sha256Hex(data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func safeFingerprint(for value: String?, prefix: String, length: Int) -> String {
-        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return "unknown"
-        }
-        let hex = SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
-        return "\(prefix)_\(String(hex.prefix(max(8, length))))"
     }
 }
 

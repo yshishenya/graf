@@ -412,6 +412,7 @@ async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
         "0115_f200_strict_upload_journal",
         "0116_retention_scan_maintenance",
         "0117_storage_cancel_history",
+        "0118_drop_github_support_legacy",
     )
     if not installed:
         scripts = ScriptDirectory(str(Path(schema.__file__).resolve().parent.parent))
@@ -431,7 +432,8 @@ async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
                 or exists(select from public.alembic_version
                           where version_num in ('0113_fair_use_operator_history',
                                                '0116_retention_scan_maintenance',
-                                               '0117_storage_cancel_history'))
+                                               '0117_storage_cancel_history',
+                                               '0118_drop_github_support_legacy'))
         """)
         if installed or partial:
             raise RuntimeError("fair-use history schema is incomplete")
@@ -551,7 +553,7 @@ async def _verify_storage_cancel_history(connection: asyncpg.Connection) -> None
             and tgname=$1 and not tgisinternal
     """, schema.TRIGGER, f"public.{schema.FUNCTION}()")
     if trigger is None:
-        if versions[0]["version_num"] == schema.revision:
+        if versions[0]["version_num"] in (schema.revision, "0118_drop_github_support_legacy"):
             raise RuntimeError("storage cancel history guard is missing")
         return  # Bootstrap also runs before 0117 is installed.
     # tgtype 27 = ROW + BEFORE + DELETE + UPDATE.

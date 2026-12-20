@@ -188,10 +188,6 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
     private let onResumeRecording: () -> Void
     private let onOpenSettings: () -> Void
     private let onCheckForUpdates: () -> Void
-    private let onSupportIncidentReport: ([String]) async throws -> DesktopSupportIncidentResponse
-    private let onSupportIncidentSync: ([String]) async throws -> DesktopSupportIncidentResponse
-    private let onCopySupportIncidentReport: ([String]) throws -> String?
-    private let onOpenSupportSignIn: () -> Void
     private let onRefreshLocalCacheStatus: (() async -> LocalCacheStatusPresentation?)?
     private let onSetAutoEvictionEnabled: ((Bool) -> Void)?
     private let onFreeLocalSpace: ((String) async -> LocalCacheCleanupOutcome)?
@@ -234,14 +230,6 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
         onResumeRecording: @escaping () -> Void = {},
         onOpenSettings: @escaping () -> Void = {},
         onCheckForUpdates: @escaping () -> Void = {},
-        onSupportIncidentReport: @escaping ([String]) async throws -> DesktopSupportIncidentResponse = { _ in
-            throw DesktopUploadClientError.httpStatus(503, "support_incident.unavailable")
-        },
-        onSupportIncidentSync: @escaping ([String]) async throws -> DesktopSupportIncidentResponse = { _ in
-            throw DesktopUploadClientError.httpStatus(401, "support_incident.auth_session_required")
-        },
-        onCopySupportIncidentReport: @escaping ([String]) throws -> String? = { _ in nil },
-        onOpenSupportSignIn: @escaping () -> Void = {},
         onRefreshLocalCacheStatus: (() async -> LocalCacheStatusPresentation?)? = nil,
         onSetAutoEvictionEnabled: ((Bool) -> Void)? = nil,
         onFreeLocalSpace: ((String) async -> LocalCacheCleanupOutcome)? = nil,
@@ -267,10 +255,6 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
         self.onResumeRecording = onResumeRecording
         self.onOpenSettings = onOpenSettings
         self.onCheckForUpdates = onCheckForUpdates
-        self.onSupportIncidentReport = onSupportIncidentReport
-        self.onSupportIncidentSync = onSupportIncidentSync
-        self.onCopySupportIncidentReport = onCopySupportIncidentReport
-        self.onOpenSupportSignIn = onOpenSupportSignIn
         self.onRefreshLocalCacheStatus = onRefreshLocalCacheStatus
         self.onSetAutoEvictionEnabled = onSetAutoEvictionEnabled
         self.onFreeLocalSpace = onFreeLocalSpace
@@ -1043,18 +1027,9 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
             }
-
-            DesktopSupportIncidentActionStrip(
-                summary: summary,
-                leadingPadding: 22,
-                onSubmit: onSupportIncidentReport,
-                onSync: onSupportIncidentSync,
-                onCopyReport: onCopySupportIncidentReport,
-                onOpenSignIn: onOpenSupportSignIn
-            )
         }
         .id("custody:" + summary.primaryItem.sessionId)
-        .accessibilityElement(children: summary.safeReport == nil ? .combine : .contain)
+        .accessibilityElement(children: .combine)
         .accessibilityLabel("\(localRecordingTitle(for: summary.primaryItem)). \(summary.title). \(summary.detail(timeZone: userTimeContext.timeZone)). Ответственный: \(summary.ownerLabel).")
         .accessibilityFocused($focusedRecordingSessionID, equals: "custody:" + summary.primaryItem.sessionId)
     }

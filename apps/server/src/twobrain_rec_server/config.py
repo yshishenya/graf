@@ -19,8 +19,6 @@ FORBIDDEN_READINESS_VERDICTS = (
     "internal_user_pilot_ready",
 )
 SMOKE_IDENTITY_CLASS = "internal_smoke"
-SUPPORT_INCIDENT_GITHUB_OWNER = "yshishenya"
-SUPPORT_INCIDENT_GITHUB_REPO = "crisp"
 
 LOCAL_DEV_SMOKE_IDS = {
     UUID("10000000-0000-0000-0000-000000000001"),
@@ -83,7 +81,6 @@ class Settings(BaseSettings):
         ),
     )
     web_csrf_secret_file: Path | None = None
-    support_incident_github_token_file: Path | None = None
 
     smoke_identity_class: str | None = None
     smoke_organization_id: UUID | None = None
@@ -106,11 +103,6 @@ class Settings(BaseSettings):
     postal_api_key_file: Path | None = None
     postal_host_header: str | None = None
     postal_request_timeout_seconds: PositiveInt = Field(default=10)
-    support_incident_github_owner: str = SUPPORT_INCIDENT_GITHUB_OWNER
-    support_incident_github_repo: str = SUPPORT_INCIDENT_GITHUB_REPO
-    support_incident_github_timeout_seconds: PositiveInt = Field(default=4)
-    support_incident_rate_limit_window_seconds: PositiveInt = Field(default=3600)
-    support_incident_rate_limit_max_attempts: PositiveInt = Field(default=10)
     public_analytics_enabled: bool = False
     public_analytics_automatic_enabled: bool = False
     public_analytics_yandex_metrica_id: str | None = None
@@ -335,7 +327,6 @@ class Settings(BaseSettings):
         "web_csrf_secret_file",
         "share_identity_hash_secret_file",
         "billing_referral_secret_file",
-        "support_incident_github_token_file",
         "langfuse_public_key_file",
         "langfuse_secret_key_file",
         "langfuse_release",
@@ -877,7 +868,6 @@ class Settings(BaseSettings):
                 if self.billing_provider_observation_enabled or self.billing_checkout_enabled
                 else None
             ),
-            "support_incident_github_token_file": self.support_incident_github_token_file,
             "product_analytics_posthog_project_key_file": self.product_analytics_posthog_project_key_file,
             "product_analytics_yandex_oauth_token_file": self.product_analytics_yandex_oauth_token_file,
             "langfuse_public_key_file": self.langfuse_public_key_file,
@@ -924,16 +914,6 @@ class Settings(BaseSettings):
             or self.share_identity_hash_secret_file.read_text(encoding="utf-8").strip() == ""
         ):
             raise ValueError("production share identity hash secret file must be non-empty")
-        if (
-            self.support_incident_github_token_file is not None
-            and self.support_incident_github_token_file.read_text(encoding="utf-8").strip() == ""
-        ):
-            raise ValueError("production support incident GitHub token file must be non-empty")
-        if (
-            self.support_incident_github_owner != SUPPORT_INCIDENT_GITHUB_OWNER
-            or self.support_incident_github_repo != SUPPORT_INCIDENT_GITHUB_REPO
-        ):
-            raise ValueError("production support incidents must target yshishenya/crisp")
         if self.email_login_delivery_enabled:
             if self.web_login_workspace_id is None:
                 raise ValueError(
