@@ -1111,6 +1111,19 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             try loadDocumentOnQueue().items.filter { $0.ownerScope == scope }
         }
         var updatedTasks: [DesktopLocalPurgeTask] = []
+        for task in tasks where task.state == .acknowledged && task.taskType == .purgeLocalBuffers {
+            let candidates = localPurgeCandidates(for: task, items: items).filter {
+                $0.ownerScope == scope
+                    && ($0.state != .terminalDeleted || $0.retentionDecision.localArtifactsRetained)
+            }
+            let deletedIds = Set(candidates.filter { Self.localArtifactsDeleted(for: $0) }.map(\.id))
+            if !deletedIds.isEmpty {
+                try markLocalPurgeAcknowledged(itemIds: deletedIds, task: task)
+                items = try queue.sync {
+                    try loadDocumentOnQueue().items.filter { $0.ownerScope == scope }
+                }
+            }
+        }
         for task in tasks where task.state != .acknowledged {
             var candidateIdsToFinalize = Set<String>()
             var verificationOverride: DesktopLocalPurgeVerificationState?
