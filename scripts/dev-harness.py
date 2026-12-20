@@ -2190,6 +2190,31 @@ class GrafLocalAdapter:
             return False
         return bool(state) and not state.startswith("Z")
 
+    @staticmethod
+    def _parse_ps_lstart(value: str) -> Optional[dt.datetime]:
+        months = {
+            "Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
+            "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12,
+        }
+        match = re.fullmatch(
+            r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+([A-Z][a-z]{2})\s+(\d{1,2})\s+"
+            r"(\d{2}):(\d{2}):(\d{2})\s+(\d{4})",
+            value.strip(),
+        )
+        if not match or match.group(1) not in months:
+            return None
+        try:
+            return dt.datetime(
+                int(match.group(6)),
+                months[match.group(1)],
+                int(match.group(2)),
+                int(match.group(3)),
+                int(match.group(4)),
+                int(match.group(5)),
+            )
+        except ValueError:
+            return None
+
     def _pid_owned(self, record: Dict[str, Any]) -> bool:
         """Only signal a process whose command and start identity we recorded."""
         pid = record.get("pid")
@@ -2212,7 +2237,29 @@ class GrafLocalAdapter:
             ).strip()
         except (OSError, subprocess.CalledProcessError):
             return False
-        return command in observed and observed_start == start_token
+        if command not in observed:
+            return False
+        if observed_start == start_token:
+            return True
+        started_at = record.get("started_at")
+        if not isinstance(started_at, str) or not started_at:
+            return False
+        observed_local = self._parse_ps_lstart(observed_start)
+        recorded_local = self._parse_ps_lstart(start_token)
+        if observed_local is None or recorded_local is None:
+            return False
+        try:
+            parsed_started_at = dt.datetime.fromisoformat(started_at.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if parsed_started_at.tzinfo is None:
+            return False
+        recorded_utc = parsed_started_at.astimezone(dt.timezone.utc)
+        observed_utc = observed_local.astimezone(dt.timezone.utc)
+        if abs((observed_utc - recorded_utc).total_seconds()) > 2.0:
+            return False
+        offset_seconds = (recorded_local - recorded_utc.replace(tzinfo=None)).total_seconds()
+        return abs(offset_seconds) <= 14 * 3600 + 2 and abs(offset_seconds - round(offset_seconds / 900) * 900) <= 2.0
 
     def _process_start_token(self, pid: int) -> str:
         try:

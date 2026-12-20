@@ -93,16 +93,16 @@ PUBLIC_GUIDE_LASTMOD = {
 }
 PUBLIC_SEARCH_PAGES = {
     "/transcription": (
-        "Расшифровка аудио и видео в текст — ГРАФ",
-        "Как перевести запись разговора в текст: загрузка аудио и видео, расшифровка по спикерам, таймкоды и проверка результата в ГРАФ.",
+        "Расшифровка аудио и видео в текст — GRAF",
+        "Как перевести запись разговора в текст: загрузка аудио и видео, расшифровка по спикерам, таймкоды и проверка результата в GRAF.",
     ),
     "/meeting-minutes": (
-        "Протокол встречи из записи: итоги, решения и задачи — ГРАФ",
-        "Как подготовить протокол встречи из аудио или видео: выделить решения, проверить задачи и договоренности по расшифровке в ГРАФ.",
+        "Протокол встречи из записи: итоги, решения и задачи — GRAF",
+        "Как подготовить протокол встречи из аудио или видео: выделить решения, проверить задачи и договоренности по расшифровке в GRAF.",
     ),
     "/record-without-bot": (
-        "Запись и расшифровка звонков без бота — ГРАФ",
-        "Как записать онлайн-встречу без бота в списке участников, получить расшифровку по спикерам и итоги. Порядок работы и ограничения ГРАФ.",
+        "Запись и расшифровка звонков без бота — GRAF",
+        "Как записать онлайн-встречу без бота в списке участников, получить расшифровку по спикерам и итоги. Порядок работы и ограничения GRAF.",
     ),
 }
 PUBLIC_SITEMAP_PATHS = (
@@ -191,11 +191,11 @@ async def public_landing_page(
         request,
         "public/landing.html",
         db=db,
-        page_title="ГРАФ — запись и расшифровка звонков в любом приложении",
+        page_title="GRAF — запись и расшифровка звонков в любом приложении",
         analytics_path="/",
         start_url="/login?next=/meetings",
         download_url="/download",
-        social_title="ГРАФ — запись звонков в любом приложении",
+        social_title="GRAF — запись звонков в любом приложении",
         social_description="Запишите разговор без бота и получите расшифровку по спикерам, итоги и следующие действия.",
         public_offer=public_offer,
         windows_available=windows_available,
@@ -222,7 +222,7 @@ async def public_download_page(
         request,
         "public/download.html",
         db=db,
-        page_title="Скачать ГРАФ" if (windows_release or windows_store) else "Скачать ГРАФ для macOS",
+        page_title="Скачать GRAF" if (windows_release or windows_store) else "Скачать GRAF для macOS",
         analytics_path="/download",
         start_url="/login?next=/meetings",
         windows_release=windows_release,
@@ -240,7 +240,7 @@ async def public_guides(
         request,
         "public/guides.html",
         db=db,
-        page_title="Руководства по записи и итогам встреч — ГРАФ",
+        page_title="Руководства по записи и итогам встреч — GRAF",
         social_description="Практические руководства: запись встречи на Mac без бота, расшифровка и протокол с решениями и задачами. Подготовка, примеры и проверка результата.",
         guides=content_for_section(ContentSection.GUIDES),
     )
@@ -256,8 +256,8 @@ async def public_mac_meeting_guide(
         "public/mac_meeting_guide.html",
         db=db,
         related_contents=tuple(page for page in PUBLIC_CONTENT_PAGES if page.path not in (GUIDE_PATH, ZOOM_GUIDE_PATH)),
-        page_title="Как записать встречу на Mac без бота и получить итоги — ГРАФ",
-        social_description="Как проверить запись обеих сторон на Mac и получить расшифровку с итогами. Пошаговая подготовка и ограничения ГРАФ.",
+        page_title="Как записать встречу на Mac без бота и получить итоги — GRAF",
+        social_description="Как проверить запись обеих сторон на Mac и получить расшифровку с итогами. Пошаговая подготовка и ограничения GRAF.",
     )
 
 
@@ -271,7 +271,7 @@ async def public_meeting_protocol_guide(
         "public/meeting_protocol_guide.html",
         related_contents=tuple(page for page in PUBLIC_CONTENT_PAGES if page.path not in (PROTOCOL_GUIDE_PATH, ZOOM_GUIDE_PATH)),
         db=db,
-        page_title="Протокол встречи из записи: пример решений и задач — ГРАФ",
+        page_title="Протокол встречи из записи: пример решений и задач — GRAF",
         social_description="Как превратить расшифровку в протокол встречи: учебный диалог, пример решений и задач, шаблон и проверка ответственных, сроков и договоренностей.",
     )
 
@@ -286,7 +286,7 @@ async def public_transcription_quality_guide(
         "public/transcription_quality_guide.html",
         db=db,
         related_contents=tuple(page for page in PUBLIC_CONTENT_PAGES if page.path not in (QUALITY_GUIDE_PATH, ZOOM_GUIDE_PATH)),
-        page_title="Как проверить качество расшифровки встречи — ГРАФ",
+        page_title="Как проверить качество расшифровки встречи — GRAF",
         social_description="Как сверить расшифровку с записью: спикеры, имена, числа, отрицания и решения. Учебные примеры, порядок проверки и чеклист перед отправкой итогов.",
     )
 
@@ -301,8 +301,8 @@ async def public_zoom_recording_guide(
         "public/zoom_recording_guide.html",
         db=db,
         anonymous_only=True,
-        page_title="Как расшифровать запись Zoom в текст — ГРАФ",
-        social_description="Найдите запись Zoom, выберите M4A или MP4 с голосами участников и загрузите в ГРАФ. Пошаговая инструкция, проверка результата и частые ошибки.",
+        page_title="Как расшифровать запись Zoom в текст — GRAF",
+        social_description="Найдите запись Zoom, выберите M4A или MP4 с голосами участников и загрузите в GRAF. Пошаговая инструкция, проверка результата и частые ошибки.",
     )
 
 
@@ -311,7 +311,7 @@ async def public_help(request: Request) -> HTMLResponse:
     return public_template_response(
         request,
         "public/help.html",
-        page_title="Помощь с записью на Mac — ГРАФ",
+        page_title="Помощь с записью на Mac — GRAF",
         social_description="Что проверить, если в записи встречи на Mac отсутствует ваш голос или голос собеседника: источники звука, разрешения и границы диагностики.",
         help_pages=content_for_section(ContentSection.HELP),
     )
@@ -322,7 +322,7 @@ async def public_one_sided_audio_help(request: Request) -> HTMLResponse:
     return public_template_response(
         request,
         "public/one_sided_audio_help.html",
-        page_title=ONE_SIDED_AUDIO_HELP.title + " — ГРАФ",
+        page_title=ONE_SIDED_AUDIO_HELP.title + " — GRAF",
         social_description=ONE_SIDED_AUDIO_HELP.summary,
         related_contents=tuple(page for page in PUBLIC_CONTENT_PAGES if page.path != ZOOM_GUIDE_PATH),
     )
@@ -337,7 +337,7 @@ async def public_privacy_page(
         request,
         "public/privacy.html",
         db=db,
-        page_title="Политика обработки персональных данных ГРАФ",
+        page_title="Политика обработки персональных данных GRAF",
     )
 
 
@@ -350,7 +350,7 @@ async def public_cookies_page(
         request,
         "public/cookies.html",
         db=db,
-        page_title="Политика cookies ГРАФ",
+        page_title="Политика cookies GRAF",
     )
 
 
@@ -363,7 +363,7 @@ async def public_terms_page(
         request,
         "public/terms.html",
         db=db,
-        page_title="Условия использования ГРАФ",
+        page_title="Условия использования GRAF",
     )
 
 
@@ -377,7 +377,7 @@ async def public_offer_page(
         request,
         "public/offer.html",
         db=db,
-        page_title="Условия оплаты и возврата ГРАФ",
+        page_title="Условия оплаты и возврата GRAF",
         public_offer=await build_public_offer_view(db, settings),
     )
 
@@ -391,7 +391,7 @@ async def public_analytics_consent_page(
         request,
         "public/analytics_consent.html",
         db=db,
-        page_title="Как ГРАФ использует аналитику",
+        page_title="Как GRAF использует аналитику",
     )
 
 

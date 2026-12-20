@@ -30,7 +30,7 @@ def test_admin_overview_page_renders_russian_shell_without_forbidden_markers(cli
     assert "/static/cabinet/graf-logo.svg" not in response.text
     assert "/static/admin/graf-cyrillic-mic-inverted.png" not in response.text
     assert "admin-header-brand" not in response.text
-    assert 'alt="ГРАФ"' in response.text
+    assert 'alt="GRAF"' in response.text
     assert (
         'class="app-shell admin-app-shell" data-shell-scroll="contained" '
         'data-mobile-scroll="page" data-admin-shell'

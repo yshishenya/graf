@@ -404,7 +404,7 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
             item.isEnabled = model.canCheckForUpdates
         }
         menu.addItem(.separator())
-        addItem("Выйти из GRAF", action: #selector(quitApp), id: "graf.menu.quit")
+        addItem("Закрыть GRAF", action: #selector(quitApp), id: "graf.menu.quit")
     }
 
     static let menuTitleMaxWidth: CGFloat = 240

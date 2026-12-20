@@ -191,7 +191,7 @@ def test_public_landing_explains_product_and_download_path(client) -> None:
         "Собственники и руководители",
         "Фрилансеры и консультанты",
         "Продажи, HR, проекты и продукты",
-        "ГРАФ встраивается",
+        "GRAF встраивается",
         "Итоги и действия",
         "Будьте в разговоре",
     ):
@@ -209,10 +209,10 @@ def test_public_landing_explains_product_and_download_path(client) -> None:
 def test_public_landing_explains_google_calendar_data_use() -> None:
     html = render_template(
         "public/landing.html",
-        page_title="ГРАФ",
+        page_title="GRAF",
         canonical_url="https://rec.2brain.pro/",
-        social_title="ГРАФ",
-        social_description="ГРАФ",
+        social_title="GRAF",
+        social_description="GRAF",
         public_offer=PublicOfferView(),
         public_analytics={"enabled": False},
     )
@@ -226,14 +226,14 @@ def test_public_landing_explains_google_calendar_data_use() -> None:
     assert html.index('data-faq-id="storage"') < html.index(faq_marker)
     faq_item = html.split(faq_marker, 1)[1].split("</details>", 1)[0]
     for copy in (
-        "Как ГРАФ использует Google Calendar",
+        "Как GRAF использует Google Calendar",
         "только в тех календарях, которые вы выбрали",
         "ближайшие встречи",
         "напоминать о них",
         "контекст для записи",
         "не создает, не изменяет и не удаляет события",
-        "можете отключить календарь от ГРАФ",
-        "не начинает запись и не подключает ГРАФ к звонку",
+        "можете отключить календарь от GRAF",
+        "не начинает запись и не подключает GRAF к звонку",
         "Доступ для всех пользователей откроется после проверки Google",
     ):
         assert copy in faq_item
@@ -244,7 +244,7 @@ def test_public_landing_explains_google_calendar_data_use() -> None:
     structured_data = [json.loads(document) for document in parser.documents]
     faq = next(document for document in structured_data if document["@type"] == "FAQPage")
     google_calendar = next(
-        item for item in faq["mainEntity"] if item["name"] == "Как ГРАФ использует Google Calendar?"
+        item for item in faq["mainEntity"] if item["name"] == "Как GRAF использует Google Calendar?"
     )
     assert (
         "только в тех календарях, которые вы выбрали" in google_calendar["acceptedAnswer"]["text"]
@@ -256,10 +256,10 @@ def test_public_landing_and_download_present_windows_beta_and_browser_upload_cta
 
     landing_html = render_template(
         "public/landing.html",
-        page_title="ГРАФ",
+        page_title="GRAF",
         canonical_url="https://rec.2brain.pro/",
-        social_title="ГРАФ",
-        social_description="ГРАФ",
+        social_title="GRAF",
+        social_description="GRAF",
         public_offer=PublicOfferView(),
         public_analytics={"enabled": False},
     )
@@ -270,10 +270,10 @@ def test_public_landing_and_download_present_windows_beta_and_browser_upload_cta
 
     download_html = render_template(
         "public/download.html",
-        page_title="Скачать ГРАФ",
+        page_title="Скачать GRAF",
         canonical_url="https://rec.2brain.pro/download",
-        social_title="Скачать ГРАФ",
-        social_description="Скачать ГРАФ",
+        social_title="Скачать GRAF",
+        social_description="Скачать GRAF",
         start_url="/login?next=/meetings",
         windows_store=WindowsStoreRelease(store_id="9PLTQD4KRC8L"),
         public_analytics={"enabled": False, "product_activation_bridge": None},
@@ -325,10 +325,10 @@ def test_sale_ready_template_renders_exact_price_and_annual_saving() -> None:
     )
     html = render_template(
         "public/landing.html",
-        page_title="ГРАФ",
+        page_title="GRAF",
         canonical_url="https://rec.2brain.pro/",
-        social_title="ГРАФ",
-        social_description="ГРАФ",
+        social_title="GRAF",
+        social_description="GRAF",
         public_offer=offer,
         public_analytics={"enabled": False},
     )
@@ -365,10 +365,10 @@ def test_catalog_ready_template_publishes_tariff_before_payment_is_enabled() -> 
     )
     html = render_template(
         "public/landing.html",
-        page_title="ГРАФ",
+        page_title="GRAF",
         canonical_url="https://rec.2brain.pro/",
-        social_title="ГРАФ",
-        social_description="ГРАФ",
+        social_title="GRAF",
+        social_description="GRAF",
         public_offer=offer,
         public_analytics={"enabled": False},
     )
@@ -462,7 +462,7 @@ def test_public_download_handoff_is_available(client) -> None:
     response = client.get("/download")
 
     assert response.status_code == 200
-    assert "Скачать ГРАФ" in response.text
+    assert "Скачать GRAF" in response.text
     assert ">Скачать для macOS</a>" in response.text
     assert "универсальный установщик" not in response.text
     assert "Linux" not in response.text
@@ -509,7 +509,7 @@ def test_public_landing_hero_shows_a_product_illustration(client) -> None:
 
     assert response.status_code == 200
     assert response.text.count("data-hero-product") == 1
-    assert re.search(r'role="img"\s+aria-label="Иллюстрация окна ГРАФ', response.text)
+    assert re.search(r'role="img"\s+aria-label="Иллюстрация окна GRAF', response.text)
     assert "Иллюстрация, а не снимок экрана" in response.text
     for copy in ("Итоги", "Расшифровка", "Следующие действия", "Источник: 02:10"):
         assert copy in response.text
@@ -519,9 +519,9 @@ def test_public_legal_and_discovery_routes_are_available(client) -> None:
     pages = {
         "/privacy": "Политика обработки персональных данных",
         "/cookies": "Политика cookies",
-        "/terms": "Условия использования ГРАФ",
+        "/terms": "Условия использования GRAF",
         "/offer": "Условия оплаты и возврата",
-        "/analytics-consent": "Как ГРАФ использует аналитику",
+        "/analytics-consent": "Как GRAF использует аналитику",
     }
     for path, heading in pages.items():
         response = client.get(path)
@@ -563,7 +563,7 @@ def test_public_legal_copy_matches_product_and_analytics_truth(client) -> None:
         "поставщикам вычислительных ресурсов",
         "поставщикам распознавания речи",
         "могут передаваться материалы встречи, запросы и результаты обработки",
-        "ГРАФ не продает персональные данные",
+        "GRAF не продает персональные данные",
         "трансграничной передачи",
         "Данные Google Calendar",
         "доступ только для чтения",
@@ -578,7 +578,7 @@ def test_public_legal_copy_matches_product_and_analytics_truth(client) -> None:
         "передаваться поставщикам внутренней аналитики",
         "Google API Services User Data Policy",
         "Limited Use",
-        "При отдельной очистке календарного контекста ГРАФ удаляет связь с событием",
+        "При отдельной очистке календарного контекста GRAF удаляет связь с событием",
         "Название, уже присвоенное встрече, может сохраняться как название встречи",
         "не отзывает доступ на стороне Google",
         "сохраняются без автоматического удаления по возрасту",

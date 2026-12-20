@@ -99,7 +99,7 @@ enum AppMenuBuilder {
         appMenu.addItem(.separator())
         addItem(
             to: appMenu,
-            title: "Выйти из \(displayName)",
+            title: "Закрыть \(displayName)",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )

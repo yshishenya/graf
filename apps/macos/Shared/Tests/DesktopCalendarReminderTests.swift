@@ -921,7 +921,7 @@ final class DesktopCalendarReminderTests: XCTestCase {
         tray.rebuildMenu()
         XCTAssertEqual(tray.menu.items.filter { !$0.isSeparatorItem }.map(\.title),
                        ["Начать запись", "Перейти к уведомлению", "Последние уведомления",
-                        "Открыть GRAF", "Настройки…", "Выйти из GRAF"])
+                        "Открыть GRAF", "Настройки…", "Закрыть GRAF"])
         XCTAssertEqual(tray.menu.minimumWidth, 240)
         XCTAssertTrue(tray.menu.items.allSatisfy { $0.view == nil }, "Native rows retain keyboard, theme and outside-click behavior")
         tray.menu.performActionForItem(at: 0)

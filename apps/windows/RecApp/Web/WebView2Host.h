@@ -4,6 +4,7 @@
 #include "WebViewBridge.h"
 #include "RecordingDeletionBridge.h"
 #include "NativeSettingsBridge.h"
+#include "WorkspaceZoom.h"
 #include "../Shell/CalendarJoinOperation.h"
 #include "../Upload/DesktopUploadQueueService.h"
 
@@ -211,6 +212,11 @@ public:
         colorSchemeIsDark_ = isDark;
         if (preferredColorScheme_) preferredColorScheme_(isDark);
     }
+    void setWorkspaceZoom(WorkspaceZoomPreference preference) {
+        workspaceZoom_ = preference;
+        if (nativeApplyZoom_) nativeApplyZoom_();
+    }
+    [[nodiscard]] WorkspaceZoomPreference workspaceZoom() const noexcept { return workspaceZoom_; }
     // Settings pages are answered only while the document on screen is the page
     // they belong to. Without a handler nothing is installed at all, so a page
     // never asks a question this app cannot answer.
@@ -436,6 +442,8 @@ private:
     AppearanceHandler appearanceHandler_;
     std::function<void(bool)> preferredColorScheme_;
     bool colorSchemeIsDark_ = true;
+    std::function<void()> nativeApplyZoom_;
+    WorkspaceZoomPreference workspaceZoom_;
     NativeSettingsHandler nativeSettingsHandler_;
     // The value the page had to echo back. Rotated with every document that may
     // use the bridge, so a request from an older page is not answered.

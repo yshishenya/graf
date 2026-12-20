@@ -49,7 +49,7 @@ def test_content_header_is_consistent_crawlable_and_marks_section():
             active = [item for item in header.links if "aria-current" in item]
             assert len(active) == 1 and active[0]["href"] == "/guides"
             assert active[0]["aria-current"] == ("page" if path == "/guides" else "location")
-            assert header.images[0]["alt"] == "ГРАФ"
+            assert header.images[0]["alt"] == "GRAF"
             assert "content-header.css" in response.text
             assert all(attrs == {"type": "application/ld+json"} for attrs in header.scripts)
             assert not any("data-analytics" in key for item in header.links for key in item)

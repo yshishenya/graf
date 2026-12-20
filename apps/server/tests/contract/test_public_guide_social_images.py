@@ -55,12 +55,12 @@ def test_public_previews_are_pngs_on_the_canonical_origin():
             tags = parser.tags
             assert tags["twitter:card"] == card
             if path == "/":
-                assert tags["twitter:image:alt"] == "Знак приложения ГРАФ"
+                assert tags["twitter:image:alt"] == "Знак приложения GRAF"
                 assert_public_png(client, tags["twitter:image"], "graf-app-icon-dark-512.png", (512, 512), 25000)
             else:
                 assert tags["twitter:image"] == tags["og:image"]
                 assert tags["twitter:image:alt"] == tags["og:image:alt"]
-            assert "ГРАФ" in tags["og:image:alt"]
+            assert "GRAF" in tags["og:image:alt"]
             assert (tags["og:image:width"], tags["og:image:height"]) == tuple(map(str, dimensions))
             assert tags["og:image:type"] == "image/png"
             assert_public_png(client, tags["og:image"], filename, dimensions, size_limit)

@@ -24,9 +24,9 @@ def test_home_site_name_matches_visible_brand_and_configured_canonical():
         response = client.get("/?utm_source=example", headers={"host": "untrusted.example"})
     data = jsonld(response.text)
     site = [item for item in data if item.get("@type") == "WebSite"]
-    assert site == [{"@context": "https://schema.org", "@type": "WebSite", "name": "ГРАФ", "url": BASE + "/"}]
+    assert site == [{"@context": "https://schema.org", "@type": "WebSite", "name": "GRAF", "url": BASE + "/"}]
     assert {item["@type"] for item in data} == {"WebSite", "SoftwareApplication", "FAQPage"}
-    assert 'property="og:site_name" content="ГРАФ"' in response.text
+    assert 'property="og:site_name" content="GRAF"' in response.text
 
 
 @pytest.mark.parametrize("path", [GUIDE_PATH, QUALITY_GUIDE_PATH])
@@ -44,9 +44,9 @@ def test_guide_schema_matches_visible_article_and_has_no_executable_scripts(path
         "headline": heading,
         "mainEntityOfPage": BASE + path,
         "inLanguage": "ru",
-        "author": {"@type": "Organization", "name": "Редакция ГРАФ"},
+        "author": {"@type": "Organization", "name": "Редакция GRAF"},
     }
-    assert "редакция граф" in response.text.lower()
+    assert "редакция graf" in response.text.lower()
     assert breadcrumbs == {
         "@type": "BreadcrumbList",
         "itemListElement": [

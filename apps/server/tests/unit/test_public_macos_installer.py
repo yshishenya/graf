@@ -264,11 +264,11 @@ def test_the_version_cache_stays_small(tmp_path: Path) -> None:
 def _download_page(**context: object) -> str:
     return render_template(
         "public/download.html",
-        page_title="Скачать ГРАФ для macOS",
+        page_title="Скачать GRAF для macOS",
         start_url="/login?next=/meetings",
         public_analytics={},
         canonical_url="https://rec.2brain.pro/download",
-        social_title="Скачать ГРАФ",
+        social_title="Скачать GRAF",
         social_description="Приложение для записи и расшифровки встреч.",
         **context,
     )
@@ -299,4 +299,4 @@ def test_download_page_tells_the_truth_about_windows_without_soon() -> None:
     assert "Скоро" not in html
     assert "скоро" not in html
     assert "появится позже" not in html
-    assert "Скачать установщик ГРАФ для Windows" not in html
+    assert "Скачать установщик GRAF для Windows" not in html

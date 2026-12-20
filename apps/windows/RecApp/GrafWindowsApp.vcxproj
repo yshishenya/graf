@@ -88,6 +88,10 @@
   <ImportGroup Label="PropertySheets" />
   <ItemGroup>
     <ClCompile Include="AppMain.cpp" />
+    <ClCompile Include="App\GrafAppActivation.cpp" />
+    <ClCompile Include="App\GrafAppSecondaryWindows.cpp" />
+    <ClCompile Include="App\GrafAppWidgets.cpp" />
+    <ClCompile Include="Shell\WindowChrome.cpp" />
     <ClCompile Include="Core\WindowsDesktopSession.cpp" />
     <ClCompile Include="Diagnostics\MetadataSafeDiagnostics.cpp" />
     <ClCompile Include="Permissions\WindowsReadinessGate.cpp" />
@@ -143,6 +147,7 @@
     <ClCompile Include="Shell\WindowsTray.cpp" />
     <ClCompile Include="Shell\WindowsAppUpdateController.cpp" />
     <ClCompile Include="Web\WebView2Host.cpp" />
+    <ClCompile Include="Web\WorkspaceZoom.cpp" />
     <ClCompile Include="Web\RecordingDeletionBridge.cpp" />
     <ClCompile Include="Web\NativeSettingsBridge.cpp" />
     <ClCompile Include="Web\WebViewBridge.cpp" />

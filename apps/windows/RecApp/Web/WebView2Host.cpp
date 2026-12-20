@@ -600,6 +600,7 @@ struct WebView2Host::NativeExportPicker {
     std::string exportUri;
     std::unique_ptr<ExportSavePanel> panel;
     bool revoked = false;
+    bool awaitingRetryPath = false;
     bool finished = false;
     bool browserSubmitted = false;
     bool browserSettled = false;
@@ -1571,6 +1572,7 @@ void WebView2Host::closeControl(bool retainAccountStorage) noexcept {
     historyCookieObserved_ = false;
     nativeStopResponseTimer_ = {};
     preferredColorScheme_ = {};
+    nativeApplyZoom_ = {};
     userTimeAccount_ = {};
     setRuntimeState(WebRuntimeState::closed);
 }
@@ -2917,6 +2919,7 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
             core.Settings().AreHostObjectsAllowed(false);
             core.Settings().IsStatusBarEnabled(false);
             core.Settings().AreDefaultScriptDialogsEnabled(false);
+            core.Settings().IsZoomControlEnabled(false);
             // Тема страницы и тема окна обязаны совпадать: кабинет узнаёт
             // системную тему из `prefers-color-scheme`, а окно — из системной
             // настройки, и по умолчанию они расходятся.
@@ -2932,6 +2935,21 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                 }
             };
             preferredColorScheme_(colorSchemeIsDark_);
+            nativeApplyZoom_ = [this, alive, core] {
+                if (!alive->load()) return;
+                try {
+                    const auto value = workspaceZoom_.cssZoomValue();
+                    const std::string quoted = value.empty() ? "''" : "'" + value + "'";
+                    const std::string script =
+                        "(() => { const root = document.documentElement; if (root) root.style.zoom = " + quoted + "; })();";
+                    (void)core.ExecuteScriptAsync(winrt::to_hstring(script));
+                } catch (...) {
+                }
+            };
+            nativeApplyZoom_();
+            core.DOMContentLoaded([this, alive](auto const&, auto const&) {
+                if (alive->load() && nativeApplyZoom_) nativeApplyZoom_();
+            });
             core.SourceChanged([this, alive](auto const& core, auto const& args) {
                 if (!alive->load()) return;
                 try {
@@ -3233,6 +3251,7 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                                     if (current(*picker)) {
                                         const std::filesystem::path destination(*path);
                                         if (picker->work) {
+                                            picker->awaitingRetryPath = false;
                                             (void)picker->work->retryDestination(destination);
                                             return;
                                         }
@@ -3258,13 +3277,17 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                                                         }
                                                     }
                                                     selected->observeBrowserStop();
+                                                    if (selected->awaitingRetryPath && !selected->revoked) return;
                                                     if (const auto result = selected->work->result()) {
                                                         // Window destruction may pump messages before the cancel callback.
                                                         if (!selected->revoked && selected->panel &&
                                                             !selected->panel->acceptsResult()) return;
                                                         if (retryableExportSave(*result) &&
                                                             !selected->revoked && selected->panel &&
-                                                            selected->panel->retryAfter(*result)) return;
+                                                            selected->panel->retryAfter(*result)) {
+                                                            selected->awaitingRetryPath = true;
+                                                            return;
+                                                        }
                                                         selected->finished = true;
                                                         publish(*selected, *result);
                                                         const bool restoreFocus = !selected->revoked &&

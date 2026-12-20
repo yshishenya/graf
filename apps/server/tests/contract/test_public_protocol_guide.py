@@ -48,7 +48,7 @@ def test_protocol_guide_is_indexable_and_links_resolve_without_tracking():
         assert p.meta["og:url"] == p.canonical[0]
         assert p.meta["description"] == p.meta["og:description"]
         assert "учебный диалог" in p.meta["description"]
-        assert "Протокол встречи из записи: пример решений и задач — ГРАФ" in r.text
+        assert "Протокол встречи из записи: пример решений и задач — GRAF" in r.text
         assert p.h1 == 1 and p.scripts == 1
         assert "noindex" not in p.meta.get("robots", "")
         assert "noindex" not in r.headers.get("x-robots-tag", "")
@@ -75,7 +75,7 @@ def test_example_keeps_unknowns_conditions_and_plaintext_template_order():
     text = template.read_text()
     assert "диалог, участники и ситуация вымышлены" in text
     assert "Протокол составлен вручную" in text
-    assert text.index("Это не результат обработки записи в ГРАФ") < text.index('id="dialogue"')
+    assert text.index("Это не результат обработки записи в GRAF") < text.index('id="dialogue"')
     alexey = text.split('id="task-alexey"')[1].split("</div>")[0]
     irina = text.split('id="task-irina"')[1].split("</div>")[0]
     safari = text.split('id="task-safari"')[1].split("</div>")[0]
@@ -171,11 +171,11 @@ def test_guide_schema_matches_visible_article_and_navigation():
                 "mainEntityOfPage": "https://rec.2brain.pro" + path,
                 "inLanguage": "ru",
                 "dateModified": modified,
-                "author": {"@type": "Organization", "name": "Редакция ГРАФ"},
+                "author": {"@type": "Organization", "name": "Редакция GRAF"},
             }
             visible_html = re.sub(r"<script[^>]*>.*?</script>", "", html, flags=re.S)
             assert re.findall(r'<time datetime="([^"]+)">([^<]+)</time>', visible_html) == [(modified, visible_date)]
-            assert "редакция граф" in visible_html.casefold() and 'href="/guides"' in visible_html
+            assert "редакция graf" in visible_html.casefold() and 'href="/guides"' in visible_html
             assert breadcrumbs == {
                 "@type": "BreadcrumbList",
                 "itemListElement": [
