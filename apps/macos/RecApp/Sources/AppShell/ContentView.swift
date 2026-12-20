@@ -79,7 +79,11 @@ struct ContentView: View {
     @State private var meetingDetectionPrompt: MeetingDetectionPrompt?
     @State private var meetingDetectionPromptToken: UUID?
     @State private var meetingDetectionPromptRememberChoice = false
-    @State private var liveRecordingLevels = LiveRecordingLevels.inactive
+    @State private var recordingMetersModel = RecordingMetersModel()
+    private var liveRecordingLevels: LiveRecordingLevels {
+        get { recordingMetersModel.levels }
+        nonmutating set { recordingMetersModel.levels = newValue }
+    }
     @State private var localRecordingActive = false
     @State private var levelsPollInProgress = false
     @State private var uploadQueueRefreshInProgress = false
@@ -190,7 +194,7 @@ struct ContentView: View {
                 calendarPrompt: desktopCalendarPrompt,
                 meetingDetectionStatus: meetingDetectionStatus,
                 readinessStatus: effectivePermissionOnboardingStatus,
-                recordingLevels: liveRecordingLevels,
+                metersModel: recordingMetersModel,
                 recordDisabled: recordingStartInProgress || recordingStopInProgress || (permissionOperationInProgress && effectivePermissionOnboardingStatus.isReady),
                 stopDisabled: recordingStartInProgress || recordingStopInProgress,
                 pauseDisabled: recordingStartInProgress || recordingStopInProgress,

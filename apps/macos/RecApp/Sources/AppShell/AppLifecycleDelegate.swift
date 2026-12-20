@@ -88,6 +88,7 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             onUnmuteMicrophone: { [weak self] in self?.captureCommandFromTray(.resume) },
             onQuit: { NSApp.terminate(nil) },
             onUpdate: { [weak self] in self?.checkForUpdates(nil) },
+            onOpenLocalCache: { [weak self] in self?.openLocalCacheFromTray() },
             notificationHistory: { DesktopNotificationPresenter.shared.history },
             canFocusNotification: { DesktopNotificationPresenter.shared.card.isVisible },
             onFocusNotification: { DesktopNotificationPresenter.shared.focusCurrentNotification() }
@@ -502,6 +503,13 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         }
     }
 
+    func openLocalCacheFromTray() {
+        presentMainWindow(reason: "calendar_tray_storage")
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .twoBrainRecOpenLocalCacheFromTray, object: nil)
+        }
+    }
+
     @objc func checkForUpdates(_ sender: Any?) {
         guard appUpdateController.checkForUpdates(sender) else {
             presentMainWindow(reason: "update_check_unavailable")
@@ -601,4 +609,5 @@ extension Notification.Name {
     static let twoBrainRecApplicationTerminationCleanupFinished = Notification.Name("pro.2brain.graf.applicationTerminationCleanupFinished")
     static let twoBrainRecOpenSettings = Notification.Name("pro.2brain.graf.openSettings")
     static let twoBrainRecOpenMeetingsFromTray = Notification.Name("pro.2brain.graf.openMeetingsFromTray")
+    static let twoBrainRecOpenLocalCacheFromTray = Notification.Name("pro.2brain.graf.openLocalCacheFromTray")
 }

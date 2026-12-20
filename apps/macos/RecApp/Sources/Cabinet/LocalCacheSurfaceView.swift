@@ -14,6 +14,15 @@ struct LocalCacheStatusCardView: View {
     let onRefresh: () -> Void
 
     @State private var userEnabled = true
+    @State private var freeDiskSpaceLabel: String?
+
+    private static func readVolumeAvailableSpaceLabel() -> String? {
+        let homeURL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        guard let values = try? homeURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+              let bytes = values.volumeAvailableCapacityForImportantUsage,
+              bytes > 0 else { return nil }
+        return "Свободно на Mac: \(LocalCacheByteFormat.string(from: bytes))"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -47,6 +56,13 @@ struct LocalCacheStatusCardView: View {
                         budget: LocalCacheByteFormat.string(from: status.budgetBytes)
                     )
                 )
+
+                if let freeDiskSpaceLabel {
+                    Text(freeDiskSpaceLabel)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("local-cache-free-disk-space")
+                }
 
                 Text(LocalCacheCleanupCopy.cacheExplanation)
                     .font(.caption2)
@@ -123,6 +139,7 @@ struct LocalCacheStatusCardView: View {
         .accessibilityIdentifier("local-cache-status")
         .onAppear {
             userEnabled = status?.settings.userEnabled ?? true
+            freeDiskSpaceLabel = Self.readVolumeAvailableSpaceLabel()
         }
         .onChange(of: status?.settings.userEnabled) { _, value in
             if let value { userEnabled = value }
@@ -215,11 +232,13 @@ struct LocalCachePanelView: View {
     let timeZone: TimeZone
     let onRefreshStatus: () async -> LocalCacheStatusPresentation?
     let onSetAutoEvictionEnabled: (Bool) -> Void
-    let onRequestCleanup: (LocalCacheCleanupPrompt) -> Void
+    let onConfirmCleanup: (LocalCacheCleanupPrompt) async -> String?
     let onClose: () -> Void
 
     @State private var status: LocalCacheStatusPresentation?
     @State private var refreshInProgress = false
+    @State private var confirmPrompt: LocalCacheCleanupPrompt?
+    @State private var cleanupInProgress = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -261,6 +280,22 @@ struct LocalCachePanelView: View {
             if status == nil { status = initialStatus }
         }
         .task { await refresh() }
+        .sheet(item: $confirmPrompt) { prompt in
+            LocalCacheCleanupConfirmationView(
+                bytes: prompt.bytes,
+                isRunning: cleanupInProgress,
+                onConfirm: {
+                    cleanupInProgress = true
+                    Task {
+                        _ = await onConfirmCleanup(prompt)
+                        cleanupInProgress = false
+                        confirmPrompt = nil
+                        await refresh()
+                    }
+                },
+                onCancel: { confirmPrompt = nil }
+            )
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("local-cache-panel")
     }
@@ -340,9 +375,7 @@ struct LocalCachePanelView: View {
             }
             Spacer(minLength: 8)
             Button(LocalCacheCleanupCopy.actionTitle) {
-                onRequestCleanup(
-                    LocalCacheCleanupPrompt(itemID: candidate.itemID, bytes: candidate.bytes)
-                )
+                confirmPrompt = LocalCacheCleanupPrompt(itemID: candidate.itemID, bytes: candidate.bytes)
             }
             .buttonStyle(DesktopWebButtonStyle(.secondary))
             .frame(minHeight: 40)

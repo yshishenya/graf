@@ -7,14 +7,15 @@ import XCTest
 
 @MainActor
 final class CaptureControlTests: XCTestCase {
-    func testStorageWarningCopyIsInformationalOnly() {
+    func testStorageWarningCopyCoversAllNonHealthyRiskLevels() {
         XCTAssertNil(CaptureControlView.storageWarningText(for: nil))
         XCTAssertNil(CaptureControlView.storageWarningText(for: .healthy))
-        XCTAssertNil(CaptureControlView.storageWarningText(for: .critical))
-        XCTAssertNil(CaptureControlView.storageWarningText(for: .mustDegradeOrStop))
         let warning = CaptureControlView.storageWarningText(for: .warning)
-        XCTAssertNotNil(warning)
+        let critical = CaptureControlView.storageWarningText(for: .critical)
+        let stop = CaptureControlView.storageWarningText(for: .mustDegradeOrStop)
         XCTAssertTrue(warning?.contains("Запись разрешена") == true)
+        XCTAssertTrue(critical?.contains("Освободите место") == true)
+        XCTAssertTrue(stop?.contains("Недостаточно свободного места") == true)
     }
 
     func testCaptureFailedStartBlockerIsSerializable() {
@@ -501,8 +502,8 @@ final class CaptureControlTests: XCTestCase {
         XCTAssertTrue(settingsSource.contains("ForEach(filteredTargets"))
         XCTAssertTrue(settingsSource.contains("AutomaticRecordingRulePicker"))
         XCTAssertTrue(settingsSource.contains("bulkRuleBinding"))
-        XCTAssertTrue(settingsSource.contains("AutomaticRecordingRule.allCases.map"))
-        XCTAssertTrue(settingsSource.contains("NativeSettingsComboBox("))
+        XCTAssertTrue(settingsSource.contains("ForEach(AutomaticRecordingRule.allCases"))
+        XCTAssertTrue(settingsSource.contains("Picker(title, selection: pickerSelection)"))
         XCTAssertTrue(settingsSource.contains("\"Разные правила\""))
         XCTAssertTrue(settingsSource.contains("rule.displayName"))
         XCTAssertFalse(settingsSource.contains("bundleID"))

@@ -203,7 +203,6 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
     @State private var cleanupInProgress = false
     @State private var cleanupResultMessage: String?
     @State private var showsLocalCachePanel = false
-    @State private var pendingCleanupAfterPanel: LocalCacheCleanupPrompt?
     @State private var cleanupOfferableItemIDs: Set<String>?
     @ObservedObject private var controlModel = DesktopControlModel.shared
     @AccessibilityFocusState private var focusedRecordingSessionID: String?
@@ -326,6 +325,9 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
         .onChange(of: uploadQueueItems) { _, _ in
             Task { await refreshCleanupAvailability() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .twoBrainRecOpenLocalCacheFromTray)) { _ in
+            showsLocalCachePanel = true
+        }
         .sheet(item: $cleanupPrompt) { prompt in
             LocalCacheCleanupConfirmationView(
                 bytes: prompt.bytes,
@@ -336,13 +338,7 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
                 onCancel: { cleanupPrompt = nil }
             )
         }
-        .sheet(isPresented: $showsLocalCachePanel, onDismiss: {
-            guard let pending = pendingCleanupAfterPanel else { return }
-            pendingCleanupAfterPanel = nil
-            DispatchQueue.main.async {
-                cleanupPrompt = pending
-            }
-        }) {
+        .sheet(isPresented: $showsLocalCachePanel) {
             LocalCachePanelView(
                 initialStatus: localCacheStatusPresentation,
                 candidates: localCachePanelCandidates,
@@ -357,9 +353,9 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
                     onSetAutoEvictionEnabled?(enabled)
                     Task { await refreshLocalCacheStatus() }
                 },
-                onRequestCleanup: { prompt in
-                    pendingCleanupAfterPanel = prompt
-                    showsLocalCachePanel = false
+                onConfirmCleanup: { prompt in
+                    await runLocalCacheCleanup(prompt)
+                    return cleanupResultMessage
                 },
                 onClose: { showsLocalCachePanel = false }
             )

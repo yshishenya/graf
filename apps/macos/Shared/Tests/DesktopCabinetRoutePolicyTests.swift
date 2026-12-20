@@ -206,6 +206,10 @@ final class DesktopCabinetRoutePolicyTests: XCTestCase {
         XCTAssertEqual(login.reason, .allowedAuthLogin)
         XCTAssertEqual(policy.decision(for: try url("/login/email/start")).decision, .allow)
         XCTAssertEqual(policy.decision(for: try url("/login/email/verify")).decision, .allow)
+        let logout = policy.decision(for: try url("/logout"))
+        XCTAssertEqual(logout.decision, .allow)
+        XCTAssertEqual(logout.route.kind, .authLogin)
+        XCTAssertEqual(logout.reason, .allowedAuthLogin)
         for route in [
             "/api/v1/auth/callback/yandex?state=state&code=code",
             "/api/v1/auth/callback/future-provider_1?state=state&code=code"

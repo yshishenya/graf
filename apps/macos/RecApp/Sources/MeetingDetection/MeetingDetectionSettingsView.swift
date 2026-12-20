@@ -68,8 +68,18 @@ public struct MeetingDetectionSettingsView: View {
         }
     }
 
+    static func matchesAppSearch(_ text: String, query: String) -> Bool {
+        func normalized(_ value: String) -> String {
+            value.lowercased().precomposedStringWithCompatibilityMapping
+                .replacingOccurrences(of: "−", with: "-").replacingOccurrences(of: "–", with: "-")
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        let normalizedQuery = normalized(query)
+        return normalizedQuery.isEmpty || normalized(text).contains(normalizedQuery)
+    }
+
     private var filteredTargets: [MeetingTargetRegistryTarget] {
-        promptCapableTargets.filter { NativeSettingsComboBox.matchesSearch($0.displayName, query: search) }
+        promptCapableTargets.filter { Self.matchesAppSearch($0.displayName, query: search) }
     }
 
     private var content: some View {
@@ -122,12 +132,21 @@ public struct MeetingDetectionSettingsView: View {
                         }
                     }
 
-                    NativeSettingsComboBox(
-                        title: "Приложения",
-                        options: promptCapableTargets.map { .init(id: $0.id, label: $0.displayName) },
-                        placeholder: "Выберите приложение или начните вводить",
-                        filter: $search
-                    )
+                    HStack(spacing: 6) {
+                        TextField("Выберите приложение или начните вводить", text: $search)
+                            .textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Приложения")
+                        if !search.isEmpty {
+                            Button {
+                                search = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Очистить поиск")
+                        }
+                    }
                     .frame(maxWidth: 380)
                     .frame(height: 32)
                     Divider()
@@ -273,18 +292,26 @@ private struct AutomaticRecordingRulePicker: View {
         self.isDisabled = isDisabled
     }
 
+    private var pickerSelection: Binding<AutomaticRecordingRule?> {
+        Binding(
+            get: { selection },
+            set: { rule in
+                guard let rule else { return }
+                selection = rule
+            }
+        )
+    }
+
     var body: some View {
-        NativeSettingsComboBox(
-            title: title,
-            options: AutomaticRecordingRule.allCases.map { rule in
-                .init(id: rule.rawValue, label: rule.displayName)
-            },
-            selectedID: selection?.rawValue,
-            placeholder: selection?.displayName ?? "Разные правила"
-        ) { value in
-            guard let rule = AutomaticRecordingRule(rawValue: value) else { return }
-            selection = rule
+        Picker(title, selection: pickerSelection) {
+            if selection == nil {
+                Text("Разные правила").tag(nil as AutomaticRecordingRule?)
+            }
+            ForEach(AutomaticRecordingRule.allCases, id: \.self) { rule in
+                Text(rule.displayName).tag(Optional(rule))
+            }
         }
+        .labelsHidden()
         .frame(width: 172, height: 32)
         .disabled(isDisabled)
     }
@@ -360,7 +387,7 @@ public struct LocalSettingsFallbackView: View {
                     .foregroundStyle(.secondary)
                     .padding(.top, 16)
 
-                ForEach(LocalSettingsSection.allCases, id: \.rawValue) { section in
+                ForEach(LocalSettingsSection.allCases.filter(\.isAvailableLocally), id: \.rawValue) { section in
                     Button {
                         selected = section
                     } label: {

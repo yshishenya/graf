@@ -1,5 +1,13 @@
+import Combine
 import SwiftUI
 import TwoBrainRecShared
+
+@MainActor
+public final class RecordingMetersModel: ObservableObject {
+    @Published public var levels: LiveRecordingLevels = .inactive
+
+    public init() {}
+}
 
 public struct CaptureControlView: View {
     private let session: CaptureSession?
@@ -14,6 +22,7 @@ public struct CaptureControlView: View {
     private let meetingDetectionStatus: MeetingDetectionStatus?
     private let readinessStatus: DesktopPermissionOnboardingStatus
     private let recordingLevels: LiveRecordingLevels
+    private let metersModel: RecordingMetersModel?
     private let recordDisabled: Bool
     private let stopDisabled: Bool
     private let pauseDisabled: Bool
@@ -41,6 +50,7 @@ public struct CaptureControlView: View {
         meetingDetectionStatus: MeetingDetectionStatus? = nil,
         readinessStatus: DesktopPermissionOnboardingStatus = .unknown,
         recordingLevels: LiveRecordingLevels = .inactive,
+        metersModel: RecordingMetersModel? = nil,
         recordDisabled: Bool = false,
         stopDisabled: Bool = false,
         pauseDisabled: Bool = false,
@@ -66,6 +76,7 @@ public struct CaptureControlView: View {
         self.meetingDetectionStatus = meetingDetectionStatus
         self.readinessStatus = readinessStatus
         self.recordingLevels = recordingLevels
+        self.metersModel = metersModel
         self.recordDisabled = recordDisabled
         self.stopDisabled = stopDisabled
         self.pauseDisabled = pauseDisabled
@@ -265,17 +276,28 @@ public struct CaptureControlView: View {
             }
 
             if let muteTruthWarning, !muteTruthWarning.isEmpty {
-                StatusNoteView(
-                    icon: "shield.lefthalf.filled.badge.checkmark",
-                    title: "Не удалось проверить микрофон во встрече",
-                    detail: muteTruthWarning,
-                    iconColor: secondaryTextColor
-                )
-                    .accessibilityLabel(muteTruthWarning)
-                    .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.muteTruthWarning)
+                if session?.state == .paused {
+                    StatusNoteView(
+                        icon: "shield.lefthalf.filled.badge.checkmark",
+                        title: "Не удалось проверить микрофон во встрече",
+                        detail: muteTruthWarning,
+                        iconColor: secondaryTextColor
+                    )
+                        .accessibilityLabel(muteTruthWarning)
+                        .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.muteTruthWarning)
+                } else {
+                    Text(muteTruthWarning)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(muteTruthWarning)
+                        .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.muteTruthWarning)
+                }
             }
 
-            if Self.shouldShowMeters(for: recordingLevels) {
+            if let metersModel {
+                LiveRecordingMetersObservedView(meters: metersModel)
+            } else if Self.shouldShowMeters(for: recordingLevels) {
                 Divider()
 
                 LiveRecordingMetersView(
@@ -295,8 +317,16 @@ public struct CaptureControlView: View {
     }
 
     public static func storageWarningText(for risk: LocalBufferRiskState?) -> String? {
-        guard risk == .warning else { return nil }
-        return "Запись разрешена, но старые локальные записи скоро нужно будет удалить. Освободите место на Mac."
+        switch risk {
+        case .warning:
+            return "Запись разрешена, но старые локальные записи скоро нужно будет удалить. Освободите место на Mac."
+        case .critical:
+            return "На Mac почти не осталось места. Освободите место, чтобы локальные записи не прервались."
+        case .mustDegradeOrStop:
+            return "Недостаточно свободного места на Mac для безопасной записи. Освободите место перед запуском."
+        case .healthy, .none:
+            return nil
+        }
     }
 
     public static func readinessSummary(for status: DesktopPermissionOnboardingStatus) -> String? {
@@ -606,6 +636,17 @@ private struct StatusNoteView: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct LiveRecordingMetersObservedView: View {
+    @ObservedObject var meters: RecordingMetersModel
+
+    var body: some View {
+        if CaptureControlView.shouldShowMeters(for: meters.levels) {
+            Divider()
+            LiveRecordingMetersView(recordingLevels: meters.levels)
+        }
     }
 }
 

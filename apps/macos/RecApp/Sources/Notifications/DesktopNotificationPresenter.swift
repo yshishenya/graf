@@ -733,13 +733,14 @@ public struct DesktopNotificationsSettingsView: View {
             Section("Напоминания и приватность") {
                 Toggle("Напоминать о встречах", isOn: preference(\.reminders))
                 LabeledContent("Когда напоминать") {
-                    NativeSettingsComboBox(title: "Когда напоминать", options: [
-                        .init(id: "0", label: "В момент начала"), .init(id: "1", label: "За минуту"),
-                        .init(id: "5", label: "За 5 минут")
-                    ], selectedID: String(presenter.draft.offsetMinutes)) { value in
-                        guard let minutes = Int(value), [0, 1, 5].contains(minutes) else { return }
-                        preference(\.offsetMinutes).wrappedValue = minutes
-                    }.frame(width: 190, height: 32).disabled(!presenter.draft.reminders)
+                    Picker("Когда напоминать", selection: preference(\.offsetMinutes)) {
+                        Text("В момент начала").tag(0)
+                        Text("За минуту").tag(1)
+                        Text("За 5 минут").tag(5)
+                    }
+                    .labelsHidden()
+                    .frame(width: 190, height: 32)
+                    .disabled(!presenter.draft.reminders)
                 }
                 Toggle("Показывать названия встреч", isOn: preference(\.showTitles))
                 Toggle("Звук уведомлений", isOn: preference(\.sound))

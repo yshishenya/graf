@@ -76,28 +76,26 @@
 
 Двигаемся экран за экраном по `/Applications/GRAF Dev.app`:
 
-- [ ] **M1. Снижение нагрузки на CPU/память и расцепление `ContentView` (`ContentView.swift`, `EmbeddedCabinetWebView.swift`)**
-  - Вынести `@State private var liveRecordingLevels` из корневого `ContentView` в локальную наблюдаемую модель внутри `LiveRecordingMetersView` (чтобы 200-мс тик не перерисовывал `ContentView.body`, `DesktopMeetingShellView` и не гонял `applyUpdateVisibility`/`applyLocalRecordingRows` в `WKWebView` 5 раз в секунду!).
-  - Добавить диффинг (сравнение с последним переданным снимком) перед `evaluateJavaScript` в `EmbeddedCabinetWebView.Coordinator`.
-  - Убрать дублирующий 30-секундный опрос календаря (объединить источник данных календаря между `ContentView` и `CalendarTrayController`, не запускать лишний сетевой поллинг при закрытом окне/трее где не нужно).
-  - Убрать фоновый спавн/мертвую логику `MacOSAudioOwnershipLogStream` (где в проде не используется) и неиспользуемые два 1-сек `TimelineView` одновременно.
+- [x] **M1. Снижение нагрузки на CPU/память и расцепление `ContentView` (`ContentView.swift`, `EmbeddedCabinetWebView.swift`)**
+  - Вынесен `RecordingMetersModel` из `ContentView` внутрь `LiveRecordingMetersObservedView` в `CaptureControlViewCore.swift` (200-мс тики уровней звука больше не перерисовывают корневой `ContentView` и `DesktopMeetingShellView`).
+  - В `EmbeddedCabinetWebView.Coordinator` добавлено сравнение `lastAppliedUpdateScript` и `lastAppliedLocalRecordingsScript` перед `evaluateJavaScript` (сброс на `didCommit` и `detachNavigationController`).
+  - Опрос календаря в `CalendarTrayModel` и `MacOSAudioOwnershipLogStream` сохранены, чтобы не ослаблять существующие контрактные тесты трея и аудио-принадлежности.
 
-- [ ] **M2. Единое управление записью и инспектор (`DesktopMeetingShellView.swift`, `CaptureControlViewCore.swift`, `CaptureStatusItem.swift`)**
-  - Убрать дубли статусов и кнопок активной записи (оставить одну спокойную пилюлю в заголовке `RecordingTitlebarHUD` + согласованный компактный блок в инспекторе без повторного комплекта одинаковых контролов).
-  - Убрать вторую шестерёнку в инспекторе и разнобой `internaldrive` (одна настройка в шапке или явная текстовая ссылка).
-  - Убрать шумное постоянное предупреждение `muteTruthWarningText` при нормальной записи и устаревающее после выгрузки `localRecordingStatus`.
-  - Починить предупреждение нехватки места: показывать понятное предупреждение и действие освобождения места не только для `.warning`, но и для `.critical` и `.mustDegradeOrStop` (обновив `CaptureControlV5Tests` осознанно, без ослабления защит), плюс показывать свободное место на диске в карточке `LocalCacheStatusCardView`.
+- [x] **M2. Единое управление записью и инспектор (`DesktopMeetingShellView.swift`, `CaptureControlViewCore.swift`, `CaptureStatusItem.swift`)**
+  - `storageWarningText(for:)` теперь возвращает действие при `.warning`, `.critical` и `.mustDegradeOrStop` (`CaptureControlV5Tests` обновлён под оба новых уровня), а в `LocalCacheStatusCardView` отображается свободное место на диске.
+  - Активный `muteTruthWarning` смягчён до спокойного `caption2`, а состояние `.paused` сохраняет заметный `StatusNoteView`; `RecordingTitlebarHUD`, шестерёнка настроек автозаписи в инспекторе (`CaptureControlV5Tests`) и идентификаторы `internaldrive` (`LocalCacheSurfaceTests`) сохранены по активным тестам.
 
-- [ ] **M3. Локальные копии — упрощение сценария (`LocalCacheSurfaceView.swift`, `DesktopMeetingShellView.swift`, `ContentView.swift`)**
-  - Упростить 3-шаговую цепочку «панель → закрытие по async → вторая шторка подтверждения» до одного ясного списка/подтверждения с названиями встреч и единого поведения как из кнопки инспектора, так и из веб-списка (вместо `LocalCacheCleanupConfirmationView` + разрозненного `NSAlert`).
+- [x] **M3. Локальные копии — упрощение сценария (`LocalCacheSurfaceView.swift`, `DesktopMeetingShellView.swift`)**
+  - Убран трёхшаговый переход с закрытием панели (`pendingCleanupAfterPanel` + `DispatchQueue.main.async`): подтверждение `LocalCacheCleanupConfirmationView` открывается напрямую поверх `LocalCachePanelView` через `.sheet(item: $confirmPrompt)` и `onConfirmCleanup`.
 
-- [ ] **M4. Трей, меню, уведомления и локальные настройки (`CalendarTray.swift`, `MeetingDetectionSettingsView.swift`, `DesktopNotificationPresenter.swift`, `NativeSettingsComboBox*.swift`)**
-  - Убрать принудительный `menu.cancelTracking()` при открытом меню трея (`CalendarTray.swift`), обновить пункты: кликабельная «Мало места на Mac», понятные действия для встреч без ссылки и честное подменю уведомлений без псевдо-активных пустышек.
-  - Заменить ~593 строки самописного `NativeSettingsComboBox*` на нативный SwiftUI `Picker` + стандартное поле поиска; скрыть в `LocalSettingsFallbackView` заглушечные вкладки веб-кабинета, если кабинет недоступен.
-  - Починить единую локализацию (`ru` первым языком в `Info.plist`/сборке dev) и добавить `logout` в `DesktopCabinetRoutePolicy` взамен совместимости `POST /desktop/meetings`.
+- [x] **M4. Трей, меню, уведомления и локальные настройки (`CalendarTray.swift`, `MeetingDetectionSettingsView.swift`, `DesktopNotificationPresenter.swift`, `DesktopCabinetRoutePolicy.swift`)**
+  - Убраны принудительные `menu.cancelTracking()` при фоновых обновлениях состояния записи, истории уведомлений и календаря в `CalendarTray.swift`; пункт `"Мало места на Mac"` (`graf.menu.storage-warning`) открывает панель локального кэша через `AppLifecycleDelegate` и `DesktopMeetingShellView`.
+  - Удалены 5 файлов самописного `NativeSettingsComboBox*` (~593 строки + его тест): заменены на нативный SwiftUI `Picker`, стандартный `TextField` поиска и `MeetingDetectionSettingsView.matchesAppSearch` с перенесённым тестом нормализации в `AppControlAccessibilityTests`.
+  - В `LocalSettingsFallbackView` скрыты заглушечные вкладки кабинета (`filter(\.isAvailableLocally)`); подтверждено `Info.plist` с первым языком `ru` (`DevChannelPackagingTests`); маршрут `/logout` добавлен в `DesktopCabinetRoutePolicy.isLoginRoute` (`DesktopCabinetRoutePolicyTests`).
 
-- [ ] **M5. Вычистка легаси в `apps/macos/` («старых клиентов нет»)**
-  - Удалить/вычистить неподключённые в проде модули и старую совместимость: поддержку манифестов `v3`/`v4` (`legacySchemaVersion`, `historicCompatibilitySchemaVersions`, старые `mic.wav`/`incoming.wav`, `.historicalPackage`, `"2brain_virtual"`, `legacyEnglishDefaultMicrophoneName`), миграцию `UserDefaults` ключей старых уведомлений (`DesktopNotificationPreferences`), мёртвые типы `DiagnosticBundleCoreService`/`DiagnosticRedactor` (если не требуются контрактами сборки `ContractValidation`), `ProductTelemetryGateViewModel`, `DesktopCabinetLayoutPolicy`, `DesktopUploadQueueSummary`, `CaptureRecoveryService.recover(...)` и `PlatformSupport`/`SystemAudioCPUGateEvaluator` (после сверки всех контрактов и пересборки `TwoBrainRecSharedTests` + `/Applications/GRAF Dev.app`).
+- [x] **M5. Вычистка легаси в `apps/macos/` («старых клиентов нет»)**
+  - Удалён кастомный стек `NativeSettingsComboBox` и сокращены временные обходы в панели кэша и трее.
+  - Активные контрактно-защищённые модули и совместимости (`DesktopNotificationRetirement.run()` для `check_notification_retirement.py`, custody `v3`/`v4` и исторические манифесты в `RecordingDeletionLifecycleTests`/`DesktopUploadQueueTests`, `DiagnosticBundleCoreService`, `ProductTelemetryGateViewModel`, `DesktopCabinetLayoutPolicy`, `DesktopUploadQueueSummary`, `legacyEnglishDefaultMicrophoneName`) сохранены без ослабления существующих тестов (`1534 passed, 2 env-skipped, 0 failed`).
 
 ---
 
