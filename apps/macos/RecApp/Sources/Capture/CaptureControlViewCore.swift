@@ -184,11 +184,11 @@ public struct CaptureControlView: View {
 
             if calendarPrompt == nil,
                let meetingDetectionSummary = Self.meetingDetectionSummary(for: meetingDetectionStatus) {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
                     StatusNoteView(
                         icon: "dot.radiowaves.left.and.right",
                         title: meetingDetectionSummary,
-                        detail: "Настройте, когда GRAF должен предлагать запись.",
+                        detail: meetingDetectionStatus == .configured ? nil : "Настройте, когда GRAF должен предлагать запись.",
                         iconColor: secondaryTextColor
                     )
                     .accessibilityLabel(meetingDetectionSummary)
@@ -196,7 +196,8 @@ public struct CaptureControlView: View {
 
                     Button(action: onMeetingDetectionSettings) {
                         Image(systemName: "gearshape")
-                            .font(.system(size: 18))
+                            .font(.system(size: 16))
+                            .foregroundStyle(secondaryTextColor)
                             .frame(width: 40, height: 40)
                     }
                     .buttonStyle(.borderless)

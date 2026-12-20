@@ -372,7 +372,7 @@ def test_list_shell_renders_dense_controls_without_marketing_copy() -> None:
     assert 'aria-label="Сортировка: Недавно обновленные"' in page
     assert 'value="updated_desc" selected>Недавно обновленные</option>' in page
     css = _cabinet_css()
-    assert ".desktop-embedded .cabinet-workspace {\n  width: min(100%, 1240px);\n  max-width: none;\n  margin-inline: auto;\n}" in css
+    assert ".desktop-embedded .cabinet-workspace {\n  width: min(100%, 980px);\n  max-width: none;\n  margin-inline: auto;\n}" in css
     # Список встреч занимает ту же колонку, что календарь и топбар.
     assert (
         ".list-card.cabinet-card {\n  max-width: none;\n  border-color: var(--line-soft);"

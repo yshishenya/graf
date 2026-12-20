@@ -1744,10 +1744,10 @@ h1 { margin: 0; font-size: var(--font-size-page-title); line-height: 1.15; lette
 .calendar-home-upcoming__row {
   display: grid;
   grid-template-columns: 108px minmax(0, 1fr) auto;
-  gap: 12px;
+  gap: 10px;
   align-items: center;
-  min-height: 48px;
-  padding: 7px 14px;
+  min-height: 40px;
+  padding: 5px 14px;
   border-bottom: 1px solid var(--line-soft);
 }
 .calendar-home-upcoming__row > time { color: var(--muted); font-size: var(--font-size-helper); font-variant-numeric: tabular-nums; }
@@ -5189,7 +5189,7 @@ html[data-cabinet-js="ready"] .app-shell[data-cabinet-shell]:not(.is-rail-pinned
 
 .cabinet-workspace,
 .desktop-embedded .cabinet-workspace {
-  width: min(100%, 1240px);
+  width: min(100%, 980px);
   max-width: none;
   margin-inline: auto;
 }
@@ -5298,7 +5298,7 @@ html[data-cabinet-js="ready"] .app-shell[data-cabinet-shell]:not(.is-rail-pinned
   margin: 0;
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-soft);
   border-radius: var(--radius-card);
   background: var(--surface);
 }

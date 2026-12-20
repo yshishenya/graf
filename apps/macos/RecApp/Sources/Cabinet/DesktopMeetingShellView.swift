@@ -927,6 +927,7 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
                         } label: {
                             Label(LocalCacheCleanupCopy.cacheTitle, systemImage: "internaldrive")
                                 .labelStyle(.iconOnly)
+                                .foregroundStyle(DesktopDesignTokens.muted)
                         }
                         .buttonStyle(.borderless)
                         .frame(
@@ -939,6 +940,7 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
                         Button(action: onOpenSettings) {
                             Label(DesktopMeetingShellChrome.settingsRailLabel, systemImage: "gearshape")
                                 .labelStyle(.iconOnly)
+                                .foregroundStyle(DesktopDesignTokens.muted)
                         }
                         .buttonStyle(.borderless)
                         .frame(
@@ -1099,7 +1101,9 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
     }
 
     private var hasInspectorAttention: Bool {
-        hasActionableCaptureProblem || attentionCustodyItemCount > 0
+        // Не открываем 308pt панель автоматически из-за прошлых локальных записей:
+        // на свёрнутой 52pt рейке уже есть заметный жёлтый счётчик.
+        hasActionableCaptureProblem
     }
 
     private func toggleInspector() {
