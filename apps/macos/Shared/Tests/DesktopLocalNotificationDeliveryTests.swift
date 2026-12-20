@@ -954,6 +954,36 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
         var confSnap = DesktopControlSnapshot(); confSnap.uploadItems = [confirmed]
         XCTAssertTrue(DesktopLocalNotificationIncident.incidents(in: confSnap, now: now).isEmpty)
 
+        // Open deletion operations suppress attention alerts while serverTruth.deletionState is nil or "none".
+        let scope = try RecordingDeletionScope(
+            serverOrigin: "https://example.test", workspaceID: "ws-1", actorUserID: "user-1"
+        )
+        let baseOp = try RecordingDeletionOperation(
+            scope: scope, target: .ownOrigin("del-op-dir"), requestedAt: now.addingTimeInterval(-10)
+        )
+        for deletionState in [String?.none, "none"] {
+            for phase in [RecordingDeletionPhase.queued, .sending, .resolving] {
+                var item = custodyFixtureQueueItem(id: "op-\(phase.rawValue)", state: .uploaded, updatedAt: now)
+                item.syncConflictState = .authRequired
+                item.serverTruth.deletionState = deletionState
+                item.deletionOperation = baseOp.applying(phase, at: now)
+                var snap = DesktopControlSnapshot(); snap.uploadItems = [item]
+                XCTAssertTrue(DesktopLocalNotificationIncident.incidents(in: snap, now: now).isEmpty, "\(phase.rawValue)/\(deletionState ?? "nil")")
+            }
+            var rejected = custodyFixtureQueueItem(id: "op-rejected", state: .uploaded, updatedAt: now)
+            rejected.syncConflictState = .authRequired
+            rejected.serverTruth.deletionState = deletionState
+            rejected.deletionOperation = baseOp.applying(.rejected, at: now)
+            var rejectedSnap = DesktopControlSnapshot(); rejectedSnap.uploadItems = [rejected]
+            XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: rejectedSnap, now: now).map(\.sessionID), [rejected.sessionId])
+        }
+        var serverFailedWithOp = custodyFixtureQueueItem(id: "op-srv-fail", state: .uploaded, updatedAt: now)
+        serverFailedWithOp.syncConflictState = .authRequired
+        serverFailedWithOp.serverTruth.deletionState = "terminal_failed"
+        serverFailedWithOp.deletionOperation = baseOp.applying(.queued, at: now)
+        var serverFailedSnap = DesktopControlSnapshot(); serverFailedSnap.uploadItems = [serverFailedWithOp]
+        XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: serverFailedSnap, now: now).map(\.sessionID), [serverFailedWithOp.sessionId])
+
         // Failed, blocked, unverified, empty, or unknown deletion states must still alert.
         for state in ["retryable_failed", "terminal_failed", "policy_blocked", "post_egress_limit", "local_purge_unverified", "unknown", "", "future_deletion_state"] {
             var item = custodyFixtureQueueItem(id: "bad-\(state)", state: .uploaded, updatedAt: now)

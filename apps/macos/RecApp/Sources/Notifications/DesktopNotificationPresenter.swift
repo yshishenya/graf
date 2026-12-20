@@ -24,12 +24,21 @@ struct DesktopLocalNotificationIncident {
         if let reason = item.failureReason, localPurgeFailureReasons.contains(reason) {
             return false
         }
-        if let deletion = item.serverTruth.deletionState {
+        if let deletion = item.serverTruth.deletionState, deletion != "none" {
             return benignDeletionStates.contains(deletion)
         }
-        return item.syncConflictState == .serverMeetingDeleted ||
-            (item.deletionOperation?.phase.isAccepted == true &&
-             item.deletionOperation?.receipt?.receiptType == .meetingDeletion)
+        if item.syncConflictState == .serverMeetingDeleted { return true }
+        if let operation = item.deletionOperation {
+            switch operation.phase {
+            case .queued, .sending, .resolving:
+                return true
+            case .accepted, .verified:
+                return operation.receipt?.receiptType == .meetingDeletion
+            case .rejected:
+                return false
+            }
+        }
+        return false
     }
 
     static func incidents(in snapshot: DesktopControlSnapshot, now: Date) -> [Self] {
