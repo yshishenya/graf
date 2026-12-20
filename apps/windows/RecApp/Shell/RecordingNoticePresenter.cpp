@@ -35,6 +35,12 @@ constexpr UINT_PTR kAnimTimer = 2;
 constexpr double kEnterDurationMs = 400.0;
 constexpr double kExitDurationMs = 320.0;
 
+bool highContrast() {
+    HIGHCONTRASTW value{}; value.cbSize = sizeof(value);
+    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(value), &value, 0) &&
+        (value.dwFlags & HCF_HIGHCONTRASTON);
+}
+
 // Cubic bezier ease-in-out (0.42, 0, 0.58, 1) matching Krisp 3.20.9 slide curve.
 double easeInOut(double t) {
     t = std::clamp(t, 0.0, 1.0);
@@ -568,11 +574,6 @@ std::optional<NoticePlacement> RecordingNoticePresenter::place(NoticeRect work, 
 
 #ifdef _WIN32
 namespace {
-bool highContrast() {
-    HIGHCONTRASTW value{}; value.cbSize = sizeof(value);
-    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(value), &value, 0) &&
-        (value.dwFlags & HCF_HIGHCONTRASTON);
-}
 COLORREF background(HWND window) {
     return highContrast() ? GetSysColor(COLOR_WINDOW) : GetPropW(window, kDark) ? RGB(28, 31, 32) : RGB(254, 254, 254);
 }
