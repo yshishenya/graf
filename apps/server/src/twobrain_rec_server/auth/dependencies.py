@@ -364,10 +364,7 @@ async def _principal_from_session_token(request: Request, token: str) -> Authent
                 rejected_device.status == "revoked" or rejected_device.registration_state == "revoked"))
             raise ProblemDetail(status=403, code="device_revoked" if revoked else "device_untrusted",
                                 title="Session device is unavailable")
-        # The legacy desktop POST is a logout alias, not a meeting operation.
-        logout_request = request.method == "POST" and request.url.path in {
-            "/logout", "/desktop/meetings",
-        }
+        logout_request = request.method == "POST" and request.url.path == "/logout"
         await db.commit()
         if not logout_request:
             # Scope/device dependencies may still reject this request. Renew only

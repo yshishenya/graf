@@ -251,7 +251,7 @@ int main() {
     assert(!emptyPolicy.setAllPreferences(P::always));
     assert(WindowsTargetDetector::snapshot(empty).status == TargetDetectionStatus::noVerifiedTargets);
     assert(automaticRecordingPreferenceLabel(P::always) == "Всегда");
-    assert(automaticRecordingPreferenceLabel(P::ask) == "Спрашивать");
+    assert(automaticRecordingPreferenceLabel(P::ask) == "Записывать после отсчета");
     assert(automaticRecordingPreferenceLabel(P::never) == "Никогда");
     return 0;
 }

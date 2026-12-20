@@ -192,7 +192,7 @@ def test_registry_repeated_304_delivers_committed_deadline(client):
         assert int(response.headers["X-GRAF-Auth-Expires-At"]) == int(deadline(client, session_id).timestamp())
 
 
-@pytest.mark.parametrize("path", ["/logout", "/desktop/meetings"])
+@pytest.mark.parametrize("path", ["/logout"])
 def test_logout_does_not_renew_and_late_token_remains_rejected(client, path):
     from twobrain_rec_server.auth.csrf import issue_csrf_token
 
@@ -200,6 +200,8 @@ def test_logout_does_not_renew_and_late_token_remains_rejected(client, path):
     expires = deadline(client, session_id)
     csrf = issue_csrf_token(session_id=session_id, secret=client.app.state.web_csrf_secret)
     headers = {"Cookie": f"{AUTH_SESSION_COOKIE_NAME}={TOKEN}", "X-CSRF-Token": csrf}
+    retired = client.post("/desktop/meetings", headers=headers, follow_redirects=False)
+    assert retired.status_code == 405
     response = client.post(path, headers=headers, follow_redirects=False)
     assert response.status_code == 303
     assert "Max-Age=0" in response.headers["set-cookie"]

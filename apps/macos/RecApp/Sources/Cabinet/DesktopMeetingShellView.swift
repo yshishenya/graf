@@ -326,6 +326,7 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
             Task { await refreshCleanupAvailability() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .twoBrainRecOpenLocalCacheFromTray)) { _ in
+            Task { await refreshCleanupAvailability() }
             showsLocalCachePanel = true
         }
         .sheet(item: $cleanupPrompt) { prompt in
@@ -354,8 +355,7 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
                     Task { await refreshLocalCacheStatus() }
                 },
                 onConfirmCleanup: { prompt in
-                    await runLocalCacheCleanup(prompt)
-                    return cleanupResultMessage
+                    await runLocalCacheCleanup(prompt, publishBanner: false)
                 },
                 onClose: { showsLocalCachePanel = false }
             )
@@ -654,15 +654,23 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
     }
 
     @MainActor
-    private func runLocalCacheCleanup(_ prompt: LocalCacheCleanupPrompt) async {
-        guard let onFreeLocalSpace, !cleanupInProgress else { return }
+    @discardableResult
+    private func runLocalCacheCleanup(
+        _ prompt: LocalCacheCleanupPrompt,
+        publishBanner: Bool = true
+    ) async -> String? {
+        guard let onFreeLocalSpace, !cleanupInProgress else { return nil }
         cleanupInProgress = true
         let outcome = await onFreeLocalSpace(prompt.itemID)
         cleanupInProgress = false
         cleanupPrompt = nil
-        cleanupResultMessage = LocalCacheCleanupCopy.outcomeMessage(outcome)
+        let message = LocalCacheCleanupCopy.outcomeMessage(outcome)
+        if publishBanner {
+            cleanupResultMessage = message
+        }
         await refreshLocalCacheStatus()
         await refreshCleanupAvailability()
+        return message
     }
 
     private func localRecordingTitle(for item: DesktopUploadQueueItem) -> String {
@@ -1073,7 +1081,7 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
 
     private var hasInspectorAttention: Bool {
         // Не открываем 308pt панель автоматически из-за прошлых локальных записей:
-        // на свёрнутой 52pt рейке уже есть заметный жёлтый счётчик.
+        // на свернутой 52pt рейке уже есть заметный желтый счетчик.
         hasActionableCaptureProblem
     }
 

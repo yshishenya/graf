@@ -294,7 +294,7 @@
       initSpeakerNameForms();
       initPlaybackRecoveryPolling();
     } catch (error) {
-      if (controller.signal.aborted || error?.name === "AbortError" || !isCurrentDetail()) return;
+      if (controller?.signal?.aborted || error?.name === "AbortError" || !isCurrentDetail()) return;
       showPlaybackRecoveryNotice(detail);
       return;
     } finally {

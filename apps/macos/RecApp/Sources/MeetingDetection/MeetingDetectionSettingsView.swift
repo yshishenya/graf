@@ -144,7 +144,7 @@ public struct MeetingDetectionSettingsView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .frame(minWidth: 28, minHeight: 28)
+                            .frame(minWidth: 36, minHeight: 36)
                             .contentShape(Rectangle())
                             .accessibilityLabel("Очистить поиск")
                         }
@@ -314,7 +314,7 @@ private struct AutomaticRecordingRulePicker: View {
             }
         }
         .labelsHidden()
-        .frame(width: 172, height: 32)
+        .frame(width: 220, height: 32)
         .disabled(isDisabled)
     }
 }

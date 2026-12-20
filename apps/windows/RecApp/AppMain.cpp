@@ -265,8 +265,9 @@ void refreshShellPalette(bool isDark, bool force = false) {
     // Пересборка 24 кистей пропускается на 250-мс тиках, пока тема и режим
     // высокой контрастности не изменились.
     const auto contrastColor = [](std::wstring_view key) {
-        // Полоса записи — состояние, а не оформление: остаётся цветом окна.
-        if (key.find(L"RecordingStrip") != std::wstring_view::npos) return COLOR_WINDOW;
+        // В высокой контрастности полоса записи рисует белый текст (`GrafAccentForegroundBrush` -> COLOR_HIGHLIGHTTEXT)
+        // поверх выделенного акцента `COLOR_HIGHLIGHT`.
+        if (key.find(L"RecordingStrip") != std::wstring_view::npos) return COLOR_HIGHLIGHT;
         // Текст обязан быть виден на окне: system colors дают его иначе невидимым.
         if (key.find(L"TextBrush") != std::wstring_view::npos) return COLOR_WINDOWTEXT;
         if (key.find(L"Stroke") != std::wstring_view::npos ||
@@ -2767,14 +2768,11 @@ private:
                     quitDialogOpen_ = false;
                     try {
                         if (operation.GetResults() == ContentDialogResult::Primary) requestExit();
-                    } catch (...) {
-                        requestExit();
-                    }
+                    } catch (...) {}
                 });
             });
         } catch (...) {
             quitDialogOpen_ = false;
-            requestExit();
         }
     }
 

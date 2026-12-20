@@ -292,7 +292,6 @@
       if (domChanged) {
         initCalendarSettings();
         initSettingsFormState();
-        window.GRAFSettings?.init?.();
       }
       document.querySelectorAll("[data-calendar-refresh-status]").forEach((status) => { status.hidden = true; });
     } catch (_) {

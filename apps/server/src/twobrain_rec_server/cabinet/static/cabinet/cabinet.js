@@ -6760,7 +6760,6 @@
       if (domChanged) {
         initCalendarSettings();
         initSettingsFormState();
-        window.GRAFSettings?.init?.();
       }
       document.querySelectorAll("[data-calendar-refresh-status]").forEach((status) => { status.hidden = true; });
     } catch (_) {
@@ -8606,7 +8605,7 @@
       initSpeakerNameForms();
       initPlaybackRecoveryPolling();
     } catch (error) {
-      if (controller.signal.aborted || error?.name === "AbortError" || !isCurrentDetail()) return;
+      if (controller?.signal?.aborted || error?.name === "AbortError" || !isCurrentDetail()) return;
       showPlaybackRecoveryNotice(detail);
       return;
     } finally {
