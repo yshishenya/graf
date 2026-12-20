@@ -10,7 +10,7 @@
         <h3 class="sharing-block__title" id="sharing-who-title-{{ meeting_id }}">Кто видит</h3>
         <form data-sharing-invite-form class="sharing-invitation-form">
           <div class="share-recipient-row"><input id="sharing-person-{{ meeting_id }}" type="text" name="invitee" autocomplete="off" spellcheck="false" placeholder="Email или имя…" aria-label="Кого пригласить" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="sharing-people-{{ meeting_id }}" data-sharing-person><button class="sharing-add-person-button" type="submit">Пригласить</button></div>
-          <div class="sharing-invite-inline">
+          <div class="sharing-recipient-inline">
             <label class="sharing-invitation-role"><span aria-hidden="true">Права</span><select data-sharing-invite-role aria-label="Права при приглашении" aria-describedby="sharing-invite-description-{{ meeting_id }}"><option value="viewer" selected>Просмотр встречи</option><option value="summary">Только итоги</option><option value="commenter">Комментирование</option><option value="editor">Редактирование</option></select></label>
             <label class="sharing-options__check"><input type="checkbox" data-sharing-invite-export> Разрешить скачивание</label>
           </div>

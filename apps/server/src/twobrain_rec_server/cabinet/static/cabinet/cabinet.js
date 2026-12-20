@@ -5683,25 +5683,82 @@
           setStatus(templateErrorCopy(requestError instanceof Error ? requestError.message : ""));
         }
       };
+      const menuIconSvg = (kind) => {
+        const paths = {
+          edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+          copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+          default: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
+          hide: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="m1 1 22 22"/>',
+          delete: '<path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+          lock: '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+          doc: '<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8l6 6v12a2 2 0 0 1-2 2z"/><path d="M14 2v6h6"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>'
+        };
+        const span = document.createElement("span");
+        span.innerHTML = `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[kind] || ""}</svg>`;
+        return span.firstElementChild;
+      };
+      const syncDefaultBadges = (activeKey) => {
+        settings.querySelectorAll(".summary-template-row[data-template-key]").forEach((card) => {
+          const isDefault = Boolean(activeKey) && card.dataset.templateKey === activeKey;
+          const badge = card.querySelector("[data-summary-default-badge]");
+          if (badge) badge.hidden = !isDefault;
+          const setDefaultBtn = card.querySelector("[data-summary-template-set-default]");
+          if (setDefaultBtn) setDefaultBtn.hidden = !canManageDefault || isDefault;
+        });
+      };
+      const setTemplateAsDefault = (templateKey) => {
+        if (!defaultSelect || !canManageDefault || !templateKey) return;
+        defaultSelect.value = templateKey;
+        settingsCombos.get(defaultSelect)?.sync();
+        syncDefaultBadges(templateKey);
+        defaultQueue?.edit({ template_key: templateKey });
+      };
       const renderTemplates = (templates) => {
         if (!list) return;
         if (!templates.length) {
-          const empty = document.createElement("p");
-          empty.className = "muted";
-          empty.textContent = "Личных форматов пока нет.";
-          list.replaceChildren(empty);
+          list.replaceChildren();
           return;
         }
         list.replaceChildren(...templates.map((template) => {
           const row = document.createElement("article");
           row.className = "summary-template-row";
+          if (template.template_key) row.dataset.templateKey = String(template.template_key);
           const copy = document.createElement("div");
+          copy.className = "summary-template-row__body settings-list-item__content";
+          const head = document.createElement("span");
+          head.className = "summary-template-row__head";
+          const iconWrap = document.createElement("span");
+          iconWrap.className = "summary-template-row__icon";
+          iconWrap.dataset.formatTone = "personal";
+          iconWrap.setAttribute("aria-hidden", "true");
+          iconWrap.append(menuIconSvg("doc"));
           const name = document.createElement("strong");
+          name.className = "settings-list-item__title";
           const purpose = document.createElement("span");
           purpose.className = "settings-list-item__desc";
           name.textContent = template.name;
           purpose.textContent = template.purpose;
-          copy.append(name, purpose);
+          head.append(iconWrap, name);
+          copy.append(head, purpose);
+
+          const footer = document.createElement("div");
+          footer.className = "summary-template-row__footer";
+          const scope = document.createElement("span");
+          scope.className = "summary-template-row__scope";
+          const scopeText = document.createElement("span");
+          scopeText.textContent = "Личный";
+          scope.append(menuIconSvg("lock"), scopeText);
+
+          const end = document.createElement("span");
+          end.className = "summary-template-row__end";
+          const defaultBadge = document.createElement("span");
+          defaultBadge.className = "summary-template-default-badge";
+          defaultBadge.dataset.summaryDefaultBadge = "";
+          defaultBadge.hidden = !defaultSelect || defaultSelect.value !== template.template_key;
+          const badgeLabel = document.createElement("span");
+          badgeLabel.textContent = "По умолчанию";
+          defaultBadge.append(menuIconSvg("default"), badgeLabel);
+
           const actions = document.createElement("details");
           actions.className = "summary-template-actions";
           const summary = document.createElement("summary");
@@ -5710,32 +5767,50 @@
           }
           summary.textContent = "⋯";
           summary.setAttribute("aria-label", `Действия с форматом «${template.name}»`);
-          actions.append(summary);
+          const menu = document.createElement("div");
+          menu.className = "summary-template-actions__menu";
+          actions.append(summary, menu);
           [
-            ["Изменить", () => openEditor(summary, template)],
-            ["Копировать", () => mutateTemplate(template, "duplicate")],
-            ["Скрыть", () => mutateTemplate(template, "archive")],
-            ["Удалить", () => mutateTemplate(template, "delete")]
-          ].forEach(([text, handler]) => {
+            ["Изменить", "edit", () => openEditor(summary, template), false, false],
+            ["Копировать", "copy", () => mutateTemplate(template, "duplicate"), false, false],
+            ["Сделать по умолчанию", "default", () => setTemplateAsDefault(template.template_key), false, true],
+            ["Скрыть", "hide", () => mutateTemplate(template, "archive"), false, false],
+            ["Удалить", "delete", () => mutateTemplate(template, "delete"), true, false]
+          ].forEach(([text, iconKind, handler, isDanger, isSetDefault]) => {
+            if (isDanger) {
+              const sep = document.createElement("div");
+              sep.className = "summary-template-actions__sep";
+              sep.setAttribute("role", "separator");
+              menu.append(sep);
+            }
             const button = document.createElement("button");
             button.type = "button";
-            button.className = "button quiet";
-            button.textContent = text;
+            button.className = isDanger ? "button quiet summary-template-actions__delete" : "button quiet";
+            if (isSetDefault) {
+              button.dataset.summaryTemplateSetDefault = "";
+              button.hidden = !canManageDefault || Boolean(defaultSelect && defaultSelect.value === template.template_key);
+            }
+            const labelSpan = document.createElement("span");
+            labelSpan.textContent = text;
+            button.append(menuIconSvg(iconKind), labelSpan);
             button.addEventListener("click", () => {
               const hadFocus = actions.contains(document.activeElement);
               actions.open = false;
               if (hadFocus) summary.focus({ preventScroll: true });
               handler();
             });
-            actions.append(button);
+            menu.append(button);
           });
           actions.addEventListener("toggle", () => {
             if (!actions.open) return;
-            list.querySelectorAll(".summary-template-actions[open]").forEach((peer) => {
+            settings.querySelectorAll(".summary-template-actions[open]").forEach((peer) => {
               if (peer !== actions) peer.open = false;
             });
           });
-          row.append(copy, actions);
+          copy.addEventListener("click", () => openEditor(summary, template));
+          end.append(defaultBadge, actions);
+          footer.append(scope, end);
+          row.append(copy, footer);
           return row;
         }));
       };
@@ -5780,7 +5855,7 @@
             if(!defaultQueue) {
               defaultQueue=window.GRAFSettings.create(defaultEndpoint, {
                 initial:{template_key:payload.default_template_key},
-                render(state,message,values){defaultSelect.value=values.template_key;settingsCombos.get(defaultSelect)?.sync();showSaveStatus(status,defaultQueue,state,message);},
+                render(state,message,values){defaultSelect.value=values.template_key;settingsCombos.get(defaultSelect)?.sync();syncDefaultBadges(values.template_key);showSaveStatus(status,defaultQueue,state,message);},
                 async save(fields,values){
                   const option=Array.from(defaultSelect.options).find(o=>o.value===values.template_key);
                   const result=await request(defaultEndpoint,'PUT',{template_key:values.template_key,template_id:option?.dataset.templateId||null,template_version:Number(option?.dataset.templateVersion||1)});
@@ -5793,6 +5868,7 @@
             defaultSelect.value = defaultQueue.attach({template_key:payload.default_template_key}).template_key;
             defaultSelect.disabled = !canManageDefault;
             settingsCombos.get(defaultSelect)?.sync();
+            syncDefaultBadges(defaultSelect.value);
           }
           if (defaultHelp) {
             defaultHelp.textContent = payload.can_manage_default
@@ -5818,7 +5894,10 @@
           }
         }
       };
-      defaultSelect?.addEventListener("change", () => defaultQueue?.edit({template_key:defaultSelect.value}));
+      defaultSelect?.addEventListener("change", () => {
+        syncDefaultBadges(defaultSelect.value);
+        defaultQueue?.edit({template_key:defaultSelect.value});
+      });
       let composing=false;
       const updateEditor=event=>{
         if(!editorQueue||composing||event.isComposing)return;
@@ -5831,16 +5910,46 @@
       settings.querySelector("[data-summary-template-create]")?.addEventListener("click", (event) => {
         openEditor(event.currentTarget);
       });
+      const openBuiltInCopy = (row, opener) => {
+        if (!row) return;
+        openEditor(opener || row, {
+          name: row.dataset.templateName,
+          purpose: row.dataset.templatePurpose,
+          sections: (row.dataset.templateSections || "").split(",").filter(Boolean),
+          output_language: "ru",
+          detail_level: "standard"
+        });
+      };
+      settings.querySelectorAll("[data-summary-template-built-in]").forEach((row) => {
+        const actions = row.querySelector(".summary-template-actions");
+        const summary = actions?.querySelector("summary");
+        actions?.addEventListener("toggle", () => {
+          if (!actions.open) return;
+          settings.querySelectorAll(".summary-template-actions[open]").forEach((peer) => {
+            if (peer !== actions) peer.open = false;
+          });
+        });
+        row.querySelector(".summary-template-row__body")?.addEventListener("click", () => {
+          openBuiltInCopy(row, summary || row);
+        });
+      });
       settings.querySelectorAll("[data-summary-template-copy]").forEach((button) => {
         button.addEventListener("click", () => {
           const row = button.closest("[data-summary-template-built-in]");
-          openEditor(button, {
-            name: row.dataset.templateName,
-            purpose: row.dataset.templatePurpose,
-            sections: (row.dataset.templateSections || "").split(",").filter(Boolean),
-            output_language: "ru",
-            detail_level: "standard"
-          });
+          const actions = button.closest(".summary-template-actions");
+          const opener = actions?.querySelector("summary") || button;
+          if (actions) actions.open = false;
+          openBuiltInCopy(row, opener);
+        });
+      });
+      settings.querySelectorAll("[data-summary-template-set-default]").forEach((button) => {
+        button.addEventListener("click", () => {
+          const actions = button.closest(".summary-template-actions");
+          const summary = actions?.querySelector("summary");
+          const hadFocus = Boolean(actions && actions.contains(document.activeElement));
+          if (actions) actions.open = false;
+          if (hadFocus) summary?.focus({ preventScroll: true });
+          setTemplateAsDefault(button.dataset.templateKey || "");
         });
       });
       dialog?.querySelectorAll("[data-summary-template-dialog-close], [data-summary-template-dialog-cancel]").forEach((button) => {
@@ -7074,7 +7183,19 @@
     toggle.type = 'button'; toggle.tabIndex = -1;
     toggle.className = 'settings-combobox__toggle';
     toggle.setAttribute('aria-label', 'Показать варианты');
-    toggle.textContent = '⌄';
+    const toggleIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    toggleIcon.setAttribute('class', 'ui-icon');
+    toggleIcon.setAttribute('viewBox', '0 0 24 24');
+    toggleIcon.setAttribute('fill', 'none');
+    toggleIcon.setAttribute('stroke', 'currentColor');
+    toggleIcon.setAttribute('stroke-width', '2');
+    toggleIcon.setAttribute('stroke-linecap', 'round');
+    toggleIcon.setAttribute('stroke-linejoin', 'round');
+    toggleIcon.setAttribute('aria-hidden', 'true');
+    const togglePath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    togglePath.setAttribute('d', 'm6 9 6 6 6-6');
+    toggleIcon.appendChild(togglePath);
+    toggle.appendChild(toggleIcon);
     const popup = document.createElement('span');
     popup.className = 'settings-combobox__popup'; popup.hidden = true;
     if (typeof popup.showPopover === 'function') popup.popover = 'manual';

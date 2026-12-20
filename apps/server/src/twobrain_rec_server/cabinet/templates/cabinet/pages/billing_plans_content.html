@@ -7,8 +7,8 @@
       {{ ui.settings_header("Выберите подходящий тариф") }}
 
       <nav class="billing-period-switch" aria-label="Период тарифа">
-        <a href="/billing/plans?cycle=month"{% if selected_cycle == "month" %} aria-current="true"{% endif %}>Ежемесячно</a>
-        <a href="/billing/plans?cycle=year"{% if selected_cycle == "year" %} aria-current="true"{% endif %}>Ежегодно</a>
+        <a class="button quiet" href="/billing/plans?cycle=month"{% if selected_cycle == "month" %} aria-current="true"{% endif %}>Ежемесячно</a>
+        <a class="button quiet" href="/billing/plans?cycle=year"{% if selected_cycle == "year" %} aria-current="true"{% endif %}>Ежегодно</a>
       </nav>
 
       <section class="billing-plan-grid" aria-label="Доступные тарифы">

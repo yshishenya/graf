@@ -5,6 +5,10 @@
     <div class="settings-page__content">
     {{ ui.settings_header("Итоги") }}
     <section class="settings-section summary-format-settings" id="summary-formats" aria-label="Форматы итогов" data-summary-template-settings data-template-endpoint="/api/v1/cabinet/summary-templates" data-summary-default-endpoint="/api/v1/cabinet/summary-templates/default">
+      <div class="summary-templates-intro">
+        <strong>Настройте внешний вид и структуру итогов встреч.</strong>
+        <span class="muted">Выберите готовый формат GRAF или создайте свой под задачи команды.</span>
+      </div>
       <div class="settings-control-row summary-default-template"><span class="settings-control-row__copy"><span class="settings-control-row__title"><label for="summary-default-template">Формат по умолчанию</label>{{ ui.tooltip("summary-default-scope", "Для новых итогов, если во встрече не выбран другой формат.", "Где применяется формат") }}</span><span class="settings-control-row__description" id="summary-default-help" data-summary-default-help>Загружаем доступные форматы…</span></span>
         <select id="summary-default-template" aria-label="Формат по умолчанию" data-settings-combobox aria-describedby="summary-default-help" data-summary-default-template disabled>
           {% for format in summary_formats %}<option value="{{ format.key }}" data-template-version="{{ format.version }}">{{ format.name }}</option>{% endfor %}
@@ -12,16 +16,35 @@
       </div>
       <div class="summary-template-library" data-summary-template-library>
         <div class="summary-template-group">
-          <div class="settings-section__heading"><div class="settings-heading-label"><h2>Ваши форматы</h2>{{ ui.tooltip("summary-personal-scope", "Доступны только вам в этом пространстве.", "Кто видит личные форматы") }}</div><button class="button quiet" type="button" data-summary-template-create aria-haspopup="dialog" aria-controls="summary-template-dialog">Создать формат</button></div>
-          <div class="summary-template-list" data-summary-personal-template-list role="status" aria-live="polite" aria-atomic="true"><p class="muted">Загружаем…</p></div>
+          <div class="settings-section__heading"><div class="settings-heading-label"><span class="summary-group-avatar summary-group-avatar--personal" aria-hidden="true">{{ icons.icon("user") }}</span><h2>Ваши форматы</h2>{{ ui.tooltip("summary-personal-scope", "Доступны только вам в этом пространстве.", "Кто видит личные форматы") }}</div></div>
+          <div class="summary-template-list summary-template-list--personal">
+            <div class="summary-template-personal-items" data-summary-personal-template-list role="status" aria-live="polite" aria-atomic="true"></div>
+            <button class="summary-template-create-tile" type="button" data-summary-template-create aria-haspopup="dialog" aria-controls="summary-template-dialog"><span class="summary-template-create-tile__plus" aria-hidden="true">+</span><span>Создать формат</span></button>
+          </div>
         </div>
 
         <div class="summary-template-group">
-          <h2>Форматы GRAF</h2>
+          <div class="settings-section__heading"><div class="settings-heading-label"><span class="summary-group-avatar summary-group-avatar--graf" aria-hidden="true">G</span><h2>Форматы GRAF</h2></div></div>
           <div class="summary-template-list">
             {% for format in summary_formats %}
-            <article class="summary-template-row" data-summary-template-built-in data-template-key="{{ format.key }}" data-template-name="{{ format.name }}" data-template-purpose="{{ format.purpose }}" data-template-sections="{{ format.sections|join(',') }}"><div class="settings-list-item__content"><span class="settings-list-item__title">{{ format.name }}</span><span class="settings-list-item__desc">{{ format.purpose }}</span></div>
-              <button type="button" class="button quiet" data-summary-template-copy aria-label="Создать копию формата «{{ format.name }}»">Создать копию</button>
+            <article class="summary-template-row" data-summary-template-built-in data-template-key="{{ format.key }}" data-template-name="{{ format.name }}" data-template-purpose="{{ format.purpose }}" data-template-sections="{{ format.sections|join(',') }}">
+              <div class="summary-template-row__body settings-list-item__content">
+                <span class="summary-template-row__head"><span class="summary-template-row__icon" data-format-tone="{{ loop.index0 % 4 }}" aria-hidden="true">{{ icons.icon("sparkles" if loop.first else "list-checks" if loop.index0 % 3 == 1 else "users-round" if loop.index0 % 3 == 2 else "transcript") }}</span><span class="settings-list-item__title">{{ format.name }}</span></span>
+                <span class="settings-list-item__desc">{{ format.purpose }}</span>
+              </div>
+              <div class="summary-template-row__footer">
+                <span class="summary-template-row__scope">{{ icons.icon("eye") }}<span>Встроенный</span></span>
+                <span class="summary-template-row__end">
+                  <span class="summary-template-default-badge" data-summary-default-badge{% if not loop.first %} hidden{% endif %}>{{ icons.icon("sparkles") }}<span>По умолчанию</span></span>
+                  <details class="summary-template-actions">
+                    <summary aria-label="Опции встроенного формата «{{ format.name }}»">⋯</summary>
+                    <div class="summary-template-actions__menu">
+                      <button type="button" class="button quiet" data-summary-template-copy aria-label="Создать копию формата «{{ format.name }}»">{{ icons.icon("copy") }}<span>Создать копию</span></button>
+                      <button type="button" class="button quiet" data-summary-template-set-default data-template-key="{{ format.key }}">{{ icons.icon("sparkles") }}<span>Сделать по умолчанию</span></button>
+                    </div>
+                  </details>
+                </span>
+              </div>
             </article>
             {% endfor %}
           </div>

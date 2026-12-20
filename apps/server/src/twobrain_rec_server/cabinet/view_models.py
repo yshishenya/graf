@@ -1688,7 +1688,7 @@ def settings_category_navigation(
         ("summaries", "Итоги", "Форматы и структура итогов.", "В этом пространстве", "/summaries", "Встречи", "transcript"),
         ("calendar", "Календари", "Подключения, календари и подсказки.", "Личная настройка", "/integrations/calendar", "Встречи", "calendar-days"),
         ("notifications", "Уведомления", "Подсказки и системные сообщения.", "Личная настройка", "/notifications", "Приложение", "bell"),
-        ("fair-use", "Проверка добросовестного использования", "Проверки лимитов и апелляции.", "В этом пространстве", "/account/fair-use", "Приложение", "check"),
+        ("fair-use", "Лимиты и проверки", "Проверки лимитов и апелляции.", "В этом пространстве", "/account/fair-use", "Приложение", "check"),
     )
     # These pages live outside the settings tree; the sidebar still lists them as settings sections.
     standalone_hrefs = {

@@ -29,9 +29,11 @@
       {% if account_surface.profile %}
       <form class="account-profile-form" data-settings-autosave method="post" action="{{ '/desktop/settings/account/profile' if embedded else '/settings/account/profile' }}"><fieldset data-settings-inputs disabled>
         {{ sections.csrf_field(csrf_token) }}
-        <div class="settings-control-row"><label class="settings-control-row__title" for="account-display-name">Имя</label>
-        <input id="account-display-name" name="display_name" type="text" maxlength="240" value="{{ account_surface.profile.display_name }}" autocomplete="name"></div>
-        {% if account_surface.profile.primary_email %}<div class="settings-control-row"><span class="settings-control-row__title">Email</span><span>{{ account_surface.profile.primary_email }}</span></div>{% else %}<p class="muted">Email можно проверить в способах входа.</p>{% endif %}
+        <div class="account-profile-fields">
+          <div class="account-field-stack"><label class="settings-control-row__title" for="account-display-name">Имя</label>
+          <input id="account-display-name" name="display_name" type="text" maxlength="240" value="{{ account_surface.profile.display_name }}" autocomplete="name"></div>
+          {% if account_surface.profile.primary_email %}<div class="account-field-stack"><span class="settings-control-row__title">Email</span><span class="account-field-value">{{ account_surface.profile.primary_email }}</span></div>{% else %}<p class="muted">Email можно проверить в способах входа.</p>{% endif %}
+        </div>
 
         <p class="settings-form-status" data-settings-form-status hidden></p>
       </fieldset></form>
@@ -105,8 +107,14 @@
       </div>
     {% endmacro %}
     <section class="settings-section account-sessions" aria-labelledby="account-sessions-title">
-      <div class="settings-section__heading"><div><h2 id="account-sessions-title" tabindex="-1">Где вы вошли <span class="session-count" aria-label="Действующих входов: {{ account_surface.active_sessions|length }}">{{ account_surface.active_sessions|length }}</span></h2></div></div>
+      <div class="settings-section__heading account-sessions__heading">
+        <div>
+          <h2 id="account-sessions-title" tabindex="-1">Где вы вошли <span class="session-count" aria-label="Действующих входов: {{ account_surface.active_sessions|length }}">{{ account_surface.active_sessions|length }}</span></h2>
+          <p class="muted account-sessions__subtitle">Просмотр и завершение активных входов на ваших устройствах.</p>
+        </div>
+      </div>
       {% if account_surface.active_sessions %}
+      <div class="session-table-head" aria-hidden="true"><span>Устройство и платформа</span><span>Способ входа</span><span>Активность</span><span>Управление</span></div>
       <ul class="settings-session-list" aria-label="Действующие входы">
         {% for session in account_surface.active_sessions %}
         {% set action = account_path ~ '/sessions/' ~ session.session_id ~ '/revoke' %}
@@ -114,13 +122,14 @@
         <li class="session-row">
           <details class="session-details">
             <summary>
-              <span class="session-icon" aria-hidden="true">{{ icons.icon('laptop') }}</span>
-              <span class="session-row__content"><span class="session-row__heading"><span class="session-row__title">{{ session.client_label }}</span>{% if session.current %}<span class="session-current-badge">Вы здесь</span>{% endif %}</span><span class="session-row__activity">Активность {{ session.last_seen_short }}</span></span>
+              <span class="session-cell session-cell--platform"><span class="session-icon" aria-hidden="true">{{ icons.icon('laptop') }}</span><span class="session-row__title">{{ session.client_label }}</span></span>
+              <span class="session-cell session-cell--provider">{{ session.provider_label }}</span>
+              <span class="session-cell session-cell--activity"><span class="session-row__activity">Активность {{ session.last_seen_short }}</span></span>
               <span class="session-chevron" aria-hidden="true">›</span>
             </summary>
             <div class="session-details__body">{% if session.client_detail %}<p>{{ session.client_detail }}</p>{% endif %}<p>Способ входа: {{ session.provider_label }}</p><p>Вход выполнен: {{ session.issued_label }}</p><p>Последняя активность: {{ session.last_seen_label }}</p><p>Вход действует до: {{ session.expires_label }}</p></div>
           </details>
-          {% if session.can_revoke %}<form class="session-row__action" action="{{ action }}" method="post">{{ sections.csrf_field(csrf_token) }}<button id="{{ trigger_id }}" class="button quiet" type="submit" aria-label="Завершить вход: {{ session.client_label }}, вход {{ session.issued_label }}">Завершить</button></form>{% endif %}
+          {% if session.current %}<span class="session-current-badge">Вы здесь</span>{% elif session.can_revoke %}<form class="session-row__action" action="{{ action }}" method="post">{{ sections.csrf_field(csrf_token) }}<button id="{{ trigger_id }}" class="button quiet session-revoke-link" type="submit" aria-label="Завершить вход: {{ session.client_label }}, вход {{ session.issued_label }}">Завершить</button></form>{% endif %}
           {% if session_confirmation and session_confirmation.action == action %}{{ confirm_session(trigger_id if session.can_revoke else 'account-sessions-title') }}{% endif %}
         </li>
         {% endfor %}
@@ -128,14 +137,16 @@
       {% if not account_surface.has_other_sessions %}<p class="session-empty">Других входов нет.</p>{% endif %}
       {% else %}<p class="settings-empty-state" role="status">Действующих входов не найдено.</p>{% endif %}
       {% if account_surface.has_other_sessions %}
-      <div class="session-bulk-action"><form action="{{ account_path }}/sessions/revoke-others" method="post">{{ sections.csrf_field(csrf_token) }}<button id="session-revoke-others" class="button quiet" type="submit">Завершить остальные входы</button></form></div>
+      <div class="session-bulk-action"><form action="{{ account_path }}/sessions/revoke-others" method="post">{{ sections.csrf_field(csrf_token) }}<button id="session-revoke-others" class="button session-revoke-all-button" type="submit">Завершить остальные входы</button></form></div>
       {% endif %}
       {% if session_confirmation and not confirmation.shown %}{{ confirm_session('session-revoke-others' if account_surface.has_other_sessions and session_confirmation.action == account_path ~ '/sessions/revoke-others' else 'account-sessions-title') }}{% endif %}
     </section>
 
-    <section class="settings-section" aria-labelledby="account-deletions-title">
-      <h2 id="account-deletions-title">История удалений</h2>
-      <p class="muted">Отчеты об удаленных встречах и статусы очистки файлов.</p>
+    <section class="settings-section settings-action-row" aria-labelledby="account-deletions-title">
+      <div class="settings-action-row__copy">
+        <h2 id="account-deletions-title">История удалений</h2>
+        <p class="muted">Отчеты об удаленных встречах и статусы очистки файлов.</p>
+      </div>
       <a class="button quiet" href="{{ "/desktop" if embedded else "" }}/deletions">Отчеты об удалении</a>
     </section>
 

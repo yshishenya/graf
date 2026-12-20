@@ -187,8 +187,8 @@
             <dialog class="calendar-provider-dialog calendar-disconnect-dialog" id="calendar-disconnect-dialog-{{ source.source_id }}" data-calendar-provider-dialog aria-labelledby="calendar-disconnect-dialog-{{ source.source_id }}-title">
               <form class="calendar-provider-modal" action="{{ base_path }}/sources/{{ source.source_id }}/disconnect" method="post" data-calendar-mutation="disconnect" aria-describedby="calendar-disconnect-{{ source.source_id }}-status">
                 {{ sections.csrf_field(csrf_token) }}
-                <header class="calendar-provider-modal__header">
-                  <span class="calendar-provider-logo" data-provider="{{ source.provider_family }}" aria-hidden="true">{{ source.provider_mark }}</span>
+                <header class="calendar-provider-modal__header calendar-disconnect__header">
+                  <span class="calendar-disconnect-alert-icon" aria-hidden="true">!</span>
                   <div>
                     <h2 id="calendar-disconnect-dialog-{{ source.source_id }}-title">{{ source.disconnect_confirmation.title }}</h2>
                     <p>{{ source.provider_label }}</p>

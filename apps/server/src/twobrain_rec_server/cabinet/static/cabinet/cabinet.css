@@ -196,13 +196,18 @@ summary:focus-visible,
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
-button, .button, input, select {
+button, .button, input, select, textarea {
   font: inherit;
   border: 1px solid var(--line);
   background: var(--surface-2);
   color: var(--text);
   border-radius: var(--radius-control);
   min-height: var(--control-height-sm);
+}
+textarea {
+  padding: 8px 11px;
+  line-height: 1.45;
+  resize: vertical;
 }
 button, .button {
   min-width: 0;
@@ -5849,7 +5854,7 @@ html:not([data-cabinet-js="ready"]) .detail-page-main:not([data-processing-repla
 }
 
 /* Settings share the observed Krisp hierarchy; native controls retain GRAF safety. */
-.app-shell[data-active-nav="settings"] { --app-sidebar-width: 204px; }
+.app-shell[data-active-nav="settings"] { --app-sidebar-width: 240px; }
 .settings-page, .calendar-settings { --settings-content-width: 760px; --settings-gap: 24px; font-size: var(--font-size-body-compact); line-height: 1.5; }
 .settings-page > .settings-page__content, .calendar-settings > .calendar-settings__content { max-width: 760px; }
 .settings-page__topbar .page-title h1, .calendar-settings__topbar .page-title h1 { font-size: var(--font-size-page-title); line-height: 1.3; }
@@ -5889,17 +5894,21 @@ html:not([data-cabinet-js="ready"]) .detail-page-main:not([data-processing-repla
 
 [data-local-notification-status]:empty { display: none; }
 html[data-theme="dark"] .app-shell[data-active-nav="settings"] {
-  --bg: #202123; --panel: #202123;
-  --surface: #202123; --surface-2: #27282a; --surface-3: #383a3d;
-  --line-soft: #35363a; --text: #ececef; --muted: #aaabb2;
-  --accent-solid: #9581ff; --accent-hover: #a18cff; --accent-foreground: #202125;
+  --bg: #1c1f20; --panel: #1c1f20;
+  --surface: #242729; --surface-2: #242729; --surface-3: #2a2d2f;
+  --line: #84898d; --line-soft: rgba(255, 255, 255, .09);
+  --text: #fefefe; --muted: #a6a9ad; --subtle: #a6a9ad;
+  --accent: #b4abfd; --accent-solid: #9487fb; --accent-hover: #a59afc; --accent-foreground: #161819;
+  --focus-ring: #b4abfd;
 }
 @media (prefers-color-scheme: dark) {
   html:not([data-theme]) .app-shell[data-active-nav="settings"] {
-    --bg: #202123; --panel: #202123;
-    --surface: #202123; --surface-2: #27282a; --surface-3: #383a3d;
-    --line-soft: #35363a; --text: #ececef; --muted: #aaabb2;
-    --accent-solid: #9581ff; --accent-hover: #a18cff; --accent-foreground: #202125;
+    --bg: #1c1f20; --panel: #1c1f20;
+    --surface: #242729; --surface-2: #242729; --surface-3: #2a2d2f;
+    --line: #84898d; --line-soft: rgba(255, 255, 255, .09);
+    --text: #fefefe; --muted: #a6a9ad; --subtle: #a6a9ad;
+    --accent: #b4abfd; --accent-solid: #9487fb; --accent-hover: #a59afc; --accent-foreground: #161819;
+    --focus-ring: #b4abfd;
   }
 }
 
@@ -8164,7 +8173,7 @@ dialog:is(.content-export-dialog, .meeting-details-dialog, .manual-upload-dialog
   font-weight: 600;
   max-width: 100%;
 }
-.summary-share-dialog .sharing-invite-inline {
+.summary-share-dialog .sharing-recipient-inline {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -8653,4 +8662,1422 @@ dialog :is(button.primary, .button.primary):disabled {
   border-color: var(--accent-solid);
   color: #ffffff;
   opacity: .46;
+}
+
+/* ==========================================================================
+   10. Экраны настроек, оплаты, календарей и их модальные окна: 1-в-1 Krisp Web
+   ========================================================================== */
+
+/* Широкое полотно настроек Krisp (860px) и чистая шапка без серой полосы */
+.app-shell[data-active-nav="settings"],
+.app-shell[data-active-nav="settings"] :is(.settings-page, .calendar-settings) {
+  --settings-content-width: 860px;
+}
+.app-shell[data-active-nav="settings"] :is(.settings-page__content, .calendar-settings__content) {
+  max-width: 860px;
+}
+@media (min-width: 1024px) {
+  .app-shell[data-active-nav="settings"] :is(.settings-page, .calendar-settings) {
+    padding: 36px 48px 64px;
+  }
+}
+.settings-page .settings-page__topbar,
+.calendar-settings .calendar-settings__topbar {
+  position: static;
+  background: transparent;
+  min-height: 0;
+  padding-block: 0 8px;
+  margin-bottom: 0;
+  border: 0;
+}
+
+/* Левая колонка настроек Krisp: без нижнего подвала и с утопленной темной плашкой активного пункта */
+.app-shell[data-active-nav="settings"] .sidebar {
+  background: var(--surface-2);
+  border-right: 0;
+  padding: 16px 12px 20px;
+}
+.app-shell[data-active-nav="settings"] :is(.sidebar-download, .sidebar-app-update, .sidebar-foot) {
+  display: none;
+}
+.app-shell[data-active-nav="settings"] .cabinet-sidebar-nav--settings {
+  gap: 2px;
+}
+.app-shell[data-active-nav="settings"] .cabinet-sidebar-nav__item {
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--text);
+  opacity: .84;
+  font-size: 13.5px;
+  font-weight: 450;
+  gap: 10px;
+}
+.app-shell[data-active-nav="settings"] .cabinet-sidebar-nav__item .ui-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.app-shell[data-active-nav="settings"] .cabinet-sidebar-nav__item:hover {
+  background: var(--surface-3);
+  color: var(--text);
+  opacity: 1;
+}
+.app-shell[data-active-nav="settings"] .cabinet-sidebar-nav__item.is-selected {
+  background: #161819;
+  color: var(--text);
+  opacity: 1;
+  font-weight: 600;
+}
+.app-shell[data-active-nav="settings"] .cabinet-sidebar-nav__item.is-selected .ui-icon {
+  color: var(--text);
+}
+html[data-theme="light"] .app-shell[data-active-nav="settings"] .cabinet-sidebar-nav__item.is-selected {
+  background: #e5e5e6;
+  color: var(--text);
+}
+@media (prefers-color-scheme: light) {
+  html:not([data-theme]) .app-shell[data-active-nav="settings"] .cabinet-sidebar-nav__item.is-selected {
+    background: #e5e5e6;
+    color: var(--text);
+  }
+}
+.app-shell[data-active-nav="settings"] .cabinet-sidebar-nav__item[data-settings-primary-nav-item="meetings"] {
+  color: var(--text);
+  opacity: 1;
+  font-size: 14.5px;
+  font-weight: 600;
+  margin-bottom: 10px;
+  padding-inline: 6px 10px;
+}
+.app-shell[data-active-nav="settings"] .cabinet-sidebar-nav__item[data-settings-primary-nav-item="meetings"] .ui-icon {
+  color: var(--text);
+}
+.app-shell[data-active-nav="settings"] .cabinet-sidebar-nav__section-label {
+  margin-top: 14px;
+  padding: 6px 10px 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* Спокойная кнопка «Скачать приложение» в основном кабинете вне настроек */
+.sidebar-download {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.sidebar-download .ui-icon {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+.sidebar-download:hover {
+  background: var(--surface-3);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+/* Ритм разделов Krisp: разделительные линии только между крупными секциями, компактная ширина строк с переключателями (580px) */
+:is(.settings-page, .calendar-settings) .settings-section {
+  padding: 24px 0;
+  border-bottom: 1px solid var(--line-soft);
+  gap: 16px;
+}
+:is(.settings-page, .calendar-settings) .settings-section:first-of-type {
+  padding-top: 14px;
+}
+:is(.settings-page, .calendar-settings) .settings-section:last-of-type {
+  border-bottom: 0;
+}
+:is(.settings-page, .calendar-settings) .settings-control-row {
+  max-width: 580px;
+  min-height: 46px;
+  padding-block: 6px;
+  border: 0;
+}
+.billing-page .settings-section.cabinet-card {
+  border-bottom-color: var(--line-soft);
+}
+
+/* Единая геометрия полей и контурных кнопок Krisp (36px / 6px / 13px) */
+:is(.settings-page, .calendar-settings) :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  select,
+  textarea
+) {
+  min-height: 36px;
+  border-radius: 6px;
+  font-size: 13px;
+  background-color: var(--bg);
+  border: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
+  color: var(--text);
+  padding-inline: 11px;
+}
+:is(.settings-page, .calendar-settings) :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  select,
+  textarea
+):hover:not(:disabled) {
+  border-color: var(--line);
+}
+:is(.settings-page, .calendar-settings) .button,
+.account-sessions .button {
+  min-height: 36px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 550;
+  padding: 6px 14px;
+  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+  background: transparent;
+  color: var(--text);
+}
+:is(.settings-page, .calendar-settings) .button:hover:not(:disabled):not(.is-disabled) {
+  background: var(--surface-3);
+  border-color: var(--line);
+}
+:is(.settings-page, .calendar-settings) .button.primary {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: var(--accent-foreground);
+  font-weight: 600;
+}
+:is(.settings-page, .calendar-settings) .button.primary:hover:not(:disabled):not(.is-disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+:is(.settings-page, .calendar-settings) .button.danger-button {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--line) 46%, transparent);
+  color: var(--text);
+}
+:is(.settings-page, .calendar-settings) .button.danger-button:hover:not(:disabled) {
+  background: var(--danger-surface);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+/* Тумблеры Krisp: прозрачная контурная дорожка в состоянии ВЫКЛ и лавандовая дорожка с темным бегунком в состоянии ВКЛ */
+:is(.settings-page, .calendar-settings) .cabinet-switch__track {
+  background: transparent;
+  border: 1.5px solid var(--line);
+}
+:is(.settings-page, .calendar-settings) .cabinet-switch input:not(:checked) + .cabinet-switch__track::after {
+  background: var(--text);
+  opacity: .82;
+}
+.summary-sharing-settings .settings-control-row > input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: var(--switch-width);
+  min-width: var(--switch-width);
+  height: var(--switch-height);
+  min-height: var(--switch-height);
+  border-radius: 999px;
+  border: 1.5px solid var(--line);
+  background: transparent;
+  cursor: pointer;
+}
+.summary-sharing-settings .settings-control-row > input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: var(--switch-thumb);
+  height: var(--switch-thumb);
+  border-radius: 999px;
+  background: var(--text);
+  opacity: .82;
+  transition: transform .15s ease;
+}
+.summary-sharing-settings .settings-control-row > input[type="checkbox"]:checked {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+}
+.summary-sharing-settings .settings-control-row > input[type="checkbox"]:checked::after {
+  background: var(--accent-foreground);
+  opacity: 1;
+  transform: translateX(calc(var(--switch-width) - var(--switch-thumb) - 6px));
+}
+.summary-sharing-settings .settings-control-row > input[type="checkbox"]:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+/* Выпадающие списки (settings-combobox): четкая центрированная стрелка и чистое меню */
+.settings-combobox > input {
+  padding-right: 34px !important;
+}
+.settings-combobox__toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 100%;
+  min-height: 0;
+  color: var(--muted);
+}
+.settings-combobox__toggle:hover:not(:disabled) {
+  color: var(--text);
+}
+.settings-combobox__toggle .ui-icon {
+  width: 15px;
+  height: 15px;
+  transition: transform .15s ease;
+}
+.settings-combobox:has(> input[aria-expanded="true"]) .settings-combobox__toggle .ui-icon {
+  transform: rotate(180deg);
+  color: var(--text);
+}
+.settings-combobox__popup {
+  padding: 0;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: var(--shadow-popover);
+}
+.settings-combobox [role="option"].is-active,
+.settings-combobox [role="option"]:hover {
+  background: var(--surface-3);
+}
+.settings-combobox [role="option"][aria-selected="true"] .settings-combobox__check {
+  color: var(--accent);
+}
+
+/* Выбор темы как в разделе Appearance в Krisp: заголовок сверху и 3 отдельные кнопки-капсулы с акцентной заливкой выбранной */
+.settings-page .theme-picker {
+  display: grid;
+  gap: 10px;
+  max-width: 580px;
+  padding: 8px 0 4px;
+  margin: 0;
+  border: 0;
+}
+.settings-page .theme-picker > legend {
+  float: none;
+  padding: 0;
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--text);
+}
+.settings-page .theme-picker__options {
+  display: flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.settings-page .theme-picker__option > span {
+  min-height: 34px;
+  padding: 0 13px;
+  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 550;
+  gap: 7px;
+}
+.settings-page .theme-picker__option .ui-icon {
+  width: 15px;
+  height: 15px;
+}
+.settings-page .theme-picker__option:hover > span {
+  border-color: var(--line);
+  background: var(--surface-3);
+  color: var(--text);
+}
+.settings-page .theme-picker__option input:checked + span {
+  border-color: var(--accent-solid);
+  background: var(--accent-solid);
+  color: var(--accent-foreground);
+  font-weight: 600;
+}
+@media (max-width: 540px) {
+  .settings-page .theme-picker__options {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .settings-page .theme-picker__option > span {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+}
+
+/* Единое оформление раскрывающихся блоков (<details>) без системных треугольников ▶ */
+:is(.settings-disclosure, .billing-manage, .billing-coupon, .billing-storage-details, .calendar-unavailable-providers, .calendar-source-details--picker, .calendar-advanced-filters, .calendar-advanced-fields, .account-linking-details) > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 32px;
+  padding-block: 4px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 550;
+  text-decoration: none;
+  cursor: pointer;
+}
+:is(.settings-disclosure, .billing-manage, .billing-coupon, .billing-storage-details, .calendar-unavailable-providers, .calendar-source-details--picker, .calendar-advanced-filters, .calendar-advanced-fields, .account-linking-details) > summary::-webkit-details-marker {
+  display: none;
+}
+:is(.settings-disclosure, .billing-manage, .billing-coupon, .billing-storage-details, .calendar-unavailable-providers, .calendar-source-details--picker, .calendar-advanced-filters, .calendar-advanced-fields, .account-linking-details) > summary::marker {
+  content: "";
+}
+:is(.settings-disclosure, .billing-manage, .billing-coupon, .billing-storage-details, .calendar-unavailable-providers, .calendar-source-details--picker, .calendar-advanced-filters, .calendar-advanced-fields, .account-linking-details) > summary::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  background-color: var(--muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 18 6-6-6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform .15s ease;
+}
+:is(.settings-disclosure, .billing-manage, .billing-coupon, .billing-storage-details, .calendar-unavailable-providers, .calendar-source-details--picker, .calendar-advanced-filters, .calendar-advanced-fields, .account-linking-details)[open] > summary::before {
+  transform: rotate(90deg);
+  background-color: var(--text);
+}
+:is(.settings-disclosure, .billing-manage, .billing-coupon, .billing-storage-details, .calendar-unavailable-providers, .calendar-source-details--picker, .calendar-advanced-filters, .calendar-advanced-fields, .account-linking-details) > summary:hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+:is(.settings-disclosure, .billing-manage, .billing-coupon, .billing-storage-details, .calendar-unavailable-providers, .calendar-source-details--picker, .calendar-advanced-filters, .calendar-advanced-fields, .account-linking-details) > summary:hover::before {
+  background-color: currentColor;
+}
+.calendar-source-details--meta > summary {
+  list-style: none;
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--line) 46%, transparent);
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 550;
+  text-decoration: none;
+}
+.calendar-source-details--meta > summary::-webkit-details-marker {
+  display: none;
+}
+.calendar-source-details--meta > summary::marker {
+  content: "";
+}
+.calendar-source-details--meta > summary:hover,
+.calendar-source-details--meta[open] > summary {
+  background: var(--surface-3);
+  border-color: var(--line);
+  color: var(--text);
+  text-decoration: none;
+}
+
+/* Аккаунт: поля профиля в ряд (First name / Email), плоские строки способов входа и таблица сессий Krisp */
+.account-profile-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) minmax(0, 320px);
+  gap: 18px 24px;
+  align-items: start;
+}
+.account-field-stack {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.account-field-value {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  color: var(--muted);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 680px) {
+  .account-profile-fields {
+    grid-template-columns: 1fr;
+  }
+}
+
+.settings-empty-state {
+  padding: 12px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+}
+.settings-page .settings-section.settings-boundary-card,
+.settings-page .settings-section.settings-unavailable-card,
+main:not(.billing-page) .settings-page .settings-section.cabinet-card {
+  padding: 24px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: transparent;
+}
+main:not(.billing-page) .settings-page .settings-section.cabinet-card:last-of-type {
+  border-bottom: 0;
+}
+main:not(.billing-page) .settings-page .settings-section.cabinet-card .billing-coupon {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+/* Плоские строки списков (Способы входа, Пространства) без лишних карточек-коробок, как в Krisp Account Security */
+.settings-page .settings-list {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+.settings-page .settings-list-item {
+  min-height: 52px;
+  padding: 10px 0;
+  border-top: 0;
+  border-bottom: 0;
+}
+.settings-page .settings-list-item + .settings-list-item {
+  border-top: 1px solid var(--line-soft);
+}
+.settings-page .settings-section.settings-action-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+.settings-action-row__copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.settings-action-row__copy p {
+  margin: 0;
+}
+
+/* Таблица активных входов (Sessions) 1-в-1 как в Krisp Account */
+.settings-page .settings-section.account-sessions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 16px;
+}
+.account-sessions > :not(.account-sessions__heading):not(.session-bulk-action) {
+  grid-column: 1 / -1;
+}
+.account-sessions__heading {
+  grid-column: 1;
+  grid-row: 1;
+}
+.account-sessions .session-bulk-action {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  margin: 0;
+}
+@media (max-width: 680px) {
+  .settings-page .settings-section.account-sessions {
+    grid-template-columns: 1fr;
+  }
+  .account-sessions .session-bulk-action {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+  }
+}
+.account-sessions__subtitle {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+.account-sessions .button.session-revoke-all-button {
+  background: #6e1c1c;
+  border-color: #822727;
+  color: #fefefe;
+  font-weight: 600;
+}
+.account-sessions .button.session-revoke-all-button:hover:not(:disabled) {
+  background: #842323;
+  border-color: #9e3030;
+}
+html[data-theme="light"] .account-sessions .button.session-revoke-all-button {
+  background: #fee4e2;
+  border-color: #fecdca;
+  color: #b42318;
+}
+@media (prefers-color-scheme: light) {
+  html:not([data-theme]) .account-sessions .button.session-revoke-all-button {
+    background: #fee4e2;
+    border-color: #fecdca;
+    color: #b42318;
+  }
+}
+.session-table-head {
+  display: grid;
+  grid-template-columns: minmax(180px, 2.2fr) minmax(110px, 1.2fr) minmax(120px, 1.3fr) 108px;
+  gap: 12px;
+  padding: 6px 0 10px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.session-table-head > span:last-child {
+  text-align: right;
+}
+.settings-session-list {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+.session-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 108px;
+  align-items: start;
+  gap: 12px;
+  border-top: 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.session-row:last-child {
+  border-bottom: 0;
+}
+.session-details > summary {
+  display: grid;
+  grid-template-columns: minmax(180px, 2.2fr) minmax(110px, 1.2fr) minmax(120px, 1.3fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 0;
+  list-style: none;
+  cursor: pointer;
+}
+.session-details > summary::-webkit-details-marker {
+  display: none;
+}
+.session-details > summary::marker {
+  content: "";
+}
+.session-cell {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text);
+}
+.session-cell--platform {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 550;
+}
+.session-cell--provider,
+.session-cell--activity {
+  color: var(--muted);
+}
+.session-icon {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.session-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.session-chevron {
+  display: none;
+}
+.session-current-badge {
+  justify-self: end;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 2px;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.session-row__action {
+  justify-self: end;
+  align-self: center;
+}
+.account-sessions .button.session-revoke-link {
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 8px;
+  color: var(--text);
+}
+.account-sessions .button.session-revoke-link:hover {
+  background: var(--surface-3);
+  border-color: transparent;
+  color: #f28b82;
+}
+.session-confirmation {
+  grid-column: 1 / -1;
+}
+@media (max-width: 680px) {
+  .session-table-head {
+    display: none;
+  }
+  .session-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .session-details > summary {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .session-cell--provider {
+    padding-left: 30px;
+    font-size: 12px;
+  }
+  .session-cell--activity {
+    padding-left: 30px;
+    font-size: 12px;
+  }
+}
+
+/* Закрыть аккаунт: коралловая кнопка опасного действия в стиле Krisp Delete my account */
+.account-close-card .settings-disclosure:not([open]) {
+  display: block;
+}
+.account-close-card .settings-disclosure > summary {
+  color: var(--muted);
+}
+.account-close-card .settings-disclosure > summary h2 {
+  color: var(--text);
+  font-size: 15px;
+}
+.account-close-card .settings-disclosure > summary:hover,
+.account-close-card .settings-disclosure > summary:hover h2 {
+  color: #f28b82;
+}
+.account-close-card .settings-confirmation-form .button {
+  background: #ea8685;
+  border-color: #ea8685;
+  color: #161819;
+  font-weight: 600;
+}
+.account-close-card .settings-confirmation-form .button:hover {
+  background: #f29b9a;
+  border-color: #f29b9a;
+}
+html[data-theme="light"] .account-close-card .settings-confirmation-form .button {
+  background: #d92d20;
+  border-color: #d92d20;
+  color: #ffffff;
+}
+@media (prefers-color-scheme: light) {
+  html:not([data-theme]) .account-close-card .settings-confirmation-form .button {
+    background: #d92d20;
+    border-color: #d92d20;
+    color: #ffffff;
+  }
+}
+
+/* Пространства: акцент на кнопке принятия приглашения */
+#workspace-join-offers .settings-list-item__actions form:first-child .button {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: var(--accent-foreground);
+  font-weight: 600;
+}
+#workspace-join-offers .settings-list-item__actions form:first-child .button:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+/* Запись встреч: аккуратный контейнер списка приложений */
+.settings-page [data-recording-settings-targets] {
+  max-width: 580px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: transparent;
+  padding: 0;
+}
+.settings-page .settings-search {
+  max-width: 580px;
+}
+.settings-page [data-recording-settings-targets] .settings-control-row {
+  padding: 6px 14px;
+  border-top: 1px solid var(--line-soft);
+}
+.settings-page [data-recording-settings-targets] .settings-control-row:first-child {
+  border-top: 0;
+}
+.settings-page [data-recording-settings-targets] .settings-control-row:hover {
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+
+/* Итоги / Шаблоны (Templates): 4-колоночная галерея карточек 1-в-1 с Krisp Web */
+.summary-templates-intro {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 4px;
+}
+.summary-templates-intro strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.summary-templates-intro span {
+  font-size: 13px;
+}
+.summary-template-library {
+  display: grid;
+  gap: 26px;
+  margin-top: 8px;
+}
+.summary-template-group {
+  display: grid;
+  gap: 12px;
+}
+.summary-group-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  flex: 0 0 22px;
+}
+.summary-group-avatar--personal {
+  background: #3d7ab8;
+  color: #ffffff;
+}
+.summary-group-avatar--personal .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+.summary-group-avatar--graf {
+  background: var(--surface-3);
+  border: 1px solid var(--line-soft);
+  color: var(--text);
+}
+.summary-template-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 194px), 1fr));
+  gap: 14px;
+}
+.summary-template-personal-items {
+  display: contents;
+}
+.summary-template-personal-items:has(> p) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  grid-column: 1 / -1;
+}
+.summary-template-row {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 134px;
+  padding: 0;
+  gap: 0;
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  background: transparent;
+  position: relative;
+  overflow: visible;
+}
+.summary-template-row:hover {
+  border-color: color-mix(in srgb, var(--line) 65%, transparent);
+  background: color-mix(in srgb, var(--surface) 45%, transparent);
+}
+.summary-template-row > .summary-template-row__body {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  padding: 14px 14px 12px;
+  flex: 1 1 auto;
+  cursor: pointer;
+}
+.summary-template-row__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.summary-template-row__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent-solid) 18%, transparent);
+  color: var(--accent);
+}
+.summary-template-row__icon[data-format-tone="0"] {
+  background: rgba(34, 197, 94, .18);
+  color: #4ade80;
+}
+.summary-template-row__icon[data-format-tone="1"] {
+  background: rgba(250, 204, 21, .16);
+  color: #facc15;
+}
+.summary-template-row__icon[data-format-tone="2"] {
+  background: rgba(56, 189, 248, .18);
+  color: #38bdf8;
+}
+.summary-template-row__icon .ui-icon {
+  width: 12.5px;
+  height: 12.5px;
+}
+.summary-template-row .settings-list-item__title {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+}
+.summary-template-row .settings-list-item__desc {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--muted);
+}
+.summary-template-row > .summary-template-row__footer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 36px;
+  padding: 5px 10px 5px 12px;
+  border-top: 1px solid var(--line-soft);
+}
+.summary-template-row__scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.summary-template-row__scope span {
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.summary-template-row__scope .ui-icon {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+}
+.summary-template-row__end {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+.summary-template-default-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, .16);
+  color: #f6c47b;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.summary-template-default-badge span {
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: nowrap;
+}
+html[data-theme="light"] .summary-template-default-badge {
+  background: #fef3c7;
+  color: #92400e;
+}
+@media (prefers-color-scheme: light) {
+  html:not([data-theme]) .summary-template-default-badge {
+    background: #fef3c7;
+    color: #92400e;
+  }
+}
+.summary-template-default-badge[hidden] {
+  display: none;
+}
+.summary-template-default-badge .ui-icon {
+  width: 11px;
+  height: 11px;
+}
+
+/* Плитка «+ Создать формат» прямо внутри сетки «Ваши форматы», 1-в-1 с Krisp (+ New template) */
+.summary-template-create-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 134px;
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.summary-template-create-tile:hover {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--surface-3) 82%, var(--text));
+}
+.summary-template-create-tile__plus {
+  font-size: 19px;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.summary-template-actions {
+  position: relative;
+  margin-top: 0;
+  align-self: center;
+  flex: 0 0 auto;
+}
+.summary-template-actions > summary {
+  list-style: none;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.summary-template-actions > summary::-webkit-details-marker {
+  display: none;
+}
+.summary-template-actions > summary::marker {
+  content: "";
+}
+.summary-template-actions > summary:hover,
+.summary-template-actions[open] > summary {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.summary-template-actions__menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 25;
+  min-width: 192px;
+  padding: 5px;
+  display: grid;
+  gap: 2px;
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+  box-shadow: var(--shadow-popover);
+}
+.summary-template-actions__sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--line-soft);
+}
+.summary-template-actions__menu > .button {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  margin: 0;
+  padding-inline: 10px;
+  border-color: transparent;
+  background: transparent;
+  text-align: left;
+  white-space: nowrap;
+}
+.summary-template-actions__menu > .button[hidden] {
+  display: none;
+}
+.summary-template-actions__menu > .button .ui-icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  color: var(--muted);
+}
+.summary-template-actions__menu > .button:hover {
+  background: var(--surface-3);
+  border-color: transparent;
+}
+.summary-template-actions__menu > .button:hover .ui-icon {
+  color: currentColor;
+}
+.settings-page .summary-template-actions__menu > .button.summary-template-actions__delete {
+  color: #f28b82;
+}
+.settings-page .summary-template-actions__menu > .button.summary-template-actions__delete .ui-icon {
+  color: currentColor;
+}
+html[data-theme="light"] .settings-page .summary-template-actions__menu > .button.summary-template-actions__delete {
+  color: var(--danger-text);
+}
+@media (prefers-color-scheme: light) {
+  html:not([data-theme]) .settings-page .summary-template-actions__menu > .button.summary-template-actions__delete {
+    color: var(--danger-text);
+  }
+}
+.settings-page .summary-template-actions__menu > .button.summary-template-actions__delete:hover {
+  background: var(--danger-surface);
+  border-color: transparent;
+}
+
+/* Календари: плоская строка подключенного календаря и чистые секции без лишних рамок, как в Krisp Calendar */
+.calendar-source-list {
+  gap: 16px;
+}
+.calendar-source-card {
+  padding: 6px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.calendar-source-card + .calendar-source-card {
+  padding-top: 18px;
+  border-top: 1px solid var(--line-soft);
+}
+.calendar-picker {
+  max-width: 580px;
+}
+.calendar-preference-list {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+.calendar-preference-group {
+  border-bottom: 0;
+  padding: 4px 0;
+}
+.calendar-preference-group h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+/* Уведомления: явная интерактивная ссылка на историю уведомлений */
+.settings-page__content > a[href$="/notifications"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  min-height: 32px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 550;
+}
+.settings-page__content > a[href$="/notifications"]::after {
+  content: "→";
+  content: "→" / "";
+}
+.settings-page__content > a[href$="/notifications"]:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Тариф и оплата: плоские горизонтальные секции как в Krisp Billing (Plan details / Storage / Payment method / Invoice history) */
+.billing-overview .billing-summary {
+  padding: 14px 0 24px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: 0;
+  background: transparent;
+}
+.billing-overview .billing-section {
+  border-bottom-color: var(--line-soft);
+}
+.billing-storage-meter {
+  appearance: none;
+  -webkit-appearance: none;
+  max-width: 480px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+.billing-storage-meter::-webkit-progress-bar {
+  background: var(--surface-3);
+  border-radius: 999px;
+}
+.billing-storage-meter::-webkit-progress-value {
+  background: var(--accent-solid);
+  border-radius: 999px;
+}
+.billing-storage-meter::-moz-progress-bar {
+  background: var(--accent-solid);
+  border-radius: 999px;
+}
+.billing-plan-card,
+.billing-checkout-card {
+  background: var(--bg);
+  border: 1px solid var(--line-soft);
+  border-radius: 12px;
+}
+.billing-plan-card--featured {
+  border: 1.5px solid var(--accent-solid);
+  padding: 23.5px;
+  box-shadow: none;
+}
+.billing-page a:not(.button) {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
+}
+.billing-page a:not(.button):hover {
+  text-decoration-color: currentColor;
+}
+.billing-period-switch {
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.billing-period-switch :is(a, button, a.button) {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  box-shadow: none;
+}
+.billing-period-switch :is(a, button, a.button):hover {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+}
+.billing-period-switch :is(a, button, a.button)[aria-current="true"] {
+  background: var(--accent-solid);
+  color: var(--accent-foreground);
+}
+@media (max-width: 480px) {
+  .billing-period-switch :is(a, button, a.button) {
+    padding-inline: 6px;
+  }
+}
+
+/* Единый стиль модальных окон настроек и подтверждений Krisp (#summary-template-dialog и [data-calendar-provider-dialog]) */
+.summary-template-dialog,
+.calendar-provider-dialog,
+.calendar-provider-dialog.calendar-disconnect-dialog {
+  border: 1px solid var(--line-soft);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-dialog);
+}
+.summary-template-dialog::backdrop,
+.calendar-provider-dialog::backdrop {
+  background: var(--overlay-backdrop);
+  backdrop-filter: blur(2px);
+}
+.summary-template-dialog form {
+  padding: 22px 24px;
+  gap: 14px;
+}
+.summary-format-dialog__header {
+  align-items: center;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.summary-format-dialog__header h2,
+.calendar-provider-modal__header h2 {
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.summary-template-dialog form > label,
+.summary-template-options label {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--muted);
+  gap: 6px;
+}
+.summary-template-dialog fieldset {
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 12px 14px;
+  margin: 0;
+}
+.summary-template-dialog fieldset > legend {
+  float: left;
+  width: 100%;
+  grid-column: 1 / -1;
+  padding: 0 0 4px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.summary-template-dialog fieldset label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+:is(.summary-template-dialog, .calendar-provider-dialog) .icon-button {
+  min-height: 32px;
+  height: 32px;
+  width: 32px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+:is(.summary-template-dialog, .calendar-provider-dialog) :is(
+  button:not(.settings-combobox__toggle):not(.icon-button),
+  input:not([type="hidden"]):not([type="checkbox"]),
+  select
+) {
+  min-height: 36px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+:is(.summary-template-dialog, .calendar-provider-dialog) textarea {
+  border-radius: 6px;
+  font-size: 13px;
+  background: var(--bg);
+  border: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
+  color: var(--text);
+}
+
+/* Модалка «Отключить календарь?» 1-в-1 с Krisp: без внутренних линий-разделителей, с коралловым кружком «!» и коралловой кнопкой */
+.calendar-provider-modal__header {
+  border-bottom-color: var(--line-soft);
+}
+.calendar-disconnect-dialog {
+  width: min(432px, calc(100vw - 24px));
+}
+.calendar-disconnect-dialog .calendar-disconnect__header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 12px;
+  padding: 22px 24px 0;
+  border-bottom: 0;
+}
+.calendar-disconnect-alert-icon {
+  grid-column: 1 / -1;
+  justify-self: center;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  margin-bottom: 4px;
+  border-radius: 999px;
+  background: #fbd5d5;
+  color: #1c1f20;
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1;
+}
+.calendar-disconnect-dialog .calendar-disconnect__body {
+  background: transparent;
+  padding: 10px 24px 6px;
+}
+.calendar-disconnect-dialog .calendar-disconnect__body p {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text);
+  opacity: .88;
+}
+.calendar-disconnect-dialog .calendar-provider-modal__footer {
+  padding: 14px 24px 22px;
+  border-top: 0;
+}
+:is(.settings-page, .calendar-settings) .calendar-disconnect-dialog button.button.quiet {
+  border-color: transparent;
+  background: transparent;
+  font-weight: 600;
+}
+:is(.settings-page, .calendar-settings) .calendar-disconnect-dialog button.button.quiet:hover {
+  background: var(--surface-3);
+}
+:is(.settings-page, .calendar-settings) .calendar-disconnect-dialog button.button.danger-button {
+  background: #ea8685;
+  border-color: #ea8685;
+  color: #161819;
+  font-weight: 600;
+}
+:is(.settings-page, .calendar-settings) .calendar-disconnect-dialog button.button.danger-button:hover:not(:disabled) {
+  background: #f29b9a;
+  border-color: #f29b9a;
+}
+html[data-theme="light"] :is(.settings-page, .calendar-settings) .calendar-disconnect-dialog button.button.danger-button {
+  background: #d92d20;
+  border-color: #d92d20;
+  color: #ffffff;
+}
+@media (prefers-color-scheme: light) {
+  html:not([data-theme]) :is(.settings-page, .calendar-settings) .calendar-disconnect-dialog button.button.danger-button {
+    background: #d92d20;
+    border-color: #d92d20;
+    color: #ffffff;
+  }
+}
+
+@media (forced-colors: active) {
+  .settings-page .theme-picker__option input:checked + span {
+    border: 1px solid Highlight;
+    background: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+  }
+  .billing-period-switch :is(a, button, a.button)[aria-current="true"] {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .summary-sharing-settings .settings-control-row > input[type="checkbox"] {
+    appearance: auto;
+    -webkit-appearance: auto;
+  }
+  .summary-sharing-settings .settings-control-row > input[type="checkbox"]::after {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-combobox__toggle .ui-icon,
+  :is(.settings-disclosure, .billing-manage, .billing-coupon, .billing-storage-details, .calendar-unavailable-providers, .calendar-source-details--picker, .calendar-advanced-filters, .calendar-advanced-fields, .account-linking-details) > summary::before,
+  .session-chevron {
+    transition: none;
+  }
 }
