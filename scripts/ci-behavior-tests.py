@@ -121,7 +121,7 @@ def select_tests(paths: list[str], covered: list[str], root: Path = ROOT) -> dic
     for path in sorted(set(filter(None, paths))):
         if Path(path).is_absolute() or ".." in Path(path).parts or any(ord(c) < 32 or ord(c) == 127 for c in path):
             raise ValueError("unsupported_changed_path")
-        shared = path.startswith((CABINET + "static/", CABINET + "templates/", CABINET + "rendering"))
+        shared = path.startswith((CABINET + "static/", CABINET + "js/", CABINET + "templates/", CABINET + "rendering"))
         settings = path.startswith(CABINET + "view_models") or path == CABINET + "web_routes/settings.py"
         calendar = path.startswith("apps/server/src/twobrain_rec_server/calendar/") or path in {
             "apps/server/src/twobrain_rec_server/api/calendar.py",

@@ -620,7 +620,7 @@ PY
             printf 'ci_fast_coverage reason=%s path=%s\n' "$selection_reason" "$path"
           fi
           case "$path" in
-            apps/server/tests/contract/*.py|apps/server/tests/integration/*.py)
+            apps/server/tests/contract/*.py|apps/server/tests/integration/*.py|apps/server/tests/unit/*.py)
               if [[ -f "$repo_root/$path" ]]; then
                 changed_server_tests="${changed_server_tests}${changed_server_tests:+$'\n'}${path}"
                 [[ "$path" == "apps/server/tests/integration/test_calendar_auto_context_match.py" ]] \
@@ -630,6 +630,11 @@ PY
                 selection_reason="removed_server_test_path"
                 printf 'ci_fast_coverage reason=%s path=%s\n' "$selection_reason" "$path"
               fi
+              ;;
+            apps/server/src/twobrain_rec_server/cabinet/templates/*|\
+            apps/server/src/twobrain_rec_server/public/static/*|\
+            apps/server/src/twobrain_rec_server/public/templates/*)
+              # Covered by related behavior tests without running all 4,600+ unit tests.
               ;;
             *) needs_server_unit=1 ;;
           esac

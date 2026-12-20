@@ -18,7 +18,7 @@ FORBIDDEN = (
 )
 
 SERVER_JOBS = ("server-static", "server-strict", "server-performance", "server-parallel")
-SHARD_COUNT = 14
+SHARD_COUNT = 6
 RESULT_FILES = (
     "server-static-result.json",
     "server-strict-result.json",
@@ -249,7 +249,7 @@ jobs:
     timeout-minutes: 40
     strategy:
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: GRAF_TEST_WORKERS=4 bash apps/server/scripts/run_local_postgres_tests.sh --focused --partitioned --phases parallel --shard ${{ matrix.shard }}/{{SHARD_COUNT}} -q
@@ -279,7 +279,7 @@ jobs:
       - run: |
           python3 - "$component_dir" <<'PY'
           by_name = {path.name: path for path in root.rglob("*") if path.is_file()}
-          for index in range(14):
+          for index in range(6):
               full_path = by_name.get(f"parallel-full-nodeids-{index}.txt")
               shard_path = by_name.get(f"shard-nodeids-{index}.txt")
               if full_path is None or shard_path is None:
@@ -298,10 +298,6 @@ jobs:
                          "server-shard-0-result.json", "server-shard-1-result.json",
                          "server-shard-2-result.json", "server-shard-3-result.json",
                          "server-shard-4-result.json", "server-shard-5-result.json",
-                         "server-shard-6-result.json", "server-shard-7-result.json",
-                         "server-shard-8-result.json", "server-shard-9-result.json",
-                         "server-shard-10-result.json", "server-shard-11-result.json",
-                         "server-shard-12-result.json", "server-shard-13-result.json",
                          "macos-result.json"):
               printf '%s\\n' "$result"
       - run: python3 scripts/emit-ci-evidence.py --authoritative-full --component-sha server=${{ inputs.requested_sha }} --skipped-gate [] --artifact "parallel-full-nodeids-0=$component_dir/test-timings/parallel-full-nodeids-0.txt" --artifact "shard-nodeids-0=$component_dir/test-timings/shard-nodeids-0.txt"

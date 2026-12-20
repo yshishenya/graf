@@ -181,3 +181,15 @@ def test_windows_workflows_cache_ffmpeg_and_aec3_with_verified_fallback():
                 assert marker in aec3_key, (name, marker)
             assert "-VerifyBuildArtifacts -Configuration Release -Architecture x64" in text
             assert "Remove-Item -LiteralPath $source, $build -Recurse -Force" in text
+
+
+def test_windows_pr_cancels_superseded_runs_in_same_pr():
+    import yaml
+
+    workflow = yaml.load(
+        (SCRIPT.parents[1] / ".github/workflows/windows-pr.yml").read_text(),
+        Loader=yaml.BaseLoader,
+    )
+    concurrency = workflow["jobs"]["windows"]["concurrency"]
+    assert "github.event.pull_request.number" in concurrency["group"]
+    assert concurrency["cancel-in-progress"] == "true"
