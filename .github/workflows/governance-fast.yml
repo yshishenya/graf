@@ -30,6 +30,7 @@ jobs:
     outputs:
       text_only: ${{ steps.scope.outputs.text_only }}
       governance_tests_required: ${{ steps.scope.outputs.governance_tests_required }}
+      governance_targets: ${{ steps.scope.outputs.governance_targets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -62,6 +63,9 @@ jobs:
               output.write(f"text_only={str(value['text_only']).lower()}\n")
               output.write(
                   f"governance_tests_required={str(value.get('governance_tests_required', True)).lower()}\n"
+              )
+              output.write(
+                  f"governance_targets={value.get('governance_targets', 'tests/governance')}\n"
               )
           PY
 
@@ -110,6 +114,7 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Install production-compatible Python
+        id: setup-python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.13"
@@ -130,28 +135,41 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-py313-uv-pip-
 
+      - name: Cache Spec Kit CLI and test toolchain
+        id: specify-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/graf-specify-tools
+          key: ${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-specify-1.0.7-fe1d00e3ccaf-bootstrap-0.9.10-pytest-9.1.1-v1
+
       - name: Install frozen Spec Kit CLI and bootstrap
         shell: bash
         env:
           SPECIFY_CLI_VERSION: "1.0.7"
           SPEC_KIT_REF: fe1d00e3ccaf495880aaf90fb0e17679e82f065b
           SPECKIT_BOOTSTRAP_SHA256: d6b0bee447aa62aa97b04c5aba081360e166bed240049fdbfd269ff8ca494aaf
+          SPECIFY_CACHE_HIT: ${{ steps.specify-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          venv_dir="$RUNNER_TEMP/graf-specify-venv"
-          python3 -m venv "$venv_dir"
-          "$venv_dir/bin/python" -m pip install --disable-pip-version-check \
-            "specify-cli @ git+https://github.com/github/spec-kit.git@${SPEC_KIT_REF}" \
-            "pytest==9.1.1" \
-            "pytest-xdist==3.8.0" \
-            "uv==0.11.28"
-          bin_dir="$RUNNER_TEMP/graf-bin"
-          mkdir -p "$bin_dir"
-          curl --fail --location --silent --show-error \
-            "https://github.com/yshishenya/speckit-bootstrap/releases/download/v0.9.10/speckit-bootstrap" \
-            --output "$bin_dir/speckit-bootstrap"
-          printf '%s  %s\n' "$SPECKIT_BOOTSTRAP_SHA256" "$bin_dir/speckit-bootstrap" | sha256sum --check --status -
-          chmod 0755 "$bin_dir/speckit-bootstrap"
+          tools_root="$HOME/.cache/graf-specify-tools"
+          venv_dir="$tools_root/graf-specify-venv"
+          bin_dir="$tools_root/graf-bin"
+          if [[ "$SPECIFY_CACHE_HIT" != "true" || ! -x "$venv_dir/bin/specify" || ! -x "$bin_dir/speckit-bootstrap" ]] || \
+            [[ "$("$venv_dir/bin/specify" --version 2>/dev/null || true)" != "specify ${SPECIFY_CLI_VERSION}" ]]; then
+            rm -rf "$venv_dir" "$bin_dir"
+            mkdir -p "$tools_root" "$bin_dir"
+            python3 -m venv --copies "$venv_dir"
+            "$venv_dir/bin/python" -m pip install --disable-pip-version-check \
+              "specify-cli @ git+https://github.com/github/spec-kit.git@${SPEC_KIT_REF}" \
+              "pytest==9.1.1" \
+              "pytest-xdist==3.8.0" \
+              "uv==0.11.28"
+            curl --fail --location --silent --show-error \
+              "https://github.com/yshishenya/speckit-bootstrap/releases/download/v0.9.10/speckit-bootstrap" \
+              --output "$bin_dir/speckit-bootstrap"
+            printf '%s  %s\n' "$SPECKIT_BOOTSTRAP_SHA256" "$bin_dir/speckit-bootstrap" | sha256sum --check --status -
+            chmod 0755 "$bin_dir/speckit-bootstrap"
+          fi
           {
             printf '%s\n' "$venv_dir/bin"
             printf '%s\n' "$bin_dir"
@@ -163,11 +181,15 @@ jobs:
 
       - name: Run governance shard
         shell: bash
+        env:
+          GRAF_GOVERNANCE_TARGETS: ${{ needs.scope.outputs.governance_targets }}
         run: |
           set -euo pipefail
+          read -r -a targets <<< "${GRAF_GOVERNANCE_TARGETS:-tests/governance}"
           python3 scripts/run-governance-shard.py \
             --shard "${{ matrix.shard }}/4" \
             --workers 4 \
+            --target "${targets[@]}" \
             --evidence-dir "$RUNNER_TEMP/governance-shard-evidence"
 
       - name: Upload governance shard coverage evidence
@@ -217,6 +239,7 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Install production-compatible Python
+        id: setup-python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.13"
@@ -252,28 +275,41 @@ jobs:
           path: ~/.cache/graf-ci-minio
           key: ${{ runner.os }}-${{ runner.arch }}-minio-RELEASE.2025-05-24T17-08-30Z
 
+      - name: Cache Spec Kit CLI and test toolchain
+        id: specify-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/graf-specify-tools
+          key: ${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-specify-1.0.7-fe1d00e3ccaf-bootstrap-0.9.10-pytest-9.1.1-v1
+
       - name: Install frozen Spec Kit CLI and bootstrap
         shell: bash
         env:
           SPECIFY_CLI_VERSION: "1.0.7"
           SPEC_KIT_REF: fe1d00e3ccaf495880aaf90fb0e17679e82f065b
           SPECKIT_BOOTSTRAP_SHA256: d6b0bee447aa62aa97b04c5aba081360e166bed240049fdbfd269ff8ca494aaf
+          SPECIFY_CACHE_HIT: ${{ steps.specify-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          venv_dir="$RUNNER_TEMP/graf-specify-venv"
-          python3 -m venv "$venv_dir"
-          "$venv_dir/bin/python" -m pip install --disable-pip-version-check \
-            "specify-cli @ git+https://github.com/github/spec-kit.git@${SPEC_KIT_REF}" \
-            "pytest==9.1.1" \
-            "pytest-xdist==3.8.0" \
-            "uv==0.11.28"
-          bin_dir="$RUNNER_TEMP/graf-bin"
-          mkdir -p "$bin_dir"
-          curl --fail --location --silent --show-error \
-            "https://github.com/yshishenya/speckit-bootstrap/releases/download/v0.9.10/speckit-bootstrap" \
-            --output "$bin_dir/speckit-bootstrap"
-          printf '%s  %s\n' "$SPECKIT_BOOTSTRAP_SHA256" "$bin_dir/speckit-bootstrap" | sha256sum --check --status -
-          chmod 0755 "$bin_dir/speckit-bootstrap"
+          tools_root="$HOME/.cache/graf-specify-tools"
+          venv_dir="$tools_root/graf-specify-venv"
+          bin_dir="$tools_root/graf-bin"
+          if [[ "$SPECIFY_CACHE_HIT" != "true" || ! -x "$venv_dir/bin/specify" || ! -x "$bin_dir/speckit-bootstrap" ]] || \
+            [[ "$("$venv_dir/bin/specify" --version 2>/dev/null || true)" != "specify ${SPECIFY_CLI_VERSION}" ]]; then
+            rm -rf "$venv_dir" "$bin_dir"
+            mkdir -p "$tools_root" "$bin_dir"
+            python3 -m venv --copies "$venv_dir"
+            "$venv_dir/bin/python" -m pip install --disable-pip-version-check \
+              "specify-cli @ git+https://github.com/github/spec-kit.git@${SPEC_KIT_REF}" \
+              "pytest==9.1.1" \
+              "pytest-xdist==3.8.0" \
+              "uv==0.11.28"
+            curl --fail --location --silent --show-error \
+              "https://github.com/yshishenya/speckit-bootstrap/releases/download/v0.9.10/speckit-bootstrap" \
+              --output "$bin_dir/speckit-bootstrap"
+            printf '%s  %s\n' "$SPECKIT_BOOTSTRAP_SHA256" "$bin_dir/speckit-bootstrap" | sha256sum --check --status -
+            chmod 0755 "$bin_dir/speckit-bootstrap"
+          fi
           {
             printf '%s\n' "$venv_dir/bin"
             printf '%s\n' "$bin_dir"

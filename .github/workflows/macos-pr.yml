@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       macos_required: ${{ steps.scope.outputs.macos_required }}
+      macos_scope: ${{ steps.scope.outputs.macos_scope }}
       native_required: ${{ steps.scope.outputs.native_required }}
       text_only: ${{ steps.scope.outputs.text_only }}
     steps:
@@ -48,7 +49,7 @@ jobs:
           import json, pathlib, sys
           value = json.loads(pathlib.Path(sys.argv[1]).read_text())
           with open(sys.argv[2], "a") as output:
-              for key in ("macos_required", "native_required", "text_only"):
+              for key in ("macos_required", "macos_scope", "native_required", "text_only"):
                   output.write(f"{key}={str(value[key]).lower()}\n")
           PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -132,12 +133,18 @@ jobs:
         shell: bash
         env:
           REQUESTED_SHA: ${{ github.event.pull_request.head.sha }}
+          MACOS_SCOPE: ${{ needs.scope.outputs.macos_scope }}
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$REQUESTED_SHA" ]]
-          swift build --package-path apps/macos
-          bash apps/macos/Scripts/run-swift-tests.sh
-          swift run --package-path apps/macos ContractValidation
+          swift build --package-path apps/macos --build-tests
+          if [[ "${MACOS_SCOPE:-full}" == "cabinet_only" ]]; then
+            GRAF_MACOS_TEST_FILTER="Cabinet|EmbeddedCabinet|DesktopDesignToken|DesktopMeetingShell|ProductActivationAnalytics|DesktopNotificationAppIntegration" \
+              bash apps/macos/Scripts/run-swift-tests.sh
+          else
+            bash apps/macos/Scripts/run-swift-tests.sh
+            swift run --package-path apps/macos --skip-build ContractValidation
+          fi
 
   result:
     name: macos-pr

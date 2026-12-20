@@ -197,8 +197,10 @@ run_server_tests() {
   # image is a failure there (set GRAF_REQUIRE_MINIO_IMAGES=0 to opt out).
   local require_minio="${GRAF_REQUIRE_MINIO_IMAGES:-0}"
   [[ "$mode" == "full" ]] && require_minio="${GRAF_REQUIRE_MINIO_IMAGES:-1}"
+  local fast_targets_str="${GRAF_FAST_UNIT_TARGETS:-}"
   env GRAF_TEST_WORKERS="${GRAF_TEST_WORKERS:-4}" GRAF_PERFORMANCE_GATE="$performance_gate" \
     GRAF_REQUIRE_MINIO_IMAGES="$require_minio" \
+    GRAF_FAST_UNIT_TARGETS="$fast_targets_str" \
     bash apps/server/scripts/run_local_postgres_tests.sh "--${mode}" -q "$@"
 }
 
@@ -830,7 +832,18 @@ PY
         run_step "related behavior tests" behavior_tests "$changed_list" --run "${behavior_args[@]}" || return $?
       fi
       if [[ "$needs_server_unit" -eq 1 ]]; then
-        run_step "server tests" run_server_tests fast report || return $?
+        local fast_unit_targets=()
+        local fast_targets_str=""
+        local target_path
+        if [[ "$has_unknown" -eq 0 && "$has_infra" -eq 0 && -f "$repo_root/scripts/ci_fast_unit_scope.py" ]]; then
+          while IFS= read -r target_path; do
+            [[ -n "$target_path" ]] && fast_unit_targets+=("$target_path")
+          done < <(printf '%s\n' "$changed_list" | python3 "$repo_root/scripts/ci_fast_unit_scope.py" --root "$repo_root")
+        fi
+        if (( ${#fast_unit_targets[@]} > 0 )); then
+          fast_targets_str="${fast_unit_targets[*]}"
+        fi
+        GRAF_FAST_UNIT_TARGETS="$fast_targets_str" run_step "server tests" run_server_tests fast report || return $?
       fi
       if [[ -n "$changed_server_tests" ]]; then
         run_step "changed server tests" run_changed_server_tests "$performance_gate" \
