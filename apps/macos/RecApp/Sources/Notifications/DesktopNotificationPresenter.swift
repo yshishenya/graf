@@ -404,7 +404,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
                 seenPendingSummaries.remove(item.sessionId)
                 guard store.claimSummaryOutcome(sessionID: item.sessionId, status: "available", owner: owner, now: now) else { continue }
                 appendHistory(.summaryReady, now: now)
-                guard !preferences.quiet, preferences.showSummaryReady, isPresentationAvailable else { continue }
+                guard !preferences.quiet, preferences.showSummaryReady else { continue }
                 let rawTitle = item.recordingMetadata?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let displayTitle = rawTitle.isEmpty ? "Встреча в GRAF" : rawTitle
                 let id = "graf.local.summary-ready." + item.sessionId
@@ -414,7 +414,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
                 seenPendingSummaries.remove(item.sessionId)
                 guard store.claimSummaryOutcome(sessionID: item.sessionId, status: "failed", owner: owner, now: now) else { continue }
                 appendHistory(.problem, now: now)
-                guard !preferences.quiet, isPresentationAvailable else { continue }
+                guard !preferences.quiet else { continue }
                 let id = "graf.local.summary-failed." + item.sessionId
                 pendingProblems[id] = ProblemCandidate(
                     id: id, sessionID: item.sessionId,

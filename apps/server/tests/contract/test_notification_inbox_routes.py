@@ -128,3 +128,33 @@ def test_notification_settings_save_conflict_and_html_draft(client, path):
     assert 'Загрузите актуальные настройки' not in invalid.text
     data['version'] = '1'
     assert client.post(path, data=data, follow_redirects=False).status_code == 303
+
+
+def test_read_all_processes_multiple_batches(client, monkeypatch):
+    from twobrain_rec_server.cabinet.web_routes import notifications as notifications_route
+
+    monkeypatch.setattr(notifications_route, 'READ_ALL_BATCH_SIZE', 2)
+
+    async def seed():
+        session = await _seed_owner_review_session(client)
+        async with client.app_state['sessionmaker']() as db:
+            await apply_tenant_scope(db, tenant_scope())
+            for index in range(5):
+                meeting = Meeting(id=uuid4(), workspace_id=WORKSPACE_ID, created_by_user_id=USER_ID,
+                    device_id=DEVICE_ID, local_recording_id=str(uuid4()), title=f'Batch {index}',
+                    duration_seconds=30, deletion_state='none')
+                db.add(meeting)
+                await db.flush()
+                await record_event(db, meeting=meeting, kind='processing_failed', source_revision='first')
+            await db.commit()
+        return session.id
+
+    session_id = client.portal.call(seed)
+    client.cookies.set(AUTH_SESSION_COOKIE_NAME, OWNER_REVIEW_TEST_TOKEN)
+    csrf = issue_csrf_token(secret=client.app.state.settings.web_csrf_secret, session_id=session_id)
+    headers = {'X-CSRF-Token': csrf, 'Accept': 'application/json'}
+    read_all = client.post('/api/v1/notifications/read-all', headers=headers)
+    assert read_all.status_code == 200, read_all.text
+    assert read_all.json()['updated'] == 5
+    after = client.get('/api/v1/notifications').json()
+    assert after['items'] == [] and after['unread_count'] == 0 and not after['has_unread']

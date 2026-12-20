@@ -880,6 +880,50 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
         }
         XCTAssertEqual(sessionID, item.sessionId)
     }
+
+    func testSummaryReadyAndFailedStayQueuedWhilePresentationBlocked() async throws {
+        let f = try notificationFixture(self)
+        let p = f.presenter()
+        defer { p.dismissAllCards() }
+
+        var ready = f.item(id: "sum-ready-lock", state: .uploaded)
+        ready.serverTruth.summaryStatus = "generating"
+        f.bind(ready)
+        await p.updateSnapshot(f.snapshot([ready]))?.value
+        XCTAssertNil(p.card.presentedContent)
+
+        p.setPresentationBlocked(.lock, blocked: true)
+        ready.serverTruth.summaryStatus = "available"
+        await p.updateSnapshot(f.snapshot([ready]))?.value
+        XCTAssertNil(p.card.presentedContent)
+
+        f.now = f.now.addingTimeInterval(60)
+        p.setPresentationBlocked(.lock, blocked: false)
+        p.reconcileCard(now: f.now)
+        guard case let .summaryReady(_, sessionID) = p.card.presentedContent else {
+            return XCTFail("Summary ready notice must display once presentation resumes within 5 minutes")
+        }
+        XCTAssertEqual(sessionID, ready.sessionId)
+        try notificationClose(p)
+
+        var failed = f.item(id: "sum-fail-lock", state: .uploaded)
+        failed.serverTruth.summaryStatus = "generating"
+        f.bind(failed)
+        await p.updateSnapshot(f.snapshot([failed]))?.value
+
+        p.setPresentationBlocked(.lock, blocked: true)
+        failed.serverTruth.summaryStatus = "failed"
+        await p.updateSnapshot(f.snapshot([failed]))?.value
+        XCTAssertNil(p.card.presentedContent)
+
+        f.now = f.now.addingTimeInterval(60)
+        p.setPresentationBlocked(.lock, blocked: false)
+        p.reconcileCard(now: f.now)
+        guard case let .problem(_, _, _, failedSessionID) = p.card.presentedContent else {
+            return XCTFail("Summary failure notice must display once presentation resumes within 5 minutes")
+        }
+        XCTAssertEqual(failedSessionID, failed.sessionId)
+    }
 }
 
 @MainActor

@@ -31,6 +31,7 @@ from twobrain_rec_server.notifications.inbox import (
 router = APIRouter(tags=['cabinet-web'])
 Filter = Literal['unread', 'all']
 UNREAD_BADGE_CAP = 10
+READ_ALL_BATCH_SIZE = 500
 
 
 async def _verified_unread_count(
@@ -205,29 +206,38 @@ async def notifications_read_all(request: Request,
             or_(Notice.expires_at.is_(None), Notice.expires_at > now),
             or_((Notice.family == 'result') & visible_meeting, Notice.family.in_(['share', 'comment'])),
             Notice.revision > Notice.read_revision]
-    # Authorize in a read-only pass without holding FOR UPDATE row locks across nested sessions.
-    rows = list(await db.scalars(
-        select(Notice).where(*base)
-        .order_by(Notice.updated_at.desc(), Notice.id.desc())
-        .limit(500)
-    ))
-    verified: list[tuple[UUID, int]] = []
-    for row in rows:
-        if await authorized_card(db, row, tenant_scope=tenant_scope, sessionmaker=request.app.state.db_sessionmaker):
-            verified.append((row.id, row.revision))
+    # Authorize in a read-only pass per batch without holding FOR UPDATE row locks across nested sessions.
     updated = 0
-    for notice_id, shown_revision in verified:
-        result = await db.execute(
-            update(Notice)
-            .where(
-                Notice.id == notice_id,
-                Notice.recipient_id == principal.user_id,
-                Notice.revision >= shown_revision,
-                Notice.read_revision < shown_revision,
+    cursor: tuple[datetime, UUID] | None = None
+    while True:
+        query = select(Notice).where(*base)
+        if cursor is not None:
+            query = query.where(tuple_(Notice.updated_at, Notice.id) < cursor)
+        rows = list(await db.scalars(
+            query.order_by(Notice.updated_at.desc(), Notice.id.desc())
+            .limit(READ_ALL_BATCH_SIZE)
+        ))
+        if not rows:
+            break
+        cursor = (rows[-1].updated_at, rows[-1].id)
+        verified: list[tuple[UUID, int]] = []
+        for row in rows:
+            if await authorized_card(db, row, tenant_scope=tenant_scope, sessionmaker=request.app.state.db_sessionmaker):
+                verified.append((row.id, row.revision))
+        for notice_id, shown_revision in verified:
+            result = await db.execute(
+                update(Notice)
+                .where(
+                    Notice.id == notice_id,
+                    Notice.recipient_id == principal.user_id,
+                    Notice.revision >= shown_revision,
+                    Notice.read_revision < shown_revision,
+                )
+                .values(read_revision=shown_revision)
             )
-            .values(read_revision=shown_revision)
-        )
-        updated += result.rowcount or 0
+            updated += result.rowcount or 0
+        if len(rows) < READ_ALL_BATCH_SIZE:
+            break
     await db.commit()
     if request.headers.get('accept') == 'application/json':
         return JSONResponse({'updated': updated}, headers={'Cache-Control': 'no-store'})
