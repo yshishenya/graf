@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <memory>
 #include <string>
@@ -352,6 +353,72 @@ public:
         const ProtectedUploadSend& send = {});
     // Same bound the server enforces (1..100 targets, extra fields forbidden).
     static constexpr std::size_t kLifecycleSelectionLimit = 100;
+    static constexpr std::size_t kMaxSummarySyncTargets = 8;
+    static constexpr std::uint64_t kSummarySyncTailMs = 300000;
+    static constexpr std::uint64_t kSummarySyncIdleMaxAgeMs = 86400000;
+
+    struct SummarySyncTarget {
+        std::string sessionId;
+        std::string directoryId;
+        std::string localRecordingId;
+        std::string meetingId;
+        std::uint64_t updatedAtMs = 0;
+    };
+    struct SummarySyncResult {
+        std::string sessionId;
+        std::string meetingId;
+        std::optional<std::string> summaryStatus;
+        std::optional<std::string> deletionState;
+        std::uint32_t status = 0;
+        bool transportFailed = false;
+        bool ok = false;
+    };
+    struct SummarySyncBatchResponse {
+        std::vector<SummarySyncResult> results;
+        std::optional<std::int64_t> authExpiresAt;
+        std::uint32_t authErrorStatus = 0;
+        std::uint32_t retryAfterSeconds = 0;
+    };
+    struct SummaryOutcomeValue {
+        std::string sessionId;
+        std::string meetingId;
+        std::optional<std::string> summaryStatus;
+        std::optional<std::string> deletionState;
+    };
+    // Tracks per-session sync-state polling so transient errors keep observations
+    // alive, active rows rotate without starving older ones, and terminal/404/stale
+    // rows stop polling.
+    class SummarySyncTracker {
+    public:
+        bool prune(const std::vector<SummarySyncTarget>& currentUploaded);
+        bool noteSnapshot(const std::vector<SummarySyncTarget>& currentUploaded);
+        [[nodiscard]] std::vector<SummarySyncTarget> selectTargets(
+            const std::vector<SummarySyncTarget>& currentUploaded,
+            std::uint64_t nowMs,
+            std::size_t maxBatch = kMaxSummarySyncTargets);
+        void applyBatch(const SummarySyncBatchResponse& batch, std::uint64_t nowMs);
+        [[nodiscard]] std::vector<SummaryOutcomeValue> buildObservations(
+            const std::vector<SummarySyncTarget>& currentUploaded) const;
+        void reset();
+    private:
+        struct Entry {
+            std::string meetingId;
+            std::optional<std::string> summaryStatus;
+            std::optional<std::string> deletionState;
+            std::optional<std::uint64_t> terminalObservedAtMs;
+            std::optional<std::uint64_t> idleObservedAtMs;
+            std::uint64_t lastPollAttemptMs = 0;
+            bool stopPolling = false;
+        };
+        std::map<std::string, Entry> states_;
+        std::map<std::string, bool> knownSessions_;
+        bool initialized_ = false;
+    };
+    [[nodiscard]] static SummarySyncBatchResponse fetchSummarySyncBatch(
+        const DesktopHttpConfig& config,
+        const std::vector<SummarySyncTarget>& targets,
+        std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20),
+        const UploadSend& send = {});
 
 private:
     [[nodiscard]] static bool calendarUploadScopeMatches(
