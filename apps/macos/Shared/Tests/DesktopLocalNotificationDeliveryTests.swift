@@ -895,6 +895,14 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
         var serverFailedSnap = DesktopControlSnapshot(); serverFailedSnap.uploadItems = [serverFailedWithOp]
         XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: serverFailedSnap, now: now).map(\.sessionID), [serverFailedWithOp.sessionId])
 
+        // Rejected local deletion operation must still alert even if serverTruth.deletionState is benign.
+        var rejectedAfterRequested = custodyFixtureQueueItem(id: "op-rej-req", state: .uploaded, updatedAt: now)
+        rejectedAfterRequested.syncConflictState = .authRequired
+        rejectedAfterRequested.serverTruth.deletionState = "requested"
+        rejectedAfterRequested.deletionOperation = baseOp.applying(.rejected, at: now)
+        var rejReqSnap = DesktopControlSnapshot(); rejReqSnap.uploadItems = [rejectedAfterRequested]
+        XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: rejReqSnap, now: now).map(\.sessionID), [rejectedAfterRequested.sessionId])
+
         // Failed, blocked, unverified, empty, or unknown deletion states must still alert.
         for state in ["retryable_failed", "terminal_failed", "policy_blocked", "post_egress_limit", "local_purge_unverified", "unknown", "", "future_deletion_state"] {
             var item = custodyFixtureQueueItem(id: "bad-\(state)", state: .uploaded, updatedAt: now)
@@ -995,15 +1003,35 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
         p.setPresentationBlocked(.lock, blocked: true)
         ready.serverTruth.summaryStatus = "available"
         await p.updateSnapshot(f.snapshot([ready]))?.value
+        // Chained transient block (.lock -> .screens) must not drop unexpired pending summary cards.
+        p.setPresentationBlocked(.screens, blocked: true)
         XCTAssertNil(p.card.presentedContent)
 
         f.now = f.now.addingTimeInterval(60)
         p.setPresentationBlocked(.lock, blocked: false)
+        p.setPresentationBlocked(.screens, blocked: false)
         p.reconcileCard(now: f.now)
         guard case let .summaryReady(_, sessionID) = p.card.presentedContent else {
             return XCTFail("Summary ready notice must display once presentation resumes within 5 minutes")
         }
         XCTAssertEqual(sessionID, ready.sessionId)
+        try notificationClose(p)
+
+        // Duplicate rows for one sessionID: canonical selection keeps uploaded row with non-nil summaryStatus.
+        var dupOther = f.item(id: "dup-other", state: .uploading)
+        dupOther.sessionId = "dup-summary-session"
+        dupOther.serverTruth.summaryStatus = nil
+        var dupUploaded = f.item(id: "dup-uploaded", state: .uploaded)
+        dupUploaded.sessionId = "dup-summary-session"
+        dupUploaded.serverTruth.summaryStatus = "generating"
+        f.bind(dupUploaded)
+        await p.updateSnapshot(f.snapshot([dupOther, dupUploaded]))?.value
+        dupUploaded.serverTruth.summaryStatus = "available"
+        await p.updateSnapshot(f.snapshot([dupOther, dupUploaded]))?.value
+        guard case let .summaryReady(_, dupSessionID) = p.card.presentedContent else {
+            return XCTFail("Canonical selection must retain uploaded row with summaryStatus across duplicate rows")
+        }
+        XCTAssertEqual(dupSessionID, "dup-summary-session")
         try notificationClose(p)
 
         var failed = f.item(id: "sum-fail-lock", state: .uploaded)
