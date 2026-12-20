@@ -145,10 +145,14 @@ if workflow is not None:
                 str(candidate["approval_expires_at"])
             )
             try:
-                await workflow.wait_condition(
-                    lambda: self._approval_state in {"approved", "rejected"},
-                    timeout=self._approval_expires_at - workflow.now(),
-                )
+                remaining = self._approval_expires_at - workflow.now()
+                if remaining <= timedelta(0):
+                    self._approval_state = "expired"
+                else:
+                    await workflow.wait_condition(
+                        lambda: self._approval_state in {"approved", "rejected"},
+                        timeout=remaining,
+                    )
             except TimeoutError:
                 self._approval_state = "expired"
             if self._approval_state != "approved":

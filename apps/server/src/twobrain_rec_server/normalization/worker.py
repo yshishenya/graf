@@ -514,21 +514,37 @@ async def run_worker() -> None:
             normalization_activity=normalization_activity,
             readiness_activity=readiness_activity,
         )
-        async with normalization_worker, readiness_worker:
-            await reconcile_normalization_jobs(
-                sessionmaker=sessionmaker,
-                settings=settings,
-                storage=storage,
-                temporal_client=client,
-                recover_worker_interrupted=True,
-            )
-            publish_worker_readiness_marker(settings.playback_normalization_work_directory)
-            await run_normalization_reconciliation_loop(
-                sessionmaker=sessionmaker,
-                settings=settings,
-                storage=storage,
-                temporal_client=client,
-            )
+        await reconcile_normalization_jobs(
+            sessionmaker=sessionmaker,
+            settings=settings,
+            storage=storage,
+            temporal_client=client,
+            recover_worker_interrupted=True,
+        )
+        publish_worker_readiness_marker(settings.playback_normalization_work_directory)
+        worker_tasks = [
+            asyncio.create_task(normalization_worker.run()),
+            asyncio.create_task(readiness_worker.run()),
+            asyncio.create_task(
+                run_normalization_reconciliation_loop(
+                    sessionmaker=sessionmaker,
+                    settings=settings,
+                    storage=storage,
+                    temporal_client=client,
+                )
+            ),
+        ]
+        try:
+            done, _ = await asyncio.wait(worker_tasks, return_when=asyncio.FIRST_COMPLETED)
+            for finished in done:
+                exc = finished.exception()
+                if exc is not None:
+                    raise exc
+            raise RuntimeError("playback normalization worker exited unexpectedly")
+        finally:
+            for task in worker_tasks:
+                task.cancel()
+            await asyncio.gather(*worker_tasks, return_exceptions=True)
     finally:
         clear_worker_readiness_marker(settings.playback_normalization_work_directory)
         close_storage = getattr(storage, "close", None)

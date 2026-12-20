@@ -1530,3 +1530,89 @@ async def _seed_outcome_set(
             assert meeting is not None
             meeting.current_outcome_set_id = outcome_set.id
         await db.commit()
+
+
+def test_content_export_supports_non_default_selected_summary_slot(client) -> None:
+    meeting_id = create_outcome_ready_meeting(client, "non-default-slot-export")
+    asyncio.run(
+        _seed_outcome_set(
+            client,
+            meeting_id=meeting_id,
+            status="available",
+            category_state="available",
+            items=[{"category": "summary", "text": "Автоматические базовые итоги."}],
+        )
+    )
+
+    async def seed_secondary_slot() -> tuple[UUID, UUID]:
+        async with client.app_state["sessionmaker"]() as db:
+            result = await db.scalar(
+                select(ProcessingResult).where(ProcessingResult.meeting_id == meeting_id)
+            )
+            meeting = await db.get(Meeting, meeting_id)
+            assert result is not None and meeting is not None
+            secondary = MeetingOutcomeSet(
+                workspace_id=meeting.workspace_id,
+                meeting_id=meeting_id,
+                media_revision_id=result.media_revision_id,
+                processing_result_id=result.id,
+                status="available",
+                summary_state="available",
+                source_kind="litellm",
+                generator_kind="litellm",
+                generator_version="meeting-protocol-v1",
+                content_hash="b" * 64,
+                template_key="graf-project-sync-v1",
+                template_version=1,
+                source_result_hash=result.source_result_hash,
+                revision_state="accepted",
+                generated_at=datetime.now(UTC),
+                accepted_at=datetime.now(UTC),
+            )
+            db.add(secondary)
+            await db.flush()
+            db.add(
+                MeetingOutcomeItem(
+                    workspace_id=meeting.workspace_id,
+                    meeting_id=meeting_id,
+                    outcome_set_id=secondary.id,
+                    category="summary",
+                    sequence=0,
+                    state="available",
+                    text="Проектный синк: задачи и блокеры.",
+                    truth_label="supported",
+                    source_refs_json=[],
+                )
+            )
+            db.add(
+                MeetingSummarySlot(
+                    workspace_id=meeting.workspace_id,
+                    meeting_id=meeting_id,
+                    template_key="graf-project-sync-v1",
+                    current_outcome_set_id=secondary.id,
+                    current_binding_class="verified_complete",
+                    is_meeting_default=False,
+                )
+            )
+            await db.commit()
+            return result.id, secondary.id
+
+    processing_result_id, secondary_outcome_id = asyncio.run(seed_secondary_slot())
+
+    export_response = client.post(
+        f"/api/v1/cabinet/meetings/{meeting_id}/content-exports",
+        headers=auth_headers(),
+        json={
+            "content_scope": "summary",
+            "format": "txt",
+            "processing_result_id": str(processing_result_id),
+            "outcome_set_id": str(secondary_outcome_id),
+            "include_speaker_labels": True,
+            "include_timestamps": True,
+            "include_evidence": False,
+        },
+    )
+
+    assert export_response.status_code == 200
+    assert "Проектный синк: задачи и блокеры." in export_response.text
+    assert "Автоматические базовые итоги." not in export_response.text

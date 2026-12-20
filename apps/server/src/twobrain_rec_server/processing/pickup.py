@@ -159,16 +159,52 @@ async def pick_up_processing(
     result = ProcessingPickupResult(accepted=True)
     if not meetings:
         return result
+    from twobrain_rec_server.workflows.temporal_client import close_temporal_client
+
     temporal_unavailable = False
+    owned_temporal_client = None
     if temporal_client is None:
         if not settings.temporal_address:
             temporal_unavailable = True
         else:
             try:
-                temporal_client = await connect_temporal_client(settings)
+                owned_temporal_client = await connect_temporal_client(settings)
+                temporal_client = owned_temporal_client
             except Exception:
                 temporal_unavailable = True
 
+    try:
+        return await _pick_up_processing_meetings(
+            db=db,
+            settings=settings,
+            workspace_id=workspace_id,
+            meetings=meetings,
+            result=result,
+            temporal_client=temporal_client,
+            temporal_unavailable=temporal_unavailable,
+            tenant_scope=tenant_scope,
+            archive_audio=archive_audio,
+            expected_media_revision_id=expected_media_revision_id,
+            processing_intent_session_id=processing_intent_session_id,
+        )
+    finally:
+        await close_temporal_client(owned_temporal_client)
+
+
+async def _pick_up_processing_meetings(
+    *,
+    db: AsyncSession,
+    settings: Settings,
+    workspace_id: UUID,
+    meetings: list[Meeting],
+    result: ProcessingPickupResult,
+    temporal_client: object | None,
+    temporal_unavailable: bool,
+    tenant_scope: TenantScope | None,
+    archive_audio: bool | None,
+    expected_media_revision_id: UUID | None,
+    processing_intent_session_id: UUID | None,
+) -> ProcessingPickupResult:
     for meeting in meetings:
         meeting_archive_audio = await _archive_audio_for_meeting(
             db,

@@ -11,14 +11,10 @@ import pytest
 
 from twobrain_rec_server.cli.langfuse_prompts import (
     CONTROL_PROMPTS,
-    create_root_bundle_candidate,
     desired_prompts,
     promote_control_prompt_version,
+    promote_outcome_prompt_version,
     sync_prompts,
-)
-from twobrain_rec_server.outcomes.prompt_bundle import (
-    bind_snapshot_from_metadata,
-    snapshot_bundle_metadata,
 )
 from twobrain_rec_server.outcomes.prompt_optimization import (
     OUTCOME_EVAL_METRIC_THRESHOLDS,
@@ -30,7 +26,6 @@ from twobrain_rec_server.outcomes.prompt_optimization import (
     _commit_database_until_quiescent,
     _publish_optimization_terminal_observation,
     _run_thread_until_quiescent,
-    _snapshot_from_payload,
     _snapshot_payload,
     authorize_prompt_rollback_action_activity,
     control_gate_evidence_hash,
@@ -925,23 +920,35 @@ def test_prompt_sync_treats_an_older_production_contract_as_change_required(
     assert f"change-required:{prompt_name}" in outcomes
 
 
-def test_root_bundle_candidate_accepts_exact_version_per_prompt(monkeypatch) -> None:
+def test_promote_outcome_prompt_version_validates_and_moves_production_label(monkeypatch) -> None:
     import langfuse
 
-    prompt_definitions = desired_prompts(model="gpt-5.6-luna")
-    names = [name for name in prompt_definitions if name.startswith("graf/meeting-outcome/")]
-    versions = {name: index + 1 for index, name in enumerate(names)}
-    calls: list[tuple[str, int]] = []
+    prompt_name = "graf/meeting-outcome/auto"
+    prompt_type, prompt, config = desired_prompts(model="gpt-5.6-luna")[prompt_name]
+    assert prompt_type == "chat"
+    updated_labels: list[tuple[str, int, list[str]]] = []
+    state = {"production_version": 2}
 
     class Client:
         def get_prompt(self, name, **kwargs):
-            calls.append((name, kwargs["version"]))
-            prompt_type, prompt, config = prompt_definitions[name]
-            assert prompt_type == "chat"
-            return Mock(version=kwargs["version"], prompt=prompt, config=config)
+            assert name == prompt_name
+            if kwargs.get("label") == "production":
+                return Mock(
+                    version=state["production_version"],
+                    prompt=prompt,
+                    config=config,
+                    labels=["production"],
+                )
+            return Mock(version=kwargs["version"], prompt=prompt, config=config, labels=[])
 
-        def create_prompt(self, **_kwargs):
-            return Mock(version=31)
+        def update_prompt(self, *, name, version, new_labels):
+            updated_labels.append((name, version, list(new_labels)))
+            if "production" in new_labels:
+                state["production_version"] = version
+            return Mock(version=version, labels=list(new_labels))
+
+        def clear_prompt_cache(self):
+            pass
 
         def flush(self):
             pass
@@ -950,56 +957,49 @@ def test_root_bundle_candidate_accepts_exact_version_per_prompt(monkeypatch) -> 
             pass
 
     monkeypatch.setattr(langfuse, "Langfuse", lambda **_kwargs: Client())
-    descriptor = {
-        "alias": "gpt-5.6-luna",
-        "binding_version": "graf-litellm-route-v1",
-        "allowed_provider_models": [{"provider": "openai", "model": "gpt-5.6-luna"}],
-        "request_compiler_hash": "a" * 64,
-        "request_compiler_version": "graf-chat-compiler-v1",
-    }
-    from twobrain_rec_server.outcomes.prompt_bundle import route_binding_hash
-
-    route_binding = {**descriptor, "binding_hash": route_binding_hash(descriptor)}
-    result = create_root_bundle_candidate(
+    result = promote_outcome_prompt_version(
         base_url="https://langfuse.invalid",
         public_key="pk-test",
         secret_key="sk-test",
-        child_versions=versions,
-        route_binding=route_binding,
+        prompt_name=prompt_name,
+        candidate_version=5,
+        expected_source_version=2,
+        protected_label_capability_verified=True,
     )
 
-    assert result["root_prompt_version"] == 31
-    assert result["child_versions"] == dict(sorted(versions.items()))
-    assert sorted(calls) == sorted(versions.items())
+    assert result["prompt_name"] == prompt_name
+    assert result["production_version"] == 5
+    assert (prompt_name, 5, ["production"]) in updated_labels
 
 
-def test_optimizer_snapshot_and_candidate_retain_route_binding() -> None:
-    source = _source()
-    descriptor = {
-        "alias": "gpt-5.6-luna",
-        "binding_version": "graf-litellm-route-v1",
-        "allowed_provider_models": [{"provider": "openai", "model": "gpt-5.6-luna"}],
-        "request_compiler_hash": "a" * 64,
-        "request_compiler_version": "graf-chat-compiler-v1",
-    }
-    from twobrain_rec_server.outcomes.prompt_bundle import route_binding_hash
+def test_compile_optimization_messages_handles_double_closing_braces_in_json_example() -> None:
+    from twobrain_rec_server.outcomes.prompt_optimization import (
+        _compile_optimization_messages,
+        task_model_variables,
+    )
+    from twobrain_rec_server.outcomes.prompts import validate_prompt_snapshot
 
-    binding = {**descriptor, "binding_hash": route_binding_hash(descriptor)}
-    bound = bind_snapshot_from_metadata(
+    prompt_name = "graf/meeting-outcome/auto"
+    prompt_type, prompt, config = desired_prompts(model="gpt-5.6-luna")[prompt_name]
+    prompt_with_json_example = [
+        {**prompt[0], "content": prompt[0]["content"] + '\nExample: {"nested":{"ok":true}}'},
+        prompt[1],
+    ]
+    source = validate_prompt_snapshot(
+        name=prompt_name,
+        version=1,
+        prompt_type=prompt_type,
+        prompt=prompt_with_json_example,
+        config=config,
+    )
+    messages = _compile_optimization_messages(
         source,
-        {
-            "root_bundle_hash": "b" * 64,
-            "root_prompt_version": 3,
-            "route_binding_hash": binding["binding_hash"],
-            "route_binding": binding,
-        },
+        task_model_variables('[{"sequence":0,"text":"Проверка }} в JSON"}]', protocol=True),
     )
 
-    restored = _snapshot_from_payload(_snapshot_payload(bound))
-    candidate = validate_candidate_prompt(bound, canonical_json(bound.prompt))
-
-    assert snapshot_bundle_metadata(restored) == snapshot_bundle_metadata(bound)
-    assert snapshot_bundle_metadata(candidate) == snapshot_bundle_metadata(bound)
+    assert len(messages) == 2
+    assert '{"nested":{"ok":true}}' in messages[0]["content"]
+    assert "Проверка }} в JSON" in messages[1]["content"]
 
 
 def test_production_optimizer_uses_secret_file_without_route_binding(
@@ -1358,6 +1358,9 @@ def test_control_promotion_returns_the_exact_embedded_evidence_hash(monkeypatch)
         def start_observation(self, **_kwargs):
             return Observation()
 
+        def clear_prompt_cache(self):
+            pass
+
         def flush(self):
             pass
 
@@ -1405,6 +1408,9 @@ def test_optimizer_terminal_observation_retries_with_one_deterministic_identity(
         def start_observation(self, **kwargs):
             self.calls.append(kwargs)
             return Observation()
+
+        def clear_prompt_cache(self):
+            pass
 
         def flush(self):
             pass

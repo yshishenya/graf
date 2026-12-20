@@ -1658,7 +1658,7 @@ def _render_meeting_workspace_actions(
     if shared_workspace_id is not None:
         share_url += f"?workspace_id={shared_workspace_id}"
     form_url = f"/api/v1/cabinet/meetings/{review.meeting.meeting_id}/summary-sharing/form"
-    form_query = {"template_key": review.template.reason or "meeting_minutes"}
+    form_query = {"template_key": review.template.reason or "graf-auto-v1"}
     if shared_workspace_id is not None:
         form_query["workspace_id"] = str(shared_workspace_id)
     form_url += "?" + urlencode(form_query)

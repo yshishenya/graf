@@ -73,6 +73,7 @@ def _violation_counts(rows: list[SlotMetadata]) -> Counter[str]:
                 violations["current_binding_class_invalid"] += 1
         if (
             row.is_meeting_default
+            and row.meeting_current_outcome_set_id is not None
             and row.meeting_current_outcome_set_id != row.current_outcome_set_id
             and not row.meeting_deleted
         ):

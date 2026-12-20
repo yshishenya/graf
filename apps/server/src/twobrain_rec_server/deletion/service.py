@@ -4061,6 +4061,19 @@ async def _mark_outcomes_deleting(
         intent.lease_expires_at = None
         if intent.external_workflow_id:
             workflow_ids.append(intent.external_workflow_id)
+    from twobrain_rec_server.workflows.temporal_client import invitation_delivery_workflow_id
+
+    pending_invitations = (
+        await db.scalars(
+            select(MeetingShareInvitation.id).where(
+                MeetingShareInvitation.workspace_id == meeting.workspace_id,
+                MeetingShareInvitation.meeting_id == meeting.id,
+                MeetingShareInvitation.status.in_({"pending", "sending"}),
+            )
+        )
+    ).all()
+    for invitation_id in pending_invitations:
+        workflow_ids.append(invitation_delivery_workflow_id(invitation_id))
     # Outcome-attempt accounting is tracked separately in
     # ``materialized_artifact_classes``. Do not report a summary purge when a
     # queued attempt never produced an outcome set.

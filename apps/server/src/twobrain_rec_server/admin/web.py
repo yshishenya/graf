@@ -893,6 +893,8 @@ async def admin_delete_file_form(
             back_label="Назад к встрече",
         )
     try:
+        from twobrain_rec_server.workflows.temporal_client import get_app_temporal_client
+
         meeting = await load_workspace_meeting(session, context.workspace_id, meeting_id)
         await request_meeting_deletion(
             session,
@@ -905,7 +907,7 @@ async def admin_delete_file_form(
             request_source=DeletionRequestSource.ADMIN,
             reason_code=reason_code,
             storage=storage,
-            temporal_client=getattr(request.app.state, "temporal_client", None),
+            temporal_client=await get_app_temporal_client(request.app),
         )
         await session.commit()
     except ProblemDetail as problem:

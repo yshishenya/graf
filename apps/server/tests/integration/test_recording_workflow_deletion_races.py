@@ -32,7 +32,7 @@ from twobrain_rec_server.outcomes.ai_service import (
 )
 from twobrain_rec_server.outcomes.prompts import (
     canonical_json,
-    outcome_config,
+    meeting_protocol_config,
     prompt_snapshot_hash,
 )
 from twobrain_rec_server.workflows.temporal_client import playback_normalization_workflow_id
@@ -61,8 +61,7 @@ class _TemporalClient:
 
 
 class _LangfuseClient:
-    def get_prompt(self, *_args, **_kwargs) -> object:
-        return object()
+    pass
 
 
 def test_deletion_wins_pending_egress_and_preserves_completed_observability_delivery(
@@ -87,7 +86,11 @@ def test_deletion_wins_pending_egress_and_preserves_completed_observability_deli
             return playback_normalization_workflow_id(result.media_revision_id)
 
     assert response.status_code == 202
-    expected_workflow_ids = [seeded.workflow_id, asyncio.run(normalization_workflow_id())]
+    expected_workflow_ids = [
+        seeded.workflow_id,
+        asyncio.run(normalization_workflow_id()),
+        f"share-invitation/{seeded.invitation_id}",
+    ]
     assert temporal.requested == expected_workflow_ids
     assert temporal.cancelled == expected_workflow_ids
     assert state["attempt_status"] == "cancelled"
@@ -205,11 +208,11 @@ async def _seed_race_rows(client, meeting_id: UUID) -> _SeededRows:
                 "role": "user",
                 "content": (
                     "{{transcript_json}} {{output_language}} "
-                    "{{detail_level}} {{template_sections_json}}"
+                    "{{detail_level}} {{template_sections_json}} {{meeting_metadata_json}}"
                 ),
             }
         ]
-        prompt_config = outcome_config(schema_name="graf_meeting_outcome")
+        prompt_config = meeting_protocol_config(model="gpt-5.6-luna")
         request_json = {"model": "gpt-5.6-luna", "messages": [PLAINTEXT_MARKER]}
         raw_response_json = {"result": PLAINTEXT_MARKER}
         validated_result_json = {"summary": PLAINTEXT_MARKER}

@@ -58,6 +58,12 @@ def test_playback_normalization_workflow_identity_and_payload_are_content_free(
         "profile_version": CANONICAL_PROFILE_VERSION,
         "validation_version": VALIDATION_VERSION,
         "requested_by": "playback-normalization-dispatch",
+        "activity_timeout_seconds": str(
+            int(test_settings.playback_normalization_activity_timeout_seconds)
+        ),
+        "heartbeat_timeout_seconds": str(
+            max(60, int(test_settings.playback_normalization_heartbeat_seconds) * 3)
+        ),
     }
     serialized = str(payload).lower()
     assert all(

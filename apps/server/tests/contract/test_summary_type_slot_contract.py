@@ -182,16 +182,8 @@ def test_summary_contract_has_no_mandatory_accept_or_reject_surface() -> None:
 
 def test_retired_candidate_resolution_cannot_touch_database_or_publish() -> None:
     source = (RUNTIME_ROOT / "outcomes/ai_service.py").read_text(encoding="utf-8")
-    retired = re.search(
-        r"async def resolve_summary_candidate\(.*?(?=\n\nasync def _candidate_attempt)",
-        source,
-        re.DOTALL,
-    )
-    assert retired is not None
-    assert 'summary_candidate_deprecated' in retired.group(0)
-    assert "lock_meeting_fence" not in retired.group(0)
-    assert "finalize_dispatch_for_candidate" not in retired.group(0)
-    assert "publish_model_generated_outcome" not in retired.group(0)
+    assert "def resolve_summary_candidate(" not in source
+    assert "summary_candidate_deprecated" not in source
     assert "SummaryCandidatePreviewItem" not in (
         RUNTIME_ROOT / "api/schemas.py"
     ).read_text(encoding="utf-8")

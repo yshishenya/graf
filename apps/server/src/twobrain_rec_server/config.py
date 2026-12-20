@@ -162,8 +162,6 @@ class Settings(BaseSettings):
     mediascribe_diarize: bool = True
     mediascribe_summarize: bool = False
     langfuse_base_url: AnyUrl | None = None
-    langfuse_health_url: AnyUrl | None = None
-    langfuse_credential_file: Path | None = None
     langfuse_public_key_file: Path | None = None
     langfuse_secret_key_file: Path | None = None
     langfuse_environment: str = "development"
@@ -315,7 +313,6 @@ class Settings(BaseSettings):
         "postal_api_url",
         "mediascribe_base_url",
         "langfuse_base_url",
-        "langfuse_health_url",
         "litellm_base_url",
         "auth_base_url",
         "google_calendar_client_id",

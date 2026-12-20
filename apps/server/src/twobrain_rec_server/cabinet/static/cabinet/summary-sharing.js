@@ -25,7 +25,9 @@
     summary_default_missing:'Выбранные итоги еще не готовы.',
     summary_email_unavailable:'Отправка по почте пока недоступна.',
     summary_operation_conflict:'Эта отправка уже создана. Проверьте ее результат.',
+    summary_link_changed:'Настройки доступа изменились. Обновите состояние и повторите действие.',
     summary_sharing_conflict:'Настройки изменились. Обновите состояние и повторите действие.',
+    share_workspace_audience_disabled:'Доступ для участников пространства сейчас отключен.',
     conflict:'Настройки изменились. Обновите состояние и повторите действие.',
     invalid_recipient:'Проверьте адрес электронной почты.',
     invalid_invitation:'Проверьте адрес электронной почты.',
@@ -76,7 +78,7 @@
     const copy=find('[data-summary-share-copy]'), send=find('[data-summary-share-send]');
     const editor=find('[data-summary-share-editor]'), sendBlock=find('[data-sharing-send]'), outcome=find('[data-summary-share-result]');
     const formatControls=document.querySelector('[data-summary-format-controls]');
-    const templateKey=()=>formatControls?.dataset.currentTemplateKey || formatControls?.dataset.currentSummaryFormatKey || 'meeting_minutes';
+    const templateKey=()=>formatControls?.dataset.currentTemplateKey || formatControls?.dataset.currentSummaryFormatKey || 'graf-auto-v1';
     find('[data-summary-share-format]').textContent=formatControls?.dataset.currentTemplateName || 'Выбранные итоги';
     let general=null;
     let link=null, batch=null, auto=null, selected=[], busy=false, pollTimer=null, searchTimer=null, searchRevision=0, closed=false;
@@ -158,7 +160,17 @@
       preview.replaceChildren();
       const summary=data.summary?.projection||data.summary||data.projection||data;preview.append(node('h3',summary.meeting_label||'Итоги'));
       for(const section of summary.summary_sections||[]){preview.append(node('h4',section.label||({summary:'Кратко',decisions:'Решения',action_items:'Задачи',key_points:'Ключевое',followups:'Следующие шаги'}[section.category])||'Итоги'));if(section.text)preview.append(node('p',section.text));for(const item of section.items||[])preview.append(node('p',item.text||''));}
-      if(!summary.summary_sections?.length&&summary.protocol){const append=value=>{if(typeof value==='string')preview.append(node('p',value));else if(Array.isArray(value))value.forEach(append);else if(value&&typeof value==='object')Object.entries(value).filter(([key])=>!['schema_version','template_key'].includes(key)).forEach(([,value])=>append(value));};append(summary.protocol);}
+      if(!summary.summary_sections?.length&&summary.protocol){
+        const p=summary.protocol;
+        const appendRows=(heading,rows)=>{if(!Array.isArray(rows)||!rows.length)return;preview.append(node('h4',heading));for(const row of rows){const text=typeof row==='string'?row:(row?.text||row?.task||'');if(!text)continue;const meta=[row?.owner_text,row?.due_date_text].filter(Boolean).join(' · ');preview.append(node('p',meta?`${text} (${meta})`:text));}};
+        appendRows('Ключевые итоги',p.executive_summary);
+        appendRows('Цели встречи',p.objectives);
+        for(const topic of Array.isArray(p.topics)?p.topics:[]){if(!topic)continue;if(topic.title)preview.append(node('h4',topic.title));for(const key of ['context','discussion','proposals','outcome'])for(const item of topic[key]||[])if(item?.text)preview.append(node('p',item.text));}
+        appendRows('Принятые решения',p.decisions);
+        appendRows('Задачи',p.action_items);
+        appendRows('Открытые вопросы и следующие шаги',[...(p.open_questions||[]),...(p.next_steps||[])]);
+        appendRows('Примечания',p.notes);
+      }
       preview.hidden=false;preview.focus();
     }));
     function showSelected() {

@@ -93,7 +93,6 @@ class CompletedGenerationCall(Protocol):
     token_usage: Mapping[str, object] | None
     cost_details: Mapping[str, object] | None
     request_json: object
-    transcript_text: str
     raw_response_json: object
     validated_result_json: object
 
@@ -426,5 +425,7 @@ def _float_mapping(value: Mapping[str, object] | None) -> dict[str, float]:
 def _model_parameters(request: object) -> dict[str, str | int | float | bool | list[str] | None]:
     if not isinstance(request, Mapping):
         return {}
-    allowed = {"temperature"}
+    from twobrain_rec_server.outcomes.prompts import PROTOCOL_REQUEST_KEYS
+
+    allowed = PROTOCOL_REQUEST_KEYS - {"response_format"}
     return {key: value for key, value in request.items() if key in allowed}  # type: ignore[return-value]

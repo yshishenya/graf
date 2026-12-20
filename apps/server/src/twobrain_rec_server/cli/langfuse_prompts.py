@@ -7,13 +7,9 @@ from importlib.resources import files
 from pathlib import Path
 
 from twobrain_rec_server.outcomes.models import PROTOCOL_ABOUT_SCHEMA_NAME
-from twobrain_rec_server.outcomes.prompt_bundle import (
-    ROOT_BUNDLE_PROMPT_NAME,
-    build_root_bundle_document,
-    promote_root_bundle_label,
-)
 from twobrain_rec_server.outcomes.prompt_optimization import (
     control_gate_evidence_hash,
+    move_production_label,
     promote_control_prompt,
 )
 from twobrain_rec_server.outcomes.prompts import (
@@ -41,15 +37,20 @@ def outcome_prompt(focus: str) -> list[dict[str, str]]:
         "matching response_format, not Markdown. Always include all schema fields and sections. "
         "Set schema_version exactly to graf-meeting-protocol-v1. "
         "Empty lists represent absent decisions/tasks/questions; unknown owner/date fields are null. "
+        "Never emit placeholder strings such as 'Не указано', 'Не назначен', or "
+        "'Принятые решения в транскрипте не зафиксированы.' inside JSON fields or arrays. "
         "The display layer supplies headings and empty-state wording. "
         "For meeting_type, write a short natural phrase describing the nature and concrete subject "
         "of this conversation in the output language, more informative than the meeting title; "
         "do not merely name a generic category or repeat the title. "
         "For executive_summary, give concise, self-contained takeaways, usually 3–5 items, "
         "without mechanically repeating every detail of decisions, tasks and topics. "
-        "Use plain text inside text fields, not HTML or Markdown. "
+        "Use plain text inside text fields, not HTML or Markdown, and never output Markdown appendices. "
+        "Use null (never placeholder strings such as 'unknown', 'не указано', 'TBD', or 'SPEAKER_00') "
+        "for unknown nullable fields. "
         "Every substantive statement and task needs source_refs from the supplied transcript: "
-        "each ref contains only the exact integer sequence and quote=null. "
+        "each ref contains only the exact integer sequence and quote=null, without repeating the "
+        "same sequence twice inside one source_refs array. "
         "The source link opens the original turn, so do not reproduce or join transcript quotes. "
         "Never generate UUIDs, times, URLs, or guess a missing reference. References may span "
         "several turns supporting a task, its owner and deadline. General notes may have no refs. "
@@ -295,85 +296,23 @@ def sync_prompts(
         client.shutdown()
 
 
-def create_root_bundle_candidate(
+def promote_outcome_prompt_version(
     *,
     base_url: str,
     public_key: str,
     secret_key: str,
-    child_versions: dict[str, int],
-    route_binding: dict[str, object],
-) -> dict[str, object]:
-    """Create an unlabelled root candidate pinned to exact child versions."""
-
-    from langfuse import Langfuse
-
-    client = Langfuse(
-        base_url=base_url.rstrip("/"),
-        public_key=public_key,
-        secret_key=secret_key,
-        environment="production",
-        tracing_enabled=False,
-    )
-    try:
-        children = {}
-        child_names = [definition.prompt_name for definition in BUILT_IN_TEMPLATES]
-        child_names.append("graf/meeting-outcome/custom")
-        if set(child_versions) != set(child_names) or any(
-            not isinstance(version, int) or version < 1 for version in child_versions.values()
-        ):
-            raise ValueError("root bundle requires one positive version for every outcome prompt")
-        for name in child_names:
-            child_version = child_versions[name]
-            child = client.get_prompt(
-                name,
-                version=child_version,
-                type="chat",
-                cache_ttl_seconds=0,
-                max_retries=0,
-                fetch_timeout_seconds=10,
-            )
-            children[name] = validate_prompt_snapshot(
-                name=name,
-                version=int(child.version),
-                prompt_type="chat",
-                prompt=child.prompt,
-                config=child.config or {},
-            )
-        document = build_root_bundle_document(children, route_binding)
-        created = client.create_prompt(
-            name=ROOT_BUNDLE_PROMPT_NAME,
-            prompt=json.dumps(document, ensure_ascii=False, sort_keys=True),
-            labels=[],
-            tags=["graf", "recording-workflows", "root-bundle-v1"],
-            type="text",
-            config={},
-            commit_message=(
-                "Feature 181 root bundle candidate; requires held-out gate and operator promotion"
-            ),
-        )
-        return {
-            "prompt_name": ROOT_BUNDLE_PROMPT_NAME,
-            "root_prompt_version": int(created.version),
-            "bundle_hash": document["bundle_hash"],
-            "route_binding_hash": route_binding["binding_hash"],
-            "child_versions": dict(sorted(child_versions.items())),
-        }
-    finally:
-        client.flush()
-        client.shutdown()
-
-
-def promote_root_bundle_candidate(
-    *,
-    base_url: str,
-    public_key: str,
-    secret_key: str,
+    prompt_name: str,
     candidate_version: int,
     expected_source_version: int | None,
     protected_label_capability_verified: bool,
 ) -> dict[str, object]:
     from langfuse import Langfuse
 
+    allowed_names = {definition.prompt_name for definition in BUILT_IN_TEMPLATES} | {
+        "graf/meeting-outcome/custom"
+    }
+    if prompt_name not in allowed_names:
+        raise ValueError("only allowlisted outcome prompts use this promotion path")
     client = Langfuse(
         base_url=base_url.rstrip("/"),
         public_key=public_key,
@@ -382,20 +321,19 @@ def promote_root_bundle_candidate(
         tracing_enabled=False,
     )
     try:
-        promoted = promote_root_bundle_label(
+        promoted = move_production_label(
             client,
+            prompt_name=prompt_name,
+            prompt_type="chat",
             expected_source_version=expected_source_version,
             target_version=candidate_version,
             protected_label_capability_verified=protected_label_capability_verified,
         )
         return {
-            "prompt_name": ROOT_BUNDLE_PROMPT_NAME,
-            "root_prompt_version": promoted.root.root_prompt_version,
-            "bundle_hash": promoted.root.bundle_hash,
-            "route_binding_hash": promoted.root.route_binding_hash,
-            "child_versions": sorted(
-                {version for version, _digest in promoted.root.children.values()}
-            ),
+            "prompt_name": prompt_name,
+            "production_version": promoted.version,
+            "canonical_hash": promoted.canonical_hash,
+            "model": promoted.model,
         }
     finally:
         client.flush()
@@ -475,56 +413,30 @@ def main() -> None:
     parser.add_argument("--label", default="dev")
     parser.add_argument("--initial-model", help="Explicit model for a previously unconfigured prompt")
     parser.add_argument("--promote-control", choices=sorted(CONTROL_PROMPTS))
+    parser.add_argument(
+        "--promote-outcome-prompt",
+        choices=sorted(
+            {definition.prompt_name for definition in BUILT_IN_TEMPLATES}
+            | {"graf/meeting-outcome/custom"}
+        ),
+    )
     parser.add_argument("--candidate-version", type=int)
     parser.add_argument("--expected-source-version", type=int)
     parser.add_argument("--gate-evidence-file", type=Path)
     parser.add_argument("--protected-label-capability-verified", action="store_true")
-    parser.add_argument("--create-root-bundle", action="store_true")
-    parser.add_argument("--root-child-version", type=int)
-    parser.add_argument(
-        "--root-child-versions",
-        type=json.loads,
-        help="JSON object mapping every outcome prompt name to its exact version",
-    )
-    parser.add_argument("--root-route-binding-file", type=Path)
-    parser.add_argument("--promote-root-bundle-version", type=int)
-    parser.add_argument("--expected-root-source-version", type=int)
     args = parser.parse_args()
     public_key = args.public_key_file.read_text(encoding="utf-8").strip()
     secret_key = args.secret_key_file.read_text(encoding="utf-8").strip()
-    if args.create_root_bundle:
-        if (
-            args.root_route_binding_file is None
-            or (args.root_child_version is None and args.root_child_versions is None)
-            or (args.root_child_version is not None and args.root_child_versions is not None)
-        ):
-            parser.error(
-                "root bundle creation requires exactly one child version input and route binding file"
-            )
-        child_versions = args.root_child_versions
-        if child_versions is None:
-            child_versions = {
-                name: args.root_child_version
-                for name in [definition.prompt_name for definition in BUILT_IN_TEMPLATES]
-                + ["graf/meeting-outcome/custom"]
-            }
-        result = create_root_bundle_candidate(
+    if args.promote_outcome_prompt:
+        if args.candidate_version is None:
+            parser.error("outcome prompt promotion requires --candidate-version")
+        result = promote_outcome_prompt_version(
             base_url=args.base_url,
             public_key=public_key,
             secret_key=secret_key,
-            child_versions=child_versions,
-            route_binding=json.loads(
-                args.root_route_binding_file.read_text(encoding="utf-8")
-            ),
-        )
-        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
-    elif args.promote_root_bundle_version is not None:
-        result = promote_root_bundle_candidate(
-            base_url=args.base_url,
-            public_key=public_key,
-            secret_key=secret_key,
-            candidate_version=args.promote_root_bundle_version,
-            expected_source_version=args.expected_root_source_version,
+            prompt_name=args.promote_outcome_prompt,
+            candidate_version=args.candidate_version,
+            expected_source_version=args.expected_source_version,
             protected_label_capability_verified=args.protected_label_capability_verified,
         )
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))

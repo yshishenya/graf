@@ -5,6 +5,7 @@ import pytest
 from twobrain_rec_server.api.cabinet_summary import (
     _SUMMARY_PUBLIC_REASON_ALIASES,
     _raise_summary_problem,
+    _summary_type_next_action,
 )
 from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.outcomes.ai_service import OutcomeGenerationTerminalError
@@ -17,9 +18,11 @@ from twobrain_rec_server.outcomes.ai_service import OutcomeGenerationTerminalErr
         ("meeting_deleting", "meeting_deleting", 409),
         ("summary_provider_outcome_ambiguous", "summary_generation_ambiguous", 409),
         ("summary_prompt_snapshot_corrupt", "summary_prompt_revoked", 409),
+        ("summary_prompt_contract_incompatible", "summary_prompt_revoked", 409),
         ("summary_candidate_unavailable", "summary_generation_blocked", 404),
         ("summary_generation_forbidden", "summary_generation_blocked", 403),
         ("summary_generation_unavailable", "summary_dependency_unavailable", 503),
+        ("langfuse_credential_unavailable", "summary_dependency_unavailable", 503),
     ],
 )
 def test_summary_lifecycle_errors_use_stable_public_codes(
@@ -88,3 +91,26 @@ def test_internal_aliases_only_target_contract_codes() -> None:
     }
 
     assert set(_SUMMARY_PUBLIC_REASON_ALIASES.values()) <= contract_codes
+
+
+@pytest.mark.parametrize(
+    "retryable_reason",
+    [
+        "failed_pre_egress",
+        "summary_generation_retries_exhausted",
+        "summary_dispatch_retries_exhausted",
+        "langfuse_prompt_unavailable",
+        "litellm_unavailable",
+        "litellm_retryable_response",
+    ],
+)
+def test_summary_type_next_action_marks_retryable_failures_retry_safe(
+    retryable_reason: str,
+) -> None:
+    assert _summary_type_next_action(
+        availability_state="available",
+        source_state="current",
+        generation_state="error",
+        reason_code=retryable_reason,
+        has_alternative_type=True,
+    ) == (True, "retry_safe")

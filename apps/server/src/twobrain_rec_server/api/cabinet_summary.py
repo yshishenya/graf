@@ -63,6 +63,7 @@ from twobrain_rec_server.db.models import (
     WorkspaceMembership,
 )
 from twobrain_rec_server.outcomes.ai_service import (
+    _RETRYABLE_CANDIDATE_FAILURES,
     OutcomeGenerationTerminalError,
     create_summary_candidate,
     summary_workflow_payload,
@@ -94,6 +95,7 @@ from twobrain_rec_server.processing.store import (
 )
 from twobrain_rec_server.workflows.temporal_client import (
     connect_temporal_client,
+    get_app_temporal_client,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["cabinet"])
@@ -1050,13 +1052,11 @@ async def create_summary_candidate_route(
             template_key=attempt.template_key,
         )
         return await _summary_candidate_response_async(db, attempt, current_id)
-    temporal_client = getattr(request.app.state, "outcome_temporal_client", None)
-    if temporal_client is None:
-        try:
-            temporal_client = await connect_temporal_client(settings, outcome_tracing=True)
-            request.app.state.outcome_temporal_client = temporal_client
-        except Exception:
-            temporal_client = None
+    temporal_client = await get_app_temporal_client(
+        request.app,
+        outcome_tracing=True,
+        connect_fn=connect_temporal_client,
+    )
     await reconcile_dispatch_intent(
         db,
         intent=dispatch_intent,
@@ -1361,13 +1361,11 @@ async def _dispatch_summary_type_attempt(
         "expired",
     }:
         return
-    temporal_client = getattr(request.app.state, "outcome_temporal_client", None)
-    if temporal_client is None:
-        try:
-            temporal_client = await connect_temporal_client(settings, outcome_tracing=True)
-            request.app.state.outcome_temporal_client = temporal_client
-        except Exception:
-            temporal_client = None
+    temporal_client = await get_app_temporal_client(
+        request.app,
+        outcome_tracing=True,
+        connect_fn=connect_temporal_client,
+    )
     await reconcile_dispatch_intent(
         db,
         intent=dispatch_intent,
@@ -1421,7 +1419,7 @@ def _summary_type_next_action(
     if generation_state == "no_supported_content":
         return False, "switch_type" if has_alternative_type else "open_transcript"
     if generation_state == "error":
-        if reason_code == "failed_pre_egress":
+        if reason_code == "failed_pre_egress" or reason_code in _RETRYABLE_CANDIDATE_FAILURES:
             return True, "retry_safe"
         return False, "switch_type" if has_alternative_type else "open_transcript"
     return False, None
@@ -2310,6 +2308,7 @@ _SUMMARY_PUBLIC_REASON_ALIASES.update(
         "summary_prompt_snapshot_corrupt": "summary_prompt_revoked",
         "summary_prompt_snapshot_invalid": "summary_prompt_revoked",
         "summary_prompt_not_pinned": "summary_prompt_revoked",
+        "summary_prompt_contract_incompatible": "summary_prompt_revoked",
         "summary_prompt_resolution_conflict": "summary_prompt_revoked",
         "summary_provider_outcome_ambiguous": "summary_generation_ambiguous",
         "litellm_outcome_ambiguous": "summary_generation_ambiguous",
@@ -2321,6 +2320,7 @@ _SUMMARY_PUBLIC_REASON_ALIASES.update(
         "summary_generation_retries_exhausted": "summary_dependency_unavailable",
         "summary_dispatch_retries_exhausted": "summary_dependency_unavailable",
         "langfuse_prompt_unavailable": "summary_dependency_unavailable",
+        "langfuse_credential_unavailable": "summary_dependency_unavailable",
         "prompt_snapshot_export_unavailable": "summary_dependency_unavailable",
         "litellm_endpoint_unavailable": "summary_dependency_unavailable",
         "litellm_unavailable": "summary_dependency_unavailable",

@@ -12,6 +12,18 @@ except Exception:  # pragma: no cover - docs/unit environment
     ActivityCancellationType = None
 
 
+def prompt_rollback_retry_policy():
+    from temporalio.common import RetryPolicy
+
+    return RetryPolicy(
+        initial_interval=timedelta(seconds=5),
+        backoff_coefficient=2.0,
+        maximum_interval=timedelta(seconds=30),
+        maximum_attempts=2,
+        non_retryable_error_types=["PromptOptimizationError"],
+    )
+
+
 if workflow is not None:
 
     @workflow.defn
@@ -22,6 +34,7 @@ if workflow is not None:
                 "authorize_prompt_rollback_action_activity",
                 payload,
                 start_to_close_timeout=timedelta(minutes=2),
+                retry_policy=prompt_rollback_retry_policy(),
             )
             if authorized.get("status") != "authorized":
                 return {"status": "denied"}
@@ -32,6 +45,7 @@ if workflow is not None:
                     "rollback_prompt_production_label_activity",
                     payload,
                     start_to_close_timeout=timedelta(minutes=5),
+                    retry_policy=prompt_rollback_retry_policy(),
                     cancellation_type=ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
                 )
             except asyncio.CancelledError:
@@ -40,6 +54,7 @@ if workflow is not None:
                         "rollback_prompt_production_label_activity",
                         payload,
                         start_to_close_timeout=timedelta(minutes=5),
+                        retry_policy=prompt_rollback_retry_policy(),
                         cancellation_type=(
                             ActivityCancellationType.WAIT_CANCELLATION_COMPLETED
                         ),

@@ -1298,6 +1298,126 @@ def test_summary_export_package_manifest_pins_default_revision(client) -> None:
     assert manifest["summary_revision"]["outcome_set_id"]
 
 
+def test_in_workspace_summary_only_recipient_cannot_export_unpinned_secondary_slot(client) -> None:
+    from tests.fixtures.cabinet_access import SHARED_USER_ID, add_workspace_user, auth_headers_for
+
+    ready_id = create_ready_meeting(client)
+    default_id = asyncio.run(_seed_stored_summary(client, ready_id, generator_version="fixture-default-v1"))
+    set_artifact_policy(client, ready_id, package_export="allowed", summary_download="allowed")
+    add_workspace_user(client)
+    viewer_headers = auth_headers_for(user_id=SHARED_USER_ID)
+
+    async def seed_secondary_slot() -> UUID:
+        async with client.app_state["sessionmaker"]() as db:
+            result = await db.scalar(
+                select(ProcessingResult).where(
+                    ProcessingResult.meeting_id == ready_id,
+                    ProcessingResult.status == "imported",
+                )
+            )
+            meeting = await db.get(Meeting, ready_id)
+            assert result is not None and meeting is not None
+            secondary = MeetingOutcomeSet(
+                workspace_id=meeting.workspace_id,
+                meeting_id=ready_id,
+                media_revision_id=result.media_revision_id,
+                processing_result_id=result.id,
+                status="available",
+                summary_state="available",
+                key_points_state="not_found",
+                decisions_state="not_found",
+                action_items_state="not_found",
+                followups_state="not_found",
+                risks_state="not_found",
+                questions_state="not_found",
+                evidence_state="not_found",
+                source_kind="extractive_generator",
+                generator_kind="deterministic_extractive",
+                generator_version="fixture-sales-v1",
+                template_key="graf-sales-v1",
+                template_version=1,
+                content_hash="fixture-sales-hash",
+                lifecycle_state="active",
+                generated_at=datetime.now(UTC),
+                accepted_at=datetime.now(UTC),
+                revision_state="accepted",
+            )
+            db.add(secondary)
+            await db.flush()
+            db.add(
+                MeetingOutcomeItem(
+                    workspace_id=meeting.workspace_id,
+                    meeting_id=ready_id,
+                    outcome_set_id=secondary.id,
+                    category="summary",
+                    sequence=0,
+                    state="available",
+                    text="Личный нерасшаренный слот владельца.",
+                    truth_label="supported",
+                    source_refs_json=[],
+                )
+            )
+            db.add(
+                MeetingSummarySlot(
+                    workspace_id=meeting.workspace_id,
+                    meeting_id=ready_id,
+                    template_key="graf-sales-v1",
+                    is_meeting_default=False,
+                    current_outcome_set_id=secondary.id,
+                    current_binding_class="verified_complete",
+                )
+            )
+            await db.commit()
+            return secondary.id
+
+    secondary_id = asyncio.run(seed_secondary_slot())
+
+    share = client.post(
+        f"/api/v1/cabinet/meetings/{ready_id}/shares",
+        headers=auth_headers(),
+        json={
+            "audience_type": "user",
+            "audience_id": str(SHARED_USER_ID),
+            "content_scope": "summary_only",
+            "can_download": False,
+            "can_export": True,
+        },
+    )
+    assert share.status_code == 201, share.text
+
+    capabilities = client.get(
+        f"/api/v1/cabinet/meetings/{ready_id}/content-exports",
+        headers=viewer_headers,
+    )
+    assert capabilities.status_code == 200, capabilities.text
+    payload = capabilities.json()
+    assert payload["outcome_set_id"] == str(default_id)
+
+    allowed = client.post(
+        f"/api/v1/cabinet/meetings/{ready_id}/content-exports",
+        headers=viewer_headers,
+        json={
+            "content_scope": "summary",
+            "format": "txt",
+            "processing_result_id": payload["processing_result_id"],
+            "outcome_set_id": str(default_id),
+        },
+    )
+    assert allowed.status_code == 200, allowed.text
+
+    forbidden_slot = client.post(
+        f"/api/v1/cabinet/meetings/{ready_id}/content-exports",
+        headers=viewer_headers,
+        json={
+            "content_scope": "summary",
+            "format": "txt",
+            "processing_result_id": payload["processing_result_id"],
+            "outcome_set_id": str(secondary_id),
+        },
+    )
+    assert forbidden_slot.status_code == 409, forbidden_slot.text
+
+
 async def _seed_stored_summary(
     client,
     meeting_id: UUID,

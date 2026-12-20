@@ -105,13 +105,25 @@
     "summary_candidate_not_found",
     "summary_candidate_state_invalid",
     "summary_candidate_unavailable",
+    "summary_current_revision_missing",
+    "summary_default_missing",
+    "summary_dependency_unavailable",
     "summary_dispatch_state_invalid",
+    "summary_generation_ambiguous",
+    "summary_generation_blocked",
+    "summary_generation_deferred",
     "summary_generation_forbidden",
+    "summary_generation_in_progress",
     "summary_generation_unavailable",
+    "summary_prompt_revoked",
     "summary_resolution_forbidden",
+    "summary_result_invalid",
     "summary_revision_conflict",
     "summary_transcript_snapshot_invalid",
     "summary_transcript_too_large",
+    "summary_type_not_found",
+    "summary_type_retired",
+    "summary_type_unavailable",
     "meeting_deleting",
     "meeting_deletion_active",
     "meeting_deleted",
@@ -3115,7 +3127,6 @@
     const shouldPoll = !terminalProjection && (
       (typeof processingTranscriptReady === "function" && !transcriptReady)
       || processingSummaryPending(summaryState)
-      || summaryState === "not_requested"
       || projection?.retry_class === "retryable" && projection?.next_attempt_at != null
       || projection?.retry_class === "unknown_outcome"
       || projection?.attempt_in_flight === true
@@ -4465,8 +4476,13 @@
         outcome_transcript_changed: "Расшифровка изменилась. Обновите страницу и запросите новый вариант.",
         summary_dependency_unavailable: "Сервис генерации временно недоступен. Текущие итоги сохранены.",
         summary_generation_unavailable: "Сервис генерации временно недоступен. Текущие итоги сохранены.",
+        summary_generation_deferred: "Сервис генерации временно недоступен. Текущие итоги сохранены.",
+        summary_generation_retries_exhausted: "Не удалось завершить подготовку с нескольких попыток. Текущие итоги сохранены.",
+        summary_generation_ambiguous: "Не удалось подтвердить ответ модели. Обновите статус и повторите позже.",
+        summary_generation_blocked: "Это действие сейчас недоступно для выбранных итогов. Обновите страницу.",
         summary_prompt_resolution_conflict: "Настройки формата изменились. Обновите страницу и попробуйте снова.",
         summary_prompt_invalid: "Настройки выбранного формата недоступны. Выберите другой формат.",
+        summary_prompt_revoked: "Настройки выбранного формата обновились или недоступны. Выберите формат еще раз.",
         summary_prompt_snapshot_corrupt: "Настройки выбранного формата недоступны. Выберите другой формат.",
         summary_prompt_not_selected: "Не удалось определить настройки формата. Выберите формат еще раз.",
         prompt_invalid: "Настройки выбранного формата недоступны. Выберите другой формат.",
@@ -4479,9 +4495,13 @@
         input_too_large: "Расшифровка слишком большая для генерации итогов. Расшифровка и текущие итоги сохранены.",
         summary_revision_conflict: "Итоги уже изменились. Обновите страницу.",
         revision_changed: "Итоги уже изменились. Обновите страницу.",
+        summary_result_invalid: "Модель вернула неподтвержденный результат. Можно попробовать другой вариант.",
         result_invalid: "Модель вернула неподтвержденный результат. Можно попробовать другой вариант.",
         source_changed: "Расшифровка изменилась. Обновите страницу и запросите новый вариант.",
         template_unavailable: "Этот формат больше недоступен. Выберите другой формат.",
+        summary_type_not_found: "Выбранный формат не найден. Выберите другой активный формат.",
+        summary_type_unavailable: "Выбранный формат больше недоступен. Выберите другой активный формат.",
+        summary_type_retired: "Этот формат больше не поддерживается. Выберите другой активный формат.",
         provider_outcome_unknown: "Не удалось подтвердить ответ модели. Проверьте статус и повторите позже.",
         temporary_unavailable: "Сервис временно недоступен. Текущие итоги сохранены.",
         prompt_unavailable: "Настройки формата временно недоступны. Текущие итоги сохранены.",
@@ -4566,13 +4586,19 @@
           "summary_transcript_changed",
           "outcome_transcript_changed",
           "summary_prompt_resolution_conflict",
+          "summary_prompt_revoked",
           "summary_template_unavailable",
+          "summary_type_not_found",
+          "summary_type_unavailable",
+          "summary_type_retired",
           "summary_transcript_unavailable",
           "summary_source_unavailable",
           "summary_prompt_invalid",
           "summary_prompt_snapshot_corrupt",
           "summary_prompt_not_selected",
           "summary_generation_in_progress",
+          "summary_generation_blocked",
+          "summary_generation_ambiguous",
           "generation_call_not_completed",
           "generation_call_content_incomplete",
           "generation_call_content_hash_mismatch",
@@ -4582,12 +4608,17 @@
           return { text: "Обновить страницу", action: () => window.location.reload(), primary: true };
         }
         if ([
+          "summary_dependency_unavailable",
           "summary_generation_unavailable",
+          "summary_generation_deferred",
+          "summary_generation_retries_exhausted",
+          "summary_result_invalid",
           "summary_dispatch_unavailable",
           "summary_dispatch_retries_exhausted",
           "summary_request_unavailable",
           "summary_poll_unavailable",
           "langfuse_prompt_unavailable",
+          "langfuse_credential_unavailable",
           "prompt_snapshot_export_unavailable",
           "litellm_endpoint_unavailable",
           "litellm_unavailable",
@@ -4985,7 +5016,9 @@
           if (generation !== candidateRequestGeneration || !controls.isConnected) return;
           currentOutcomeSetId = payload.current_outcome_set_id || currentOutcomeSetId;
           const state = payload.catalog_entry?.generation_state;
-          if (["preparing", "updating", "blocked", "deferred"].includes(state)) {
+          const retryWaiting = ["blocked", "deferred"].includes(state)
+            && Boolean(payload.attempt?.poll_after_ms);
+          if (["preparing", "updating"].includes(state) || retryWaiting) {
             showStatus("Обновляем итоги. Текущие итоги остаются доступны.");
             pollingTimer = window.setTimeout(() => pollSummaryRefresh(template, generation), Date.now() > pollDeadline ? 15000 : 3000);
             return;
@@ -5085,10 +5118,32 @@
               const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
               return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
             })();
-      const requestTemplateVariant = (template) => requestCandidate(template, {
-        requestIntent: "manual_refresh",
-        requestIntentId: newRequestIntentId()
-      });
+      const requestTemplateVariant = async (template) => {
+        if (!template?.key || !meetingId) return;
+        const generation = ++candidateRequestGeneration;
+        try {
+          const response = await fetch(
+            `/api/v1/cabinet/meetings/${meetingId}/summaries/${encodeURIComponent(template.key)}`,
+            { credentials: "same-origin", cache: "no-store" }
+          );
+          if (generation !== candidateRequestGeneration || !controls.isConnected) return;
+          if (response.ok) {
+            const payload = await response.json().catch(() => ({}));
+            if (generation !== candidateRequestGeneration || !controls.isConnected) return;
+            if (
+              payload?.current_outcome_set_id
+              && (!payload?.catalog_entry || payload.catalog_entry.result_state === "ready")
+            ) {
+              activeTemplate = template;
+              reloadAfterSummaryChange(template);
+              return;
+            }
+          }
+        } catch (_error) {
+          if (generation !== candidateRequestGeneration || !controls.isConnected) return;
+        }
+        await requestCandidate(template, { requestIntent: "manual_format" });
+      };
       refreshButton?.addEventListener("click", requestCurrentRefresh);
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden && pollingTimer === null && candidateRequestInFlightGeneration === null) {
@@ -5356,7 +5411,7 @@
           return;
         }
         const latestFailure = candidates.find((candidate) => candidate.state === "failed");
-        if (latestFailure) {
+        if (latestFailure && acceptedIndex < 0 && !currentOutcomeSetId) {
           applyServerCandidate(latestFailure);
           return;
         }

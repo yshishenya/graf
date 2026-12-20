@@ -35,7 +35,11 @@ from twobrain_rec_server.db.models.summary_sharing import (
     SummaryDeliveryBatch,
     SummaryRecipientDelivery,
 )
-from twobrain_rec_server.outcomes.service import load_egress_default_outcome, load_summary_slot
+from twobrain_rec_server.outcomes.service import (
+    load_egress_default_outcome,
+    load_meeting_default_slot,
+    load_summary_slot,
+)
 
 
 async def audit(db, *, workspace_id, meeting_id, actor_user_id, device_id, action, metadata):
@@ -184,6 +188,10 @@ async def preview_summary(db, *, meeting, template_key):
     slot = await load_summary_slot(
         db, workspace_id=meeting.workspace_id, meeting_id=meeting.id, template_key=template_key
     )
+    if slot is None and template_key in {"graf-auto-v1", "meeting_minutes"}:
+        slot = await load_meeting_default_slot(
+            db, workspace_id=meeting.workspace_id, meeting_id=meeting.id
+        )
     outcome = await load_egress_default_outcome(db, meeting=meeting, slot=slot)
     if outcome is None:
         fail("summary_default_missing")
@@ -795,7 +803,7 @@ async def general_access_view(db, *, workspace_id, meeting_id, settings):
 
 async def change_general_access(db, *, settings, workspace_id, meeting_id, actor_user_id,
                                 device_id, audience, expected_fingerprint, content_scope="summary_only",
-                                template_key="meeting_minutes", expires_in_days=30):
+                                template_key="graf-auto-v1", expires_in_days=30):
     from twobrain_rec_server.cabinet.access import create_scoped_share_grant
     meeting = await owner_meeting(db, workspace_id=workspace_id, meeting_id=meeting_id,
                                   actor_user_id=actor_user_id)

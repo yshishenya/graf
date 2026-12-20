@@ -260,7 +260,7 @@ async def retry_recipient(
 async def sharing_form(
     request: Request,
     meeting_id: UUID,
-    template_key: str = Query(default="meeting_minutes", max_length=64),
+    template_key: str = Query(default="graf-auto-v1", max_length=64),
     batch_id: UUID | None = None,
     scope: TenantScope = Tenant,
     db: AsyncSession | None = Db,
@@ -315,7 +315,7 @@ async def sharing_form_action(
 ):
     db = db_required(db)
     form = await request.form()
-    template = str(form.get("template_key", "meeting_minutes"))
+    template = str(form.get("template_key", "graf-auto-v1"))
     action = form.get("action")
     batch_id = None
     try:
@@ -714,7 +714,7 @@ async def recipient_candidates(
 
 
 class GeneralAccessRequest(LinkRequest):
-    template_key: str = Field(default="meeting_minutes", min_length=1, max_length=64)
+    template_key: str = Field(default="graf-auto-v1", min_length=1, max_length=64)
     audience: Literal["invite_only", "workspace", "link"]
     expected_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
 

@@ -106,7 +106,7 @@ if workflow is not None:
             return await workflow.execute_activity(
                 BILLING_RECONCILIATION_ACTIVITY_NAME,
                 safe_payload,
-                start_to_close_timeout=timedelta(minutes=5),
+                start_to_close_timeout=timedelta(minutes=15),
                 schedule_to_close_timeout=timedelta(hours=3),
                 retry_policy=billing_reconciliation_retry_policy(),
             )

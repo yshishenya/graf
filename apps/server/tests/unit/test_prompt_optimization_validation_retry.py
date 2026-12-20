@@ -19,22 +19,14 @@ from twobrain_rec_server.outcomes.prompt_optimization import (
 from twobrain_rec_server.outcomes.prompts import (
     JUDGE_VARIABLES,
     canonical_json,
-    outcome_config,
     validate_prompt_snapshot,
 )
 from twobrain_rec_server.outcomes.templates import OUTCOME_CATEGORIES
 
 
-def _task_snapshot(protocol=True):
+def _task_snapshot():
     name = "graf/meeting-outcome/auto"
-    if protocol:
-        prompt_type, prompt, config = desired_prompts(model="synthetic-model")[name]
-    else:
-        prompt_type = "chat"
-        prompt = [{"role": "user", "content": (
-            "{{transcript_json}} {{output_language}} {{detail_level}} {{template_sections_json}}"
-        )}]
-        config = outcome_config(schema_name="graf_meeting_outcome_auto_v1")
+    prompt_type, prompt, config = desired_prompts(model="synthetic-model")[name]
     return validate_prompt_snapshot(
         name=name, version=1, prompt_type=prompt_type, prompt=prompt, config=config,
     )
@@ -137,33 +129,13 @@ def test_optimizer_protocol_rejects_invalid_model_output(fault):
         _evaluate_task(_task_snapshot(), example, document)
 
 
-def test_optimizer_retains_legacy_flat_inputs_and_output():
-    transcript = '[{"text":"Synthetic legacy input"}]'
-    example = SyntheticExample(
-        id="legacy-offline", transcript_json=transcript, segment_ids=frozenset(),
-        required_categories=tuple(OUTCOME_CATEGORIES),
-    )
-    output = {
-        "category_states": {category: "not_found" for category in OUTCOME_CATEGORIES},
-        "items": [],
-    }
-    result, calls, _judges = _evaluate_task(_task_snapshot(False), example, output)
-    assert result.outputs == [output]
-    assert len(calls) == 1
-    assert set(task_model_variables(transcript)) == {
-        "transcript_json", "output_language", "detail_level", "template_sections_json",
-    }
-    assert transcript in calls[0]["messages"][0]["content"]
-
-
-@pytest.mark.parametrize("protocol", [False, True])
-def test_optimizer_executor_rejects_wrong_task_variable_contract(protocol):
+def test_optimizer_executor_rejects_wrong_task_variable_contract():
     executor = _ProductionModelExecutor.__new__(_ProductionModelExecutor)
-    snapshot = _task_snapshot(protocol)
+    snapshot = _task_snapshot()
     with pytest.raises(PromptOptimizationError, match="optimization_task_variables_invalid"):
         executor(
             phase="task", snapshot=snapshot, prompt_text=canonical_json(snapshot.prompt),
-            variables=task_model_variables("[]", protocol=not protocol),
+            variables=task_model_variables("[]", protocol=False),
         )
 
 
