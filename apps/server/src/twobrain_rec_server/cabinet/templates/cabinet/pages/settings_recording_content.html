@@ -1,20 +1,31 @@
 {% import "cabinet/components/primitives.html" as ui %}
 <main id="cabinet-main" class="cabinet-main" tabindex="-1">
-  <div class="cabinet-workspace settings-page">
+  <div class="cabinet-workspace settings-page settings-page--recording">
     <div class="settings-page__content">
     {{ ui.settings_header("Запись встреч") }}
     {% if embedded %}
-    <section class="settings-section" aria-labelledby="recording-rules-title" data-recording-settings>
-      <div class="settings-section__heading"><div class="settings-heading-label"><h2 id="recording-rules-title">Автозапись</h2>{{ ui.tooltip("recording-rules-help", "Правила действуют на этом Mac. «Спрашивать»: запись начнется через 8 секунд, если не отказаться.", "Как работает автозапись", windows_copy="Правила действуют на этом компьютере. «Спрашивать»: запись начнется через 8 секунд, если не отказаться.") }}</div></div>
-      <div data-recording-settings-controls hidden>
-        <label class="settings-control-row">
-          <span class="settings-control-row__copy"><span class="settings-control-row__title">Для всех приложений</span></span>
+    <section class="settings-section recording-rules-section" aria-labelledby="recording-rules-title" data-recording-settings>
+      <div class="settings-section__heading">
+        <div class="recording-rules-intro">
+          <div class="settings-heading-label"><h2 id="recording-rules-title">Автозапись</h2>{{ ui.tooltip("recording-rules-help", "Правила действуют на этом Mac. «Спрашивать»: запись начнется через 8 секунд, если не отказаться.", "Как работает автозапись", windows_copy="Правила действуют на этом компьютере. «Спрашивать»: запись начнется через 8 секунд, если не отказаться.") }}</div>
+          <p class="muted recording-rules-subtitle" data-platform-copy="Выберите общее поведение при старте звонка или задайте правило для отдельных программ.">Выберите общее поведение при старте звонка на Mac или задайте правило для отдельных программ.</p>
+        </div>
+      </div>
+      <div class="recording-settings-panel" data-recording-settings-controls hidden>
+        <label class="settings-control-row recording-bulk-row">
+          <span class="settings-control-row__copy">
+            <span class="settings-control-row__title">Для всех приложений</span>
+            <span class="settings-control-row__description">Применяет выбранное правило сразу ко всему списку</span>
+          </span>
           <select data-settings-combobox data-recording-settings-all aria-label="Автозапись для всех приложений">
             <option value="" disabled>Разные правила</option>
             <option value="always">Всегда</option><option value="ask">Спрашивать</option><option value="never">Никогда</option>
           </select>
         </label>
-        <label class="settings-search">Приложения<input type="search" aria-label="Приложения" data-recording-settings-search placeholder="Найти приложение" autocomplete="off"></label>
+        <div class="recording-apps-toolbar">
+          <span class="recording-apps-toolbar__title">Приложения</span>
+          <label class="settings-search"><span class="sr-only">Приложения</span><input type="search" aria-label="Приложения" data-recording-settings-search placeholder="Найти приложение" autocomplete="off"></label>
+        </div>
         <div data-recording-settings-targets tabindex="0" role="region" aria-label="Правила записи для приложений"></div>
         <p class="muted" data-recording-settings-empty hidden>Приложения не найдены. Измените поиск.</p>
       </div>
@@ -23,12 +34,17 @@
       <button type="button" class="button quiet" data-recording-settings-retry hidden>Повторить загрузку</button>
     </section>
     {% else %}
-    <section class="settings-section" aria-labelledby="recording-handoff-title" data-recording-handoff>
-      <h2 id="recording-handoff-title">Запись на вашем Mac</h2>
-      <p>Откройте GRAF на нужном Mac и выберите «Настройки → Запись».</p>
+    <section class="settings-section settings-action-row" aria-labelledby="recording-handoff-title" data-recording-handoff>
+      <div class="settings-action-row__copy">
+        <h2 id="recording-handoff-title">Запись на вашем Mac</h2>
+        <p class="muted">Откройте GRAF на нужном Mac и выберите «Настройки → Запись».</p>
+      </div>
     </section>
-    <section class="settings-section" aria-labelledby="recording-unavailable-title">
-      <h2 id="recording-unavailable-title">Нет приложения GRAF?</h2>
+    <section class="settings-section settings-action-row" aria-labelledby="recording-unavailable-title">
+      <div class="settings-action-row__copy">
+        <h2 id="recording-unavailable-title">Нет приложения GRAF?</h2>
+        <p class="muted">Установите приложение для системного захвата звука встреч без ботов.</p>
+      </div>
       <a class="button quiet" href="/download">Скачать GRAF для macOS</a>
     </section>
     {% endif %}

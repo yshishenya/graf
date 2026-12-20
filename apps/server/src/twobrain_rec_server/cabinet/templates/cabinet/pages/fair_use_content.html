@@ -1,6 +1,6 @@
 {% import "cabinet/components/sections.html" as sections %}
 <main id="cabinet-main" class="cabinet-main" tabindex="-1">
-  <div class="cabinet-workspace settings-page">
+  <div class="cabinet-workspace settings-page settings-page--fair-use">
     <div class="settings-page__content">
       <header class="cabinet-topbar settings-page__topbar">
         <div class="page-title"><h1>Проверка добросовестного использования</h1></div>
@@ -9,28 +9,30 @@
       {% if unavailable %}
       <section class="settings-section settings-boundary-card" role="status" aria-live="polite">
         <h2>Данные временно недоступны</h2>
-        <p class="muted">Данные о проверках сейчас недоступны. Обновите страницу позже.</p>
+        <p class="muted settings-prose">Данные о проверках сейчас недоступны. Обновите страницу позже.</p>
       </section>
       {% elif not reviews %}
       <section class="settings-section settings-boundary-card" role="status">
         <h2>Проверок нет</h2>
-        <p class="muted">Обычный личный объем встреч не является нарушением. Если появится проверка, здесь будут причина, срок и безопасное действие.</p>
+        <p class="muted settings-prose">Обычный личный объем встреч не является нарушением. Если появится проверка, здесь будут причина, срок и безопасное действие.</p>
       </section>
       {% else %}
       {% for review in reviews %}
-      <section class="settings-section cabinet-card" aria-labelledby="fair-use-review-{{ review.id }}">
+      <section class="settings-section cabinet-card fair-use-review-card" aria-labelledby="fair-use-review-{{ review.id }}">
         <h2 id="fair-use-review-{{ review.id }}">{{ review.state_label }}</h2>
-        <p>Затронутая возможность: <strong>{{ review.capability }}</strong>.</p>
-        <p>Причина проверки: {{ review.reason_label }}.</p>
-        <p>Сохраненный результат проверки не подтверждает применение или снятие ограничения. О действующих ограничениях сообщается отдельно; минуты платного тарифа не превращаются в скрытый лимит.</p>
-        <p>{{ 'Первоначальный срок проверки' if review.review_completed else 'Срок проверки' }}: <strong>{{ review.review_by_label }}</strong>{% if review.review_overdue %}; срок уже прошел, обращение требует внимания поддержки{% endif %}.</p>
-        <p>Номер для поддержки: <code id="fair-use-support-{{ review.id }}">{{ review.support_reference }}</code>
+        <div class="settings-prose fair-use-review-meta">
+          <p>Затронутая возможность: <strong>{{ review.capability }}</strong> · Причина проверки: {{ review.reason_label }}.</p>
+          <p class="muted">Сохраненный результат проверки не подтверждает применение или снятие ограничения. О действующих ограничениях сообщается отдельно; минуты платного тарифа не превращаются в скрытый лимит.</p>
+          <p>{{ 'Первоначальный срок проверки' if review.review_completed else 'Срок проверки' }}: <strong>{{ review.review_by_label }}</strong>{% if review.review_overdue %}; срок уже прошел, обращение требует внимания поддержки{% endif %}.</p>
+        </div>
+        <div class="fair-use-ref-bar">
+          <span>Номер для поддержки: <code id="fair-use-support-{{ review.id }}">{{ review.support_reference }}</code></span>
           <button class="button quiet" type="button" hidden data-copy-target="fair-use-support-{{ review.id }}">Скопировать номер для поддержки</button>
-        </p>
+        </div>
         {% if review.can_appeal %}
         <form method="post" action="{{ appeal_base_path }}/{{ review.id }}/appeal">
           {{ sections.csrf_field(csrf_token) }}
-          <button class="button" type="submit">Обжаловать проверку</button>
+          <button class="button quiet" type="submit">Обжаловать проверку</button>
         </form>
         {% elif review.appealed %}
         <p class="settings-status" role="status">Апелляция принята. Мы не принимаем содержимое встреч или данные карты через эту форму.</p>
@@ -38,10 +40,12 @@
       </section>
       {% endfor %}
       {% endif %}
-      <section class="settings-section settings-boundary-card" aria-labelledby="fair-use-safety-title">
-        <h2 id="fair-use-safety-title">Что сохраняется</h2>
-        <p class="muted">Локальная запись и остановка, существующие данные, экспорт и удаление остаются доступны в пределах контроля GRAF. Техническая проверка не является скрытым лимитом минут.</p>
-        {% if support_mailto|default(None) %}<p><a class="button quiet" href="{{ support_mailto }}">Обратиться в поддержку</a></p>{% endif %}
+      <section class="settings-section settings-boundary-card settings-action-row" aria-labelledby="fair-use-safety-title">
+        <div class="settings-action-row__copy settings-prose">
+          <h2 id="fair-use-safety-title">Что сохраняется</h2>
+          <p class="muted">Локальная запись и остановка, существующие данные, экспорт и удаление остаются доступны в пределах контроля GRAF. Техническая проверка не является скрытым лимитом минут.</p>
+        </div>
+        {% if support_mailto|default(None) %}<a class="button quiet" href="{{ support_mailto }}">Обратиться в поддержку</a>{% endif %}
       </section>
     </div>
   </div>

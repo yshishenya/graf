@@ -43,8 +43,8 @@
       <div class="settings-section__heading"><div><h2 id="account-preferences-title">Оформление и время</h2></div></div>
       <form class="account-preferences-form" data-account-preferences data-settings-autosave method="post" action="{{ '/desktop/settings/account/preferences' if embedded else '/settings/account/preferences' }}"><fieldset data-settings-inputs disabled>
         {{ sections.csrf_field(csrf_token) }}
-        <div class="settings-form-grid">
-          <div class="settings-control-row"><span class="settings-control-row__title">Язык интерфейса</span><span>Русский</span><input type="hidden" id="account-locale" name="locale" value="{{ account_surface.profile.locale if account_surface.profile else 'ru-RU' }}"></div>
+        <div class="account-preferences-stack">
+          {{ ui.theme_picker(account_surface.profile.theme if account_surface.profile else "system") }}
           <div class="settings-control-row settings-timezone-row" data-timezone-field>
             <div class="settings-control-row__copy"><label class="settings-control-row__title" for="account-timezone">Часовой пояс</label><output class="muted" id="account-timezone-preview" data-timezone-preview aria-live="polite" hidden></output></div>
             <div class="settings-timezone-controls">
@@ -54,8 +54,15 @@
             </select>
             </div>
           </div>
+          <div class="settings-control-row account-locale-row">
+            <div class="settings-control-row__copy">
+              <span class="settings-control-row__title">Язык интерфейса</span>
+              <span class="settings-control-row__description">Язык меню и системных уведомлений</span>
+            </div>
+            <span class="account-static-pill">Русский</span>
+            <input type="hidden" id="account-locale" name="locale" value="{{ account_surface.profile.locale if account_surface.profile else 'ru-RU' }}">
+          </div>
         </div>
-        {{ ui.theme_picker(account_surface.profile.theme if account_surface.profile else "system") }}
 
         <p class="settings-form-status" data-settings-form-status hidden></p>
       </fieldset></form>
@@ -72,20 +79,22 @@
       </ul>
       {% else %}<p class="settings-empty-state" role="status">Подключенных способов входа пока нет.</p>{% endif %}
 
-      <details class="settings-disclosure"{% if billing_return_path %} open{% endif %}><summary>Добавить способ входа</summary>
-      <form class="account-email-form" action="{{ account_email_start_action }}" method="post">
-        {{ sections.csrf_field(csrf_token) }}
-        {% if billing_return_path %}<input type="hidden" name="next" value="{{ billing_return_path }}">{% endif %}
-        <span class="account-email-form__heading"><label class="field-label" for="account-email-link">Email</label>{{ ui.tooltip("account-email-link-help", "Отправим код без пароля. Если эта почта уже в другом профиле, спросим перед объединением.") }}</span>
-        <span class="account-email-form__controls"><input id="account-email-link" name="email" type="email" autocomplete="email" required maxlength="240" placeholder="you@example.com" aria-describedby="account-email-link-help"><button class="button quiet" type="submit">Подключить</button></span>
-      </form>
-      {% if provider_link_options %}
-      <div class="settings-actions" aria-label="Добавить способ входа">
-        {% for provider in provider_link_options %}
-        <form action="{{ provider_link_start_base_path }}/{{ provider.provider }}/start" method="post">{{ sections.csrf_field(csrf_token) }}<button class="button quiet" type="submit">Подключить {{ provider.label }}</button></form>
-        {% endfor %}
-      </div>
-      {% endif %}
+      <details class="settings-disclosure account-add-provider"{% if billing_return_path %} open{% endif %}><summary>Добавить способ входа</summary>
+        <div class="account-add-provider__panel">
+          <form class="account-email-form" action="{{ account_email_start_action }}" method="post">
+            {{ sections.csrf_field(csrf_token) }}
+            {% if billing_return_path %}<input type="hidden" name="next" value="{{ billing_return_path }}">{% endif %}
+            <span class="account-email-form__heading"><label class="field-label" for="account-email-link">Email</label>{{ ui.tooltip("account-email-link-help", "Отправим код без пароля. Если эта почта уже в другом профиле, спросим перед объединением.") }}</span>
+            <span class="account-email-form__controls"><input id="account-email-link" name="email" type="email" autocomplete="email" required maxlength="240" placeholder="you@example.com" aria-describedby="account-email-link-help"><button class="button quiet" type="submit">Подключить</button></span>
+          </form>
+          {% if provider_link_options %}
+          <div class="settings-actions account-oauth-actions" aria-label="Добавить способ входа">
+            {% for provider in provider_link_options %}
+            <form action="{{ provider_link_start_base_path }}/{{ provider.provider }}/start" method="post">{{ sections.csrf_field(csrf_token) }}<button class="button quiet" type="submit">Подключить {{ provider.label }}</button></form>
+            {% endfor %}
+          </div>
+          {% endif %}
+        </div>
       </details>
     </section>
 
@@ -152,14 +161,18 @@
 
     <section class="settings-section account-close-card" aria-labelledby="account-close-title">
       {% if account_surface.account_close %}
-      <h2 id="account-close-title">Закрытие аккаунта</h2>
-      <p role="status" aria-live="polite">Аккаунт закроется {{ user_time_element(account_surface.account_close.finalize_at, show_zone=True) }}. Новые списания отключены.</p>
-      {% if account_surface.account_close.can_cancel %}
-      <form action="{{ account_path }}/close/cancel" method="post">
-        {{ sections.csrf_field(csrf_token) }}
-        <button class="button quiet" type="submit">Отменить закрытие</button>
-      </form>
-      {% endif %}
+      <div class="settings-action-row">
+        <div class="settings-action-row__copy">
+          <h2 id="account-close-title">Закрытие аккаунта</h2>
+          <p role="status" aria-live="polite">Аккаунт закроется {{ user_time_element(account_surface.account_close.finalize_at, show_zone=True) }}. Новые списания отключены.</p>
+        </div>
+        {% if account_surface.account_close.can_cancel %}
+        <form action="{{ account_path }}/close/cancel" method="post">
+          {{ sections.csrf_field(csrf_token) }}
+          <button class="button quiet" type="submit">Отменить закрытие</button>
+        </form>
+        {% endif %}
+      </div>
       {% else %}
       <details class="settings-disclosure"{% if account_close_requested %} open{% endif %}>
         <summary><h2 id="account-close-title">Закрыть аккаунт</h2></summary>

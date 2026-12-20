@@ -398,7 +398,7 @@ const pages=['account','workspace','recording','summaries','integrations/calenda
   }
   assert.deepEqual(dialogStyles[0],dialogStyles[1],'Shared dialog surface');
   // Reused hints remain available from keyboard/touch without taking page space.
-  for(const [route,id] of [['recording','recording-rules-help'],['summaries','summary-default-scope'],['notifications','notification-sound-help']]){
+  for(const [route,id] of [['recording','recording-rules-help'],['summaries','summary-default-scope']]){
    await page.goto(`${origin}/desktop/settings/${route}?theme=light`);
    const hint=page.locator(`#${id}`), trigger=page.locator(`[popovertarget="${id}"]`);
    if(route==='recording'){

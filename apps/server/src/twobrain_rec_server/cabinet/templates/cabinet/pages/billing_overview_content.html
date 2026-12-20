@@ -27,10 +27,20 @@
         <div class="billing-row-section billing-plan-row">
           <div class="billing-plan-details">
             <h2 id="billing-summary-title">Текущий тариф</h2>
-            <p class="billing-plan-name">{{ ("Бесплатный" if plan_code == "free" else plan.label) if billing_data_available else "Данные временно недоступны" }}</p>
-            {% if billing_data_available and plan_code == "personal" %}<p class="muted">Расшифровки и итоги встреч · 5 ГБ включено</p>{% endif %}
-            {% if billing_data_available and billing_owner and not next_charge_amount_label|default(None) %}<p class="billing-plan-price"><strong>{{ current_price_label|default("Сумма уточняется", true) }}</strong> {% if plan_code != "free" %}<span>{{ current_cycle_label|default("период уточняется") }}{% if plan_code == "personal" %} · без дополнительного хранения{% endif %}</span>{% endif %}</p>{% endif %}
-            {% if billing_owner and plan_code != "free" and paid_through_label|default(None) %}<p>{% if plan_code == "personal" %}Оплачено до{% else %}Пробный период до{% endif %} <strong>{{ paid_through_short_label|default(paid_through_label, true) }}</strong></p>{% endif %}
+            {% if not billing_data_available %}
+            <p class="billing-plan-name">Данные временно недоступны</p>
+            {% elif plan_code == "free" %}
+            <p class="billing-plan-status">У вас подключен тариф <strong>Бесплатный</strong></p>
+            {% else %}
+            <p class="billing-plan-status">Тариф <strong>{{ plan.label }}</strong>{% if billing_owner and paid_through_label|default(None) %} · {% if plan_code == "personal" %}Оплачено до{% else %}Пробный период до{% endif %} <strong>{{ paid_through_short_label|default(paid_through_label, true) }}</strong>{% endif %}</p>
+            {% endif %}
+            {% if billing_data_available and billing_owner %}
+              {% if next_charge_amount_label|default(None) and plan_code == "personal" %}
+              <p class="billing-plan-price"><strong>{{ next_charge_amount_label }}</strong>{% if current_cycle_label|default(None) %} <span>/ {{ current_cycle_label }}</span>{% endif %}</p>
+              {% elif not next_charge_amount_label|default(None) %}
+              <p class="billing-plan-price"><strong>{{ current_price_label|default("Сумма уточняется", true) }}</strong>{% if plan_code != "free" %} <span>{{ current_cycle_label|default("период уточняется") }}</span>{% endif %}</p>
+              {% endif %}
+            {% endif %}
             {% if billing_owner and plan_code == "personal" and paid_through_label|default(None) %}<p class="muted">Точный срок доступа: {{ paid_through_label }}</p>{% elif billing_owner and plan_code == "trial" and trial_ends_at_label|default(None) %}<p class="muted">Точный срок пробного периода: {{ trial_ends_at_label }}</p>{% endif %}
             {% if billing_owner and bonus_until_label|default(None) %}<p class="muted">Бонус до {{ bonus_until_label }}</p>{% endif %}
           </div>
@@ -44,7 +54,7 @@
             {% elif billing_role == "owner" and billing_enabled and catalog_ready|default(False) %}<a class="button primary" data-billing-primary href="/billing/plans">Подтвердить новую оплату</a>
             {% elif billing_role == "owner" %}<p class="muted">Смена плательщика временно недоступна.</p>{% endif %}
             {% if billing_owner and plan_code == "free" and trial_state == "eligible" and not payment_pending %}{{ sections.trial_confirmation(csrf_token|default(None), trial_preview_starts_at_label|default(None), trial_preview_ends_at_label|default(None), primary=not can_purchase) }}{% endif %}
-            {% if billing_owner and plan_code != "personal" and not operation_pending %}<a href="/billing/plans">Сравнить тарифы</a>{% endif %}
+            {% if billing_owner and plan_code != "personal" and not operation_pending %}<a class="button quiet" href="/billing/plans">Сравнить тарифы</a>{% endif %}
           </div>{% endif %}
         </div>
         {% if billing_owner and billing_data_available %}
@@ -55,9 +65,9 @@
           {% elif renewal_notice|default(None) %}<p class="notice notice--warning" role="status">{{ renewal_notice }}{% if renewal_action_url|default(None) %} <a href="{{ renewal_action_url }}">{{ renewal_action_label }}</a>{% endif %}</p>
           {% elif renewal_resolution in ["acceptance_budget", "provider_unavailable", "catalog_not_approved", "provider_floor"] %}<p class="notice notice--warning" role="status">Автопродление приостановлено. Уже оплаченный срок сохранен. <a href="/billing/history#billing-help">Обратиться в поддержку</a>.</p>
           {% elif renewal_resolution == "late_success" and not payment_pending %}<p class="notice" role="status">Подтверждение оплаты получено. Доступ обновлен.</p>{% endif %}
-          {% if renewal_allowed %}<p>Автопродление включено.{% if next_charge_label|default(None) %} Следующее списание: <strong>{{ next_charge_amount_label|default("сумма уточняется", true) }}</strong> {{ current_cycle_label|default("") }} · {{ next_charge_label }}.{% endif %}</p>
-          {% elif plan_code == "personal" %}<p>Автопродление отключено.{% if not payment_pending %} Автоматических списаний не будет.{% endif %}</p>{% endif %}
-          {% if prepared_charge_amount_label|default(None) and not payment_pending %}<p>Подготовлено автоматическое списание на <strong>{{ prepared_charge_amount_label }}</strong>. При досрочной оплате этот расчет будет отменен.</p>{% endif %}
+          {% if renewal_allowed %}<p class="billing-renewal__state">Автопродление включено.{% if next_charge_label|default(None) %} Следующее списание: <strong>{{ next_charge_amount_label|default("сумма уточняется", true) }}</strong> {{ current_cycle_label|default("") }} · {{ next_charge_label }}.{% endif %}</p>
+          {% elif plan_code == "personal" %}<p class="billing-renewal__state">Автопродление отключено.{% if not payment_pending %} Автоматических списаний не будет.{% endif %}</p>{% endif %}
+          {% if prepared_charge_amount_label|default(None) and not payment_pending %}<p class="billing-renewal__state">Подготовлено автоматическое списание на <strong>{{ prepared_charge_amount_label }}</strong>. При досрочной оплате этот расчет будет отменен.</p>{% endif %}
           {% if next_charge_is_nominal_first|default(False) and renewal_allowed and plan_code == "personal" and subscription|default(None) and subscription.state|default(None) == "active" and paid_through_label|default(None) and next_charge_label|default(None) and not payment_pending and not renewal_notice|default(None) and subscription.renewal_resolution|default(None) in [None, "succeeded", "late_success"] %}<p class="muted">Первая попытка списания планируется за 3 дня до конца оплаченного срока.</p>{% endif %}
           {% if not renewal_allowed and next_charge_amount_label|default(None) %}<p class="muted">Цена следующего периода с {{ next_capacity_label|default(storage_capacity_label|default("выбранным объемом"), true) }}: {{ next_charge_amount_label }} {{ current_cycle_label }}.</p>{% endif %}
           {% set sr = subscription_result|default(None) %}
@@ -70,20 +80,28 @@
           {% elif sr == "conflict" %}<p class="notice notice--error" role="alert">Тариф изменился. Обновите страницу и проверьте условия заново.</p>
           {% elif sr == "unavailable" %}<p class="notice notice--warning" role="alert">Управление автопродлением временно недоступно.</p>
           {% elif sr %}<p class="notice notice--warning" role="alert">Не удалось изменить автопродление. Проверьте текущее состояние или повторите позже.</p>{% endif %}
-          {% if subscription|default(None) and (plan_code == "personal" or renewal_allowed) %}
-          <details id="billing-renewal-settings" class="billing-manage"{% if sr %} open{% endif %}><summary>{{ "Включить автопродление" if show_resume else "Настроить автопродление" }}</summary>
-            {% if renewal_allowed %}<p>Отключение не меняет уже оплаченный срок. Возврат не оформляется.{% if payment_pending %} Уже начатый платеж продолжит проверяться.{% endif %}</p>
-            <form action="/billing/subscription/cancel" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<input type="hidden" name="return_to" value="overview"><input type="hidden" name="expected_authority_version" value="{{ subscription.recurring_authority_version }}"><button class="button quiet" type="submit">Отключить автопродление</button></form>
-            {% elif show_resume %}<p>Следующее списание: <strong>{{ resume_next_charge_amount_label|default("сумма уточняется", true) }}</strong> · {{ resume_charge_label|default("дата уточняется", true) }}. Карта: {{ resume_payment_method_label|default("сохраненная карта", true) }}.</p>
-            <form action="/billing/subscription/resume" method="post" class="billing-checkout-form">{{ sections.csrf_field(csrf_token|default(None)) }}<input type="hidden" name="expected_authority_version" value="{{ subscription.recurring_authority_version }}"><input type="hidden" name="resume_quote_id" value="{{ resume_quote_id }}"><label class="billing-consent"><input type="checkbox" name="resume_consent" value="true" required> <span>Разрешаю автоматическое списание по указанной сумме и сроку. Отключить можно здесь.</span></label><button class="button quiet" type="submit">Включить автопродление</button></form>{% endif %}
-            {% if not renewal_allowed and paid_through_label|default(None) %}<p class="muted">После оплаченного срока без новой оплаты включится бесплатный тариф.</p>{% endif %}
-          </details>{% endif %}
-          {% if show_early_payment %}
-          <details id="billing-early-payment" class="billing-manage"{% if early_preview_error|default(None) %} open{% endif %}><summary>Оплатить следующий период заранее</summary>
-            <p>Разовая оплата сохраненной картой. Оплаченный остаток сохранится.</p>
-            {% if not receipt_contact_ready|default(True) %}<p>Подтвердите email для чека, затем вернитесь к досрочной оплате.</p><a class="button quiet" href="{{ early_receipt_contact_action_url }}">Подтвердить email</a>
-            {% else %}<form action="/billing/subscription/early-preview" method="post" class="billing-checkout-form">{{ sections.csrf_field(csrf_token|default(None)) }}<label for="early-promo">Промокод, если есть</label><input id="early-promo" name="promo_code" value="{{ early_promo_code|default('') }}" maxlength="48" autocomplete="off" spellcheck="false"><button type="submit" class="button quiet">Проверить сумму и срок</button></form>{% endif %}
-          </details>{% endif %}
+          {% if (subscription|default(None) and (plan_code == "personal" or renewal_allowed)) or show_early_payment %}
+          <div class="billing-manage-group">
+            {% if subscription|default(None) and (plan_code == "personal" or renewal_allowed) %}
+            <details id="billing-renewal-settings" class="billing-manage"{% if sr %} open{% endif %}><summary>{{ "Включить автопродление" if show_resume else "Настроить автопродление" }}</summary>
+              <div class="billing-manage__panel">
+                {% if renewal_allowed %}<p>Отключение не меняет уже оплаченный срок. Возврат не оформляется.{% if payment_pending %} Уже начатый платеж продолжит проверяться.{% endif %}</p>
+                <form action="/billing/subscription/cancel" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<input type="hidden" name="return_to" value="overview"><input type="hidden" name="expected_authority_version" value="{{ subscription.recurring_authority_version }}"><button class="button quiet" type="submit">Отключить автопродление</button></form>
+                {% elif show_resume %}<p>Следующее списание: <strong>{{ resume_next_charge_amount_label|default("сумма уточняется", true) }}</strong> · {{ resume_charge_label|default("дата уточняется", true) }}. Карта: {{ resume_payment_method_label|default("сохраненная карта", true) }}.</p>
+                <form action="/billing/subscription/resume" method="post" class="billing-checkout-form">{{ sections.csrf_field(csrf_token|default(None)) }}<input type="hidden" name="expected_authority_version" value="{{ subscription.recurring_authority_version }}"><input type="hidden" name="resume_quote_id" value="{{ resume_quote_id }}"><label class="billing-consent"><input type="checkbox" name="resume_consent" value="true" required> <span>Разрешаю автоматическое списание по указанной сумме и сроку. Отключить можно здесь.</span></label><button class="button quiet" type="submit">Включить автопродление</button></form>{% endif %}
+                {% if not renewal_allowed and paid_through_label|default(None) %}<p class="muted">После оплаченного срока без новой оплаты включится бесплатный тариф.</p>{% endif %}
+              </div>
+            </details>{% endif %}
+            {% if show_early_payment %}
+            <details id="billing-early-payment" class="billing-manage"{% if early_preview_error|default(None) %} open{% endif %}><summary>Оплатить следующий период заранее</summary>
+              <div class="billing-manage__panel">
+                <p>Разовая оплата сохраненной картой. Оплаченный остаток сохранится.</p>
+                {% if not receipt_contact_ready|default(True) %}<p>Подтвердите email для чека, затем вернитесь к досрочной оплате.</p><a class="button quiet" href="{{ early_receipt_contact_action_url }}">Подтвердить email</a>
+                {% else %}<form action="/billing/subscription/early-preview" method="post" class="billing-checkout-form billing-inline-promo-form">{{ sections.csrf_field(csrf_token|default(None)) }}<label for="early-promo">Промокод, если есть</label><div class="billing-inline-promo-form__row"><input id="early-promo" name="promo_code" value="{{ early_promo_code|default('') }}" placeholder="Введите промокод" maxlength="48" autocomplete="off" spellcheck="false"><button type="submit" class="button quiet">Проверить сумму и срок</button></div></form>{% endif %}
+              </div>
+            </details>{% endif %}
+          </div>
+          {% endif %}
         </div>{% endif %}
         {% if not billing_data_available %}
         <p class="notice notice--error" role="alert">Не удалось загрузить тариф и оплату. Обновите страницу или попробуйте позже.</p>
@@ -101,7 +119,7 @@
         {% if not billing_owner %}{{ ui.billing_member_quota_notice(plan_code, processing_threshold, processing_reset_at_label) }}{% endif %}
         {% if billing_owner and plan_code == "free" and processing_threshold|default("normal") == "approaching" %}<p class="notice notice--warning" role="status" aria-live="polite">Использовано 80% месячного лимита обработки. Осталось {{ processing_remaining_label }} до сброса {{ processing_reset_at_label }}.</p>
         {% elif billing_owner and plan_code == "free" and processing_threshold|default("normal") == "exhausted" %}<p class="notice notice--warning" role="status" aria-live="polite">Лимит обработки исчерпан до {{ processing_reset_at_label }}. Новая обработка станет доступна после сброса лимита; обработка без сохранения аудио также недоступна до этого момента.</p>{% endif %}
-        {% if plan_code == "trial" and trial_starts_at_label|default(None) %}<p>Пробный период: с {{ trial_starts_at_label }} до {{ trial_ends_at_label }}.</p>{% endif %}
+        {% if plan_code == "trial" and trial_starts_at_label|default(None) %}<p class="muted">Пробный период: с {{ trial_starts_at_label }} до {{ trial_ends_at_label }}.</p>{% endif %}
         {% if trial_result|default(None) == "activated" %}<p role="status" aria-live="polite">Пробный период активирован на 7 дней.</p>
         {% elif trial_result|default(None) == "pending" %}<p role="status" aria-live="polite">Платеж уже проверяется. Пробный период пока не запускаем.</p>
         {% elif trial_result|default(None) == "already" or trial_state == "already" %}<p role="status" aria-live="polite">Пробный период уже использован.</p>
@@ -112,50 +130,89 @@
       </section>
 
       <section id="billing-storage-title" class="billing-section billing-storage-overview" aria-labelledby="billing-workspace-title">
-        <div class="billing-row-section"><h2 id="billing-workspace-title">Хранилище</h2>
-          {% if billing_data_available %}<p>{% if billing_owner %}<strong>{{ storage_used_label|default("объем уточняется") }}</strong> из {% endif %}{{ storage_capacity_label|default("объем уточняется") }}</p>{% endif %}
+        <div class="billing-row-section billing-storage-row">
+          <div class="billing-storage-summary">
+            <h2 id="billing-workspace-title">Хранилище</h2>
+            {% if billing_data_available %}
+              <p class="billing-plan-price billing-storage-metric">{% if billing_owner %}<strong>{{ storage_used_label|default("объем уточняется") }}</strong> <span>из {{ storage_capacity_label|default("объем уточняется") }}</span>{% else %}<strong>{{ storage_capacity_label|default("объем уточняется") }}</strong>{% endif %}</p>
+              {% if billing_owner and storage_capacity|default(0) > 0 %}<progress class="billing-storage-meter" max="{{ storage_capacity }}" value="{{ storage_used|default(0) }}" aria-label="Занято аудиозаписями" aria-valuetext="{{ storage_used_label|default("объем уточняется") }} из {{ storage_capacity_label|default("объем уточняется") }}">{{ storage_used_label|default("объем уточняется") }} из {{ storage_capacity_label|default("объем уточняется") }}</progress>{% endif %}
+              <p class="muted">{% if plan_code == 'free' %}{% if billing_owner %}Обработано {{ processing_used_label }} из {% endif %}{{ free_processing_limit_label }}{% if not billing_owner %} в месяц{% endif %}.{% else %}Без лимита по минутам и встречам · 5 ГБ включено в тариф.{% endif %}</p>
+            {% else %}
+              <p role="status">Данные хранения временно недоступны.</p>
+            {% endif %}
+          </div>
+          {% if billing_data_available %}
+          <div class="billing-actions">
+            <a class="button quiet" href="{{ meetings_href }}">Открыть записи</a>
+          </div>
+          {% endif %}
         </div>
         {% if billing_data_available %}
-          {% if billing_owner and storage_capacity|default(0) > 0 %}<progress class="billing-storage-meter" max="{{ storage_capacity }}" value="{{ storage_used|default(0) }}" aria-label="Занято аудиозаписями" aria-valuetext="{{ storage_used_label|default("объем уточняется") }} из {{ storage_capacity_label|default("объем уточняется") }}">{{ storage_used_label|default("объем уточняется") }} из {{ storage_capacity_label|default("объем уточняется") }}</progress>{% endif %}
           {% if billing_owner and storage_reserved|default(0) > 0 %}<p class="muted">Для текущих записей зарезервировано еще {{ storage_reserved_label }}.</p>{% endif %}
           {% if storage_threshold|default('normal') != 'normal' %}<p class="notice notice--warning" role="status">{% if storage_threshold in ['full', 'over_capacity'] %}Хранилище заполнено: новое аудио не сохраняется.{% else %}Место заканчивается.{% endif %} Можно освободить место в записях{% if billing_owner %} или увеличить объем{% endif %}.</p>{% endif %}
           {% if billing_owner and next_capacity_label|default(None) %}<p>После уже оплаченного срока{% if paid_through_label|default(None) %} ({{ paid_through_label }}){% endif %}: <strong>{{ next_capacity_label }} всего</strong>. Файлы автоматически не удаляются.</p>
           {% if not operation_pending %}<form action="/billing/storage/cancel-selection" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<input type="hidden" name="return_to" value="overview"><input type="hidden" name="selection_version" value="{{ selection_version }}"><button class="button quiet" type="submit">Отменить изменение объема</button></form>{% if storage_cancel_error|default(None) %}<p id="billing-storage-cancel-error" class="notice notice--error" role="alert">{{ storage_cancel_error }}</p>{% endif %}{% endif %}{% endif %}
           {% if storage_result|default(None) == 'scheduled' and next_capacity_label|default(None) %}<p class="notice notice--success" role="status">Выбранный объем следующего периода показан выше.</p>{% elif storage_result|default(None) == 'schedule_canceled' and not next_capacity_label|default(None) %}<p class="notice notice--success" role="status">Изменение объема отменено.</p>{% elif storage_result|default(None) %}<p class="notice notice--warning" role="alert">Не удалось изменить выбор. Проверьте текущий объем и повторите действие.</p>{% endif %}
-          {% if billing_owner and plan_code == 'personal' and not operation_pending %}
-          <details id="billing-storage-editor" class="billing-manage"{% if storage_preview_error|default(None) or storage_result|default(None) or request_storage_editor_open|default(False) %} open{% endif %}><summary>Изменить объем</summary>
-            {% if storage_preview_error|default(None) %}<p id="billing-storage-preview-error" class="notice notice--error" role="alert">{{ storage_preview_error }}</p>{% endif %}
-            {% if not receipt_contact_ready|default(True) %}<p class="notice notice--warning" role="status">Для покупки дополнительного места нужна подтвержденная почта для чека. Сохранить объем на будущий период можно без нее. <a href="{{ receipt_contact_action_url }}">Подтвердить почту</a></p>{% endif %}
-            {% if billing_enabled and storage_options|default([]) %}{% include "cabinet/components/billing_storage_editor.html" %}<p class="muted">5 ГБ включено. Уменьшение — после уже оплаченного срока. Файлы не удаляются.</p>{% else %}<p role="status">Изменение объема временно недоступно. Попробуйте позже.</p>{% endif %}
-          </details>{% endif %}
-          <div class="billing-storage-links"><a href="{{ meetings_href }}">Открыть записи</a>
-            {% if plan_code != 'free' or processing_threshold|default('normal') != 'exhausted' %}<details class="billing-manage"><summary>Как учитывается место</summary><p>Место занимают сохраненные аудиозаписи. Объем не накапливается каждый месяц.</p><a href="{{ meetings_href }}?archive_audio=false#manual-upload">Обрабатывать без сохранения аудио</a></details>{% endif %}
-          </div>
           {% if processing_usage_freshness|default("fresh") in ["stale", "unavailable"] %}<p class="notice notice--warning" role="status">Данные обработки {{ "устарели" if processing_usage_freshness == "stale" else "временно недоступны" }}. Лимит проверяется перед новой обработкой.</p>{% endif %}
-          <p class="muted">{% if plan_code == 'free' %}{% if billing_owner %}Обработано {{ processing_used_label }} из {% endif %}{{ free_processing_limit_label }}{% if not billing_owner %} в месяц{% endif %}.{% else %}Без лимита по минутам и встречам.{% endif %}</p>
-        {% else %}<p role="status">Данные хранения временно недоступны.</p>{% endif %}
+          <div class="billing-manage-group">
+            {% if billing_owner and plan_code == 'personal' and not operation_pending %}
+            <details id="billing-storage-editor" class="billing-manage"{% if storage_preview_error|default(None) or storage_result|default(None) or request_storage_editor_open|default(False) %} open{% endif %}><summary>Изменить объем</summary>
+              <div class="billing-manage__panel">
+                {% if storage_preview_error|default(None) %}<p id="billing-storage-preview-error" class="notice notice--error" role="alert">{{ storage_preview_error }}</p>{% endif %}
+                {% if not receipt_contact_ready|default(True) %}<p class="notice notice--warning" role="status">Для покупки дополнительного места нужна подтвержденная почта для чека. Сохранить объем на будущий период можно без нее. <a href="{{ receipt_contact_action_url }}">Подтвердить почту</a></p>{% endif %}
+                {% if billing_enabled and storage_options|default([]) %}{% include "cabinet/components/billing_storage_editor.html" %}<p class="muted">Уменьшение вступает в силу после уже оплаченного срока. Файлы не удаляются.</p>{% else %}<p role="status">Изменение объема временно недоступно. Попробуйте позже.</p>{% endif %}
+              </div>
+            </details>{% endif %}
+            {% if plan_code != 'free' or processing_threshold|default('normal') != 'exhausted' %}<details class="billing-manage billing-manage--hint"><summary>Как учитывается место</summary><div class="billing-manage__panel"><p>Место занимают сохраненные аудиозаписи. Объем не накапливается каждый месяц.</p><a href="{{ meetings_href }}?archive_audio=false#manual-upload">Обрабатывать без сохранения аудио</a></div></details>{% endif %}
+          </div>
+        {% endif %}
         {% if not billing_owner %}<p class="muted">{{ 'Оплатой управляет другой плательщик.' if billing_role == 'owner' else 'Оплатой управляет владелец пространства.' }}</p>{% endif %}
       </section>
 
       <section id="billing-payment-method" class="billing-section" aria-labelledby="billing-method-title">
-        <div class="billing-row-section"><h2 id="billing-method-title">Способ оплаты</h2><p>{% if billing_owner and billing_data_available %}{{ payment_method_label|default("Карта не сохранена", true) }}{% else %}{{ "Платежные данные доступны плательщику." if billing_role == "owner" else "Платежные данные доступны владельцу пространства." }}{% endif %}</p></div>
+        <div class="billing-row-section billing-method-row">
+          <div class="billing-method-summary">
+            <h2 id="billing-method-title">Способ оплаты</h2>
+            <p class="billing-method-value">{% if billing_owner and billing_data_available %}{% if method_present|default(payment_method_label|default(False)) %}<span class="billing-card-chip" aria-hidden="true">CARD</span>{% endif %}<span>{{ payment_method_label|default("Карта не сохранена", true) }}</span>{% else %}{{ "Платежные данные доступны плательщику." if billing_role == "owner" else "Платежные данные доступны владельцу пространства." }}{% endif %}</p>
+          </div>
+        </div>
         {% if billing_owner and billing_data_available %}
           {% if payment_result|default(None) in ['removed', 'none'] and not method_present|default(False) %}<p class="notice notice--success" role="status">Сохраненного способа оплаты в GRAF нет.</p>{% elif payment_result|default(None) == 'renewal_on' %}<p class="notice notice--warning" role="alert">Сначала отключите автопродление, чтобы удалить карту.</p>{% elif payment_result|default(None) %}<p class="notice notice--warning" role="alert">Не удалось удалить карту. Проверьте текущее состояние и повторите позже.</p>{% endif %}
-          {% if not operation_pending %}<details id="billing-card-settings" class="billing-manage"{% if payment_result|default(None) %} open{% endif %}><summary>Управление картой</summary>
-            {% if method_present|default(payment_method_label|default(False)) %}<p>Карта используется для разрешенных вами оплат. Замена карты пока недоступна.</p>
-              {% if renewal_allowed %}<p>Перед удалением карты отключите автопродление в настройках выше.</p><a href="#billing-renewal-settings">Настроить автопродление</a>
-              {% else %}<p>Удаление карты не меняет оплаченный доступ. Уже отправленный платеж продолжит проверяться.</p><form action="/billing/payment-method/delete" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<input type="hidden" name="return_to" value="overview"><button class="button quiet" type="submit">Подтвердить удаление карты</button></form>{% endif %}
-            {% else %}<p>Для автопродления карту можно сохранить при оплате в ЮKassa. Данные карты не проходят через GRAF. Перед оплатой проверьте сумму и срок.</p>{% endif %}
-          </details>{% endif %}
+          {% if not operation_pending %}<div class="billing-manage-group"><details id="billing-card-settings" class="billing-manage"{% if payment_result|default(None) %} open{% endif %}><summary>Управление картой</summary>
+            <div class="billing-manage__panel">
+              {% if method_present|default(payment_method_label|default(False)) %}<p>Карта используется для разрешенных вами оплат. Замена карты пока недоступна.</p>
+                {% if renewal_allowed %}<p>Перед удалением карты отключите автопродление в настройках выше.</p><a href="#billing-renewal-settings">Настроить автопродление</a>
+                {% else %}<p>Удаление карты не меняет оплаченный доступ. Уже отправленный платеж продолжит проверяться.</p><form action="/billing/payment-method/delete" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<input type="hidden" name="return_to" value="overview"><button class="button quiet" type="submit">Подтвердить удаление карты</button></form>{% endif %}
+              {% else %}<p>Для автопродления карту можно сохранить при оплате в ЮKassa. Данные карты не проходят через GRAF. Перед оплатой проверьте сумму и срок.</p>{% endif %}
+            </div>
+          </details></div>{% endif %}
         {% endif %}
       </section>
-      <section class="billing-section billing-row-section billing-history-preview" aria-labelledby="billing-history-title">
-        <div><h2 id="billing-history-title">Платежи</h2>
-          {% if billing_owner and billing_data_available and latest_invoice_summary %}<p><a href="/billing/invoices/{{ latest_invoice_summary.safe_number }}">{{ latest_invoice_summary.amount_label }} · {{ latest_invoice_summary.status_label }} · Платеж и чек</a></p><p class="muted">{{ latest_invoice_summary.created_at_label }}</p>
-          {% elif billing_owner %}<p class="muted">{{ 'Платежей пока нет.' if billing_data_available else 'История временно недоступна.' }}</p>{% else %}<p class="muted">История доступна плательщику.</p>{% endif %}
-        </div>{% if billing_owner %}<a href="/billing/history">Все платежи</a>{% endif %}
+
+      <section class="billing-section billing-history-preview" aria-labelledby="billing-history-title">
+        <div class="billing-row-section billing-history-head">
+          <div>
+            <h2 id="billing-history-title">Платежи</h2>
+            {% if billing_owner %}<p class="muted">Вопросы по счетам и чекам — <a href="/billing/history#billing-help">Помощь с оплатой и возвратом</a></p>{% endif %}
+          </div>
+          {% if billing_owner %}<a class="button quiet" href="/billing/history">Все платежи</a>{% endif %}
+        </div>
+        {% if billing_owner and billing_data_available and latest_invoice_summary %}
+        <div class="billing-invoice-table" role="table" aria-label="Последние платежи">
+          <div class="billing-invoice-table__head" role="row">
+            <span role="columnheader">Дата</span>
+            <span role="columnheader">Сумма и статус</span>
+            <span role="columnheader">Документы</span>
+          </div>
+          <div class="billing-invoice-table__row" role="row">
+            <span role="cell" class="muted">{{ latest_invoice_summary.created_at_label }}</span>
+            <span role="cell"><strong>{{ latest_invoice_summary.amount_label }}</strong> · <span class="muted">{{ latest_invoice_summary.status_label }}</span></span>
+            <span role="cell" class="billing-invoice-table__action"><a href="/billing/invoices/{{ latest_invoice_summary.safe_number }}">Платеж и чек</a></span>
+          </div>
+        </div>
+        {% elif billing_owner %}<p class="muted">{{ 'Платежей пока нет.' if billing_data_available else 'История временно недоступна.' }}</p>
+        {% else %}<p class="muted">История доступна плательщику.</p>{% endif %}
       </section>
-      {% if billing_owner %}<footer class="billing-page__footer"><a href="/billing/history#billing-help">Помощь с оплатой и возвратом</a></footer>{% endif %}
     </div>
   </div>
 </main>

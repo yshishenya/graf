@@ -1,7 +1,7 @@
-        <form action="/billing/storage/preview" method="post" class="billing-checkout-form">
+        <form action="/billing/storage/preview" method="post" class="billing-checkout-form billing-storage-form">
           {{ sections.csrf_field(csrf_token|default(None)) }}
           {% if storage_return_to|default('') == 'overview' %}<input type="hidden" name="return_to" value="overview">{% endif %}
-          <label for="storage-packages">Общий объем хранения</label>
+          <label class="billing-field-label" for="storage-packages">Общий объем хранения</label>
           <div class="billing-package-controls" data-storage-packages>
             <button class="button quiet" type="button" data-package-step="-1" aria-label="Выбрать меньший объем" hidden>−</button>
             <select id="storage-packages" name="package_count" required aria-describedby="storage-package-summary">
@@ -11,6 +11,6 @@
           </div>
           <p id="storage-package-summary" class="muted" aria-live="polite" aria-atomic="true" hidden></p>
           <p class="muted">Точную доплату за оставшийся оплаченный срок покажем на следующем шаге — без списания.</p>
-          {% if receipt_contact_ready|default(True) %}<details class="billing-coupon"{% if storage_promo_invalid|default(False) or storage_promo_code|default('') %} open{% endif %}><summary>Есть промокод?</summary><label for="storage-promo">Промокод</label><input id="storage-promo" name="promo_code" maxlength="48" autocomplete="off" spellcheck="false" value="{{ storage_promo_code|default('') }}"{% if storage_promo_invalid|default(False) %} aria-invalid="true" aria-describedby="billing-storage-preview-error"{% endif %}></details>{% endif %}
-          {% if storage_options|default([]) %}<button class="button {{ 'quiet' if storage_return_to|default('') == 'overview' else 'primary' }}"{% if storage_return_to|default('') != 'overview' %} data-billing-primary{% endif %} type="submit">Проверить изменение</button>{% else %}<p role="status">Цена временно недоступна. Попробуйте позже.</p>{% endif %}
+          {% if receipt_contact_ready|default(True) %}<details class="billing-coupon billing-coupon--compact"{% if storage_promo_invalid|default(False) or storage_promo_code|default('') %} open{% endif %}><summary>Есть промокод?</summary><div class="billing-coupon__compact-field"><label for="storage-promo">Промокод</label><input id="storage-promo" name="promo_code" placeholder="Введите промокод" maxlength="48" autocomplete="off" spellcheck="false" value="{{ storage_promo_code|default('') }}"{% if storage_promo_invalid|default(False) %} aria-invalid="true" aria-describedby="billing-storage-preview-error"{% endif %}></div></details>{% endif %}
+          {% if storage_options|default([]) %}<div class="billing-storage-form__actions"><button class="button {{ 'quiet' if storage_return_to|default('') == 'overview' else 'primary' }}"{% if storage_return_to|default('') != 'overview' %} data-billing-primary{% endif %} type="submit">Проверить изменение</button></div>{% else %}<p role="status">Цена временно недоступна. Попробуйте позже.</p>{% endif %}
         </form>

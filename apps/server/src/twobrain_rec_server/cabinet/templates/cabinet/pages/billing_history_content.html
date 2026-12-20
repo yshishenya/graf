@@ -4,13 +4,28 @@
     <div class="settings-page__content">
       {{ ui.settings_header("История платежей") }}
       <section class="settings-section cabinet-card" aria-labelledby="billing-history-title">
-        <h2 id="billing-history-title">Платежи</h2>
+        <div class="billing-row-section billing-history-head">
+          <div>
+            <h2 id="billing-history-title">Платежи</h2>
+            <p class="muted">Счета и чеки по вашему пространству · <a href="#billing-help">Вопросы и возвраты</a></p>
+          </div>
+          <a class="button quiet" href="/billing">К тарифу и оплате</a>
+        </div>
         {% if invoices %}
-        <ul class="settings-choice-list" aria-label="История платежей">
+        <ul class="billing-history-list" aria-label="История платежей">
           {% for invoice in invoices %}
-          <li class="settings-choice-row">
-            <div><strong>{{ invoice.amount_label }}</strong><span>{{ invoice.purpose_label|default("Оплата тарифа") }} · {{ invoice.cycle_label|default("Период уточняется") }}</span><span>{{ invoice.status_label|default("Статус уточняется") }}</span>{% if invoice.service_label|default(None) %}<span role="status">{{ invoice.service_label }}</span>{% endif %}{% if invoice.planned_service_period_label|default(None) and invoice.planned_service_period_label != invoice.service_period_label %}<span>Запланированный срок: {{ invoice.planned_service_period_label }}</span>{% endif %}{% if invoice.created_at_label %}<span class="muted">{{ invoice.created_at_label }}</span>{% endif %}<span class="muted">{{ invoice.receipt_label|default("Чек: статус уточняется") }}</span></div>
-            <div class="settings-actions">
+          <li class="billing-history-row">
+            <div class="billing-history-row__date">
+              <span>{{ invoice.created_at_label|default("Дата уточняется") }}</span>
+              <span class="muted">{{ invoice.purpose_label|default("Оплата тарифа") }} · {{ invoice.cycle_label|default("Период уточняется") }}</span>
+            </div>
+            <div class="billing-history-row__amount">
+              <strong>{{ invoice.amount_label }}</strong>
+              <span class="muted">{{ invoice.status_label|default("Статус уточняется") }} · {{ invoice.receipt_label|default("Чек: статус уточняется") }}</span>
+              {% if invoice.service_label|default(None) %}<span role="status">{{ invoice.service_label }}</span>{% endif %}
+              {% if invoice.planned_service_period_label|default(None) and invoice.planned_service_period_label != invoice.service_period_label %}<span class="muted">Запланированный срок: {{ invoice.planned_service_period_label }}</span>{% endif %}
+            </div>
+            <div class="billing-history-row__actions">
               {% if invoice.status_url|default(None) %}<a class="button quiet" href="{{ invoice.status_url }}">{{ invoice.status_action_label }}</a><a href="{{ invoice.detail_url }}">Сведения и чек</a>{% else %}<a class="button quiet" href="{{ invoice.detail_url }}">Платеж и чек</a>{% endif %}
             </div>
           </li>
@@ -18,14 +33,12 @@
         </ul>
         {% else %}<p role="status">Платежей пока нет.</p>{% endif %}
       </section>
-      <p class="billing-help"><a class="button quiet" href="#billing-help">Нужна помощь с оплатой?</a></p>
       <section class="settings-section cabinet-card" id="billing-help" tabindex="-1" aria-labelledby="billing-refund-title">
         <h2 id="billing-refund-title">Помощь с оплатой и возвратом</h2>
         {% if support_email and support_mailto|default(None) %}
         <p>Напишите в поддержку. Номер платежа можно скопировать в его сведениях.</p>
-        <p><a href="{{ support_mailto }}">{{ support_email }}</a> <button class="button quiet" type="button" hidden data-copy-value="{{ support_email }}">Скопировать адрес</button></p>
-        <p class="muted">Не отправляйте данные карты, идентификаторы ЮKassa, ссылки или содержимое встреч.</p>
-        <p class="muted">Запрос на возврат отправьте письмом в поддержку.</p>
+        <p class="billing-support-contact"><a href="{{ support_mailto }}">{{ support_email }}</a> <button class="button quiet" type="button" hidden data-copy-value="{{ support_email }}">Скопировать адрес</button></p>
+        <p class="muted">Не отправляйте данные карты, идентификаторы ЮKassa, ссылки или содержимое встреч. Запрос на возврат отправьте письмом в поддержку.</p>
         {% else %}
         <p role="status">Контакт поддержки пока не настроен. Обращение из этого раздела сейчас недоступно.</p>
         <a class="button quiet" href="/billing">Вернуться к тарифу и оплате</a>

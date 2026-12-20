@@ -86,6 +86,43 @@ def _surface(mode: str, request: Request):
             notice_codes=notices,
             now=now,
         )
+    if mode == "multi":
+        yandex = calendar_settings_source(
+            provider_family="caldav_yandex",
+            provider_label="Яндекс Календарь",
+            auth_mode="app_password",
+            sync_state="synced",
+            selected_calendar_count=2,
+            last_successful_sync_at=now - timedelta(seconds=20),
+        )
+        yandex.id = UUID(int=401)
+        google = calendar_settings_source(
+            provider_family="google_calendar",
+            provider_label="Google Calendar",
+            auth_mode="oauth",
+            sync_state="synced",
+            selected_calendar_count=4,
+            last_successful_sync_at=now - timedelta(seconds=25),
+        )
+        google.id = UUID(int=402)
+        y_cals = [
+            calendar_settings_calendar(yandex, provider_calendar_id="y-1", display_label="Рабочий календарь", selected=True),
+            calendar_settings_calendar(yandex, provider_calendar_id="y-2", display_label="Планерки продукта", selected=True),
+        ]
+        g_cals = [
+            calendar_settings_calendar(google, provider_calendar_id="g-1", display_label="alexandra@example.test", selected=True),
+            calendar_settings_calendar(google, provider_calendar_id="g-2", display_label="Команда разработки", selected=True, visibility="shared"),
+            calendar_settings_calendar(google, provider_calendar_id="g-3", display_label="Встречи с клиентами", selected=True),
+            calendar_settings_calendar(google, provider_calendar_id="g-4", display_label="Демонстрации продукта", selected=True),
+            calendar_settings_calendar(google, provider_calendar_id="g-5", display_label="Личные напоминания", selected=False, visibility="private"),
+        ]
+        return calendar_settings_surface(
+            provider_payloads=provider_preset_payloads(google_available=True),
+            sources=[yandex, google],
+            calendars_by_source={yandex.id: y_cals, google.id: g_cals},
+            notice_codes=notices,
+            now=now,
+        )
 
     sync_state = {
         "syncing": "syncing",

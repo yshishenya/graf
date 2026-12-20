@@ -45,9 +45,19 @@
     toggleIcon.setAttribute('stroke-linecap', 'round');
     toggleIcon.setAttribute('stroke-linejoin', 'round');
     toggleIcon.setAttribute('aria-hidden', 'true');
-    const togglePath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    togglePath.setAttribute('d', 'm6 9 6 6 6-6');
-    toggleIcon.appendChild(togglePath);
+    if (filterInput) {
+      const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      circle.setAttribute('cx', '11');
+      circle.setAttribute('cy', '11');
+      circle.setAttribute('r', '7');
+      const handle = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      handle.setAttribute('d', 'm20 20-3.5-3.5');
+      toggleIcon.append(circle, handle);
+    } else {
+      const togglePath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      togglePath.setAttribute('d', 'm6 9 6 6 6-6');
+      toggleIcon.appendChild(togglePath);
+    }
     toggle.appendChild(toggleIcon);
     const popup = document.createElement('span');
     popup.className = 'settings-combobox__popup'; popup.hidden = true;
@@ -316,7 +326,9 @@
         let row=rows.get(target.id);
         if(!row){row=document.createElement('label');row.className='settings-control-row';const name=document.createElement('span');name.className='settings-control-row__title';const select=root.querySelector('[data-recording-settings-select]').content.firstElementChild.cloneNode(true);select.dataset.recordingTarget=target.id;select.setAttribute('aria-describedby',status.id);row.append(name,select);rows.set(target.id,row);}
         if(list.children[index]!==row)list.insertBefore(row,list.children[index]||null);
-        row.firstElementChild.textContent=target.name;const select=row.querySelector('select');select.setAttribute('aria-label',`Автозапись: ${target.name}`);select.value=target.rule;
+        row.dataset.rule=target.rule;
+        const appTitle=row.firstElementChild;appTitle.textContent=target.name;appTitle.dataset.appInitial=([...target.name.trim()][0]||'•').toUpperCase();
+        const select=row.querySelector('select');select.setAttribute('aria-label',`Автозапись: ${target.name}`);select.value=target.rule;
       }
       const rules=new Set(targets.map(t=>t.rule));all.value=rules.size===1?targets[0].rule:'';all.disabled=!targets.length;controls.hidden=false;filter();appCombo.sync();initSettingsComboboxes();
     };

@@ -20,10 +20,9 @@
 <article class="calendar-provider-button calendar-provider-button--unavailable" data-provider="{{ provider.provider_family }}" aria-label="{{ provider.label }} — {{ provider.availability_label }}">
   {{ provider_logo(provider) }}
   <span class="calendar-provider-button__copy">
-    <strong>{{ provider.label }}</strong>
-    <small>{{ provider.availability_label }}</small>
+    <span class="calendar-provider-button__head"><strong>{{ provider.label }}</strong><small>{{ provider.availability_label }}</small></span>
+    <p>{{ provider.limitation_copy }}</p>
   </span>
-  <p>{{ provider.limitation_copy }}</p>
 </article>
 {%- endmacro %}
 
@@ -106,31 +105,64 @@
       <div class="calendar-section-head">
         <div>
           <h2 id="calendar-sources-title">Подключенные календари</h2>
-
+          <p class="muted">Используются для показа ближайших событий и быстрого входа во встречи из GRAF.</p>
         </div>
       </div>
 
       <div class="calendar-source-list">
         {% for source in surface.sources %}
+        {% set source_tone = "ready" if source.connection_state == "connected" and source.sync_health_state == "synced" else "error" if source.connection_state == "error" or source.sync_health_state in ["credential_failed", "failed_closed", "provider_unavailable", "rate_limited"] else "warning" %}
         <article class="calendar-source-card" data-calendar-source="{{ source.source_id }}" data-sync-state="{{ source.sync_health_state }}" data-state="{{ source.connection_state }}" aria-labelledby="source-{{ source.source_id }}-title">
           <header class="calendar-source-card__header">
             <div class="calendar-source-identity">
               <span class="calendar-provider-logo" data-provider="{{ source.provider_family }}" aria-hidden="true">{{ source.provider_mark }}</span>
-              <div>
+              <div class="calendar-source-identity__copy">
                 <h3 id="source-{{ source.source_id }}-title">{{ source.provider_label }}</h3>
-                {% if source.safe_account_label != source.provider_label %}<p>{{ source.safe_account_label }}</p>{% endif %}
+                <div class="calendar-source-subline">
+                  {% if source.safe_account_label != source.provider_label %}<span class="calendar-source-account">{{ source.safe_account_label }}</span><span class="calendar-meta-dot" aria-hidden="true">·</span>{% endif %}
+                  <span class="calendar-source-summary" data-calendar-live="summary-{{ source.source_id }}" aria-live="polite"><span>{{ source.selected_calendar_count }} из {{ source.readable_calendar_count }} выбрано</span> · <span>{{ source.last_successful_sync_label }}</span></span>
+                  <span class="calendar-meta-dot" aria-hidden="true">·</span>
+                  <span class="calendar-source-card__states" data-calendar-live="states-{{ source.source_id }}" data-tone="{{ source_tone }}">{% if source.connection_state != "connected" %}<span>{{ source.connection_state_label }}</span> · {% endif %}<span>{{ source.sync_health_label }}</span></span>
+                </div>
               </div>
             </div>
-            <div class="calendar-source-card__states" data-calendar-live="states-{{ source.source_id }}">
-              {{ ui.badge(source.connection_state_label, "ready" if source.connection_state == "connected" else "warning" if source.connection_state in ["connected_selection_needed", "no_readable_calendars"] else "disabled" if source.connection_state == "disconnected" else "error" if source.connection_state == "error" else "normal") }}
-              {{ ui.badge(source.sync_health_label, "ready" if source.sync_health_state == "synced" else "warning" if source.sync_health_state in ["stale", "never_synced", "queued", "syncing"] else "error" if source.sync_health_state in ["credential_failed", "failed_closed", "provider_unavailable", "rate_limited"] else "normal") }}
+            <div class="calendar-source-card__actions">
+              <form action="{{ base_path }}/sources/{{ source.source_id }}/sync" method="post" data-calendar-mutation="sync" aria-describedby="calendar-sync-{{ source.source_id }}-status">
+                {{ sections.csrf_field(csrf_token) }}
+                <button type="submit" class="button quiet" data-calendar-mutation-submit{% if not source.sync_action_enabled %} disabled aria-disabled="true"{% endif %}>{{ source.sync_action_label }}</button>
+                <span class="settings-form-status" id="calendar-sync-{{ source.source_id }}-status" data-calendar-mutation-status role="status" aria-live="polite" hidden></span>
+              </form>
+              {% if source.reconnect_recommended and source.provider_family in available_provider_families %}
+              <button type="button" class="button quiet" data-calendar-provider-open="calendar-provider-dialog-{{ source.provider_family }}" aria-haspopup="dialog" aria-controls="calendar-provider-dialog-{{ source.provider_family }}">Переподключить</button>
+              {% endif %}
+              <button type="button" class="button danger-button" data-calendar-provider-open="calendar-disconnect-dialog-{{ source.source_id }}" aria-haspopup="dialog" aria-controls="calendar-disconnect-dialog-{{ source.source_id }}">Отключить</button>
+              <dialog class="calendar-provider-dialog calendar-disconnect-dialog" id="calendar-disconnect-dialog-{{ source.source_id }}" data-calendar-provider-dialog aria-labelledby="calendar-disconnect-dialog-{{ source.source_id }}-title">
+                <form class="calendar-provider-modal" action="{{ base_path }}/sources/{{ source.source_id }}/disconnect" method="post" data-calendar-mutation="disconnect" aria-describedby="calendar-disconnect-{{ source.source_id }}-status">
+                  {{ sections.csrf_field(csrf_token) }}
+                  <header class="calendar-provider-modal__header calendar-disconnect__header">
+                    <span class="calendar-disconnect-alert-icon" aria-hidden="true">!</span>
+                    <div>
+                      <h2 id="calendar-disconnect-dialog-{{ source.source_id }}-title">{{ source.disconnect_confirmation.title }}</h2>
+                      <p>{{ source.provider_label }}</p>
+                    </div>
+                    <button type="button" class="icon-button" data-calendar-provider-close aria-label="Закрыть подтверждение отключения">{{ icons.icon("x") }}</button>
+                  </header>
+                  <div class="calendar-provider-modal__body calendar-disconnect__body">
+                    <p>{{ source.disconnect_confirmation.future_sync_copy }}</p>
+                    {% if source.disconnect_confirmation.credential_copy %}<p>{{ source.disconnect_confirmation.credential_copy }}</p>{% endif %}
+                    {% if source.disconnect_confirmation.retention_copy %}<p>{{ source.disconnect_confirmation.retention_copy }}</p>{% endif %}
+                    <p class="settings-form-status" id="calendar-disconnect-{{ source.source_id }}-status" data-calendar-mutation-status role="status" aria-live="polite" hidden></p>
+                  </div>
+                  <footer class="calendar-provider-modal__footer">
+                    <div class="calendar-provider-modal__actions">
+                      <button type="button" class="button quiet" data-calendar-provider-close>{{ source.disconnect_confirmation.cancel_label }}</button>
+                      <button type="submit" class="button danger-button" data-calendar-mutation-submit>{{ source.disconnect_confirmation.confirm_label }}</button>
+                    </div>
+                  </footer>
+                </form>
+              </dialog>
             </div>
           </header>
-
-          <div class="calendar-source-summary" data-calendar-live="summary-{{ source.source_id }}" aria-live="polite">
-            <span>{{ source.selected_calendar_count }} из {{ source.readable_calendar_count }} выбрано</span>
-            <span>{{ source.last_successful_sync_label }}</span>
-          </div>
 
           <div data-calendar-live="error-{{ source.source_id }}">
           {% if source.safe_error_message %}<p class="calendar-safe-error" role="status" aria-live="polite">{{ source.safe_error_message }}</p>{% endif %}
@@ -143,15 +175,17 @@
             <form class="calendar-selection-form" action="{{ base_path }}/sources/{{ source.source_id }}/calendars" method="post" data-settings-autosave data-calendar-mutation="selection" data-calendar-selection-limit="20"><fieldset data-settings-inputs disabled>
               {{ sections.csrf_field(csrf_token) }}
               <fieldset class="calendar-picker">
-                <legend>Какие календари показывать</legend>
+                <legend class="sr-only">Какие календари показывать</legend>
+                <div class="calendar-picker-list">
                 {% for calendar in source.calendars %}
                 <label class="calendar-picker-row" data-state="{{ 'selected' if calendar.selected else calendar.visibility }}" {% if not calendar.selectable %}aria-disabled="true"{% endif %}>
                   <input type="checkbox" name="selected_provider_calendar_ids" value="{{ calendar.calendar_id }}" {% if calendar.selected %}checked{% endif %}{% if not calendar.selectable %} disabled aria-disabled="true"{% endif %}>
                   <span class="calendar-color"{% if calendar.color %} style="background-color: {{ calendar.color }}"{% endif %} aria-hidden="true"></span>
-                  <span>{{ calendar.display_label }}</span>
-                  <small>{{ calendar.visibility_label }}</small>
+                  <span class="calendar-picker-row__label">{{ calendar.display_label }}</span>
+                  {% if calendar.visibility != "available" %}<small class="calendar-picker-row__tag">{{ calendar.visibility_label }}</small>{% endif %}
                 </label>
                 {% endfor %}
+                </div>
               </fieldset>
               {% if source.selected_calendar_count == 0 %}
               <p class="calendar-empty-inline" role="status" aria-live="polite">{{ surface.no_selected_calendars_copy }}</p>
@@ -163,52 +197,6 @@
           {% else %}
           <p class="calendar-empty-inline" role="status" aria-live="polite">{{ surface.no_readable_calendars_copy }} Проверьте подключение или запустите синхронизацию.</p>
           {% endif %}
-          </div>
-
-          <div class="calendar-source-card__actions">
-            <form action="{{ base_path }}/sources/{{ source.source_id }}/sync" method="post" data-calendar-mutation="sync" aria-describedby="calendar-sync-{{ source.source_id }}-status">
-              {{ sections.csrf_field(csrf_token) }}
-              <button type="submit" class="button quiet" data-calendar-mutation-submit{% if not source.sync_action_enabled %} disabled aria-disabled="true"{% endif %}>{{ source.sync_action_label }}</button>
-              <span class="settings-form-status" id="calendar-sync-{{ source.source_id }}-status" data-calendar-mutation-status role="status" aria-live="polite" hidden></span>
-            </form>
-            {% if source.reconnect_recommended and source.provider_family in available_provider_families %}
-            <button type="button" class="button quiet" data-calendar-provider-open="calendar-provider-dialog-{{ source.provider_family }}" aria-haspopup="dialog" aria-controls="calendar-provider-dialog-{{ source.provider_family }}">Переподключить</button>
-            {% endif %}
-            <details class="calendar-source-details calendar-source-details--meta">
-              <summary>Детали</summary>
-              <dl class="calendar-source-meta" data-calendar-live="meta-{{ source.source_id }}">
-                <div><dt>Последняя успешная синхронизация</dt><dd>{{ source.last_successful_sync_label }}</dd></div>
-                <div><dt>Выбрано календарей</dt><dd>{{ source.selected_calendar_count }} из {{ source.readable_calendar_count }}</dd></div>
-                <div><dt>Состояние синхронизации</dt><dd>{{ source.sync_health_label }}</dd></div>
-                <div><dt>Что сделать</dt><dd>{{ source.sync_recovery_label }}</dd></div>
-              </dl>
-            </details>
-            <button type="button" class="button danger-button" data-calendar-provider-open="calendar-disconnect-dialog-{{ source.source_id }}" aria-haspopup="dialog" aria-controls="calendar-disconnect-dialog-{{ source.source_id }}">Отключить</button>
-            <dialog class="calendar-provider-dialog calendar-disconnect-dialog" id="calendar-disconnect-dialog-{{ source.source_id }}" data-calendar-provider-dialog aria-labelledby="calendar-disconnect-dialog-{{ source.source_id }}-title">
-              <form class="calendar-provider-modal" action="{{ base_path }}/sources/{{ source.source_id }}/disconnect" method="post" data-calendar-mutation="disconnect" aria-describedby="calendar-disconnect-{{ source.source_id }}-status">
-                {{ sections.csrf_field(csrf_token) }}
-                <header class="calendar-provider-modal__header calendar-disconnect__header">
-                  <span class="calendar-disconnect-alert-icon" aria-hidden="true">!</span>
-                  <div>
-                    <h2 id="calendar-disconnect-dialog-{{ source.source_id }}-title">{{ source.disconnect_confirmation.title }}</h2>
-                    <p>{{ source.provider_label }}</p>
-                  </div>
-                  <button type="button" class="icon-button" data-calendar-provider-close aria-label="Закрыть подтверждение отключения">{{ icons.icon("x") }}</button>
-                </header>
-                <div class="calendar-provider-modal__body calendar-disconnect__body">
-                  <p>{{ source.disconnect_confirmation.future_sync_copy }}</p>
-                  {% if source.disconnect_confirmation.credential_copy %}<p>{{ source.disconnect_confirmation.credential_copy }}</p>{% endif %}
-                  {% if source.disconnect_confirmation.retention_copy %}<p>{{ source.disconnect_confirmation.retention_copy }}</p>{% endif %}
-                  <p class="settings-form-status" id="calendar-disconnect-{{ source.source_id }}-status" data-calendar-mutation-status role="status" aria-live="polite" hidden></p>
-                </div>
-                <footer class="calendar-provider-modal__footer">
-                  <div class="calendar-provider-modal__actions">
-                    <button type="button" class="button quiet" data-calendar-provider-close>{{ source.disconnect_confirmation.cancel_label }}</button>
-                    <button type="submit" class="button danger-button" data-calendar-mutation-submit>{{ source.disconnect_confirmation.confirm_label }}</button>
-                  </div>
-                </footer>
-              </form>
-            </dialog>
           </div>
         </article>
         {% endfor %}
@@ -246,7 +234,7 @@
       <div class="calendar-section-head">
         <div>
           <h2 id="calendar-behavior-title">Отображение встреч</h2>
-
+          <p class="muted">Управление списком ближайших событий и системными напоминаниями.</p>
         </div>
         <a class="button quiet" href="{{ '/desktop/meetings' if embedded else '/meetings' }}">Посмотреть ближайшие</a>
       </div>
@@ -257,14 +245,14 @@
             <div><h3 id="calendar-upcoming-preferences-title">Ближайшие встречи</h3></div>
             <div class="calendar-preference-list">
               {{ ui.switch("show_upcoming_time", "Показывать время", checked=surface.preferences.show_upcoming_time) }}
-              {{ ui.switch("show_upcoming_title", "Показывать название", checked=surface.preferences.show_upcoming_title, ) }}
+              {{ ui.switch("show_upcoming_title", "Показывать название", checked=surface.preferences.show_upcoming_title) }}
             </div>
           </section>
           <section class="calendar-preference-group" aria-labelledby="calendar-prompt-preferences-title">
             <div><h3 id="calendar-prompt-preferences-title" data-platform-copy="Подсказки в Windows">Подсказки на Mac</h3></div>
             <div class="calendar-preference-list">
-              {{ ui.switch("join_prompt_enabled", "Предлагать подключиться", checked=surface.preferences.join_prompt_enabled, ) }}
-              {{ ui.switch("record_prompt_enabled", "Предлагать запись", checked=surface.preferences.record_prompt_enabled, ) }}
+              {{ ui.switch("join_prompt_enabled", "Предлагать подключиться", checked=surface.preferences.join_prompt_enabled) }}
+              {{ ui.switch("record_prompt_enabled", "Предлагать запись", checked=surface.preferences.record_prompt_enabled) }}
             </div>
           </section>
         </div>

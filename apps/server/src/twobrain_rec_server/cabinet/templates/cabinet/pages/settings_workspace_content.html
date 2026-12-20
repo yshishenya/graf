@@ -5,7 +5,13 @@
     <div class="settings-page__content">
     {{ ui.settings_header("Пространства") }}
     {% if workspace_switch_result %}<p class="settings-status" role="status" aria-live="polite">{{ workspace_switch_result }}</p>{% endif %}
-    <section class="settings-section" id="active-workspace" aria-label="Доступные пространства">
+    <section class="settings-section" id="active-workspace" aria-labelledby="active-workspace-title">
+      <div class="settings-section__heading">
+        <div>
+          <h2 id="active-workspace-title">Доступные пространства</h2>
+          <p class="muted">Переключение между личным кабинетом и рабочими пространствами команд.</p>
+        </div>
+      </div>
       {% if workspace_spaces %}
       <ul class="settings-list" aria-label="Доступные пространства">
         {% for space in workspace_spaces %}
@@ -30,9 +36,8 @@
     <section class="settings-section" id="workspace-join-offers" aria-labelledby="workspace-join-offers-title">
       <div class="settings-section__heading">
         <div>
-
           <h2 id="workspace-join-offers-title">Приглашения</h2>
-
+          <p class="muted">Новые предложения присоединиться к командам в GRAF.</p>
         </div>
       </div>
       {% if workspace_offer_result %}<p class="settings-status" role="status" aria-live="polite">{{ workspace_offer_result }}</p>{% endif %}
