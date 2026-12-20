@@ -14,6 +14,10 @@ struct DesktopLocalNotificationIncident {
     static func incidents(in snapshot: DesktopControlSnapshot, now: Date) -> [Self] {
         var grouped: [String: Self] = [:]
         for item in snapshot.uploadItems where item.state != .terminalDeleted {
+            if item.hasConfirmedServerDeletion ||
+                item.serverTruth.deletionState.map({ $0 != "none" }) == true {
+                continue
+            }
             let custody = DesktopUploadCustodyProjection(item: item, now: now)
             guard custody.requiresUserAttention, custody.normalUserAction != .openReview,
                   custody.custodyState != .processing else { continue }

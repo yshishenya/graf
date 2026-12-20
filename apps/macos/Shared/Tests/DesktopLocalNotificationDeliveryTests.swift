@@ -935,6 +935,34 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
         XCTAssertEqual(starts, 0); XCTAssertEqual(cancelled, 1)
         XCTAssertNil(p.card.presentedContent); XCTAssertTrue(p.history.isEmpty)
     }
+
+    func testDeletingRecordingDoesNotTriggerLocalAttentionIncident() throws {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+
+        var requested = custodyFixtureQueueItem(id: "del-req", state: .uploaded, updatedAt: now)
+        requested.serverTruth.deletionState = "requested"
+        var reqSnap = DesktopControlSnapshot(); reqSnap.uploadItems = [requested]
+        XCTAssertTrue(DesktopLocalNotificationIncident.incidents(in: reqSnap, now: now).isEmpty)
+
+        var confirmed = custodyFixtureQueueItem(id: "del-conf", state: .uploaded, updatedAt: now)
+        confirmed.syncConflictState = .serverMeetingDeleted
+        var confSnap = DesktopControlSnapshot(); confSnap.uploadItems = [confirmed]
+        XCTAssertTrue(DesktopLocalNotificationIncident.incidents(in: confSnap, now: now).isEmpty)
+
+        var realFailure = custodyFixtureQueueItem(id: "real-fail", state: .failed, updatedAt: now)
+        realFailure.serverTruth.deletionState = "none"
+        var failSnap = DesktopControlSnapshot(); failSnap.uploadItems = [realFailure]
+        XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: failSnap, now: now).map(\.sessionID), [realFailure.sessionId])
+
+        var blockedSnap = DesktopControlSnapshot()
+        blockedSnap.uploadItems = [requested]
+        blockedSnap.session = CaptureSession(id: requested.sessionId, mode: .audioRecording, state: .active,
+            sourceAppEligibility: .eligible, policySnapshotRef: "policy", triggerEvidence: [:],
+            visibleIndicatorState: .active, stopActionAvailable: true,
+            bufferSummaryId: nil, startedAt: now, stoppedAt: nil)
+        blockedSnap.blocker = "mic_denied"
+        XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: blockedSnap, now: now).map(\.sessionID), [requested.sessionId])
+    }
 }
 
 @MainActor
