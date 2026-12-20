@@ -2169,13 +2169,27 @@ def _render_home_upcoming(
             "<p>Попробуйте позже. GRAF не показывает устаревшее событие как актуальное.</p></div>"
         )
     elif preview:
+        def _upcoming_meta(item: cabinet_view_models.UpcomingPreviewItemView) -> str:
+            parts: list[str] = []
+            if item.series_key:
+                parts.append(
+                    "<span class=calendar-series__repeat title='Повторяющаяся встреча' aria-label='Повторяющаяся встреча'>↻</span>"
+                )
+            if not item.meeting_link_present:
+                parts.append("без ссылки" if parts else "Без ссылки")
+            if item.sync_confidence_state == "stale":
+                parts.append("данные могут быть устаревшими" if parts else "Данные могут быть устаревшими")
+            elif item.sync_confidence_state == "updating":
+                parts.append("обновляется" if parts else "Обновляется")
+            return f'<small>{" · ".join(parts)}</small>' if parts else "<small></small>"
+
         rows = "".join(
             f"""
             <article class="calendar-home-upcoming__row">
               {f'<time datetime="{escape(item.starts_at.isoformat())}" title="{escape(format_user_datetime(item.starts_at.date() if item.all_day else item.starts_at, show_zone=True))}" aria-label="{escape(format_user_datetime(item.starts_at.date() if item.all_day else item.starts_at, show_zone=True))}">{escape(_home_upcoming_time_label(item.starts_at, display_timezone, all_day=item.all_day))}</time>' if calendar_surface.preferences.show_upcoming_time else '<span class="calendar-home-upcoming__time-hidden">Время скрыто настройкой</span>'}
               <div>
                 <strong>{escape(item.title if calendar_surface.preferences.show_upcoming_title else "Название скрыто настройкой")}</strong>
-                <small>{"<span class=calendar-series__repeat title='Повторяющаяся встреча' aria-label='Повторяющаяся встреча'>↻</span>" if item.series_key else ""}{" · без ссылки" if item.series_key and not item.meeting_link_present else ("Без ссылки" if not item.meeting_link_present else "")}{" · данные могут быть устаревшими" if item.sync_confidence_state == "stale" else " · обновляется" if item.sync_confidence_state == "updating" else ""}</small>
+                {_upcoming_meta(item)}
               </div>
               {f'<a class="button quiet calendar-home-upcoming__join" data-calendar-join="{escape(item.event_id)}" target="_blank" rel="noopener noreferrer" href="/api/v1/calendar/events/{escape(item.event_id)}/open">Подключиться</a>' if item.open_meeting_available else ""}
               <span data-calendar-join-status role="status" aria-live="polite"></span>

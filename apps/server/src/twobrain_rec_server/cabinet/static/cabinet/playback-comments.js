@@ -477,18 +477,23 @@
     }
     trigger.setAttribute("aria-expanded", "false");
     trigger.addEventListener("click", async () => {
+      if (!aside.hidden && !composer) { hide(); return; }
       returnFocus = trigger;
       await load();
       if (loading) return;
-      if (capabilities.can_comment) edit(); else show();
+      if (capabilities.can_comment && roots.length === 0) edit();
+      else { show(); close.focus(); }
     });
     stateSelect.addEventListener("change", () => load()); authorSelect.addEventListener("change", () => load());
-    shell.addEventListener("keydown", event => {
-      if (event.key !== "Escape" || event.target.closest("dialog")) return;
+    const onKeydown = event => {
+      if (!shell.isConnected) { document.removeEventListener("keydown", onKeydown); return; }
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest("dialog")) return;
       if (picker) { event.preventDefault(); event.stopPropagation(); dismissPicker(); composer?.querySelector("textarea")?.focus(); }
-      else if (composer) { event.preventDefault(); event.stopPropagation(); if (composer.dataset.pending !== "true") { dismissEditor(); trigger.focus(); } }
+      else if (composer) { event.preventDefault(); event.stopPropagation(); if (composer.dataset.pending !== "true") { dismissEditor(); (aside.hidden ? trigger : add).focus(); } }
       else if (!aside.hidden) { event.preventDefault(); event.stopPropagation(); hide(); }
-    });
+    };
+    document.addEventListener("keydown", onKeydown);
     const commentId = new URL(location.href).searchParams.get("comment_id");
     load().then(() => { if (commentId) openThread(commentId); });
   }

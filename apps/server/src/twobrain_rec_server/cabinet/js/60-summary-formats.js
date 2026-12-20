@@ -1088,6 +1088,8 @@
       const closeDialog = async () => {
         if(editingTemplate && !await window.GRAFSettings.prepareToLeave())return;
         if (!(dialog instanceof HTMLDialogElement)) return;
+        editorQueue?.dispose?.();
+        editorQueue = null;
         dialog.close();
         if(editingTemplate)await loadTemplates();
         if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
@@ -1120,6 +1122,7 @@
         const submit=form.querySelector('[data-summary-template-submit]');
         submit.hidden=!!editingTemplate;
         form.querySelector('[data-summary-template-dialog-cancel]').textContent=editingTemplate ? 'Готово' : 'Отмена';
+        editorQueue?.dispose?.();
         editorQueue=null;
         if(editingTemplate) {
           const templateKey=editingTemplate.template_key;
@@ -1211,13 +1214,42 @@
             button.type = "button";
             button.className = "button quiet";
             button.textContent = text;
-            button.addEventListener("click", handler);
+            button.addEventListener("click", () => {
+              actions.open = false;
+              handler();
+            });
             actions.append(button);
+          });
+          actions.addEventListener("toggle", () => {
+            if (!actions.open) return;
+            list.querySelectorAll(".summary-template-actions[open]").forEach((peer) => {
+              if (peer !== actions) peer.open = false;
+            });
           });
           row.append(copy, actions);
           return row;
         }));
       };
+      if (document.body.dataset.summaryTemplateActionsReady !== "true") {
+        document.body.dataset.summaryTemplateActionsReady = "true";
+        document.body.addEventListener("click", (event) => {
+          if (!(event.target instanceof Element)) return;
+          if (event.target.closest(".summary-template-actions")) return;
+          document.querySelectorAll(".summary-template-actions[open]").forEach((details) => {
+            details.open = false;
+          });
+        });
+        document.body.addEventListener("keydown", (event) => {
+          if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+          const openMenu = (event.target instanceof Element ? event.target.closest(".summary-template-actions[open]") : null)
+            || document.querySelector(".summary-template-actions[open]");
+          if (!openMenu) return;
+          event.preventDefault();
+          event.stopPropagation();
+          openMenu.open = false;
+          openMenu.querySelector("summary")?.focus({ preventScroll: true });
+        });
+      }
       const loadTemplates = async () => {
         try {
           const payload = await verifiedList();

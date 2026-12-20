@@ -301,11 +301,16 @@
           if (peer !== details) peer.open = false;
         });
       });
+      if (details.hasAttribute("data-sort-disclosure")) {
+        details.addEventListener("change", () => {
+          details.open = false;
+        });
+      }
     });
     if (document.body.dataset.listDisclosureDismissReady !== "true") {
       document.body.dataset.listDisclosureDismissReady = "true";
       document.body.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape") return;
+        if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
         const details = event.target instanceof Element
           ? event.target.closest("[data-filter-disclosure], [data-sort-disclosure]")
           : null;
@@ -315,6 +320,7 @@
         if (!openDisclosure) return;
         // Mark the key as handled so the sidebar does not fold on the same press.
         event.preventDefault();
+        event.stopPropagation();
         openDisclosure.open = false;
         openDisclosure.querySelector("summary")?.focus({ preventScroll: true });
       });

@@ -1834,11 +1834,16 @@
           if (peer !== details) peer.open = false;
         });
       });
+      if (details.hasAttribute("data-sort-disclosure")) {
+        details.addEventListener("change", () => {
+          details.open = false;
+        });
+      }
     });
     if (document.body.dataset.listDisclosureDismissReady !== "true") {
       document.body.dataset.listDisclosureDismissReady = "true";
       document.body.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape") return;
+        if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
         const details = event.target instanceof Element
           ? event.target.closest("[data-filter-disclosure], [data-sort-disclosure]")
           : null;
@@ -1848,6 +1853,7 @@
         if (!openDisclosure) return;
         // Mark the key as handled so the sidebar does not fold on the same press.
         event.preventDefault();
+        event.stopPropagation();
         openDisclosure.open = false;
         openDisclosure.querySelector("summary")?.focus({ preventScroll: true });
       });
@@ -5350,6 +5356,8 @@
       const closeDialog = async () => {
         if(editingTemplate && !await window.GRAFSettings.prepareToLeave())return;
         if (!(dialog instanceof HTMLDialogElement)) return;
+        editorQueue?.dispose?.();
+        editorQueue = null;
         dialog.close();
         if(editingTemplate)await loadTemplates();
         if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
@@ -5382,6 +5390,7 @@
         const submit=form.querySelector('[data-summary-template-submit]');
         submit.hidden=!!editingTemplate;
         form.querySelector('[data-summary-template-dialog-cancel]').textContent=editingTemplate ? 'Готово' : 'Отмена';
+        editorQueue?.dispose?.();
         editorQueue=null;
         if(editingTemplate) {
           const templateKey=editingTemplate.template_key;
@@ -5473,13 +5482,42 @@
             button.type = "button";
             button.className = "button quiet";
             button.textContent = text;
-            button.addEventListener("click", handler);
+            button.addEventListener("click", () => {
+              actions.open = false;
+              handler();
+            });
             actions.append(button);
+          });
+          actions.addEventListener("toggle", () => {
+            if (!actions.open) return;
+            list.querySelectorAll(".summary-template-actions[open]").forEach((peer) => {
+              if (peer !== actions) peer.open = false;
+            });
           });
           row.append(copy, actions);
           return row;
         }));
       };
+      if (document.body.dataset.summaryTemplateActionsReady !== "true") {
+        document.body.dataset.summaryTemplateActionsReady = "true";
+        document.body.addEventListener("click", (event) => {
+          if (!(event.target instanceof Element)) return;
+          if (event.target.closest(".summary-template-actions")) return;
+          document.querySelectorAll(".summary-template-actions[open]").forEach((details) => {
+            details.open = false;
+          });
+        });
+        document.body.addEventListener("keydown", (event) => {
+          if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+          const openMenu = (event.target instanceof Element ? event.target.closest(".summary-template-actions[open]") : null)
+            || document.querySelector(".summary-template-actions[open]");
+          if (!openMenu) return;
+          event.preventDefault();
+          event.stopPropagation();
+          openMenu.open = false;
+          openMenu.querySelector("summary")?.focus({ preventScroll: true });
+        });
+      }
       const loadTemplates = async () => {
         try {
           const payload = await verifiedList();
@@ -8220,7 +8258,20 @@
         }
       });
       document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape" && !menu.hidden) { event.preventDefault(); setOpen(false, true); }
+        if (event.key !== "Escape" || event.defaultPrevented || menu.hidden) return;
+        if (document.querySelector("dialog[open]")) return;
+        const openSubmenu = Array.from(disclosures).find((details) => details.open);
+        if (openSubmenu && event.target instanceof Element && openSubmenu.contains(event.target)) {
+          event.preventDefault();
+          event.stopPropagation();
+          openSubmenu.open = false;
+          syncDisclosurePosition(openSubmenu);
+          openSubmenu.querySelector("summary")?.focus({ preventScroll: true });
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false, true);
       });
       document.addEventListener("click", (event) => {
         if (!menu.hidden && event.target instanceof Node && !root.contains(event.target)) setOpen(false);
@@ -9127,12 +9178,11 @@
       setBusy(true);
       setStatus("Готовим текст для копирования…", "progress", feedback);
       try {
-        if (!navigator.clipboard?.writeText) throw new Error("clipboard_unavailable");
         const response = await requestExport("txt", selectedScope);
         if (!response) return;
         const text = await response.text();
         if (!trigger.isConnected || !available(selectedScope, "txt")) throw new Error("export_unavailable");
-        await navigator.clipboard.writeText(text);
+        await writeClipboardText(text);
         setStatus("Текст скопирован.", "success", feedback);
       } catch (error) {
         const code = error instanceof Error ? error.message : "export_failed";
@@ -9195,7 +9245,7 @@
     dialog.addEventListener("keydown", (event) => trapModalFocus(dialog, event, { cycleAll: true }));
   };
 
-  const copyBillingText = async (value) => {
+  const writeClipboardText = async (value) => {
     if (!value) throw new Error("clipboard_empty");
     if (navigator.clipboard?.writeText) {
       try {
@@ -9241,7 +9291,7 @@
           button.parentElement?.append(status);
         }
         try {
-          await copyBillingText(value);
+          await writeClipboardText(value);
           status.textContent = "Скопировано.";
         } catch {
           status.textContent = "Не удалось скопировать. Выделите текст вручную.";

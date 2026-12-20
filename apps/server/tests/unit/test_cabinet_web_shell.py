@@ -3917,3 +3917,49 @@ def test_deletion_report_shell_renders_metadata_only_lifecycle_truth() -> None:
     assert "external_job_id" not in page
     assert "/Users/" not in page
     assert "SAFE_TRANSCRIPT_TEXT" not in page
+
+
+def test_home_upcoming_meta_avoids_leading_dot_and_preserves_sync_status() -> None:
+    from dataclasses import replace
+
+    start = datetime(2026, 9, 8, 10, 0, tzinfo=UTC)
+    surface = replace(
+        calendar_settings_surface(provider_payloads=[], sources=[]),
+        overview_loaded=True,
+        overview=(
+            cabinet_view_models.UpcomingPreviewItemView(
+                event_id="evt-stale",
+                title="Встреча со ссылкой и устаревшими данными",
+                title_state="available",
+                starts_at=start,
+                ends_at=start + timedelta(minutes=30),
+                source_ids=("src-1",),
+                meeting_link_present=True,
+                open_meeting_available=False,
+                sync_confidence_state="stale",
+            ),
+            cabinet_view_models.UpcomingPreviewItemView(
+                event_id="evt-repeat",
+                title="Повторяющаяся встреча без ссылки",
+                title_state="available",
+                starts_at=start + timedelta(hours=1),
+                ends_at=start + timedelta(hours=1, minutes=30),
+                source_ids=("src-1",),
+                meeting_link_present=False,
+                open_meeting_available=False,
+                sync_confidence_state="updating",
+                series_key="series-1",
+            ),
+        ),
+    )
+    page = render_meeting_list_page(
+        MeetingListResponse(
+            items=[],
+            filters=MeetingFilterState(q=None, status=None, access=None, sort="updated_desc"),
+            generated_at=datetime.now(UTC),
+        ),
+        calendar_surface=surface,
+    )
+    assert "<small>Данные могут быть устаревшими</small>" in page
+    assert "<small> · данные могут быть устаревшими</small>" not in page
+    assert "· без ссылки · обновляется</small>" in page

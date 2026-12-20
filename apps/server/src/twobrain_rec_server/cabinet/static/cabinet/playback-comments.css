@@ -78,10 +78,11 @@
 }
 .playback-comment-count {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  justify-self: end; grid-column: -2 / -1; padding: 3px 6px; min-height: 28px;
+  justify-self: end; grid-column: -2 / -1; grid-row: 2; padding: 3px 6px; min-height: 28px;
   border: none; border-radius: var(--radius-xs); background: transparent; color: var(--muted);
   font-size: var(--font-size-helper); line-height: 18px; cursor: pointer;
 }
+.detail-page-main .segment .playback-comment-count { grid-column: 2; grid-row: 3; }
 .playback-comment-count svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; }
 .playback-comment-count:hover { background: var(--surface-3); color: var(--text); }
 .playback-comment-count:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

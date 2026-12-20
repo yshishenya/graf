@@ -490,12 +490,11 @@
       setBusy(true);
       setStatus("Готовим текст для копирования…", "progress", feedback);
       try {
-        if (!navigator.clipboard?.writeText) throw new Error("clipboard_unavailable");
         const response = await requestExport("txt", selectedScope);
         if (!response) return;
         const text = await response.text();
         if (!trigger.isConnected || !available(selectedScope, "txt")) throw new Error("export_unavailable");
-        await navigator.clipboard.writeText(text);
+        await writeClipboardText(text);
         setStatus("Текст скопирован.", "success", feedback);
       } catch (error) {
         const code = error instanceof Error ? error.message : "export_failed";
@@ -558,7 +557,7 @@
     dialog.addEventListener("keydown", (event) => trapModalFocus(dialog, event, { cycleAll: true }));
   };
 
-  const copyBillingText = async (value) => {
+  const writeClipboardText = async (value) => {
     if (!value) throw new Error("clipboard_empty");
     if (navigator.clipboard?.writeText) {
       try {
@@ -604,7 +603,7 @@
           button.parentElement?.append(status);
         }
         try {
-          await copyBillingText(value);
+          await writeClipboardText(value);
           status.textContent = "Скопировано.";
         } catch {
           status.textContent = "Не удалось скопировать. Выделите текст вручную.";
