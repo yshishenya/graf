@@ -13,9 +13,40 @@ struct DesktopLocalNotificationIncident {
     var hasCaptureBlocker: Bool = false
     var id: String { "graf.local.capture." + sessionID }
 
+    private static let benignDeletionStates: Set<String> = [
+        "requested", "deleting", "active_purge_complete",
+        "pending_backup_expiry", "complete", "deleted", "purged"
+    ]
+    private static let localPurgeFailureReasons: Set<String> = [
+        "local_purge_unverified", "local_purge_failed", "local_artifacts_still_present"
+    ]
+
+    private static func isBenignDeletionInProgress(_ item: DesktopUploadQueueItem) -> Bool {
+        if item.state == .failed { return false }
+        if let reason = item.failureReason, localPurgeFailureReasons.contains(reason) {
+            return false
+        }
+        if let deletion = item.serverTruth.deletionState, deletion != "none" {
+            return benignDeletionStates.contains(deletion)
+        }
+        if item.syncConflictState == .serverMeetingDeleted { return true }
+        if let operation = item.deletionOperation {
+            switch operation.phase {
+            case .queued, .sending, .resolving:
+                return true
+            case .accepted, .verified:
+                return operation.receipt?.receiptType == .meetingDeletion
+            case .rejected:
+                return false
+            }
+        }
+        return false
+    }
+
     static func incidents(in snapshot: DesktopControlSnapshot, now: Date) -> [Self] {
         var grouped: [String: Self] = [:]
         for item in snapshot.uploadItems where item.state != .terminalDeleted {
+            if isBenignDeletionInProgress(item) { continue }
             let custody = DesktopUploadCustodyProjection(item: item, now: now)
             guard custody.requiresUserAttention, custody.normalUserAction != .openReview,
                   custody.custodyState != .processing else { continue }
