@@ -160,7 +160,7 @@ final class DesktopUploadQueueTests: XCTestCase {
     }
 
     func testShortRecordingCleanupAndRestartLeaveHistoricalPackageAlone() throws {
-        for savingState in ["absent", "current", "previous-v5-paths"] {
+        for savingState in ["absent", "current"] {
             let root = temporaryRoot()
             defer { try? FileManager.default.removeItem(at: root) }
             let package = try makeV5RecordingPackage(root: root, directoryId: "short", sessionId: "short-session")
@@ -168,15 +168,9 @@ final class DesktopUploadQueueTests: XCTestCase {
             let service = DesktopUploadQueueService(queueURL: root.appendingPathComponent("queue.json"), recordingsRootURL: root, client: nil)
             var manifest = try LocalRecordingManifestService().read(from: package.manifestURL)
             if savingState != "absent" {
-                var saving = try service.enqueueSaving(manifest: manifest, directoryURL: package.directoryURL)
-                XCTAssertEqual(saving.microphonePath, "metadata-only")
-                XCTAssertEqual(saving.systemAudioPath, "metadata-only")
-                if savingState == "previous-v5-paths" {
-                    saving.microphonePath = package.directoryURL.appendingPathComponent("mic.wav").path
-                    saving.systemAudioPath = package.directoryURL.appendingPathComponent("incoming.wav").path
-                    try JSONEncoder.uploadQueueTestEncoder.encode(DesktopUploadQueueDocument(updatedAt: Date(), items: [saving]))
-                        .write(to: root.appendingPathComponent("queue.json"))
-                }
+                let saving = try service.enqueueSaving(manifest: manifest, directoryURL: package.directoryURL)
+                XCTAssertEqual(saving.transcriptionAudioPath, package.transcriptionURL.path)
+                XCTAssertEqual(saving.reviewAudioPath, package.reviewURL.path)
             }
             manifest.applyShortRecordingPolicy(stopReason: .userRequested)
             XCTAssertEqual(manifest.shortRecordingDiscarded, true)
@@ -224,7 +218,7 @@ final class DesktopUploadQueueTests: XCTestCase {
 
     func testShortRecordingCleanupRefusesOtherArtifactReferences() throws {
         for withSaving in [false, true] {
-            for reference in ["manifest", "microphone", "system", "parent", "symlink", "derived", "sibling"] {
+            for reference in ["manifest", "parent", "symlink", "derived", "sibling"] {
                 let root = temporaryRoot()
                 defer { try? FileManager.default.removeItem(at: root) }
                 let package = try makeV5RecordingPackage(root: root, directoryId: "short", sessionId: "short-session")
@@ -238,18 +232,16 @@ final class DesktopUploadQueueTests: XCTestCase {
                 other.directoryId = "other-directory"
                 other.directoryPath = root.appendingPathComponent("other").path
                 other.manifestPath = other.directoryPath + "/manifest.json"
-                other.microphonePath = other.directoryPath + "/mic.wav"
-                other.systemAudioPath = other.directoryPath + "/incoming.wav"
                 switch reference {
                 case "manifest": other.manifestPath = package.manifestURL.path
-                case "microphone": other.microphonePath = package.transcriptionURL.path
-                case "system": other.systemAudioPath = package.transcriptionURL.path
-                case "parent": other.microphonePath = root.path + "/short/../short/meeting-transcription.wav"
+                case "parent": other.manifestPath = root.path + "/short/../short/manifest.json"
                 case "symlink":
                     try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("alias"), withDestinationURL: root)
-                    other.systemAudioPath = root.path + "/alias/short/meeting-transcription.wav"
+                    other.manifestPath = root.path + "/alias/short/manifest.json"
                 case "derived": other.directoryPath = package.directoryURL.path + "/nested"
-                default: other.microphonePath = root.path + "/short2/meeting-transcription.wav"
+                default:
+                    other.directoryPath = root.path + "/short2"
+                    other.manifestPath = root.path + "/short2/manifest.json"
                 }
                 let items = (withSaving ? [own] : []) + [other]
                 try JSONEncoder.uploadQueueTestEncoder.encode(DesktopUploadQueueDocument(updatedAt: Date(), items: items)).write(to: queueURL)
@@ -513,41 +505,6 @@ final class DesktopUploadQueueTests: XCTestCase {
 
         XCTAssertNil(manual.nextActionLabel)
         XCTAssertNil(automatic.nextActionLabel)
-
-        let manualSummary = DesktopUploadQueueSummary(
-            primaryItem: makeQueueItem(
-                state: .blocked,
-                retryMode: .manualOnly,
-                failureReason: "local_recording_package_not_uploadable"
-            ),
-            pendingCount: 6,
-            totalCount: 6
-        )
-        XCTAssertEqual(manualSummary.title, "Нужна проверка + еще 5")
-        XCTAssertEqual(manualSummary.detail, "нужна ручная проверка локальной записи")
-    }
-
-    func testUploadQueueSummaryExplainsBlockedLocalRecordingReasons() {
-        let historicalSummary = DesktopUploadQueueSummary(
-            primaryItem: makeQueueItem(
-                state: .blocked,
-                retryMode: .manualOnly,
-                failureReason: LocalRecordingFailureReason.historicalPackage.rawValue
-            ),
-            pendingCount: 1,
-            totalCount: 1
-        )
-        let silentSummary = DesktopUploadQueueSummary(
-            primaryItem: makeQueueItem(
-                state: .blocked,
-                retryMode: .manualOnly,
-                failureReason: LocalRecordingFailureReason.silentInput.rawValue
-            ),
-            pendingCount: 1,
-            totalCount: 1
-        )
-        XCTAssertEqual(historicalSummary.detail, "отправка записи старого формата больше не поддерживается; локальная копия сохранена")
-        XCTAssertEqual(silentSummary.detail, "микрофон был слишком тихим или пустым; отправим как есть")
     }
 
     func testLocalModeMeetingListPrioritizesNewestLocalOnlyRecording() {
@@ -673,6 +630,57 @@ final class DesktopUploadQueueTests: XCTestCase {
         let saved = try XCTUnwrap(service.loadItems().first)
         XCTAssertNotEqual(saved.state, .terminalDeleted)
         XCTAssertEqual(saved.partialContinuity, true)
+    }
+
+    func testPartialContinuityRecordingPurgesWhenServerMeetingDeleted() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let queueURL = root.appendingPathComponent("upload-queue.json")
+        let package = try makeRecordingPackage(
+            root: root,
+            directoryId: "partial-deleted-directory",
+            sessionId: "partial-deleted-session",
+            partialContinuity: true
+        )
+        let meetingId = "72000000-0000-0000-0000-000000000032"
+        let initialService = DesktopUploadQueueService(
+            queueURL: queueURL,
+            recordingsRootURL: root,
+            client: nil,
+            clock: { Date(timeIntervalSince1970: 100) }
+        )
+        var item = try XCTUnwrap(initialService.scanTrustedSyntheticRecordingFixtures().first)
+        XCTAssertEqual(item.partialContinuity, true)
+        item.meetingId = meetingId
+        try JSONEncoder.uploadQueueTestEncoder
+            .encode(DesktopUploadQueueDocument(updatedAt: item.updatedAt, items: [item]))
+            .write(to: queueURL, options: [.atomic])
+        let task = try makeLocalPurgeTask(meetingId: meetingId)
+        let client = LocalPurgeOnlyClient(
+            tasks: [task],
+            reconciliation: DesktopUploadReconciliation(
+                serverTruth: ServerTruthFingerprint(
+                    meetingId: meetingId,
+                    deletionState: "deleted"
+                ),
+                conflictState: .serverMeetingDeleted
+            )
+        )
+        let service = DesktopUploadQueueService(
+            queueURL: queueURL,
+            recordingsRootURL: root,
+            client: client,
+            clock: { Date(timeIntervalSince1970: 200) }
+        )
+
+        _ = try await service.acknowledgeTrustedSyntheticLocalPurgeTasks()
+
+        XCTAssertEqual(client.acknowledgements.first?.state, .acknowledged)
+        XCTAssertEqual(client.acknowledgements.first?.reasonCode, "local_artifacts_deleted")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: package.directoryURL.path))
+        let saved = try XCTUnwrap(service.loadItems().first)
+        XCTAssertEqual(saved.state, .terminalDeleted)
+        XCTAssertFalse(saved.retentionDecision.localArtifactsRetained)
     }
 
     func testScanRefreshKeepsPartialContinuityWhenManifestNoLongerCarriesIt() throws {
@@ -846,42 +854,19 @@ final class DesktopUploadQueueTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(service.loadItems().first).state, .terminalDeleted)
     }
 
-    func testLocalPurgeExportTaskDoesNotDeleteRecordingBuffers() async throws {
-        let root = temporaryRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let queueURL = root.appendingPathComponent("upload-queue.json")
-        let package = try makeRecordingPackage(
-            root: root,
-            directoryId: "export-task-directory",
-            sessionId: "export-task-session"
-        )
-        let meetingId = "72000000-0000-0000-0000-000000000002"
-        let initialService = DesktopUploadQueueService(
-            queueURL: queueURL,
-            recordingsRootURL: root,
-            client: nil,
-            clock: { Date(timeIntervalSince1970: 100) }
-        )
-        var item = try XCTUnwrap(initialService.scanTrustedSyntheticRecordingFixtures().first)
-        item.meetingId = meetingId
-        try JSONEncoder.uploadQueueTestEncoder
-            .encode(DesktopUploadQueueDocument(updatedAt: item.updatedAt, items: [item]))
-            .write(to: queueURL, options: [.atomic])
-        let task = try makeLocalPurgeTask(meetingId: meetingId, taskType: .purgeLocalExports)
-        let client = LocalPurgeOnlyClient(tasks: [task])
-        let service = DesktopUploadQueueService(
-            queueURL: queueURL,
-            recordingsRootURL: root,
-            client: client,
-            clock: { Date(timeIntervalSince1970: 200) }
-        )
-
-        _ = try await service.acknowledgeTrustedSyntheticLocalPurgeTasks()
-
-        XCTAssertEqual(client.acknowledgements.first?.state, .failed)
-        XCTAssertEqual(client.acknowledgements.first?.reasonCode, "local_purge_unverified")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: package.directoryURL.path))
-        XCTAssertNotEqual(try XCTUnwrap(service.loadItems().first).state, .terminalDeleted)
+    func testLocalPurgeRejectsRetiredExportTaskTypeAtDecodeBoundary() {
+        let payload = """
+        {
+          "task_id": "71000000-0000-0000-0000-000000000001",
+          "meeting_id": "72000000-0000-0000-0000-000000000002",
+          "task_type": "purge_local_exports",
+          "state": "pending",
+          "safe_reason": "delete_requested",
+          "expires_at": "2026-06-17T00:00:00Z",
+          "ack_url": null
+        }
+        """.data(using: .utf8)!
+        XCTAssertThrowsError(try JSONDecoder.uploadQueueTestDecoder.decode(DesktopLocalPurgeTask.self, from: payload))
     }
 
     func testLocalPurgeRefusesPathsOutsideRecordingRootAndReportsFailedAck() async throws {
@@ -914,8 +899,6 @@ final class DesktopUploadQueueTests: XCTestCase {
         item.meetingId = meetingId
         item.directoryPath = outsideDirectory.path
         item.manifestPath = outsideManifest.path
-        item.microphonePath = outsideCanonicalAudio.path
-        item.systemAudioPath = outsideReviewAudio.path
         try JSONEncoder.uploadQueueTestEncoder
             .encode(DesktopUploadQueueDocument(updatedAt: item.updatedAt, items: [item]))
             .write(to: queueURL, options: [.atomic])
@@ -1986,35 +1969,6 @@ final class DesktopUploadQueueTests: XCTestCase {
         XCTAssertTrue(savedItem.retentionDecision.localArtifactsRetained)
     }
 
-    func testConflictSummaryCopyIsSafeAndDoesNotLeakLocalPaths() {
-        let localPath = "/Users/test/private/recordings/package/meeting-transcription.wav"
-        let serverDeleted = DesktopUploadQueueSummary(
-            primaryItem: makeQueueItem(
-                state: .blocked,
-                retryMode: .manualOnly,
-                failureReason: localPath,
-                syncConflictState: .serverMeetingDeleted
-            ),
-            pendingCount: 1,
-            totalCount: 1
-        )
-        let dependencyFailure = DesktopUploadQueueSummary(
-            primaryItem: makeQueueItem(
-                state: .retrying,
-                retryMode: .automatic,
-                failureReason: localPath,
-                syncConflictState: .dependencyUnavailable
-            ),
-            pendingCount: 1,
-            totalCount: 1
-        )
-
-        XCTAssertEqual(serverDeleted.detail, "запись удалена на сервере, нужна проверка")
-        XCTAssertFalse(serverDeleted.detail.contains("/Users/test"))
-        XCTAssertEqual(dependencyFailure.detail, "сервер временно недоступен, повторим позже")
-        XCTAssertFalse(dependencyFailure.detail.contains("/Users/test"))
-    }
-
     func testCustodyServerDeletedKeepsAdminAttentionWithoutLeakingPath() throws {
         let item = makeQueueItem(
             state: .blocked,
@@ -2623,14 +2577,8 @@ final class DesktopUploadQueueTests: XCTestCase {
         let profile = ArtifactCompletenessProfile(
             schemaVersion: LocalRecordingManifest.schemaVersion,
             manifestPresent: true,
-            microphonePresent: true,
-            systemAudioPresent: true,
             manifestSha256: String(repeating: "a", count: 64),
-            microphoneSha256: String(repeating: "b", count: 64),
-            systemAudioSha256: String(repeating: "c", count: 64),
             manifestSizeBytes: 128,
-            microphoneSizeBytes: 100,
-            systemAudioSizeBytes: 100,
             durationSeconds: 1,
             trackCompleteness: [
                 UploadTrackCompleteness(
@@ -2663,8 +2611,6 @@ final class DesktopUploadQueueTests: XCTestCase {
             directoryId: "directory",
             directoryPath: "/tmp/directory",
             manifestPath: "/tmp/directory/manifest.json",
-            microphonePath: "/tmp/directory/meeting-transcription.wav",
-            systemAudioPath: "/tmp/directory/meeting-review.m4a",
             state: state,
             failureReason: failureReason,
             retryMode: retryMode,
@@ -2874,14 +2820,8 @@ final class DesktopUploadQueueTests: XCTestCase {
         ArtifactCompletenessProfile(
             schemaVersion: LocalRecordingManifest.schemaVersion,
             manifestPresent: true,
-            microphonePresent: false,
-            systemAudioPresent: false,
             manifestSha256: String(repeating: "a", count: 64),
-            microphoneSha256: nil,
-            systemAudioSha256: nil,
             manifestSizeBytes: 128,
-            microphoneSizeBytes: 0,
-            systemAudioSizeBytes: 0,
             durationSeconds: 1,
             trackCompleteness: [
                 UploadTrackCompleteness(

@@ -203,7 +203,7 @@ final class LocalCacheSurfaceTests: XCTestCase {
             scope: scope,
             root: root,
             mediaBytes: 1_000,
-            schemaVersion: LocalRecordingManifest.legacySchemaVersion
+            schemaVersion: "local-recording-manifest.unsupported"
         )
         let deleting = makeItem(
             id: "deleting",
@@ -236,6 +236,19 @@ final class LocalCacheSurfaceTests: XCTestCase {
         XCTAssertNil(EmbeddedCabinetLocalRecordingBridge.allowedAction(
             from: ["action": "freeSpace", "id": "local-only"],
             rows: rows
+        ))
+
+        let postCleanupRows = EmbeddedCabinetLocalRecordingRow.rows(
+            for: [eligible],
+            recordingsRootURL: root,
+            offerableCleanupItemIDs: []
+        )
+        let clearedRow = try XCTUnwrap(postCleanupRows.first { $0.id == "eligible" })
+        XCTAssertNotEqual(clearedRow.canFreeSpace, true)
+        XCTAssertNil(clearedRow.spaceToFreeBytes)
+        XCTAssertNil(EmbeddedCabinetLocalRecordingBridge.allowedAction(
+            from: ["action": "freeSpace", "id": "eligible"],
+            rows: postCleanupRows
         ))
     }
 
@@ -363,7 +376,7 @@ final class LocalCacheSurfaceTests: XCTestCase {
         let legacy = makeItem(
             id: "legacy", directoryId: "legacy", meetingId: "meeting-legacy",
             scope: scope, root: root, mediaBytes: 1_000,
-            schemaVersion: LocalRecordingManifest.legacySchemaVersion
+            schemaVersion: "local-recording-manifest.unsupported"
         )
         let deleting = makeItem(
             id: "deleting", directoryId: "deleting", meetingId: "meeting-deleting",
@@ -577,8 +590,6 @@ final class LocalCacheSurfaceTests: XCTestCase {
             localMediaRevisionId: "rev-\(id)",
             directoryPath: directory.path,
             manifestPath: directory.appendingPathComponent("manifest.json").path,
-            microphonePath: "metadata-only",
-            systemAudioPath: "metadata-only",
             state: .uploaded,
             retryMode: .terminal,
             retentionDeadline: now.addingTimeInterval(300 * 24 * 60 * 60),
@@ -588,14 +599,8 @@ final class LocalCacheSurfaceTests: XCTestCase {
             artifactProfile: ArtifactCompletenessProfile(
                 schemaVersion: schemaVersion,
                 manifestPresent: true,
-                microphonePresent: false,
-                systemAudioPresent: false,
                 manifestSha256: String(repeating: "a", count: 64),
-                microphoneSha256: nil,
-                systemAudioSha256: nil,
                 manifestSizeBytes: 128,
-                microphoneSizeBytes: 0,
-                systemAudioSizeBytes: 0,
                 durationSeconds: 60,
                 trackCompleteness: [
                     UploadTrackCompleteness(

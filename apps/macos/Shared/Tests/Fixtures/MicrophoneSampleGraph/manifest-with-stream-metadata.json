@@ -1,4 +1,5 @@
 {
+  "canonicalMixProfile" : "canonical-mix.v1",
   "createdAt" : "2026-06-18T09:00:00Z",
   "diagnosticSafe" : true,
   "directoryId" : "fixture-microphone-sample-graph",
@@ -7,7 +8,7 @@
   "failureReason" : "none",
   "localDeletionRegistered" : false,
   "manifestFileName" : "manifest.json",
-  "mediaScribeSourceMode" : "dual",
+  "mediaScribeSourceMode" : "single_wav_v1",
   "microphoneSelection" : {
     "deviceClass" : "built_in",
     "diagnosticSafe" : true,
@@ -69,7 +70,7 @@
     "microphone" : "granted",
     "systemAudio" : "granted"
   },
-  "schemaVersion" : "local-recording-manifest.v3",
+  "schemaVersion" : "local-recording-manifest.v5",
   "scopeApproval" : {
     "approvalMode" : "userConfirmedSuggestedScope",
     "approvedAt" : "2026-06-18T09:00:00Z",
@@ -82,7 +83,7 @@
   },
   "sessionId" : "fixture-session-microphone-sample-graph",
   "startedAt" : "2026-06-18T09:00:00Z",
-  "status" : "degraded",
+  "status" : "saved",
   "stoppedAt" : "2026-06-18T09:00:10Z",
   "tracks" : [
     {
@@ -90,40 +91,41 @@
       "byteCount" : 320044,
       "channelCount" : 1,
       "durationMs" : 10000,
-      "evidenceRole" : "original",
       "failureReason" : "none",
-      "fileName" : "mic.wav",
+      "fileName" : "meeting-transcription.wav",
       "format" : "wav-pcm-s16le",
       "frameCount" : 160000,
-      "mediaScribeField" : "mic_file",
-      "role" : "local_mic",
+      "mediaScribeField" : "media_file",
+      "role" : "mixed_meeting_audio",
       "sampleRate" : 16000,
-      "sourceKind" : "microphone",
+      "sha256" : "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sourceKind" : "canonical_mix",
       "status" : "saved",
       "timelineAligned" : true,
       "timelineStartMs" : 0,
-      "trackId" : "mic-track"
+      "trackId" : "media-track"
     },
     {
-      "bitsPerSample" : 16,
-      "byteCount" : 320044,
+      "aacPresentationFrameDelta" : 0,
+      "bitsPerSample" : 0,
+      "byteCount" : 120000,
       "channelCount" : 1,
       "durationMs" : 10000,
-      "evidenceRole" : "original",
       "failureReason" : "none",
-      "fileName" : "incoming.wav",
-      "format" : "wav-pcm-s16le",
-      "frameCount" : 160000,
-      "mediaScribeField" : "incoming_file",
-      "role" : "remote_speaker",
-      "sampleRate" : 16000,
-      "sourceKind" : "systemAudio",
+      "fileName" : "meeting-review.m4a",
+      "format" : "m4a-aac-lc",
+      "frameCount" : 480000,
+      "mediaScribeField" : "playback_file",
+      "role" : "review_playback",
+      "sampleRate" : 48000,
+      "sha256" : "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "sourceKind" : "canonical_mix",
       "status" : "saved",
       "timelineAligned" : true,
       "timelineStartMs" : 0,
-      "trackId" : "incoming-track"
+      "trackId" : "playback-track"
     }
   ],
-  "transcriptionReadiness" : "degraded",
+  "transcriptionReadiness" : "ready",
   "transcriptionStarted" : false
 }

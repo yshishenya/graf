@@ -779,14 +779,8 @@ final class LocalCacheCleanupTests: XCTestCase {
         let profile = ArtifactCompletenessProfile(
             schemaVersion: LocalRecordingManifest.schemaVersion,
             manifestPresent: true,
-            microphonePresent: false,
-            systemAudioPresent: false,
             manifestSha256: LocalCacheFingerprint.sha256Hex(manifestData),
-            microphoneSha256: nil,
-            systemAudioSha256: nil,
             manifestSizeBytes: Int64(manifestData.count),
-            microphoneSizeBytes: 0,
-            systemAudioSizeBytes: 0,
             durationSeconds: 60,
             trackCompleteness: [
                 UploadTrackCompleteness(
@@ -823,8 +817,6 @@ final class LocalCacheCleanupTests: XCTestCase {
             localMediaRevisionId: "rev-1",
             directoryPath: directory.path,
             manifestPath: directory.appendingPathComponent("manifest.json").path,
-            microphonePath: "metadata-only",
-            systemAudioPath: "metadata-only",
             state: .uploaded,
             retryMode: .terminal,
             attemptCount: 1,

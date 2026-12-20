@@ -567,6 +567,18 @@ struct ContentView: View {
             event: AuditEventName.localRecordingDegraded.rawValue,
             detail: "reason=microphone_disconnected"
         )
+        guard localRecordingActive, !recordingStopInProgress else { return }
+        Task { @MainActor in
+            await stopManualRecording(
+                reason: .failed,
+                evidenceInitiator: .systemFailClosed,
+                enqueueReason: "microphone_disconnected"
+            )
+            recordingBlocker = .init(
+                kind: .capture,
+                message: RecordingMicrophoneDisconnectPolicy.recoveryAction
+            )
+        }
     }
 
     @MainActor
@@ -658,8 +670,14 @@ struct ContentView: View {
         let root = desktopUploadQueueService.recordingsRootURL
         let timeZone = userTimeContext.timeZone
         Task {
+            let offerableCleanupIDs = await probeLocalCacheCleanupAvailability(items: items)
             let rows = await Task.detached(priority: .utility) {
-                EmbeddedCabinetLocalRecordingRow.rows(for: items, recordingsRootURL: root, timeZone: timeZone)
+                EmbeddedCabinetLocalRecordingRow.rows(
+                    for: items,
+                    recordingsRootURL: root,
+                    timeZone: timeZone,
+                    offerableCleanupItemIDs: offerableCleanupIDs
+                )
             }.value
             guard uploadQueueItems == items else { return }
             localRecordingRows = rows
@@ -1136,7 +1154,9 @@ struct ContentView: View {
         }
         meetingDetectionAdvanceTask = Task {
             while !Task.isCancelled {
-                await advanceMeetingDetection(reason: "timer")
+                if meetingDetectionDetector.hasTrackedActivity || activeMeetingDetectionBundleID != nil {
+                    await advanceMeetingDetection(reason: "timer")
+                }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -1816,9 +1836,13 @@ struct ContentView: View {
             itemID: itemID,
             action: .manualCleanup
         )
-        if case .completed = outcome {
+        switch outcome {
+        case .completed, .noop:
             uploadQueueItems = (try? desktopUploadQueueService.loadItems()) ?? uploadQueueItems
             LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
+            refreshLocalRecordingRows(for: uploadQueueItems)
+        default:
+            break
         }
         AppLog.writeRaw(event: "local_cache.cleanup", detail: cleanupLogDetail(outcome))
         return outcome
@@ -1875,6 +1899,7 @@ struct ContentView: View {
         }
         uploadQueueItems = (try? desktopUploadQueueService.loadItems()) ?? uploadQueueItems
         LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
+        refreshLocalRecordingRows(for: uploadQueueItems)
         if let localFootprintProvider {
             await localFootprintProvider.invalidate()
         }
@@ -3364,14 +3389,31 @@ struct ContentView: View {
                 if recordingLevels != liveRecordingLevels {
                     liveRecordingLevels = recordingLevels
                 }
+                if recordingLevels.reachedMaximumDuration,
+                   [.active, .paused, .degraded].contains(captureSession?.state) {
+                    Task { @MainActor in
+                        await stopManualRecording(
+                            reason: .userRequested,
+                            evidenceInitiator: .systemFailClosed,
+                            enqueueReason: "maximum_duration_reached"
+                        )
+                        recordingBlocker = .init(
+                            kind: .capture,
+                            message: "Достигнута максимальная длительность записи (4 часа). Запись сохранена и отправляется."
+                        )
+                    }
+                    return
+                }
                 if let failureCode = recordingLevels.integrityFailureCode,
-                   captureSession?.state == .active || captureSession?.state == .paused,
-                   let degraded = try? captureController.markDegraded(
-                       source: "echo_processing",
-                       recoveryAction: "Остановите запись и начните новую после проверки аудиоустройств."
-                   ) {
+                   [.active, .paused, .degraded].contains(captureSession?.state) {
+                    if captureSession?.state != .degraded,
+                       let degraded = try? captureController.markDegraded(
+                           source: failureCode == "source_stopped" ? "microphone" : "capture_integrity",
+                           recoveryAction: "Остановите запись и начните новую после проверки аудиоустройств."
+                       ) {
+                        captureSession = degraded
+                    }
                     let sessionID = captureSession?.id
-                    captureSession = degraded
                     Task { @MainActor in
                         await stopManualRecording(
                             reason: .failed,
@@ -3384,6 +3426,26 @@ struct ContentView: View {
                                 failureCode: failureCode,
                                 sessionID: sessionID
                             )
+                        )
+                    }
+                    return
+                }
+                if localFootprintMeasuredAt.map({ Date().timeIntervalSince($0) >= 15 }) ?? true {
+                    Task { @MainActor in
+                        let risk = await refreshLocalFootprintRisk(force: true)
+                        guard risk == .mustDegradeOrStop,
+                              localRecordingActive,
+                              !recordingStopInProgress else {
+                            return
+                        }
+                        await stopManualRecording(
+                            reason: .storageUnsafe,
+                            evidenceInitiator: .systemFailClosed,
+                            enqueueReason: "storage_reserve_reached"
+                        )
+                        recordingBlocker = .init(
+                            kind: .storage,
+                            message: "Запись остановлена: недостаточно свободного места на диске. Записанная часть сохранена."
                         )
                     }
                 }

@@ -20,6 +20,7 @@ public struct LiveRecordingLevels: Equatable, Sendable {
     public var microphoneUpdatedAt: Date?
     public var incomingUpdatedAt: Date?
     public var integrityFailureCode: String?
+    public var reachedMaximumDuration: Bool
 
     public init(
         isRecording: Bool,
@@ -27,7 +28,8 @@ public struct LiveRecordingLevels: Equatable, Sendable {
         incomingLevel: Double,
         microphoneUpdatedAt: Date?,
         incomingUpdatedAt: Date?,
-        integrityFailureCode: String? = nil
+        integrityFailureCode: String? = nil,
+        reachedMaximumDuration: Bool = false
     ) {
         self.isRecording = isRecording
         self.microphoneLevel = Self.clamp(microphoneLevel)
@@ -35,6 +37,7 @@ public struct LiveRecordingLevels: Equatable, Sendable {
         self.microphoneUpdatedAt = microphoneUpdatedAt
         self.incomingUpdatedAt = incomingUpdatedAt
         self.integrityFailureCode = integrityFailureCode
+        self.reachedMaximumDuration = reachedMaximumDuration
     }
 
     public static let inactive = LiveRecordingLevels(
@@ -43,7 +46,8 @@ public struct LiveRecordingLevels: Equatable, Sendable {
         incomingLevel: 0,
         microphoneUpdatedAt: nil,
         incomingUpdatedAt: nil,
-        integrityFailureCode: nil
+        integrityFailureCode: nil,
+        reachedMaximumDuration: false
     )
 
     public func microphoneIsLive(now: Date = Date(), staleAfter: TimeInterval = 2) -> Bool {

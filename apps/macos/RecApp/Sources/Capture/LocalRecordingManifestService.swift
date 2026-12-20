@@ -277,7 +277,7 @@ public struct LocalRecordingManifestService: Sendable {
              .appClosed:
             .failed
         case .emptyRequiredTrack, .formatNotReady, .silentInput, .noFrames,
-             .stoppedBeforeFrames, .historicalPackage, .unknown:
+             .stoppedBeforeFrames, .unknown:
             .degraded
         }
     }
@@ -290,7 +290,7 @@ public struct LocalRecordingManifestService: Sendable {
              .emptyRequiredTrack, .formatNotReady, .timelineMisaligned,
              .silentInput, .noFrames, .captureFailed, .cpuGateFailed,
              .stoppedBeforeFrames, .deviceUnavailable,
-             .historicalPackage, .appClosed, .unknown:
+             .appClosed, .unknown:
             return false
         }
     }

@@ -780,33 +780,38 @@ public struct MeetingDetectionTelemetryDocument: Codable, Equatable, Sendable {
     }
 }
 
-public struct MeetingDetectionDetectorEvidence: Equatable, Sendable {
-    public let status: String
-    public let registryVersion: String
-    public let bundleID: String?
-    public let targetID: String?
-    public let supportMode: MeetingDetectionSupportMode?
-    public let decision: String
-    public let reason: String?
+public enum MacOSAudioOwnershipState: String, Equatable, Sendable {
+    case active
+    case inactive
+}
+
+public enum MacOSAudioOwnershipSource: String, Equatable, Hashable, Sendable {
+    case coreAudioInput = "core_audio_input"
+    case audioHAL = "audio_hal"
+    case sensorIndicator = "sensor_indicator"
+}
+
+public struct MacOSAudioOwnershipEvent: Equatable, Sendable {
+    public let bundleID: String
+    public let displayName: String?
+    public let processID: Int?
+    public let source: MacOSAudioOwnershipSource
+    public let state: MacOSAudioOwnershipState
     public let observedAt: Date
 
     public init(
-        status: String,
-        registryVersion: String,
-        bundleID: String?,
-        targetID: String?,
-        supportMode: MeetingDetectionSupportMode?,
-        decision: String,
-        reason: String?,
+        bundleID: String,
+        displayName: String? = nil,
+        processID: Int? = nil,
+        source: MacOSAudioOwnershipSource = .coreAudioInput,
+        state: MacOSAudioOwnershipState,
         observedAt: Date
     ) {
-        self.status = status
-        self.registryVersion = registryVersion
         self.bundleID = bundleID
-        self.targetID = targetID
-        self.supportMode = supportMode
-        self.decision = decision
-        self.reason = reason
+        self.displayName = displayName
+        self.processID = processID
+        self.source = source
+        self.state = state
         self.observedAt = observedAt
     }
 }

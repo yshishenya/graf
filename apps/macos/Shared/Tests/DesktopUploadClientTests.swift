@@ -224,8 +224,6 @@ final class DesktopUploadClientTests: XCTestCase {
     }
 
     func testLocalRolesMapToBackendTrackRoles() {
-        XCTAssertNil(DesktopUploadClient.backendRole(for: .localMic))
-        XCTAssertNil(DesktopUploadClient.backendRole(for: .remoteSpeaker))
         XCTAssertEqual(DesktopUploadClient.backendRole(for: .mixedMeetingAudio), .media)
         XCTAssertEqual(DesktopUploadClient.backendRole(for: .reviewPlayback), .playback)
     }
@@ -238,7 +236,6 @@ final class DesktopUploadClientTests: XCTestCase {
         XCTAssertEqual(descriptors.first { $0.transportRole == .media }?.codec, "wav-pcm-s16le")
         XCTAssertEqual(descriptors.first { $0.transportRole == .media }?.sampleRateHz, 16_000)
         XCTAssertEqual(descriptors.first { $0.transportRole == .playback }?.url.lastPathComponent, "meeting-review.m4a")
-        XCTAssertFalse(descriptors.contains { $0.transportRole == .microphone || $0.transportRole == .system })
     }
 
     func testV5CreateMeetingPayloadDeclaresSingleWAVSource() throws {
@@ -554,59 +551,20 @@ final class DesktopUploadClientTests: XCTestCase {
         )
     }
 
-    func testV5DescriptorsRejectHistoricalServerSessionRoles() {
-        let descriptors = DesktopUploadClient.uploadFileDescriptors(
-            for: makeV5QueueItem(), expectedRoles: [.microphone, .system]
-        )
-        XCTAssertTrue(descriptors.isEmpty)
-    }
-
     func testProgressFractionUsesServerExpectedRolesWhenPlaybackIsNotPartOfExistingSession() {
-        let item = makeHistoricalQueueItem(includePlaybackM4A: true).withTransition(
+        let item = makeV5QueueItem().withTransition(
             to: .retrying,
             now: Date(timeIntervalSince1970: 2),
             serverTruth: ServerTruthFingerprint(
                 acceptedBytesByTrack: [
-                    "microphone": 256,
-                    "system": 512,
+                    "media": 800,
                     "manifest": 128
                 ],
-                expectedTrackRoles: ["microphone", "system", "manifest"]
+                expectedTrackRoles: ["media", "manifest"]
             )
         )
 
         XCTAssertEqual(item.progressFraction, 1)
-    }
-
-    func testServerTruthHasAcceptedAllFallsBackToLegacyArtifactSizes() {
-        let incomplete = ServerTruthFingerprint(acceptedBytesByTrack: [
-            "manifest": 128,
-            "microphone": 256,
-            "system": 511
-        ])
-        let complete = ServerTruthFingerprint(acceptedBytesByTrack: [
-            "manifest": 128,
-            "microphone": 256,
-            "system": 512
-        ])
-        let profile = ArtifactCompletenessProfile(
-            schemaVersion: LocalRecordingManifest.legacySchemaVersion,
-            manifestPresent: true,
-            microphonePresent: true,
-            systemAudioPresent: true,
-            manifestSha256: String(repeating: "a", count: 64),
-            microphoneSha256: String(repeating: "b", count: 64),
-            systemAudioSha256: String(repeating: "c", count: 64),
-            manifestSizeBytes: 128,
-            microphoneSizeBytes: 256,
-            systemAudioSizeBytes: 512,
-            durationSeconds: 60,
-            trackCompleteness: [],
-            isUploadable: true
-        )
-
-        XCTAssertFalse(incomplete.hasAcceptedAll(profile: profile))
-        XCTAssertTrue(complete.hasAcceptedAll(profile: profile))
     }
 
     func testCreateMeetingPayloadUsesPersistedRecordingTimes() throws {
@@ -1072,6 +1030,137 @@ final class DesktopUploadClientTests: XCTestCase {
         XCTAssertEqual(DesktopUploadClient.defaultPartSizeBytes, 4 * 1024 * 1024)
     }
 
+    func testMultiPartMissingRangeSplitsUploadsAlongPartSizeBoundaries() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let partSize = 64 * 1024
+        let media = Data((0..<(192 * 1024)).map { UInt8($0 & 0xFF) })
+        let playback = Data(repeating: 2, count: 16 * 1024)
+        let manifest = try makeRuntimeManifest(canonicalWAV: media, reviewM4A: playback)
+        try manifest.write(to: root.appendingPathComponent("manifest.json"))
+        try media.write(to: root.appendingPathComponent("meeting-transcription.wav"))
+        try playback.write(to: root.appendingPathComponent("meeting-review.m4a"))
+
+        var item = makeV5QueueItem(at: root, manifest: manifest, canonicalWAV: media, reviewM4A: playback)
+        item.meetingId = "synthetic-meeting"
+        item.mediaRevisionId = "synthetic-revision"
+        item.uploadSessionId = "synthetic-session"
+
+        let recorder = StartAcceptanceRequestRecorder()
+        let client = DesktopUploadClient(
+            baseURL: URL(string: "https://synthetic-upload.invalid")!,
+            headers: [:],
+            partSizeBytes: partSize,
+            authSessionTokenProvider: { _ in nil },
+            requestExecutor: { request in
+                await recorder.record(request)
+                let method = request.httpMethod ?? ""
+                let path = request.url?.path ?? ""
+                let payload: [String: Any]
+                switch (method, path) {
+                case ("GET", "/api/v1/upload-sessions/synthetic-session"):
+                    payload = [
+                        "session_id": "synthetic-session",
+                        "meeting_id": "synthetic-meeting",
+                        "media_revision_id": "synthetic-revision",
+                        "status": "uploading",
+                        "expires_at": "2027-07-17T00:00:00Z",
+                        "accepted_bytes_by_track": [
+                            "manifest": manifest.count,
+                            "media": media.count,
+                            "playback": playback.count,
+                        ],
+                        "expected_tracks": ["manifest", "media", "playback"],
+                        "processing_status": "not_submitted",
+                        "desktop_truth_rule": "server_ranges_authoritative",
+                    ]
+                case ("GET", "/api/v1/upload-sessions/synthetic-session/missing-ranges"):
+                    let currentRequests = await recorder.snapshot()
+                    let mediaPutCount = currentRequests.filter {
+                        $0.httpMethod == "PUT" && ($0.url?.path.contains("/tracks/media/") == true)
+                    }.count
+                    let missingMedia: [[String: Any]] = mediaPutCount == 0
+                        ? [["start": 32 * 1024, "end": 192 * 1024]]
+                        : []
+                    payload = [
+                        "session_id": "synthetic-session",
+                        "missing_ranges_by_track": ["media": missingMedia],
+                    ]
+                case ("PUT", let putPath) where putPath.hasPrefix("/api/v1/upload-sessions/synthetic-session/tracks/media/parts/"):
+                    let offset = Int(request.value(forHTTPHeaderField: "X-Byte-Offset") ?? "0") ?? 0
+                    payload = [
+                        "byte_offset": offset,
+                        "byte_length": request.httpBody?.count ?? 0,
+                    ]
+                case ("POST", "/api/v1/upload-sessions/synthetic-session/finalize"):
+                    payload = [
+                        "meeting": [
+                            "meeting_id": "synthetic-meeting",
+                            "local_recording_id": "synthetic-v5-directory",
+                            "local_media_revision_id": "synthetic-local-revision",
+                            "title": NSNull(),
+                            "title_source": "generic",
+                            "media_revision": [
+                                "media_revision_id": "synthetic-revision",
+                                "local_media_revision_id": "synthetic-local-revision",
+                            ],
+                            "status": "processing",
+                            "processing_status": "queued",
+                        ],
+                        "upload_session": [
+                            "session_id": "synthetic-session",
+                            "meeting_id": "synthetic-meeting",
+                            "media_revision_id": "synthetic-revision",
+                            "status": "finalized",
+                            "expires_at": "2027-07-17T00:00:00Z",
+                            "accepted_bytes_by_track": [
+                                "manifest": manifest.count,
+                                "media": media.count,
+                                "playback": playback.count,
+                            ],
+                            "expected_tracks": ["manifest", "media", "playback"],
+                            "processing_status": "queued",
+                            "desktop_truth_rule": "server_ranges_authoritative",
+                        ],
+                        "object_count": 3,
+                    ]
+                default:
+                    XCTFail("Unexpected request: \(method) \(path)")
+                    payload = [:]
+                }
+                let body = try JSONSerialization.data(withJSONObject: payload)
+                let response = try XCTUnwrap(HTTPURLResponse(
+                    url: try XCTUnwrap(request.url),
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                ))
+                return (body, response)
+            }
+        )
+
+        let result = try await client.upload(item)
+        XCTAssertEqual(result.state, .uploaded)
+
+        let mediaPuts = await recorder.snapshot().filter {
+            $0.httpMethod == "PUT" && ($0.url?.path.contains("/tracks/media/parts/") == true)
+        }
+        XCTAssertEqual(mediaPuts.count, 3)
+        XCTAssertEqual(mediaPuts.map { $0.url?.lastPathComponent ?? "" }, ["0", "1", "2"])
+        XCTAssertEqual(mediaPuts.map { $0.value(forHTTPHeaderField: "X-Byte-Offset") ?? "" }, [
+            "\(32 * 1024)",
+            "\(64 * 1024)",
+            "\(128 * 1024)",
+        ])
+        XCTAssertEqual(mediaPuts.map { $0.httpBody?.count ?? 0 }, [
+            32 * 1024,
+            64 * 1024,
+            64 * 1024,
+        ])
+    }
+
     func testOnlyRecordingNotFoundMeansServerUnknownLocalCustody() {
         XCTAssertTrue(DesktopUploadClient.isServerUnknownRecording(status: 404, code: "recording_not_found"))
         XCTAssertFalse(DesktopUploadClient.isServerUnknownRecording(status: 404, code: "meeting_not_found"))
@@ -1087,6 +1176,7 @@ final class DesktopUploadClientTests: XCTestCase {
             DesktopUploadClientError.failureCategory(forHTTPStatus: 400, code: "recording_duration_exceeded"),
             .storageQuota
         )
+        XCTAssertFalse(UploadFailureCategory.storageQuota.isAutomaticallyRetryable)
         XCTAssertEqual(
             DesktopUploadClientError.failureCategory(forHTTPStatus: 409, code: "range_conflict"),
             .serverValidation
@@ -1519,101 +1609,13 @@ final class DesktopUploadClientTests: XCTestCase {
         return item
     }
 
-    private func makeHistoricalQueueItem(
-        recordingMetadata: RecordingDisplayMetadata? = nil,
-        includePlaybackM4A: Bool = false,
-        directoryURL: URL? = nil
-    ) -> DesktopUploadQueueItem {
-        let directoryPath = directoryURL?.path ?? "/tmp/directory"
-        var tracks: [UploadTrackCompleteness] = [
-            UploadTrackCompleteness(
-                transportRole: .microphone,
-                fileName: "mic.wav",
-                present: true,
-                byteCount: 256,
-                sha256: String(repeating: "b", count: 64),
-                durationSeconds: 60
-            ),
-            UploadTrackCompleteness(
-                transportRole: .system,
-                fileName: "incoming.wav",
-                present: true,
-                byteCount: 512,
-                sha256: String(repeating: "c", count: 64),
-                durationSeconds: 60
-            ),
-            UploadTrackCompleteness(
-                transportRole: .manifest,
-                fileName: "manifest.json",
-                present: true,
-                byteCount: 128,
-                sha256: String(repeating: "a", count: 64),
-                durationSeconds: 1
-            )
-        ]
-        if includePlaybackM4A {
-            tracks.append(UploadTrackCompleteness(
-                transportRole: .playback,
-                fileName: "meeting-review.m4a",
-                present: true,
-                byteCount: 1_024,
-                sha256: String(repeating: "d", count: 64),
-                durationSeconds: 60
-            ))
-        }
-        let profile = ArtifactCompletenessProfile(
-            schemaVersion: LocalRecordingManifest.legacySchemaVersion,
-            manifestPresent: true,
-            microphonePresent: true,
-            systemAudioPresent: true,
-            manifestSha256: String(repeating: "a", count: 64),
-            microphoneSha256: String(repeating: "b", count: 64),
-            systemAudioSha256: String(repeating: "c", count: 64),
-            manifestSizeBytes: 128,
-            microphoneSizeBytes: 256,
-            systemAudioSizeBytes: 512,
-            durationSeconds: 60,
-            trackCompleteness: tracks,
-            isUploadable: true
-        )
-        return DesktopUploadQueueItem(
-            id: "queue-id",
-            sessionId: "session",
-            directoryId: "directory",
-            directoryPath: directoryPath,
-            manifestPath: URL(fileURLWithPath: directoryPath).appendingPathComponent("manifest.json").path,
-            microphonePath: URL(fileURLWithPath: directoryPath).appendingPathComponent("mic.wav").path,
-            systemAudioPath: URL(fileURLWithPath: directoryPath).appendingPathComponent("incoming.wav").path,
-            state: .queued,
-            retryMode: .automatic,
-            retentionDeadline: Date(timeIntervalSince1970: 1_000),
-            createdAt: Date(timeIntervalSince1970: 1),
-            updatedAt: Date(timeIntervalSince1970: 1),
-            recordingMetadata: recordingMetadata,
-            artifactProfile: profile,
-            retentionDecision: RetentionDecision(
-                decision: .retain,
-                decidedAt: Date(timeIntervalSince1970: 1),
-                reason: "test",
-                localArtifactsRetained: true,
-                policyReference: "test"
-            )
-        )
-    }
-
     private func makeV5QueueItem() -> DesktopUploadQueueItem {
         let directoryPath = "/tmp/v5-directory"
         let profile = ArtifactCompletenessProfile(
             schemaVersion: "local-recording-manifest.v5",
             manifestPresent: true,
-            microphonePresent: false,
-            systemAudioPresent: false,
             manifestSha256: String(repeating: "a", count: 64),
-            microphoneSha256: nil,
-            systemAudioSha256: nil,
             manifestSizeBytes: 128,
-            microphoneSizeBytes: 0,
-            systemAudioSizeBytes: 0,
             durationSeconds: 60,
             trackCompleteness: [
                 UploadTrackCompleteness(
@@ -1649,8 +1651,6 @@ final class DesktopUploadClientTests: XCTestCase {
             directoryId: "v5-directory",
             directoryPath: directoryPath,
             manifestPath: URL(fileURLWithPath: directoryPath).appendingPathComponent("manifest.json").path,
-            microphonePath: "metadata-only",
-            systemAudioPath: "metadata-only",
             state: .queued,
             retryMode: .automatic,
             retentionDeadline: Date(timeIntervalSince1970: 1_000),
@@ -1679,14 +1679,8 @@ final class DesktopUploadClientTests: XCTestCase {
         let profile = ArtifactCompletenessProfile(
             schemaVersion: LocalRecordingManifest.schemaVersion,
             manifestPresent: true,
-            microphonePresent: false,
-            systemAudioPresent: false,
             manifestSha256: manifestHash,
-            microphoneSha256: nil,
-            systemAudioSha256: nil,
             manifestSizeBytes: Int64(manifest.count),
-            microphoneSizeBytes: 0,
-            systemAudioSizeBytes: 0,
             durationSeconds: 1,
             trackCompleteness: [
                 UploadTrackCompleteness(
@@ -1722,8 +1716,6 @@ final class DesktopUploadClientTests: XCTestCase {
             directoryId: "synthetic-v5-directory",
             directoryPath: directoryURL.path,
             manifestPath: directoryURL.appendingPathComponent("manifest.json").path,
-            microphonePath: "metadata-only",
-            systemAudioPath: "metadata-only",
             state: .queued,
             retryMode: .automatic,
             retentionDeadline: Date(timeIntervalSince1970: 1_000),

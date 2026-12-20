@@ -122,8 +122,6 @@ private actor ConfirmedUploadProgressState {
 
 public enum DesktopLocalPurgeTaskType: String, Codable, Sendable {
     case purgeLocalBuffers = "purge_local_buffers"
-    case purgeLocalExports = "purge_local_exports"
-    case confirmLocalExpiry = "confirm_local_expiry"
 }
 
 public enum DesktopLocalPurgeTaskState: String, Codable, Sendable {
@@ -138,8 +136,6 @@ public enum DesktopLocalPurgeTaskState: String, Codable, Sendable {
 
 public enum DesktopLocalPurgeVerificationState: String, Codable, CaseIterable, Sendable {
     case deleted
-    case tombstoned
-    case cryptographicallyUnrecoverable = "cryptographically_unrecoverable"
     case failed
     case unverified
 }
@@ -202,10 +198,6 @@ public struct DesktopLocalPurgeAcknowledgement: Encodable, Equatable, Sendable {
         switch verificationState {
         case .deleted:
             return (.acknowledged, "local_artifacts_deleted")
-        case .tombstoned:
-            return (.acknowledged, "local_tombstone_verified")
-        case .cryptographicallyUnrecoverable:
-            return (.acknowledged, "cryptographically_unrecoverable")
         case .failed:
             return (.failed, "local_purge_failed")
         case .unverified:
@@ -713,14 +705,21 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
 
         try await onProgress(await progressState.snapshot())
         let missing = try await client.missingRanges(sessionId: uploadSession.session_id)
-        if !missing.missing_ranges_by_track.isEmpty {
+        if missing.missing_ranges_by_track.values.contains(where: { !$0.isEmpty }) {
             for descriptor in descriptors {
                 for range in missing.missing_ranges_by_track[descriptor.transportRole.rawValue] ?? [] {
                     try await onProgress(await progressState.snapshot())
                     let uploaded = try await client.uploadRange(
                         descriptor: descriptor,
                         sessionId: uploadSession.session_id,
-                        range: range
+                        range: range,
+                        onProgress: { acceptedForTrack in
+                            let snapshot = await progressState.record(
+                                role: descriptor.transportRole,
+                                acceptedBytes: acceptedForTrack
+                            )
+                            try await onProgress(snapshot)
+                        }
                     )
                     let snapshot = await progressState.record(
                         role: descriptor.transportRole,
@@ -733,7 +732,7 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
 
         try await onProgress(await progressState.snapshot())
         let missingAfterRetry = try await client.missingRanges(sessionId: uploadSession.session_id)
-        if !missingAfterRetry.missing_ranges_by_track.isEmpty {
+        if missingAfterRetry.missing_ranges_by_track.values.contains(where: { !$0.isEmpty }) {
             throw DesktopUploadClientError.serverStillMissingRanges
         }
 
@@ -1274,22 +1273,32 @@ public struct DesktopUploadClient: DesktopUploadClientProtocol {
     private func uploadRange(
         descriptor: DesktopUploadFileDescriptor,
         sessionId: String,
-        range: MissingRange
+        range: MissingRange,
+        onProgress: @escaping @Sendable (Int64) async throws -> Void
     ) async throws -> Int64 {
         let handle = try FileHandle(forReadingFrom: descriptor.url)
         defer { try? handle.close() }
 
-        let start = max(0, range.start)
-        let length = max(0, min(range.end, descriptor.byteCount) - start)
-        try handle.seek(toOffset: UInt64(start))
-        let data = try handle.read(upToCount: Int(length)) ?? Data()
-        let response = try await uploadPart(
-            sessionId: sessionId,
-            descriptor: descriptor,
-            data: data,
-            byteOffset: start
-        )
-        return response.byte_offset + response.byte_length
+        var offset = max(0, range.start)
+        let clampedEnd = min(max(offset, range.end), descriptor.byteCount)
+        let partSize = Int64(max(1, partSizeBytes))
+        try handle.seek(toOffset: UInt64(offset))
+        while offset < clampedEnd {
+            let nextBoundary = ((offset / partSize) + 1) * partSize
+            let chunkBytes = Int(min(clampedEnd - offset, nextBoundary - offset))
+            guard chunkBytes > 0 else { break }
+            let data = try handle.read(upToCount: chunkBytes) ?? Data()
+            guard !data.isEmpty else { break }
+            let response = try await uploadPart(
+                sessionId: sessionId,
+                descriptor: descriptor,
+                data: data,
+                byteOffset: offset
+            )
+            offset = max(offset + Int64(data.count), response.byte_offset + response.byte_length)
+            try await onProgress(offset)
+        }
+        return offset
     }
 
     private func uploadPart(

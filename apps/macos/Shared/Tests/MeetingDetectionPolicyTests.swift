@@ -309,264 +309,6 @@ final class MeetingDetectionPolicyTests: XCTestCase {
         XCTAssertEqual(action, .autoRecord(targetID: "yandex_telemost"))
     }
 
-    func testLogStreamPredicateCoversAudioHALAndSensorIndicators() {
-        let configuration = MacOSAudioOwnershipLogStreamConfiguration()
-        let predicate = configuration.arguments.last ?? ""
-
-        XCTAssertTrue(predicate.contains("AudioHAL"))
-        XCTAssertTrue(predicate.contains("runningboardd"))
-        XCTAssertTrue(predicate.contains("sensor-indicators"))
-        XCTAssertTrue(predicate.contains("Active activity attributions changed"))
-        XCTAssertFalse(predicate.hasPrefix("eventMessage CONTAINS"))
-        XCTAssertEqual(configuration.snapshotArguments.first, "show")
-        XCTAssertTrue(configuration.snapshotArguments.contains("--last"))
-        XCTAssertTrue(configuration.snapshotArguments.contains("2h"))
-        XCTAssertEqual(configuration.snapshotArguments.last, MacOSAudioOwnershipLogStreamConfiguration.snapshotPredicate)
-        XCTAssertFalse(configuration.snapshotArguments.last?.contains("AudioHAL") == true)
-        XCTAssertEqual(configuration.snapshotTimeoutNanoseconds, 3_500_000_000)
-    }
-
-    func testLogStreamSupervisorRestartsAfterUnexpectedLiveCompletion() async {
-        let configuration = MacOSAudioOwnershipLogStreamConfiguration(
-            executableURL: URL(fileURLWithPath: "/bin/sh"),
-            arguments: ["-c", "exit 0"],
-            snapshotArguments: ["-c", "exit 0"],
-            restartDelayNanoseconds: 1_000_000
-        )
-        let stream = MacOSAudioOwnershipLogStream(configuration: configuration, snapshotProvider: nil)
-        var reconciledGenerations: [Int] = []
-        var phases: [MacOSAudioOwnershipObserverPhase] = []
-
-        for await observation in stream.observations() {
-            switch observation {
-            case .reconcile(let generation):
-                reconciledGenerations.append(generation)
-                if generation == 2 {
-                    stream.stop()
-                }
-            case .lifecycle(let phase, _):
-                phases.append(phase)
-            case .snapshot, .ownership:
-                break
-            }
-        }
-
-        XCTAssertEqual(reconciledGenerations, [1, 2])
-        XCTAssertTrue(phases.contains(.snapshotStarted))
-        XCTAssertTrue(phases.contains(.liveStarted))
-        XCTAssertTrue(phases.contains(.unexpectedFinish))
-        XCTAssertTrue(phases.contains(.retryScheduled))
-    }
-
-    func testLogStreamDeliberateStopDoesNotRespawn() async {
-        let configuration = MacOSAudioOwnershipLogStreamConfiguration(
-            executableURL: URL(fileURLWithPath: "/bin/sh"),
-            arguments: ["-c", "sleep 5"],
-            snapshotArguments: ["-c", "exit 0"],
-            restartDelayNanoseconds: 1_000_000
-        )
-        let stream = MacOSAudioOwnershipLogStream(configuration: configuration, snapshotProvider: nil)
-        var reconciledGenerations: [Int] = []
-        var liveGenerations: [Int] = []
-
-        for await observation in stream.observations() {
-            switch observation {
-            case .reconcile(let generation):
-                reconciledGenerations.append(generation)
-            case .lifecycle(.liveStarted, let generation):
-                liveGenerations.append(generation)
-                stream.stop()
-            case .snapshot, .lifecycle, .ownership:
-                break
-            }
-        }
-
-        XCTAssertEqual(reconciledGenerations, [1])
-        XCTAssertEqual(liveGenerations, [1])
-    }
-
-    func testLogStreamStopBeforeObservationNeverStartsGeneration() async {
-        let configuration = MacOSAudioOwnershipLogStreamConfiguration(
-            executableURL: URL(fileURLWithPath: "/bin/sh"),
-            arguments: ["-c", "sleep 5"],
-            snapshotArguments: ["-c", "exit 0"],
-            restartDelayNanoseconds: 1_000_000
-        )
-        let stream = MacOSAudioOwnershipLogStream(configuration: configuration, snapshotProvider: nil)
-        stream.stop()
-        var didReconcile = false
-
-        for await observation in stream.observations() {
-            if case .reconcile = observation {
-                didReconcile = true
-                stream.stop()
-            }
-        }
-
-        XCTAssertFalse(didReconcile)
-    }
-
-    func testLogStreamCoalescesRepeatedRestartRequestsIntoOneGeneration() async {
-        let configuration = MacOSAudioOwnershipLogStreamConfiguration(
-            executableURL: URL(fileURLWithPath: "/bin/sh"),
-            arguments: ["-c", "sleep 5"],
-            snapshotArguments: ["-c", "exit 0"],
-            restartDelayNanoseconds: 1_000_000
-        )
-        let stream = MacOSAudioOwnershipLogStream(configuration: configuration, snapshotProvider: nil)
-        var reconciledGenerations: [Int] = []
-
-        for await observation in stream.observations() {
-            switch observation {
-            case .reconcile(let generation):
-                reconciledGenerations.append(generation)
-                if generation == 2 {
-                    stream.stop()
-                }
-            case .lifecycle(.liveStarted, generation: 1):
-                stream.restart()
-                stream.restart()
-            case .snapshot, .lifecycle, .ownership:
-                break
-            }
-        }
-
-        XCTAssertEqual(reconciledGenerations, [1, 2])
-    }
-
-    func testLogStreamPublishesOnlyTheFinalAtomicSensorSnapshot() async {
-        let snapshotScript = #"printf '%s\n' 'ControlCenter [com.apple.controlcenter:sensor-indicators] Active activity attributions changed to ["mic:ru.yandex.desktop.telemost"]' 'ControlCenter [com.apple.controlcenter:sensor-indicators] Active activity attributions changed to ["mic:us.zoom.xos"]'"#
-        let configuration = MacOSAudioOwnershipLogStreamConfiguration(
-            executableURL: URL(fileURLWithPath: "/bin/sh"),
-            arguments: ["-c", "sleep 5"],
-            snapshotArguments: ["-c", snapshotScript],
-            snapshotTimeoutNanoseconds: 1_000_000_000,
-            restartDelayNanoseconds: 1_000_000
-        )
-        let stream = MacOSAudioOwnershipLogStream(configuration: configuration, snapshotProvider: nil)
-        var snapshotEvents: [MacOSAudioOwnershipEvent] = []
-
-        for await observation in stream.observations() {
-            switch observation {
-            case .snapshot(let events, isComplete: true, generation: 1):
-                snapshotEvents = events
-            case .lifecycle(.liveStarted, generation: 1):
-                stream.stop()
-            case .reconcile, .snapshot, .lifecycle, .ownership:
-                break
-            }
-        }
-
-        XCTAssertEqual(snapshotEvents.count, 1)
-        XCTAssertEqual(snapshotEvents.first?.bundleID, "us.zoom.xos")
-        XCTAssertEqual(snapshotEvents.first?.source, .sensorIndicator)
-        XCTAssertEqual(snapshotEvents.first?.state, .active)
-    }
-
-    func testLogStreamSnapshotTimeoutFallsBackToLiveWithoutRetryLoop() async {
-        let configuration = MacOSAudioOwnershipLogStreamConfiguration(
-            executableURL: URL(fileURLWithPath: "/bin/sh"),
-            arguments: ["-c", "sleep 5"],
-            snapshotArguments: ["-c", "sleep 5"],
-            snapshotTimeoutNanoseconds: 1_000_000,
-            restartDelayNanoseconds: 1_000_000
-        )
-        let stream = MacOSAudioOwnershipLogStream(configuration: configuration, snapshotProvider: nil)
-        var phases: [MacOSAudioOwnershipObserverPhase] = []
-
-        for await observation in stream.observations() {
-            switch observation {
-            case .lifecycle(let phase, generation: 1):
-                phases.append(phase)
-                if phase == .liveStarted {
-                    stream.stop()
-                }
-            case .reconcile, .snapshot, .lifecycle, .ownership:
-                break
-            }
-        }
-
-        XCTAssertEqual(phases, [.snapshotStarted, .snapshotUnavailable, .liveStarted])
-    }
-
-    func testLogStreamRejectsSnapshotWhoseLatestStateIsRedacted() async {
-        let snapshotScript = #"printf '%s\n' 'ControlCenter [com.apple.controlcenter:sensor-indicators] Active activity attributions changed to ["mic:us.zoom.xos"]' 'ControlCenter [com.apple.controlcenter:sensor-indicators] Active activity attributions changed to <private>'"#
-        let configuration = MacOSAudioOwnershipLogStreamConfiguration(
-            executableURL: URL(fileURLWithPath: "/bin/sh"),
-            arguments: ["-c", "sleep 5"],
-            snapshotArguments: ["-c", snapshotScript],
-            snapshotTimeoutNanoseconds: 1_000_000_000
-        )
-        let stream = MacOSAudioOwnershipLogStream(configuration: configuration, snapshotProvider: nil)
-        var snapshotWasPublished = false
-        var phases: [MacOSAudioOwnershipObserverPhase] = []
-
-        for await observation in stream.observations() {
-            switch observation {
-            case .snapshot:
-                snapshotWasPublished = true
-            case .lifecycle(let phase, generation: 1):
-                phases.append(phase)
-                if phase == .liveStarted {
-                    stream.stop()
-                }
-            case .reconcile, .lifecycle, .ownership:
-                break
-            }
-        }
-
-        XCTAssertFalse(snapshotWasPublished)
-        XCTAssertTrue(phases.contains(.snapshotUnavailable))
-    }
-
-    func testLogStreamConvertsSensorIndicatorMicDiffsToOwnershipEvents() {
-        let parser = MacOSAudioOwnershipParser()
-        let observedAt = Date(timeIntervalSince1970: 200)
-        var activeBundles: Set<String> = []
-
-        let startEvents = MacOSAudioOwnershipLogStream.events(
-            from: #"ControlCenter [com.apple.controlcenter:sensor-indicators] Active activity attributions changed to ["mic:ai.krisp.krispMac", "mic:ru.yandex.desktop.telemost"]"#,
-            parser: parser,
-            activeSensorMicBundleIDs: &activeBundles,
-            observedAt: observedAt
-        )
-        let endEvents = MacOSAudioOwnershipLogStream.events(
-            from: #"ControlCenter [com.apple.controlcenter:sensor-indicators] Active activity attributions changed to ["mic:ai.krisp.krispMac"]"#,
-            parser: parser,
-            activeSensorMicBundleIDs: &activeBundles,
-            observedAt: observedAt
-        )
-
-        XCTAssertEqual(
-            startEvents,
-            [
-                MacOSAudioOwnershipEvent(
-                    bundleID: "ai.krisp.krispMac",
-                    source: .sensorIndicator,
-                    state: .active,
-                    observedAt: observedAt
-                ),
-                MacOSAudioOwnershipEvent(
-                    bundleID: "ru.yandex.desktop.telemost",
-                    source: .sensorIndicator,
-                    state: .active,
-                    observedAt: observedAt
-                )
-            ]
-        )
-        XCTAssertEqual(
-            endEvents,
-            [
-                MacOSAudioOwnershipEvent(
-                    bundleID: "ru.yandex.desktop.telemost",
-                    source: .sensorIndicator,
-                    state: .inactive,
-                    observedAt: observedAt
-                )
-            ]
-        )
-    }
-
     func testDetectorKeepsBundleActiveUntilEverySourceEnds() throws {
         let registry = try MeetingDetectionPolicyTests.registry()
         let detector = MacOSMeetingActivityDetector(debounceSeconds: 1, endGraceSeconds: 2)
@@ -1110,12 +852,9 @@ final class MeetingDetectionPolicyTests: XCTestCase {
         XCTAssertTrue(detector.advance(now: now.addingTimeInterval(2700), registry: registry, settings: settings).isEmpty)
     }
 
-    func testNativeSnapshotsNeverRunOldLogActiveEvenWhenUnavailable() async {
-        // Would emit stale active indefinitely if the journal child were launched.
-        let staleLog = #"printf '%s\n' 'ControlCenter [com.apple.controlcenter:sensor-indicators] Active activity attributions changed to ["mic:ru.yandex.desktop.telemost"]'"#
+    func testNativeSnapshotsNeverEmitOwnershipLogEventsEvenWhenUnavailable() async {
         for snapshot: MacOSAudioInputActivitySnapshot.Value? in [.init(activeBundleIDs: []), .init(activeBundleIDs: [], isComplete: false), nil] {
             let stream = MacOSAudioOwnershipLogStream(
-                configuration: .init(executableURL: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", staleLog], snapshotArguments: ["-c", staleLog]),
                 snapshotProvider: { snapshot }, snapshotIntervalNanoseconds: 1_000_000
             )
             var samples = 0, logActiveCount = 0
@@ -1134,6 +873,16 @@ final class MeetingDetectionPolicyTests: XCTestCase {
             XCTAssertEqual(samples, 3)
             XCTAssertEqual(logActiveCount, 0)
         }
+    }
+
+    func testHasTrackedActivityReflectsActiveAndClearLifecycle() {
+        let detector = MacOSMeetingActivityDetector()
+        let now = Date(timeIntervalSince1970: 500)
+        XCTAssertFalse(detector.hasTrackedActivity)
+        detector.reconcileSnapshot(activeBundleIDs: ["us.zoom.xos"], observedAt: now)
+        XCTAssertTrue(detector.hasTrackedActivity)
+        detector.reset()
+        XCTAssertFalse(detector.hasTrackedActivity)
     }
 
     func testNativeObserverRestartDoesNotReplayRecordingOffer() async throws {

@@ -9,6 +9,9 @@ import CoreMedia
 #if canImport(AudioToolbox)
 import AudioToolbox
 #endif
+#if canImport(CoreAudio)
+import CoreAudio
+#endif
 
 public protocol MicrophonePermissionAuthorizing: Sendable {
     func currentPermissionState() -> CapturePermissionState
@@ -346,13 +349,68 @@ public struct AVFoundationRecordingMicrophoneInputProvider: RecordingMicrophoneI
     }
     #endif
 
-    private static func deviceClass(id: String, name: String) -> PhysicalDeviceClass {
+    public static func deviceClass(
+        id: String,
+        name: String,
+        coreAudioTransportType: UInt32? = nil
+    ) -> PhysicalDeviceClass {
         let normalized = "\(id) \(name)".lowercased()
+        let normalizedName = name.lowercased()
+        let normalizedId = id.lowercased()
+
+        if normalized.contains("multi-output") ||
+            normalized.contains("multi output") ||
+            normalized.contains("multi_output") {
+            return .multiOutput
+        }
+        if normalized.contains("aggregate") {
+            return .aggregate
+        }
         if normalized.contains("virtual") ||
             normalized.contains("blackhole") ||
-            normalized.contains("soundflower") {
+            normalized.contains("soundflower") ||
+            normalized.contains("loopback") {
             return .otherVirtual
         }
+
+        let resolvedTransport = coreAudioTransportType ?? lookupCoreAudioTransportType(forUID: id)
+        if let transport = resolvedTransport {
+            // CoreAudio FourCC transport constants (AudioHardwareBase.h)
+            switch transport {
+            case 0x76697274: // kAudioDeviceTransportTypeVirtual ('virt')
+                return .otherVirtual
+            case 0x67727570: // kAudioDeviceTransportTypeAggregate ('grup')
+                return .aggregate
+            case 0x626C746E: // kAudioDeviceTransportTypeBuiltIn ('bltn')
+                if normalizedId.contains("headphone") ||
+                    normalizedName.contains("external") ||
+                    normalizedName.contains("внешн") ||
+                    normalizedName.contains("headset") {
+                    return .wired
+                }
+                return .builtIn
+            case 0x75736220: // kAudioDeviceTransportTypeUSB ('usb ')
+                return .usb
+            case 0x626C7565, // kAudioDeviceTransportTypeBluetooth ('blue')
+                 0x626C6561: // kAudioDeviceTransportTypeBluetoothLE ('blea')
+                return normalized.contains("airpods") ? .airpodsClass : .bluetooth
+            case 0x7468756E, // kAudioDeviceTransportTypeThunderbolt ('thun')
+                 0x70636920, // kAudioDeviceTransportTypePCI ('pci ')
+                 0x31333934, // kAudioDeviceTransportTypeFireWire ('1394')
+                 0x65617662, // kAudioDeviceTransportTypeAVB ('eavb')
+                 0x64707274, // kAudioDeviceTransportTypeDisplayPort ('dprt')
+                 0x68646D69, // kAudioDeviceTransportTypeHDMI ('hdmi')
+                 0x63636170, // kAudioDeviceTransportTypeContinuityCapture ('ccap')
+                 0x63637764, // kAudioDeviceTransportTypeContinuityCaptureWired ('ccwd')
+                 0x6363776C: // kAudioDeviceTransportTypeContinuityCaptureWireless ('ccwl')
+                return .wired
+            case 0x61697270: // kAudioDeviceTransportTypeAirPlay ('airp')
+                return .hdmiAirplay
+            default:
+                break
+            }
+        }
+
         if normalized.contains("airpods") {
             return .airpodsClass
         }
@@ -362,14 +420,108 @@ public struct AVFoundationRecordingMicrophoneInputProvider: RecordingMicrophoneI
         if normalized.contains("usb") {
             return .usb
         }
+        if normalizedId.contains("headphone") ||
+            normalized.contains("headset") ||
+            normalized.contains("external microphone") ||
+            normalized.contains("внешний микрофон") {
+            return .wired
+        }
         if normalized.contains("built-in") ||
             normalized.contains("built in") ||
+            normalized.contains("builtin") ||
             normalized.contains("macbook") ||
-            normalized.contains("imac") {
+            normalized.contains("imac") ||
+            normalized.contains("mac mini") ||
+            normalized.contains("mac studio") ||
+            normalized.contains("mac pro") {
             return .builtIn
         }
         return .unknown
     }
+
+    private static func lookupCoreAudioTransportType(forUID uid: String) -> UInt32? {
+        #if canImport(CoreAudio)
+        let trimmed = uid.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let deviceID = lookupCoreAudioDeviceID(forUID: trimmed),
+              deviceID != kAudioObjectUnknown
+        else {
+            return nil
+        }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var transportType: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        let status = AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &transportType)
+        guard status == noErr, size == MemoryLayout<UInt32>.size, transportType != 0 else {
+            return nil
+        }
+        return transportType
+        #else
+        return nil
+        #endif
+    }
+
+    #if canImport(CoreAudio)
+    private static func lookupCoreAudioDeviceID(forUID uid: String) -> AudioObjectID? {
+        var devicesAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var dataSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(
+            AudioObjectID(kAudioObjectSystemObject),
+            &devicesAddress,
+            0,
+            nil,
+            &dataSize
+        ) == noErr,
+            dataSize >= MemoryLayout<AudioObjectID>.size,
+            Int(dataSize) % MemoryLayout<AudioObjectID>.size == 0
+        else {
+            return nil
+        }
+        let count = Int(dataSize) / MemoryLayout<AudioObjectID>.size
+        var devices = [AudioObjectID](repeating: kAudioObjectUnknown, count: count)
+        let listStatus = devices.withUnsafeMutableBufferPointer { buffer in
+            AudioObjectGetPropertyData(
+                AudioObjectID(kAudioObjectSystemObject),
+                &devicesAddress,
+                0,
+                nil,
+                &dataSize,
+                buffer.baseAddress!
+            )
+        }
+        guard listStatus == noErr else { return nil }
+
+        var uidAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceUID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        for device in devices where device != kAudioObjectUnknown {
+            var cfUID: Unmanaged<CFString>?
+            var uidSize = UInt32(MemoryLayout.size(ofValue: cfUID))
+            let uidStatus = withUnsafeMutablePointer(to: &cfUID) { pointer in
+                AudioObjectGetPropertyData(device, &uidAddress, 0, nil, &uidSize, pointer)
+            }
+            guard uidStatus == noErr,
+                  let resolvedUID = cfUID?.takeRetainedValue() as String?
+            else {
+                continue
+            }
+            if resolvedUID == uid {
+                return device
+            }
+        }
+        return nil
+    }
+    #endif
 }
 
 public final class MicrophoneCaptureService: @unchecked Sendable {

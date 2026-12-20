@@ -553,8 +553,6 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
             directoryId: "directory-\(id)",
             directoryPath: "/tmp/directory-\(id)",
             manifestPath: "/tmp/directory-\(id)/manifest.json",
-            microphonePath: "/tmp/directory-\(id)/meeting-transcription.wav",
-            systemAudioPath: "/tmp/directory-\(id)/meeting-review.m4a",
             state: state,
             retryMode: retryMode,
             retentionDeadline: Date(timeIntervalSince1970: 2_000),

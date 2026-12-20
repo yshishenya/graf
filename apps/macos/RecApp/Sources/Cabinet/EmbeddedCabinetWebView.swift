@@ -1023,7 +1023,8 @@ public struct EmbeddedCabinetLocalRecordingRow: Codable, Equatable, Sendable {
     public static func rows(
         for items: [DesktopUploadQueueItem],
         recordingsRootURL: URL,
-        timeZone: TimeZone = .autoupdatingCurrent
+        timeZone: TimeZone = .autoupdatingCurrent,
+        offerableCleanupItemIDs: Set<String>? = nil
     ) -> [Self] {
         items.compactMap { item in
             let localDeletionPending = item.state == .terminalDeleted && item.serverCreationAttempted == false
@@ -1072,7 +1073,7 @@ public struct EmbeddedCabinetLocalRecordingRow: Codable, Equatable, Sendable {
                 }
             }
             let spaceToFreeBytes = LocalCacheCleanupCandidatePolicy.cleanupBytes(for: item)
-            let canFreeSpace = spaceToFreeBytes != nil
+            let canFreeSpace = spaceToFreeBytes != nil && (offerableCleanupItemIDs?.contains(item.id) ?? true)
             return Self(
                 id: item.id,
                 meetingId: item.meetingId ?? item.serverTruth.meetingId,

@@ -180,8 +180,6 @@ final class LocalCacheEvictionReportTests: XCTestCase {
             directoryId: "private-directory",
             directoryPath: "/tmp/private-directory",
             manifestPath: "/tmp/private-directory/manifest.json",
-            microphonePath: "metadata-only",
-            systemAudioPath: "metadata-only",
             state: .uploaded,
             retryMode: .terminal,
             retentionDeadline: now,
@@ -191,14 +189,8 @@ final class LocalCacheEvictionReportTests: XCTestCase {
             artifactProfile: ArtifactCompletenessProfile(
                 schemaVersion: LocalRecordingManifest.schemaVersion,
                 manifestPresent: true,
-                microphonePresent: false,
-                systemAudioPresent: false,
                 manifestSha256: nil,
-                microphoneSha256: nil,
-                systemAudioSha256: nil,
                 manifestSizeBytes: 1,
-                microphoneSizeBytes: 0,
-                systemAudioSizeBytes: 0,
                 durationSeconds: 1,
                 trackCompleteness: [],
                 isUploadable: false

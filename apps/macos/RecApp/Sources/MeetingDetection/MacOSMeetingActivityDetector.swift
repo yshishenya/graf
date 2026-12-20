@@ -1,38 +1,6 @@
 import Foundation
 import TwoBrainRecShared
 
-public struct MacOSAudioOwnershipLogStreamConfiguration: Equatable, Sendable {
-    public static let defaultPredicate = "((process == 'runningboardd' OR process == 'RunningBoard') AND (eventMessage CONTAINS[c] 'AudioHAL' OR composedMessage CONTAINS[c] 'AudioHAL')) OR (subsystem == 'com.apple.controlcenter' AND category == 'sensor-indicators' AND eventMessage BEGINSWITH 'Active activity attributions changed to ')"
-    public static let snapshotPredicate = "process == 'ControlCenter' AND subsystem == 'com.apple.controlcenter' AND category == 'sensor-indicators' AND eventMessage BEGINSWITH 'Active activity attributions changed to '"
-
-    public let executableURL: URL
-    public let arguments: [String]
-    public let snapshotArguments: [String]
-    public let snapshotTimeoutNanoseconds: UInt64
-    public let liveRefreshTimeoutNanoseconds: UInt64
-    public let restartDelayNanoseconds: UInt64
-
-    public init(
-        executableURL: URL = URL(fileURLWithPath: "/usr/bin/log"),
-        arguments: [String]? = nil,
-        snapshotArguments: [String]? = nil,
-        snapshotTimeoutNanoseconds: UInt64 = 3_500_000_000,
-        liveRefreshTimeoutNanoseconds: UInt64 = 300_000_000_000,
-        restartDelayNanoseconds: UInt64 = 1_000_000_000
-    ) {
-        self.executableURL = executableURL
-        self.arguments = arguments ?? [
-            "stream", "--style", "compact", "--predicate", Self.defaultPredicate,
-        ]
-        self.snapshotArguments = snapshotArguments ?? [
-            "show", "--last", "2h", "--style", "compact", "--predicate", Self.snapshotPredicate,
-        ]
-        self.snapshotTimeoutNanoseconds = snapshotTimeoutNanoseconds
-        self.liveRefreshTimeoutNanoseconds = liveRefreshTimeoutNanoseconds
-        self.restartDelayNanoseconds = restartDelayNanoseconds
-    }
-}
-
 public enum MacOSMeetingActivityDetectorOutput: Equatable, Sendable {
     case promptEligible(targetID: String, bundleID: String)
     case autoRecordEligible(targetID: String, bundleID: String)
@@ -197,6 +165,10 @@ public final class MacOSMeetingActivityDetector: @unchecked Sendable {
 
     public func reset() {
         trackedEvents.removeAll(keepingCapacity: true)
+    }
+
+    public var hasTrackedActivity: Bool {
+        !trackedEvents.isEmpty
     }
 
     public func isActive(bundleID: String) -> Bool {

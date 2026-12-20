@@ -39,22 +39,6 @@ public enum PhysicalWorkingDeviceKind: String, Codable, Sendable {
     case multiOutput = "multi_output"
     case bluetooth
     case unknown
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let value = try container.decode(String.self)
-        if value == "2brain_virtual" {
-            self = .otherVirtual
-            return
-        }
-        guard let kind = Self(rawValue: value) else {
-            throw DecodingError.dataCorruptedError(
-                in: container,
-                debugDescription: "Unknown physical working device kind"
-            )
-        }
-        self = kind
-    }
 }
 
 public enum CaptureHealthPhase: String, Codable, Sendable {
@@ -790,6 +774,8 @@ public enum SystemAudioStatusLabels {
             reason = "не удалось получить опорный звук"
         case "aec_capture_failed":
             reason = "не удалось обработать звук"
+        case "source_stopped":
+            reason = "источник звука отключился"
         default:
             reason = "запись прервалась"
         }

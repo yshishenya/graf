@@ -292,6 +292,99 @@ final class MicrophoneCaptureServiceTests: XCTestCase {
             XCTAssertEqual(evidence.health.cleanupReadiness, .blocked)
         }
     }
+
+    func testCoreAudioTransportTypeClassifiesModernAndFallbackMicrophones() {
+        // CoreAudio transport FourCCs: 'bltn', 'usb ', 'blue', 'blea', 'ccap', 'thun', 'virt', 'grup'.
+        XCTAssertEqual(
+            AVFoundationRecordingMicrophoneInputProvider.deviceClass(
+                id: "BuiltInMicrophoneDevice",
+                name: "MacBook Pro Microphone",
+                coreAudioTransportType: 0x626C746E
+            ),
+            .builtIn
+        )
+        XCTAssertEqual(
+            AVFoundationRecordingMicrophoneInputProvider.deviceClass(
+                id: "BuiltInHeadphoneInputDevice",
+                name: "External Microphone",
+                coreAudioTransportType: 0x626C746E
+            ),
+            .wired
+        )
+        XCTAssertEqual(
+            AVFoundationRecordingMicrophoneInputProvider.deviceClass(
+                id: "AppleUSBAudioEngine:Shure:MV7:123",
+                name: "Shure MV7",
+                coreAudioTransportType: 0x75736220
+            ),
+            .usb
+        )
+        XCTAssertEqual(
+            AVFoundationRecordingMicrophoneInputProvider.deviceClass(
+                id: "F0-18-98-11-22-33:input",
+                name: "WH-1000XM5",
+                coreAudioTransportType: 0x626C7565
+            ),
+            .bluetooth
+        )
+        XCTAssertEqual(
+            AVFoundationRecordingMicrophoneInputProvider.deviceClass(
+                id: "F0-18-98-AA-BB-CC:input",
+                name: "AirPods Pro",
+                coreAudioTransportType: 0x626C6561
+            ),
+            .airpodsClass
+        )
+        XCTAssertEqual(
+            AVFoundationRecordingMicrophoneInputProvider.deviceClass(
+                id: "ContinuityCaptureDevice-1",
+                name: "iPhone Microphone",
+                coreAudioTransportType: 0x63636170
+            ),
+            .wired
+        )
+        XCTAssertEqual(
+            AVFoundationRecordingMicrophoneInputProvider.deviceClass(
+                id: "ThunderboltAudio-1",
+                name: "Universal Audio Apollo",
+                coreAudioTransportType: 0x7468756E
+            ),
+            .wired
+        )
+        XCTAssertEqual(
+            AVFoundationRecordingMicrophoneInputProvider.deviceClass(
+                id: "SomeCustomDriver",
+                name: "Audio Bridge",
+                coreAudioTransportType: 0x76697274
+            ),
+            .otherVirtual
+        )
+        XCTAssertEqual(
+            AVFoundationRecordingMicrophoneInputProvider.deviceClass(
+                id: "GroupedDevice-1",
+                name: "Multi-Input Device",
+                coreAudioTransportType: 0x67727570
+            ),
+            .aggregate
+        )
+        // Fallback string classification when CoreAudio property lookup is unavailable.
+        XCTAssertEqual(
+            AVFoundationRecordingMicrophoneInputProvider.deviceClass(
+                id: "BuiltInMicrophoneDevice",
+                name: "Микрофон MacBook Air",
+                coreAudioTransportType: nil
+            ),
+            .builtIn
+        )
+        XCTAssertEqual(
+            AVFoundationRecordingMicrophoneInputProvider.deviceClass(
+                id: "ExternalMic",
+                name: "Внешний микрофон",
+                coreAudioTransportType: nil
+            ),
+            .wired
+        )
+    }
 }
 
 private func acceptedRecordingMicrophoneSelection() -> RecordingMicrophoneSelection {
