@@ -31,7 +31,10 @@ struct LocalCacheStatusCardView: View {
                     .font(.subheadline)
                     .fontWeight(.semibold)
                 Spacer()
-                Button(action: onRefresh) {
+                Button(action: {
+                    freeDiskSpaceLabel = Self.readVolumeAvailableSpaceLabel()
+                    onRefresh()
+                }) {
                     Image(systemName: "arrow.clockwise")
                         .frame(minWidth: 24, minHeight: 24)
                 }
@@ -307,6 +310,7 @@ struct LocalCachePanelView: View {
                 },
                 onCancel: { confirmPrompt = nil }
             )
+            .interactiveDismissDisabled(cleanupInProgress)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("local-cache-panel")

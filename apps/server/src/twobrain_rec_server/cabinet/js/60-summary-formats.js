@@ -1086,6 +1086,9 @@
         const payload = response.status === 204 ? null : await response.json();
         return payload;
       };
+      const focusTrigger = (returnFocus) => {
+        if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+      };
       const closeDialog = async () => {
         if (editingTemplate && !await window.GRAFSettings.prepareToLeave()) return;
         if (!(dialog instanceof HTMLDialogElement)) return;
@@ -1106,11 +1109,7 @@
               (node) => node.dataset.templateActionsId === restoreId
             )
           : null;
-        if (restoredTrigger instanceof HTMLElement) {
-          restoredTrigger.focus({ preventScroll: true });
-        } else if (restoreFallback?.isConnected) {
-          restoreFallback.focus({ preventScroll: true });
-        }
+        focusTrigger(restoredTrigger instanceof HTMLElement ? restoredTrigger : restoreFallback);
       };
       const setSections = (sections) => {
         form?.querySelectorAll('input[name="sections"]').forEach((input) => {

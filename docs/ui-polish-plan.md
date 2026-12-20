@@ -131,3 +131,11 @@
 1. На одном закоммиченном SHA после всех этапов пройти проверки Web (`build_cabinet_js.py --check`, `ruff`, `run_local_postgres_tests.sh --focused ...` + Playwright), macOS (`swift test --package-path apps/macos` + сборка `/Applications/GRAF Dev.app`), Windows (переносимые `pytest` + `ctest` + PR на `origin/master` с проверкой `macos-pr` и `windows-pr`).
 2. Прогнать свежего независимого read-only агента-ревьюера по `git diff`, этому плану, [product-gates.md](agent-guidance/product-gates.md) и [parity-matrix.md](../specs/200-windows-desktop-app/parity-matrix.md), закрыть все P1/P2 замечания.
 3. Вынести в блок «Ждет владельца» проверку на живом Windows x64 хосте (WinUI 3 / WebView2 / WASAPI / MSIX / `IFileSaveDialog`), спорные решения копирайта, слияние PR и выкладку в продакшен.
+
+---
+
+## 8. Ждет владельца (вне критериев завершения ветки)
+
+- Живая приемка Windows x64 MSIX (`WinUI 3` XAML, `WASAPI`, `WebView2` runtime, COM `IFileSaveDialog`).
+- Решения по копирайту (`GRAF` / `ГРАФ`, формулировка 8-секундного отсчета, `Выйти` / `Закрыть GRAF`).
+- Координированная выкладка сервера с обновленными клиентами macOS/Windows для перехода `POST /desktop/meetings` -> `/logout`, слияние PR и прод-деплой.

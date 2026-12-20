@@ -33,7 +33,7 @@
       {{ providers_ui.active_list(active_providers, "auth-provider-grid--recovery" if recovery_mode else "") }}
       {{ providers_ui.planned_list(planned_providers) }}
       {% elif recovery_mode %}
-      <div class="truth-copy">Внешние способы входа сейчас не настроены. Обратитесь к администратору или <a href="/login">вернитесь на экран обычного входа</a>.</div>
+      <div class="truth-copy">Внешние способы входа сейчас не настроены. Обратитесь к администратору или <a href="{{ '/login?next=' + (next_path | urlencode) if next_path else '/login' }}">вернитесь на экран обычного входа</a>.</div>
       {% endif %}
     </div>
     {% endif %}

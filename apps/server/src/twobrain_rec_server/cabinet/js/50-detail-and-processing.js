@@ -804,23 +804,29 @@
         retryFragmentRefresh();
         return false;
       }
-      const playbackContentWillReplace = Boolean(
-        currentPlayback && nextPlayback && (
-          refreshReplacement
-          || ((refreshTranscript || sharedVersionChanged)
-            && ["meetingId", "workspaceId", "mediaRevisionId", "sourceMode"].some(
-              (key) => currentPlayback.dataset?.[key] !== nextPlayback.dataset?.[key]
-            ))
-        )
-      );
       const refreshTouchesPlayback = Boolean(
         currentPlayback && nextPlayback && (refreshReplacement || refreshTranscript || sharedVersionChanged)
+      );
+      const playbackContentWillReplace = Boolean(
+        refreshTouchesPlayback && (
+          refreshReplacement
+          || (typeof currentPlayback.querySelector === "function" && !currentPlayback.querySelector("[data-playback-player]"))
+          || (typeof nextPlayback.querySelector === "function" && !nextPlayback.querySelector("[data-playback-player]"))
+          || !currentPlayback.dataset?.meetingId
+          || !currentPlayback.dataset?.mediaRevisionId
+          || ["meetingId", "workspaceId", "mediaRevisionId", "sourceMode"].some(
+            (key) => currentPlayback.dataset?.[key] !== nextPlayback.dataset?.[key]
+          )
+        )
       );
       const activeCommentDraft = playbackContentWillReplace
         && typeof currentPlayback.querySelectorAll === "function"
         && Array.from(currentPlayback.querySelectorAll(".playback-comments:not([hidden]) textarea")).some(
           (node) => typeof node.value === "string" && node.value.trim().length > 0
         );
+      const blockingDialogSelector = playbackContentWillReplace
+        ? "dialog[open]"
+        : "dialog[open]:not([data-timeline-interval-dialog])";
       const busyDialogOrForm = Boolean(
         (typeof detail.querySelector === "function"
           && detail.querySelector("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])"))
@@ -830,7 +836,7 @@
         || activeCommentDraft
         || (typeof document !== "undefined"
           && typeof document.querySelector === "function"
-          && document.querySelector("dialog[open]:not([data-timeline-interval-dialog])"))
+          && document.querySelector(blockingDialogSelector))
       );
       if (busyDialogOrForm) {
         updateSharedLinkPosition(detail);

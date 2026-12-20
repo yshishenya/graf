@@ -1258,7 +1258,7 @@ private:
         automaticSettings.Click([this](auto const&, auto const&) {
             cancelPendingSharedActivation();
             if (webCabinetReachable() && cabinet_ &&
-                cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/recording")) {
+                cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/recording").decision == graf::windows::RouteDecision::allow) {
                 openMainWindow();
                 return;
             }
@@ -2055,10 +2055,12 @@ private:
         auto account = styledButton(L"Настройки аккаунта в кабинете");
         account.Click([this](auto const&, auto const&) {
             cancelPendingSharedActivation();
-            if (cabinet_ && cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/account")) {
+            if (webCabinetReachable() && cabinet_ &&
+                cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/account").decision == graf::windows::RouteDecision::allow) {
                 if (settingsWindow_) settingsWindow_.Close();
                 window_.Activate();
             } else {
+                openMainWindow();
                 runtimeText_.Text(L"Кабинет пока не готов. Откройте настройки в главном окне.");
             }
         });
@@ -2748,22 +2750,24 @@ private:
             state == graf::windows::SessionState::recording ||
             state == graf::windows::SessionState::paused ||
             state == graf::windows::SessionState::degraded;
-        if (!activeCapture || !root_.XamlRoot()) {
+        if (!activeCapture) {
             requestExit();
             return;
         }
-        openMainWindow();
         auto fallbackNativeConfirm = [this]() {
-            if (MessageBoxW(
-                    mainWindowHandle_,
-                    L"Сейчас идет запись. Если закрыть GRAF, она остановится и сохранится на этом компьютере.",
-                    L"Остановить запись и выйти?",
-                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
-                requestExit();
-            }
+            if (quitDialogOpen_) return;
+            quitDialogOpen_ = true;
+            const bool confirmed = MessageBoxW(
+                mainWindowHandle_,
+                L"Сейчас идет запись. Если закрыть GRAF, она остановится и сохранится на этом компьютере.",
+                L"Остановить запись и выйти?",
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+            quitDialogOpen_ = false;
+            if (confirmed) requestExit();
         };
         if (quitDialogOpen_) return;
-        if (permissionDialogOpen_ || localActionDialogOpen_) {
+        openMainWindow();
+        if (!root_.XamlRoot() || permissionDialogOpen_ || localActionDialogOpen_) {
             fallbackNativeConfirm();
             return;
         }
@@ -3705,8 +3709,9 @@ private:
         compactStatus_.Symbol(paused ? Symbol::Pause : snapshot.state == graf::windows::SessionState::degraded ? Symbol::Important : Symbol::Microphone);
         if (recordingStripPause_) {
             const bool pendingPrivacy = capture_->privacyPending();
-            recordingStripPause_.Content(box_value(pendingPrivacy ? L"Подождите…" : paused ? L"Включить микрофон" : L"Выключить микрофон"));
-            setAccessible(recordingStripPause_, paused ? L"Включить микрофон" : L"Выключить микрофон");
+            const wchar_t* label = pendingPrivacy ? L"Подождите…" : paused ? L"Включить микрофон" : L"Выключить микрофон";
+            recordingStripPause_.Content(box_value(label));
+            setAccessible(recordingStripPause_, label);
             recordingStripPause_.IsEnabled(!pendingPrivacy && !degraded && (snapshot.state == graf::windows::SessionState::recording || paused));
             recordingStripPause_.Visibility(degraded ? Visibility::Collapsed : Visibility::Visible);
         }
