@@ -429,7 +429,7 @@ public:
     [[nodiscard]] static bool canRetry(const UploadCustodyItem& item) noexcept;
     [[nodiscard]] static bool isPermanentUploadReason(std::string_view reason) noexcept {
         return reason == "not_retryable" || reason == "unsupported_recording_source_kind" ||
-            reason == "invalid_recording_source_mode";
+            reason == "invalid_recording_source_mode" || reason == "recording_duration_exceeded";
     }
     [[nodiscard]] bool markNeedsAuth(std::string_view localRecordingId, std::string reason = "auth_required");
     // UI thread, only after explicit native confirmation against the current

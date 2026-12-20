@@ -2023,17 +2023,21 @@ CustodyString WebView2Host::protectedLocalRecordingsMessage() const {
         first = false;
         field("{\"id\":", item.localRecordingId); field(",\"title\":", "Запись");
         field(",\"status\":", localRecordingStatus(item));
+        bool playableDegraded = false;
+        std::optional<std::uint64_t> durationSeconds;
+        std::optional<std::uint64_t> sessionSeconds;
         if (timings && timings->rows[index]) {
             const auto& timing = *timings->rows[index];
+            playableDegraded = timing.playableDegraded;
             const auto startedAt = DesktopApiClient::formatUtcInstant<CustodyString>(timing.startedAtMs);
             if (!startedAt.empty()) {
                 field(",\"startedAt\":", startedAt);
                 field(",\"generatedTitlePrefix\":", "Запись ");
             }
-            std::optional<std::uint64_t> sessionSeconds;
             if (timing.durationMs > 0) {
-                sessionSeconds = timing.durationMs / 1000;
-                number(",\"durationSeconds\":", *sessionSeconds);
+                durationSeconds = timing.durationMs / 1000;
+                sessionSeconds = durationSeconds;
+                number(",\"durationSeconds\":", *durationSeconds);
             }
             if (!startedAt.empty() && timing.stoppedAtMs > timing.startedAtMs) {
                 const auto elapsed = timing.stoppedAtMs - timing.startedAtMs;
@@ -2041,12 +2045,17 @@ CustodyString WebView2Host::protectedLocalRecordingsMessage() const {
             }
             if (sessionSeconds) number(",\"sessionDurationSeconds\":", *sessionSeconds);
         }
-        append(",\"canOpen\":"); append(current && protectedLocalOpenAllowed(item) ? "true" : "false");
+        const bool canOpen = current && protectedLocalOpenAllowed(item);
+        const bool showsPartialDuration = playableDegraded && canOpen &&
+            durationSeconds.has_value() && sessionSeconds.has_value() &&
+            *durationSeconds < *sessionSeconds;
+        append(",\"canOpen\":"); append(canOpen ? "true" : "false");
         append(",\"canSend\":"); append(localNetworkAccountCurrent() && protectedLocalComplete_ &&
             value->canManualSend(index, localAccount_.user, localAccount_.workspace, claimable) ? "true" : "false");
         append(",\"canDelete\":"); append(protectedLocalComplete_ &&
             localNetworkAccountCurrent() && value->canLocalRemoval(index, localAccount_.user, localAccount_.workspace) ? "true" : "false");
-        append(",\"showsPartialDuration\":false,\"uploadComplete\":");
+        append(",\"showsPartialDuration\":"); append(showsPartialDuration ? "true" : "false");
+        append(",\"uploadComplete\":");
         append(item.status == UploadQueueStatus::uploaded ? "true" : "false");
         append(",\"localDeletionPending\":"); append(localDeletionIntentPending(item) ? "true" : "false");
         append(",\"deletionIsLocalOnly\":");
@@ -2218,6 +2227,28 @@ std::string WebView2Host::meetingIdOnPage(std::string_view pageUrl) {
 
 std::vector<CabinetLocalRow> WebView2Host::cabinetRows() const {
     std::vector<CabinetLocalRow> rows;
+    if (protectedLocalMode_) {
+        const auto value = protectedLocalValue_;
+        const bool current = localPlaybackDocumentCurrent(documentGeneration_, documentNonce_);
+        if (!current || !value) return rows;
+        rows.reserve(value->items().size());
+        for (std::size_t index = 0; index != value->items().size(); ++index) {
+            const auto& item = value->items()[index];
+            if (!protectedLocalActiveSession_.empty() && item.sessionId == protectedLocalActiveSession_) continue;
+            const bool claimable = protectedLocalClaimAllowed(index);
+            if ((item.ownerUserId.empty() || item.ownerWorkspaceId.empty()) && !claimable) continue;
+            if (!claimable && (std::string_view(item.ownerUserId) != localAccount_.user ||
+                std::string_view(item.ownerWorkspaceId) != localAccount_.workspace)) continue;
+            const bool canDelete = protectedLocalComplete_ && localNetworkAccountCurrent() &&
+                value->canLocalRemoval(index, localAccount_.user, localAccount_.workspace);
+            rows.push_back({
+                std::string(item.localRecordingId),
+                std::string(item.directoryId.empty() ? item.localRecordingId : item.directoryId),
+                canDelete,
+            });
+        }
+        return rows;
+    }
     rows.reserve(localRecordings_.size());
     for (const auto& row : localRecordings_) {
         rows.push_back({row.id, row.originId.empty() ? row.id : row.originId, row.canDelete});
@@ -3252,7 +3283,11 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                                         const std::filesystem::path destination(*path);
                                         if (picker->work) {
                                             picker->awaitingRetryPath = false;
-                                            (void)picker->work->retryDestination(destination);
+                                            if (picker->work->retryDestination(destination)) return;
+                                            picker->revoked = true;
+                                            picker->dismiss();
+                                            publish(*picker, ExportSaveResult::ioError);
+                                            finish(*picker);
                                             return;
                                         }
                                         picker->work = ExportSaveWorker::start(destination);

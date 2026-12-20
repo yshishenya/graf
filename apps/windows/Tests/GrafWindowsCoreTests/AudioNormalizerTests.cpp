@@ -1,6 +1,7 @@
 #include "Audio/AudioNormalizer.h"
 #include "Audio/ClockMapper.h"
 #include "Audio/RecordingAudioTimeline.h"
+#include "Audio/WasapiCaptureWorker.h"
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -289,6 +290,78 @@ void privacyResamplerBoundary() {
     }
 }
 
+void pcmDecodingAndTimelineEdgeRegressions() {
+    std::vector<float> out;
+    // Empty/null/unsupported inputs reject cleanly without leaving garbage.
+    assert(!WasapiCaptureWorker::decodePcmSamples(PcmSampleFormat::unsupported, nullptr, 4, out));
+    assert(!WasapiCaptureWorker::decodePcmSamples(PcmSampleFormat::pcm16, nullptr, 4, out));
+    assert(WasapiCaptureWorker::decodePcmSamples(PcmSampleFormat::pcm16, nullptr, 0, out) && out.empty());
+
+    // Undersized destination must reject cleanly without allocating.
+    assert(!WasapiCaptureWorker::decodePcmSamples(PcmSampleFormat::float32, &out, 1, out));
+
+    // Float32 passthrough.
+    const float floats[]{-1.0F, 0.25F, 0.5F, 1.0F};
+    out.assign(4, 0.0F);
+    assert(WasapiCaptureWorker::decodePcmSamples(PcmSampleFormat::float32, floats, 4, out));
+    assert(out.size() == 4 && std::abs(out[0] - (-1.0F)) < 1e-6F && std::abs(out[1] - 0.25F) < 1e-6F);
+
+    // Signed 16-bit PCM.
+    const std::int16_t pcm16[]{0, 16384, -32768};
+    out.assign(3, 0.0F);
+    assert(WasapiCaptureWorker::decodePcmSamples(PcmSampleFormat::pcm16, pcm16, 3, out));
+    assert(out.size() == 3 && std::abs(out[0]) < 1e-6F &&
+           std::abs(out[1] - 0.5F) < 1e-4F && std::abs(out[2] - (-1.0F)) < 1e-4F);
+
+    // Packed 24-bit little-endian PCM (0, +0.5, -1.0).
+    const std::uint8_t pcm24[]{
+        0x00, 0x00, 0x00,
+        0x00, 0x00, 0x40,
+        0x00, 0x00, 0x80,
+    };
+    out.assign(3, 0.0F);
+    assert(WasapiCaptureWorker::decodePcmSamples(PcmSampleFormat::pcm24, pcm24, 3, out));
+    assert(out.size() == 3 && std::abs(out[0]) < 1e-6F &&
+           std::abs(out[1] - 0.5F) < 1e-6F && std::abs(out[2] - (-1.0F)) < 1e-6F);
+
+    // Signed 32-bit PCM (including 24-in-32 left-justified streams).
+    const std::int32_t pcm32[]{0, 1073741824, std::numeric_limits<std::int32_t>::min()};
+    out.assign(3, 0.0F);
+    assert(WasapiCaptureWorker::decodePcmSamples(PcmSampleFormat::pcm32, pcm32, 3, out));
+    assert(out.size() == 3 && std::abs(out[0]) < 1e-6F &&
+           std::abs(out[1] - 0.5F) < 1e-6F && std::abs(out[2] - (-1.0F)) < 1e-6F);
+
+    // Deque-backed timeline must handle batches wholly preceding commonStartPts_,
+    // overlapping batches across commonStartPts_, and paused microphone intervals.
+    PassthroughAec aec;
+    RecordingAudioTimeline timeline(aec);
+    auto earlyMic = batch(0, 480);
+    earlyMic.source = AudioSource::microphone;
+    assert(timeline.push(std::move(earlyMic)));
+    auto overlapMic = batch(480, 960);
+    overlapMic.source = AudioSource::microphone;
+    overlapMic.normalizedFrameOffset = 480;
+    assert(timeline.push(std::move(overlapMic)));
+    auto sysStart = batch(960, 480);
+    sysStart.source = AudioSource::systemRender;
+    assert(timeline.push(std::move(sysStart)));
+    const auto firstBlock = timeline.takeFrames();
+    assert(firstBlock.size() == 1 && firstBlock[0].ptsFrames == 960);
+    timeline.setMicrophonePaused(true);
+    auto pausedMic = batch(1440, 480);
+    pausedMic.source = AudioSource::microphone;
+    pausedMic.normalizedFrameOffset = 1440;
+    assert(timeline.push(std::move(pausedMic)));
+    auto sysNext = batch(1440, 480);
+    sysNext.source = AudioSource::systemRender;
+    sysNext.normalizedFrameOffset = 480;
+    assert(timeline.push(std::move(sysNext)));
+    const auto pausedBlock = timeline.takeFrames();
+    assert(pausedBlock.size() == 1 && pausedBlock[0].ptsFrames == 1440);
+    assert(std::all_of(pausedBlock[0].microphone.begin(), pausedBlock[0].microphone.end(), [](float s) { return s == 0.0F; }));
+    assert(timeline.healthy());
+}
+
 void pipeline(std::uint32_t microphoneRate, int ppm, bool singleSample = false) {
     PassthroughAec aec;
     TimelineLimits limits;
@@ -352,6 +425,7 @@ int main(int argc, char** argv) {
     privacyResamplerBoundary();
     if (argc == 2 && std::string_view(argv[1]) == "--privacy-resampler") return 0;
     sourceClockRegressions();
+    pcmDecodingAndTimelineEdgeRegressions();
     for (const auto epoch : {0ULL, 113ULL, 1'000'000'113ULL}) {
         const auto whole = partitioned({882}, epoch);
         for (const auto& sizes : {std::vector<std::size_t>{441, 441},

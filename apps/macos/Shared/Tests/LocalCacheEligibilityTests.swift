@@ -430,7 +430,7 @@ final class LocalCacheEligibilityTests: XCTestCase {
 
     func testNonV5PackageKeepsLocal() {
         let decision = evaluate(
-            item: makeItem(schemaVersion: LocalRecordingManifest.legacySchemaVersion),
+            item: makeItem(schemaVersion: "local-recording-manifest.unsupported"),
             proof: makeProof(),
             facts: makeFacts(),
             proofFetchedAt: now
@@ -703,8 +703,6 @@ final class LocalCacheEligibilityTests: XCTestCase {
             localMediaRevisionId: "rev-local",
             directoryPath: "/tmp/f296-recordings/recordings-directory",
             manifestPath: "/tmp/f296-recordings/recordings-directory/manifest.json",
-            microphonePath: "metadata-only",
-            systemAudioPath: "metadata-only",
             state: state,
             failureReason: failureReason,
             retryMode: .terminal,
@@ -716,14 +714,8 @@ final class LocalCacheEligibilityTests: XCTestCase {
             artifactProfile: ArtifactCompletenessProfile(
                 schemaVersion: schemaVersion,
                 manifestPresent: true,
-                microphonePresent: false,
-                systemAudioPresent: false,
                 manifestSha256: String(repeating: "a", count: 64),
-                microphoneSha256: nil,
-                systemAudioSha256: nil,
                 manifestSizeBytes: 128,
-                microphoneSizeBytes: 0,
-                systemAudioSizeBytes: 0,
                 durationSeconds: 60,
                 trackCompleteness: [
                     UploadTrackCompleteness(

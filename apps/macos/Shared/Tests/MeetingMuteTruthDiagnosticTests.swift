@@ -54,7 +54,7 @@ final class MeetingMuteTruthDiagnosticTests: XCTestCase {
             status: .saved,
             directoryId: "dir",
             transcriptionReadiness: .ready,
-            tracks: [completeDiagnosticTrack(role: .localMic), completeDiagnosticTrack(role: .remoteSpeaker)],
+            tracks: [completeDiagnosticTrack(role: .mixedMeetingAudio), completeDiagnosticTrack(role: .reviewPlayback)],
             durationDifferenceSeconds: 0,
             privacySegments: [
                 ProductPrivacySegment(
@@ -113,14 +113,16 @@ private func completeDiagnosticTrack(role: AudioTrackRole) -> LocalRecordingTrac
         trackId: role.rawValue,
         role: role,
         status: .saved,
-        fileName: role == .localMic ? "mic.wav" : "incoming.wav",
-        format: "wav-pcm-s16le",
-        sampleRate: 16_000,
+        fileName: role == .mixedMeetingAudio ? "meeting-transcription.wav" : "meeting-review.m4a",
+        format: role == .mixedMeetingAudio ? "wav-pcm-s16le" : "m4a-aac-lc",
+        sampleRate: role == .mixedMeetingAudio ? 16_000 : 48_000,
         channelCount: 1,
-        bitsPerSample: 16,
+        bitsPerSample: role == .mixedMeetingAudio ? 16 : 0,
         durationMs: 1000,
         byteCount: 32_044,
-        frameCount: 16_000,
+        sha256: String(repeating: "a", count: 64),
+        frameCount: role == .mixedMeetingAudio ? 16_000 : 48_000,
+        aacPresentationFrameDelta: role == .reviewPlayback ? 0 : nil,
         timelineStartMs: 0,
         timelineAligned: true
     )

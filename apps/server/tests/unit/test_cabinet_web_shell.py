@@ -307,7 +307,7 @@ def _deletion_report() -> DeletionVerificationReport:
             LocalPurgeTask(
                 task_id=uuid4(),
                 meeting_id=uuid4(),
-                task_type=LocalPurgeTaskType.PURGE_LOCAL_EXPORTS,
+                task_type=LocalPurgeTaskType.PURGE_LOCAL_BUFFERS,
                 state=LocalPurgeTaskState.ACKNOWLEDGED,
                 safe_reason="local_buffers_purged",
                 expires_at=expires_at,
@@ -315,7 +315,7 @@ def _deletion_report() -> DeletionVerificationReport:
             LocalPurgeTask(
                 task_id=uuid4(),
                 meeting_id=uuid4(),
-                task_type=LocalPurgeTaskType.CONFIRM_LOCAL_EXPIRY,
+                task_type=LocalPurgeTaskType.PURGE_LOCAL_BUFFERS,
                 state=LocalPurgeTaskState.UNREACHABLE,
                 safe_reason="device_unreachable",
                 expires_at=expires_at,

@@ -16,7 +16,7 @@ final class RecordingDeletionPurgeAcceptanceTests: XCTestCase {
         _ = try await service.acknowledgePendingLocalPurgeTasks()
         let first = await client.acknowledgements
         XCTAssertEqual(first.map(\.state), [.failed, .acknowledged])
-        XCTAssertTrue(FileManager.default.fileExists(atPath: protected.microphonePath))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: protected.transcriptionAudioPath))
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.items[1].directoryPath))
         let saved = try service.loadItems()
         XCTAssertNotEqual(saved[0].state, .terminalDeleted)
@@ -35,7 +35,7 @@ final class RecordingDeletionPurgeAcceptanceTests: XCTestCase {
         let fixture = try PurgeAcceptanceFixture(count: 2)
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let neighbor = fixture.items[1]
-        let neighborAudioBefore = try Data(contentsOf: URL(fileURLWithPath: neighbor.microphonePath))
+        let neighborAudioBefore = try Data(contentsOf: URL(fileURLWithPath: neighbor.transcriptionAudioPath))
 
         // Corrupt item 0 to point at neighbor directory inside recordingsRoot.
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
@@ -43,8 +43,6 @@ final class RecordingDeletionPurgeAcceptanceTests: XCTestCase {
         var doc = try decoder.decode(DesktopUploadQueueDocument.self, from: Data(contentsOf: fixture.file))
         doc.items[0].directoryPath = neighbor.directoryPath
         doc.items[0].manifestPath = neighbor.manifestPath
-        doc.items[0].microphonePath = neighbor.microphonePath
-        doc.items[0].systemAudioPath = neighbor.systemAudioPath
         try encoder.encode(doc).write(to: fixture.file)
 
         let tasks = [try PurgeAcceptanceFixture.task(meetingID: XCTUnwrap(fixture.items[0].meetingId))]
@@ -53,14 +51,12 @@ final class RecordingDeletionPurgeAcceptanceTests: XCTestCase {
         _ = try await service.acknowledgePendingLocalPurgeTasks()
         let firstAck = await client.acknowledgements.last
         XCTAssertEqual(firstAck?.state, .failed)
-        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: neighbor.microphonePath)), neighborAudioBefore)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: neighbor.transcriptionAudioPath)), neighborAudioBefore)
         XCTAssertTrue(FileManager.default.fileExists(atPath: neighbor.manifestPath))
 
         // Also corrupt item 0 to point at a missing directory name that does not match directoryId.
         doc.items[0].directoryPath = fixture.root.appendingPathComponent("missing-wrong-dir").path
         doc.items[0].manifestPath = fixture.root.appendingPathComponent("missing-wrong-dir/manifest.json").path
-        doc.items[0].microphonePath = fixture.root.appendingPathComponent("missing-wrong-dir/meeting-transcription.wav").path
-        doc.items[0].systemAudioPath = fixture.root.appendingPathComponent("missing-wrong-dir/meeting-review.m4a").path
         try encoder.encode(doc).write(to: fixture.file)
 
         let secondClient = PurgeAcceptanceClient(tasks: tasks)
@@ -107,9 +103,9 @@ final class RecordingDeletionPurgeAcceptanceTests: XCTestCase {
         let bytes = Data("synthetic protected audio".utf8)
         let externalFile = outside.appendingPathComponent("audio.wav")
         try bytes.write(to: externalFile)
-        let microphone = fixture.items[0].microphonePath
-        try FileManager.default.removeItem(atPath: microphone)
-        try FileManager.default.createSymbolicLink(atPath: microphone, withDestinationPath: externalFile.path)
+        let transcriptionPath = fixture.items[0].transcriptionAudioPath
+        try FileManager.default.removeItem(atPath: transcriptionPath)
+        try FileManager.default.createSymbolicLink(atPath: transcriptionPath, withDestinationPath: externalFile.path)
         let missing = try PurgeAcceptanceFixture.task(meetingID: UUID().uuidString)
         let client = PurgeAcceptanceClient(tasks: try fixture.tasks() + [missing])
         _ = try await fixture.service(client).acknowledgePendingLocalPurgeTasks()
@@ -137,7 +133,7 @@ final class RecordingDeletionPurgeAcceptanceTests: XCTestCase {
         await gate.release()
         let result = try await pending.value
         XCTAssertTrue(result.isEmpty)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.items[0].microphonePath))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.items[0].transcriptionAudioPath))
         let acknowledgements = await client.acknowledgements
         XCTAssertTrue(acknowledgements.isEmpty)
         XCTAssertThrowsError(try service.localPlaybackURL(itemId: fixture.items[0].id))
@@ -192,14 +188,12 @@ private struct PurgeAcceptanceFixture {
             item.serverCreationAttempted = true
             item.directoryPath = folder.path
             item.manifestPath = folder.appendingPathComponent("manifest.json").path
-            item.microphonePath = folder.appendingPathComponent("meeting-transcription.wav").path
-            item.systemAudioPath = folder.appendingPathComponent("meeting-review.m4a").path
             item.artifactProfile.trackCompleteness = [
                 UploadTrackCompleteness(transportRole: .manifest, fileName: "manifest.json", present: true, byteCount: 23, sha256: nil, durationSeconds: 1),
                 UploadTrackCompleteness(transportRole: .media, fileName: "meeting-transcription.wav", present: true, byteCount: 23, sha256: nil, durationSeconds: 1),
                 UploadTrackCompleteness(transportRole: .playback, fileName: "meeting-review.m4a", present: true, byteCount: 23, sha256: nil, durationSeconds: 1)
             ]
-            for path in [item.microphonePath, item.systemAudioPath] {
+            for path in [item.transcriptionAudioPath, item.reviewAudioPath] {
                 try Data("synthetic purge fixture".utf8).write(to: URL(fileURLWithPath: path))
             }
             let manifestService = LocalRecordingManifestService()
@@ -216,7 +210,7 @@ private struct PurgeAcceptanceFixture {
                 let permissions = SystemAudioPermissionSnapshot(microphone: .granted,
                     systemAudio: .granted, evaluatedAt: startedAt)
                 let audio = Data(repeating: 1, count: 512)
-                for path in [item.microphonePath, item.systemAudioPath] {
+                for path in [item.transcriptionAudioPath, item.reviewAudioPath] {
                     try audio.write(to: URL(fileURLWithPath: path))
                 }
                 let tracks = active.tracks.map { track in

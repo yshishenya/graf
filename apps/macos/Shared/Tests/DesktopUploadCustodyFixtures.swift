@@ -9,14 +9,8 @@ func custodyFixtureProfile(
     ArtifactCompletenessProfile(
         schemaVersion: LocalRecordingManifest.schemaVersion,
         manifestPresent: true,
-        microphonePresent: false,
-        systemAudioPresent: false,
         manifestSha256: String(repeating: "a", count: 64),
-        microphoneSha256: nil,
-        systemAudioSha256: nil,
         manifestSizeBytes: 128,
-        microphoneSizeBytes: 0,
-        systemAudioSizeBytes: 0,
         durationSeconds: durationSeconds,
         trackCompleteness: [
             UploadTrackCompleteness(transportRole: .manifest, fileName: "manifest.json", present: true, byteCount: 128, sha256: String(repeating: "a", count: 64)),
@@ -46,8 +40,6 @@ func custodyFixtureQueueItem(
         localMediaRevisionId: "\(id)-directory--initial",
         directoryPath: "/redacted/\(id)",
         manifestPath: "/redacted/\(id)/manifest.json",
-        microphonePath: "/redacted/\(id)/meeting-transcription.wav",
-        systemAudioPath: "/redacted/\(id)/meeting-review.m4a",
         state: state,
         failureCategory: failureCategory,
         failureReason: failureReason,

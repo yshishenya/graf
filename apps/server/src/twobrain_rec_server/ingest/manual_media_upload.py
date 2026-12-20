@@ -102,146 +102,145 @@ async def accept_manual_media_upload(
     temporal_client: object | None,
     archive_audio: bool = True,
 ) -> ManualMediaUploadResult:
-    if file.byte_length == 0:
-        file.stream.close()
-        raise ProblemDetail(
-            status=400, code="empty_media_upload", title="Uploaded media file is empty"
-        )
-    if file.byte_length > settings.max_upload_part_bytes:
-        file.stream.close()
-        raise ProblemDetail(
-            status=413, code="upload_part_bytes_exceeded", title="Upload part byte limit exceeded"
-        )
-    if not archive_audio and (not settings.processing_enabled or db is None):
-        file.stream.close()
-        raise ProblemDetail(
-            status=503,
-            code="transient_processing_unavailable",
-            title="Processing without stored audio is unavailable",
-        )
-    if not (
-        settings.playback_normalization_enabled
-        and settings.playback_normalization_automatic_dispatch_enabled
-    ):
-        file.stream.close()
-        raise ProblemDetail(
-            status=503,
-            code="manual_media_preparation_unavailable",
-            title="Подготовка записи временно недоступна",
-            detail="Попробуйте загрузить запись позже.",
-        )
-
-    media_sha256 = file.sha256
-    recording_id = local_recording_id or f"manual-upload-{media_sha256[:32]}"
-    media_revision_id = f"{recording_id}--manual"
-    display_title = _display_title_from_upload(title=title, filename=filename)
-    cleaned_title = title.strip() if title is not None else ""
-    display_title_source = (
-        "upload_provided"
-        if cleaned_title
-        else "file_name_derived"
-        if display_title is not None
-        else "generic"
-    )
-    manifest_bytes = _manifest_bytes(
-        duration_seconds=duration_seconds,
-        media_sha256=media_sha256,
-        media_byte_length=file.byte_length,
-        content_type=content_type,
-    )
-    manifest_sha256 = sha256(manifest_bytes).hexdigest()
-    manifest = _track_descriptor(
-        track_role=TrackRole.MANIFEST,
-        byte_length=len(manifest_bytes),
-        content_sha256=manifest_sha256,
-        codec="application/json",
-        duration_seconds=duration_seconds,
-    )
-    media = _track_descriptor(
-        track_role=TrackRole.MEDIA,
-        byte_length=file.byte_length,
-        content_sha256=media_sha256,
-        codec=content_type,
-        duration_seconds=duration_seconds,
-    )
-
     try:
-        meeting = await create_or_get_meeting(
-            settings=settings,
-            tenant_scope=tenant_scope,
-            db=db,
-            local_recording_id=recording_id,
-            local_media_revision_id=media_revision_id,
-            duration_seconds=duration_seconds,
-            title=display_title,
-            title_source=display_title_source,
-            media_revision_source_kind=MediaRevisionSourceKind.MANUAL_UPLOAD,
-        )
-        calendar_context = (
-            await ensure_manual_upload_calendar_skip(
-                db,
-                tenant_scope,
-                meeting=meeting,
+        if file.byte_length == 0:
+            raise ProblemDetail(
+                status=400, code="empty_media_upload", title="Uploaded media file is empty"
             )
-            if db is not None
-            else None
+        if file.byte_length > settings.max_upload_part_bytes:
+            raise ProblemDetail(
+                status=413, code="upload_part_bytes_exceeded", title="Upload part byte limit exceeded"
+            )
+        if not archive_audio and (not settings.processing_enabled or db is None):
+            raise ProblemDetail(
+                status=503,
+                code="transient_processing_unavailable",
+                title="Processing without stored audio is unavailable",
+            )
+        if not (
+            settings.playback_normalization_enabled
+            and settings.playback_normalization_automatic_dispatch_enabled
+        ):
+            raise ProblemDetail(
+                status=503,
+                code="manual_media_preparation_unavailable",
+                title="Подготовка записи временно недоступна",
+                detail="Попробуйте загрузить запись позже.",
+            )
+
+        media_sha256 = file.sha256
+        recording_id = local_recording_id or f"manual-upload-{media_sha256[:32]}"
+        media_revision_id = f"{recording_id}--manual"
+        display_title = _display_title_from_upload(title=title, filename=filename)
+        cleaned_title = title.strip() if title is not None else ""
+        display_title_source = (
+            "upload_provided"
+            if cleaned_title
+            else "file_name_derived"
+            if display_title is not None
+            else "generic"
         )
-        session = await create_upload_session(
-            settings=settings,
-            tenant_scope=tenant_scope,
-            db=db,
-            meeting_id=meeting.id,
-            expected_track_roles=[TrackRole.MANIFEST, TrackRole.MEDIA],
-            expected_track_sizes={
-                TrackRole.MANIFEST: len(manifest_bytes),
-                TrackRole.MEDIA: file.byte_length,
-            },
-            idempotency_key=f"manual-upload-{recording_id}",
+        manifest_bytes = _manifest_bytes(
+            duration_seconds=duration_seconds,
+            media_sha256=media_sha256,
+            media_byte_length=file.byte_length,
+            content_type=content_type,
         )
-        await accept_part(
-            settings=settings,
-            tenant_scope=tenant_scope,
-            db=db,
-            storage=storage,
-            session_id=session.id,
+        manifest_sha256 = sha256(manifest_bytes).hexdigest()
+        manifest = _track_descriptor(
             track_role=TrackRole.MANIFEST,
-            part_number=0,
-            byte_offset=0,
-            content_sha256=manifest.sha256,
-            data=manifest_bytes,
+            byte_length=len(manifest_bytes),
+            content_sha256=manifest_sha256,
+            codec="application/json",
+            duration_seconds=duration_seconds,
         )
-        await accept_part(
-            settings=settings,
-            tenant_scope=tenant_scope,
-            db=db,
-            storage=storage,
-            session_id=session.id,
+        media = _track_descriptor(
             track_role=TrackRole.MEDIA,
-            part_number=0,
-            byte_offset=0,
-            content_sha256=media.sha256,
-            data=file,
+            byte_length=file.byte_length,
+            content_sha256=media_sha256,
+            codec=content_type,
+            duration_seconds=duration_seconds,
         )
-        meeting, session = await finalize_upload(
-            settings=settings,
-            tenant_scope=tenant_scope,
-            db=db,
-            session_id=session.id,
-            manifest_sha256=manifest.sha256,
-            tracks=[manifest, media],
-            storage=storage,
-            archive_audio=archive_audio,
-            processing_requested=settings.processing_enabled,
-        )
-        if db is not None:
-            await db.commit()
-    except IngestLimitViolation as exc:
-        raise ProblemDetail(
-            status=413,
-            code=exc.code,
-            title="Ingest limit exceeded",
-            detail=f"{exc.limit_name}={exc.limit_value}, actual={exc.actual_value}",
-        ) from exc
+
+        try:
+            meeting = await create_or_get_meeting(
+                settings=settings,
+                tenant_scope=tenant_scope,
+                db=db,
+                local_recording_id=recording_id,
+                local_media_revision_id=media_revision_id,
+                duration_seconds=duration_seconds,
+                title=display_title,
+                title_source=display_title_source,
+                media_revision_source_kind=MediaRevisionSourceKind.MANUAL_UPLOAD,
+            )
+            calendar_context = (
+                await ensure_manual_upload_calendar_skip(
+                    db,
+                    tenant_scope,
+                    meeting=meeting,
+                )
+                if db is not None
+                else None
+            )
+            session = await create_upload_session(
+                settings=settings,
+                tenant_scope=tenant_scope,
+                db=db,
+                meeting_id=meeting.id,
+                expected_track_roles=[TrackRole.MANIFEST, TrackRole.MEDIA],
+                expected_track_sizes={
+                    TrackRole.MANIFEST: len(manifest_bytes),
+                    TrackRole.MEDIA: file.byte_length,
+                },
+                idempotency_key=f"manual-upload-{recording_id}",
+            )
+            await accept_part(
+                settings=settings,
+                tenant_scope=tenant_scope,
+                db=db,
+                storage=storage,
+                session_id=session.id,
+                track_role=TrackRole.MANIFEST,
+                part_number=0,
+                byte_offset=0,
+                content_sha256=manifest.sha256,
+                data=manifest_bytes,
+            )
+            await accept_part(
+                settings=settings,
+                tenant_scope=tenant_scope,
+                db=db,
+                storage=storage,
+                session_id=session.id,
+                track_role=TrackRole.MEDIA,
+                part_number=0,
+                byte_offset=0,
+                content_sha256=media.sha256,
+                data=file,
+            )
+            meeting, session = await finalize_upload(
+                settings=settings,
+                tenant_scope=tenant_scope,
+                db=db,
+                session_id=session.id,
+                manifest_sha256=manifest.sha256,
+                tracks=[manifest, media],
+                storage=storage,
+                archive_audio=archive_audio,
+                processing_requested=settings.processing_enabled,
+            )
+            if db is not None:
+                await db.commit()
+        except IngestLimitViolation as exc:
+            raise ProblemDetail(
+                status=413,
+                code=exc.code,
+                title="Ingest limit exceeded",
+                detail=f"{exc.limit_name}={exc.limit_value}, actual={exc.actual_value}",
+            ) from exc
+    finally:
+        file.stream.close()
 
     await dispatch_normalization_after_accepted_commit(
         db=db,

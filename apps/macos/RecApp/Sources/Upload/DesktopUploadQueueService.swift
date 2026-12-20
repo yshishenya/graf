@@ -67,7 +67,7 @@ private extension LocalRecordingManifest {
     private static func isUploadSafeFailure(_ reason: LocalRecordingFailureReason) -> Bool {
         switch reason {
         case .none, .emptyRequiredTrack, .formatNotReady, .timelineMisaligned,
-             .silentInput, .noFrames, .stoppedBeforeFrames, .historicalPackage:
+             .silentInput, .noFrames, .stoppedBeforeFrames:
             return true
         case .directoryUnavailable, .writeFailed, .finalizationFailed,
              .permissionDenied, .scopeUnavailable, .protectedAudioBlocked, .captureFailed,
@@ -101,7 +101,7 @@ private extension LocalRecordingTrack {
     private static func isUploadSafeFailure(_ reason: LocalRecordingFailureReason) -> Bool {
         switch reason {
         case .none, .emptyRequiredTrack, .formatNotReady, .timelineMisaligned,
-             .silentInput, .noFrames, .stoppedBeforeFrames, .historicalPackage:
+             .silentInput, .noFrames, .stoppedBeforeFrames:
             return true
         case .directoryUnavailable, .writeFailed, .finalizationFailed,
              .permissionDenied, .scopeUnavailable, .protectedAudioBlocked, .captureFailed,
@@ -713,7 +713,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
                 document.updatedAt = clock()
                 try saveDocumentOnQueue(document)
             }
-            return document.items.map { normalizeRetiredItem($0, in: document, now: clock()) }
+            return document.items
                 .filter { !isShortRecordingDiscarded($0) }.sortedForDisplay()
         }
     }
@@ -757,7 +757,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             document.items = document.items.sortedForDisplay()
             document.updatedAt = now
             try saveDocumentOnQueue(document)
-            return normalizeRetiredItem(savedItem, in: document, now: now)
+            return savedItem
         }
     }
 
@@ -797,7 +797,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             document.items = document.items.sortedForDisplay()
             document.updatedAt = now
             try saveDocumentOnQueue(document)
-            return normalizeRetiredItem(item, in: document, now: now)
+            return item
         }
     }
 
@@ -840,7 +840,6 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
     @discardableResult
     public func retry(itemId: String) throws -> DesktopUploadQueueItem {
         try updateItem(itemId: itemId) { item, now in
-            guard !item.hasUnsupportedRecordingSource else { return item.retiringUnsupportedUpload(at: now) }
             guard !item.lifecycleBlocksContent else { return item }
             guard RecordingStartAcceptanceGate.allows(item) else {
                 return Self.refusingUnacceptedStart(item, now: now)
@@ -1223,17 +1222,22 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         item: DesktopUploadQueueItem,
         task: DesktopLocalPurgeTask
     ) -> Bool {
-        // A partial recording's WAV is the only transcription-grade copy of the
-        // preserved prefix. Server-initiated local purge is a different path
-        // from F296 cache eviction and must respect the same guard.
-        guard item.partialContinuity != true else {
-            return false
-        }
         guard reconciliation.serverTruth.meetingId == task.meetingId else {
             return false
         }
-        if reconciliation.conflictState == .serverMeetingDeleted {
+        let deletionState = reconciliation.serverTruth.deletionState?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        if reconciliation.conflictState == .serverMeetingDeleted ||
+            item.hasConfirmedDeletion ||
+            deletionState == "deleted" ||
+            deletionState == "deleting" {
             return true
+        }
+        // While the meeting remains live on the server, a partial recording's WAV
+        // is the only transcription-grade copy of the preserved prefix.
+        guard item.partialContinuity != true else {
+            return false
         }
         if item.state == .uploaded && reconciliation.conflictState == .none {
             return true
@@ -1296,12 +1300,6 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         if candidates.allSatisfy(hasVerifiedDeletedLocalArtifacts) {
             return .deleted
         }
-        if candidates.allSatisfy(Self.localArtifactsTombstoned) {
-            return .tombstoned
-        }
-        if candidates.allSatisfy(Self.localArtifactsCryptographicallyUnrecoverable) {
-            return .cryptographicallyUnrecoverable
-        }
         return .failed
     }
 
@@ -1316,7 +1314,12 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
 
     private func isShortRecordingDiscarded(_ item: DesktopUploadQueueItem) -> Bool {
         let directoryManifest = URL(fileURLWithPath: item.directoryPath).appendingPathComponent("manifest.json")
-        return [directoryManifest, URL(fileURLWithPath: item.manifestPath)].contains {
+        let itemManifest = URL(fileURLWithPath: item.manifestPath)
+        var candidates = [directoryManifest]
+        if itemManifest.standardizedFileURL.path != directoryManifest.standardizedFileURL.path {
+            candidates.append(itemManifest)
+        }
+        return candidates.contains {
             (try? manifestService.read(from: $0))?.shortRecordingDiscarded == true
         }
     }
@@ -1348,7 +1351,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         }
         let matching = document.items.filter {
             $0.id == id || $0.directoryId == manifest.directoryId || $0.sessionId == manifest.sessionId ||
-                [$0.directoryPath, $0.manifestPath, $0.microphonePath, $0.systemAudioPath,
+                [$0.directoryPath, $0.manifestPath,
                  $0.transcriptionAudioPath, $0.reviewAudioPath].contains { path in
                     !path.isEmpty && path != "metadata-only" &&
                         (matchesPath(path, directory) || Self.isInsideRecordingsRoot(path, rootURL: directory))
@@ -1357,10 +1360,6 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         guard matching.count <= 1, matching.allSatisfy({ item in
             item.id == id && item.sessionId == manifest.sessionId && item.directoryId == manifest.directoryId &&
                 matchesPath(item.directoryPath, directory) && matchesPath(item.manifestPath, manifestURL) &&
-                ((item.microphonePath == "metadata-only" && item.systemAudioPath == "metadata-only") ||
-                 // Older v5 queue entries stored these unused paths. Keep their cleanup readable.
-                 (matchesPath(item.microphonePath, directory.appendingPathComponent("mic.wav")) &&
-                  matchesPath(item.systemAudioPath, directory.appendingPathComponent("incoming.wav")))) &&
                 item.state == .saving && item.attemptCount == 0 && item.serverCreationAttempted == false &&
                 item.meetingId == nil && item.mediaRevisionId == nil && item.uploadSessionId == nil &&
                 item.serverTruth == ServerTruthFingerprint() && item.retryRecords.isEmpty &&
@@ -1444,8 +1443,6 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         var artifactFileURLs: [URL] = []
         var seen = Set<String>()
         let candidatePaths = Self.localArtifactFiles(for: item) + [
-            item.microphonePath,
-            item.systemAudioPath,
             item.transcriptionAudioPath,
             item.reviewAudioPath,
             directoryURL.appendingPathComponent("meeting-transcription.partial.wav").path,
@@ -1554,19 +1551,6 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         return paths.allSatisfy { !FileManager.default.fileExists(atPath: $0) }
     }
 
-    private static func localArtifactsTombstoned(for item: DesktopUploadQueueItem) -> Bool {
-        guard !localArtifactFiles(for: item).contains(where: { FileManager.default.fileExists(atPath: $0) }) else {
-            return false
-        }
-        return localPurgeTombstonePaths(for: item).contains { FileManager.default.fileExists(atPath: $0) }
-    }
-
-    private static func localArtifactsCryptographicallyUnrecoverable(for item: DesktopUploadQueueItem) -> Bool {
-        item.retentionDecision.decision == .terminalDeleted &&
-            !item.retentionDecision.localArtifactsRetained &&
-            !localArtifactFiles(for: item).contains(where: { FileManager.default.fileExists(atPath: $0) })
-    }
-
     private static func localArtifactPaths(for item: DesktopUploadQueueItem) -> [String] {
         [item.directoryPath] + localArtifactFiles(for: item)
     }
@@ -1574,19 +1558,9 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
     private static func localArtifactFiles(for item: DesktopUploadQueueItem) -> [String] {
         let roles = Set(item.artifactProfile.trackCompleteness.map(\.transportRole))
         var files = [item.manifestPath]
-        if roles.contains(.microphone) { files.append(item.microphonePath) }
-        if roles.contains(.system) { files.append(item.systemAudioPath) }
         if roles.contains(.media) { files.append(item.transcriptionAudioPath) }
         if roles.contains(.playback) { files.append(item.reviewAudioPath) }
         return files.filter { !$0.isEmpty && $0 != "metadata-only" }
-    }
-
-    private static func localPurgeTombstonePaths(for item: DesktopUploadQueueItem) -> [String] {
-        let directoryURL = URL(fileURLWithPath: item.directoryPath)
-        return [
-            directoryURL.appendingPathComponent(".2brain-local-purge-tombstone.json").path,
-            directoryURL.deletingLastPathComponent().appendingPathComponent("\(directoryURL.lastPathComponent).purged").path
-        ]
     }
 
 
@@ -1972,12 +1946,11 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             // Some reconciliation paths assign fields directly rather than withTransition.
             let fenced = !current.lifecycleAccessAvailable || current.deletionOperation?.blocksContent == true ||
                 (current.hasConfirmedDeletion && !proposed.hasConfirmedDeletion) ? current : proposed
-            let updated = normalizeRetiredItem(fenced, in: document, now: now)
-            document.items[index] = updated
+            document.items[index] = fenced
             document.items = document.items.sortedForDisplay()
             document.updatedAt = now
             try saveDocumentOnQueue(document)
-            return updated
+            return fenced
         }
     }
 
@@ -1989,23 +1962,21 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         calendarContextEventId: String? = nil,
         calendarMatchAttemptId: String? = nil
     ) throws -> DesktopUploadQueueItem {
-        guard manifest.shortRecordingDiscarded != true,
-              (try? manifestService.read(from: directoryURL.appendingPathComponent("manifest.json")))?.shortRecordingDiscarded != true else {
+        guard manifest.shortRecordingDiscarded != true else {
             throw DesktopUploadQueueServiceError.shortRecordingDiscarded
         }
         let manifestURL = directoryURL.appendingPathComponent(manifest.manifestFileName)
-        let microphoneURL = directoryURL.appendingPathComponent("mic.wav")
-        let systemAudioURL = directoryURL.appendingPathComponent("incoming.wav")
-        let transcriptionURL = directoryURL.appendingPathComponent("meeting-transcription.wav")
         guard FileManager.default.fileExists(atPath: manifestURL.path) else {
             throw DesktopUploadQueueServiceError.manifestMissing(manifestURL)
         }
+        if (try? manifestService.read(from: manifestURL))?.shortRecordingDiscarded == true {
+            throw DesktopUploadQueueServiceError.shortRecordingDiscarded
+        }
+        let transcriptionURL = directoryURL.appendingPathComponent("meeting-transcription.wav")
 
         var profile = Self.artifactProfile(
             manifest: manifest,
             manifestURL: manifestURL,
-            microphoneURL: microphoneURL,
-            systemAudioURL: systemAudioURL,
             reviewAudioURL: directoryURL.appendingPathComponent("meeting-review.m4a"),
             transcriptionURL: transcriptionURL
         )
@@ -2042,10 +2013,6 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             localMediaRevisionId: DesktopUploadQueueItem.initialMediaRevisionId(directoryId: manifest.directoryId),
             directoryPath: directoryURL.path,
             manifestPath: manifestURL.path,
-            // Required decoder fields survive for old queues, but new packages
-            // never claim to produce separate microphone/system files.
-            microphonePath: manifest.isV5Package ? "metadata-only" : microphoneURL.path,
-            systemAudioPath: manifest.isV5Package ? "metadata-only" : systemAudioURL.path,
             state: state,
             failureCategory: failureCategory,
             failureReason: profile.isUploadable ? nil : Self.blockedFailureReason(
@@ -2202,82 +2169,18 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
     public static func artifactProfile(
         manifest: LocalRecordingManifest,
         manifestURL: URL,
-        microphoneURL: URL,
-        systemAudioURL: URL,
         reviewAudioURL: URL? = nil,
         transcriptionURL: URL? = nil
     ) -> ArtifactCompletenessProfile {
         let manifestSize = fileSize(manifestURL)
-        let microphoneSize = fileSize(microphoneURL)
-        let systemAudioSize = fileSize(systemAudioURL)
         let reviewAudio = reviewAudioURL.flatMap(reviewAudioArtifact)
-        let sessionDurationSeconds = max(
-            1,
-            Int(ceil(Double(max(0, manifest.stoppedAt.timeIntervalSince(manifest.startedAt)))))
+        let sessionDurationSeconds = min(
+            LocalRecordingManifest.maximumRecordingDurationSeconds,
+            max(
+                1,
+                Int(ceil(Double(max(0, manifest.stoppedAt.timeIntervalSince(manifest.startedAt)))))
+            )
         )
-        if manifest.isV5Package {
-            let mediaURL = transcriptionURL ?? manifestURL
-                .deletingLastPathComponent()
-                .appendingPathComponent("meeting-transcription.wav")
-            let mediaAudio = transcriptionAudioArtifact(mediaURL)
-            let manifestTrack = UploadTrackCompleteness(
-                transportRole: .manifest,
-                fileName: "manifest.json",
-                present: manifestSize > 0,
-                byteCount: manifestSize,
-                sha256: sha256Hex(url: manifestURL),
-                durationSeconds: 1
-            )
-            let mediaTrack = UploadTrackCompleteness(
-                transportRole: .media,
-                fileName: "meeting-transcription.wav",
-                present: mediaAudio != nil,
-                byteCount: mediaAudio?.byteCount ?? fileSize(mediaURL),
-                sha256: mediaAudio?.sha256,
-                durationSeconds: mediaAudio?.durationSeconds ?? sessionDurationSeconds
-            )
-            let playbackTrack = UploadTrackCompleteness(
-                transportRole: .playback,
-                fileName: "meeting-review.m4a",
-                present: reviewAudio != nil,
-                byteCount: reviewAudio?.byteCount ?? (reviewAudioURL.map(fileSize) ?? 0),
-                sha256: reviewAudio?.sha256,
-                durationSeconds: reviewAudio?.durationSeconds ?? sessionDurationSeconds
-            )
-            let tracks = [manifestTrack, mediaTrack, playbackTrack]
-            let manifestTracksByRole = Dictionary(
-                uniqueKeysWithValues: manifest.tracks.map { ($0.role, $0) }
-            )
-            let integrityMatches =
-                manifestTracksByRole[.mixedMeetingAudio]?.byteCount == mediaTrack.byteCount &&
-                manifestTracksByRole[.mixedMeetingAudio]?.sha256 == mediaTrack.sha256 &&
-                manifestTracksByRole[.reviewPlayback]?.byteCount == playbackTrack.byteCount &&
-                manifestTracksByRole[.reviewPlayback]?.sha256 == playbackTrack.sha256
-            let uploadable = manifest.isServerUploadEligible &&
-                (manifest.isComplete || manifest.partialContinuity == true) &&
-                integrityMatches &&
-                tracks.allSatisfy(\.uploadable)
-            let savedDurationSeconds = max(
-                mediaAudio?.durationSeconds ?? 0,
-                reviewAudio?.durationSeconds ?? 0
-            )
-            return ArtifactCompletenessProfile(
-                schemaVersion: manifest.schemaVersion,
-                manifestPresent: manifestTrack.present,
-                microphonePresent: false,
-                systemAudioPresent: false,
-                manifestSha256: manifestTrack.sha256,
-                microphoneSha256: nil,
-                systemAudioSha256: nil,
-                manifestSizeBytes: manifestSize,
-                microphoneSizeBytes: 0,
-                systemAudioSizeBytes: 0,
-                durationSeconds: savedDurationSeconds,
-                trackCompleteness: tracks,
-                isUploadable: uploadable,
-                qualityWarningReason: uploadable ? Self.qualityWarningReason(for: manifest) : nil
-            )
-        }
         let manifestTrack = UploadTrackCompleteness(
             transportRole: .manifest,
             fileName: "manifest.json",
@@ -2286,50 +2189,61 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             sha256: sha256Hex(url: manifestURL),
             durationSeconds: 1
         )
-        let microphoneTrack = UploadTrackCompleteness(
-            transportRole: .microphone,
-            fileName: "mic.wav",
-            present: microphoneSize > 44,
-            byteCount: microphoneSize,
-            sha256: sha256Hex(url: microphoneURL),
-            durationSeconds: sessionDurationSeconds
-        )
-        let systemTrack = UploadTrackCompleteness(
-            transportRole: .system,
-            fileName: "incoming.wav",
-            present: systemAudioSize > 44,
-            byteCount: systemAudioSize,
-            sha256: sha256Hex(url: systemAudioURL),
-            durationSeconds: sessionDurationSeconds
-        )
-        var tracks = [microphoneTrack, systemTrack, manifestTrack]
-        if let reviewAudio {
-            tracks.append(UploadTrackCompleteness(
-                transportRole: .playback,
-                fileName: "meeting-review.m4a",
-                present: true,
-                byteCount: reviewAudio.byteCount,
-                sha256: reviewAudio.sha256,
-                durationSeconds: reviewAudio.durationSeconds
-            ))
+        guard manifest.isV5Package else {
+            return ArtifactCompletenessProfile(
+                schemaVersion: manifest.schemaVersion,
+                manifestPresent: manifestTrack.present,
+                manifestSha256: manifestTrack.sha256,
+                manifestSizeBytes: manifestSize,
+                durationSeconds: sessionDurationSeconds,
+                trackCompleteness: [manifestTrack],
+                isUploadable: false,
+                qualityWarningReason: nil
+            )
         }
-        // Inventory only: keep historical paths/bytes for reading and purge.
-        // These tracks can never authorize an upload, regardless of old quality metadata.
+        let mediaURL = transcriptionURL ?? manifestURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("meeting-transcription.wav")
+        let mediaAudio = transcriptionAudioArtifact(mediaURL)
+        let mediaTrack = UploadTrackCompleteness(
+            transportRole: .media,
+            fileName: "meeting-transcription.wav",
+            present: mediaAudio != nil,
+            byteCount: mediaAudio?.byteCount ?? fileSize(mediaURL),
+            sha256: mediaAudio?.sha256,
+            durationSeconds: mediaAudio?.durationSeconds ?? sessionDurationSeconds
+        )
+        let playbackTrack = UploadTrackCompleteness(
+            transportRole: .playback,
+            fileName: "meeting-review.m4a",
+            present: reviewAudio != nil,
+            byteCount: reviewAudio?.byteCount ?? (reviewAudioURL.map(fileSize) ?? 0),
+            sha256: reviewAudio?.sha256,
+            durationSeconds: mediaAudio?.durationSeconds ?? reviewAudio?.durationSeconds ?? sessionDurationSeconds
+        )
+        let tracks = [manifestTrack, mediaTrack, playbackTrack]
+        let manifestTracksByRole = Dictionary(
+            uniqueKeysWithValues: manifest.tracks.map { ($0.role, $0) }
+        )
+        let integrityMatches =
+            manifestTracksByRole[.mixedMeetingAudio]?.byteCount == mediaTrack.byteCount &&
+            manifestTracksByRole[.mixedMeetingAudio]?.sha256 == mediaTrack.sha256 &&
+            manifestTracksByRole[.reviewPlayback]?.byteCount == playbackTrack.byteCount &&
+            manifestTracksByRole[.reviewPlayback]?.sha256 == playbackTrack.sha256
+        let uploadable = manifest.isServerUploadEligible &&
+            (manifest.isComplete || manifest.partialContinuity == true) &&
+            integrityMatches &&
+            tracks.allSatisfy(\.uploadable)
+        let savedDurationSeconds = mediaAudio?.durationSeconds ?? reviewAudio?.durationSeconds ?? 0
         return ArtifactCompletenessProfile(
             schemaVersion: manifest.schemaVersion,
             manifestPresent: manifestTrack.present,
-            microphonePresent: microphoneTrack.present,
-            systemAudioPresent: systemTrack.present,
             manifestSha256: manifestTrack.sha256,
-            microphoneSha256: microphoneTrack.sha256,
-            systemAudioSha256: systemTrack.sha256,
             manifestSizeBytes: manifestSize,
-            microphoneSizeBytes: microphoneSize,
-            systemAudioSizeBytes: systemAudioSize,
-            durationSeconds: sessionDurationSeconds,
+            durationSeconds: savedDurationSeconds,
             trackCompleteness: tracks,
-            isUploadable: false,
-            qualityWarningReason: nil
+            isUploadable: uploadable,
+            qualityWarningReason: uploadable ? Self.qualityWarningReason(for: manifest) : nil
         )
     }
 
@@ -2348,7 +2262,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
     private static func uploadableQualityWarningReason(_ reason: LocalRecordingFailureReason) -> String? {
         switch reason {
         case .emptyRequiredTrack, .formatNotReady, .timelineMisaligned,
-             .silentInput, .noFrames, .stoppedBeforeFrames, .historicalPackage:
+             .silentInput, .noFrames, .stoppedBeforeFrames:
             return reason.rawValue
         case .none, .directoryUnavailable, .writeFailed, .finalizationFailed,
              .permissionDenied, .scopeUnavailable, .protectedAudioBlocked, .captureFailed,
@@ -2386,37 +2300,15 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             return quarantined
         }
         var loaded = loadedDocument
-        let now = clock()
-        var needsSave = false
-        loaded.items = loaded.items.map { item in
-            let normalized = normalizeRetiredItem(item, in: loaded, now: now)
-            if normalized != item { needsSave = true }
-            return normalized
-        }.sortedForDisplay()
-        if needsSave {
-            loaded.updatedAt = now
-            try saveDocumentOnQueue(loaded)
-        }
+        loaded.items = loaded.items.sortedForDisplay()
         document = loaded
         return loaded
     }
 
     private func saveDocumentOnQueue(_ document: DesktopUploadQueueDocument) throws {
-        var document = document
-        document.items = document.items.map { normalizeRetiredItem($0, in: document, now: clock()) }
         let data = try JSONEncoder.uploadQueueEncoder.encode(document)
         try LocalCustodyFileProtection.write(data, to: queueURL)
         self.document = document
-    }
-
-    private func normalizeRetiredItem(_ item: DesktopUploadQueueItem, in document: DesktopUploadQueueDocument, now: Date) -> DesktopUploadQueueItem {
-        guard item.hasUnsupportedRecordingSource else { return item }
-        var normalized = projectLifecycle(item, in: document).retiringUnsupportedUpload(at: now)
-        // Access/operation projections are ephemeral; do not manufacture a
-        // persisted difference simply because no owner is currently signed in.
-        normalized.lifecycleAccessAvailable = item.lifecycleAccessAvailable
-        normalized.deletionOperation = item.deletionOperation
-        return normalized
     }
 
     private func quarantineMalformedQueueDocument(data: Data, now: Date) throws {
@@ -2434,14 +2326,8 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         let profile = ArtifactCompletenessProfile(
             schemaVersion: LocalRecordingManifest.schemaVersion,
             manifestPresent: false,
-            microphonePresent: false,
-            systemAudioPresent: false,
             manifestSha256: nil,
-            microphoneSha256: nil,
-            systemAudioSha256: nil,
             manifestSizeBytes: 0,
-            microphoneSizeBytes: 0,
-            systemAudioSizeBytes: 0,
             durationSeconds: 1,
             trackCompleteness: [],
             isUploadable: false
@@ -2456,8 +2342,6 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             localMediaRevisionId: "queue-document-malformed--metadata",
             directoryPath: "metadata-only",
             manifestPath: "metadata-only",
-            microphonePath: "metadata-only",
-            systemAudioPath: "metadata-only",
             state: .blocked,
             failureCategory: .schemaIncompatibility,
             failureReason: "queue_document_malformed",
@@ -2492,10 +2376,20 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         else {
             return nil
         }
+        let effectiveFrames = max(
+            Int64(1),
+            file.length <= Int64(LocalRecordingManifest.maximumRecordingDurationSeconds) * 48_000 + LocalRecordingTrack.maximumAACPresentationDeltaFrames &&
+                file.length > Int64(LocalRecordingManifest.maximumRecordingDurationSeconds) * 48_000
+                ? Int64(LocalRecordingManifest.maximumRecordingDurationSeconds) * 48_000
+                : file.length
+        )
         return (
             byteCount,
             sha256Hex(url: url),
-            max(1, Int(ceil(Double(file.length) / file.fileFormat.sampleRate)))
+            min(
+                LocalRecordingManifest.maximumRecordingDurationSeconds,
+                max(1, Int(ceil(Double(effectiveFrames) / file.fileFormat.sampleRate)))
+            )
         )
     }
 
@@ -2517,7 +2411,10 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         return (
             byteCount,
             sha256Hex(url: url),
-            max(1, Int(ceil(Double(file.length) / file.fileFormat.sampleRate)))
+            min(
+                LocalRecordingManifest.maximumRecordingDurationSeconds,
+                max(1, Int(ceil(Double(file.length) / file.fileFormat.sampleRate)))
+            )
         )
     }
 
@@ -2542,79 +2439,6 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         let delay = min(pow(2.0, Double(min(max(attemptCount, 1), 8))) * 5, 120)
         let candidate = now.addingTimeInterval(delay)
         return candidate < retentionDeadline ? candidate : nil
-    }
-}
-
-public struct DesktopUploadQueueSummary: Equatable, Sendable {
-    public let primaryItem: DesktopUploadQueueItem
-    public let pendingCount: Int
-    public let totalCount: Int
-
-    public init(primaryItem: DesktopUploadQueueItem, pendingCount: Int, totalCount: Int) {
-        self.primaryItem = primaryItem
-        self.pendingCount = pendingCount
-        self.totalCount = totalCount
-    }
-
-    public var title: String {
-        pendingCount > 1
-            ? "\(primaryItem.state.displayName) + еще \(pendingCount - 1)"
-            : primaryItem.state.displayName
-    }
-
-    public var detail: String {
-        if let conflictDetail = primaryItem.syncConflictState.safeDetail {
-            return conflictDetail
-        }
-        if primaryItem.state == .queued && primaryItem.serverTruth.meetingId == nil {
-            return "локальная копия сохранена, отправим при сети"
-        }
-        if primaryItem.state == .retrying && primaryItem.serverTruth.meetingId == nil {
-            return "локальная копия сохранена, повторим отправку"
-        }
-        if primaryItem.state == .uploading {
-            return "отправляем локальную копию на сервер"
-        }
-        if primaryItem.state == .uploaded && primaryItem.serverTruth.meetingId == nil {
-            return "серверный обзор пока не подтвержден"
-        }
-        if let reason = primaryItem.failureReason, !reason.isEmpty {
-            return Self.failureReasonText(reason)
-        }
-        return primaryItem.retryMode.displayName
-    }
-
-    private static func failureReasonText(_ reason: String) -> String {
-        switch reason {
-        case "local_recording_package_not_uploadable", "local_artifacts_not_uploadable":
-            return "нужна ручная проверка локальной записи"
-        case DesktopUploadQueueItem.unsupportedRecordingSourceReason, LocalRecordingFailureReason.historicalPackage.rawValue:
-            return "отправка записи старого формата больше не поддерживается; локальная копия сохранена"
-        case LocalRecordingFailureReason.silentInput.rawValue:
-            return "микрофон был слишком тихим или пустым; отправим как есть"
-        case LocalRecordingFailureReason.permissionDenied.rawValue:
-            return "нужно разрешение на запись микрофона и системного звука"
-        case LocalRecordingFailureReason.scopeUnavailable.rawValue:
-            return "не подтвержден источник встречи для отправки"
-        case LocalRecordingFailureReason.timelineMisaligned.rawValue:
-            return "дорожки записи не совпали по времени"
-        case LocalRecordingFailureReason.formatNotReady.rawValue:
-            return "аудиоформат еще не готов для сервера"
-        case LocalRecordingFailureReason.emptyRequiredTrack.rawValue,
-             LocalRecordingFailureReason.noFrames.rawValue,
-             LocalRecordingFailureReason.stoppedBeforeFrames.rawValue:
-            return "в записи недостаточно звука, чтобы получить текст"
-        case LocalRecordingFailureReason.protectedAudioBlocked.rawValue:
-            return "защищенный звук не отправляется на сервер"
-        case LocalRecordingFailureReason.captureFailed.rawValue,
-             LocalRecordingFailureReason.finalizationFailed.rawValue,
-             LocalRecordingFailureReason.writeFailed.rawValue:
-            return "запись не завершилась корректно"
-        case "automatic_retry_window_expired":
-            return "автоповтор остановлен"
-        default:
-            return "нужна проверка"
-        }
     }
 }
 

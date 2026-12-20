@@ -96,6 +96,9 @@ PrincipalDependency = Depends(get_principal)
 DeviceDependency = Depends(get_device_context)
 
 
+WebCSRFDependency = Depends(require_web_csrf)
+
+
 async def get_request_db_session(
     request: Request,
     tenant_scope: TenantScope = TenantDependency,
@@ -314,7 +317,7 @@ async def _create_meeting_response(
     "/media-uploads",
     response_model=ManualMediaUploadResponse,
     status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[PrincipalDependency, DeviceDependency],
+    dependencies=[PrincipalDependency, DeviceDependency, WebCSRFDependency],
     openapi_extra=MANUAL_MEDIA_UPLOAD_OPENAPI_EXTRA,
 )
 async def create_manual_media_upload(

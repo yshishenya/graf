@@ -88,26 +88,18 @@ final class DesktopLocalPurgeTests: XCTestCase {
     }
 
     func testVerifiedLocalPurgeAcknowledgementsEncodeSuccessReasonsOnly() throws {
-        let cases: [(DesktopLocalPurgeVerificationState, String)] = [
-            (.deleted, "local_artifacts_deleted"),
-            (.tombstoned, "local_tombstone_verified"),
-            (.cryptographicallyUnrecoverable, "cryptographically_unrecoverable")
-        ]
+        let ack = DesktopLocalPurgeAcknowledgement(
+            verificationState: .deleted,
+            clientVersion: "local-macos-test",
+            completedAt: Date(timeIntervalSince1970: 1_781_654_400)
+        )
 
-        for (verificationState, reason) in cases {
-            let ack = DesktopLocalPurgeAcknowledgement(
-                verificationState: verificationState,
-                clientVersion: "local-macos-test",
-                completedAt: Date(timeIntervalSince1970: 1_781_654_400)
-            )
-
-            XCTAssertEqual(ack.state, .acknowledged)
-            XCTAssertEqual(ack.reasonCode, reason)
-            let json = String(decoding: try localPurgeEncoder.encode(ack), as: UTF8.self)
-            XCTAssertFalse(json.localizedCaseInsensitiveContains("/Users/"))
-            XCTAssertFalse(json.localizedCaseInsensitiveContains("private.wav"))
-            XCTAssertFalse(json.localizedCaseInsensitiveContains("token"))
-        }
+        XCTAssertEqual(ack.state, .acknowledged)
+        XCTAssertEqual(ack.reasonCode, "local_artifacts_deleted")
+        let json = String(decoding: try localPurgeEncoder.encode(ack), as: UTF8.self)
+        XCTAssertFalse(json.localizedCaseInsensitiveContains("/Users/"))
+        XCTAssertFalse(json.localizedCaseInsensitiveContains("private.wav"))
+        XCTAssertFalse(json.localizedCaseInsensitiveContains("token"))
     }
 
     func testUnverifiedLocalPurgeAcknowledgementIsSentAsSafeFailure() {

@@ -2229,11 +2229,12 @@ class GrafLocalAdapter:
         ):
             return False
         try:
+            ps_env = dict(os.environ, LC_ALL="C")
             observed = subprocess.check_output(
-                ["ps", "-p", str(pid), "-o", "command="], text=True, stderr=subprocess.DEVNULL
+                ["ps", "-p", str(pid), "-o", "command="], text=True, stderr=subprocess.DEVNULL, env=ps_env
             ).strip()
             observed_start = subprocess.check_output(
-                ["ps", "-p", str(pid), "-o", "lstart="], text=True, stderr=subprocess.DEVNULL
+                ["ps", "-p", str(pid), "-o", "lstart="], text=True, stderr=subprocess.DEVNULL, env=ps_env
             ).strip()
         except (OSError, subprocess.CalledProcessError):
             return False
@@ -2255,8 +2256,10 @@ class GrafLocalAdapter:
         if parsed_started_at.tzinfo is None:
             return False
         recorded_utc = parsed_started_at.astimezone(dt.timezone.utc)
-        observed_utc = observed_local.astimezone(dt.timezone.utc)
-        if abs((observed_utc - recorded_utc).total_seconds()) > 2.0:
+        if not any(
+            abs((observed_local.replace(fold=fold).astimezone(dt.timezone.utc) - recorded_utc).total_seconds()) <= 2.0
+            for fold in (0, 1)
+        ):
             return False
         offset_seconds = (recorded_local - recorded_utc.replace(tzinfo=None)).total_seconds()
         return abs(offset_seconds) <= 14 * 3600 + 2 and abs(offset_seconds - round(offset_seconds / 900) * 900) <= 2.0
@@ -2267,6 +2270,7 @@ class GrafLocalAdapter:
                 ["ps", "-p", str(pid), "-o", "lstart="],
                 text=True,
                 stderr=subprocess.DEVNULL,
+                env=dict(os.environ, LC_ALL="C"),
             ).strip()
         except (OSError, subprocess.CalledProcessError) as exc:
             raise HarnessError(f"could not prove Dev backend start time for pid {pid}") from exc

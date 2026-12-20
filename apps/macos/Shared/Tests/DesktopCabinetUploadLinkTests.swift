@@ -192,8 +192,6 @@ final class DesktopCabinetUploadLinkTests: XCTestCase {
             directoryId: "directory-033",
             directoryPath: "/tmp/upload-033",
             manifestPath: "/tmp/upload-033/manifest.json",
-            microphonePath: "/tmp/upload-033/meeting-transcription.wav",
-            systemAudioPath: "/tmp/upload-033/meeting-review.m4a",
             state: state,
             retryMode: .terminal,
             retentionDeadline: Date(timeIntervalSince1970: 100),

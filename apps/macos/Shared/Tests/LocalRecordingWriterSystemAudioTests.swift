@@ -256,8 +256,6 @@ final class LocalRecordingWriterSystemAudioTests: XCTestCase {
         let profile = DesktopUploadQueueService.artifactProfile(
             manifest: manifest,
             manifestURL: directory.manifestURL,
-            microphoneURL: directory.directoryURL.appendingPathComponent("mic.wav"),
-            systemAudioURL: directory.directoryURL.appendingPathComponent("incoming.wav"),
             reviewAudioURL: directory.reviewAudioURL,
             transcriptionURL: directory.transcriptionAudioURL
         )
@@ -324,8 +322,6 @@ final class LocalRecordingWriterSystemAudioTests: XCTestCase {
         let profile = DesktopUploadQueueService.artifactProfile(
             manifest: manifest,
             manifestURL: directory.manifestURL,
-            microphoneURL: directory.directoryURL.appendingPathComponent("mic.wav"),
-            systemAudioURL: directory.directoryURL.appendingPathComponent("incoming.wav"),
             reviewAudioURL: directory.reviewAudioURL,
             transcriptionURL: directory.transcriptionAudioURL
         )
@@ -355,8 +351,6 @@ final class LocalRecordingWriterSystemAudioTests: XCTestCase {
         let profile = DesktopUploadQueueService.artifactProfile(
             manifest: manifest,
             manifestURL: directory.manifestURL,
-            microphoneURL: directory.directoryURL.appendingPathComponent("mic.wav"),
-            systemAudioURL: directory.directoryURL.appendingPathComponent("incoming.wav"),
             reviewAudioURL: directory.reviewAudioURL,
             transcriptionURL: directory.transcriptionAudioURL
         )
@@ -365,6 +359,58 @@ final class LocalRecordingWriterSystemAudioTests: XCTestCase {
         XCTAssertEqual(manifest.failureReason, .captureFailed)
         XCTAssertNil(profile.qualityWarningReason)
         XCTAssertFalse(profile.isUploadable)
+    }
+
+    func testMaximumRecordingDurationCapsOutputCleanlyAndRemainsUploadable() async throws {
+        let root = makeSystemWriterRoot("v5-max-duration-cap")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let microphone = BufferedLocalRecordingSampleSource(channelCount: 1)
+        let system = BufferedLocalRecordingSampleSource(channelCount: 1)
+        let writer = LocalRecordingWriter(
+            store: LocalRecordingStore(rootURL: root),
+            microphoneSampleSourceFactory: { microphone },
+            incomingSampleSourceFactory: { system },
+            recordMicrophone: true,
+            maximumRecordingDurationSeconds: 1
+        )
+
+        let directory = try writer.start(
+            sessionId: "max-duration-session",
+            startedAt: Date(timeIntervalSince1970: 10),
+            scopeApproval: systemScopeApproval(),
+            permissions: systemGrantedPermissions()
+        )
+        // Feed 2 seconds (96,000 canonical frames) against a 1-second (48,000 frames) limit.
+        microphone.append(systemBatch(samples: Array(repeating: 0.25, count: 96_000), seconds: 100))
+        system.append(systemBatch(samples: Array(repeating: 0.15, count: 96_000), seconds: 100))
+
+        let capDeadline = Date().addingTimeInterval(5)
+        var reachedCap = false
+        while Date() < capDeadline {
+            let levels = await writer.currentLevelsAsync()
+            if levels.reachedMaximumDuration {
+                reachedCap = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertTrue(reachedCap)
+
+        let manifest = try await writer.stopAsync(stoppedAt: Date(timeIntervalSince1970: 12))
+        XCTAssertEqual(manifest.status, .saved)
+        XCTAssertEqual(manifest.failureReason, .none)
+        let transcriptionTrack = try XCTUnwrap(manifest.tracks.first { $0.role == .mixedMeetingAudio })
+        XCTAssertEqual(transcriptionTrack.frameCount, 16_000)
+        let wavData = try Data(contentsOf: directory.transcriptionAudioURL)
+        XCTAssertEqual(wavData.count, 44 + 16_000 * 2)
+
+        let profile = DesktopUploadQueueService.artifactProfile(
+            manifest: manifest,
+            manifestURL: directory.manifestURL,
+            reviewAudioURL: directory.reviewAudioURL,
+            transcriptionURL: directory.transcriptionAudioURL
+        )
+        XCTAssertTrue(profile.isUploadable)
     }
 
     func testLiveDrainOrdersUnequalNativeBatchesWithoutArtificialTimelineOverflow() async throws {

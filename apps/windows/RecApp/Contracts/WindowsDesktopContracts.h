@@ -38,6 +38,9 @@ inline constexpr std::uint64_t kCanonicalFramesPerSecond =
 inline constexpr std::uint64_t kShortRecordingMinimumSeconds = 30;
 inline constexpr std::uint64_t kShortRecordingMinimumFrames =
     kCanonicalFramesPerSecond * kShortRecordingMinimumSeconds;
+inline constexpr std::uint64_t kMaxRecordingDurationSeconds = 4ULL * 60 * 60;
+inline constexpr std::uint64_t kMaxRecordingCanonicalFrames =
+    kCanonicalFramesPerSecond * kMaxRecordingDurationSeconds;
 inline constexpr std::string_view kShortRecordingDiscardedField = "short_recording_discarded";
 inline constexpr std::wstring_view kShortRecordingDiscardedMessage =
     L"Запись короче 30 секунд не сохранена";

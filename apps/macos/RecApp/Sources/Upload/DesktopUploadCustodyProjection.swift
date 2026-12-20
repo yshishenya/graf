@@ -398,8 +398,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
                 copyKey: "custody.uploading"
             )
         case .none, .authRequired, .accessRevoked, .staleDeviceIdentity,
-             .localFilesMissing, .localChecksumChanged, .queueDocumentMalformed,
-             .queueSchemaMigrationBlocked:
+             .localFilesMissing, .localChecksumChanged, .queueDocumentMalformed:
             return nil
         }
     }
@@ -473,7 +472,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
         case .processingBlocked:
             return .blocked
         case .none, .localFilesMissing, .localChecksumChanged, .queueDocumentMalformed,
-             .queueSchemaMigrationBlocked, .serverMeetingDeleted, .accessRevoked,
+             .serverMeetingDeleted, .accessRevoked,
              .authRequired, .staleDeviceIdentity, .serverExpectedMetadataMismatch,
              .serverRangesInconsistent, .uploadSessionExpired, .retentionExpired,
              .dependencyUnavailable:
@@ -552,7 +551,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
         case .processingFailed, .processingBlocked, .none:
             return false
         case .localFilesMissing, .localChecksumChanged, .queueDocumentMalformed,
-             .queueSchemaMigrationBlocked, .serverMeetingDeleted, .accessRevoked,
+             .serverMeetingDeleted, .accessRevoked,
              .authRequired, .staleDeviceIdentity, .serverExpectedMetadataMismatch,
              .serverRangesInconsistent, .uploadSessionExpired, .retentionExpired,
              .dependencyUnavailable:
@@ -565,7 +564,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
             return true
         }
         switch item.syncConflictState {
-        case .localFilesMissing, .localChecksumChanged, .queueDocumentMalformed, .queueSchemaMigrationBlocked:
+        case .localFilesMissing, .localChecksumChanged, .queueDocumentMalformed:
             return true
         case .none, .serverMeetingDeleted, .accessRevoked, .authRequired, .staleDeviceIdentity,
              .serverExpectedMetadataMismatch, .serverRangesInconsistent, .uploadSessionExpired,
@@ -575,13 +574,7 @@ public struct DesktopUploadCustodyProjection: Equatable, Sendable {
     }
 
     private static func isQualityWarning(_ reason: String?) -> Bool {
-        switch reason {
-        case LocalRecordingFailureReason.historicalPackage.rawValue,
-             LocalRecordingFailureReason.silentInput.rawValue:
-            return true
-        default:
-            return false
-        }
+        reason == LocalRecordingFailureReason.silentInput.rawValue
     }
 }
 

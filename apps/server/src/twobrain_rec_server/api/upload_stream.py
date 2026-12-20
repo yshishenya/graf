@@ -127,7 +127,7 @@ async def read_bounded_upload_body(
             raise ProblemDetail(status=400, code="checksum_mismatch", title="Checksum mismatch")
         spool.seek(0)
         return BoundedUploadBody(stream=spool, byte_length=total, sha256=actual_sha)
-    except Exception:
+    except BaseException:
         spool.close()
         raise
 
@@ -410,7 +410,7 @@ async def read_manual_media_upload_body(
         raise ProblemDetail(
             status=400, code="invalid_multipart_upload", title="Invalid multipart upload"
         ) from exc
-    except Exception:
+    except BaseException:
         if file_spool is not None:
             file_spool.close()
         raise

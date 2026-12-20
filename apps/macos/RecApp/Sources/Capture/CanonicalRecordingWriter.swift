@@ -339,23 +339,41 @@ public final class CanonicalRecordingWriter: @unchecked Sendable {
         try reviewFile.write(from: buffer)
     }
 
+    private func readWAVHeaderAndSize(_ url: URL) throws -> (header: Data, fileSize: UInt64) {
+        let attributes = try fileManager.attributesOfItem(atPath: url.path)
+        guard let fileSize = (attributes[.size] as? NSNumber)?.uint64Value,
+              fileSize >= 44
+        else {
+            throw CanonicalRecordingWriterError.finalizationFailed
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard let header = try handle.read(upToCount: 44),
+              header.count == 44
+        else {
+            throw CanonicalRecordingWriterError.finalizationFailed
+        }
+        return (header, fileSize)
+    }
+
     private func validatePartialArtifacts() throws {
-        let wav = try Data(contentsOf: partialTranscriptionURL)
-        guard wav.count >= 44,
-              Array(wav.prefix(4)) == [0x52, 0x49, 0x46, 0x46],
-              Array(wav[8..<12]) == [0x57, 0x41, 0x56, 0x45],
-              wav.uint16LE(at: 20) == 1,
-              wav.uint16LE(at: 22) == 1,
-              wav.uint32LE(at: 24) == UInt32(Self.transcriptionSampleRate),
-              wav.uint16LE(at: 34) == 16,
-              wav.uint32LE(at: 40) == UInt32(wav.count - 44)
+        let (wavHeader, wavByteCount) = try readWAVHeaderAndSize(partialTranscriptionURL)
+        let dataByteCount = wavByteCount - 44
+        guard dataByteCount <= UInt64(UInt32.max),
+              Array(wavHeader.prefix(4)) == [0x52, 0x49, 0x46, 0x46],
+              Array(wavHeader[8..<12]) == [0x57, 0x41, 0x56, 0x45],
+              wavHeader.uint16LE(at: 20) == 1,
+              wavHeader.uint16LE(at: 22) == 1,
+              wavHeader.uint32LE(at: 24) == UInt32(Self.transcriptionSampleRate),
+              wavHeader.uint16LE(at: 34) == 16,
+              wavHeader.uint32LE(at: 40) == UInt32(dataByteCount)
         else {
             throw CanonicalRecordingWriterError.finalizationFailed
         }
         let expectedTranscriptionFrames = Int64(
             (Double(canonicalFrameCount) * Self.transcriptionSampleRate / Self.canonicalSampleRate).rounded()
         )
-        guard Int64(wav.uint32LE(at: 40) / 2) == expectedTranscriptionFrames else {
+        guard Int64(wavHeader.uint32LE(at: 40) / 2) == expectedTranscriptionFrames else {
             throw CanonicalRecordingWriterError.finalizationFailed
         }
         let review = try AVAudioFile(forReading: partialReviewURL)
@@ -414,15 +432,15 @@ public final class CanonicalRecordingWriter: @unchecked Sendable {
     }
 
     private func isRetainableTranscriptionArtifact(_ url: URL) -> Bool {
-        guard let wav = try? Data(contentsOf: url), wav.count >= 44,
-              Array(wav.prefix(4)) == [0x52, 0x49, 0x46, 0x46],
-              Array(wav[8..<12]) == [0x57, 0x41, 0x56, 0x45],
-              wav.uint16LE(at: 20) == 1,
-              wav.uint16LE(at: 22) == 1,
-              wav.uint32LE(at: 24) == UInt32(Self.transcriptionSampleRate),
-              wav.uint16LE(at: 34) == 16,
-              wav.uint32LE(at: 40) > 0,
-              Int(wav.uint32LE(at: 40)) <= wav.count - 44
+        guard let (wavHeader, wavByteCount) = try? readWAVHeaderAndSize(url),
+              Array(wavHeader.prefix(4)) == [0x52, 0x49, 0x46, 0x46],
+              Array(wavHeader[8..<12]) == [0x57, 0x41, 0x56, 0x45],
+              wavHeader.uint16LE(at: 20) == 1,
+              wavHeader.uint16LE(at: 22) == 1,
+              wavHeader.uint32LE(at: 24) == UInt32(Self.transcriptionSampleRate),
+              wavHeader.uint16LE(at: 34) == 16,
+              wavHeader.uint32LE(at: 40) > 0,
+              UInt64(wavHeader.uint32LE(at: 40)) <= wavByteCount - 44
         else {
             return false
         }

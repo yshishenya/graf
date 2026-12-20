@@ -159,13 +159,15 @@ public struct RecordingAudioTimelineConfiguration: Equatable, Sendable {
     public let maximumBridgedGapSeconds: Double
     public let maximumBufferedFramesPerSource: Int64
     public let maximumClockRecoveryFramesPerBatch: Int64
+    public let maximumOutputFrames: Int64?
 
     public init(
         reorderWindowFrames: Int = 48_000,
         maximumKnownGapSeconds: Double = 15,
         maximumBridgedGapSeconds: Double = 0.5,
         maximumBufferedFramesPerSource: Int = 48_000 * 20,
-        maximumClockRecoveryFramesPerBatch: Int = 48
+        maximumClockRecoveryFramesPerBatch: Int = 48,
+        maximumOutputFrames: Int64? = nil
     ) {
         self.reorderWindowFrames = Int64(max(0, reorderWindowFrames))
         self.maximumKnownGapSeconds = maximumKnownGapSeconds
@@ -175,6 +177,7 @@ public struct RecordingAudioTimelineConfiguration: Equatable, Sendable {
         )
         self.maximumBufferedFramesPerSource = Int64(max(1, maximumBufferedFramesPerSource))
         self.maximumClockRecoveryFramesPerBatch = Int64(max(0, maximumClockRecoveryFramesPerBatch))
+        self.maximumOutputFrames = maximumOutputFrames.map { max(1, $0) }
     }
 }
 
@@ -763,6 +766,16 @@ public final class RecordingAudioTimeline: @unchecked Sendable {
         state.lastSample = values.last
     }
 
+    public var hasReachedMaximumOutputFrames: Bool {
+        guard let maximumOutputFrames = configuration.maximumOutputFrames else { return false }
+        if emittedThroughFrame >= maximumOutputFrames {
+            return true
+        }
+        let sourceWatermarks = RecordingAudioInput.allCases.compactMap { states[$0]?.lastInputEndFrame }
+        guard sourceWatermarks.count == RecordingAudioInput.allCases.count else { return false }
+        return (sourceWatermarks.min() ?? 0) >= maximumOutputFrames
+    }
+
     private var maximumKnownGapFrames: Int64 {
         Int64((configuration.maximumKnownGapSeconds * Self.canonicalSampleRate).rounded(.down))
     }
@@ -786,11 +799,15 @@ public final class RecordingAudioTimeline: @unchecked Sendable {
         } else {
             highWaterFrame = 0
         }
+        let cappedHighWater = configuration.maximumOutputFrames.map { min(highWaterFrame, $0) } ?? highWaterFrame
         let targetFrame: Int64
         if final {
-            targetFrame = highWaterFrame
+            targetFrame = cappedHighWater
         } else {
-            targetFrame = max(emittedThroughFrame, highWaterFrame - configuration.reorderWindowFrames)
+            targetFrame = max(
+                emittedThroughFrame,
+                min(highWaterFrame - configuration.reorderWindowFrames, cappedHighWater)
+            )
         }
 
         while emittedThroughFrame < targetFrame {

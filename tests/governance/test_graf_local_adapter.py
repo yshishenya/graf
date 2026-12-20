@@ -519,13 +519,20 @@ def test_pid_ownership_requires_matching_process_start_token(monkeypatch, tmp_pa
     assert adapter._pid_owned({"pid": 77, "command": record["command"]}) is False
 
     # Same UTC instant observed after a timezone offset change stays owned when started_at confirms it.
+    weekdays = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    months = ("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    def format_lstart(stamp: dev_harness.dt.datetime) -> str:
+        return (
+            f"{weekdays[stamp.weekday()]} {months[stamp.month]} {stamp.day:2d} "
+            f"{stamp.hour:02d}:{stamp.minute:02d}:{stamp.second:02d} {stamp.year}"
+        )
+
     utc_instant = dev_harness.dt.datetime(2026, 12, 13, 19, 59, 21, tzinfo=dev_harness.dt.timezone.utc)
     local_dt = utc_instant.astimezone()
-    observed_in_current_tz = local_dt.strftime("%a %b ") + f"{local_dt.day:2d} " + local_dt.strftime("%H:%M:%S %Y")
+    observed_in_current_tz = format_lstart(local_dt)
     local_offset = local_dt.utcoffset() or dev_harness.dt.timedelta()
     alt_offset = local_offset + dev_harness.dt.timedelta(hours=-2 if local_offset >= dev_harness.dt.timedelta(hours=12) else 2)
-    alt_dt = (utc_instant + alt_offset).replace(tzinfo=None)
-    alt_token = alt_dt.strftime("%a %b ") + f"{alt_dt.day:2d} " + alt_dt.strftime("%H:%M:%S %Y")
+    alt_token = format_lstart((utc_instant + alt_offset).replace(tzinfo=None))
     assert alt_token != observed_in_current_tz
     tz_shifted = {
         "pid": 77,

@@ -488,8 +488,6 @@ final class LocalCacheEvictionDryRunTests: XCTestCase {
             localMediaRevisionId: revision,
             directoryPath: directory.path,
             manifestPath: directory.appendingPathComponent("manifest.json").path,
-            microphonePath: "metadata-only",
-            systemAudioPath: "metadata-only",
             state: .uploaded,
             retryMode: .terminal,
             retentionDeadline: now.addingTimeInterval(300 * 24 * 60 * 60),
@@ -500,14 +498,8 @@ final class LocalCacheEvictionDryRunTests: XCTestCase {
             artifactProfile: ArtifactCompletenessProfile(
                 schemaVersion: LocalRecordingManifest.schemaVersion,
                 manifestPresent: true,
-                microphonePresent: false,
-                systemAudioPresent: false,
                 manifestSha256: String(repeating: "a", count: 64),
-                microphoneSha256: nil,
-                systemAudioSha256: nil,
                 manifestSizeBytes: 128,
-                microphoneSizeBytes: 0,
-                systemAudioSizeBytes: 0,
                 durationSeconds: 60,
                 trackCompleteness: [
                     UploadTrackCompleteness(

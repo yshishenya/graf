@@ -24,6 +24,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
     private let microphoneSampleSourceFactory: @Sendable () -> TimestampedLocalRecordingSampleSource?
     private let incomingSampleSourceFactory: @Sendable () -> TimestampedLocalRecordingSampleSource?
     private let recordMicrophone: Bool
+    private let maximumRecordingDurationSeconds: Int
     private let diagnosticLogger: (@Sendable (String) -> Void)?
     private let queue = DispatchQueue(label: "pro.2brain.graf.v5-local-recording-writer", qos: .userInitiated)
     private let interruptionLock = NSLock()
@@ -43,6 +44,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
         microphoneSampleSourceFactory: @escaping @Sendable () -> TimestampedLocalRecordingSampleSource? = { nil },
         incomingSampleSourceFactory: @escaping @Sendable () -> TimestampedLocalRecordingSampleSource? = { nil },
         recordMicrophone: Bool = true,
+        maximumRecordingDurationSeconds: Int = LocalRecordingManifest.maximumRecordingDurationSeconds,
         diagnosticLogger: (@Sendable (String) -> Void)? = nil
     ) {
         self.store = store
@@ -50,6 +52,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
         self.microphoneSampleSourceFactory = microphoneSampleSourceFactory
         self.incomingSampleSourceFactory = incomingSampleSourceFactory
         self.recordMicrophone = recordMicrophone
+        self.maximumRecordingDurationSeconds = max(1, maximumRecordingDurationSeconds)
         self.diagnosticLogger = diagnosticLogger
     }
 
@@ -244,7 +247,14 @@ public final class LocalRecordingWriter: @unchecked Sendable {
             let incomingSource = incomingSampleSourceFactory()
             let canonicalWriter = try CanonicalRecordingWriter(directory: directory)
             let echoProcessor = try RecordingEchoProcessor()
-            let timeline = RecordingAudioTimeline(diagnosticLogger: diagnosticLogger, echoProcessor: echoProcessor) { [canonicalWriter] chunk in
+            let timelineConfiguration = RecordingAudioTimelineConfiguration(
+                maximumOutputFrames: Int64(maximumRecordingDurationSeconds) * Int64(RecordingAudioTimeline.canonicalSampleRate)
+            )
+            let timeline = RecordingAudioTimeline(
+                configuration: timelineConfiguration,
+                diagnosticLogger: diagnosticLogger,
+                echoProcessor: echoProcessor
+            ) { [canonicalWriter] chunk in
                 try canonicalWriter.append(chunk)
             }
             var initialManifest = manifestService.activeV5Manifest(
@@ -323,11 +333,13 @@ public final class LocalRecordingWriter: @unchecked Sendable {
         finalizePrivacySegment(for: active, endedAt: stoppedAt)
         defer { self.active = nil }
 
-        drainAvailable(
-            for: active,
-            maximumBatchesPerSource: Self.maximumBatchesAtStop,
-            failWhenLimitIsReached: true
-        )
+        if !active.reachedMaximumDuration {
+            drainAvailable(
+                for: active,
+                maximumBatchesPerSource: Self.maximumBatchesAtStop,
+                failWhenLimitIsReached: true
+            )
+        }
         var artifact: CanonicalRecordingArtifact?
         if active.terminalFailureReason == nil, failureReason == .none {
             do {
@@ -494,6 +506,10 @@ public final class LocalRecordingWriter: @unchecked Sendable {
         failWhenLimitIsReached: Bool
     ) {
         guard active.terminalFailureReason == nil else { return }
+        if active.reachedMaximumDuration {
+            discardExcessSourceBatches(for: active, maximumBatchesPerSource: maximumBatchesPerSource)
+            return
+        }
         let sources: [(TimestampedLocalRecordingSampleSource?, RecordingAudioInput)] = [
             (active.microphoneSource, .microphone), (active.incomingSource, .systemAudio)
         ]
@@ -535,6 +551,12 @@ public final class LocalRecordingWriter: @unchecked Sendable {
                 drained[next.key, default: 0] += 1
                 try active.timeline.append(source: next.key, batch: next.value)
                 active.observe(batch: next.value, source: next.key)
+                if active.timeline.hasReachedMaximumOutputFrames {
+                    active.reachedMaximumDuration = true
+                    active.pendingBatches.removeAll(keepingCapacity: false)
+                    discardExcessSourceBatches(for: active, maximumBatchesPerSource: perSourceLimit)
+                    return
+                }
             } catch {
                 logSourceProgress(for: active, trigger: Self.failureCode(for: error))
                 active.recordFailure(
@@ -561,6 +583,21 @@ public final class LocalRecordingWriter: @unchecked Sendable {
         if ProcessInfo.processInfo.systemUptime - active.lastSourceDiagnosticUptime >= 30 {
             active.lastSourceDiagnosticUptime = ProcessInfo.processInfo.systemUptime
             logSourceProgress(for: active, trigger: "periodic")
+        }
+    }
+
+    private func discardExcessSourceBatches(
+        for active: V5ActiveRecording,
+        maximumBatchesPerSource: Int
+    ) {
+        let limit = max(1, maximumBatchesPerSource)
+        for source in [active.microphoneSource, active.incomingSource] {
+            guard let source else { continue }
+            for _ in 0..<limit {
+                if source.readTimestampedBatch(maximumFrameCount: Self.batchFrameLimit) == nil {
+                    break
+                }
+            }
         }
     }
 
@@ -740,7 +777,8 @@ public final class LocalRecordingWriter: @unchecked Sendable {
             incomingLevel: active.lastIncomingLevel,
             microphoneUpdatedAt: active.lastMicrophoneFrameAt,
             incomingUpdatedAt: active.lastIncomingFrameAt,
-            integrityFailureCode: active.terminalFailureCode
+            integrityFailureCode: active.terminalFailureCode,
+            reachedMaximumDuration: active.reachedMaximumDuration
         )
     }
 
@@ -932,10 +970,16 @@ public final class LocalRecordingWriter: @unchecked Sendable {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
-        while true {
-            let data = try handle.read(upToCount: 64 * 1024) ?? Data()
-            guard !data.isEmpty else { break }
-            hasher.update(data: data)
+        var hitEnd = false
+        while !hitEnd {
+            try autoreleasepool {
+                let data = try handle.read(upToCount: 64 * 1024) ?? Data()
+                if data.isEmpty {
+                    hitEnd = true
+                } else {
+                    hasher.update(data: data)
+                }
+            }
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
@@ -977,6 +1021,7 @@ private final class V5ActiveRecording {
     var timer: DispatchSourceTimer?
     var terminalFailureReason: LocalRecordingFailureReason?
     var terminalFailureCode: String?
+    var reachedMaximumDuration = false
     var lastMicrophoneLevel: Double = 0
     var lastIncomingLevel: Double = 0
     var lastMicrophoneFrameAt: Date?

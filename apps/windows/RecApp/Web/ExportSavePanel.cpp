@@ -121,6 +121,14 @@ struct ExportSavePanel::State : std::enable_shared_from_this<State> {
                     MB_OK | MB_ICONWARNING);
                 return S_FALSE;
             }
+            if (GetFileAttributesW(pathText.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                const HWND parent = locked->dialogWindow ? locked->dialogWindow : locked->owner;
+                MessageBoxW(parent,
+                    L"Файл с таким именем уже существует. Укажите другое имя или папку.",
+                    L"Сохранение файла",
+                    MB_OK | MB_ICONWARNING);
+                return S_FALSE;
+            }
             return S_OK;
         }
 
@@ -219,7 +227,7 @@ struct ExportSavePanel::State : std::enable_shared_from_this<State> {
             DWORD options = 0;
             if (SUCCEEDED(dialog->GetOptions(&options))) {
                 (void)dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
-                    FOS_OVERWRITEPROMPT | FOS_NOCHANGEDIR | FOS_NOREADONLYRETURN);
+                    FOS_NOCHANGEDIR | FOS_NOREADONLYRETURN);
             }
             (void)dialog->SetTitle(L"Сохранить файл");
             (void)dialog->SetFileName(suggestedName.c_str());

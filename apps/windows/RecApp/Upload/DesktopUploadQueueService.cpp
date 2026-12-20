@@ -2054,7 +2054,16 @@ bool DesktopUploadQueueService::validServerOrigin(std::string_view value) noexce
     if (!secure) {
         // Unencrypted is only acceptable towards a server on this computer, where
         // no session ever leaves the machine.
-        const auto host = authority.substr(0, authority.find(':'));
+        std::string_view host;
+        if (!authority.empty() && authority.front() == '[') {
+            const auto close = authority.find(']');
+            if (close != std::string_view::npos &&
+                (close + 1 == authority.size() || authority[close + 1] == ':')) {
+                host = authority.substr(0, close + 1);
+            }
+        } else {
+            host = authority.substr(0, authority.find(':'));
+        }
         if (host != "127.0.0.1" && host != "localhost" && host != "[::1]") return false;
     }
     return true;

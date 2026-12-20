@@ -670,15 +670,23 @@ async def _mark_expired_if_needed(
 ) -> DesktopSyncConflict:
     if session is None:
         return DesktopSyncConflict()
-    if db is None:
-        if session.status == UploadSessionStatus.EXPIRED:
+    if session.status in {
+        UploadSessionStatus.FINALIZED,
+        UploadSessionStatus.DEGRADED,
+        UploadSessionStatus.FAILED,
+        UploadSessionStatus.ABORTED,
+    }:
+        return DesktopSyncConflict()
+    if session.status == UploadSessionStatus.EXPIRED:
+        if db is None:
             return DesktopSyncConflict(
                 state=SyncConflictState.UPLOAD_SESSION_EXPIRED,
                 reason="upload_session_expired",
                 next_action="create_upload_session",
             )
-        if _utc_aware(session.expires_at) > datetime.now(UTC):
-            return DesktopSyncConflict()
+        return DesktopSyncConflict()
+    if _utc_aware(session.expires_at) > datetime.now(UTC):
+        return DesktopSyncConflict()
     response_meeting = meeting
     response_session = session
     if db is not None:
@@ -1124,17 +1132,58 @@ async def lookup_recording_lifecycle(db: AsyncSession, scope: TenantScope, paylo
         authorized_lifecycle_meeting,
         decide_meeting_access,
     )
-    from twobrain_rec_server.db.models import MeetingDeletionRequest
-    from twobrain_rec_server.deletion.origin_cancellation import origin_cancellation
+    from twobrain_rec_server.db.models import (
+        MeetingDeletionRequest,
+        RecordingOriginCancellation,
+    )
     from twobrain_rec_server.deletion.service import meeting_deletion_lifecycle
 
+    unique_origins = list(dict.fromkeys(payload.origins))
+    unique_meeting_ids = list(dict.fromkeys(payload.meeting_ids))
+
+    cancellations_by_origin: dict[str, RecordingOriginCancellation] = {}
+    meetings_by_origin: dict[str, MeetingModel] = {}
+    if unique_origins:
+        cancellations = await db.scalars(
+            select(RecordingOriginCancellation).where(
+                RecordingOriginCancellation.workspace_id == scope.workspace_id,
+                RecordingOriginCancellation.created_by_user_id == scope.user_id,
+                RecordingOriginCancellation.local_recording_id.in_(unique_origins),
+            )
+        )
+        cancellations_by_origin = {row.local_recording_id: row for row in cancellations}
+        uncanceled_origins = [o for o in unique_origins if o not in cancellations_by_origin]
+        if uncanceled_origins:
+            origin_meetings = await db.scalars(
+                select(MeetingModel).where(
+                    MeetingModel.workspace_id == scope.workspace_id,
+                    MeetingModel.created_by_user_id == scope.user_id,
+                    MeetingModel.local_recording_id.in_(uncanceled_origins),
+                )
+            )
+            meetings_by_origin = {
+                row.local_recording_id: row
+                for row in origin_meetings
+                if row.local_recording_id is not None
+            }
+
+    meetings_by_id: dict[UUID, MeetingModel] = {}
+    if unique_meeting_ids:
+        id_meetings = await db.scalars(
+            select(MeetingModel).where(
+                MeetingModel.workspace_id == scope.workspace_id,
+                MeetingModel.id.in_(unique_meeting_ids),
+            )
+        )
+        meetings_by_id = {row.id: row for row in id_meetings}
+
     results = []
-    targets = [("own_origin", origin) for origin in dict.fromkeys(payload.origins)]
-    targets += [("meeting", str(mid)) for mid in dict.fromkeys(payload.meeting_ids)]
+    targets = [("own_origin", origin) for origin in unique_origins]
+    targets += [("meeting", str(mid)) for mid in unique_meeting_ids]
     for kind, identifier in targets:
         entry = RecordingLifecycleEntry(target_type=kind, target_id=identifier, state="unavailable")
         if kind == "own_origin":
-            marker = await origin_cancellation(db, scope, identifier)
+            marker = cancellations_by_origin.get(identifier)
             if marker is not None:
                 entry.state = "canceled_before_creation"
                 entry.receipt = OriginCancellationReceipt(
@@ -1142,16 +1191,9 @@ async def lookup_recording_lifecycle(db: AsyncSession, scope: TenantScope, paylo
                 )
                 results.append(entry)
                 continue
-            query = select(MeetingModel).where(
-                MeetingModel.workspace_id == scope.workspace_id,
-                MeetingModel.created_by_user_id == scope.user_id,
-                MeetingModel.local_recording_id == identifier,
-            )
+            meeting = meetings_by_origin.get(identifier)
         else:
-            query = select(MeetingModel).where(
-                MeetingModel.workspace_id == scope.workspace_id, MeetingModel.id == UUID(identifier),
-            )
-        meeting = await db.scalar(query)
+            meeting = meetings_by_id.get(UUID(identifier))
         if meeting is not None:
             decision = await decide_meeting_access(
                 db, meeting, workspace_id=scope.workspace_id, viewer_user_id=scope.user_id,
