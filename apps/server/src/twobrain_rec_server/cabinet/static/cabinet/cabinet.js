@@ -3291,12 +3291,33 @@
         retryFragmentRefresh();
         return false;
       }
+      const playbackContentWillReplace = Boolean(
+        currentPlayback && nextPlayback && (
+          refreshReplacement
+          || ((refreshTranscript || sharedVersionChanged)
+            && ["meetingId", "workspaceId", "mediaRevisionId", "sourceMode"].some(
+              (key) => currentPlayback.dataset?.[key] !== nextPlayback.dataset?.[key]
+            ))
+        )
+      );
+      const refreshTouchesPlayback = Boolean(
+        currentPlayback && nextPlayback && (refreshReplacement || refreshTranscript || sharedVersionChanged)
+      );
+      const activeCommentDraft = playbackContentWillReplace
+        && typeof currentPlayback.querySelectorAll === "function"
+        && Array.from(currentPlayback.querySelectorAll(".playback-comments:not([hidden]) textarea")).some(
+          (node) => typeof node.value === "string" && node.value.trim().length > 0
+        );
       const busyDialogOrForm = Boolean(
         (typeof detail.querySelector === "function"
           && detail.querySelector("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])"))
-        || (typeof currentPlayback?.querySelector === "function"
-          && currentPlayback.querySelector("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])"))
-        || (typeof document.querySelector === "function" && document.querySelector("dialog[open]"))
+        || (refreshTouchesPlayback
+          && typeof currentPlayback.querySelector === "function"
+          && currentPlayback.querySelector("[data-speaker-inline-form], [data-speaker-name-form]:not([hidden])"))
+        || activeCommentDraft
+        || (typeof document !== "undefined"
+          && typeof document.querySelector === "function"
+          && document.querySelector("dialog[open]:not([data-timeline-interval-dialog])"))
       );
       if (busyDialogOrForm) {
         updateSharedLinkPosition(detail);
@@ -5366,25 +5387,30 @@
         return payload;
       };
       const closeDialog = async () => {
-        if(editingTemplate && !await window.GRAFSettings.prepareToLeave())return;
+        if (editingTemplate && !await window.GRAFSettings.prepareToLeave()) return;
         if (!(dialog instanceof HTMLDialogElement)) return;
         editorQueue?.dispose?.();
         editorQueue = null;
-        dialog.close();
-        if (editingTemplate) await loadTemplates();
         const restoreId = returnFocusTemplateId;
+        const restoreFallback = returnFocus;
+        const shouldReload = Boolean(editingTemplate);
         returnFocusTemplateId = null;
-        const restoredTrigger = restoreId
+        returnFocus = null;
+        dialog.close();
+        if (shouldReload) await loadTemplates();
+        if (dialog.open) return;
+        const active = document.activeElement;
+        if (active && active !== document.body && active !== document.documentElement) return;
+        const restoredTrigger = restoreId && list
           ? [...list.querySelectorAll("[data-template-actions-id]")].find(
               (node) => node.dataset.templateActionsId === restoreId
             )
           : null;
         if (restoredTrigger instanceof HTMLElement) {
           restoredTrigger.focus({ preventScroll: true });
-        } else if (returnFocus?.isConnected) {
-          returnFocus.focus({ preventScroll: true });
+        } else if (restoreFallback?.isConnected) {
+          restoreFallback.focus({ preventScroll: true });
         }
-        returnFocus = null;
       };
       const setSections = (sections) => {
         form?.querySelectorAll('input[name="sections"]').forEach((input) => {

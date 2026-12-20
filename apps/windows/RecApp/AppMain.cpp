@@ -1257,9 +1257,9 @@ private:
         auto automaticSettings = styledButton(L"Настроить автозапись");
         automaticSettings.Click([this](auto const&, auto const&) {
             cancelPendingSharedActivation();
-            if (webCabinetReachable()) {
+            if (webCabinetReachable() && cabinet_ &&
+                cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/recording")) {
                 openMainWindow();
-                (void)cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/recording");
                 return;
             }
             openNativeSettings();
@@ -2055,9 +2055,12 @@ private:
         auto account = styledButton(L"Настройки аккаунта в кабинете");
         account.Click([this](auto const&, auto const&) {
             cancelPendingSharedActivation();
-            if (cabinet_) (void)cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/account");
-            if (settingsWindow_) settingsWindow_.Close();
-            window_.Activate();
+            if (cabinet_ && cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/account")) {
+                if (settingsWindow_) settingsWindow_.Close();
+                window_.Activate();
+            } else {
+                runtimeText_.Text(L"Кабинет пока не готов. Откройте настройки в главном окне.");
+            }
         });
         setAccessible(account, L"Открыть настройки аккаунта");
         body.Children().Append(account);

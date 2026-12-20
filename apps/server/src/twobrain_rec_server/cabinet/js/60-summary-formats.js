@@ -1087,25 +1087,30 @@
         return payload;
       };
       const closeDialog = async () => {
-        if(editingTemplate && !await window.GRAFSettings.prepareToLeave())return;
+        if (editingTemplate && !await window.GRAFSettings.prepareToLeave()) return;
         if (!(dialog instanceof HTMLDialogElement)) return;
         editorQueue?.dispose?.();
         editorQueue = null;
-        dialog.close();
-        if (editingTemplate) await loadTemplates();
         const restoreId = returnFocusTemplateId;
+        const restoreFallback = returnFocus;
+        const shouldReload = Boolean(editingTemplate);
         returnFocusTemplateId = null;
-        const restoredTrigger = restoreId
+        returnFocus = null;
+        dialog.close();
+        if (shouldReload) await loadTemplates();
+        if (dialog.open) return;
+        const active = document.activeElement;
+        if (active && active !== document.body && active !== document.documentElement) return;
+        const restoredTrigger = restoreId && list
           ? [...list.querySelectorAll("[data-template-actions-id]")].find(
               (node) => node.dataset.templateActionsId === restoreId
             )
           : null;
         if (restoredTrigger instanceof HTMLElement) {
           restoredTrigger.focus({ preventScroll: true });
-        } else if (returnFocus?.isConnected) {
-          returnFocus.focus({ preventScroll: true });
+        } else if (restoreFallback?.isConnected) {
+          restoreFallback.focus({ preventScroll: true });
         }
-        returnFocus = null;
       };
       const setSections = (sections) => {
         form?.querySelectorAll('input[name="sections"]').forEach((input) => {

@@ -144,6 +144,12 @@ struct LocalCacheStatusCardView: View {
         .onChange(of: status?.settings.userEnabled) { _, value in
             if let value { userEnabled = value }
         }
+        .onChange(of: status?.usedBytes) { _, _ in
+            freeDiskSpaceLabel = Self.readVolumeAvailableSpaceLabel()
+        }
+        .onChange(of: status?.lastFreedBytes) { _, _ in
+            freeDiskSpaceLabel = Self.readVolumeAvailableSpaceLabel()
+        }
     }
 }
 
