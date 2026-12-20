@@ -2678,17 +2678,19 @@ async def deliver_meeting_invitation_activity(
             workspace = await db.get(Workspace, workspace_id)
             inviter = None
             if workspace is not None:
-                await apply_tenant_context(
-                    db,
-                    WorkspaceAuthContext(
-                        workspace_id=workspace_id,
-                        organization_id=workspace.organization_id,
-                        user_id=invitation.invited_by_user_id,
-                        context_kind="auth_bootstrap",
-                    ),
-                )
-                inviter = await db.get(UserIdentity, invitation.invited_by_user_id)
-                await apply_tenant_context(db, tenant_context)
+                try:
+                    await apply_tenant_context(
+                        db,
+                        WorkspaceAuthContext(
+                            workspace_id=workspace_id,
+                            organization_id=workspace.organization_id,
+                            user_id=invitation.invited_by_user_id,
+                            context_kind="auth_bootstrap",
+                        ),
+                    )
+                    inviter = await db.get(UserIdentity, invitation.invited_by_user_id)
+                finally:
+                    await apply_tenant_context(db, tenant_context)
             try:
                 await send_meeting_invitation(
                     settings=settings,

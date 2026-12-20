@@ -244,41 +244,43 @@ async def reserve_recipient(sessionmaker, *, settings, workspace_id, batch_id, r
         workspace = await db.get(Workspace, workspace_id)
         identity = None
         if workspace is not None:
-            await apply_tenant_context(
-                db,
-                WorkspaceAuthContext(
-                    workspace_id=workspace_id,
-                    organization_id=workspace.organization_id,
-                    context_kind="auth_bootstrap",
-                ),
-            )
-            candidate_identity = await db.scalar(
-                select(ExternalIdentity).where(
-                    func.lower(ExternalIdentity.email) == email,
-                    ExternalIdentity.is_active.is_(True),
-                    ExternalIdentity.is_verified.is_(True),
-                )
-            )
-            if candidate_identity is not None:
+            try:
                 await apply_tenant_context(
                     db,
                     WorkspaceAuthContext(
                         workspace_id=workspace_id,
                         organization_id=workspace.organization_id,
-                        user_id=candidate_identity.user_id,
                         context_kind="auth_bootstrap",
                     ),
                 )
-                active_member = await db.scalar(
-                    select(WorkspaceMembership.user_id).where(
-                        WorkspaceMembership.workspace_id == workspace_id,
-                        WorkspaceMembership.user_id == candidate_identity.user_id,
-                        WorkspaceMembership.status == "active",
+                candidate_identity = await db.scalar(
+                    select(ExternalIdentity).where(
+                        func.lower(ExternalIdentity.email) == email,
+                        ExternalIdentity.is_active.is_(True),
+                        ExternalIdentity.is_verified.is_(True),
                     )
                 )
-                if active_member is not None:
-                    identity = candidate_identity
-            await tenant(db, workspace_id, UUID(int=0))
+                if candidate_identity is not None:
+                    await apply_tenant_context(
+                        db,
+                        WorkspaceAuthContext(
+                            workspace_id=workspace_id,
+                            organization_id=workspace.organization_id,
+                            user_id=candidate_identity.user_id,
+                            context_kind="auth_bootstrap",
+                        ),
+                    )
+                    active_member = await db.scalar(
+                        select(WorkspaceMembership.user_id).where(
+                            WorkspaceMembership.workspace_id == workspace_id,
+                            WorkspaceMembership.user_id == candidate_identity.user_id,
+                            WorkspaceMembership.status == "active",
+                        )
+                    )
+                    if active_member is not None:
+                        identity = candidate_identity
+            finally:
+                await tenant(db, workspace_id, batch.owner_user_id)
         existing_access = None
         if identity:
             existing_access = await decide_meeting_access(
