@@ -177,6 +177,7 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
             )
         }
         if components == ["desktop", "notifications"] || components == ["notifications"] ||
+           components == ["api", "v1", "notifications", "read-all"] ||
            (components.count == 5 && Array(components.prefix(3)) == ["api", "v1", "notifications"] && UUID(uuidString: components[3]) != nil && components[4] == "read") {
             return DesktopCabinetRouteDecision(
                 route: DesktopCabinetRoute(path: path, kind: .meetingList),

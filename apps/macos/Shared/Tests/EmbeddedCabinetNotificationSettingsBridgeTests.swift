@@ -174,7 +174,7 @@ final class EmbeddedCabinetNotificationSettingsBridgeTests: XCTestCase {
         let source = try String(contentsOf: repo.appendingPathComponent("apps/macos/RecApp/Sources/Notifications/DesktopNotificationPresenter.swift"), encoding: .utf8)
         let declaration = try XCTUnwrap(source.range(of: "public struct DesktopNotificationsSettingsView: View"))
         let fallback = String(source[declaration.lowerBound...])
-        for field in ["reminders", "offsetMinutes", "showTitles", "sound", "quiet"] {
+        for field in ["reminders", "offsetMinutes", "showTitles", "showShortRecordings", "showSummaryReady", "sound", "quiet"] {
             XCTAssertTrue(fallback.contains(".\(field)"), "Native fallback must expose \(field)")
         }
         for label in ["Тихий режим", "Проверить уведомление", "Когда напоминать"] {
@@ -210,6 +210,8 @@ final class EmbeddedCabinetNotificationSettingsBridgeTests: XCTestCase {
             <input type="checkbox" data-local-notification-field="reminders">
             <select data-settings-combobox aria-label="Когда напоминать" data-local-notification-field="offsetMinutes"><option value="0">Сейчас</option><option value="1">За минуту</option><option value="5">За 5 минут</option></select>
             <input type="checkbox" data-local-notification-field="showTitles">
+            <input type="checkbox" data-local-notification-field="showShortRecordings">
+            <input type="checkbox" data-local-notification-field="showSummaryReady">
             <input type="checkbox" data-local-notification-field="sound">
             <input type="checkbox" data-local-notification-field="quiet">
             <button data-local-notification-action="test">Проверить уведомление</button>
@@ -347,7 +349,7 @@ final class EmbeddedCabinetNotificationSettingsBridgeTests: XCTestCase {
         for patch in [["value": "true"], ["value": 1], ["field": "owner"], ["extra": true], ["version": true], ["version": 1], ["version": 3], ["field": "offsetMinutes", "value": 2], ["field": "offsetMinutes", "value": true]] as [[String: Any]] {
             XCTAssertFalse(allowed(valid.merging(patch) { _, new in new }))
         }
-        for field in ["reminders", "showTitles", "sound", "quiet"] {
+        for field in ["reminders", "showTitles", "showShortRecordings", "showSummaryReady", "sound", "quiet"] {
             for value in [true, false] {
                 XCTAssertTrue(allowed(valid.merging(["field": field, "value": value]) { _, new in new }))
             }
@@ -432,7 +434,7 @@ final class EmbeddedCabinetNotificationSettingsBridgeTests: XCTestCase {
         XCTAssertEqual(result["version"] as? Int, 2)
         XCTAssertEqual(Set(result.keys), ["version", "preferences", "canEdit", "message"])
         let prefs = try XCTUnwrap(result["preferences"] as? [String: Any])
-        XCTAssertEqual(Set(prefs.keys), ["reminders", "offsetMinutes", "showTitles", "sound", "quiet"])
+        XCTAssertEqual(Set(prefs.keys), ["reminders", "offsetMinutes", "showTitles", "showShortRecordings", "showSummaryReady", "sound", "quiet"])
         XCTAssertEqual(prefs["quiet"] as? Bool, false)
         XCTAssertEqual(result["canEdit"] as? Bool, true)
         XCTAssertNotNil(result["message"] as? String)
