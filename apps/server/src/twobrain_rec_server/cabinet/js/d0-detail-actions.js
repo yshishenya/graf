@@ -580,13 +580,16 @@
     fallback.style.position = "fixed";
     fallback.style.opacity = "0";
     const focused = document.activeElement;
-    document.body.append(fallback);
+    const container = (focused && typeof focused.closest === "function" && focused.closest("dialog[open]"))
+      || document.querySelector?.("dialog[open]")
+      || document.body;
+    container.append(fallback);
     fallback.select();
     try {
       if (!document.execCommand("copy")) throw new Error("clipboard_unavailable");
     } finally {
       fallback.remove();
-      if (document.activeElement === document.body && focused?.isConnected) {
+      if (focused?.isConnected) {
         focused.focus({ preventScroll: true });
       }
     }

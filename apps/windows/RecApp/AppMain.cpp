@@ -3461,6 +3461,11 @@ private:
         calendarFlight_->retryDialog = retry;
         calendarFlight_->confirmedAt.reset(); calendarFlight_->hideRequested = false;
         try {
+            if (shuttingDown_ || exitRequested_ || quitDialogOpen_->load() ||
+                permissionDialogOpen_->load() || localActionDialogOpen_->load() ||
+                !root_ || !root_.XamlRoot()) {
+                throw std::runtime_error("calendar dialog blocked");
+            }
             openMainWindow();
             calendarDialog_ = ContentDialog(); calendarDialog_.XamlRoot(root_.XamlRoot());
             calendarDialog_.RequestedTheme(shellIsDark_ ? ElementTheme::Dark : ElementTheme::Light);

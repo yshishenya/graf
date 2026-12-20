@@ -206,7 +206,11 @@
       && detail.dataset.meetingId === meetingId;
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     playbackRecoveryAbort = controller;
-    const timeout = controller ? window.setTimeout(() => controller.abort(), 12000) : null;
+    let timedOut = false;
+    const timeout = controller ? window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 12000) : null;
     const request = (playbackRecoveryRequest = fetch(pollUrl, {
       method: "GET",
       credentials: "same-origin",
@@ -312,7 +316,7 @@
       initSpeakerNameForms();
       initPlaybackRecoveryPolling();
     } catch (error) {
-      if (controller?.signal?.aborted || error?.name === "AbortError" || !isCurrentDetail()) return;
+      if ((!timedOut && (controller?.signal?.aborted || error?.name === "AbortError")) || !isCurrentDetail()) return;
       showPlaybackRecoveryNotice(detail);
       return;
     } finally {
