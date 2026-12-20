@@ -1512,7 +1512,10 @@ def test_reconcile_deletion_purges_respects_future_retry_across_meeting_files(cl
             await db.commit()
 
         async with client.app_state["sessionmaker"]() as db:
-            from twobrain_rec_server.db.tenant_context import MaintenanceTenantContext, apply_tenant_context
+            from twobrain_rec_server.db.tenant_context import (
+                MaintenanceTenantContext,
+                apply_tenant_context,
+            )
 
             await apply_tenant_context(
                 db,
