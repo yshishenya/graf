@@ -189,6 +189,76 @@ std::string notificationSettingsReply(const NotificationPreferences& preferences
     return result;
 }
 
+std::string localCacheReply(const LocalCachePreferences& preferences,
+                            std::uint64_t usedBytes,
+                            std::uint64_t limitBytes,
+                            std::uint64_t freedBytes,
+                            std::string_view message,
+                            std::string_view error) {
+    const auto boolean = [](bool value) { return value ? "true" : "false"; };
+    std::string result = "{\"version\":1,\"enabled\":";
+    result += boolean(preferences.enabled);
+    result += ",\"usedBytes\":" + std::to_string(usedBytes);
+    result += ",\"limitBytes\":" + std::to_string(limitBytes);
+    result += ",\"freedBytes\":" + std::to_string(freedBytes);
+    result += ",\"message\":" + quoteJson(message.substr(0, 512));
+    if (!error.empty()) result += ",\"error\":" + quoteJson(error.substr(0, 512));
+    result += "}";
+    return result;
+}
+
+std::optional<LocalCacheRequest> parseLocalCacheRequest(std::string_view json, std::string_view currentNonce) {
+    if (json.size() > 4096 || currentNonce.empty()) return std::nullopt;
+    const auto fields = DesktopApiClient::jsonObjectFields(json);
+    if (!fields) return std::nullopt;
+    const auto value = [&](std::string_view key) -> std::string_view {
+        const auto it = fields->find(key); return it == fields->end() ? std::string_view{} : it->second;
+    };
+    if (value("version") != "1" || value("nonce") != quoteJson(currentNonce)) return std::nullopt;
+    LocalCacheRequest result;
+    const auto action = value("action");
+    if (action == "\"read\"") result.action = LocalCacheAction::read;
+    else if (action == "\"freeSpace\"") result.action = LocalCacheAction::freeSpace;
+    else if (action == "\"cancelFreeSpace\"") result.action = LocalCacheAction::cancelFreeSpace;
+    else if (action == "\"setEnabled\"") result.action = LocalCacheAction::setEnabled;
+    else return std::nullopt;
+    if (result.action != LocalCacheAction::setEnabled) {
+        return fields->size() == 3 ? std::optional<LocalCacheRequest>(result) : std::nullopt;
+    }
+    if (fields->size() != 4) return std::nullopt;
+    const auto enabled = value("enabled");
+    if (enabled != "true" && enabled != "false") return std::nullopt;
+    result.enabled = (enabled == "true");
+    return result;
+}
+
+std::optional<LocalCachePayload> parseLocalCachePayload(std::string_view json, std::string_view currentNonce) {
+    if (json.size() > 8192) return std::nullopt;
+    const auto fields = DesktopApiClient::jsonObjectFields(json);
+    if (!fields || fields->size() != 3) return std::nullopt;
+    const auto handler = fields->find("handler"), id = fields->find("requestId"), request = fields->find("request");
+    if (handler == fields->end() || handler->second != "\"grafLocalCache\"" ||
+        id == fields->end() || request == fields->end()) {
+        return std::nullopt;
+    }
+    LocalCachePayload result;
+    const auto parsed = std::from_chars(id->second.data(), id->second.data() + id->second.size(), result.requestId);
+    if (parsed.ec != std::errc{} || parsed.ptr != id->second.data() + id->second.size() ||
+        result.requestId == 0 || result.requestId > 9007199254740991ULL) {
+        return std::nullopt;
+    }
+    const auto inner = parseLocalCacheRequest(request->second, currentNonce);
+    if (!inner) return std::nullopt;
+    result.request = *inner;
+    return result;
+}
+
+bool applyLocalCacheSetting(LocalCachePreferences& preferences, const LocalCacheRequest& request) noexcept {
+    if (request.action != LocalCacheAction::setEnabled) return false;
+    preferences.enabled = request.enabled;
+    return true;
+}
+
 std::string failureReply(std::string_view message) {
     std::string result = "{\"version\":1,\"error\":";
     result += quoteJson(message.empty() ? "Не удалось выполнить действие." : message);
@@ -228,6 +298,7 @@ std::string_view documentScript() noexcept {
   // Only the handlers this app can answer are installed.
   window.webkit.messageHandlers.grafRecordingSettings = handler('grafRecordingSettings');
   window.webkit.messageHandlers.grafNotificationSettings = handler('grafNotificationSettings');
+  window.webkit.messageHandlers.grafLocalCache = handler('grafLocalCache');
 })();
 )JS";
 }

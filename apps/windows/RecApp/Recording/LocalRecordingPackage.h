@@ -26,6 +26,7 @@ struct LocalRecordingPackageSnapshot {
     PackageIntegrity integrity = PackageIntegrity::missing;
     std::uint64_t durationMs = 0;
     bool playbackAvailable = false;
+    bool mediaWavCleared = false;
     // Display-only values from the background inspection, never upload authority.
     std::array<std::uint64_t, 3> trackBytes{}; // manifest, media, playback
     // Wall clock of the captured audio, epoch milliseconds UTC, and the display
@@ -40,7 +41,8 @@ class LocalRecordingPackage final {
 public:
     [[nodiscard]] static LocalRecordingPackageSnapshot inspect(
         const std::filesystem::path& directory,
-        const std::filesystem::path& custodyRoot = {});
+        const std::filesystem::path& custodyRoot = {},
+        bool allowPartialWavCleared = false);
 #ifdef _WIN32
     struct PlaybackEvidence {
         std::uint64_t decodedFrames = 0;
