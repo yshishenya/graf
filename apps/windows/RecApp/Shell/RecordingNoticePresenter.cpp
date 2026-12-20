@@ -51,18 +51,23 @@ double easeInOut(double t) {
     return 3.0 * inv * s * s + s * s * s;
 }
 
-void installClippedCardRegion(HWND window, int width, int height, int inset, int dpi, int clipWidth) {
+void installClippedCardRegion(HWND window, int width, int height, int inset, int dpi, int clipWidth, bool includeClose = false) {
     const int d = dpi ? dpi : 96;
     const int radius = MulDiv(32, d, 96);
-    const int closeSize = MulDiv(28, d, 96);
     auto region = CreateRoundRectRgn(inset, inset, inset + width + 1, inset + height + 1, radius, radius);
-    auto closeRegion = CreateEllipticRgn(0, 0, closeSize + 1, closeSize + 1);
-    if (!region || !closeRegion) {
-        if (region) DeleteObject(region);
-        if (closeRegion) DeleteObject(closeRegion);
-        return;
+    if (!region) return;
+    bool ok = true;
+    if (includeClose) {
+        const int closeSize = MulDiv(28, d, 96);
+        auto closeRegion = CreateEllipticRgn(0, 0, closeSize + 1, closeSize + 1);
+        if (!closeRegion) {
+            DeleteObject(region);
+            return;
+        }
+        ok = CombineRgn(region, region, closeRegion, RGN_OR) != ERROR;
+        DeleteObject(closeRegion);
     }
-    if (CombineRgn(region, region, closeRegion, RGN_OR) != ERROR) {
+    if (ok) {
         if (clipWidth > 0 && clipWidth < width + 2 * inset) {
             auto clip = CreateRectRgn(0, 0, clipWidth, height + 2 * inset + 2);
             if (clip) {
@@ -74,7 +79,6 @@ void installClippedCardRegion(HWND window, int width, int height, int inset, int
         else region = nullptr;
     }
     if (region) DeleteObject(region);
-    DeleteObject(closeRegion);
 }
 
 bool cursorOverCard(HWND window) {
@@ -140,6 +144,7 @@ void RecordingNoticePresenter::allowSummaryRequeue(const std::string& id, Notice
 
 void RecordingNoticePresenter::updateVisibleText(const std::string& id, std::wstring title, std::wstring body) {
     if (!visible_ || content_.id != id) return;
+    if (content_.title == title && content_.body == body) return;
     content_.title = std::move(title);
     content_.body = std::move(body);
 #ifdef _WIN32
@@ -333,8 +338,15 @@ void RecordingNoticePresenter::setInteraction(bool hovered, bool focused, Clock:
             auto hwnd = static_cast<HWND>(window_);
             if (reveal) SetPropW(hwnd, kCloseRevealProp, reinterpret_cast<HANDLE>(1));
             else RemovePropW(hwnd, kCloseRevealProp);
-            if (auto closeBtn = GetDlgItem(hwnd, 100))
-                RedrawWindow(closeBtn, nullptr, nullptr, RDW_INVALIDATE);
+            const bool showClose = reveal || highContrast();
+            if (auto closeBtn = GetDlgItem(hwnd, 100)) {
+                ShowWindow(closeBtn, showClose ? SW_SHOWNA : SW_HIDE);
+            }
+            const auto dpi = static_cast<int>(GetDpiForWindow(hwnd));
+            const int inset = MulDiv(14, dpi ? dpi : 96, 96);
+            installClippedCardRegion(hwnd, cardOuterWidth_ - 2 * inset, cardOuterHeight_ - 2 * inset,
+                inset, dpi ? dpi : 96, animatingIn_ ? animClipWidth_ : 0, showClose);
+            RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
         }
     }
 #endif
@@ -367,7 +379,7 @@ void RecordingNoticePresenter::tick(Clock::time_point now) {
             SetWindowPos(window, nullptr, targetX_ + offset, targetY_, cardOuterWidth_, cardOuterHeight_,
                 SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
             installClippedCardRegion(window, cardOuterWidth_ - 2 * inset,
-                cardOuterHeight_ - 2 * inset, inset, dpi ? dpi : 96, animClipWidth_);
+                cardOuterHeight_ - 2 * inset, inset, dpi ? dpi : 96, animClipWidth_, closeRevealed_ || highContrast());
             if (t >= 1.0) { animatingIn_ = false; animClipWidth_ = 0; KillTimer(window, kAnimTimer); }
         }
         const auto focused = GetFocus();
@@ -886,7 +898,13 @@ LRESULT CALLBACK cardProc(HWND window, UINT message, WPARAM wparam, LPARAM lpara
         if (isClose) {
             const bool revealed = hc || GetPropW(window, kCloseRevealProp) != nullptr ||
                 (item->itemState & ODS_FOCUS) || GetFocus() == item->hwndItem;
-            if (!revealed) return TRUE;
+            if (!revealed) {
+                if (auto bgBrush = CreateSolidBrush(cardBg)) {
+                    FillRect(item->hDC, &item->rcItem, bgBrush);
+                    DeleteObject(bgBrush);
+                }
+                return TRUE;
+            }
         }
         if (auto bgBrush = CreateSolidBrush(cardBg)) {
             FillRect(item->hDC, &item->rcItem, bgBrush);
@@ -1099,7 +1117,8 @@ bool RecordingNoticePresenter::updateWindow() {
     auto textStyle = GetWindowLongPtrW(GetDlgItem(window, 200), GWL_STYLE);
     SetWindowLongPtrW(GetDlgItem(window, 200), GWL_STYLE, scrolls ? textStyle | WS_TABSTOP : textStyle & ~WS_TABSTOP);
     ShowScrollBar(GetDlgItem(window, 200), SB_VERT, scrolls);
-    ok = layout(100, 0, 0, scale(28), scale(28), true) &&
+    const bool showClose = closeRevealed_ || highContrast();
+    ok = layout(100, 0, 0, scale(28), scale(28), showClose) &&
         layout(200, inset + iconLead, inset + padding, textWidth, std::max(1, visibleTextHeight), !body.empty()) && ok;
     ok = setTextIfChanged(GetDlgItem(window, 201), content_.checkboxTitle) && ok;
     SendMessageW(GetDlgItem(window, 201), BM_SETCHECK, content_.rememberChoice ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -1146,7 +1165,7 @@ bool RecordingNoticePresenter::updateWindow() {
     targetX_ = frame.x; targetY_ = frame.y;
     cardOuterWidth_ = frame.width; cardOuterHeight_ = frame.height;
     installClippedCardRegion(window, width, placement->cardHeight, inset, static_cast<int>(dpi ? dpi : 96),
-        animatingIn_ ? animClipWidth_ : 0);
+        animatingIn_ ? animClipWidth_ : 0, showClose);
     if (!animatingIn_) {
         ok = SetWindowPos(window, HWND_TOPMOST, frame.x, frame.y, frame.width, frame.height, SWP_NOACTIVATE) && ok;
     }
@@ -1171,7 +1190,7 @@ bool RecordingNoticePresenter::showWindow() {
         SetWindowPos(window, HWND_TOPMOST, targetX_ + cardOuterWidth_, targetY_,
             cardOuterWidth_, cardOuterHeight_, SWP_NOACTIVATE);
         installClippedCardRegion(window, cardOuterWidth_ - 2 * inset,
-            cardOuterHeight_ - 2 * inset, inset, dpi ? dpi : 96, 1);
+            cardOuterHeight_ - 2 * inset, inset, dpi ? dpi : 96, 1, closeRevealed_ || highContrast());
     } else {
         animatingIn_ = false;
         animClipWidth_ = 0;
@@ -1200,8 +1219,10 @@ void RecordingNoticePresenter::destroyWindow(bool allowExitAnimation) {
     auto previous = static_cast<HWND>(previousForeground_);
     const bool restore = explicitFocus_ && window && GetForegroundWindow() == window;
     const bool wasAnimatingIn = animatingIn_;
+    const bool wasCloseRevealed = closeRevealed_ || highContrast();
     window_ = nullptr; selectedMonitor_ = nullptr; previousForeground_ = nullptr;
     explicitFocus_ = false; animatingIn_ = false; animClipWidth_ = 0; closeRevealed_ = false;
+    if (!allowExitAnimation) destroyExitingWindow();
     if (window) {
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);
         KillTimer(window, kTick);
@@ -1243,7 +1264,7 @@ void RecordingNoticePresenter::destroyWindow(bool allowExitAnimation) {
                             SetLayeredWindowAttributes(ghost, 0, 255, LWA_ALPHA);
                             SetWindowLongPtrW(ghost, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
                             SetPropW(ghost, kExitingTag, this);
-                            installClippedCardRegion(ghost, w - 2 * inset, h - 2 * inset, inset, dpi ? dpi : 96, w);
+                            installClippedCardRegion(ghost, w - 2 * inset, h - 2 * inset, inset, dpi ? dpi : 96, w, wasCloseRevealed);
                             ShowWindow(ghost, SW_SHOWNOACTIVATE);
                             if (SetTimer(ghost, kAnimTimer, 16, nullptr) != 0) {
                                 exitingWindow_ = ghost;

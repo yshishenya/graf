@@ -23,6 +23,7 @@ struct DesktopLocalNotificationIncident {
 
     private static func isBenignDeletionInProgress(_ item: DesktopUploadQueueItem) -> Bool {
         if item.state == .failed { return false }
+        if item.deletionOperation?.phase == .rejected { return false }
         if let reason = item.failureReason, localPurgeFailureReasons.contains(reason) {
             return false
         }
@@ -386,10 +387,8 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         let ownedSessions = Set(sessionIDs.filter { store.ownsSession($0, context: context) })
         store.reconcileIncidents(incidents, knownSessions: ownedSessions, owner: owner)
         let current = Set(incidents.map(\.id))
-        let itemsBySession = Dictionary(
-            snapshot.uploadItems.map { ($0.sessionId, $0) },
-            uniquingKeysWith: { _, latest in latest }
-        )
+        let itemsBySession = Dictionary(grouping: snapshot.uploadItems, by: \.sessionId)
+            .compactMapValues { Self.canonicalSummaryItem(in: $0) }
         pendingProblems = pendingProblems.filter { key, candidate in
             guard candidate.expires > now else { return false }
             if candidate.isSummaryFailure {
@@ -417,7 +416,8 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         }
         // Surface Krisp-parity summary ready/failed notices only when an owned item
         // transitions from an explicit pending server status during this session (no spam on launch).
-        for item in snapshot.uploadItems where item.state == .uploaded && store.ownsSession(item.sessionId, context: context) {
+        for (sessionID, item) in itemsBySession.sorted(by: { $0.key < $1.key })
+        where item.state == .uploaded && store.ownsSession(sessionID, context: context) {
             let deleted = item.serverTruth.deletionState != nil && item.serverTruth.deletionState != "none"
             if deleted {
                 seenPendingSummaries.remove(item.sessionId)
@@ -456,6 +456,20 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
             }
         }
         reconcileCard(now: now)
+    }
+
+    private static func canonicalSummaryItem(in items: [DesktopUploadQueueItem]) -> DesktopUploadQueueItem? {
+        if let uploadedWithStatus = items.last(where: { $0.state == .uploaded && $0.serverTruth.summaryStatus != nil }) {
+            return uploadedWithStatus
+        }
+        if let uploaded = items.last(where: { $0.state == .uploaded }) {
+            return uploaded
+        }
+        return items.last
+    }
+
+    private static func canonicalSummaryItem(for sessionID: String, in items: [DesktopUploadQueueItem]) -> DesktopUploadQueueItem? {
+        canonicalSummaryItem(in: items.filter { $0.sessionId == sessionID })
     }
 
     private func appendHistory(_ kind: DesktopNotificationHistoryKind, now: Date) {
@@ -536,7 +550,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
             guard !preferences.quiet, let sessionID = envelope.sessionID,
                   store.ownsSession(sessionID, context: context) else { return false }
             if envelope.identity.hasPrefix("graf.local.summary-failed.") {
-                guard let item = lastSnapshot.uploadItems.first(where: { $0.sessionId == sessionID }) else { return false }
+                guard let item = Self.canonicalSummaryItem(for: sessionID, in: lastSnapshot.uploadItems) else { return false }
                 let deleted = item.serverTruth.deletionState != nil && item.serverTruth.deletionState != "none"
                 return !deleted && item.serverTruth.summaryStatus == "failed"
             }
@@ -544,7 +558,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         case .summaryReady:
             guard !preferences.quiet, preferences.showSummaryReady, let sessionID = envelope.sessionID,
                   store.ownsSession(sessionID, context: context),
-                  let item = lastSnapshot.uploadItems.first(where: { $0.sessionId == sessionID }) else { return false }
+                  let item = Self.canonicalSummaryItem(for: sessionID, in: lastSnapshot.uploadItems) else { return false }
             let deleted = item.serverTruth.deletionState != nil && item.serverTruth.deletionState != "none"
             return !deleted && item.serverTruth.summaryStatus == "available"
         case .shortRecording: return !preferences.quiet && preferences.showShortRecordings
@@ -562,7 +576,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         pendingProblems = pendingProblems.filter { key, candidate in
             guard candidate.expires > now, store.ownsSession(candidate.sessionID, context: context) else { return false }
             if candidate.isSummaryFailure {
-                guard let item = lastSnapshot.uploadItems.first(where: { $0.sessionId == candidate.sessionID }) else { return false }
+                guard let item = Self.canonicalSummaryItem(for: candidate.sessionID, in: lastSnapshot.uploadItems) else { return false }
                 let deleted = item.serverTruth.deletionState != nil && item.serverTruth.deletionState != "none"
                 return !deleted && item.serverTruth.summaryStatus == "failed"
             }
@@ -570,7 +584,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         }
         pendingSummaries = pendingSummaries.filter { _, candidate in
             guard candidate.expires > now, store.ownsSession(candidate.sessionID, context: context),
-                  let item = lastSnapshot.uploadItems.first(where: { $0.sessionId == candidate.sessionID }) else { return false }
+                  let item = Self.canonicalSummaryItem(for: candidate.sessionID, in: lastSnapshot.uploadItems) else { return false }
             let deleted = item.serverTruth.deletionState != nil && item.serverTruth.deletionState != "none"
             return !deleted && item.serverTruth.summaryStatus == "available"
         }
@@ -882,7 +896,12 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         let wasResetting = resetting
         resetting = true; isPresentationAvailable = false
         wakeTask?.cancel(); wakeTask = nil; wakeGeneration += 1
-        pendingShort = nil; pendingProblems.removeAll(); pendingSummaries.removeAll()
+        // Preserve unexpired summary/problem candidates across chained transient blocks (.lock -> .screens);
+        // full clearing stays in invalidate().
+        let now = clock()
+        pendingShort = nil
+        pendingProblems = pendingProblems.filter { $0.value.expires > now }
+        pendingSummaries = pendingSummaries.filter { $0.value.expires > now }
         if let current = active { invalidateEnvelope(current) }
         card.dismissImmediately()
         resetting = wasResetting; isPresentationAvailable = presentationBlocks.isEmpty && !resetting

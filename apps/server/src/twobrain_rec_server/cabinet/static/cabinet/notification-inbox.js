@@ -211,7 +211,8 @@
       const old = existing.get(item.id);
       const node = old?.dataset.content === JSON.stringify(item) ? old : cardFor(item);
       if (!node) continue;
-      const group = allowedGroups.has(item.date_group) ? item.date_group : groupFor(item.updated_at);
+      // Derive day groups from updated_at in the browser timezone so headers match relativeTime.
+      const group = groupFor(item.updated_at) || (allowedGroups.has(item.date_group) ? item.date_group : 'Ранее');
       if (group !== lastGroup) {
         lastGroup = group;
         const gid = 'group:' + group;
