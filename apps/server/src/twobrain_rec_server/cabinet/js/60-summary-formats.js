@@ -1205,7 +1205,7 @@
           summary.setAttribute("aria-label", `Действия с форматом «${template.name}»`);
           actions.append(summary);
           [
-            ["Изменить", () => openEditor(actions.querySelector("button"), template)],
+            ["Изменить", () => openEditor(summary, template)],
             ["Копировать", () => mutateTemplate(template, "duplicate")],
             ["Скрыть", () => mutateTemplate(template, "archive")],
             ["Удалить", () => mutateTemplate(template, "delete")]

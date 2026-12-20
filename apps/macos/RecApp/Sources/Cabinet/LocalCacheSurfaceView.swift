@@ -239,6 +239,7 @@ struct LocalCachePanelView: View {
     @State private var refreshInProgress = false
     @State private var confirmPrompt: LocalCacheCleanupPrompt?
     @State private var cleanupInProgress = false
+    @State private var cleanupFeedbackMessage: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -259,6 +260,11 @@ struct LocalCachePanelView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if let cleanupFeedbackMessage {
+                        LocalCacheCleanupResultBanner(message: cleanupFeedbackMessage) {
+                            self.cleanupFeedbackMessage = nil
+                        }
+                    }
                     LocalCacheStatusCardView(
                         status: status,
                         onSetAutoEvictionEnabled: { enabled in
@@ -287,7 +293,7 @@ struct LocalCachePanelView: View {
                 onConfirm: {
                     cleanupInProgress = true
                     Task {
-                        _ = await onConfirmCleanup(prompt)
+                        cleanupFeedbackMessage = await onConfirmCleanup(prompt)
                         cleanupInProgress = false
                         confirmPrompt = nil
                         await refresh()
@@ -302,12 +308,12 @@ struct LocalCachePanelView: View {
 
     private var candidatesSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Файлы транскрипции, готовые к очистке")
+            Text("Временные аудиокопии, готовые к очистке")
                 .font(.subheadline)
                 .fontWeight(.semibold)
             Text(
                 "Показаны записи, которые можно очистить после проверки серверной копии. " +
-                "Аудио для прослушивания и описание записи остаются."
+                "Запись для прослушивания и описание остаются."
             )
             .font(.caption2)
             .foregroundStyle(.secondary)
@@ -317,7 +323,7 @@ struct LocalCachePanelView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Нет файлов, готовых к очистке.")
                         .font(.callout)
-                    Text("Когда локальные файлы транскрипции будут готовы к очистке, они появятся здесь.")
+                    Text("Когда временные аудиокопии для расшифровки будут готовы к очистке, они появятся здесь.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

@@ -546,7 +546,7 @@ public:
         const bool systemIsDark = systemThemeIsDark();
         shellIsDark_ = graf::windows::resolveShellIsDark(announcedAppearance_, systemIsDark);
         shellHighContrast_ = shellHighContrast();
-        refreshShellPalette(shellIsDark_, true);
+        refreshShellPalette(shellIsDark_);
         if (cabinet_) cabinet_->webView().setPreferredColorScheme(shellIsDark_);
         window_ = Window();
         root_ = Grid();
@@ -846,6 +846,12 @@ private:
         window_.Activate();
     }
 
+    [[nodiscard]] bool webCabinetReachable() const noexcept {
+        return webViewAttached_ && cabinet_ &&
+            cabinet_->webView().runtimeState() == graf::windows::WebRuntimeState::ready &&
+            (!localFallback_ || localFallback_.Visibility() == Visibility::Collapsed);
+    }
+
     void openAccountSettings() {
         if (shuttingDown_ || exitRequested_) return;
         cancelPendingSharedActivation();
@@ -1070,6 +1076,10 @@ private:
         });
         setAccessible(fallbackCabinetAction_, L"Повторить загрузку кабинета", L"Запись и локальная очередь не сбрасываются");
         fallback.Children().Append(fallbackCabinetAction_);
+        auto fallbackLocalSettings = styledButton(L"Локальные настройки");
+        fallbackLocalSettings.Click([this](auto const&, auto const&) { openNativeSettings(); });
+        setAccessible(fallbackLocalSettings, L"Локальные настройки");
+        fallback.Children().Append(fallbackLocalSettings);
         localFallback_.Child(fallback);
         localFallback_.Visibility(Visibility::Visible);
         Grid::SetRow(localFallback_, 1);
@@ -1246,7 +1256,7 @@ private:
         auto automaticSettings = styledButton(L"Настроить автозапись");
         automaticSettings.Click([this](auto const&, auto const&) {
             cancelPendingSharedActivation();
-            if (webViewAttached_ && cabinet_) {
+            if (webCabinetReachable()) {
                 openMainWindow();
                 (void)cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/recording");
                 return;
@@ -1398,7 +1408,7 @@ private:
                 runtimeText_.Text(L"Кабинет GRAF открыт");
             }
         });
-        host.setQuitHandler([this]() { requestExit(); });
+        host.setQuitHandler([this]() { confirmQuitDuringRecording(); });
         host.setUpdateHandler([this] { openUpdateWindow(); });
         host.setAppUpdateAvailable(appUpdate_.available());
         host.setAuthSessionHandler([this](std::string token, bool currentCookieRead) {
@@ -2729,7 +2739,12 @@ private:
         if (exitWorkDrained()) window_.Close();
     }
     void confirmQuitDuringRecording() {
-        if (!capture_ || !graf::windows::isCaptureState(capture_->indicator().state) || !root_.XamlRoot()) {
+        const auto state = capture_ ? capture_->indicator().state : graf::windows::SessionState::idle;
+        const bool activeCapture = state == graf::windows::SessionState::starting ||
+            state == graf::windows::SessionState::recording ||
+            state == graf::windows::SessionState::paused ||
+            state == graf::windows::SessionState::degraded;
+        if (!activeCapture || !root_.XamlRoot()) {
             requestExit();
             return;
         }
@@ -2752,11 +2767,14 @@ private:
                     quitDialogOpen_ = false;
                     try {
                         if (operation.GetResults() == ContentDialogResult::Primary) requestExit();
-                    } catch (...) {}
+                    } catch (...) {
+                        requestExit();
+                    }
                 });
             });
         } catch (...) {
             quitDialogOpen_ = false;
+            requestExit();
         }
     }
 
@@ -3716,7 +3734,7 @@ private:
         if (capture_->indicator().state == graf::windows::SessionState::recording && recordingStartedAt_ == 0) {
             recordingStartedAt_ = GetTickCount64();
         }
-        refreshShellPalette(shellIsDark_, true);
+        refreshShellPalette(shellIsDark_);
         if (cabinet_) {
             backButton_.IsEnabled(cabinet_->webView().canGoBack());
             forwardButton_.IsEnabled(cabinet_->webView().canGoForward());
@@ -3850,7 +3868,10 @@ private:
             }
             tray_->setNotificationState(capture_->notificationCard().visible(), std::move(history));
         }
-        refreshTrayAvailability();
+        if (!tray_ || lastTrayAvailabilityCheck_ == 0 || now - lastTrayAvailabilityCheck_ >= 5000) {
+            lastTrayAvailabilityCheck_ = now;
+            refreshTrayAvailability();
+        }
         pauseButton_.Visibility(active ? Visibility::Visible : Visibility::Collapsed);
         stopButton_.Visibility(active ? Visibility::Visible : Visibility::Collapsed);
         if (meters_) {
@@ -3994,6 +4015,7 @@ private:
     std::wstring microphoneSettingError_;
     bool updatingMicrophonePicker_ = false;
     ULONGLONG lastReadinessCheck_ = 0;
+    ULONGLONG lastTrayAvailabilityCheck_ = 0;
     StackPanel meters_{nullptr};
     Grid microphoneMeter_{nullptr};
     Border microphoneMeterFill_{nullptr};

@@ -5478,7 +5478,7 @@
           summary.setAttribute("aria-label", `Действия с форматом «${template.name}»`);
           actions.append(summary);
           [
-            ["Изменить", () => openEditor(actions.querySelector("button"), template)],
+            ["Изменить", () => openEditor(summary, template)],
             ["Копировать", () => mutateTemplate(template, "duplicate")],
             ["Скрыть", () => mutateTemplate(template, "archive")],
             ["Удалить", () => mutateTemplate(template, "delete")]
@@ -6670,15 +6670,12 @@
         const showTitleNext = replacement.dataset.calendarShowTitle || '';
         const showTimeNext = replacement.dataset.calendarShowTime || '';
         const refreshAtNext = replacement.dataset.calendarUpcomingRefreshAt || '';
-        const openChanged = "open" in region && region.open !== replacement.open;
-        const unchanged = !openChanged
-          && (region.dataset.calendarShowTitle || '') === showTitleNext
+        const unchanged = (region.dataset.calendarShowTitle || '') === showTitleNext
           && (region.dataset.calendarShowTime || '') === showTimeNext
           && (region.dataset.calendarUpcomingRefreshAt || '') === refreshAtNext
           && region.innerHTML === replacement.innerHTML;
         if (unchanged) return;
         domChanged = true;
-        if ("open" in region) region.open = replacement.open;
         const active = document.activeElement;
         const samePrivacy = region.dataset.calendarShowTitle === replacement.dataset.calendarShowTitle
           && region.dataset.calendarShowTime === replacement.dataset.calendarShowTime;
@@ -8608,8 +8605,8 @@
       initSpeakerTimelineResize();
       initSpeakerNameForms();
       initPlaybackRecoveryPolling();
-    } catch {
-      if (!isCurrentDetail()) return;
+    } catch (error) {
+      if (controller.signal.aborted || error?.name === "AbortError" || !isCurrentDetail()) return;
       showPlaybackRecoveryNotice(detail);
       return;
     } finally {

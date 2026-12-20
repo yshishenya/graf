@@ -32,4 +32,17 @@ struct ShellPaletteEntry {
 // Цвет кисти для темы. Отдельная функция нужна проверкам и сборке кистей.
 [[nodiscard]] ShellColor shellPaletteColor(const ShellPaletteEntry& entry, bool isDark);
 
+// Цвета всплывающих карточек уведомлений, синхронизированные с `ShellPalette`
+// без обязательной линковки `ShellPalette.cpp` в изолированные CTest-цели.
+struct ShellNoticePaletteTokens {
+    static constexpr ShellColor backgroundDark{0x1D1F23};
+    static constexpr ShellColor backgroundLight{0xFFFFFF};
+    static constexpr ShellColor foregroundDark{0xF0F1F4};
+    static constexpr ShellColor foregroundLight{0x1D222B};
+    static constexpr ShellColor borderDark{0x7E8898};
+    static constexpr ShellColor borderLight{0x7A8494};
+    static constexpr ShellColor accentDark{0x7056E9};
+    static constexpr ShellColor accentLight{0x6248D5};
+};
+
 }  // namespace graf::windows

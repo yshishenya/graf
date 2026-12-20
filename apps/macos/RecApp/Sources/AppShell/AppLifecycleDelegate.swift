@@ -474,10 +474,6 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         )
     }
 
-    @objc func openGrafMenu(_: Any?) {
-        calendarTrayController?.showMenu()
-    }
-
     @objc func focusNotification(_: Any?) {
         DesktopNotificationPresenter.shared.focusCurrentNotification()
     }

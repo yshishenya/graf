@@ -1881,6 +1881,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
 
         @MainActor
         public func applyUpdateVisibility(to webView: WKWebView) {
+            guard !navigationController.isLoading else { return }
             let script = EmbeddedCabinetUpdateBridge.visibilityScript(showsBadge: showsAppUpdateBadge)
             if let last = lastAppliedUpdateScript, last.url == webView.url, last.script == script {
                 return
@@ -1891,6 +1892,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
 
         @MainActor
         public func applyLocalRecordingRows(to webView: WKWebView) {
+            guard !navigationController.isLoading else { return }
             let script = EmbeddedCabinetLocalRecordingBridge.rowsScript(localRecordingRows, operations: deletionOperations, recoveryRequired: recoveryRequired)
             if let last = lastAppliedLocalRecordingsScript, last.url == webView.url, last.script == script {
                 return

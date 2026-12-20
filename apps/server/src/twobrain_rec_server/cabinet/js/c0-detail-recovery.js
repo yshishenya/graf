@@ -293,8 +293,8 @@
       initSpeakerTimelineResize();
       initSpeakerNameForms();
       initPlaybackRecoveryPolling();
-    } catch {
-      if (!isCurrentDetail()) return;
+    } catch (error) {
+      if (controller.signal.aborted || error?.name === "AbortError" || !isCurrentDetail()) return;
       showPlaybackRecoveryNotice(detail);
       return;
     } finally {

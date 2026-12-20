@@ -202,15 +202,12 @@
         const showTitleNext = replacement.dataset.calendarShowTitle || '';
         const showTimeNext = replacement.dataset.calendarShowTime || '';
         const refreshAtNext = replacement.dataset.calendarUpcomingRefreshAt || '';
-        const openChanged = "open" in region && region.open !== replacement.open;
-        const unchanged = !openChanged
-          && (region.dataset.calendarShowTitle || '') === showTitleNext
+        const unchanged = (region.dataset.calendarShowTitle || '') === showTitleNext
           && (region.dataset.calendarShowTime || '') === showTimeNext
           && (region.dataset.calendarUpcomingRefreshAt || '') === refreshAtNext
           && region.innerHTML === replacement.innerHTML;
         if (unchanged) return;
         domChanged = true;
-        if ("open" in region) region.open = replacement.open;
         const active = document.activeElement;
         const samePrivacy = region.dataset.calendarShowTitle === replacement.dataset.calendarShowTitle
           && region.dataset.calendarShowTime === replacement.dataset.calendarShowTime;

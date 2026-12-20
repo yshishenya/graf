@@ -144,6 +144,8 @@ public struct MeetingDetectionSettingsView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
+                            .frame(minWidth: 28, minHeight: 28)
+                            .contentShape(Rectangle())
                             .accessibilityLabel("Очистить поиск")
                         }
                     }

@@ -104,10 +104,10 @@
 Цель: интерфейсы, сценарии, подписи, статусы и структура экранов на Windows и macOS максимально одинаковы (с учётом нативных конвенций WinUI 3 vs AppKit):
 
 - [x] **Win1. Декомпозиция и ресурсы (`AppMain.cpp`, `WindowsTray.cpp`, `ShellPalette`)**
-  - В `AppMain.cpp` добавлено кэширование `(isDark, highContrast)` в `refreshShellPalette(isDark, force)` (24 кисти XAML больше не перестраиваются 4 раза в секунду на 250-мс тике).
-  - В `WindowsTray::setState` добавлен диффинг по состоянию/тексту/регистрации (перенос обновления иконки `NIM_MODIFY` только при реальном изменении).
-  - `applyWindowIcon(...)` применён к `playbackWindow_` и `updateWindow_` (паритет с главным окном, настройками и индикатором); в `RecordingNoticePresenter.cpp` захардкоженные RGB-значения заменены на цвета единой палитры `ShellPalette`.
-  - Полное разрезание `AppMain.cpp` (4180 строк) перенесено на отдельный PR с компиляцией под Windows x64, так как пакетные тесты `RecordingIndicatorTests` и `WebView2HostLifecycleTests` делают строковые срез-проверки напрямую по `AppMain.cpp`.
+  - В `AppMain.cpp` добавлено кэширование `(isDark, highContrast)` в `refreshShellPalette(isDark, force)` (принудительно только при старте/смене темы; на 250-мс тике 24 кисти XAML не перестраиваются).
+  - В `WindowsTray::setState` добавлен диффинг по состоянию/тексту/регистрации, а периодическая проверка `refreshTrayAvailability()` переведена на 5-сек интервал при сохранении синхронной проверки при закрытии (снижение частоты `NIM_MODIFY` в простое в ~20 раз).
+  - `applyWindowIcon(...)` применён к `playbackWindow_` и `updateWindow_` (паритет с главным окном, настройками и индикатором); в `ShellPalette.h` вынесены `ShellNoticePaletteTokens`, и `RecordingNoticePresenter.cpp` использует цвета единой палитры `ShellPalette`.
+  - Полное разрезание `AppMain.cpp` (~4200 строк) перенесено на отдельный PR с компиляцией под Windows x64, так как пакетные тесты `RecordingIndicatorTests` и `WebView2HostLifecycleTests` делают строковые срез-проверки напрямую по `AppMain.cpp`.
 
 - [x] **Win2. Паритет индикатора, полосы записи и навигации WebView (`AppMain.cpp`, `RecordingIndicator.cpp`)**
   - В полосе активной записи (`recordingStrip_`) исправлен контраст текста через `GrafAccentForegroundBrush` (белый текст в светлой и тёмной темах), добавлена кнопка `Выключить микрофон` / `Включить микрофон` (`recordingStripPause_`), выровнены `Auto`-колонки без обрезания подписей и сохранены контрактно-обязательные `recordingStripStop_` + `indicatorWindow_` (`RecordingIndicatorTests`).
@@ -117,7 +117,7 @@
 - [x] **Win3. Устранение фейкового окна настроек и устаревших текстов (`AppMain.cpp`, `WebViewRoutePolicy.cpp`, `AutomaticRecordingPrompt.cpp`, `RecordingNoticePresenter.cpp`)**
   - Кнопка `Настроить автозапись` в инспекторе переведена на открытие реального маршрута кабинета `/desktop/settings/recording` в WebView2 (когда он готов, с fallback на `openNativeSettings()`); в `openNativeSettings()` битая ссылка `https://rec.2brain.pro/desktop/account/profile` заменена на `trustedOrigin() + "/desktop/settings/account"`.
   - В `WebViewRoutePolicy.cpp` разрешён `/logout` (`RouteKind::authRecovery`) по паритету с macOS (`WebViewRoutePolicyTests` обновлён и проверен).
-  - Тексты приведены к паритету 1-к-1 с macOS без буквы «ё»: `«Записывать после отсчета»` и `«Записать»` (`AutomaticRecordingPrompt.cpp`, `AppMain.cpp` + осознанное обновление `AutomaticRecordingPromptTests.cpp`), добавлено объяснение паузы таймера по наведению, `"Микрофон выключен. Системный звук продолжает записываться."` (`AppMainStorageWarningUiLaunch.inc`), `"Уровни записи"`, уточнён текст `showPermissionOnboarding` для микрофона и аудиоустройства Windows.
+  - Тексты приведены к паритету 1-к-1 с macOS без буквы «ё»: `«Записывать после отсчета»` и `«Записать»` (`AutomaticRecordingPrompt.cpp`, `AppMain.cpp` + осознанное обновление `AutomaticRecordingPromptTests.cpp`), добавлено объяснение паузы таймера по наведению, `"Микрофон выключен. Системный звук продолжает записываться."` (`AppMain.cpp` + обновление `AppMainStorageWarningUiLaunch.inc`), `"Уровни записи"`, уточнён текст `showPermissionOnboarding` для микрофона и аудиоустройства Windows. Кнопка `Локальные настройки` добавлена на офлайн-экран `localFallback_` рядом с проверкой `webCabinetReachable()` для `Настроить автозапись`.
 
 - [x] **Win4. Нативный выбор сохранения и трей (`ExportSavePanel.cpp`, `WindowsTray.cpp`)**
   - В `WindowsTray::showMenu` при состоянии `.failed` показывается `"Повторить запись"` (`kStartCommand`, паритет с `CalendarTray.swift`), а `setState` больше не спамит `NIM_MODIFY` каждые 250 мс.
