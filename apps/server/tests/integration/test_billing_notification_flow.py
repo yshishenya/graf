@@ -1369,7 +1369,8 @@ async def test_trial_capacity_expiry_causes_one_storage_notice(rls_engine, monke
             claimed = await db.get(BillingNotificationDelivery, UUID(kwargs["delivery_key"].partition(":")[2]))
             assert (claimed.state, claimed.attempts, claimed.last_error_code) == ("failed", 1, "postal_outcome_unknown")
         assert kwargs["recipient_email"] == "storage@example.test"
-        assert f"{used} из 250000000 байт" in kwargs["plain_body"]
+        from twobrain_rec_server.admin.presentation import format_bytes
+        assert f"{format_bytes(used)} из 250 МБ" in kwargs["plain_body"]
         calls.append(kwargs["delivery_key"])
 
     async def stop(_seconds):
@@ -1614,7 +1615,7 @@ def test_storage_selection_browser_source_commits_historical_notices(storage_sel
         assert kwargs["recipient_email"] == "verified-owner@example.test"
         assert kwargs["plain_body"].count("https://rec.2brain.pro/billing/storage") == 1
         assert kwargs["html_body"].count("href=") == 1
-        assert "МСК" in kwargs["plain_body"] and "5000000000 байт" in kwargs["plain_body"]
+        assert "МСК" in kwargs["plain_body"] and "5 ГБ" in kwargs["plain_body"]
         assert "Актуальные условия" in kwargs["plain_body"]
         for private in (str(case.user), str(case.workspace), source.id.hex, "provider", "token="):
             assert private not in kwargs["plain_body"] + kwargs["html_body"]
@@ -1627,7 +1628,7 @@ def test_storage_selection_browser_source_commits_historical_notices(storage_sel
     assert all((row.state, row.attempts) == ("delivered", 1) for row in final["notices"])
     assert sum("Вы сохранили выбор" in call["plain_body"] for call in calls) == 1
     assert sum("Вы отменили сохранённый выбор" in call["plain_body"] for call in calls) == 1
-    assert "10000000000 байт" in calls[0]["plain_body"] and "1 000,00 ₽" in calls[0]["plain_body"]
+    assert "10 ГБ" in calls[0]["plain_body"] and "1 000,00 ₽" in calls[0]["plain_body"]
     asyncio.run(case.dispatch())
     assert len(calls) == 2
 
@@ -3898,7 +3899,7 @@ async def test_storage_selection_new_choice_after_noop_preserves_legacy_cancella
     assert len(rows["operations"]) == len(rows["notices"]) == 4 and not rows["invoices"]
     await x.dispatch()
     assert len(x.calls) == 4 and all(r.state == "delivered" for r in (await x.saved())[1]["notices"])
-    assert sum("123 байт" in call["plain_body"] for call in x.calls) == 1
+    assert sum("123 Б" in call["plain_body"] for call in x.calls) == 1
 
 
 @pytest.mark.strict_rls

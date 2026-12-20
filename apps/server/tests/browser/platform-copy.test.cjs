@@ -23,7 +23,7 @@ const prepareHarness = async page => {
     path: path.join(repo, 'apps/server/src/twobrain_rec_server/public/static/public/cookieconsent.css')
   }));
   await page.route('**/api/v1/notifications?*', route => route.fulfill({json: {
-    items: [], next_cursor: null, has_unseen_action_required: false
+    items: [], next_cursor: null, unread_count: 0, has_unread: false, has_unseen_action_required: false
   }}));
 };
 
@@ -41,7 +41,7 @@ const prepareHarness = async page => {
         await page.addInitScript(({platform, userText}) => {
           if (platform !== 'old-mac') window.GRAFDesktopPlatform = platform === 'windows' ? 'windows' : 'macos';
           window.requests = [];
-          window.preferences = {reminders: true, showTitles: false, sound: false, offsetMinutes: 1, quiet: false};
+          window.preferences = {reminders: true, showTitles: false, showShortRecordings: true, showSummaryReady: true, sound: false, offsetMinutes: 1, quiet: false};
           window.replyVersion = 2;
           window.extraPermission = false;
           window.webkit = {messageHandlers: {

@@ -643,7 +643,7 @@ async def plan_due_renewals(
                     "scheduled_at": _moscow_label(due_at),
                     "access_until": _moscow_label(subscription.paid_through),
                     "last4": mask[1] if mask else None,
-                    "action_path": "/billing/subscription",
+                    "action_path": "/billing",
                 },
                 marketing_allowed=False,
             )
@@ -740,7 +740,7 @@ async def _enqueue_renewal_cutoff_notice(
             or snapshot.get("paid_through_at") != _utc(subscription.paid_through).isoformat()
         ):
             return
-    payload = {"invoice": invoice.safe_number, "action_path": "/billing/subscription"}
+    payload = {"invoice": invoice.safe_number, "action_path": "/billing"}
     if operation.state in {"sent", "processing", "unknown"} and invoice.status in {
         "pending", "unknown",
     }:
@@ -986,7 +986,7 @@ async def _enqueue_renewal_attempt_failure(
         payload={
             "invoice": invoice.safe_number,
             "access_until": _moscow_label(subscription.paid_through),
-            "action_path": "/billing/subscription",
+            "action_path": "/billing",
         },
         marketing_allowed=False,
     )

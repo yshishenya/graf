@@ -201,10 +201,14 @@ def test_settings_binary_controls_use_shared_switches_and_segmented_theme() -> N
     autosave = (root / "src/twobrain_rec_server/cabinet/static/cabinet/settings-autosave.js").read_text()
     assert "document.documentElement.removeAttribute('data-theme')" in autosave
 
-    assert notifications.count('role="switch"') == 2
+    assert notifications.count('role="switch"') == 1
     assert 'name="optional_email_enabled"' in notifications
-    assert 'name="optional_in_app_enabled"' in notifications
-    assert notifications.count('class="settings-control-row"') == 2
+    assert 'name="optional_in_app_enabled"' not in notifications
+    assert notifications.count('class="settings-control-row"') == 1
+    assert "Письма о пробном периоде, хранилище и бонусах" in notifications
+    assert "Чеки, оплаты и важные уведомления аккаунта приходят всегда." in notifications
+    assert "Письма с новостями и советами" not in notifications
+    assert "Подсказки в GRAF" not in notifications
     assert "Новости и помощь в использовании GRAF." not in notifications
     assert "В приложении на Mac" in notifications
     assert "Результаты встреч и записи, которыми с вами поделились, сохраняются в истории без звука." not in notifications

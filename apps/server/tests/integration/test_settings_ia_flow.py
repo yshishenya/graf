@@ -8,7 +8,8 @@ def test_notification_settings_expose_only_local_version_two_controls(client) ->
         response = client.get(path, headers=auth_headers())
         assert response.status_code == 200
         html = response.text
-        assert "Письма и подсказки" in html
+        assert "Письма" in html
+        assert "Письма и подсказки" not in html
         assert "Открыть историю уведомлений" in html
         assert "data-local-notification-permission" not in html
         assert 'data-local-notification-action="requestPermission"' not in html
@@ -16,7 +17,15 @@ def test_notification_settings_expose_only_local_version_two_controls(client) ->
         fields = re.findall(r'data-local-notification-field="([^"]+)"', html)
         actions = re.findall(r'data-local-notification-action="([^"]+)"', html)
         if path.startswith("/desktop/"):
-            assert sorted(fields) == ["offsetMinutes", "quiet", "reminders", "showTitles", "sound"]
+            assert sorted(fields) == [
+                "offsetMinutes",
+                "quiet",
+                "reminders",
+                "showShortRecordings",
+                "showSummaryReady",
+                "showTitles",
+                "sound",
+            ]
             assert actions == ["test"]
             assert "Тихий режим" in html
             assert "пока GRAF запущен" in html
@@ -109,7 +118,8 @@ def test_account_center_aliases_redirect_to_the_single_account_page(client) -> N
         response = client.get(target, headers=auth_headers())
         assert response.status_code == 200, path
         if "notifications" in path:
-            assert "Письма и подсказки" in response.text
+            assert "Письма" in response.text
+            assert "Письма и подсказки" not in response.text
             assert "Открыть историю уведомлений" in response.text
             assert ('data-local-notification-settings' in response.text) == path.startswith('/desktop/')
             assert "меню GRAF → Настройки → Уведомления на этом Mac" not in response.text

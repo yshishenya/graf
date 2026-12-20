@@ -33,8 +33,8 @@ def test_committed_lifecycle_scope_revision_and_deletion(client):
         request = SimpleNamespace(app=client.app)
         async with factory() as db:
             await apply_tenant_scope(db, scope)
-            page = await inbox_page(request, db, scope, principal(), 'important', None, 1)
-            assert len(page['items']) == 1 and page['has_unseen_action_required']
+            page = await inbox_page(request, db, scope, principal(), 'unread', None, 1)
+            assert len(page['items']) == 1 and page['has_unseen_action_required'] and page['unread_count'] == 1
             row = await db.scalar(select(ServerNotification).where(ServerNotification.meeting_id == meeting_id).with_for_update())
             acknowledge_revision(row, row.revision)
             shown = row.revision
@@ -44,24 +44,26 @@ def test_committed_lifecycle_scope_revision_and_deletion(client):
             await db.commit()
         async with factory() as db:
             await apply_tenant_scope(db, scope)
-            page = await inbox_page(request, db, scope, principal(), 'important', None, 1)
-            assert len(page['items']) == 1 and not page['has_unseen_action_required']
+            page = await inbox_page(request, db, scope, principal(), 'unread', None, 1)
+            assert page['items'] == [] and not page['has_unseen_action_required'] and page['unread_count'] == 0
+            all_page = await inbox_page(request, db, scope, principal(), 'all', None, 1)
+            assert len(all_page['items']) == 1
             meeting = await db.get(Meeting, meeting_id)
             await record_event(db, meeting=meeting, kind='result_ready', source_revision='success')
             await db.commit()
         async with factory() as db:
             await apply_tenant_scope(db, scope)
-            page = await inbox_page(request, db, scope, principal(), 'important', None, 1)
-            assert page['items'] == [] and not page['has_unseen_action_required']
-            history = await inbox_page(request, db, scope, principal(), 'history', None, 1)
+            page = await inbox_page(request, db, scope, principal(), 'unread', None, 1)
+            assert len(page['items']) == 1 and page['unread_count'] == 1 and not page['has_unseen_action_required']
+            history = await inbox_page(request, db, scope, principal(), 'all', None, 1)
             assert history['items'][0]['title'] == 'Итоги готовы'
             meeting = await db.get(Meeting, meeting_id)
             meeting.deletion_state = 'requested'
             await db.commit()
         async with factory() as db:
             await apply_tenant_scope(db, scope)
-            page = await inbox_page(request, db, scope, principal(), 'history', None, 30)
-            assert page['items'] == [] and not page['has_unseen_action_required']
+            page = await inbox_page(request, db, scope, principal(), 'all', None, 30)
+            assert page['items'] == [] and not page['has_unseen_action_required'] and page['unread_count'] == 0
     asyncio.run(exercise())
 
 
@@ -77,14 +79,14 @@ def test_real_share_producer_revocation_and_embedded_route(client):
         json={'audience_type':'user', 'audience_id':str(SHARED_USER_ID),
               'content_scope':'full_meeting', 'can_download':False})
     assert created.status_code == 201, created.text
-    response = client.get('/api/v1/notifications?filter=history', headers=auth_headers_for())
+    response = client.get('/api/v1/notifications?filter=unread', headers=auth_headers_for())
     assert response.status_code == 200, response.text
     page = response.json()
-    assert len(page['items']) == 1 and not page['has_unseen_action_required']
+    assert len(page['items']) == 1 and page['has_unread'] and page['unread_count'] == 1 and not page['has_unseen_action_required']
     item = page['items'][0]
     assert item['personal'] and item['href'].startswith('/shared-meetings/')
     assert client.get(item['href'], headers={**auth_headers_for(), 'X-GRAF-Client':'desktop'}).status_code == 200
-    html = client.get('/desktop/notifications?filter=history', headers=auth_headers_for())
+    html = client.get('/desktop/notifications?filter=all', headers=auth_headers_for())
     assert html.status_code == 200 and '/desktop/shared-meetings/' not in html.text
     async def revoke():
         async with client.app_state['sessionmaker']() as db:
@@ -92,7 +94,7 @@ def test_real_share_producer_revocation_and_embedded_route(client):
             grant.status = 'revoked'
             await db.commit()
     client.portal.call(revoke)
-    assert client.get('/api/v1/notifications?filter=history', headers=auth_headers_for()).json()['items'] == []
+    assert client.get('/api/v1/notifications?filter=all', headers=auth_headers_for()).json()['items'] == []
 
 
 def test_notification_rls_rejects_unrelated_member_and_recipient_forgery(client):

@@ -43,7 +43,8 @@ def _synthetic_item(**overrides) -> dict[str, object]:
     return item
 
 
-def _render_history(*, embedded: bool, filter: str, items: list[dict[str, object]], next_cursor: str | None = None) -> str:
+def _render_history(*, embedded: bool, filter: str, items: list[dict[str, object]], next_cursor: str | None = None, unread_count: int | None = None) -> str:
+    resolved_unread = sum(1 for item in items if item.get("unseen")) if unread_count is None else unread_count
     return _page_shell(
         "Уведомления",
         embedded=embedded,
@@ -57,11 +58,12 @@ def _render_history(*, embedded: bool, filter: str, items: list[dict[str, object
         filter=filter,
         items=items,
         next_cursor=next_cursor,
+        unread_count=resolved_unread,
     )
 
 
 def test_notification_history_renders_inside_shared_shell_with_theme_and_cards() -> None:
-    page = _render_history(embedded=False, filter="important", items=[_synthetic_item()], next_cursor="synthetic-cursor")
+    page = _render_history(embedded=False, filter="unread", items=[_synthetic_item(date_group="Сегодня")], next_cursor="synthetic-cursor")
 
     assert page.count("data-cabinet-shell") == 1
     assert 'data-theme="dark"' in page
@@ -72,18 +74,22 @@ def test_notification_history_renders_inside_shared_shell_with_theme_and_cards()
     assert "<body><main class=\"notification-history\"" not in page
     assert '<main class="notification-history"' not in page
 
-    assert '<a class="button quiet" href="?filter=important" aria-current="page">Важное</a>' in page
-    assert '<a class="button quiet" href="?filter=history">История</a>' in page
+    assert '<a class="button quiet" href="?filter=unread" aria-current="page">Непрочитанные' in page
+    assert '<a class="button quiet" href="?filter=all">Все</a>' in page
+    assert 'action="/api/v1/notifications/read-all"' in page
+    assert ">Прочитать все</button>" in page
+    assert '<h2 class="notification-group__label">Сегодня</h2>' in page
 
-    assert 'class="notification-card cabinet-card"' in page
-    assert "<h2 class=\"notification-card__title\">Не удалось обработать встречу</h2>" in page
+    assert 'class="notification-row"' in page
+    assert f'<a class="notification-row__link" href="/meetings/{MEETING_ID}">' in page
+    assert '<strong class="notification-row__title">Не удалось обработать встречу</strong>' in page
     assert "Синтетическая встреча" in page
     assert "data-user-datetime" in page
     assert f'action="/api/v1/notifications/{NOTICE_ID}/read"' in page
     assert 'name="csrf_token" value="synthetic-notification-csrf"' in page
     assert 'name="revision" value="2"' in page
-    assert ">Просмотрено</button>" in page
-    assert 'href="?filter=important&amp;cursor=synthetic-cursor"' in page
+    assert 'aria-label="Отметить прочитанным"' in page
+    assert 'href="?filter=unread&amp;cursor=synthetic-cursor"' in page
     assert "Показать еще" in page
     assert 'href="/meetings"' in page
     assert 'href="/settings/notifications"' in page
@@ -92,26 +98,27 @@ def test_notification_history_renders_inside_shared_shell_with_theme_and_cards()
 def test_notification_history_embedded_uses_desktop_links_and_history_state() -> None:
     page = _render_history(
         embedded=True,
-        filter="history",
+        filter="all",
         items=[_synthetic_item(requires_action=False, unseen=False, resolved=True, personal=True)],
     )
 
     assert 'class="app-shell desktop-embedded"' in page
     assert f'href="/desktop/meetings/{MEETING_ID}"' in page
     assert 'href="/desktop/settings/notifications"' in page
-    assert '<a class="button quiet" href="?filter=history" aria-current="page">История</a>' in page
-    assert "Проблема решена" in page
-    assert "Лично вам" in page
-    assert ">Просмотрено</button>" not in page
+    assert '<a class="button quiet" href="?filter=all" aria-current="page">Все</a>' in page
+    assert 'aria-label="Отметить прочитанным"' not in page
+    assert "Прочитано" not in page
+    assert "Лично вам" not in page
+    assert "Проблема решена" not in page
 
 
 def test_notification_history_empty_states_use_shared_empty_state() -> None:
-    important = _render_history(embedded=False, filter="important", items=[])
-    history = _render_history(embedded=False, filter="history", items=[])
+    unread = _render_history(embedded=False, filter="unread", items=[])
+    all_items = _render_history(embedded=False, filter="all", items=[])
 
-    assert 'class="empty-state"' in important
-    assert "Сейчас ничего не требует вашего действия" in important
-    assert "Здесь появятся готовые результаты и встречи, которыми с вами поделились." in history
+    assert 'class="notification-empty empty-state"' in unread
+    assert "Всё прочитано" in unread
+    assert "Пока нет уведомлений" in all_items
 
 
 def test_notification_history_route_uses_shell_for_browser_and_embedded(client) -> None:
@@ -146,13 +153,18 @@ def test_notification_history_route_uses_shell_for_browser_and_embedded(client) 
         "data-cabinet-shell",
         'data-theme="dark"',
         'class="page-title"',
-        "notification-card",
-        ">Просмотрено</button>",
+        "notification-row",
+        'aria-label="Отметить прочитанным"',
         'aria-current="page"',
+        "Прочитать все",
     ):
         assert marker in page.text, marker
     assert '<main class="notification-history"' not in page.text
     assert 'href="/settings/notifications"' in page.text
+
+    settings_page = client.get("/settings/notifications")
+    assert settings_page.status_code == 200
+    assert "data-notification-inbox" in settings_page.text
 
     embedded = client.get("/desktop/notifications")
     assert embedded.status_code == 200

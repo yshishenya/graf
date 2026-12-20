@@ -248,7 +248,7 @@ const recording = fs.readFileSync(path.join(cabinet, 'templates/cabinet/pages/se
     await window.summaryReady;
     return new Response(JSON.stringify({actor:'actor',workspace:'space',personal:[],can_manage_default:canManageDefault,default_template_key:'brief',template_key:window.savedDefault?.template_key}),{status:200,headers:{'Content-Type':'application/json'}});
    };
-   window.prefs={reminders:true,offsetMinutes:1,showTitles:false,sound:false,quiet:false};
+   window.prefs={reminders:true,offsetMinutes:1,showTitles:false,showShortRecordings:true,showSummaryReady:true,sound:false,quiet:false};
    window.webkit={messageHandlers:{grafNotificationSettings:{postMessage:async data=>{
     if(data.version!==2)throw Error('Обновите окно настроек');
     if(!['read','test','set'].includes(data.action))throw Error('Неизвестное действие');
