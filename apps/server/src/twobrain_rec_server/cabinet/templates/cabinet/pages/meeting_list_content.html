@@ -26,37 +26,53 @@
         </div>
 
         <details class="cabinet-control-disclosure{% if active_filter_count %} is-active{% endif %}" data-filter-disclosure>
-          <summary class="icon-button icon-button--bordered" aria-label="{{ filter_label }}">
+          <summary class="icon-button icon-button--bordered" aria-label="{{ filter_label }}" title="{{ filter_label }}">
             {{ icons.icon("filter") }}
             <span class="cabinet-control-label">{{ filter_label }}</span>
           </summary>
-          <div class="cabinet-control-popover" role="group" aria-label="Параметры фильтрации">
-            <label for="meeting-status">Статус</label>
-            <select id="meeting-status" name="status">
+          <div class="cabinet-control-popover cabinet-control-popover--krisp" role="group" aria-label="Параметры фильтрации">
+            <label class="sr-only" for="meeting-status">Статус</label>
+            <select class="sr-only" id="meeting-status" name="status" tabindex="-1">
               <option value=""{% if not status_value %} selected{% endif %}>Все состояния</option>
               <option value="ready"{% if status_value == "ready" %} selected{% endif %}>Готовые</option>
               <option value="processing"{% if status_value == "processing" %} selected{% endif %}>В обработке</option>
               <option value="partial"{% if status_value == "partial" %} selected{% endif %}>С ограничениями</option>
               <option value="failed"{% if status_value == "failed" %} selected{% endif %}>Требуют внимания</option>
             </select>
-            <label for="meeting-access">Доступ</label>
-            <select id="meeting-access" name="access">
+            <label class="sr-only" for="meeting-access">Доступ</label>
+            <select class="sr-only" id="meeting-access" name="access" tabindex="-1">
               <option value=""{% if not access_value %} selected{% endif %}>Любой доступ</option>
               <option value="owner"{% if access_value == "owner" %} selected{% endif %}>Мои</option>
               <option value="team"{% if access_value == "team" %} selected{% endif %}>Команда</option>
               <option value="shared"{% if access_value == "shared" %} selected{% endif %}>Со мной поделились</option>
             </select>
+            <div class="krisp-menu-group">
+              <div class="krisp-menu-group__label">Статус</div>
+              <button class="krisp-menu-item{% if not status_value %} is-selected{% endif %}" type="button" data-filter-choice data-target-select="meeting-status" data-value=""><span>Все состояния</span>{{ icons.icon("check") }}</button>
+              <button class="krisp-menu-item{% if status_value == "ready" %} is-selected{% endif %}" type="button" data-filter-choice data-target-select="meeting-status" data-value="ready"><span>Готовые</span>{{ icons.icon("check") }}</button>
+              <button class="krisp-menu-item{% if status_value == "processing" %} is-selected{% endif %}" type="button" data-filter-choice data-target-select="meeting-status" data-value="processing"><span>В обработке</span>{{ icons.icon("check") }}</button>
+              <button class="krisp-menu-item{% if status_value == "partial" %} is-selected{% endif %}" type="button" data-filter-choice data-target-select="meeting-status" data-value="partial"><span>С ограничениями</span>{{ icons.icon("check") }}</button>
+              <button class="krisp-menu-item{% if status_value == "failed" %} is-selected{% endif %}" type="button" data-filter-choice data-target-select="meeting-status" data-value="failed"><span>Требуют внимания</span>{{ icons.icon("check") }}</button>
+            </div>
+            <div class="krisp-menu-divider" role="separator"></div>
+            <div class="krisp-menu-group">
+              <div class="krisp-menu-group__label">Доступ</div>
+              <button class="krisp-menu-item{% if not access_value %} is-selected{% endif %}" type="button" data-filter-choice data-target-select="meeting-access" data-value=""><span>Любой доступ</span>{{ icons.icon("check") }}</button>
+              <button class="krisp-menu-item{% if access_value == "owner" %} is-selected{% endif %}" type="button" data-filter-choice data-target-select="meeting-access" data-value="owner"><span>Мои</span>{{ icons.icon("check") }}</button>
+              <button class="krisp-menu-item{% if access_value == "team" %} is-selected{% endif %}" type="button" data-filter-choice data-target-select="meeting-access" data-value="team"><span>Команда</span>{{ icons.icon("check") }}</button>
+              <button class="krisp-menu-item{% if access_value == "shared" %} is-selected{% endif %}" type="button" data-filter-choice data-target-select="meeting-access" data-value="shared"><span>Со мной поделились</span>{{ icons.icon("check") }}</button>
+            </div>
           </div>
         </details>
 
         <details class="cabinet-control-disclosure" data-sort-disclosure>
-          <summary class="icon-button icon-button--bordered" aria-label="Сортировка: {{ sort_label }}">
+          <summary class="icon-button icon-button--bordered" aria-label="Сортировка: {{ sort_label }}" title="Сортировка">
             {{ icons.icon("sort") }}
             <span class="cabinet-control-label">{{ sort_label }}</span>
           </summary>
-          <div class="cabinet-control-popover cabinet-control-popover--sort">
-            <label for="meeting-sort">Сортировка</label>
-            <select id="meeting-sort" name="sort">
+          <div class="cabinet-control-popover cabinet-control-popover--sort cabinet-control-popover--krisp">
+            <label class="sr-only" for="meeting-sort">Сортировка</label>
+            <select class="sr-only" id="meeting-sort" name="sort" tabindex="-1">
               <optgroup label="По дате встречи">
                 <option value="started_desc"{% if sort_value == "started_desc" %} selected{% endif %}>Сначала новые</option>
                 <option value="started_asc"{% if sort_value == "started_asc" %} selected{% endif %}>Сначала старые</option>
@@ -69,6 +85,20 @@
                 <option value="title_asc"{% if sort_value == "title_asc" %} selected{% endif %}>По названию</option>
               </optgroup>
             </select>
+            <div class="krisp-menu-group">
+              <div class="krisp-menu-group__label">По дате встречи</div>
+              <button class="krisp-menu-item{% if sort_value == "started_desc" %} is-selected{% endif %}" type="button" data-sort-choice data-value="started_desc"><span>Сначала новые</span>{{ icons.icon("check") }}</button>
+              <button class="krisp-menu-item{% if sort_value == "started_asc" %} is-selected{% endif %}" type="button" data-sort-choice data-value="started_asc"><span>Сначала старые</span>{{ icons.icon("check") }}</button>
+            </div>
+            <div class="krisp-menu-divider" role="separator"></div>
+            <div class="krisp-menu-group">
+              <div class="krisp-menu-group__label">По обновлению и длительности</div>
+              <button class="krisp-menu-item{% if sort_value == "updated_desc" %} is-selected{% endif %}" type="button" data-sort-choice data-value="updated_desc"><span>Недавно обновленные</span>{{ icons.icon("check") }}</button>
+              <button class="krisp-menu-item{% if sort_value == "updated_asc" %} is-selected{% endif %}" type="button" data-sort-choice data-value="updated_asc"><span>Давно обновленные</span>{{ icons.icon("check") }}</button>
+              <button class="krisp-menu-item{% if sort_value == "duration_asc" %} is-selected{% endif %}" type="button" data-sort-choice data-value="duration_asc"><span>Сначала короткие</span>{{ icons.icon("check") }}</button>
+              <button class="krisp-menu-item{% if sort_value == "duration_desc" %} is-selected{% endif %}" type="button" data-sort-choice data-value="duration_desc"><span>Сначала длинные</span>{{ icons.icon("check") }}</button>
+              <button class="krisp-menu-item{% if sort_value == "title_asc" %} is-selected{% endif %}" type="button" data-sort-choice data-value="title_asc"><span>По названию</span>{{ icons.icon("check") }}</button>
+            </div>
           </div>
         </details>
 

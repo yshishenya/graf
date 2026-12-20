@@ -994,6 +994,7 @@ def _render_meeting_list_more(
     # Скрипт подгружает следующую порцию сам, когда конец списка виден; ссылка нужна без скрипта.
     return (
         '<p class="meeting-list-more" data-meeting-list-more>'
+        '<span class="meeting-list-more__skeleton" aria-hidden="true"><span></span><span></span><span></span></span>'
         f'<a class="button" data-meeting-list-more-link href="{href}">Показать еще</a></p>'
     )
 
@@ -1983,12 +1984,16 @@ def _render_meeting_row(
         else ("Загружено " if item.started_at is None and item.source == "manual_upload" else "")
     )
     time_markup = f"{time_prefix}{user_time_element(time_value)}" if time_value else "Без даты"
-    access_icon = (
-        f'<span class="row-access-icon" title="{escape(item.access.label)}" aria-hidden="true">'
-        f'{render_icon("users-round")}</span>'
-        if item.access.state in {"team", "shared"}
-        else ""
-    )
+    if item.access.state in {"team", "shared"}:
+        access_icon = (
+            f'<span class="row-access-icon row-access-icon--shared" title="{escape(item.access.label)}" aria-hidden="true">'
+            f'{render_icon("users-round")}</span>'
+        )
+    else:
+        access_icon = (
+            f'<span class="row-access-icon row-access-icon--private" title="{escape(item.access.label)}" aria-hidden="true">'
+            f'{render_icon("lock")}</span>'
+        )
     return f"""
       <li class="meeting-row cabinet-row{row_state_classes}" data-meeting-row data-meeting-id="{item.meeting_id}" data-summary-pending="{'true' if item.notes_action_truth.summary.state == 'processing' else 'false'}" data-processing-transcript-visible="{str(item.transcript_available).lower()}" data-sort-started="{instant_attribute(start_value)}" data-sort-updated="{instant_attribute(item.updated_at)}" data-sort-duration="{item.duration_seconds}" data-sort-title="{title}">
         <span class="row-leading">
@@ -2303,11 +2308,17 @@ def _render_home_upcoming(
         )
 
     return f"""
-      <div class="calendar-home-upcoming" data-calendar-live="upcoming" data-calendar-show-title="{str(calendar_surface.preferences.show_upcoming_title).lower()}" data-calendar-show-time="{str(calendar_surface.preferences.show_upcoming_time).lower()}"{f' data-calendar-upcoming-refresh-at="{escape(upcoming_refresh_at.isoformat())}"' if upcoming_refresh_at is not None else ''}>
-        {body}
-        {recurring_content}
-        <p data-calendar-refresh-status role="status" aria-live="polite" hidden></p>
-      </div>
+      <details class="calendar-home-upcoming" data-calendar-live="upcoming" data-calendar-show-title="{str(calendar_surface.preferences.show_upcoming_title).lower()}" data-calendar-show-time="{str(calendar_surface.preferences.show_upcoming_time).lower()}" open{f' data-calendar-upcoming-refresh-at="{escape(upcoming_refresh_at.isoformat())}"' if upcoming_refresh_at is not None else ''}>
+        <summary class="calendar-home-upcoming__header">
+          <span class="calendar-home-upcoming__title">Ближайшие{render_icon("chevron-down")}</span>
+          <a class="calendar-home-upcoming__gear" href="{settings_href}" aria-label="Настроить календарь" title="Настроить календарь">{render_icon("settings")}</a>
+        </summary>
+        <div class="calendar-home-upcoming__card">
+          {body}
+          {recurring_content}
+          <p data-calendar-refresh-status role="status" aria-live="polite" hidden></p>
+        </div>
+      </details>
     """
 
 

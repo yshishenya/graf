@@ -1906,6 +1906,35 @@
       });
       document.body.addEventListener("click", (event) => {
         if (!(event.target instanceof Element)) return;
+        const filterChoice = event.target.closest("[data-filter-choice]");
+        if (filterChoice instanceof HTMLButtonElement) {
+          const selectId = filterChoice.dataset.targetSelect;
+          const select = selectId ? document.getElementById(selectId) : null;
+          if (select instanceof HTMLSelectElement) {
+            select.value = filterChoice.dataset.value || "";
+            filterChoice.closest(".krisp-menu-group")?.querySelectorAll("[data-filter-choice]").forEach((btn) => {
+              btn.classList.toggle("is-selected", btn === filterChoice);
+            });
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          const details = filterChoice.closest("details");
+          if (details) details.open = false;
+          return;
+        }
+        const sortChoice = event.target.closest("[data-sort-choice]");
+        if (sortChoice instanceof HTMLButtonElement) {
+          const select = document.getElementById("meeting-sort");
+          if (select instanceof HTMLSelectElement) {
+            select.value = sortChoice.dataset.value || "started_desc";
+            sortChoice.closest("[data-sort-disclosure]")?.querySelectorAll("[data-sort-choice]").forEach((btn) => {
+              btn.classList.toggle("is-selected", btn === sortChoice);
+            });
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          const details = sortChoice.closest("details");
+          if (details) details.open = false;
+          return;
+        }
         if (event.target.closest("[data-filter-disclosure], [data-sort-disclosure]")) return;
         document.querySelectorAll("[data-filter-disclosure][open], [data-sort-disclosure][open]").forEach((details) => {
           details.open = false;
