@@ -688,7 +688,7 @@ def render_settings_page(
         "account_outcome": account_outcome,
         "account_close_requested": account_close_result == "reauth_required",
         "requires_account_reauth": requires_account_reauth,
-        "account_reauth_action": "/desktop/meetings" if embedded else "/logout",
+        "account_reauth_action": "/logout",
         "account_reauth_next": "/login?" + urlencode({"next": account_path + billing_query}, safe="/"),
         "billing_return_path": billing_return_path,
         "account_email_start_action": account_path + "/email-link/start" + billing_query,
@@ -805,7 +805,7 @@ def render_account_merge_page(
             else f"Подключить {provider_label} заново"
         ),
         restart_requires_email=restart_requires_email,
-        reauth_action="/desktop/meetings" if embedded else "/logout",
+        reauth_action="/logout",
         reauth_next="/login?" + urlencode({"next": settings_path + billing_query}, safe="/"),
         requires_reauth=requires_reauth,
         requires_restart=requires_restart,

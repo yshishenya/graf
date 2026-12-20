@@ -66,7 +66,7 @@
           </div>
         </details>{% endif %}
         <div class="sidebar-profile-menu__separator" role="separator"></div>
-        <form class="sidebar-logout" method="post" action="{{ '/desktop/meetings' if embedded else '/logout' }}">
+        <form class="sidebar-logout" method="post" action="/logout">
           {{ csrf_field(csrf_token) }}
           <input type="hidden" name="next" value="{{ '/login?next=/desktop/meetings' if embedded else '/login?next=/meetings' }}">
           <button class="sidebar-logout__button" type="submit">{{ icons.icon("log-out") }}<span>Выйти</span></button>

@@ -45,11 +45,11 @@
   - Консолидировать/выровнять внешний вид `public_summary_shell.html` + `shared_meeting_summary_content.html` (шапка `.public-reader__header` и читаемая колонка без лишних рамок, сохранены DOM-контракты `test_recording_share_ui_contract.py` и F292 в `shared_meeting_reader.html`).
   - Добавить прямой Playwright-тест клика мыши (`pointerdown` + `click`) по `GRAFConfirm` поверх `#meeting-share-dialog`.
 
-- [ ] **W2. Каркас, навигация, загрузка JS/CSS и меню профиля (`base.html`, `sections.html`, `b0-shell-chrome.js`, `cabinet.css`)**
-  - Вычистить загрузку лишних скриптов на страницах входа/биллинга/списка (`base.html` грузит все 12 скриптов на каждом экране; вынести `public-sharing.js`, `playback-comments.js`, `transcript-search.js`, `storage-packages.js` туда, где они реально нужны).
-  - Сократить раздутые правила и убрать мёртвые классы/`@media`-дубли в `cabinet.css` (6450 строк → компактная система токенов в духе нейтральной палитры Krisp).
-  - Добавить поддержку `windows` в `account_device_view` / `_session_client` (`view_models.py:258-300`), чтобы устройства Windows отображались как `Windows` / `GRAF для Windows` наравне с macOS.
-  - Убрать легаси совместимости `older clients` где старых клиентов нет: проверить `settings_save.py` (если без `expected_values` не используется тестами/формами) и `POST /desktop/meetings` logout workaround (`desktop.py:217`) после обновления allowlist в macOS/Windows.
+- [x] **W2. Каркас, навигация, загрузка JS/CSS и меню профиля (`base.html`, `sections.html`, `b0-shell-chrome.js`, `cabinet.css`)**
+  - Вычистить загрузку лишних скриптов на страницах входа/биллинга/списка (`base.html` грузит разный набор через `asset_profile`: для `auth` и `public_summary` без лишних скриптов, для `public_reader` только `cabinet.js` + `public-sharing.js`, для `cabinet` без `public-sharing.js`).
+  - Сократить раздутые правила и убрать мёртвые классы/`.public-reader`-дубли в `cabinet.css` (удалены `.auth-planned*`, сведены дублирующиеся правила `.public-reader`).
+  - Добавить поддержку `windows` в `account_device_view` / `_session_client` (`view_models.py:258-315`), чтобы устройства Windows отображались как `Windows` / `GRAF для Windows` наравне с macOS.
+  - Убрать легаси совместимости `older clients`: удалён `POST /desktop/meetings` logout workaround (`desktop.py`, формы переведены на `/logout`; allowlist `/logout` добавляется в `DesktopCabinetRoutePolicy` и `WebViewRoutePolicy` на этапах M4/Win3). `expected_values` в `settings_save.py` оставлен (активно используется `settings-autosave.js`).
 
 - [ ] **W3. Главная — список встреч и блок `Ближайшие встречи` (`meeting_list_content.html`, `20/30-meeting-list*`, `80-calendar.js`, `view_models.py`, `rendering.py`)**
   - Убрать дублирование даты/времени в `display_title` для безымянных встреч и показать длительность компактно в строке (по эталону Krisp).

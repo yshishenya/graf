@@ -258,6 +258,7 @@ def account_device_view(
 ) -> AccountDeviceView:
     platform_labels = {
         "macos": "Mac",
+        "windows": "Windows",
         "web": "Браузер",
         "browser": "Браузер",
     }
@@ -300,10 +301,11 @@ def _session_time(value: datetime | None, timezone_name: str, *, relative_to: da
 def _session_client(device: RegisteredDevice | None) -> tuple[str, str]:
     if device is None:
         return "Устройство не подключено", "Вы вошли в аккаунт, но устройство еще не подключено. Доступ к данным ограничен."
-    if device.platform == "macos":
+    if device.platform in ("macos", "windows"):
         version = device.client_version or ""
         detail = f"Версия {version}" if re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", version) else "Версия приложения неизвестна"
-        return "GRAF для macOS", detail
+        os_name = "macOS" if device.platform == "macos" else "Windows"
+        return f"GRAF для {os_name}", detail
     metadata = (device.client_version or "").split(":")
     browsers = {"chrome": "Chrome", "edge": "Edge", "firefox": "Firefox", "safari": "Safari", "unknown": "Неизвестный вход"}
     systems = {"macos": "macOS", "windows": "Windows", "linux": "Linux", "ios": "iOS", "android": "Android", "unknown": ""}

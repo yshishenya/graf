@@ -201,7 +201,7 @@ def test_account_reauth_keeps_outer_account_route_for_native_login(client, owner
     base = ("/desktop" if embedded else "") + "/settings/account"
     page = client.get(base, params={"provider_link": "reauth_required", "next": target}, headers=headers)
     outcome = page.text.split('aria-labelledby="account-outcome-title">', 1)[1].split("</section>", 1)[0]
-    _, fields = form(outcome, "/desktop/meetings" if embedded else "/logout")
+    _, fields = form(outcome, "/logout")
     login = urlsplit(fields["next"])
     assert login.path == "/login"
     outer_next = parse_qs(login.query)["next"][0]

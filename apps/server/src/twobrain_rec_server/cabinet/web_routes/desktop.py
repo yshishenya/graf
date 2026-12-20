@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Form, Query, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,9 +39,6 @@ from twobrain_rec_server.cabinet.review_policy_rendering import render_meeting_s
 from twobrain_rec_server.cabinet.templates import (
     cabinet_html_response,
 )
-from twobrain_rec_server.cabinet.web_routes.auth import (
-    logout_current_browser_session,
-)
 from twobrain_rec_server.cabinet.web_routes.support import (
     CabinetAccessFilter,
     CabinetLimitQuery,
@@ -55,10 +52,8 @@ from twobrain_rec_server.cabinet.web_routes.support import (
     CalendarPreferencesResultQuery,
     CalendarSelectionResultQuery,
     CalendarSyncResultQuery,
-    LoginDbDependency,
     PrincipalDependency,
     StorageDependency,
-    WebCSRFDependency,
     WebDbDependency,
     WebTenantDependency,
     _authorized_lifecycle_meeting,
@@ -73,7 +68,6 @@ from twobrain_rec_server.product_analytics.browser_context import (
 )
 
 router = APIRouter(tags=["cabinet-web"])
-EmbeddedLogoutNextForm = Form(default="/login?next=/desktop/meetings", alias="next", max_length=512)
 
 
 def _meeting_unavailable_response(
@@ -211,25 +205,6 @@ async def embedded_shared_with_me_list_page(
                 device_class="desktop_webview",
             ),
         )
-    )
-
-
-# Compatibility path for already-installed macOS clients: their embedded
-# cabinet allowlist permits POST navigation to /desktop/meetings, but blocks
-# /logout until a future app release explicitly allows a desktop logout route.
-@router.post("/desktop/meetings", include_in_schema=False, response_model=None)
-async def embedded_logout_from_meetings_route(
-    request: Request,
-    next_path: str = EmbeddedLogoutNextForm,
-    principal: AuthenticatedPrincipal = PrincipalDependency,
-    _csrf: None = WebCSRFDependency,
-    db: AsyncSession | None = LoginDbDependency,
-):
-    return await logout_current_browser_session(
-        request,
-        next_path=next_path,
-        principal=principal,
-        db=db,
     )
 
 

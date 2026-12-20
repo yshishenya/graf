@@ -713,7 +713,7 @@ def test_provider_unlink_outcomes_are_first_party_and_actionable() -> None:
 
     assert "Сначала подключите другой способ входа" in recovery
     assert "другого подтвержденного способа восстановления" in recovery
-    assert '<form action="/desktop/meetings" method="post">' in reauth
+    assert '<form action="/logout" method="post">' in reauth
     assert 'name="next" value="/login?next=/desktop/settings/account"' in reauth
 
 
@@ -1009,7 +1009,7 @@ def test_embedded_account_menu_keeps_billing_handoff_and_native_logout() -> None
     assert 'href="/billing"' in page
     assert 'href="/desktop/settings/account"' in page
     assert (
-        '<form class="sidebar-logout" method="post" action="/desktop/meetings">' in page
+        '<form class="sidebar-logout" method="post" action="/logout">' in page
     )
     assert '<input type="hidden" name="next" value="/login?next=/desktop/meetings">' in page
 

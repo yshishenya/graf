@@ -54,10 +54,20 @@ def _page_shell(
         csrf_token=csrf_token,
         **context,
     )
+    resolved_surface_mode = "desktop_embedded" if embedded else "standalone_browser"
+    asset_profile = context.pop("asset_profile", None)
+    if asset_profile is None:
+        if page_template == "cabinet/pages/public_reader_shell.html":
+            asset_profile = "public_reader"
+        elif page_template == "cabinet/pages/public_summary_shell.html":
+            asset_profile = "public_summary"
+        else:
+            asset_profile = "cabinet"
     return render_template(
         "cabinet/base.html",
         title=title,
-        surface_mode="desktop_embedded" if embedded else "standalone_browser",
+        surface_mode=resolved_surface_mode,
+        asset_profile=asset_profile,
         csrf_token=csrf_token,
         product_analytics_provider=product_analytics_provider,
         profile=resolved_profile,
