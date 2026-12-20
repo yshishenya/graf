@@ -5121,6 +5121,8 @@
       const requestTemplateVariant = async (template) => {
         if (!template?.key || !meetingId) return;
         const generation = ++candidateRequestGeneration;
+        candidateRequestInFlightGeneration = generation;
+        setBusy(true);
         try {
           const response = await fetch(
             `/api/v1/cabinet/meetings/${meetingId}/summaries/${encodeURIComponent(template.key)}`,
@@ -5135,6 +5137,8 @@
               && (!payload?.catalog_entry || payload.catalog_entry.result_state === "ready")
             ) {
               activeTemplate = template;
+              if (candidateRequestInFlightGeneration === generation) candidateRequestInFlightGeneration = null;
+              setBusy(false);
               reloadAfterSummaryChange(template);
               return;
             }
