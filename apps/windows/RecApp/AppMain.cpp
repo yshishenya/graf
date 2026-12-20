@@ -724,6 +724,8 @@ private:
                 window_.SetTitleBar(titleBarDrag_);
                 graf::windows::applyTitleBarChrome(appTitleBar, shellIsDark_, shellHighContrast());
                 updateTitleBarInsets();
+            } else if (titleBarRightInset_) {
+                titleBarRightInset_.Width(GridLengthHelper::FromValueAndType(0.0, GridUnitType::Pixel));
             }
         } catch (...) {
         }

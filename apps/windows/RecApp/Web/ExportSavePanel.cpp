@@ -226,8 +226,8 @@ struct ExportSavePanel::State : std::enable_shared_from_this<State> {
         if (SUCCEEDED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.put()))) && dialog) {
             DWORD options = 0;
             if (SUCCEEDED(dialog->GetOptions(&options))) {
-                (void)dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST |
-                    FOS_NOCHANGEDIR | FOS_NOREADONLYRETURN);
+                (void)dialog->SetOptions((options & ~static_cast<DWORD>(FOS_OVERWRITEPROMPT)) |
+                    FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_NOREADONLYRETURN);
             }
             (void)dialog->SetTitle(L"Сохранить файл");
             (void)dialog->SetFileName(suggestedName.c_str());
