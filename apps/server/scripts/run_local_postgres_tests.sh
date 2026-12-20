@@ -11,6 +11,9 @@ rls_database="${test_database}_rls"
 postgres_container="graf-postgres-test-${database_suffix//_/-}"
 postgres_port=""
 container_started=false
+active_postgres_container=""
+schema_cache_file=""
+schema_roles_file=""
 metadata_directory=""
 media_password=""
 result_marker=""
@@ -162,6 +165,9 @@ cleanup() {
       printf 'minio_test_cleanup=identity_unknown\n' >&2
       if (( exit_status == 0 )); then exit_status=1; fi
     fi
+  fi
+  if [[ -n "$active_postgres_container" && -n "$schema_cache_file" && ! -s "$schema_cache_file" && -d "$repo_root/apps/server/src/twobrain_rec_server/db/migrations" && "${GRAF_TEST_SCHEMA_CACHE:-1}" == "1" ]]; then
+    save_cached_schema_template "$active_postgres_container" || true
   fi
   if [[ "$resource_context" == true ]]; then
     if [[ "$resource_attempted" == true && "$collect_only" != true ]]; then
@@ -459,6 +465,9 @@ run_phase() {
     report_args+=(--graf-report-file "$GRAF_TEST_REPORT_DIR/$phase.jsonl")
   fi
   local uv_run=("run")
+  if [[ -n "$active_postgres_container" && -n "$schema_cache_file" && ! -s "$schema_cache_file" && -d "$repo_root/apps/server/src/twobrain_rec_server/db/migrations" && "${GRAF_TEST_SCHEMA_CACHE:-1}" == "1" ]]; then
+    save_cached_schema_template "$active_postgres_container" || true
+  fi
   if [[ "$resource_context" == true ]]; then
     uv_run+=(--no-sync)
   fi
@@ -700,7 +709,91 @@ start_postgres_resource() {
   export GRAF_TEST_POSTGRES_ADMIN_URL="$admin_url"
   export GRAF_TEST_POSTGRES_MEDIA_PASSWORD="$media_password"
   export RLS_TEST_MEDIA_DATABASE_URL="$rls_media_url"
+  active_postgres_container="$resource_container_id"
+  restore_cached_schema_template "$active_postgres_container" || true
   resource_state_write ready "$resource_container_id" "$resource_bootstrap_started_ms"
+}
+
+schema_cache_paths() {
+  [[ -d "$repo_root/apps/server/src/twobrain_rec_server/db/migrations" && "${GRAF_TEST_SCHEMA_CACHE:-1}" == "1" ]] || return 1
+  local cache_root="${GRAF_TEST_SCHEMA_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/graf-test-schema}"
+  local digest
+  digest="$(python3 - "$repo_root" <<'PY_SCHEMA_HASH'
+import hashlib, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+targets = sorted((root / "apps/server/src/twobrain_rec_server/db/migrations").rglob("*"))
+targets.extend([
+    root / "apps/server/alembic.ini",
+    root / "apps/server/scripts/bootstrap_runtime_database_roles.py",
+])
+h = hashlib.sha256()
+for path in targets:
+    if path.is_file() and "__pycache__" not in path.parts:
+        rel = path.relative_to(root).as_posix().encode("utf-8")
+        h.update(rel + b"\0" + path.read_bytes() + b"\0")
+print(h.hexdigest()[:24])
+PY_SCHEMA_HASH
+  )" || return 1
+  schema_cache_file="$cache_root/schema-${digest}.sql"
+  schema_roles_file="$cache_root/schema-${digest}.roles.sql"
+}
+
+restore_cached_schema_template() {
+  local container="$1"
+  schema_cache_paths || return 0
+  [[ -s "$schema_cache_file" && -f "$schema_roles_file" ]] || return 0
+  local tpl_db="${test_database}_tpl"
+  if [[ -s "$schema_roles_file" ]]; then
+    if ! docker exec -i "$container" psql --set=ON_ERROR_STOP=1 --username=twobrain_rec --dbname=postgres < "$schema_roles_file" >/dev/null 2>&1; then
+      return 0
+    fi
+  fi
+  if docker exec "$container" psql --set=ON_ERROR_STOP=1 --username=twobrain_rec --dbname=postgres \
+    --command "create database \"${tpl_db}\"" >/dev/null 2>&1 \
+    && docker exec -i "$container" psql --set=ON_ERROR_STOP=1 --username=twobrain_rec --dbname="$tpl_db" < "$schema_cache_file" >/dev/null 2>&1; then
+    printf 'postgres_test_schema_cache=hit template=%s\n' "$tpl_db"
+  else
+    docker exec "$container" psql --username=twobrain_rec --dbname=postgres \
+      --command "drop database if exists \"${tpl_db}\" with (force)" >/dev/null 2>&1 || true
+  fi
+}
+
+save_cached_schema_template() {
+  local container="$1"
+  [[ -n "$schema_cache_file" && -n "$schema_roles_file" ]] || return 0
+  local tpl_db="${test_database}_tpl"
+  local exists=""
+  exists="$(docker exec "$container" psql --tuples-only --no-align --username=twobrain_rec --dbname=postgres \
+    --command "select 1 from pg_database where datname = '${tpl_db}'" 2>/dev/null || true)"
+  [[ "$exists" == "1" ]] || return 0
+  local cache_dir
+  cache_dir="$(dirname "$schema_cache_file")"
+  mkdir -p "$cache_dir" 2>/dev/null || return 0
+  local tmp_sql="$schema_cache_file.tmp.$$"
+  local tmp_roles="$schema_roles_file.tmp.$$"
+  if docker exec "$container" pg_dumpall --roles-only --no-role-passwords --username=twobrain_rec 2>/dev/null \
+    | python3 -c '
+import re, sys
+for line in sys.stdin:
+    s = line.strip()
+    m = re.match(r"^(CREATE|ALTER)\s+ROLE\s+\"?([a-zA-Z0-9_]+)\"?", s)
+    if not m:
+        continue
+    role = m.group(2)
+    if role == "twobrain_rec" or role.startswith("pg_"):
+        continue
+    escaped = s.replace("\x27", "\x27\x27")
+    err = "duplicate_object" if m.group(1) == "CREATE" else "insufficient_privilege"
+    print(f"DO $$ BEGIN EXECUTE \x27{escaped}\x27; EXCEPTION WHEN {err} THEN NULL; END $$;")
+' > "$tmp_roles" \
+    && docker exec "$container" pg_dump --username=twobrain_rec "$tpl_db" > "$tmp_sql" 2>/dev/null \
+    && [[ -s "$tmp_sql" ]]; then
+    mv -f "$tmp_roles" "$schema_roles_file" 2>/dev/null || rm -f "$tmp_roles"
+    mv -f "$tmp_sql" "$schema_cache_file" 2>/dev/null || rm -f "$tmp_sql"
+    printf 'postgres_test_schema_cache=stored\n'
+  else
+    rm -f "$tmp_roles" "$tmp_sql"
+  fi
 }
 
 start_postgres() {
@@ -794,6 +887,8 @@ start_postgres() {
   export GRAF_TEST_POSTGRES_ADMIN_URL="$admin_url"
   export GRAF_TEST_POSTGRES_MEDIA_PASSWORD="$media_password"
   export RLS_TEST_MEDIA_DATABASE_URL="$rls_media_url"
+  active_postgres_container="$postgres_container"
+  restore_cached_schema_template "$active_postgres_container" || true
 
 }
 
@@ -810,7 +905,18 @@ unset TWOBRAIN_DATABASE_URL RLS_TEST_DATABASE_URL RLS_TEST_PROBE_DATABASE_URL \
 unset GRAF_TEST_STRICT_MINIO_ENDPOINT GRAF_TEST_STRICT_MINIO_ACCESS GRAF_TEST_STRICT_MINIO_SECRET
 metadata_directory="$(mktemp -d "${TMPDIR:-/tmp}/graf-postgres-test.XXXXXX")"
 selection=("${pytest_args[@]}")
-if [[ "$mode" == fast ]]; then selection=(-q tests/unit); fi
+fast_targets=(tests/unit)
+if [[ "$mode" == fast ]]; then
+  selection=(-q tests/unit)
+  if [[ -n "${GRAF_FAST_UNIT_TARGETS:-}" ]]; then
+    read -r -a fast_targets <<< "$GRAF_FAST_UNIT_TARGETS"
+    if (( ${#fast_targets[@]} > 0 )); then
+      selection=(-q "${fast_targets[@]}")
+    else
+      fast_targets=(tests/unit)
+    fi
+  fi
+fi
 collection_args=()
 if [[ "$partitioned" == true || "$resource_context" == true ]]; then
   collection_args=(-p tests.fixtures.test_resources)
@@ -920,12 +1026,12 @@ if [[ "$mode" == fast ]]; then
   # Fail cheap pure tests before allocating PostgreSQL. The two sets partition unit.
   if (( $(cat "$metadata_directory/pure-count") > 0 )); then
     run_phase pure -q -n "$workers" --dist=loadfile \
-      -m 'not postgres and not browser' tests/unit "${timing_args[@]}"
+      -m 'not postgres and not browser' "${fast_targets[@]}" "${timing_args[@]}"
   fi
   if (( $(cat "$metadata_directory/resource-count") > 0 )); then
     start_postgres
     run_phase fast -q -n "$workers" --dist=loadfile \
-      -m 'postgres or browser' tests/unit "${timing_args[@]}"
+      -m 'postgres or browser' "${fast_targets[@]}" "${timing_args[@]}"
   fi
   result_marker="postgres_test_result=pass mode=fast"
   exit 0

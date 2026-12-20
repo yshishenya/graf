@@ -279,6 +279,12 @@ jobs:
           path: ~/.cache/graf-ci-minio
           key: ${{ runner.os }}-${{ runner.arch }}-minio-RELEASE.2025-05-24T17-08-30Z
 
+      - name: Cache migrated PostgreSQL test schema
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/graf-test-schema
+          key: ${{ runner.os }}-pg-schema-${{ hashFiles('apps/server/src/twobrain_rec_server/db/migrations/**', 'apps/server/alembic.ini', 'apps/server/scripts/bootstrap_runtime_database_roles.py') }}-v1
+
       - name: Install lightweight test toolchain
         shell: bash
         run: |
@@ -297,10 +303,17 @@ jobs:
       - name: Run Ubuntu postgres strict component
         env:
           GRAF_TEST_REPORT_DIR: ${{ runner.temp }}/test-timings
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set +e
           result_path="$RUNNER_TEMP/server-strict-result.json"
+          if python3 scripts/release_component_reuse.py check \
+            --component server-strict --slot strict \
+            --sha "$REQUESTED_SHA" --repository "${GITHUB_REPOSITORY:-}" \
+            --result-file "$result_path" --run-id "${GITHUB_RUN_ID:-}"; then
+            exit 0
+          fi
           started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           (
             set -euo pipefail
@@ -405,6 +418,12 @@ jobs:
           path: ~/.cache/graf-ci-minio
           key: ${{ runner.os }}-${{ runner.arch }}-minio-RELEASE.2025-05-24T17-08-30Z
 
+      - name: Cache migrated PostgreSQL test schema
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/graf-test-schema
+          key: ${{ runner.os }}-pg-schema-${{ hashFiles('apps/server/src/twobrain_rec_server/db/migrations/**', 'apps/server/alembic.ini', 'apps/server/scripts/bootstrap_runtime_database_roles.py') }}-v1
+
       - name: Install lightweight test toolchain
         shell: bash
         run: |
@@ -423,10 +442,17 @@ jobs:
       - name: Run Ubuntu postgres performance component
         env:
           GRAF_TEST_REPORT_DIR: ${{ runner.temp }}/test-timings
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set +e
           result_path="$RUNNER_TEMP/server-performance-result.json"
+          if python3 scripts/release_component_reuse.py check \
+            --component server-performance --slot performance \
+            --sha "$REQUESTED_SHA" --repository "${GITHUB_REPOSITORY:-}" \
+            --result-file "$result_path" --run-id "${GITHUB_RUN_ID:-}"; then
+            exit 0
+          fi
           started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           (
             set -euo pipefail
@@ -537,6 +563,12 @@ jobs:
           path: ~/.cache/graf-ci-minio
           key: ${{ runner.os }}-${{ runner.arch }}-minio-RELEASE.2025-05-24T17-08-30Z
 
+      - name: Cache migrated PostgreSQL test schema
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/graf-test-schema
+          key: ${{ runner.os }}-pg-schema-${{ hashFiles('apps/server/src/twobrain_rec_server/db/migrations/**', 'apps/server/alembic.ini', 'apps/server/scripts/bootstrap_runtime_database_roles.py') }}-v1
+
       - name: Install lightweight test toolchain
         shell: bash
         run: |
@@ -575,9 +607,18 @@ jobs:
         shell: bash
         env:
           GRAF_TEST_REPORT_DIR: ${{ runner.temp }}/test-timings
+          GH_TOKEN: ${{ github.token }}
         run: |
           set +e
           result_path="$RUNNER_TEMP/server-shard-${{ matrix.shard }}-result.json"
+          if python3 scripts/release_component_reuse.py check \
+            --component server-parallel --slot shard-${{ matrix.shard }} \
+            --shard "${{ matrix.shard }}/6" \
+            --sha "$REQUESTED_SHA" --repository "${GITHUB_REPOSITORY:-}" \
+            --result-file "$result_path" --report-dir "$GRAF_TEST_REPORT_DIR" \
+            --run-id "${GITHUB_RUN_ID:-}"; then
+            exit 0
+          fi
           started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           (
             set -euo pipefail
@@ -715,9 +756,17 @@ jobs:
 
       - name: Run macOS full component
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set +e
           result_path="$RUNNER_TEMP/macos-result.json"
+          if python3 scripts/release_component_reuse.py check \
+            --component macos \
+            --sha "$REQUESTED_SHA" --repository "${GITHUB_REPOSITORY:-}" \
+            --result-file "$result_path" --run-id "${GITHUB_RUN_ID:-}"; then
+            exit 0
+          fi
           started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           (
             set -euo pipefail
@@ -726,7 +775,7 @@ jobs:
               [[ -z "$shell_path" ]] || bash -n "$shell_path"
             done < <(git ls-files '*.sh')
             sh apps/macos/Scripts/validate-no-legacy-audio-driver.sh
-            swift build --package-path apps/macos
+            swift build --package-path apps/macos --build-tests
             bash apps/macos/Scripts/run-swift-tests.sh
             swift run --package-path apps/macos ContractValidation
           )
