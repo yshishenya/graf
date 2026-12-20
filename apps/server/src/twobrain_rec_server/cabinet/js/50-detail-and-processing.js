@@ -823,6 +823,11 @@
           retryFragmentRefresh();
           return false;
         }
+      } else if (typeof detail.querySelector === "function"
+        && detail.querySelector("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])")) {
+        updateSharedLinkPosition(detail);
+        retryFragmentRefresh();
+        return false;
       } else detail.replaceWith(nextDetail);
       updateSharedLinkPosition(detail, nextDetail);
       window.setTimeout(() => {

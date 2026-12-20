@@ -1,4 +1,6 @@
   const stopPlaybackRecoveryPolling = () => {
+    playbackRecoveryAbort?.abort();
+    playbackRecoveryAbort = null;
     if (!playbackRecoveryTimer) return;
     window.clearInterval(playbackRecoveryTimer);
     playbackRecoveryTimer = null;
@@ -192,6 +194,7 @@
     detailPlayback(detail)?.querySelector("[data-playback-recovery-copy]")?.remove();
   };
 
+  let playbackRecoveryAbort = null;
   const refreshPlaybackRecovery = async () => {
     const detail = document.querySelector("[data-playback-poll-url]");
     if (!detail || detail.dataset.playbackPollActive !== "true" || playbackRecoveryRequest) return;
@@ -201,10 +204,14 @@
     const isCurrentDetail = () => detail.isConnected
       && document.querySelector('main[data-meeting-id]') === detail
       && detail.dataset.meetingId === meetingId;
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    playbackRecoveryAbort = controller;
+    const timeout = controller ? window.setTimeout(() => controller.abort(), 12000) : null;
     playbackRecoveryRequest = fetch(pollUrl, {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
+      ...(controller ? { signal: controller.signal } : {}),
       headers: {
         "HX-Request": "true",
         ...(detail.dataset.cabinetEmbedded === "true" ? { "X-GRAF-Client": "desktop" } : {}),
@@ -291,6 +298,8 @@
       showPlaybackRecoveryNotice(detail);
       return;
     } finally {
+      if (timeout !== null) window.clearTimeout(timeout);
+      if (playbackRecoveryAbort === controller) playbackRecoveryAbort = null;
       playbackRecoveryRequest = null;
     }
   };
@@ -400,7 +409,8 @@
       document.body.dataset.playbackRecoveryListeners = "true";
       window.addEventListener("online", refreshPlaybackRecovery);
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) refreshPlaybackRecovery();
+        if (document.hidden) playbackRecoveryAbort?.abort();
+        else refreshPlaybackRecovery();
       });
     }
   };
