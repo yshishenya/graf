@@ -901,6 +901,66 @@ public struct ArtifactCompletenessProfile: Codable, Equatable, Sendable {
     public var isUploadable: Bool
     public var qualityWarningReason: String?
 
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case manifestPresent
+        case manifestSha256
+        case manifestSizeBytes
+        case durationSeconds
+        case trackCompleteness
+        case isUploadable
+        case qualityWarningReason
+    }
+
+    private struct DecodableTrackCompleteness: Decodable {
+        let transportRole: String
+        let fileName: String
+        let present: Bool
+        let byteCount: Int64
+        let sha256: String?
+        let durationSeconds: Int?
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try container.decode(String.self, forKey: .schemaVersion)
+        manifestPresent = try container.decode(Bool.self, forKey: .manifestPresent)
+        manifestSha256 = try container.decodeIfPresent(String.self, forKey: .manifestSha256)
+        manifestSizeBytes = try container.decode(Int64.self, forKey: .manifestSizeBytes)
+        durationSeconds = max(0, try container.decode(Int.self, forKey: .durationSeconds))
+        let rawTracks = try container.decode([DecodableTrackCompleteness].self, forKey: .trackCompleteness)
+        var decodedTracks: [UploadTrackCompleteness] = []
+        decodedTracks.reserveCapacity(rawTracks.count)
+        for raw in rawTracks {
+            if let role = DesktopUploadTransportRole(rawValue: raw.transportRole) {
+                decodedTracks.append(
+                    UploadTrackCompleteness(
+                        transportRole: role,
+                        fileName: raw.fileName,
+                        present: raw.present,
+                        byteCount: raw.byteCount,
+                        sha256: raw.sha256,
+                        durationSeconds: raw.durationSeconds
+                    )
+                )
+            } else if raw.transportRole == "microphone" || raw.transportRole == "system" {
+                // Pre-v5 dual-track entries stay retired, but omitting their
+                // track entries preserves active v5 items and deletion state
+                // inside mixed desktop-upload-queue.v3 files.
+                continue
+            } else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .trackCompleteness,
+                    in: container,
+                    debugDescription: "Unsupported upload transport role: \(raw.transportRole)"
+                )
+            }
+        }
+        trackCompleteness = decodedTracks
+        isUploadable = try container.decode(Bool.self, forKey: .isUploadable)
+        qualityWarningReason = try container.decodeIfPresent(String.self, forKey: .qualityWarningReason)
+    }
+
     public init(
         schemaVersion: String,
         manifestPresent: Bool,

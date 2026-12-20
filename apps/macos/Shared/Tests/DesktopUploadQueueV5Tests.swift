@@ -1555,6 +1555,100 @@ final class DesktopUploadQueueTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(quarantineURLs.first)), retired)
     }
 
+    func testHistoricalRolesInMixedV3QueueDoNotQuarantineV5ItemsOrDeletionOperations() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let v5Package = try makeRecordingPackage(root: root, directoryId: "v5-keep-dir", sessionId: "v5-keep-session")
+        let queueURL = root.appendingPathComponent("upload-queue.json")
+        let service = DesktopUploadQueueService(
+            queueURL: queueURL,
+            recordingsRootURL: root,
+            client: nil,
+            clock: { Date(timeIntervalSince1970: 100) }
+        )
+        let v5Item = try XCTUnwrap(service.scanAndEnqueueCompletedRecordings().first)
+
+        let historicalProfile = ArtifactCompletenessProfile(
+            schemaVersion: "local-recording-manifest.v3",
+            manifestPresent: true,
+            manifestSha256: String(repeating: "a", count: 64),
+            manifestSizeBytes: 128,
+            durationSeconds: 45,
+            trackCompleteness: [],
+            isUploadable: true
+        )
+        let historicalItem = DesktopUploadQueueItem(
+            id: "hist-item-1",
+            sessionId: "hist-session-1",
+            directoryId: "hist-dir-1",
+            directoryPath: root.appendingPathComponent("hist-dir-1").path,
+            manifestPath: root.appendingPathComponent("hist-dir-1/manifest.json").path,
+            state: .blocked,
+            failureCategory: .schemaIncompatibility,
+            failureReason: "unsupported_recording_source",
+            retryMode: .manualOnly,
+            retentionDeadline: Date(timeIntervalSince1970: 10_000),
+            createdAt: Date(timeIntervalSince1970: 50),
+            updatedAt: Date(timeIntervalSince1970: 50),
+            artifactProfile: historicalProfile,
+            retentionDecision: RetentionDecision(
+                decision: .manualOnly,
+                decidedAt: Date(timeIntervalSince1970: 50),
+                reason: "historical",
+                localArtifactsRetained: true,
+                policyReference: "test"
+            )
+        )
+        let operationID = try XCTUnwrap(UUID(uuidString: "99999999-9999-4999-8999-999999999999"))
+        let scope = try RecordingDeletionScope(
+            serverOrigin: "https://rec.2brain.pro",
+            workspaceID: "22222222-2222-4222-8222-222222222222",
+            actorUserID: "11111111-1111-4111-8111-111111111111"
+        )
+        let operation = try RecordingDeletionOperation(
+            id: operationID,
+            scope: scope,
+            target: .meeting("66666666-6666-4666-8666-666666666666"),
+            requestedAt: Date(timeIntervalSince1970: 90)
+        )
+        let document = DesktopUploadQueueDocument(
+            updatedAt: Date(timeIntervalSince1970: 100),
+            items: [historicalItem, v5Item],
+            deletionOperations: [operation]
+        )
+        var rawObject = try XCTUnwrap(
+            try JSONSerialization.jsonObject(
+                with: JSONEncoder.uploadQueueTestEncoder.encode(document)
+            ) as? [String: Any]
+        )
+        var encodedItems = try XCTUnwrap(rawObject["items"] as? [[String: Any]])
+        var profile = try XCTUnwrap(encodedItems[0]["artifactProfile"] as? [String: Any])
+        profile["trackCompleteness"] = [
+            ["transportRole": "microphone", "fileName": "mic.m4a", "present": true, "byteCount": 100],
+            ["transportRole": "system", "fileName": "system.m4a", "present": true, "byteCount": 200]
+        ]
+        encodedItems[0]["artifactProfile"] = profile
+        rawObject["items"] = encodedItems
+        try JSONSerialization.data(withJSONObject: rawObject).write(to: queueURL, options: [.atomic])
+
+        let reloadedService = DesktopUploadQueueService(
+            queueURL: queueURL,
+            recordingsRootURL: root,
+            client: nil,
+            clock: { Date(timeIntervalSince1970: 120) }
+        )
+        let loadedItems = try reloadedService.loadItems()
+        let loadedOperations = try reloadedService.loadDeletionOperations(scope: scope)
+        XCTAssertEqual(loadedItems.count, 2)
+        XCTAssertEqual(loadedItems.first(where: { $0.id == v5Item.id })?.directoryPath, v5Item.directoryPath)
+        let loadedHistorical = try XCTUnwrap(loadedItems.first(where: { $0.id == historicalItem.id }))
+        XCTAssertTrue(loadedHistorical.hasUnsupportedRecordingSource)
+        XCTAssertFalse(loadedHistorical.isUploadEligible)
+        XCTAssertEqual(loadedHistorical.artifactProfile.trackCompleteness, [])
+        XCTAssertEqual(loadedOperations.map(\.id), [operationID])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Quarantine").path))
+    }
+
     func testQueueDocumentUsesCompleteFileProtectionAndUserOnlyPermissions() throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

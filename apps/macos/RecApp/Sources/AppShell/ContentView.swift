@@ -110,7 +110,7 @@ struct ContentView: View {
     @AppStorage("permissionOnboarding.systemAudioAttempted") private var systemAudioPermissionAttempted = false
     @State private var permissionSettingsError: String?
     @State private var permissionFunctionalProbeInProgress = false
-    @State private var localFootprintRefreshInProgress = false
+    @State private var localFootprintRefreshCount = 0
     @State private var localRecordingRowsGeneration: UInt64 = 0
 
     let workspaceZoom: WorkspaceZoomPreference
@@ -1762,11 +1762,8 @@ struct ContentView: View {
             storageWarning = nil
             return .mustDegradeOrStop
         }
-        guard !localFootprintRefreshInProgress else {
-            return localFootprintRisk
-        }
-        localFootprintRefreshInProgress = true
-        defer { localFootprintRefreshInProgress = false }
+        localFootprintRefreshCount += 1
+        defer { localFootprintRefreshCount -= 1 }
         let risk = force
             ? await localFootprintProvider.refresh()
             : await localFootprintProvider.risk()
@@ -3450,7 +3447,7 @@ struct ContentView: View {
                     }
                     return
                 }
-                if !localFootprintRefreshInProgress,
+                if localFootprintRefreshCount == 0,
                    localFootprintMeasuredAt.map({ Date().timeIntervalSince($0) >= 15 }) ?? true {
                     Task { @MainActor in
                         let risk = await refreshLocalFootprintRisk(force: true)
