@@ -2173,7 +2173,7 @@ def _render_home_upcoming(
             parts: list[str] = []
             if item.series_key:
                 parts.append(
-                    "<span class=calendar-series__repeat title='Повторяющаяся встреча' aria-label='Повторяющаяся встреча'>↻</span>"
+                    "<span class=calendar-series__repeat role='img' title='Повторяющаяся встреча' aria-label='Повторяющаяся встреча'>↻</span>"
                 )
             if not item.meeting_link_present:
                 parts.append("без ссылки" if parts else "Без ссылки")

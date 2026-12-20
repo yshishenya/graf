@@ -2758,25 +2758,26 @@ private:
             return;
         }
         const auto alive = alive_;
-        auto fallbackNativeConfirm = [this, alive]() {
-            if (!alive->load() || shuttingDown_ || exitRequested_ || quitDialogOpen_) return;
-            quitDialogOpen_ = true;
+        const auto quitDialogOpen = quitDialogOpen_;
+        auto fallbackNativeConfirm = [this, alive, quitDialogOpen]() {
+            if (!alive->load() || shuttingDown_ || exitRequested_ || quitDialogOpen->load()) return;
+            quitDialogOpen->store(true);
             const bool confirmed = MessageBoxW(
                 mainWindowHandle_,
                 L"Сейчас идет запись. Если закрыть GRAF, она остановится и сохранится на этом компьютере.",
                 L"Остановить запись и выйти?",
                 MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+            quitDialogOpen->store(false);
             if (!alive->load()) return;
-            quitDialogOpen_ = false;
             if (!shuttingDown_ && !exitRequested_ && confirmed) requestExit();
         };
-        if (quitDialogOpen_) return;
+        if (quitDialogOpen->load()) return;
         openMainWindow();
         if (!root_ || !root_.XamlRoot() || permissionDialogOpen_ || localActionDialogOpen_) {
             fallbackNativeConfirm();
             return;
         }
-        quitDialogOpen_ = true;
+        quitDialogOpen->store(true);
         ContentDialog dialog;
         dialog.XamlRoot(root_.XamlRoot());
         dialog.Title(box_value(L"Остановить запись и выйти?"));
@@ -2786,14 +2787,14 @@ private:
         dialog.DefaultButton(ContentDialogButton::Close);
         const auto dispatcher = root_.DispatcherQueue();
         try {
-            dialog.ShowAsync().Completed([this, alive, dispatcher, fallbackNativeConfirm](auto const& operation, auto const status) {
+            dialog.ShowAsync().Completed([this, alive, quitDialogOpen, dispatcher, fallbackNativeConfirm](auto const& operation, auto const status) {
                 if (!dispatcher) {
-                    if (alive->load()) quitDialogOpen_ = false;
+                    quitDialogOpen->store(false);
                     return;
                 }
-                const bool queued = dispatcher.TryEnqueue([this, alive, operation, status, fallbackNativeConfirm] {
+                const bool queued = dispatcher.TryEnqueue([this, alive, quitDialogOpen, operation, status, fallbackNativeConfirm] {
+                    quitDialogOpen->store(false);
                     if (!alive->load()) return;
-                    quitDialogOpen_ = false;
                     if (shuttingDown_ || exitRequested_) return;
                     if (status == winrt::Windows::Foundation::AsyncStatus::Error) {
                         fallbackNativeConfirm();
@@ -2806,10 +2807,10 @@ private:
                         fallbackNativeConfirm();
                     }
                 });
-                if (!queued && alive->load()) quitDialogOpen_ = false;
+                if (!queued) quitDialogOpen->store(false);
             });
         } catch (...) {
-            quitDialogOpen_ = false;
+            quitDialogOpen->store(false);
             fallbackNativeConfirm();
         }
     }
@@ -4037,7 +4038,7 @@ private:
     std::unique_ptr<graf::windows::WindowsTray> tray_;
     HWND mainWindowHandle_ = nullptr;
     bool permissionDialogOpen_ = false;
-    std::atomic<bool> quitDialogOpen_{false};
+    std::shared_ptr<std::atomic_bool> quitDialogOpen_ = std::make_shared<std::atomic_bool>(false);
     bool inspectorExpanded_ = false;
     bool attentionExpansionDismissed_ = false;
     bool storageWarningAttention_ = false;

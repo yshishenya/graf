@@ -295,14 +295,17 @@
     document.querySelectorAll("[data-filter-disclosure], [data-sort-disclosure]").forEach((details) => {
       if (details.dataset.disclosureReady === "true") return;
       details.dataset.disclosureReady = "true";
+      let suppressAutoClose = false;
       details.addEventListener("toggle", () => {
-        if (!details.open) return;
+        if (!details.open) {
+          suppressAutoClose = false;
+          return;
+        }
         document.querySelectorAll("[data-filter-disclosure], [data-sort-disclosure]").forEach((peer) => {
           if (peer !== details) peer.open = false;
         });
       });
       if (details.hasAttribute("data-sort-disclosure")) {
-        let suppressAutoClose = false;
         details.addEventListener("pointerdown", () => { suppressAutoClose = false; });
         details.addEventListener("keydown", (event) => {
           if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) {
