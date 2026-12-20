@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -321,7 +322,7 @@ async def dispatch_normalization_after_accepted_commit(
         )
     except asyncio.CancelledError:
         if started is None:
-            try:
+            with suppress(Exception):
                 await asyncio.shield(
                     _release_dispatch_lease(
                         db,
@@ -329,8 +330,6 @@ async def dispatch_normalization_after_accepted_commit(
                         owner_sha256=lease.owner_sha256,
                     )
                 )
-            except Exception:
-                pass
         raise
     except Exception:
         if temporal_client is not None:
