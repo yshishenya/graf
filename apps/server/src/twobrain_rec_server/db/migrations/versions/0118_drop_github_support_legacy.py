@@ -75,6 +75,9 @@ def upgrade() -> None:
         existing_nullable=False,
         server_default="system_recorded",
     )
+    op.execute(
+        "update support_incidents set status = 'system_recorded' where status = 'pending_github'"
+    )
     for column_name in reversed(DROPPED_SUPPORT_INCIDENT_COLUMNS):
         op.drop_column("support_incidents", column_name)
 

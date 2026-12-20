@@ -15200,7 +15200,6 @@ components:
       - grant_permission
       - open_review
       - open_diagnostics
-      - copy_safe_report
       - delete_local_copy
       title: CustodyNormalUserAction
     CustodyOwner:
@@ -15209,7 +15208,6 @@ components:
       - product_automatic
       - meeting_owner
       - workspace_admin
-      - support
       - policy_lifecycle
       title: CustodyOwner
     CustodyProcessingState:

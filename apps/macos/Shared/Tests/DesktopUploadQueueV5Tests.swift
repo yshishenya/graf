@@ -2699,36 +2699,6 @@ final class DesktopUploadQueueTests: XCTestCase {
         XCTAssertEqual(decoded.items.first?.partialContinuity, true)
     }
 
-    func testLegacyQueueDocumentWithSupportIncidentSubmissionDecodesCleanly() throws {
-        let item = makeQueueItem(id: "legacy-support-incident", state: .blocked, retryMode: .manualOnly)
-        let encoded = try JSONEncoder.uploadQueueTestEncoder.encode(
-            DesktopUploadQueueDocument(updatedAt: item.updatedAt, items: [item])
-        )
-        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        var items = try XCTUnwrap(json["items"] as? [[String: Any]])
-        items[0]["supportIncidentSubmission"] = [
-            "state": "pending_sync",
-            "localReportFingerprint": "report_fpr_legacy",
-            "dedupeKey": "support_dedupe_legacy",
-            "incidentNumber": "CUST-LEGACY-1",
-            "githubIssueNumber": 42,
-            "lastSubmissionAttemptAt": "2026-01-01T00:00:00Z",
-            "copyFallbackAvailable": true,
-            "accessibilityLabel": "Legacy support incident"
-        ]
-        json["items"] = items
-        let legacyData = try JSONSerialization.data(withJSONObject: json)
-
-        let decoded = try JSONDecoder.uploadQueueTestDecoder.decode(
-            DesktopUploadQueueDocument.self,
-            from: legacyData
-        )
-
-        XCTAssertEqual(decoded.items.count, 1)
-        XCTAssertEqual(decoded.items.first?.id, "legacy-support-incident")
-        XCTAssertEqual(decoded.items.first?.state, .blocked)
-    }
-
     private func temporaryRoot() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("desktop-upload-queue-tests-\(UUID().uuidString)", isDirectory: true)

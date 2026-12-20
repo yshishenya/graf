@@ -637,7 +637,7 @@ public struct DesktopUploadCustodySummary: Equatable, Sendable {
         let candidates = visibleCandidates(for: items, now: now)
         guard let primary = candidates.sorted(by: sortCandidates).first else { return nil }
         let affectedItems = candidates
-            .filter { isSameSupportGroup($0, primary) }
+            .filter { isSameAttentionGroup($0, primary) }
             .map(\.item)
         return DesktopUploadCustodySummary(
             primaryItem: primary.item,
@@ -739,7 +739,7 @@ public struct DesktopUploadCustodySummary: Equatable, Sendable {
         return true
     }
 
-    private static func isSameSupportGroup(_ lhs: Candidate, _ rhs: Candidate) -> Bool {
+    private static func isSameAttentionGroup(_ lhs: Candidate, _ rhs: Candidate) -> Bool {
         lhs.projection.copyKey == rhs.projection.copyKey &&
             lhs.projection.owner == rhs.projection.owner
     }
