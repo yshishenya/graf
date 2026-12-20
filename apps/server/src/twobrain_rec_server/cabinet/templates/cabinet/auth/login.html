@@ -36,7 +36,9 @@
     </div>
     {% endif %}
     {% if not recovery_mode %}
+    {% if workspace_configured and active_providers %}
     <div class="auth-divider">или</div>
+    {% endif %}
     <form class="auth-form" action="/login/email/start" method="post">
       <label>
         {% if invitation_flow %}Почта из приглашения{% else %}Рабочая почта{% endif %}

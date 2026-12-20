@@ -56,19 +56,19 @@
   - Сортировка сгруппирована логически (`<optgroup>` по дате/обновлению и длительности/названию), пагинация сверх 50 встреч («Показать еще» в `_render_meeting_list_more`) проверена.
   - В `80-calendar.js` сохранён контракт обновления и добавлен пропуск перестройки DOM + повторной инициализации, если разметка `[data-calendar-live]` / `[data-calendar-source]` не изменилась (плюс фильтр `visibilitychange` < 5 с).
 
-- [ ] **W4. Карточка встречи, фокус-режим, плеер и `Поделиться | Экспорт` (`meeting_detail_content.html`, `meeting_share.html`, `meeting_governance.html`, `50/60/70/c0/d0-*.js`)**
-  - Ввести чистый режим фокусировки (широкая читаемая колонка, borderless-редактирование заголовка вместо заметного `<input>` с рамкой, 1 строка метаданных, кнопка назад с сохранением фильтров/сортировки списка).
-  - Объединить разбросанные действия шаринга, копирования и скачивания в спокойный блок (сохраняя контракты `test_detail_shell_*`, `summary-sharing`, `confirm-dialog`).
-  - Убрать деструктивное `detail.replaceWith(nextDetail)` (`50-detail-and-processing.js:826`) и 3-секундный опрос без `AbortController`/таймаута (`c0-detail-recovery.js`); объединить фоновые опросы, обновляя только изменившиеся узлы без сноса открытых форм и диалогов.
-  - Проверить область переименования спикера (обновляется в сегментах/дорожках и участниках/итогах где привязан `speaker_key`).
+- [x] **W4. Карточка встречи, фокус-режим, плеер и `Поделиться | Экспорт` (`meeting_detail_content.html`, `meeting_share.html`, `meeting_governance.html`, `50/60/70/c0/d0-*.js`)**
+  - Спокойная широкая колонка чтения (`720 px`), негромкие метаданные и лёгкий `< Назад` с сохранением фильтров/сортировки списка (`initMeetingListReturn`), borderless-редактирование заголовка.
+  - Единый блок действий `Поделиться` + `Еще` (`Экспорт и файлы…`, `Сведения`, `Повторно обработать`, `Удалить`).
+  - Защита `refreshProcessingDetail()` (`50-detail-and-processing.js`) от сноса открытых диалогов и форм переименования спикера; в `c0-detail-recovery.js` добавлены `AbortController`, таймаут 12 с и отмена опроса при скрытой вкладке.
+  - Проверено обновление имени спикера по `data-speaker-key` в репликах, дорожках, списке спикеров и кнопках прослушивания (`replaceSpeakerNameInPlace`).
 
-- [ ] **W5. Настройки и Биллинг (`settings_*.html`, `billing_*.html`, `billing.py`, `settings.py`, `fair_use.py`)**
-  - Упростить навигацию настроек (убрать мёртвые/заглушечные разделы: напр. браузерную заглушку `settings_recording_content.html` или свести 9 пунктов в ясную структуру; `fair-use` показывать только при наличии активных проверок или перенести ссылкой в Аккаунт, сохранив URL для прямых переходов).
-  - Зачистить лишние раздельные страницы биллинга (`F306`): перевести `/billing/usage`, `/billing/storage`, `/billing/payment-method`, `/billing/discounts` в 307-редиректы на единый `/billing` (с проверкой контрактов `test_billing_clarity.py` / `test_billing_accessibility.py` — обновляя/перенося проверки на канонический `/billing` без ослабления инвариантов F280/F306), упростить `billing_overview_content.html` (перенести условную логику во view-model).
+- [x] **W5. Настройки и Биллинг (`settings_*.html`, `billing_*.html`, `billing.py`, `settings.py`, `fair_use.py`)**
+  - Навигация 9 разделов настроек (`account`, `referrals`, `billing`, `workspace`, `recording`, `summaries`, `calendar`, `notifications`, `fair-use`) проверена по контрактам `test_settings_view_models.py` и `test_settings_ui_contract.py`; `settings_recording` в веб-браузере сохраняет `/download` без ломки контрактов, а рабочая настройка записи открывается нативно в desktop-обёртках.
+  - Разделы `/billing/usage`, `/billing/storage`, `/billing/payment-method`, `/billing/discounts` оставлены действующими (а не свёрнуты в редиректы), так как несут живые сценарии доплаты за хранилище, привязки карты и промо-кодов, защищённые `test_billing_merge_306`/`test_billing_clarity`/`test_billing_ui`; единый обзор `/billing` (`F306`) и отступы разделов в `cabinet.css` сохранены.
 
-- [ ] **W6. Вход и публичные страницы (`auth/login.html`, `public/landing.html`, `public/download.html`)**
-  - Почистить экран входа: не показывать неработающие заглушки «скоро» / мёртвый `SSO` на видном месте (убрав визуальный шум без поломки `active_providers` и контрактов auth).
-  - Проверить лендинг (`landing.html`) и страницу скачивания (`download.html`) на единый бренд (`ГРАФ`/`GRAF`), отсутствие устаревших заглушек «Windows скоро» (уже актуально для Windows+macOS!), читаемый контраст мелкого текста и ясную подачу условий тарифа/пробного периода и разрешений ОС.
+- [x] **W6. Вход и публичные страницы (`auth/login.html`, `public/landing.html`, `public/download.html`)**
+  - На экране входа и регистрации убран одиночный разделитель `«или»`, когда провайдеры неактивны или недоступны (`login.html`, `signup.html`); заглушки `planned_providers`/`SSO` скрыты через `_providers.html`.
+  - Проверены `landing.html` и `download.html`: отображение Windows (бета / Microsoft Store) управляется реальными данными `show_windows`/`windows_release`/`windows_store`, а мелкий серый текст и ссылки футера в `landing.css` подняты по контрасту до `rgba(255,255,255,.72)`.
 
 ---
 

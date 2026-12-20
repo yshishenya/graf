@@ -494,7 +494,12 @@
         if (!response) return;
         const text = await response.text();
         if (!trigger.isConnected || !available(selectedScope, "txt")) throw new Error("export_unavailable");
-        await writeClipboardText(text);
+        await (typeof writeClipboardText === "function"
+          ? writeClipboardText(text)
+          : (async () => {
+              if (!navigator.clipboard?.writeText) throw new Error("clipboard_unavailable");
+              await navigator.clipboard.writeText(text);
+            })());
         setStatus("Текст скопирован.", "success", feedback);
       } catch (error) {
         const code = error instanceof Error ? error.message : "export_failed";
@@ -568,6 +573,7 @@
         // clipboard access (common in embedded or non-secure contexts).
       }
     }
+    if (!document?.body || typeof document.execCommand !== "function") throw new Error("clipboard_unavailable");
     const fallback = document.createElement("textarea");
     fallback.value = value;
     fallback.setAttribute("readonly", "true");

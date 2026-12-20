@@ -41,7 +41,7 @@
   {% elif profile_kind == 'public_reader' %}
   <script src="{{ cabinet_static_asset_url('cabinet.js') }}" defer></script>
   <script src="{{ cabinet_static_asset_url('public-sharing.js') }}" defer></script>
-  {% elif profile_kind == 'auth' %}
+  {% elif profile_kind in ('auth', 'public_summary') %}
   <script src="{{ cabinet_static_asset_url('cabinet.js') }}" defer></script>
   {% endif %}
 </head>

@@ -3310,6 +3310,11 @@
           retryFragmentRefresh();
           return false;
         }
+      } else if (typeof detail.querySelector === "function"
+        && detail.querySelector("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])")) {
+        updateSharedLinkPosition(detail);
+        retryFragmentRefresh();
+        return false;
       } else detail.replaceWith(nextDetail);
       updateSharedLinkPosition(detail, nextDetail);
       window.setTimeout(() => {
@@ -8309,6 +8314,8 @@
   };
 
   const stopPlaybackRecoveryPolling = () => {
+    playbackRecoveryAbort?.abort();
+    playbackRecoveryAbort = null;
     if (!playbackRecoveryTimer) return;
     window.clearInterval(playbackRecoveryTimer);
     playbackRecoveryTimer = null;
@@ -8502,6 +8509,7 @@
     detailPlayback(detail)?.querySelector("[data-playback-recovery-copy]")?.remove();
   };
 
+  let playbackRecoveryAbort = null;
   const refreshPlaybackRecovery = async () => {
     const detail = document.querySelector("[data-playback-poll-url]");
     if (!detail || detail.dataset.playbackPollActive !== "true" || playbackRecoveryRequest) return;
@@ -8511,10 +8519,14 @@
     const isCurrentDetail = () => detail.isConnected
       && document.querySelector('main[data-meeting-id]') === detail
       && detail.dataset.meetingId === meetingId;
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    playbackRecoveryAbort = controller;
+    const timeout = controller ? window.setTimeout(() => controller.abort(), 12000) : null;
     playbackRecoveryRequest = fetch(pollUrl, {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
+      ...(controller ? { signal: controller.signal } : {}),
       headers: {
         "HX-Request": "true",
         ...(detail.dataset.cabinetEmbedded === "true" ? { "X-GRAF-Client": "desktop" } : {}),
@@ -8601,6 +8613,8 @@
       showPlaybackRecoveryNotice(detail);
       return;
     } finally {
+      if (timeout !== null) window.clearTimeout(timeout);
+      if (playbackRecoveryAbort === controller) playbackRecoveryAbort = null;
       playbackRecoveryRequest = null;
     }
   };
@@ -8710,7 +8724,8 @@
       document.body.dataset.playbackRecoveryListeners = "true";
       window.addEventListener("online", refreshPlaybackRecovery);
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) refreshPlaybackRecovery();
+        if (document.hidden) playbackRecoveryAbort?.abort();
+        else refreshPlaybackRecovery();
       });
     }
   };
@@ -9211,7 +9226,12 @@
         if (!response) return;
         const text = await response.text();
         if (!trigger.isConnected || !available(selectedScope, "txt")) throw new Error("export_unavailable");
-        await writeClipboardText(text);
+        await (typeof writeClipboardText === "function"
+          ? writeClipboardText(text)
+          : (async () => {
+              if (!navigator.clipboard?.writeText) throw new Error("clipboard_unavailable");
+              await navigator.clipboard.writeText(text);
+            })());
         setStatus("Текст скопирован.", "success", feedback);
       } catch (error) {
         const code = error instanceof Error ? error.message : "export_failed";
@@ -9285,6 +9305,7 @@
         // clipboard access (common in embedded or non-secure contexts).
       }
     }
+    if (!document?.body || typeof document.execCommand !== "function") throw new Error("clipboard_unavailable");
     const fallback = document.createElement("textarea");
     fallback.value = value;
     fallback.setAttribute("readonly", "true");
