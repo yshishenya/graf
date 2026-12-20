@@ -60,6 +60,9 @@ jobs:
     name: Windows x64 diagnostic tests
     needs: scope
     if: needs.scope.outputs.required == 'true'
+    concurrency:
+      group: graf-windows-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: windows-2022
     # The pinned FFmpeg dependency is built from source on cache miss; keep a
     # generous budget so a cold cache still completes build plus CTest without

@@ -241,6 +241,7 @@ def test_governance_tests_scope_covers_ci_and_tooling_paths():
         "apps/server/src/twobrain_rec_server/billing/usage.py",
         "apps/server/tests/unit/test_billing.py",
         "apps/macos/Package.swift",
+        "changes/unreleased/F307.yaml",
         "docs/release.md",
     ):
         assert not scope.governance_tests_required([path]), path

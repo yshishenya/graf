@@ -855,6 +855,29 @@ def test_changed_contract_and_integration_tests_run_focused_once() -> None:
     assert "effective=fast components=server" in result.stdout
 
 
+def test_changed_unit_test_runs_focused_without_full_unit_suite() -> None:
+    result = run_stubbed_ci(
+        "apps/server/tests/unit/test_cabinet_audit_fixes.py",
+        "--fast",
+    )
+
+    assert result.returncode == 0, result.stdout
+    assert result.stdout.count("ci_stage=changed server tests status=pass") == 1
+    assert "ci_stage=server tests status=pass" not in result.stdout
+    assert "tests/unit/test_cabinet_audit_fixes.py" in result.stdout
+
+
+def test_template_only_change_runs_behavior_proofs_without_all_unit_tests() -> None:
+    result = run_stubbed_ci(
+        "apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/settings.html",
+        "--fast",
+    )
+
+    assert result.returncode == 0, result.stdout
+    assert result.stdout.count("ci_stage=related behavior tests status=pass") == 1
+    assert "ci_stage=server tests status=pass" not in result.stdout
+
+
 @pytest.mark.parametrize("infra", [False, True])
 @pytest.mark.parametrize("fail_stage", ["", "CI contracts"])
 def test_ci_contracts_have_one_owner(infra: bool, fail_stage: str) -> None:
@@ -1079,11 +1102,11 @@ def test_release_full_splits_postgres_work_across_parallel_jobs() -> None:
         for step in jobs["server-parallel"]["steps"]
     )
 
-    assert jobs["server-parallel"]["strategy"]["matrix"]["shard"] == [str(index) for index in range(14)]
+    assert jobs["server-parallel"]["strategy"]["matrix"]["shard"] == [str(index) for index in range(6)]
     parallel = release_full_step_run(jobs, "server-parallel", "Run Ubuntu postgres parallel shard component")
     assert (
         "GRAF_TEST_WORKERS=4 bash apps/server/scripts/run_local_postgres_tests.sh "
-        "--focused --partitioned --phases parallel --shard ${{ matrix.shard }}/14 -q"
+        "--focused --partitioned --phases parallel --shard ${{ matrix.shard }}/6 -q"
     ) in parallel
     assert "parallel-full-nodeids" in parallel and "shard-nodeids" in parallel
 
@@ -1123,8 +1146,7 @@ def test_release_full_artifacts_and_aggregate_prove_shard_coverage() -> None:
         "server-performance-result.json",
         "server-shard-0-result.json",
         "server-shard-3-result.json",
-        "server-shard-7-result.json",
-        "server-shard-13-result.json",
+        "server-shard-5-result.json",
         "macos-result.json",
         "shard coverage evidence missing for shard",
         "shards collected different test sets",
@@ -1132,7 +1154,7 @@ def test_release_full_artifacts_and_aggregate_prove_shard_coverage() -> None:
         "shard union repeats test cases",
     ):
         assert marker in proof, marker
-    assert 'for index in range(14):' in proof
+    assert 'for index in range(6):' in proof
 
 
 def test_release_full_python_heredocs_compile_after_yaml_stripping() -> None:
@@ -1177,7 +1199,7 @@ python3() { command "$TEST_PYTHON" "$@"; }
     })
     commands = (tmp_path / "commands").read_text()
     assert "run_local_postgres_tests.sh" in commands
-    assert "--phases parallel --shard 2/14 -q" in commands
+    assert "--phases parallel --shard 2/6 -q" in commands
     value = json.loads((tmp_path / "server-shard-2-result.json").read_text())
     assert value["component"] == "server"
     assert value["skipped_gates"] == []

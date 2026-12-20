@@ -44,7 +44,6 @@ GOVERNANCE_TEST_PREFIXES = (
     "infra/release/",
     "harness/",
     "tests/governance/",
-    "changes/unreleased/",
     "docs/deployments/",
     ".specify/",
     ".agents/skills/",
