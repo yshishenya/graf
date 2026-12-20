@@ -23,6 +23,8 @@ namespace graf::windows::NativeSettingsBridge {
 inline constexpr std::string_view kRecordingSettingsHandler = "grafRecordingSettings";
 // Local cards do not require an OS toast permission.
 inline constexpr std::string_view kNotificationSettingsHandler = "grafNotificationSettings";
+// F296/T131: manual "Освободить место" and "Локальный кэш" auto-eviction toggle.
+inline constexpr std::string_view kLocalCacheHandler = "grafLocalCache";
 
 // The actions the page sends. `read` is what it sends first and after every save;
 // `set` and `setAll` are its two ways of saving an edit.
@@ -77,6 +79,30 @@ struct NotificationPayload {
 [[nodiscard]] bool applyNotificationSetting(NotificationPreferences& preferences, const NotificationRequest& request);
 [[nodiscard]] std::string notificationSettingsReply(const NotificationPreferences& preferences, bool canEdit,
                                                     std::string_view message = {}, std::string_view error = {});
+
+enum class LocalCacheAction { read, setEnabled, freeSpace, cancelFreeSpace };
+struct LocalCachePreferences {
+    bool enabled = true;
+};
+struct LocalCacheRequest {
+    LocalCacheAction action = LocalCacheAction::read;
+    bool enabled = true;
+};
+struct LocalCachePayload {
+    std::uint64_t requestId = 0;
+    LocalCacheRequest request;
+};
+[[nodiscard]] std::optional<LocalCacheRequest> parseLocalCacheRequest(
+    std::string_view json, std::string_view currentNonce);
+[[nodiscard]] std::optional<LocalCachePayload> parseLocalCachePayload(
+    std::string_view json, std::string_view currentNonce);
+[[nodiscard]] bool applyLocalCacheSetting(LocalCachePreferences& preferences, const LocalCacheRequest& request) noexcept;
+[[nodiscard]] std::string localCacheReply(const LocalCachePreferences& preferences,
+                                          std::uint64_t usedBytes,
+                                          std::uint64_t limitBytes,
+                                          std::uint64_t freedBytes = 0,
+                                          std::string_view message = {},
+                                          std::string_view error = {});
 
 // The paths whose documents may use the bridge, with no query and no fragment, the
 // same routes macOS bridges.

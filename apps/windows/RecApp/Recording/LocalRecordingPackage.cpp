@@ -1024,7 +1024,8 @@ CustodyFileResult<LocalRecordingPackage::PlaybackEvidence> LocalRecordingPackage
 #endif
 
 LocalRecordingPackageSnapshot LocalRecordingPackage::inspect(
-    const std::filesystem::path& directory, const std::filesystem::path& custodyRoot) {
+    const std::filesystem::path& directory, const std::filesystem::path& custodyRoot,
+    bool allowPartialWavCleared) {
     LocalRecordingPackageSnapshot result;
     result.directory = directory;
     const auto root = custodyRoot.empty() ? directory.parent_path() : custodyRoot;
@@ -1082,20 +1083,26 @@ LocalRecordingPackageSnapshot LocalRecordingPackage::inspect(
     result.startedAtMs = startedAtMs;
     result.stoppedAtMs = stoppedAtMs;
     result.displayTimezoneOffsetMinutes = displayOffsetMinutes;
+    std::error_code wavExistErr;
+    const bool wavAbsent = !std::filesystem::exists(wav, wavExistErr) && !wavExistErr;
     const bool mediaValid = matchesArtifact(directory, wav, wavBytes, fields[8].str()) &&
         canonicalWav(wav, wavBytes, durationMs);
     const bool playbackMatches = matchesArtifact(directory, playback, playbackBytes, fields[10].str());
     const bool playbackValid = playbackMatches && canonicalPlayback(playback, durationMs);
     const bool degraded = retained || fields[1].str() == "degraded" ||
         (fields[2].matched && fields[2].str() != "none");
-    result.integrity = mediaValid && playbackMatches && (degraded || playbackValid)
+    const bool partialValid = allowPartialWavCleared && wavAbsent && !degraded && playbackValid;
+    result.integrity = (mediaValid || partialValid) && playbackMatches && (degraded || playbackValid)
         ? (degraded ? PackageIntegrity::degraded : PackageIntegrity::valid)
         : PackageIntegrity::malformed;
+    result.mediaWavCleared = partialValid && !mediaValid;
     // Playback eligibility is independent of upload eligibility. Require an
     // explicit custody root for UI file access; old metadata-only callers keep
     // their signature and cannot accidentally authorize opening an arbitrary path.
     result.playbackAvailable = !custodyRoot.empty() && playbackValid;
-    if (result.integrity == PackageIntegrity::valid) result.trackBytes = {size, wavBytes, playbackBytes};
+    if (result.integrity == PackageIntegrity::valid) {
+        result.trackBytes = {size, result.mediaWavCleared ? 0 : wavBytes, playbackBytes};
+    }
     if (mediaValid || result.playbackAvailable) result.durationMs = durationMs;
     return result;
 }
