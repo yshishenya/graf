@@ -1438,7 +1438,17 @@ private:
                 runtimeText_.Text(L"Кабинет GRAF открыт");
             }
         });
-        host.setQuitHandler([this]() { confirmQuitDuringRecording(); });
+        host.setQuitHandler([this, alive = alive_]() {
+            winrt::Microsoft::UI::Dispatching::DispatcherQueue dispatcher{nullptr};
+            if (root_) dispatcher = root_.DispatcherQueue();
+            else if (window_) dispatcher = window_.DispatcherQueue();
+            if (dispatcher && dispatcher.TryEnqueue([this, alive]() {
+                    if (alive->load()) confirmQuitDuringRecording();
+                })) {
+                return;
+            }
+            if (alive->load()) confirmQuitDuringRecording();
+        });
         host.setUpdateHandler([this] { openUpdateWindow(); });
         host.setAppUpdateAvailable(appUpdate_.available());
         host.setAuthSessionHandler([this](std::string token, bool currentCookieRead) {

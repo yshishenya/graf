@@ -6133,6 +6133,13 @@
       const playback = shell.closest("[data-playback-shell]");
       const handle = playback?.querySelector("[data-speaker-timeline-resize]");
       if (!timeline || !handle || !playback) return;
+      const resizeRow = typeof handle.closest === "function"
+        ? handle.closest(".speaker-timeline-resize-row")
+        : null;
+      const setHandleHidden = (isHidden) => {
+        handle.hidden = isHidden;
+        if (resizeRow) resizeRow.hidden = isHidden;
+      };
       shell.dataset.speakerTimelineResizeReady = "true";
 
       const defaultHeight = Number.parseFloat(
@@ -6180,7 +6187,7 @@
           currentHeight = minimumHeight;
           timeline.style.height = "";
           timeline.style.maxHeight = "";
-          handle.hidden = true;
+          setHandleHidden(true);
           handle.setAttribute("aria-valuemin", String(minimumHeight));
           handle.setAttribute("aria-valuemax", String(minimumHeight));
           handle.setAttribute("aria-valuenow", String(minimumHeight));
@@ -6191,7 +6198,7 @@
         }
         const maxHeight = maximumHeight();
         currentHeight = Math.max(minimumHeight, Math.min(maxHeight, requestedHeight));
-        handle.hidden = shell.classList.contains("is-collapsed");
+        setHandleHidden(shell.classList.contains("is-collapsed"));
         handle.setAttribute("aria-valuemin", String(minimumHeight));
         handle.setAttribute("aria-valuemax", String(maxHeight));
         handle.setAttribute("aria-valuenow", String(currentHeight));
@@ -6210,7 +6217,7 @@
         const previousHeight = currentHeight;
         timeline.style.height = "";
         timeline.style.maxHeight = "";
-        handle.hidden = false;
+        setHandleHidden(false);
         baselineBarTop = playback.getBoundingClientRect().top;
         refreshNaturalHeight();
         applyHeight(previousHeight);
@@ -6258,22 +6265,23 @@
       speakerTimelineResizeHandlers.set(shell, resetViewportBaseline);
       timeline.style.height = "";
       timeline.style.maxHeight = "";
-      handle.hidden = true;
+      setHandleHidden(true);
       baselineBarTop = playback.getBoundingClientRect().top;
       refreshNaturalHeight();
       applyHeight(Math.min(defaultHeight, measureNaturalHeight()));
       const collapse = playback.querySelector("[data-playback-timeline-toggle]");
       if (collapse && shell.classList.contains("is-collapsed")) {
         shell.inert = true;
+        setHandleHidden(true);
         collapse.setAttribute("aria-expanded", "false");
         collapse.setAttribute("aria-label", "Показать дорожки");
       } else {
-        handle.hidden = contentHeight() <= minimumHeight + 1;
+        setHandleHidden(contentHeight() <= minimumHeight + 1);
       }
       collapse?.addEventListener("click", () => {
         const collapsed = shell.classList.toggle("is-collapsed");
         shell.inert = collapsed;
-        handle.hidden = collapsed || contentHeight() <= minimumHeight + 1;
+        setHandleHidden(collapsed || contentHeight() <= minimumHeight + 1);
         collapse.setAttribute("aria-expanded", String(!collapsed));
         collapse.setAttribute("aria-label", collapsed ? "Показать дорожки" : "Скрыть дорожки");
       });

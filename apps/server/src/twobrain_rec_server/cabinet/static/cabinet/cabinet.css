@@ -6463,15 +6463,53 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
   align-items: center;
   gap: 6px;
   min-height: 28px;
+  list-style: none;
   color: var(--muted);
   font-size: var(--font-size-helper);
   font-weight: 500;
   cursor: pointer;
 }
+.processing-stage-details > summary::-webkit-details-marker,
+.calendar-advanced-filters > summary::-webkit-details-marker,
+.sharing-link-controls > summary::-webkit-details-marker {
+  display: none;
+}
+.processing-stage-details > summary::before,
+.calendar-advanced-filters > summary::before,
+.sharing-link-controls > summary::before {
+  content: "▸";
+  content: "▸" / "";
+  display: inline-block;
+  font-size: 0.85em;
+  line-height: 1;
+  transition: transform 0.14s ease;
+}
+.processing-stage-details[open] > summary::before,
+.calendar-advanced-filters[open] > summary::before,
+.sharing-link-controls[open] > summary::before {
+  transform: rotate(90deg);
+}
 .processing-stage-details > summary:hover,
 .calendar-advanced-filters > summary:hover,
-.sharing-link-controls > summary:hover {
+.sharing-link-controls > summary:hover,
+.processing-stage-details[open] > summary,
+.calendar-advanced-filters[open] > summary,
+.sharing-link-controls[open] > summary {
   color: var(--text);
+}
+.processing-stage-details > summary:focus-visible,
+.calendar-advanced-filters > summary:focus-visible,
+.sharing-link-controls > summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .processing-stage-details > summary::before,
+  .calendar-advanced-filters > summary::before,
+  .sharing-link-controls > summary::before {
+    transition: none;
+  }
 }
 .processing-stage-details[open] > .processing-stage-list,
 .calendar-advanced-filters[open] > .calendar-preference-list {
