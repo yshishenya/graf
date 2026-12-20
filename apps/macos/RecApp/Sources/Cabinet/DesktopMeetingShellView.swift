@@ -363,6 +363,7 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
                 },
                 onClose: { showsLocalCachePanel = false }
             )
+            .interactiveDismissDisabled(cleanupInProgress)
         }
         .overlay(alignment: .top) {
             if cabinetConfigured, let cleanupResultMessage {

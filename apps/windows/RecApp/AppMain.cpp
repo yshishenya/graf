@@ -1853,9 +1853,14 @@ private:
         deletionSelectionsInFlight_ = 0;
     }
 
+    [[nodiscard]] bool calendarDialogOpen() const {
+        return static_cast<bool>(calendarDialog_ || calendarDialogOperation_);
+    }
+
     void confirmLocalAction(hstring title, hstring body, hstring button, std::function<void()> confirmed) {
         if (shuttingDown_ || exitRequested_ || !capture_ || !root_ || !root_.XamlRoot() ||
-            localActionDialogOpen_->load() || permissionDialogOpen_->load() || quitDialogOpen_->load()) return;
+            localActionDialogOpen_->load() || permissionDialogOpen_->load() || quitDialogOpen_->load() ||
+            calendarDialogOpen()) return;
         ContentDialog dialog;
         dialog.XamlRoot(root_.XamlRoot());
         dialog.Title(box_value(title));
@@ -2661,7 +2666,8 @@ private:
 
     void showPermissionOnboarding() {
         if (shuttingDown_ || exitRequested_ || permissionDialogOpen_->load() ||
-            localActionDialogOpen_->load() || quitDialogOpen_->load() || !root_ || !root_.XamlRoot()) return;
+            localActionDialogOpen_->load() || quitDialogOpen_->load() || calendarDialogOpen() ||
+            !root_ || !root_.XamlRoot()) return;
         const auto permissionOpen = permissionDialogOpen_;
         permissionOpen->store(true);
         ContentDialog dialog;
@@ -2788,7 +2794,8 @@ private:
         };
         if (quitDialogOpen->load()) return;
         openMainWindow();
-        if (!root_ || !root_.XamlRoot() || permissionDialogOpen_->load() || localActionDialogOpen_->load()) {
+        if (!root_ || !root_.XamlRoot() || permissionDialogOpen_->load() || localActionDialogOpen_->load() ||
+            calendarDialogOpen()) {
             fallbackNativeConfirm();
             return;
         }

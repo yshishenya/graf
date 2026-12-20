@@ -313,7 +313,9 @@ struct LocalCachePanelView: View {
                         await refresh()
                     }
                 },
-                onCancel: { confirmPrompt = nil }
+                onCancel: {
+                    if !cleanupInProgress { confirmPrompt = nil }
+                }
             )
             .interactiveDismissDisabled(cleanupInProgress)
         }

@@ -1847,7 +1847,7 @@
         });
         details.addEventListener("keydown", (event) => {
           if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)
-            || (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey)) {
+            || (event.key.length === 1 && event.key !== " " && !event.metaKey && !event.ctrlKey && !event.altKey)) {
             keyboardBrowsing = true;
             navKeyAt = Date.now();
           } else if (event.key === "Enter" || event.key === " ") {
@@ -8649,8 +8649,6 @@
         showPlaybackRecoveryNotice(detail);
         return;
       }
-      clearPlaybackRecoveryNotice(detail);
-      detail.dataset.playbackPollActive = nextDetail.dataset.playbackPollActive || "false";
       const recoverySignature = (node) => {
         // The native-only action is reconciled separately from the server fragment.
         const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
@@ -8680,6 +8678,26 @@
         return copy.innerHTML;
       };
       const transcriptChanged = transcriptMarkup(currentTranscript) !== transcriptMarkup(nextTranscript);
+      const playbackWillReplace = playbackChanged && (
+        !currentPlayback.querySelector("[data-playback-player]")
+        || !nextPlayback.querySelector("[data-playback-player]")
+        || !currentPlayback.dataset.meetingId
+        || !currentPlayback.dataset.mediaRevisionId
+        || ["meetingId", "workspaceId", "mediaRevisionId", "sourceMode"].some(
+          (key) => currentPlayback.dataset[key] !== nextPlayback.dataset[key]
+        )
+      );
+      const blockingDialogSelector = playbackWillReplace
+        ? "dialog[open]"
+        : "dialog[open]:not([data-timeline-interval-dialog])";
+      const blockingForm = (playbackWillReplace || transcriptChanged) && Boolean(
+        detail.querySelector?.("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])")
+        || (playbackWillReplace && currentPlayback.querySelector?.("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden]), .playback-comment-editor"))
+        || (typeof document !== "undefined" && document.querySelector?.(blockingDialogSelector))
+      );
+      if (blockingForm) return;
+      clearPlaybackRecoveryNotice(detail);
+      detail.dataset.playbackPollActive = nextDetail.dataset.playbackPollActive || "false";
       currentPlayback.dataset.playbackReason = nextPlayback.dataset.playbackReason || "";
       if (currentLiveStatus && nextLiveStatus && currentLiveStatus.textContent !== nextLiveStatus.textContent) {
         currentLiveStatus.textContent = nextLiveStatus.textContent || "";
@@ -8691,12 +8709,6 @@
         return;
       }
       if (playbackChanged && !refreshPlaybackContent(currentPlayback, nextPlayback)) {
-        const blockingForm = Boolean(
-          detail.querySelector?.("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])")
-          || currentPlayback.querySelector?.("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden]), .playback-comment-editor")
-          || (typeof document !== "undefined" && document.querySelector?.("dialog[open]"))
-        );
-        if (blockingForm) return;
         currentPlayback.querySelector("audio")?.pause();
         currentPlayback.replaceWith(nextPlayback);
       }

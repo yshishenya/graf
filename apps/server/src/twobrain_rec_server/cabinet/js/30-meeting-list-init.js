@@ -314,7 +314,7 @@
         });
         details.addEventListener("keydown", (event) => {
           if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)
-            || (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey)) {
+            || (event.key.length === 1 && event.key !== " " && !event.metaKey && !event.ctrlKey && !event.altKey)) {
             keyboardBrowsing = true;
             navKeyAt = Date.now();
           } else if (event.key === "Enter" || event.key === " ") {

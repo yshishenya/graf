@@ -285,8 +285,24 @@
       }
       actions.append(button("Ссылка", async () => {
         const url = new URL(location.href); url.searchParams.set("comment_id", comment.id);
-        try { await navigator.clipboard.writeText(url.href); announce("Ссылка скопирована. Доступ к записи не изменился."); }
-        catch { announce("Не удалось скопировать ссылку."); }
+        let copied = false;
+        if (navigator.clipboard?.writeText) {
+          try { await navigator.clipboard.writeText(url.href); copied = true; } catch {}
+        }
+        if (!copied && document?.body && typeof document.execCommand === "function") {
+          const fallback = document.createElement("textarea");
+          fallback.value = url.href;
+          fallback.setAttribute("readonly", "true");
+          fallback.style.position = "fixed";
+          fallback.style.opacity = "0";
+          const focused = document.activeElement;
+          document.body.append(fallback);
+          fallback.select();
+          try { copied = document.execCommand("copy"); } catch {}
+          fallback.remove();
+          if (focused instanceof HTMLElement && focused.isConnected) focused.focus({ preventScroll: true });
+        }
+        announce(copied ? "Ссылка скопирована. Доступ к записи не изменился." : "Не удалось скопировать ссылку.");
       }));
       if (rights.can_delete) actions.append(button("Удалить", event => confirmDelete(comment, event.currentTarget)));
       card.append(reactions, actions);
