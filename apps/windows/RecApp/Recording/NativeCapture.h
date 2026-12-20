@@ -147,20 +147,30 @@ inline std::string newSessionId() {
 }
 
 inline bool mediaFoundationAacReady() noexcept {
-    if (FAILED(MFStartup(MF_VERSION))) return false;
-    MFT_REGISTER_TYPE_INFO outputType{MFMediaType_Audio, MFAudioFormat_AAC};
-    IMFActivate** activations = nullptr;
-    UINT32 activationCount = 0;
-    const auto result = MFTEnumEx(
-        MFT_CATEGORY_AUDIO_ENCODER,
-        MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_LOCALMFT | MFT_ENUM_FLAG_SORTANDFILTER,
-        nullptr, &outputType, &activations, &activationCount);
-    for (UINT32 index = 0; index < activationCount; ++index) {
-        if (activations[index] != nullptr) activations[index]->Release();
-    }
-    CoTaskMemFree(activations);
-    MFShutdown();
-    return SUCCEEDED(result) && activationCount > 0;
+    static const bool ready = []() noexcept {
+        if (FAILED(MFStartup(MF_VERSION))) return false;
+        MFT_REGISTER_TYPE_INFO typeInfo{MFMediaType_Audio, MFAudioFormat_AAC};
+        const auto hasCategory = [&](const GUID& category, bool decoder) noexcept {
+            IMFActivate** activations = nullptr;
+            UINT32 activationCount = 0;
+            const auto result = MFTEnumEx(
+                category,
+                MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_LOCALMFT | MFT_ENUM_FLAG_SORTANDFILTER,
+                decoder ? &typeInfo : nullptr,
+                decoder ? nullptr : &typeInfo,
+                &activations, &activationCount);
+            for (UINT32 index = 0; index < activationCount; ++index) {
+                if (activations[index] != nullptr) activations[index]->Release();
+            }
+            CoTaskMemFree(activations);
+            return SUCCEEDED(result) && activationCount > 0;
+        };
+        const bool available = hasCategory(MFT_CATEGORY_AUDIO_DECODER, true) ||
+            hasCategory(MFT_CATEGORY_AUDIO_ENCODER, false);
+        MFShutdown();
+        return available;
+    }();
+    return ready;
 }
 
 } // namespace native_capture_detail
@@ -1001,6 +1011,15 @@ public:
                     if (recordingWork_ && recordingWork_->calendar) recordingWork_->cancellation->store(true);
                     (void)controller_->stop(RecordingStopReason::interruption);
                 }
+            }
+        }
+        if (recordingWork_ &&
+            recordingWork_->frames.load(std::memory_order_relaxed) >= graf::windows::kMaxRecordingCanonicalFrames) {
+            const auto currentState = controller_->session().state();
+            if (currentState == graf::windows::SessionState::recording ||
+                currentState == graf::windows::SessionState::paused ||
+                currentState == graf::windows::SessionState::degraded) {
+                (void)controller_->stop(graf::windows::RecordingStopReason::userRequested);
             }
         }
         (void)controller_->pollHealth();
@@ -3174,6 +3193,7 @@ private:
                                 failure == ReasonCode::microphoneEndpointUnavailable))
                                 failure = reasonForTimelineFailure(recording->timeline->fault());
                             for (const auto& frame : recording->timeline->takeFrames()) {
+                                if (recording->writer->frameCount() >= graf::windows::kMaxRecordingCanonicalFrames) break;
                                 if (!recording->writer->append(frame)) {
                                     if (failure == ReasonCode::none || failure == ReasonCode::microphoneEndpointUnavailable)
                                         failure = ReasonCode::storageUnavailable;
@@ -3823,6 +3843,7 @@ private:
                 if (!recording->timeline->push(std::move(batch)))
                     return reasonForTimelineFailure(recording->timeline->fault());
                 for (const auto& frame : recording->timeline->takeFrames()) {
+                    if (writer->frameCount() >= graf::windows::kMaxRecordingCanonicalFrames) break;
                     if (!writer->append(frame)) return ReasonCode::storageUnavailable;
                     recording->storagePressure.store(writer->package()->storagePressurePercent(), std::memory_order_relaxed);
                     recording->frames.store(writer->frameCount());
@@ -3871,6 +3892,7 @@ private:
                     return reasonForTimelineFailure(recording->timeline->fault());
                 recording->selectedMicrophoneEnded = true;
                 for (const auto& frame : recording->timeline->takeFrames()) {
+                    if (recording->writer->frameCount() >= graf::windows::kMaxRecordingCanonicalFrames) break;
                     if (!recording->writer->append(frame)) return ReasonCode::storageUnavailable;
                     recording->storagePressure.store(recording->writer->package()->storagePressurePercent(), std::memory_order_relaxed);
                     recording->frames.store(recording->writer->frameCount());

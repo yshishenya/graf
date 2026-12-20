@@ -1489,7 +1489,7 @@ void testUploadProblemResponses(const std::filesystem::path& root) {
         if (!answer.authExpiresAt.empty()) assert(result.authExpiresAt == 1800000000);
     };
     run("", {}, DesktopTransportStatus::uploaded, ""); // Current Windows v5 success path.
-    for (const auto code : {"unsupported_recording_source_kind", "invalid_recording_source_mode"}) {
+    for (const auto code : {"unsupported_recording_source_kind", "invalid_recording_source_mode", "recording_duration_exceeded"}) {
         const auto body = "{ \"code\" : \"" + std::string(code) +
             "\", \"title\":\"private-problem-detail\", \"detail\":\"private-problem-detail\" }";
         for (const auto stage : {"create", "session", "manifest", "media", "playback", "finalize"}) {
@@ -1521,8 +1521,62 @@ void testUploadProblemResponses(const std::filesystem::path& root) {
         run("create", {400, body}, DesktopTransportStatus::serverRejected, "");
     }
     run("create", {409, R"({"code":"unsupported_recording_source_kind"})"}, DesktopTransportStatus::serverRejected, "");
-    assert(caseNumber == 124);
+    assert(DesktopUploadQueueService::isPermanentUploadReason("recording_duration_exceeded"));
+    assert(caseNumber == 178);
     std::fprintf(stderr, "UPLOAD_RECOVERY problem_responses_cases=%u\n", caseNumber);
+}
+
+void testMultiPartMissingRangeAlignment(const std::filesystem::path& root) {
+    using namespace graf::windows;
+    const auto directory = root / "multipart";
+    const auto package = directory / "package";
+    std::filesystem::create_directories(package);
+    // 600 frames => 192,044-byte media WAV (> 131,072-byte part size).
+    const auto written = testing::makeGeneratedLegacyPackage(package, 600);
+    assert(written.wavBytes == 192'044);
+    DesktopUploadQueueService queue(directory / "queue.json", directory);
+    assert(queue.load());
+    assert(queue.enqueue({"multipart-rec", "directory", "session", package,
+        UploadQueueStatus::pending, {}, 0, "", owner.userId, owner.workspaceId}));
+    DesktopHttpConfig config;
+    config.sessionToken = "synthetic-session";
+    config.workspaceId = owner.workspaceId;
+    config.confirmedIdentity = owner;
+#ifndef _WIN32
+    assert(DesktopHttpTransport(config).upload(queue.items()[0], [](const auto&, const auto&) {
+        return DesktopHttpTransport::UploadResponse{503, ""};
+    }).status == DesktopTransportStatus::invalidPackage);
+#else
+    unsigned rangeReads = 0;
+    std::vector<std::tuple<std::string, std::uint64_t, std::size_t>> mediaPuts;
+    const auto result = DesktopHttpTransport(config).upload(queue.items()[0],
+        [&](const DesktopHttpConfig&, const DesktopHttpTransport::UploadRequest& req) -> DesktopHttpTransport::UploadResponse {
+            if (req.path.find("/sync-state?") != std::string::npos) return {404, R"({"code":"recording_not_found"})"};
+            if (req.path == "/api/v1/meetings") return {201, R"({"meeting_id":"meeting-id"})"};
+            if (req.path.find("/upload-sessions") != std::string::npos) {
+                return {201, R"({"session_id":"upload-id","part_size_bytes":131072,"accepted_bytes_by_track":{}})"};
+            }
+            if (req.path.find("/missing-ranges") != std::string::npos) {
+                if (++rangeReads > 1) return {200, R"({"missing_ranges_by_track":{}})"};
+                return {200, "{\"missing_ranges_by_track\":{\"manifest\":[{\"start\":0,\"end\":" +
+                    std::to_string(std::filesystem::file_size(package / "manifest.json")) +
+                    "}],\"media\":[{\"start\":65536,\"end\":" + std::to_string(written.wavBytes) +
+                    "}],\"playback\":[{\"start\":0,\"end\":" + std::to_string(written.playbackBytes) + "}]}}"};
+            }
+            if (req.path.find("/tracks/media/parts/") != std::string::npos) {
+                mediaPuts.emplace_back(req.path, req.byteOffset.value_or(999999), req.body.size());
+            }
+            if (req.path.find("/finalize") != std::string::npos) return {200, "{}"};
+            return {200, "{\"byte_offset\":" + std::to_string(req.byteOffset.value_or(0)) +
+                ",\"byte_length\":" + std::to_string(req.body.size()) + "}"};
+        });
+    assert(result.status == DesktopTransportStatus::uploaded);
+    assert(mediaPuts.size() == 2);
+    assert(std::get<0>(mediaPuts[0]).find("/tracks/media/parts/0") != std::string::npos);
+    assert(std::get<1>(mediaPuts[0]) == 65'536 && std::get<2>(mediaPuts[0]) == 65'536);
+    assert(std::get<0>(mediaPuts[1]).find("/tracks/media/parts/1") != std::string::npos);
+    assert(std::get<1>(mediaPuts[1]) == 131'072 && std::get<2>(mediaPuts[1]) == 60'972);
+#endif
 }
 
 
@@ -2365,6 +2419,7 @@ int main(int argc, char** argv) {
     std::fputs("UPLOAD_RECOVERY problem_responses=begin\n", stderr);
     testUploadProblemResponses(root / "problem-responses");
     std::fputs("UPLOAD_RECOVERY problem_responses=end\n", stderr);
+    testMultiPartMissingRangeAlignment(root / "multipart-alignment");
     testSyncNonownerStopsContinuation(root / "sync-nonowner");
     testSyncNotRetryableRecovery(root / "sync-not-retryable");
     testRetryClassClassification(root / "retry-class");

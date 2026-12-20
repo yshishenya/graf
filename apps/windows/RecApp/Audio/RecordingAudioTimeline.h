@@ -5,7 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <map>
+#include <deque>
 #include <vector>
 
 namespace graf::windows {
@@ -65,15 +65,25 @@ public:
     }
 
 private:
-    using SampleStore = std::map<std::int64_t, float>;
     struct SourceState {
-        SampleStore samples;
+        std::deque<float> samples;
+        std::int64_t startPts = -1;
+        std::int64_t firstSamplePts = -1;
         std::uint64_t nextNormalizedOffset = 0;
         std::uint64_t trimmedFrames = 0;
         std::int64_t endPts = -1;
         float lastSample = 0.0F;
         std::uint64_t routeGeneration = 0;
         std::uint16_t channels = 0;
+
+        [[nodiscard]] bool contains(std::int64_t pts) const noexcept {
+            return !samples.empty() && pts >= startPts &&
+                static_cast<std::uint64_t>(pts - startPts) < samples.size();
+        }
+        [[nodiscard]] float at(std::int64_t pts) const noexcept {
+            return samples[static_cast<std::size_t>(pts - startPts)];
+        }
+        void erasePrefixUntil(std::int64_t pts) noexcept;
     };
 
     [[nodiscard]] bool normalizeAndStore(AudioBatch&& batch);

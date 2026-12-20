@@ -7,12 +7,14 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <cstring>
 #include <limits>
 #include <mutex>
 #include <thread>
 
 #ifdef _WIN32
 #include <audioclient.h>
+#include <avrt.h>
 #include <ksmedia.h>
 #include <mmdeviceapi.h>
 #include <wrl/client.h>
@@ -56,31 +58,97 @@ struct EndpointLossRegistration {
     }
 };
 
-struct PcmFormat {
-    bool float32 = false;
-    bool pcm16 = false;
+struct MmcssRegistration {
+    HANDLE handle = nullptr;
+    MmcssRegistration() noexcept {
+        DWORD taskIndex = 0;
+        handle = AvSetMmThreadCharacteristicsW(L"Audio", &taskIndex);
+    }
+    ~MmcssRegistration() {
+        if (handle != nullptr) AvRevertMmThreadCharacteristics(handle);
+    }
 };
 
-PcmFormat inspectFormat(const WAVEFORMATEX& format) {
-    PcmFormat result;
+struct LoopbackSilenceKeepalive {
+    Microsoft::WRL::ComPtr<IAudioClient> client;
+    Microsoft::WRL::ComPtr<IAudioRenderClient> render;
+    UINT32 bufferFrames = 0;
+    bool started = false;
+
+    void start(IMMDevice* device, REFERENCE_TIME duration) noexcept {
+        if (!device) return;
+        WAVEFORMATEX* mixFormat = nullptr;
+        if (FAILED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                reinterpret_cast<void**>(client.GetAddressOf()))) || !client) return;
+        if (FAILED(client->GetMixFormat(&mixFormat)) || !mixFormat) { client.Reset(); return; }
+        const HRESULT init = client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, duration, 0, mixFormat, nullptr);
+        CoTaskMemFree(mixFormat);
+        if (FAILED(init) || FAILED(client->GetBufferSize(&bufferFrames)) || bufferFrames == 0 ||
+            FAILED(client->GetService(IID_PPV_ARGS(&render))) || !render) {
+            render.Reset();
+            client.Reset();
+            return;
+        }
+        BYTE* buffer = nullptr;
+        if (SUCCEEDED(render->GetBuffer(bufferFrames, &buffer))) {
+            (void)render->ReleaseBuffer(bufferFrames, AUDCLNT_BUFFERFLAGS_SILENT);
+        }
+        if (SUCCEEDED(client->Start())) {
+            started = true;
+        } else {
+            render.Reset();
+            client.Reset();
+        }
+    }
+
+    void topUp() noexcept {
+        if (!started || !client || !render) return;
+        UINT32 padding = 0;
+        if (FAILED(client->GetCurrentPadding(&padding)) || padding >= bufferFrames) return;
+        const UINT32 available = bufferFrames - padding;
+        BYTE* buffer = nullptr;
+        if (SUCCEEDED(render->GetBuffer(available, &buffer))) {
+            (void)render->ReleaseBuffer(available, AUDCLNT_BUFFERFLAGS_SILENT);
+        }
+    }
+
+    ~LoopbackSilenceKeepalive() {
+        if (started && client) (void)client->Stop();
+    }
+};
+
+graf::windows::PcmSampleFormat inspectFormat(const WAVEFORMATEX& format) {
+    using graf::windows::PcmSampleFormat;
+    PcmSampleFormat result = PcmSampleFormat::unsupported;
+    const auto mapPcmBits = [](WORD bits) -> PcmSampleFormat {
+        switch (bits) {
+        case 16: return PcmSampleFormat::pcm16;
+        case 24: return PcmSampleFormat::pcm24;
+        case 32: return PcmSampleFormat::pcm32;
+        default: return PcmSampleFormat::unsupported;
+        }
+    };
     if (format.wFormatTag == WAVE_FORMAT_IEEE_FLOAT && format.wBitsPerSample == 32) {
-        result.float32 = true;
-    } else if (format.wFormatTag == WAVE_FORMAT_PCM && format.wBitsPerSample == 16) {
-        result.pcm16 = true;
+        result = PcmSampleFormat::float32;
+    } else if (format.wFormatTag == WAVE_FORMAT_PCM) {
+        result = mapPcmBits(format.wBitsPerSample);
     } else if (format.wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
                format.cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) {
         const auto& extensible = reinterpret_cast<const WAVEFORMATEXTENSIBLE&>(format);
-        result.float32 = extensible.SubFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT &&
-            format.wBitsPerSample == 32;
-        result.pcm16 = extensible.SubFormat == KSDATAFORMAT_SUBTYPE_PCM &&
-            format.wBitsPerSample == 16;
+        if (extensible.SubFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT && format.wBitsPerSample == 32) {
+            result = PcmSampleFormat::float32;
+        } else if (extensible.SubFormat == KSDATAFORMAT_SUBTYPE_PCM &&
+                   extensible.Samples.wValidBitsPerSample > 0 &&
+                   extensible.Samples.wValidBitsPerSample <= format.wBitsPerSample) {
+            result = mapPcmBits(format.wBitsPerSample);
+        }
     }
-    const auto bytesPerSample = result.float32 || result.pcm16 ? format.wBitsPerSample / 8 : 0;
+    const auto bytesPerSample = result != PcmSampleFormat::unsupported ? format.wBitsPerSample / 8 : 0;
     if (format.nChannels == 0 || format.nChannels > 32 || format.nSamplesPerSec < 8'000 ||
         format.nSamplesPerSec > 192'000 ||
         bytesPerSample == 0 || format.nBlockAlign != format.nChannels * bytesPerSample ||
         format.nAvgBytesPerSec != format.nSamplesPerSec * format.nBlockAlign) {
-        return {};
+        return PcmSampleFormat::unsupported;
     }
     return result;
 }
@@ -225,6 +293,7 @@ struct WasapiCaptureWorker::Impl {
                 CoUninitialize();
             }
         } resources;
+        MmcssRegistration mmcss;
         // Declared after the apartment guard so COM interfaces release first,
         // including allocation/normalization exceptions during capture.
         Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
@@ -232,6 +301,7 @@ struct WasapiCaptureWorker::Impl {
         Microsoft::WRL::ComPtr<IAudioClient> client;
         Microsoft::WRL::ComPtr<IAudioCaptureClient> capture;
         Microsoft::WRL::ComPtr<IAudioClock> audioClock;
+        LoopbackSilenceKeepalive loopbackKeepalive;
         EndpointLossRegistration notifications;
         auto& eventHandle = resources.eventHandle;
         auto& format = resources.format;
@@ -282,13 +352,13 @@ struct WasapiCaptureWorker::Impl {
             if (FAILED(formatResult)) { error = CaptureWorkerError::initializationFailed; break; }
             if (!running.load()) break;
             const auto pcmFormat = inspectFormat(*format);
-            if (!pcmFormat.float32 && !pcmFormat.pcm16) {
+            if (pcmFormat == PcmSampleFormat::unsupported) {
                 error.store(CaptureWorkerError::unsupportedFormat);
                 break;
             }
             eventHandle = CreateEventW(nullptr, FALSE, FALSE, nullptr);
             if (eventHandle == nullptr) { error = CaptureWorkerError::initializationFailed; break; }
-            constexpr REFERENCE_TIME bufferDuration = 100'000;
+            constexpr REFERENCE_TIME bufferDuration = 1'000'000;
             DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
             if (renderLoopback) flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
             const auto initializeResult = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, bufferDuration, 0,
@@ -330,6 +400,9 @@ struct WasapiCaptureWorker::Impl {
             const std::function<ResumeClockSample()> readResumeClock = [&] {
                 return readResumeClockSample(audioClock.Get(), audioClockFrequency, format->nSamplesPerSec);
             };
+            if (renderLoopback) {
+                loopbackKeepalive.start(device.Get(), bufferDuration);
+            }
             const auto startResult = client->Start();
             if (FAILED(startResult)) {
                 error.store(startResult == E_ACCESSDENIED ? CaptureWorkerError::accessDenied
@@ -344,7 +417,8 @@ struct WasapiCaptureWorker::Impl {
             while (running.load() && error.load() == CaptureWorkerError::none) {
                 owner.servicePrivacyResume(readResumeClock);
                 if (!running.load() || error.load() != CaptureWorkerError::none) break;
-                const auto waitResult = WaitForSingleObject(eventHandle, 500);
+                if (renderLoopback) loopbackKeepalive.topUp();
+                const auto waitResult = WaitForSingleObject(eventHandle, 50);
                 recordTrace(CaptureStage::wait, static_cast<std::int32_t>(waitResult));
                 if (waitResult == WAIT_TIMEOUT) continue;
                 if (waitResult != WAIT_OBJECT_0) {
@@ -399,7 +473,7 @@ struct WasapiCaptureWorker::Impl {
                     if (!owner.consumePacket(clockMapper, normalizer,
                             {qpcPosition, devicePosition, format->nSamplesPerSec, flagsRead, count,
                              audioClockPosition, audioClockFrequency, static_cast<std::int32_t>(positionResult)},
-                            data, format->nChannels, pcmFormat.float32, releasePacket, privacyEpoch)) break;
+                            data, format->nChannels, pcmFormat, releasePacket, privacyEpoch)) break;
                     packetResult = capture->GetNextPacketSize(&frames);
                     recordTrace(CaptureStage::nextPacketSize, static_cast<std::int32_t>(packetResult),
                                 0, frames);
@@ -539,8 +613,62 @@ void WasapiCaptureWorker::servicePrivacyResume(const std::function<ResumeClockSa
     if (state.resumeSerial == serial) reject();
 }
 
+bool WasapiCaptureWorker::decodePcmSamples(
+    PcmSampleFormat sampleFormat, const void* data, std::size_t sampleCount,
+    std::vector<float>& destination) noexcept {
+    if (destination.size() < sampleCount) return false;
+    if (sampleCount == 0) return true;
+    if (data == nullptr || sampleFormat == PcmSampleFormat::unsupported) return false;
+    switch (sampleFormat) {
+    case PcmSampleFormat::float32: {
+        std::memcpy(destination.data(), data, sampleCount * sizeof(float));
+        return true;
+    }
+    case PcmSampleFormat::pcm16: {
+        const auto* bytes = static_cast<const std::uint8_t*>(data);
+        for (std::size_t i = 0; i < sampleCount; ++i) {
+            std::int16_t sample = 0;
+            std::memcpy(&sample, bytes + i * sizeof(std::int16_t), sizeof(sample));
+            destination[i] = static_cast<float>(sample) / 32768.0F;
+        }
+        return true;
+    }
+    case PcmSampleFormat::pcm24: {
+        const auto* bytes = static_cast<const std::uint8_t*>(data);
+        for (std::size_t i = 0; i < sampleCount; ++i) {
+            const auto* p = bytes + i * 3;
+            const std::int32_t sample = static_cast<std::int32_t>(p[0]) |
+                (static_cast<std::int32_t>(p[1]) << 8) |
+                (static_cast<std::int32_t>(static_cast<std::int8_t>(p[2])) << 16);
+            destination[i] = static_cast<float>(sample) / 8388608.0F;
+        }
+        return true;
+    }
+    case PcmSampleFormat::pcm32: {
+        const auto* bytes = static_cast<const std::uint8_t*>(data);
+        for (std::size_t i = 0; i < sampleCount; ++i) {
+            std::int32_t sample = 0;
+            std::memcpy(&sample, bytes + i * sizeof(std::int32_t), sizeof(sample));
+            destination[i] = static_cast<float>(static_cast<double>(sample) / 2147483648.0);
+        }
+        return true;
+    }
+    case PcmSampleFormat::unsupported:
+        break;
+    }
+    return false;
+}
+
 bool WasapiCaptureWorker::consumePacket(ClockMapper& mapper, AudioNormalizer& normalizer,
     ClockObservation packet, const void* data, std::uint16_t channels, bool float32,
+    const std::function<CaptureReleaseResult(std::uint32_t)>& releaseBuffer,
+    std::optional<std::uint64_t> privacyEpoch) {
+    return consumePacket(mapper, normalizer, packet, data, channels,
+        float32 ? PcmSampleFormat::float32 : PcmSampleFormat::pcm16, releaseBuffer, privacyEpoch);
+}
+
+bool WasapiCaptureWorker::consumePacket(ClockMapper& mapper, AudioNormalizer& normalizer,
+    ClockObservation packet, const void* data, std::uint16_t channels, PcmSampleFormat sampleFormat,
     const std::function<CaptureReleaseResult(std::uint32_t)>& releaseBuffer,
     std::optional<std::uint64_t> privacyEpoch) {
     const auto release = [&] {
@@ -603,13 +731,7 @@ bool WasapiCaptureWorker::consumePacket(ClockMapper& mapper, AudioNormalizer& no
         return false;
     }
     const bool silent = (packet.flags & ClockObservation::silent) != 0;
-    if (!silent && data != nullptr && float32) {
-        const auto* samples = static_cast<const float*>(data);
-        std::copy(samples, samples + batch.samples.size(), batch.samples.begin());
-    } else if (!silent && data != nullptr) {
-        const auto* samples = static_cast<const std::int16_t*>(data);
-        for (std::size_t i = 0; i < batch.samples.size(); ++i) batch.samples[i] = samples[i] / 32768.0F;
-    } else if (!silent) {
+    if (!silent && !decodePcmSamples(sampleFormat, data, batch.samples.size(), batch.samples)) {
         impl_->error.store(CaptureWorkerError::normalizationFailed);
         (void)release();
         return false;

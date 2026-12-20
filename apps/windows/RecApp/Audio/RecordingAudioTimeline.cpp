@@ -45,11 +45,19 @@ std::vector<CanonicalAudioFrame> RecordingAudioTimeline::takeFrames() {
     return result;
 }
 
+void RecordingAudioTimeline::SourceState::erasePrefixUntil(std::int64_t pts) noexcept {
+    if (samples.empty() || pts <= startPts) return;
+    const auto drop = std::min<std::size_t>(
+        samples.size(), static_cast<std::size_t>(pts - startPts));
+    samples.erase(samples.begin(), samples.begin() + static_cast<std::ptrdiff_t>(drop));
+    startPts = samples.empty() ? -1 : startPts + static_cast<std::int64_t>(drop);
+}
+
 void RecordingAudioTimeline::setMicrophonePaused(bool paused) noexcept {
     microphonePaused_ = paused;
     if (paused) {
         // Resume must never restore pending audio or the interpolation cache.
-        for (auto& sample : microphone_.samples) sample.second = 0.0F;
+        std::fill(microphone_.samples.begin(), microphone_.samples.end(), 0.0F);
         microphone_.lastSample = 0.0F;
     }
 }
@@ -117,11 +125,14 @@ bool RecordingAudioTimeline::normalizeAndStore(AudioBatch&& batch) {
         start = state.endPts;
     }
 
+    if (state.routeGeneration == 0) {
+        state.firstSamplePts = batch.ptsFrames;
+    }
     if (commonStartPts_ < 0 && other.routeGeneration != 0) {
         // Preserve absolute QPC offsets; never move either first batch to zero.
-        commonStartPts_ = std::max(batch.ptsFrames, other.samples.begin()->first);
+        commonStartPts_ = std::max(batch.ptsFrames, other.firstSamplePts);
         nextFramePts_ = commonStartPts_;
-        other.samples.erase(other.samples.begin(), other.samples.lower_bound(commonStartPts_));
+        other.erasePrefixUntil(commonStartPts_);
     }
     // Early-source packets may still precede the common interval during startup.
     start = std::max(start, commonStartPts_);
@@ -147,6 +158,9 @@ bool RecordingAudioTimeline::normalizeAndStore(AudioBatch&& batch) {
     const bool suppress = batch.source == AudioSource::microphone &&
         (microphonePaused_ || batch.microphoneSuppressed);
     const auto firstSample = suppress ? 0.0F : monoSample(0);
+    if (start < inputEnd && state.samples.empty()) {
+        state.startPts = start;
+    }
     for (auto pts = start; pts < inputEnd; ++pts) {
         float value;
         if (suppress) {
@@ -159,7 +173,7 @@ bool RecordingAudioTimeline::normalizeAndStore(AudioBatch&& batch) {
         } else {
             value = monoSample(static_cast<std::size_t>(pts - batch.ptsFrames));
         }
-        state.samples.emplace(pts, value);
+        state.samples.push_back(value);
     }
     state.nextNormalizedOffset = batch.normalizedFrameOffset + frameCount;
     if (state.endPts > batch.ptsFrames) state.trimmedFrames += std::min<std::uint64_t>(
@@ -177,8 +191,6 @@ void RecordingAudioTimeline::drain() {
     if (!healthy() || nextFramePts_ < 0) {
         return;
     }
-    auto& systemSamples = system_.samples;
-    auto& microphoneSamples = microphone_.samples;
     while (healthy()) {
         if (nextFramePts_ > std::numeric_limits<std::int64_t>::max() - 480) {
             return; // No complete representable frame remains.
@@ -186,13 +198,12 @@ void RecordingAudioTimeline::drain() {
         const auto frameEnd = nextFramePts_ + 480;
         const auto microphonePresent = [&](std::int64_t pts) {
             return (microphoneEndPts_ >= 0 && pts >= microphoneEndPts_) ||
-                microphoneSamples.find(pts) != microphoneSamples.end();
+                microphone_.contains(pts);
         };
-        if (systemSamples.find(nextFramePts_) == systemSamples.end() || !microphonePresent(nextFramePts_)) {
+        if (!system_.contains(nextFramePts_) || !microphonePresent(nextFramePts_)) {
             return;
         }
-        if (systemSamples.find(frameEnd - 1) == systemSamples.end() ||
-            !microphonePresent(frameEnd - 1)) {
+        if (!system_.contains(frameEnd - 1) || !microphonePresent(frameEnd - 1)) {
             return;
         }
         if (frames_.size() >= limits_.maxBufferedFrames / 480) {
@@ -204,14 +215,12 @@ void RecordingAudioTimeline::drain() {
         frame.ptsFrames = nextFramePts_;
         for (std::size_t offset = 0; offset < frame.system.size(); ++offset) {
             const auto pts = nextFramePts_ + static_cast<std::int64_t>(offset);
-            const auto system = systemSamples.find(pts);
-            const auto microphone = microphoneSamples.find(pts);
             const bool ended = microphoneEndPts_ >= 0 && pts >= microphoneEndPts_;
-            if (system == systemSamples.end() || (!ended && microphone == microphoneSamples.end())) {
+            if (!system_.contains(pts) || (!ended && !microphone_.contains(pts))) {
                 return;
             }
-            frame.system[offset] = system->second;
-            frame.microphone[offset] = microphonePaused_ || ended ? 0.0F : microphone->second;
+            frame.system[offset] = system_.at(pts);
+            frame.microphone[offset] = microphonePaused_ || ended ? 0.0F : microphone_.at(pts);
         }
         if (!processor_.process(frame.system.data(), frame.microphone.data(), frame.microphone.data())) {
             fail(TimelineFault::aecProcessFailed);
@@ -230,11 +239,9 @@ void RecordingAudioTimeline::drain() {
         }
         frames_.push_back(frame);
         ++processedFrames_;
-        for (std::size_t offset = 0; offset < frame.system.size(); ++offset) {
-            systemSamples.erase(nextFramePts_ + static_cast<std::int64_t>(offset));
-            microphoneSamples.erase(nextFramePts_ + static_cast<std::int64_t>(offset));
-        }
-        nextFramePts_ += 480;
+        system_.erasePrefixUntil(frameEnd);
+        microphone_.erasePrefixUntil(frameEnd);
+        nextFramePts_ = frameEnd;
     }
 }
 
