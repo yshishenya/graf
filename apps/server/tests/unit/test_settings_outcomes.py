@@ -74,7 +74,7 @@ def test_account_outcomes_are_truthful_and_reauth_is_actionable(
         assert 'role="alert"' in page
         assert "Настройки обновлены" not in page
     if value == "reauth_required":
-        action = "/desktop/meetings" if embedded else "/logout"
+        action = "/logout"
         destination = "/desktop/settings/account" if embedded else "/settings/account"
         assert f'<form action="{action}" method="post">' in page
         assert 'name="csrf_token" value="synthetic-csrf"' in page

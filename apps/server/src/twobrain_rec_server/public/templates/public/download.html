@@ -15,12 +15,12 @@
     {% if windows_release or windows_store %}
     <meta
       name="description"
-      content="Скачайте ГРАФ для macOS и Windows (бета)."
+      content="Скачайте GRAF для macOS и Windows (бета)."
     >
     {% else %}
     <meta
       name="description"
-      content="Скачайте ГРАФ для macOS. Версии для Windows пока нет."
+      content="Скачайте GRAF для macOS. Версии для Windows пока нет."
     >
     {% endif %}
     <meta name="theme-color" content="#0a0810">
@@ -32,13 +32,13 @@
   <body class="download-page">
     <a class="skip-link" href="#main">К содержанию</a>
     <div class="site-shell download-shell">
-      <header class="site-header" aria-label="ГРАФ">
-        <a class="brand" href="/" aria-label="ГРАФ — главная">
+      <header class="site-header" aria-label="GRAF">
+        <a class="brand" href="/" aria-label="GRAF — главная">
           <img
             src="{{ cabinet_static_asset_url('graf-wordmark-dark@2x.png') }}"
             width="108"
             height="40"
-            alt="ГРАФ"
+            alt="GRAF"
           >
         </a>
         <nav class="top-nav download-nav" aria-label="Основные разделы">
@@ -55,7 +55,7 @@
       <main id="main" class="download-main">
         <section class="download-hero" aria-labelledby="download-title">
           <p class="eyebrow">Загрузка</p>
-          <h1 id="download-title">Скачать ГРАФ</h1>
+          <h1 id="download-title">Скачать GRAF</h1>
           <p class="hero-lede">
             {% if windows_release or windows_store %}
             Сейчас доступны версии для macOS и Windows (бета).
@@ -105,7 +105,7 @@
                 data-graf-attribution-id="{{ bridge.graf_attribution_id }}"
                 data-graf-attribution-reliability="{{ bridge.attribution_reliability }}"
               >Открыть приложение</a>
-              <p class="platform-action-note">Уже установили ГРАФ на Mac? Эта кнопка откроет приложение. Если его еще нет, ничего не произойдет: сначала скачайте установщик.</p>
+              <p class="platform-action-note">Уже установили GRAF на Mac? Эта кнопка откроет приложение. Если его еще нет, ничего не произойдет: сначала скачайте установщик.</p>
               {% endif %}
             </div>
           </article>
@@ -125,7 +125,7 @@
             </p>
             <div class="platform-download-actions">
               {# Официальный установщик Microsoft: маленький файл, который сам
-                 ставит ГРАФ из Microsoft Store. Ссылка ведёт на сервер Microsoft. #}
+                 ставит GRAF из Microsoft Store. Ссылка ведет на сервер Microsoft. #}
               <a
                 class="primary-cta platform-download-action"
                 href="{{ windows_store.installer_url }}"
@@ -138,7 +138,7 @@
                 href="{{ windows_store.store_url }}"
                 rel="noopener"
               >Открыть в Microsoft Store</a>
-              <p class="platform-action-note">Скачается небольшой установщик Microsoft: он сам установит ГРАФ из Microsoft Store.</p>
+              <p class="platform-action-note">Скачается небольшой установщик Microsoft: он сам установит GRAF из Microsoft Store.</p>
             </div>
           </article>
           {% elif windows_release %}
@@ -160,7 +160,7 @@
                 href="{{ windows_release.appinstaller_url }}"
                 data-analytics-cta="download_page_installer"
                 data-analytics-target="installer_package"
-              >Скачать установщик ГРАФ для Windows</a>
+              >Скачать установщик GRAF для Windows</a>
             </div>
           </article>
           {% else %}
@@ -188,12 +188,12 @@
           <div>
             <ol>
               <li><span>01</span><strong>Установите</strong><small>{% if windows_store %}На Mac откройте скачанный пакет, на Windows запустите скачанный установщик.{% elif windows_release %}На Mac откройте скачанный пакет, на Windows — файл App Installer.{% else %}Откройте скачанный пакет.{% endif %}</small></li>
-              <li><span>02</span><strong>Войдите</strong><small>Используйте аккаунт ГРАФ.</small></li>
+              <li><span>02</span><strong>Войдите</strong><small>Используйте аккаунт GRAF.</small></li>
               <li><span>03</span><strong>Начните запись</strong><small>Ручной старт всегда доступен.</small></li>
             </ol>
             <div class="first-run">
               <h3>Что произойдет при первом запуске на Mac</h3>
-              <p>macOS попросит два разрешения, чтобы ГРАФ сохранил обе стороны разговора без бота в звонке:</p>
+              <p>macOS попросит два разрешения, чтобы GRAF сохранил обе стороны разговора без бота в звонке:</p>
               <ul>
                 <li>запись системного звука — голоса собеседников из звонка;</li>
                 <li>доступ к микрофону — ваш голос.</li>
@@ -203,15 +203,12 @@
           </div>
         </section>
 
-        <section class="setup-path" id="code-signing-policy" aria-labelledby="code-signing-title">
-          <div>
-            <p class="eyebrow">Code signing policy</p>
-            <h2 id="code-signing-title">Политика подписи кода</h2>
-          </div>
+        <details class="setup-path setup-path--compact" id="code-signing-policy">
+          <summary id="code-signing-title">Политика подписи кода</summary>
           <div>
             {% if windows_store %}
             <p>
-              Windows-версию ГРАФ распространяет Microsoft Store: Microsoft
+              Windows-версию GRAF распространяет Microsoft Store: Microsoft
               проверяет пакет при публикации и подписывает его своим
               сертификатом. Обновления приходят через тот же магазин.
             </p>
@@ -239,10 +236,10 @@
             </p>
             <p>
               Политика конфиденциальности:
-              <a href="/privacy">какие данные обрабатывает ГРАФ</a>.
+              <a href="/privacy">какие данные обрабатывает GRAF</a>.
             </p>
           </div>
-        </section>
+        </details>
       </main>
     </div>
     {% include "public/_analytics.html" %}

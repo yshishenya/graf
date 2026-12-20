@@ -46,6 +46,7 @@ file(GLOB_RECURSE GRAF_WINDOWS_COMMON CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/RecApp/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/GrafAEC3/GrafAEC3.cpp")
 list(FILTER GRAF_WINDOWS_COMMON EXCLUDE REGEX ".*/AppMain\\.cpp$")
+list(FILTER GRAF_WINDOWS_COMMON EXCLUDE REGEX ".*/App/.*\\.cpp$")
 list(REMOVE_ITEM GRAF_WINDOWS_COMMON "${CMAKE_CURRENT_SOURCE_DIR}/RecApp/Storage/Sha256.cpp")
 list(REMOVE_ITEM GRAF_WINDOWS_COMMON "${CMAKE_CURRENT_SOURCE_DIR}/RecApp/Storage/ProtectedCustodyFiles.cpp")
 list(REMOVE_ITEM GRAF_WINDOWS_COMMON "${CMAKE_CURRENT_SOURCE_DIR}/RecApp/Storage/ProtectedCustodyMetadata.cpp")
@@ -82,6 +83,7 @@ set(GRAF_WINDOWS_TESTS
     "Tests/GrafWindowsCoreTests/RecordingOutcomeTextTests.cpp"
     "Tests/GrafWindowsCoreTests/ShellPaletteTests.cpp"
     "Tests/GrafWindowsCoreTests/MainWindowPlacementTests.cpp"
+    "Tests/GrafWindowsCoreTests/WorkspaceZoomTests.cpp"
     "Tests/GrafWindowsCoreTests/LocalCacheCleanupPairTests.cpp"
     "Tests/GrafWindowsCoreTests/WindowsAppUpdateTests.cpp"
     "Tests/GrafWindowsCoreTests/AudioNormalizerTests.cpp"

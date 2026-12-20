@@ -56,8 +56,24 @@
     welcome.addEventListener('cancel', () => { try { sessionStorage.setItem('graf-shared-welcome', 'seen'); } catch (_) {} });
     if (!seen && root.dataset.authenticated !== 'true' && typeof welcome.showModal === 'function') welcome.showModal();
     async function copy(text) {
-      try { await navigator.clipboard.writeText(text); tell('Скопировано'); }
-      catch (_) { tell('Не удалось скопировать. Выделите нужный текст и скопируйте его вручную.'); }
+      if (navigator.clipboard?.writeText) {
+        try { await navigator.clipboard.writeText(text); tell('Скопировано'); return; } catch (_) {}
+      }
+      const box = document.createElement('textarea');
+      box.value = text;
+      box.setAttribute('readonly', 'true');
+      box.style.position = 'fixed';
+      box.style.opacity = '0';
+      const focused = document.activeElement;
+      const modals = typeof document.querySelectorAll === 'function' ? document.querySelectorAll('dialog[open]:modal') : [];
+      const container = (modals.length ? modals[modals.length - 1] : null) || focused?.closest?.('dialog[open]') || document.body;
+      container.append(box);
+      box.select();
+      let copied = false;
+      try { copied = document.execCommand('copy'); } catch (_) {}
+      box.remove();
+      if (focused?.isConnected) focused.focus({preventScroll: true});
+      tell(copied ? 'Скопировано' : 'Не удалось скопировать. Выделите нужный текст и скопируйте его вручную.');
     }
     const copyButton = one('[data-public-copy]'); copyButton.hidden = false;
     copyButton.addEventListener('click', () => copy(one(`[data-public-panel="${current.tab}"]`).innerText));

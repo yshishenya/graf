@@ -412,15 +412,28 @@ async def get_calendar_settings_surface(
     )
     from dataclasses import replace
 
-    from twobrain_rec_server.cabinet.view_models import upcoming_preview_item
+    from twobrain_rec_server.cabinet.view_models import (
+        calendar_preview_sync_confidence,
+        calendar_sync_health_state,
+        upcoming_preview_item,
+    )
     from twobrain_rec_server.calendar.series import overview_events, series_key
 
     overview, more = await overview_events(db, tenant_scope, preference)
     attach_owner_content(
         overview, credential_encryption_key or owner_content_key_from_settings(settings)
     )
+    source_sync_by_id = {source.id: calendar_sync_health_state(source) for source in sources}
     cards = tuple(
-        replace(upcoming_preview_item(event), series_key=series_key(event, tenant_scope.user_id))
+        replace(
+            upcoming_preview_item(
+                event,
+                sync_confidence_state=calendar_preview_sync_confidence(
+                    [source_sync_by_id.get(event.calendar_source_id, "current")]
+                ),
+            ),
+            series_key=series_key(event, tenant_scope.user_id),
+        )
         for event in overview
     )
     return replace(surface, overview=cards, overview_loaded=True, overview_partial=more)

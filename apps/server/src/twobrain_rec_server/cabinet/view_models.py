@@ -258,6 +258,7 @@ def account_device_view(
 ) -> AccountDeviceView:
     platform_labels = {
         "macos": "Mac",
+        "windows": "Windows",
         "web": "Браузер",
         "browser": "Браузер",
     }
@@ -300,10 +301,11 @@ def _session_time(value: datetime | None, timezone_name: str, *, relative_to: da
 def _session_client(device: RegisteredDevice | None) -> tuple[str, str]:
     if device is None:
         return "Устройство не подключено", "Вы вошли в аккаунт, но устройство еще не подключено. Доступ к данным ограничен."
-    if device.platform == "macos":
+    if device.platform in ("macos", "windows"):
         version = device.client_version or ""
         detail = f"Версия {version}" if re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", version) else "Версия приложения неизвестна"
-        return "GRAF для macOS", detail
+        os_name = "macOS" if device.platform == "macos" else "Windows"
+        return f"GRAF для {os_name}", detail
     metadata = (device.client_version or "").split(":")
     browsers = {"chrome": "Chrome", "edge": "Edge", "firefox": "Firefox", "safari": "Safari", "unknown": "Неизвестный вход"}
     systems = {"macos": "macOS", "windows": "Windows", "linux": "Linux", "ios": "iOS", "android": "Android", "unknown": ""}
@@ -1682,7 +1684,7 @@ def settings_category_navigation(
         ("referrals", "Пригласить друзей", "Ссылка для друзей и бонусные дни.", "Личная настройка", "/referrals", "Личное", "bookmark"),
         ("billing", "Тариф и оплата", "Тариф, хранилище и платежи.", "В этом пространстве", "/billing", "Рабочее пространство", "activity"),
         ("workspace", "Пространства", "Новые встречи и приглашения.", "В этом пространстве", "/workspace", "Рабочее пространство", "users-round"),
-        ("recording", "Запись", "Правила автозаписи встреч.", "На этом Mac", "/recording", "Встречи", "video"),
+        ("recording", "Запись", "Правила автозаписи встреч.", "На этом устройстве", "/recording", "Встречи", "video"),
         ("summaries", "Итоги", "Форматы и структура итогов.", "В этом пространстве", "/summaries", "Встречи", "transcript"),
         ("calendar", "Календари", "Подключения, календари и подсказки.", "Личная настройка", "/integrations/calendar", "Встречи", "calendar-days"),
         ("notifications", "Уведомления", "Подсказки и системные сообщения.", "Личная настройка", "/notifications", "Приложение", "bell"),
@@ -2014,7 +2016,11 @@ def recording_display_title(
         meeting.local_recording_id or ""
     ):
         return "Загруженная запись"
-    return _generated_recording_title(meeting) or "Запись без названия"
+    return (
+        _generated_recording_title(meeting) or "Запись без названия"
+        if include_recording_time
+        else "Запись без названия"
+    )
 
 
 def _authoritative_title(title: str) -> str:
@@ -2672,28 +2678,28 @@ def reason_label(reason_code: str | None) -> str | None:
         return None
     return {
         "unsupported_recording_source": "Запись сохранена в старом формате. Повторная отправка на расшифровку недоступна; сохраненные результаты и удаление записи остаются доступны.",
-        "no_recognizable_speech": "MediaScribe обработал запись, но расшифровка не создана: распознаваемая речь не найдена.",
+        "no_recognizable_speech": "Сервис расшифровки обработал запись, но распознаваемая речь не найдена.",
         "invalid_audio_payload": "Файл записи не является декодируемым аудио или поврежден.",
         "mediascribe_validation_failed": "Сервис транскрипции отклонил файл: проверьте формат и повторите обработку.",
         "mediascribe_payload_too_large": "Файл записи превышает допустимый размер.",
         "mediascribe_auth_failed": "Сервис транскрипции отклонил доступ; повторить можно после проверки настройки сервера.",
-        "mediascribe_malformed_response": "Сервис транскрипции вернул некорректный ответ. Повторите обработку; если ошибка повторится, обратитесь к оператору.",
+        "mediascribe_malformed_response": "Сервис транскрипции вернул некорректный ответ. Повторите обработку; если ошибка повторится, напишите в поддержку.",
         "mediascribe_timeout": "Сервис транскрипции не ответил вовремя. Повторная попытка будет выполнена автоматически.",
         "mediascribe_rate_limited": "Сервис транскрипции временно ограничил запросы. Повторите позже.",
         "mediascribe_server_error": "Сервис транскрипции временно недоступен. Повторите позже.",
-        "mediascribe_retries_exhausted": "Сервис транскрипции не восстановился после нескольких попыток. Повторите позже или обратитесь к оператору.",
-        "mediascribe_poll_limit_exceeded": "Сервис транскрипции не завершил обработку в отведенное время. Повторите позже или обратитесь к оператору.",
+        "mediascribe_retries_exhausted": "Сервис транскрипции не восстановился после нескольких попыток. Повторите позже или напишите в поддержку.",
+        "mediascribe_poll_limit_exceeded": "Сервис транскрипции не завершил обработку в отведенное время. Повторите позже или напишите в поддержку.",
         "mediascribe_submission_in_progress": "Предыдущая отправка еще выполняется. Подождите завершения и обновите страницу.",
         "mediascribe_result_not_ready": "Сервис транскрипции еще готовит результат. Повторная проверка будет выполнена автоматически.",
         "provider_result_not_ready": "Запись сохранена. GRAF проверит обработку автоматически; расшифровка появится, когда мы определим, кто говорит.",
-        "processing_retry_deadline_exceeded": "Автоматические попытки закончились. Проверьте обработку или обратитесь к оператору.",
+        "processing_retry_deadline_exceeded": "Автоматические попытки закончились. Проверьте обработку или напишите в поддержку.",
         "manual_processing_check": "GRAF проверяет текущую попытку обработки.",
-        "blocked_mediascribe_submission_outcome_unknown": "Не удалось подтвердить результат отправки записи. Повторная отправка остановлена во избежание дубликата; обратитесь к оператору.",
+        "blocked_mediascribe_submission_outcome_unknown": "Не удалось подтвердить результат отправки записи. Повторная отправка остановлена во избежание дубликата; напишите в поддержку.",
         "blocked_missing_artifacts": "Исходный файл записи недоступен. Повторите синхронизацию или загрузите запись заново.",
-        "blocked_config": "Обработка заблокирована настройкой сервера. Обратитесь к оператору.",
+        "blocked_config": "Обработка заблокирована настройкой сервера. Напишите в поддержку.",
         "processing_temp_storage_unavailable": "На сервере временно недоступно место для обработки. Повторите позже.",
         "unknown_dependency_status": "Сервис транскрипции вернул неизвестный статус. Повторите позже.",
-    }.get(reason_code, "Обработка требует проверки оператором.")
+    }.get(reason_code, "Обработка требует проверки поддержкой.")
 
 
 def _same_result_transcript_rows(

@@ -70,8 +70,8 @@ final class AppMenuBuilderTests: XCTestCase {
     func testQuitIsNamedLikeTheMenuBarItemAndConfirmationIsDecidedByTheDelegate() throws {
         let menu = AppMenuBuilder.makeMenu(zoomTarget: NSObject())
         let quit = try XCTUnwrap(allItems(in: menu).first { $0.action == #selector(NSApplication.terminate(_:)) })
-        XCTAssertTrue(quit.title.hasPrefix("Выйти из "), quit.title)
-        XCTAssertFalse(allTitles(in: menu).contains { $0.hasPrefix("Завершить ") })
+        XCTAssertTrue(quit.title.hasPrefix("Закрыть "), quit.title)
+        XCTAssertFalse(allTitles(in: menu).contains { $0.hasPrefix("Завершить ") || $0.hasPrefix("Выйти из ") })
         XCTAssertEqual(quit.keyEquivalent, "q")
     }
 

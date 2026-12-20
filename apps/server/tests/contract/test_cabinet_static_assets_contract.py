@@ -1983,12 +1983,25 @@ class FakeElement {
 const playback = new FakeElement("section");
 const shell = new FakeElement("div");
 const timeline = new FakeElement("div");
+const resizeRow = new FakeElement("div");
+resizeRow.hidden = true;
 const handle = new FakeElement("div");
+handle.closest = (selector) => {
+  if (selector === ".speaker-timeline-resize-row") return resizeRow;
+  if (selector === "[data-playback-shell]") return playback;
+  return null;
+};
+const collapse = new FakeElement("button");
+if (scenario === "collapsed") shell.classList.add("is-collapsed");
 timeline.dataset.speakerTimelineDefaultHeight = "120";
 const speakerCount = scenario === "one" ? 1 : scenario === "two" ? 2 : scenario === "fit" ? 3 : 12;
 timeline.dataset.speakerTimelineCount = String(speakerCount);
 timeline.scrollHeight = scenario === "one" ? 28 : scenario === "two" ? 56 : scenario === "fit" ? 80 : scenario === "viewport" ? 900 : 320;
-playback.querySelector = (selector) => selector === "[data-speaker-timeline-resize]" ? handle : shell.querySelector(selector);
+playback.querySelector = (selector) => {
+  if (selector === "[data-speaker-timeline-resize]") return handle;
+  if (selector === "[data-playback-timeline-toggle]") return collapse;
+  return shell.querySelector(selector);
+};
 shell.querySelector = (selector) => {
   if (selector === "[data-speaker-timeline]") return timeline;
   return null;
@@ -2052,15 +2065,21 @@ if ((windowListeners.get("resize") || []).filter(handler => handler.name === "re
 const currentTime = 42;
 playback.currentTime = currentTime;
 if (scenario === "one") {
-  if (!handle.hidden) throw new Error("single row exposed a useless resize affordance");
+  if (!handle.hidden || !resizeRow.hidden) throw new Error("single row exposed a useless resize affordance");
   if (timeline.style.height !== "") throw new Error("single row received a fixed height");
   if (handle.attributes["aria-valuemin"] !== "28") throw new Error("wrong natural minimum");
+} else if (scenario === "collapsed") {
+  if (!handle.hidden || !resizeRow.hidden) throw new Error("collapsed shell must keep resize row hidden");
+  collapse.dispatch("click");
+  if (handle.hidden || resizeRow.hidden) throw new Error("expanding shell must reveal resize row and handle");
+  collapse.dispatch("click");
+  if (!handle.hidden || !resizeRow.hidden) throw new Error("collapsing shell must hide resize row and handle");
 } else if (["two", "fit"].includes(scenario)) {
-  if (handle.hidden) throw new Error("multiple rows cannot shrink");
+  if (handle.hidden || resizeRow.hidden) throw new Error("multiple rows cannot shrink");
   handle.dispatch("keydown", { key: "Home", preventDefault() {} });
   if (timeline.style.height !== "48px") throw new Error("minimum must retain one visible row");
 } else {
-  if (handle.hidden) throw new Error("overflow rows hid the resize affordance");
+  if (handle.hidden || resizeRow.hidden) throw new Error("overflow rows hid the resize affordance");
   handle.dispatch("pointerdown", { button: 0, pointerId: 1, clientY: 100, preventDefault() {} });
   document.dispatch("pointermove", { pointerId: 1, clientY: 70 });
   document.dispatch("pointerup", { pointerId: 1 });
@@ -2083,6 +2102,7 @@ if (playback.currentTime !== currentTime) throw new Error("resize changed playba
         ("fit", 500),
         ("overflow", 500),
         ("viewport", 120),
+        ("collapsed", 500),
     ]:
         completed = subprocess.run(
             ["node", "-e", harness, str(script_path), scenario, str(top)],

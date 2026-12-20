@@ -17,17 +17,17 @@
   const messages = {
     share_links_disabled:'Ссылки пока недоступны. Отправьте итоги по почте.',
     share_invitations_disabled:'Отправка по почте пока недоступна.',
-    summary_unavailable:'Итоги ещё не готовы. Откройте окно после их готовности.',
-    summary_not_ready:'Итоги ещё не готовы. Откройте окно после их готовности.',
+    summary_unavailable:'Итоги еще не готовы. Откройте окно после их готовности.',
+    summary_not_ready:'Итоги еще не готовы. Откройте окно после их готовности.',
     auto_already_ready:'Для готовых итогов нажмите «Отправить». Автоотправку этой встречи можно включить до их готовности.',
-    auto_recipient_invalid:'Выберите подтверждённых участников.',
+    auto_recipient_invalid:'Выберите подтвержденных участников.',
     summary_batch_not_found:'Отправка пока не найдена. Повторите проверку.',
-    summary_default_missing:'Выбранные итоги ещё не готовы.',
+    summary_default_missing:'Выбранные итоги еще не готовы.',
     summary_email_unavailable:'Отправка по почте пока недоступна.',
-    summary_operation_conflict:'Эта отправка уже создана. Проверьте её результат.',
+    summary_operation_conflict:'Эта отправка уже создана. Проверьте ее результат.',
     summary_link_changed:'Настройки доступа изменились. Обновите состояние и повторите действие.',
     summary_sharing_conflict:'Настройки изменились. Обновите состояние и повторите действие.',
-    share_workspace_audience_disabled:'Доступ для участников пространства сейчас отключён.',
+    share_workspace_audience_disabled:'Доступ для участников пространства сейчас отключен.',
     conflict:'Настройки изменились. Обновите состояние и повторите действие.',
     invalid_recipient:'Проверьте адрес электронной почты.',
     invalid_invitation:'Проверьте адрес электронной почты.',
@@ -188,12 +188,12 @@
       const options=Array.from(results.querySelectorAll('[role="option"]'));
       if(event.key==='Enter'){event.preventDefault();add(input.value);}
       else if(event.key==='ArrowDown'&&options.length){event.preventDefault();options[0].focus();}
-      else if(event.key==='Escape'){results.hidden=true;input.setAttribute('aria-expanded','false');}
+      else if(event.key==='Escape'&&!results.hidden){event.preventDefault();event.stopPropagation();results.hidden=true;input.setAttribute('aria-expanded','false');}
     });
     input.addEventListener('input',()=>{
       clearTimeout(searchTimer);const revision=++searchRevision;searchTimer=setTimeout(async()=>{
         try{const data=await api(`/recipients?query=${encodeURIComponent(input.value)}`);if(revision!==searchRevision||!dialog.isConnected)return;
-          results.replaceChildren();for(const row of data.recipients||[]){if(!row.email)continue;const option=node('button');option.type='button';option.setAttribute('role','option');option.append(node('strong',row.display_label||row.email));if(row.display_label!==row.email)option.append(node('small',row.email));option.addEventListener('click',()=>add(row.email));option.addEventListener('keydown',event=>{const all=Array.from(results.children),index=all.indexOf(option);if(['ArrowUp','ArrowDown'].includes(event.key)){event.preventDefault();all[(index+(event.key==='ArrowDown'?1:all.length-1))%all.length].focus();}if(event.key==='Escape'){results.hidden=true;input.focus();}});results.append(option);}
+          results.replaceChildren();for(const row of data.recipients||[]){if(!row.email)continue;const option=node('button');option.type='button';option.setAttribute('role','option');option.append(node('strong',row.display_label||row.email));if(row.display_label!==row.email)option.append(node('small',row.email));option.addEventListener('click',()=>add(row.email));option.addEventListener('keydown',event=>{const all=Array.from(results.children),index=all.indexOf(option);if(['ArrowUp','ArrowDown'].includes(event.key)){event.preventDefault();all[(index+(event.key==='ArrowDown'?1:all.length-1))%all.length].focus();}if(event.key==='Escape'){event.preventDefault();event.stopPropagation();results.hidden=true;input.setAttribute('aria-expanded','false');input.focus();}});results.append(option);}
           results.hidden=!results.children.length;input.setAttribute('aria-expanded',String(!results.hidden));
         }catch(error){if(revision===searchRevision)setStatus(errorText(error),true);}
       },250);
@@ -366,7 +366,12 @@
       dialog.style.top=`${Math.max(12,Math.min(rect.bottom+8,bottom-dialog.offsetHeight-12))}px`;
     }
     dialog.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();close();}});
-    document.addEventListener('pointerdown',event=>{if(dialog.open&&!dialog.contains(event.target)&&!opener?.contains(event.target))close();},{signal:eventSignal});
+    document.addEventListener('pointerdown',event=>{
+      if(!dialog.open)return;
+      if(event.target instanceof Element&&(event.target.closest('[data-graf-confirm-dialog]')||(event.target.closest('dialog[open]')&&event.target.closest('dialog[open]')!==dialog)))return;
+      if(document.querySelector('dialog[data-graf-confirm-dialog][open]'))return;
+      if(!dialog.contains(event.target)&&!opener?.contains(event.target))close();
+    },{signal:eventSignal});
     window.addEventListener('resize',()=>{if(dialog.open)place();},{signal:eventSignal});
     const placement=new ResizeObserver(()=>{if(dialog.open)place();});
     for(const target of [dialog,placementMain,heading,footer,control])if(target)placement.observe(target);
@@ -385,9 +390,18 @@
     const ask=section.querySelector('[data-summary-pref-ask]'),pause=section.querySelector('[data-summary-pref-pause]'),status=section.querySelector('[data-summary-pref-status]');
     let confirmed=null,busy=false;
     function render(data){confirmed=data;ask.checked=data.ask_enabled;pause.checked=data.paused;ask.disabled=false;pause.disabled=false;
-      const rules=section.querySelector('[data-summary-pref-rules]');rules.replaceChildren();for(const rule of (data.rules||[]).filter(rule=>rule.enabled)){const row=node('li');row.append(node('span',rule.label||(rule.scope==='series'?'Серия встреч':'Встреча')));const disable=node('button','Выключить');disable.type='button';disable.addEventListener('click',()=>updateRule(rule));row.append(disable);rules.append(row);}
-      if(!rules.children.length)rules.append(node('li','Автоотправка ещё не включена ни для одной встречи.'));
-      const queue=section.querySelector('[data-summary-pref-queue]');queue.replaceChildren();for(const item of data.queue||[]){const row=node('li');row.append(node('span',`Отправка ${date(item.scheduled_at)}`));if(item.can_cancel){const cancel=node('button','Отменить');cancel.type='button';cancel.addEventListener('click',async()=>{try{await request(`/api/v1/cabinet/meetings/${item.meeting_id}/summary-sharing/batches/${item.batch_id}/cancel`,{method:'POST',body:{}});render(await request('/api/v1/cabinet/summary-sharing/preferences'));status.textContent='Отправка отменена';}catch(error){status.textContent=errorText(error);}});row.append(cancel);}queue.append(row);}
+      const rules=section.querySelector('[data-summary-pref-rules]');
+      const rulesHeading=section.querySelector('[data-summary-pref-rules-heading]');
+      const enabledRules=(data.rules||[]).filter(rule=>rule.enabled);
+      rules.replaceChildren();for(const rule of enabledRules){const row=node('li');row.append(node('span',rule.label||(rule.scope==='series'?'Серия встреч':'Встреча')));const disable=node('button','Выключить');disable.type='button';disable.addEventListener('click',()=>updateRule(rule));row.append(disable);rules.append(row);}
+      if(rulesHeading)rulesHeading.hidden=!enabledRules.length;
+      rules.hidden=!enabledRules.length;
+      const queue=section.querySelector('[data-summary-pref-queue]');
+      const queueHeading=section.querySelector('[data-summary-pref-queue-heading]');
+      const queuedItems=data.queue||[];
+      queue.replaceChildren();for(const item of queuedItems){const row=node('li');row.append(node('span',`Отправка ${date(item.scheduled_at)}`));if(item.can_cancel){const cancel=node('button','Отменить');cancel.type='button';cancel.addEventListener('click',async()=>{try{await request(`/api/v1/cabinet/meetings/${item.meeting_id}/summary-sharing/batches/${item.batch_id}/cancel`,{method:'POST',body:{}});render(await request('/api/v1/cabinet/summary-sharing/preferences'));status.textContent='Отправка отменена';}catch(error){status.textContent=errorText(error);}});row.append(cancel);}queue.append(row);}
+      if(queueHeading)queueHeading.hidden=!queuedItems.length;
+      queue.hidden=!queuedItems.length;
     }
     async function updateRule(rule){try{await request(`/api/v1/cabinet/summary-sharing/preferences/rules/${rule.id}/disable`,{method:'POST',body:{expected_version:rule.version}});render(await request('/api/v1/cabinet/summary-sharing/preferences'));status.textContent='Автоотправка выключена';}catch(error){status.textContent=errorText(error);}}
     async function save(){if(busy||!confirmed)return;const focus=document.activeElement;busy=true;ask.disabled=true;pause.disabled=true;status.textContent='Сохраняем…';

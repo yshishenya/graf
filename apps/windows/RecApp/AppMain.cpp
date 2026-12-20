@@ -20,6 +20,7 @@
 #include "Recording/LocalRecordingPackage.h"
 #include "Storage/AtomicFileStore.h"
 #include "Shell/CabinetWindow.h"
+#include "Shell/WindowChrome.h"
 #include "Shell/WindowsTray.h"
 #include "Shell/WindowsAppUpdateController.h"
 #include "Shell/ShellClosePolicy.h"
@@ -38,6 +39,10 @@
 #include "Shell/CalendarNativeLauncher.h"
 #include "Shell/CalendarMeetingOpener.h"
 #include "Web/NativeSettingsBridge.h"
+#include "Web/WorkspaceZoom.h"
+#include "App/GrafAppActivation.h"
+#include "App/GrafAppSecondaryWindows.h"
+#include "App/GrafAppWidgets.h"
 #include "../Native/GrafAEC3/GrafAEC3WebRtcAdapter.h"
 
 #include <knownfolders.h>
@@ -46,6 +51,7 @@
 #include <shellapi.h>
 #include <winreg.h>
 
+#include <winrt/Microsoft.UI.h>
 #include <winrt/Microsoft.UI.Xaml.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.h>
 #include <winrt/Microsoft.UI.Xaml.Controls.Primitives.h>
@@ -70,14 +76,9 @@
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Data.Json.h>
-#include <dwmapi.h>
-
-// Заголовок окна рисует система, поэтому её же библиотека нужна для его цветов.
-#pragma comment(lib, "dwmapi.lib")
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Text.h>
 #include <winrt/Windows.UI.Xaml.Interop.h>
-#include <microsoft.ui.xaml.window.h>
 
 #include <mfapi.h>
 #include <mftransform.h>
@@ -121,390 +122,15 @@ using graf::windows::native_capture_detail::CustodyMutationScope;
 using graf::windows::native_capture_detail::newSessionId;
 using graf::windows::native_capture_detail::deviceDisplayName;
 
-std::int64_t attributionNow() {
-    return std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
-
-// AppLifecycle can deliver a second launch before XAML exists or from another
-// thread. Keep only the last validated handoff; the UI thread owns persistence.
-struct PendingActivation {
-    bool bringForward = false, closed = false;
-    std::optional<graf::windows::ProductAttributionHandoff> handoff;
-    std::optional<std::string> sharedRoute; // Canonical local path only; never the activation URI.
-    std::uint64_t sharedRevision = 0;
-};
-std::mutex activationMutex;
-PendingActivation pendingActivation;
-
-void cancelPendingSharedActivation(bool closing = false) {
-    std::lock_guard<std::mutex> lock(activationMutex);
-    pendingActivation.sharedRoute.reset();
-    ++pendingActivation.sharedRevision;
-    if (closing) pendingActivation.closed = true;
-}
-
-bool receiveProtocolActivation(std::string_view uri) noexcept {
-    try {
-        if (uri.size() > graf::windows::ProductAttributionHandoff::maximumLinkBytes) return false;
-        auto shared = graf::windows::WebViewRoutePolicy::sharedMeetingRoute(uri);
-        auto handoff = shared ? std::optional<graf::windows::ProductAttributionHandoff>{}
-            : graf::windows::ProductAttributionHandoff::parse(uri, attributionNow());
-        if (!shared && !handoff) return false;
-        // Parsing/allocation precedes the lock. A rejected URI cannot clear a
-        // valid pending route; delivery never reads a profile or touches UI.
-        std::lock_guard<std::mutex> lock(activationMutex);
-        if (pendingActivation.closed) return false;
-        pendingActivation.bringForward = true;
-        if (shared) {
-            pendingActivation.sharedRoute = std::move(shared);
-            ++pendingActivation.sharedRevision;
-        }
-        if (handoff) pendingActivation.handoff = std::move(handoff);
-        return true;
-    } catch (...) { return false; }
-}
-
-bool receiveProtocolActivation(std::wstring_view uri) noexcept {
-    // Bound the raw UTF-16 before conversion, then the UTF-8 bytes/parser too.
-    if (uri.size() > graf::windows::ProductAttributionHandoff::maximumLinkBytes) return false;
-    try { return receiveProtocolActivation(winrt::to_string(uri)); }
-    catch (...) { return false; }
-}
-
-void receiveActivation(const winrt::Microsoft::Windows::AppLifecycle::AppActivationArguments& args) noexcept {
-    try {
-        using winrt::Microsoft::Windows::AppLifecycle::ExtendedActivationKind;
-        if (args.Kind() == ExtendedActivationKind::Protocol) {
-            const auto protocol = args.Data().try_as<winrt::Windows::ApplicationModel::Activation::IProtocolActivatedEventArgs>();
-            if (!protocol) return;
-            const auto uri = protocol.Uri().RawUri();
-            (void)receiveProtocolActivation(std::wstring_view(uri.c_str(), uri.size()));
-            return;
-        }
-        if (args.Kind() != ExtendedActivationKind::Launch) return;
-        std::lock_guard<std::mutex> lock(activationMutex);
-        if (!pendingActivation.closed) pendingActivation.bringForward = true;
-    } catch (...) {} // Invalid/optional activation never blocks ordinary launch.
-}
-
-void redirectActivation(const winrt::Microsoft::Windows::AppLifecycle::AppInstance& instance,
-                        const winrt::Microsoft::Windows::AppLifecycle::AppActivationArguments& args) {
-    struct RedirectCompletion {
-        winrt::handle event{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
-        HRESULT result = E_FAIL;
-    };
-    auto completion = std::make_shared<RedirectCompletion>();
-    if (!completion->event) winrt::throw_last_error();
-    // Redirect asynchronously from MTA while STA pumps COM calls. Calling get()
-    // on the XAML STA can deadlock activation. Shared state survives a timeout.
-    std::thread([completion, target = winrt::agile_ref(instance), activation = winrt::agile_ref(args)] {
-        try {
-            winrt::init_apartment(winrt::apartment_type::multi_threaded);
-            target.get().RedirectActivationToAsync(activation.get()).get();
-            completion->result = S_OK;
-        } catch (...) { completion->result = winrt::to_hresult(); }
-        SetEvent(completion->event.get());
-    }).detach();
-    HANDLE event = completion->event.get();
-    DWORD index = 0;
-    winrt::check_hresult(CoWaitForMultipleHandles(COWAIT_DISPATCH_CALLS, 30000, 1, &event, &index));
-    winrt::check_hresult(completion->result);
-}
-
-// Какая тема у системы. Кабинет объявляет «system», когда пользователь не выбрал
-// тему в самом кабинете, и тогда оформление окна обязано совпасть с системой.
-// Значок берётся из пакета: без него в заголовке и на панели задач виден
-// системный значок-заглушка, и приложение выглядит чужим. Значок ставится
-// каждому окну: у настроек, автозаписи и полосы записи он свой.
-void applyWindowIcon(const winrt::Microsoft::UI::Xaml::Window& window) noexcept {
-    try {
-        const winrt::Windows::ApplicationModel::Package package =
-            winrt::Windows::ApplicationModel::Package::Current();
-        window.AppWindow().SetIcon(package.InstalledLocation().Path() + L"\\Assets\\Graf.ico");
-    } catch (...) {
-        // Незапакованный запуск: значок остаётся системным, работа важнее.
-    }
-}
-
-bool systemThemeIsDark() {
-    DWORD appsUseLightTheme = 1;
-    DWORD size = sizeof(appsUseLightTheme);
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER,
-                      L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                      0, KEY_QUERY_VALUE, &key) == ERROR_SUCCESS) {
-        if (RegQueryValueExW(key, L"AppsUseLightTheme", nullptr, nullptr,
-                            reinterpret_cast<LPBYTE>(&appsUseLightTheme), &size) != ERROR_SUCCESS) {
-            appsUseLightTheme = 1;
-        }
-        RegCloseKey(key);
-    }
-    return appsUseLightTheme == 0;
-}
-
-// Высокая контрастность Windows распоряжается цветами сама.
-bool shellHighContrast() {
-    HIGHCONTRASTW contrast{sizeof(HIGHCONTRASTW)};
-    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
-        (contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
-}
-
-// Кисти оболочки берутся из одного набора (`ShellPalette`), значения которого
-// совпадают с палитрой кабинета и с macOS. Высокая контрастность Windows
-// распоряжается цветами сама: там значения набора не применяются.
-void refreshShellPalette(bool isDark) {
-    const bool highContrast = shellHighContrast();
-    // Кисти обновляются всегда: ранний выход по «тема не менялась» однажды
-    // разошёлся с тем, что видно на экране, и окно осталось светлым при тёмной
-    // теме. Пересборка двух десятков кистей дешевле такого расхождения.
-    const auto contrastColor = [](std::wstring_view key) {
-        // Полоса записи — состояние, а не оформление: остаётся цветом окна.
-        if (key.find(L"RecordingStrip") != std::wstring_view::npos) return COLOR_WINDOW;
-        // Текст обязан быть виден на окне: system colors дают его иначе невидимым.
-        if (key.find(L"TextBrush") != std::wstring_view::npos) return COLOR_WINDOWTEXT;
-        if (key.find(L"Stroke") != std::wstring_view::npos ||
-            key.find(L"Line") != std::wstring_view::npos) {
-            return COLOR_WINDOWTEXT;
-        }
-        if (key == L"GrafAccentForegroundBrush") return COLOR_HIGHLIGHTTEXT;
-        if (key.find(L"Accent") != std::wstring_view::npos) return COLOR_HIGHLIGHT;
-        return COLOR_WINDOW;
-    };
-    auto resources = Application::Current().Resources();
-    for (const auto& entry : graf::windows::shellPaletteEntries()) {
-        const auto palette = graf::windows::shellPaletteColor(entry, isDark);
-        const auto system = GetSysColor(contrastColor(std::wstring_view(entry.key)));
-        const auto red = highContrast ? GetRValue(system) : static_cast<BYTE>(palette.rgb >> 16);
-        const auto green = highContrast ? GetGValue(system) : static_cast<BYTE>(palette.rgb >> 8);
-        const auto blue = highContrast ? GetBValue(system) : static_cast<BYTE>(palette.rgb & 0xFF);
-        const auto alpha = highContrast ? static_cast<BYTE>(255)
-                                        : static_cast<BYTE>(palette.alpha * 255.0 + 0.5);
-        const auto value = winrt::Windows::UI::ColorHelper::FromArgb(alpha, red, green, blue);
-        const auto key = box_value(entry.key);
-        if (resources.HasKey(key)) {
-            if (const auto brush = resources.Lookup(key).try_as<SolidColorBrush>()) {
-                brush.Color(value);
-                continue;
-            }
-        }
-        resources.Insert(key, SolidColorBrush(value));
-    }
-}
-
-HWND nativeWindowHandle(Window const& window) noexcept;
-
-// Размер окна задан в логических точках, как у macOS, а WinUI считает размер в
-// физических пикселях. На экране с масштабом 200 % окно выходило вдвое меньше
-// задуманного: панель управления не помещалась по ширине.
-void resizeWindowLogical(Window const& window, std::int32_t logicalWidth, std::int32_t logicalHeight, bool centerOnWorkArea = false) {
-    try {
-        const auto handle = nativeWindowHandle(window);
-        const auto dpi = handle ? static_cast<double>(GetDpiForWindow(handle)) : 96.0;
-        const auto scale = dpi > 0.0 ? dpi / 96.0 : 1.0;
-        auto width = static_cast<std::int32_t>(logicalWidth * scale + 0.5);
-        auto height = static_cast<std::int32_t>(logicalHeight * scale + 0.5);
-        // Окно не должно оказаться больше рабочей области: иначе часть
-        // управления недоступна, а окно нельзя подвинуть.
-        try {
-            const auto area = winrt::Microsoft::UI::Windowing::DisplayArea::GetFromWindowId(
-                window.AppWindow().Id(), winrt::Microsoft::UI::Windowing::DisplayAreaFallback::Primary);
-            const auto work = area.WorkArea();
-            if (work.Width > 0 && work.Height > 0) {
-                width = std::min(width, work.Width);
-                height = std::min(height, work.Height);
-            }
-        } catch (...) {
-            // Рабочая область недоступна: размер остаётся задуманным.
-        }
-        window.AppWindow().Resize(winrt::Windows::Graphics::SizeInt32{width, height});
-        // Главное окно и настройки становятся по центру рабочей области, как
-        // окна macOS: системное размещение оставляет их в углу экрана.
-        if (centerOnWorkArea) {
-            try {
-                const auto area = winrt::Microsoft::UI::Windowing::DisplayArea::GetFromWindowId(
-                    window.AppWindow().Id(), winrt::Microsoft::UI::Windowing::DisplayAreaFallback::Primary);
-                const auto work = area.WorkArea();
-                if (work.Width > 0 && work.Height > 0) {
-                    const auto left = work.X + (work.Width - width) / 2;
-                    const auto top = work.Y + (work.Height - height) / 2;
-                    window.AppWindow().Move(winrt::Windows::Graphics::PointInt32{left, top});
-                }
-            } catch (...) {
-                // Рабочая область недоступна: окно остаётся там, где его поставила система.
-            }
-        }
-    } catch (...) {
-        // Окно остаётся системного размера: это не повод не показывать его.
-    }
-}
-
-HWND nativeWindowHandle(Window const& window) noexcept {
-    HWND handle = nullptr;
-    try {
-        auto native = window.as<::IWindowNative>();
-        if (native) (void)native->get_WindowHandle(&handle);
-    } catch (...) {
-        handle = nullptr;
-    }
-    return handle;
-}
-
-// Системный заголовок окна Windows рисует сама и по системной теме: на тёмном
-// приложении он остаётся светлой полосой. Цвета заголовка задаются явно, чтобы
-// окна приложения выглядели одинаково в обеих темах.
-void applyWindowChrome(HWND window, bool isDark) {
-    if (!window) return;
-    const bool highContrast = shellHighContrast();
-    BOOL dark = isDark && !highContrast ? TRUE : FALSE;
-    // 20 — Windows 11, 19 — сборки до неё: первый поддерживаемый и решает.
-    if (FAILED(DwmSetWindowAttribute(window, 20, &dark, sizeof(dark)))) {
-        DwmSetWindowAttribute(window, 19, &dark, sizeof(dark));
-    }
-    const auto colorOf = [isDark](std::wstring_view key, COLORREF fallback) {
-        for (const auto& entry : graf::windows::shellPaletteEntries()) {
-            if (entry.key != key) continue;
-            const auto value = graf::windows::shellPaletteColor(entry, isDark);
-            return RGB((value.rgb >> 16) & 0xFF, (value.rgb >> 8) & 0xFF, value.rgb & 0xFF);
-        }
-        return fallback;
-    };
-    const auto caption = highContrast ? DWMWA_COLOR_DEFAULT :
-        colorOf(L"GrafPanelBrush", isDark ? RGB(29, 31, 35) : RGB(255, 255, 255));
-    const auto text = highContrast ? DWMWA_COLOR_DEFAULT :
-        colorOf(L"GrafTextBrush", isDark ? RGB(240, 241, 244) : RGB(29, 34, 43));
-    const auto border = highContrast ? DWMWA_COLOR_DEFAULT :
-        colorOf(L"GrafLineSoftBrush", isDark ? RGB(70, 74, 84) : RGB(226, 229, 235));
-    DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
-    DwmSetWindowAttribute(window, DWMWA_TEXT_COLOR, &text, sizeof(text));
-    DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &border, sizeof(border));
-}
-
-Brush themeBrush(std::wstring_view name) {
-    return Application::Current().Resources().Lookup(box_value(hstring(name))).as<Brush>();
-}
-
-// Текст оболочки всегда берёт цвет из набора оформления: системный цвет текста
-// совпадает с фоном окна в противоположной теме и делает надписи нечитаемыми.
-void styleText(TextBlock const& text, double size = 13.0,
-               FontWeight weight = FontWeights::Normal(), bool muted = false) {
-    text.FontSize(size);
-    text.FontWeight(weight);
-    text.TextWrapping(TextWrapping::Wrap);
-    text.Foreground(themeBrush(muted ? L"GrafMutedTextBrush" : L"GrafTextBrush"));
-}
-
-void setAccessible(DependencyObject const& element, std::wstring name, std::wstring help = {}) {
-    element.SetValue(winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::NameProperty(), box_value(name));
-    if (!help.empty()) {
-        element.SetValue(winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::HelpTextProperty(), box_value(help));
-    }
-}
-
-// Кнопки оболочки рисуются её же кистями, а не системными: иначе в светлой теме
-// на тёмной панели появляются светлые кнопки с тёмными подписями. Рецепт тот же,
-// что у кнопок кабинета: поверхность `surface-2`, граница `line`, текст `text`,
-// наведение — `surface-3`, скругление 9.
-void applyShellButtonPalette(Button const& button) {
-    // В высокой контрастности кнопки остаются системными: свои кисти сделали бы
-    // неактивную кнопку неотличимой от активной.
-    if (shellHighContrast()) return;
-    button.CornerRadius(CornerRadius{9, 9, 9, 9});
-    auto resources = button.Resources();
-    const std::pair<const wchar_t*, const wchar_t*> entries[] = {
-        {L"ButtonBackground", L"GrafSurface2Brush"},
-        {L"ButtonBackgroundPointerOver", L"GrafSurface3Brush"},
-        {L"ButtonBackgroundPressed", L"GrafSurface3Brush"},
-        {L"ButtonBackgroundDisabled", L"GrafPanelBrush"},
-        {L"ButtonForeground", L"GrafTextBrush"},
-        {L"ButtonForegroundPointerOver", L"GrafTextBrush"},
-        {L"ButtonForegroundPressed", L"GrafTextBrush"},
-        {L"ButtonForegroundDisabled", L"GrafMutedTextBrush"},
-        {L"ButtonBorderBrush", L"GrafLineBrush"},
-        {L"ButtonBorderBrushPointerOver", L"GrafAccentBrush"},
-        {L"ButtonBorderBrushPressed", L"GrafAccentBrush"},
-        {L"ButtonBorderBrushDisabled", L"GrafLineSoftBrush"},
-    };
-    for (const auto& [key, token] : entries) {
-        resources.Insert(box_value(key), themeBrush(token));
-    }
-}
-
-Button styledButton(std::wstring label, bool primary = false) {
-    auto button = Button();
-    button.Content(box_value(label));
-    button.MinHeight(36);
-    button.Padding(Thickness{14, 0, 14, 0});
-    if (primary) {
-        button.Style(Application::Current().Resources().Lookup(box_value(L"AccentButtonStyle")).as<Style>());
-        button.CornerRadius(CornerRadius{9, 9, 9, 9});
-        // Стиль акцентной кнопки берёт системный акцент: заливка обязана быть
-        // акцентом GRAF, как у macOS, иначе кнопка выпадает из оформления окна.
-        auto accent = button.Resources();
-        const std::pair<const wchar_t*, const wchar_t*> accents[] = {
-            {L"AccentButtonBackground", L"GrafAccentSolidBrush"},
-            {L"AccentButtonBackgroundPointerOver", L"GrafAccentHoverBrush"},
-            {L"AccentButtonBackgroundPressed", L"GrafAccentHoverBrush"},
-            {L"AccentButtonBackgroundDisabled", L"GrafSurface3Brush"},
-            {L"AccentButtonForeground", L"GrafAccentForegroundBrush"},
-            {L"AccentButtonForegroundPointerOver", L"GrafAccentForegroundBrush"},
-            {L"AccentButtonForegroundPressed", L"GrafAccentForegroundBrush"},
-            {L"AccentButtonForegroundDisabled", L"GrafMutedTextBrush"},
-            {L"AccentButtonBorderBrush", L"GrafAccentSolidBrush"},
-        };
-        for (const auto& [key, token] : accents) {
-            accent.Insert(box_value(key), themeBrush(token));
-        }
-        return button;
-    }
-    applyShellButtonPalette(button);
-    return button;
-}
-
-Button iconButton(Symbol symbol, std::wstring label) {
-    auto button = styledButton(L"");
-    button.Content(SymbolIcon(symbol));
-    button.Width(40);
-    button.Height(40);
-    button.Padding(Thickness{0, 0, 0, 0});
-    setAccessible(button, label);
-    ToolTipService::SetToolTip(button, box_value(label));
-    return button;
-}
-
-Border card(UIElement const& child, double padding = 14.0) {
-    auto result = Border();
-    result.Child(child);
-    result.Padding(Thickness{padding, padding, padding, padding});
-    result.Background(themeBrush(L"CardBackgroundFillColorDefaultBrush"));
-    result.BorderBrush(themeBrush(L"CardStrokeColorDefaultBrush"));
-    result.BorderThickness(Thickness{1, 1, 1, 1});
-    result.CornerRadius(CornerRadius{8, 8, 8, 8});
-    return result;
-}
-
-std::filesystem::path localAppData() {
-    PWSTR raw = nullptr;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_DEFAULT, nullptr, &raw)) || raw == nullptr) {
-        return {};
-    }
-    std::filesystem::path result(raw);
-    CoTaskMemFree(raw);
-    return result;
-}
-
-std::filesystem::path localCustodyRoot() {
-    const auto appData = localAppData();
-    if (appData.empty()) return {};
-    return appData / "GRAF" / "recordings";
-}
-
+using graf::windows::systemThemeIsDark;
+using graf::windows::shellHighContrast;
+using graf::windows::applyWindowChrome;
+using namespace graf::windows::app;
 
 class UnavailableAec3 final : public graf::windows::IAec3Processor {
 public:
     bool process(const float*, const float*, float*) noexcept override { return false; }
 };
-
 
 AecSelection selectAec() {
     auto native = graf::windows::GrafAEC3WebRtcAdapter::create();
@@ -513,6 +139,8 @@ AecSelection selectAec() {
     }
     return {std::make_shared<UnavailableAec3>(), false};
 }
+
+} // namespace
 
 
 class GrafApp : public ApplicationT<GrafApp, winrt::Microsoft::UI::Xaml::Markup::IXamlMetadataProvider> {
@@ -697,7 +325,7 @@ public:
             reinterpret_cast<std::uintptr_t>(mainWindowHandle_),
             [this] { openMainWindow(); },
             [this] { stopCapture(); },
-            [this] { requestExit(); },
+            [this] { confirmQuitDuringRecording(); },
             [this] { pauseResumeCapture(); },
             [this] { recordCapture(); },
             [this] { openAccountSettings(); },
@@ -790,15 +418,7 @@ private:
         if (shuttingDown_ || exitRequested_ || (capture_ && capture_->updateAdmissionBlocked())) return;
         const CustodyMutationScope mutation(shellMutations_);
         synchronizeAuthGeneration(); // Cancel a confirmed same-cookie owner switch before dispatch.
-        PendingActivation activation;
-        {
-            std::lock_guard<std::mutex> lock(activationMutex);
-            if (pendingActivation.closed) return;
-            activation.bringForward = std::exchange(pendingActivation.bringForward, false);
-            activation.handoff = std::exchange(pendingActivation.handoff, {});
-            activation.sharedRoute = pendingActivation.sharedRoute;
-            activation.sharedRevision = pendingActivation.sharedRevision;
-        }
+        const auto activation = takePendingActivation();
         if (activation.handoff) {
             attributionSignInRequested_ = true;
             if (attribution_) {
@@ -815,19 +435,13 @@ private:
             if (accepted.decision == graf::windows::RouteDecision::allow && !shuttingDown_ && !exitRequested_ &&
                 cabinet_->webView().runtimeState() != graf::windows::WebRuntimeState::closed &&
                 (!capture_ || !capture_->updateAdmissionBlocked())) {
-                std::lock_guard<std::mutex> lock(activationMutex);
-                if (!pendingActivation.closed && pendingActivation.sharedRevision == activation.sharedRevision)
-                    pendingActivation.sharedRoute.reset();
+                (void)clearPendingSharedRouteIfRevision(activation.sharedRevision);
                 // Persisted attribution still decorates future addressed login,
                 // but its older login request must not replace this reader.
                 attributionSignInRequested_ = false;
             }
         }
-        bool sharedPending = false;
-        {
-            std::lock_guard<std::mutex> lock(activationMutex);
-            sharedPending = pendingActivation.sharedRoute.has_value();
-        }
+        const bool sharedPending = hasPendingSharedRoute();
         if (!activation.sharedRoute && !sharedPending && attributionSignInRequested_ && cabinet_) {
             attributionSignInRequested_ = false;
             (void)cabinet_->open(cabinet_->webView().signInUrl());
@@ -863,15 +477,27 @@ private:
         window_.Activate();
     }
 
+    [[nodiscard]] bool webCabinetReachable() const noexcept {
+        return webViewAttached_ && cabinet_ &&
+            cabinet_->webView().runtimeState() == graf::windows::WebRuntimeState::ready &&
+            (!localFallback_ || localFallback_.Visibility() == Visibility::Collapsed);
+    }
+
     void openAccountSettings() {
         if (shuttingDown_ || exitRequested_) return;
         cancelPendingSharedActivation();
         openMainWindow();
         initializeWebView();
-        if (cabinet_) {
-            const auto url = cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/account";
-            (void)cabinet_->open(url);
+        if (!cabinet_) return;
+        const auto url = cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/account";
+        if (!webCabinetReachable()) {
+            if (!inspectorExpanded_) {
+                inspectorExpanded_ = true;
+                updateInspectorVisibility();
+            }
+            if (runtimeText_) runtimeText_.Text(L"Кабинет пока недоступен. Используйте «Локальные настройки» или войдите в кабинет.");
         }
+        (void)cabinet_->open(url);
     }
 
     bool focusBackgroundSurface() {
@@ -948,12 +574,16 @@ private:
 
     void buildShell() {
         root_.Background(themeBrush(L"ApplicationPageBackgroundThemeBrush"));
+        auto titleBarRow = RowDefinition();
+        titleBarRow.Height(GridLengthHelper::Auto());
+        root_.RowDefinitions().Append(titleBarRow);
         recordingStripRow_ = RowDefinition();
         recordingStripRow_.Height(GridLengthHelper::FromValueAndType(0.0, GridUnitType::Pixel));
         root_.RowDefinitions().Append(recordingStripRow_);
         auto contentRow = RowDefinition();
         contentRow.Height(GridLengthHelper::FromValueAndType(1.0, GridUnitType::Star));
         root_.RowDefinitions().Append(contentRow);
+        buildTitleBar();
         buildRecordingStrip();
         content_ = Grid();
         auto mainColumn = ColumnDefinition();
@@ -965,33 +595,226 @@ private:
         content_.ColumnDefinitions().Append(inspectorColumn_);
         buildMeetingsSurface();
         buildInspector();
-        Grid::SetRow(content_, 1);
+        Grid::SetRow(recordingStrip_, 1);
+        Grid::SetRow(content_, 2);
+        root_.Children().Append(titleBar_);
         root_.Children().Append(recordingStrip_);
         root_.Children().Append(content_);
+        installKeyboardShortcuts();
         window_.Content(root_);
+        configureExtendedTitleBar();
+    }
+
+    void buildTitleBar() {
+        titleBar_ = Grid();
+        titleBar_.Height(42);
+        titleBar_.Background(themeBrush(L"GrafPanelBrush"));
+        titleBar_.Padding(Thickness{12, 4, 8, 4});
+        for (int col = 0; col < 4; ++col) {
+            auto definition = ColumnDefinition();
+            if (col == 2) definition.Width(GridLengthHelper::FromValueAndType(1.0, GridUnitType::Star));
+            else if (col == 3) {
+                titleBarRightInset_ = definition;
+                titleBarRightInset_.Width(GridLengthHelper::FromValueAndType(138.0, GridUnitType::Pixel));
+            } else {
+                definition.Width(GridLengthHelper::Auto());
+            }
+            titleBar_.ColumnDefinitions().Append(definition);
+        }
+
+        auto brand = TextBlock();
+        brand.Text(L"GRAF");
+        styleText(brand, 12, FontWeights::SemiBold());
+        brand.VerticalAlignment(VerticalAlignment::Center);
+        brand.Margin(Thickness{4, 0, 12, 0});
+        titleBar_.Children().Append(brand);
+
+        auto controls = StackPanel();
+        controls.Orientation(Orientation::Horizontal);
+        controls.Spacing(4);
+        controls.VerticalAlignment(VerticalAlignment::Center);
+
+        const auto compactIcon = [](Symbol symbol, std::wstring label) {
+            auto button = iconButton(symbol, std::move(label));
+            button.MinHeight(32);
+            button.Width(32);
+            button.Height(32);
+            return button;
+        };
+        const auto compactText = [](std::wstring text, std::wstring accName, std::wstring help = {}) {
+            auto button = styledButton(std::move(text));
+            button.MinHeight(32);
+            button.Padding(Thickness{10, 0, 10, 0});
+            setAccessible(button, std::move(accName), std::move(help));
+            return button;
+        };
+
+        backButton_ = compactIcon(Symbol::Back, L"Назад в кабинете");
+        backButton_.Click([this](auto const&, auto const&) {
+            cancelPendingSharedActivation();
+            if (cabinet_) cabinet_->webView().back();
+        });
+        forwardButton_ = compactIcon(Symbol::Forward, L"Вперед в кабинете");
+        forwardButton_.Click([this](auto const&, auto const&) {
+            cancelPendingSharedActivation();
+            if (cabinet_) cabinet_->webView().forward();
+        });
+        auto reload = compactIcon(Symbol::Refresh, L"Обновить кабинет");
+        reload.Click([this](auto const&, auto const&) {
+            cancelPendingSharedActivation();
+            if (cabinet_) cabinet_->webView().reload();
+        });
+        auto meetings = compactText(L"Встречи", L"Встречи");
+        meetings.Click([this](auto const&, auto const&) {
+            cancelPendingSharedActivation();
+            if (cabinet_) (void)cabinet_->openCabinet();
+        });
+
+        auto divider = Border();
+        divider.Width(1);
+        divider.Height(18);
+        divider.Margin(Thickness{6, 0, 6, 0});
+        divider.Background(themeBrush(L"GrafLineSoftBrush"));
+        divider.VerticalAlignment(VerticalAlignment::Center);
+
+        zoomOutButton_ = compactIcon(Symbol::Remove, L"Уменьшить масштаб кабинета");
+        ToolTipService::SetToolTip(zoomOutButton_, box_value(L"Уменьшить масштаб кабинета (Ctrl+-)"));
+        zoomOutButton_.Click([this](auto const&, auto const&) {
+            applyWorkspaceZoom(graf::windows::WorkspaceZoomCommand::decrease);
+        });
+        zoomResetButton_ = compactText(L"100%", L"Сбросить масштаб кабинета", L"Ctrl+0");
+        zoomResetButton_.MinWidth(52);
+        ToolTipService::SetToolTip(zoomResetButton_, box_value(L"Сбросить масштаб кабинета (Ctrl+0)"));
+        zoomResetButton_.Click([this](auto const&, auto const&) {
+            applyWorkspaceZoom(graf::windows::WorkspaceZoomCommand::reset);
+        });
+        zoomInButton_ = compactIcon(Symbol::Add, L"Увеличить масштаб кабинета");
+        ToolTipService::SetToolTip(zoomInButton_, box_value(L"Увеличить масштаб кабинета (Ctrl+=)"));
+        zoomInButton_.Click([this](auto const&, auto const&) {
+            applyWorkspaceZoom(graf::windows::WorkspaceZoomCommand::increase);
+        });
+
+        controls.Children().Append(backButton_);
+        controls.Children().Append(forwardButton_);
+        controls.Children().Append(reload);
+        controls.Children().Append(meetings);
+        controls.Children().Append(divider);
+        controls.Children().Append(zoomOutButton_);
+        controls.Children().Append(zoomResetButton_);
+        controls.Children().Append(zoomInButton_);
+        Grid::SetColumn(controls, 1);
+        titleBar_.Children().Append(controls);
+
+        titleBarDrag_ = Border();
+        titleBarDrag_.Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+        titleBarDrag_.HorizontalAlignment(HorizontalAlignment::Stretch);
+        titleBarDrag_.VerticalAlignment(VerticalAlignment::Stretch);
+        Grid::SetColumn(titleBarDrag_, 2);
+        titleBar_.Children().Append(titleBarDrag_);
+
+        updateZoomControls();
+    }
+
+    void configureExtendedTitleBar() noexcept {
+        try {
+            if (!window_ || !titleBarDrag_) return;
+            if (winrt::Microsoft::UI::Windowing::AppWindowTitleBar::IsCustomizationSupported()) {
+                auto appTitleBar = window_.AppWindow().TitleBar();
+                appTitleBar.ExtendsContentIntoTitleBar(true);
+                window_.SetTitleBar(titleBarDrag_);
+                graf::windows::applyTitleBarChrome(appTitleBar, shellIsDark_, shellHighContrast());
+                updateTitleBarInsets();
+            } else if (titleBarRightInset_) {
+                titleBarRightInset_.Width(GridLengthHelper::FromValueAndType(0.0, GridUnitType::Pixel));
+            }
+        } catch (...) {
+        }
+    }
+
+    void updateTitleBarInsets() noexcept {
+        try {
+            if (!window_ || !titleBarRightInset_) return;
+            if (!winrt::Microsoft::UI::Windowing::AppWindowTitleBar::IsCustomizationSupported()) return;
+            const auto insetPx = window_.AppWindow().TitleBar().RightInset();
+            if (insetPx <= 0) return;
+            const auto handle = nativeWindowHandle(window_);
+            const double scale = handle ? static_cast<double>(GetDpiForWindow(handle)) / 96.0 : 1.0;
+            const double logicalInset = scale > 0.0 ? static_cast<double>(insetPx) / scale : 138.0;
+            titleBarRightInset_.Width(GridLengthHelper::FromValueAndType(logicalInset, GridUnitType::Pixel));
+        } catch (...) {
+        }
+    }
+
+    void installKeyboardShortcuts() {
+        using winrt::Microsoft::UI::Xaml::Input::KeyboardAccelerator;
+        using winrt::Windows::System::VirtualKey;
+        using winrt::Windows::System::VirtualKeyModifiers;
+        const auto bindZoom = [this](VirtualKey key, graf::windows::WorkspaceZoomCommand command) {
+            KeyboardAccelerator accelerator;
+            accelerator.Modifiers(VirtualKeyModifiers::Control);
+            accelerator.Key(key);
+            accelerator.Invoked([this, command](auto const&, auto const& args) {
+                applyWorkspaceZoom(command);
+                args.Handled(true);
+            });
+            root_.KeyboardAccelerators().Append(accelerator);
+        };
+        bindZoom(VirtualKey::Add, graf::windows::WorkspaceZoomCommand::increase);
+        bindZoom(static_cast<VirtualKey>(187), graf::windows::WorkspaceZoomCommand::increase);
+        bindZoom(VirtualKey::Subtract, graf::windows::WorkspaceZoomCommand::decrease);
+        bindZoom(static_cast<VirtualKey>(189), graf::windows::WorkspaceZoomCommand::decrease);
+        bindZoom(VirtualKey::Number0, graf::windows::WorkspaceZoomCommand::reset);
+        bindZoom(VirtualKey::NumberPad0, graf::windows::WorkspaceZoomCommand::reset);
+    }
+
+    void updateZoomControls() {
+        if (!zoomOutButton_ || !zoomResetButton_ || !zoomInButton_) return;
+        const auto pref = zoomStore_.preference();
+        const int pct = pref.percentage();
+        zoomResetButton_.Content(box_value(winrt::to_hstring(std::to_string(pct) + "%")));
+        zoomResetButton_.IsEnabled(pref != graf::windows::WorkspaceZoomPreference());
+        zoomOutButton_.IsEnabled(pref.value > graf::windows::WorkspaceZoomPreference::minimumValue + 0.001);
+        zoomInButton_.IsEnabled(pref.value < graf::windows::WorkspaceZoomPreference::maximumValue - 0.001);
+    }
+
+    void applyWorkspaceZoom(graf::windows::WorkspaceZoomCommand command) {
+        zoomStore_.apply(command);
+        if (cabinet_) cabinet_->webView().setWorkspaceZoom(zoomStore_.preference());
+        updateZoomControls();
     }
 
     void buildRecordingStrip() {
         recordingStrip_ = Border();
         recordingStrip_.Background(themeBrush(L"GrafRecordingStripBrush"));
-        recordingStrip_.Padding(Thickness{16, 6, 12, 6});
+        recordingStrip_.Padding(Thickness{16, 4, 12, 4});
         auto row = Grid();
         auto textColumn = ColumnDefinition();
         textColumn.Width(GridLengthHelper::FromValueAndType(1.0, GridUnitType::Star));
         row.ColumnDefinitions().Append(textColumn);
+        auto pauseColumn = ColumnDefinition();
+        pauseColumn.Width(GridLengthHelper::Auto());
+        row.ColumnDefinitions().Append(pauseColumn);
         auto actionColumn = ColumnDefinition();
-        actionColumn.Width(GridLengthHelper::FromValueAndType(120.0, GridUnitType::Pixel));
+        actionColumn.Width(GridLengthHelper::Auto());
         row.ColumnDefinitions().Append(actionColumn);
         recordingStripText_ = TextBlock();
         styleText(recordingStripText_, 13, FontWeights::SemiBold());
+        recordingStripText_.Foreground(themeBrush(L"GrafAccentForegroundBrush"));
         recordingStripText_.VerticalAlignment(VerticalAlignment::Center);
         setAccessible(recordingStripText_, L"Идет запись", L"Нативный индикатор записи GRAF");
         row.Children().Append(recordingStripText_);
+        recordingStripPause_ = styledButton(L"Выключить микрофон");
+        recordingStripPause_.MinHeight(32);
+        recordingStripPause_.Margin(Thickness{0, 0, 8, 0});
+        recordingStripPause_.Click([this](auto const&, auto const&) { pauseResumeCapture(); });
+        setAccessible(recordingStripPause_, L"Выключить микрофон");
+        Grid::SetColumn(recordingStripPause_, 1);
+        row.Children().Append(recordingStripPause_);
         recordingStripStop_ = styledButton(L"Остановить");
         recordingStripStop_.MinHeight(32);
         recordingStripStop_.Click([this](auto const&, auto const&) { stopCapture(); });
         setAccessible(recordingStripStop_, L"Остановить запись");
-        Grid::SetColumn(recordingStripStop_, 1);
+        Grid::SetColumn(recordingStripStop_, 2);
         row.Children().Append(recordingStripStop_);
         recordingStrip_.Child(row);
         recordingStrip_.Visibility(Visibility::Collapsed);
@@ -1000,43 +823,9 @@ private:
     void buildMeetingsSurface() {
         meetingsSurface_ = Grid();
         meetingsSurface_.Background(themeBrush(L"ApplicationPageBackgroundThemeBrush"));
-        auto navigationRow = RowDefinition();
-        navigationRow.Height(GridLengthHelper::FromValueAndType(48.0, GridUnitType::Pixel));
-        meetingsSurface_.RowDefinitions().Append(navigationRow);
-        meetingsSurface_.RowDefinitions().Append(RowDefinition());
-        auto navigation = StackPanel();
-        navigation.Orientation(Orientation::Horizontal);
-        navigation.Spacing(4);
-        navigation.Margin(Thickness{8, 4, 8, 4});
-        backButton_ = iconButton(Symbol::Back, L"Назад в кабинете");
-        backButton_.Click([this](auto const&, auto const&) {
-            cancelPendingSharedActivation();
-            if (cabinet_) cabinet_->webView().back();
-        });
-        forwardButton_ = iconButton(Symbol::Forward, L"Вперед в кабинете");
-        forwardButton_.Click([this](auto const&, auto const&) {
-            cancelPendingSharedActivation();
-            if (cabinet_) cabinet_->webView().forward();
-        });
-        auto reload = iconButton(Symbol::Refresh, L"Обновить кабинет");
-        reload.Click([this](auto const&, auto const&) {
-            cancelPendingSharedActivation();
-            if (cabinet_) cabinet_->webView().reload();
-        });
-        auto meetings = styledButton(L"Встречи");
-        meetings.Click([this](auto const&, auto const&) {
-            cancelPendingSharedActivation();
-            if (cabinet_) (void)cabinet_->openCabinet();
-        });
-        navigation.Children().Append(backButton_);
-        navigation.Children().Append(forwardButton_);
-        navigation.Children().Append(reload);
-        navigation.Children().Append(meetings);
-        meetingsSurface_.Children().Append(navigation);
         webView_ = WebView2();
         webView_.HorizontalAlignment(HorizontalAlignment::Stretch);
         webView_.VerticalAlignment(VerticalAlignment::Stretch);
-        Grid::SetRow(webView_, 1);
         meetingsSurface_.Children().Append(webView_);
         localFallback_ = Border();
         localFallback_.Background(themeBrush(L"ApplicationPageBackgroundThemeBrush"));
@@ -1052,10 +841,10 @@ private:
         auto statusCard = StackPanel();
         statusCard.Spacing(8);
         fallbackCabinetTitle_ = TextBlock();
-        fallbackCabinetTitle_.Text(L"Кабинет недоступен");
+        fallbackCabinetTitle_.Text(L"Загружаем встречи…");
         styleText(fallbackCabinetTitle_, 15, FontWeights::SemiBold());
         fallbackCabinetDetail_ = TextBlock();
-        fallbackCabinetDetail_.Text(L"Проверьте соединение или войдите снова — локальная запись не потеряется.");
+        fallbackCabinetDetail_.Text(L"Подождите немного — запись и локальная очередь работают отдельно.");
         styleText(fallbackCabinetDetail_, 13);
         statusCard.Children().Append(fallbackCabinetTitle_);
         statusCard.Children().Append(fallbackCabinetDetail_);
@@ -1076,9 +865,12 @@ private:
         });
         setAccessible(fallbackCabinetAction_, L"Повторить загрузку кабинета", L"Запись и локальная очередь не сбрасываются");
         fallback.Children().Append(fallbackCabinetAction_);
+        auto fallbackLocalSettings = styledButton(L"Локальные настройки");
+        fallbackLocalSettings.Click([this](auto const&, auto const&) { openNativeSettings(); });
+        setAccessible(fallbackLocalSettings, L"Локальные настройки");
+        fallback.Children().Append(fallbackLocalSettings);
         localFallback_.Child(fallback);
         localFallback_.Visibility(Visibility::Visible);
-        Grid::SetRow(localFallback_, 1);
         meetingsSurface_.Children().Append(localFallback_);
         Grid::SetColumn(meetingsSurface_, 0);
         content_.Children().Append(meetingsSurface_);
@@ -1100,6 +892,7 @@ private:
         expandedInspector_.Background(themeBrush(L"LayerFillColorDefaultBrush"));
         auto scroll = ScrollViewer();
         auto body = StackPanel();
+        body.Padding(Thickness{16, 12, 16, 16});
         body.Spacing(12);
 
         expandedInspectorToggle_ = iconButton(Symbol::Forward, L"Скрыть панель управления");
@@ -1146,7 +939,7 @@ private:
         setAccessible(stopButton_, L"Остановить запись");
         stopButton_.Click([this](auto const&, auto const&) { stopCapture(); });
         auto controls = StackPanel();
-        controls.Orientation(Orientation::Horizontal);
+        controls.Orientation(Orientation::Vertical);
         controls.Spacing(8);
         controls.Children().Append(pauseButton_);
         controls.Children().Append(stopButton_);
@@ -1154,8 +947,8 @@ private:
         readinessText_ = TextBlock();
         styleText(readinessText_, 12);
         captureCard.Children().Append(readinessText_);
-        diagnosticsButton_ = styledButton(L"Скопировать безопасную сводку");
-        setAccessible(diagnosticsButton_, L"Скопировать безопасную сводку последней завершенной записи",
+        diagnosticsButton_ = styledButton(L"Скопировать диагностику");
+        setAccessible(diagnosticsButton_, L"Скопировать диагностику последней завершенной записи",
             L"Только технические состояния и счетчики, без аудио, текста встреч, путей и токенов");
         diagnosticsButton_.Visibility(Visibility::Collapsed);
         diagnosticsButton_.Click([this](auto const&, auto const&) {
@@ -1165,8 +958,8 @@ private:
                 package.SetText(winrt::to_hstring(capture_->diagnostics()));
                 winrt::Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
                 winrt::Windows::ApplicationModel::DataTransfer::Clipboard::Flush();
-                localActionNotice_ = L"Безопасная сводка последней завершенной записи скопирована. Аудио и текст встреч в нее не входят.";
-            } catch (...) { localActionNotice_ = L"Не удалось скопировать сводку. Повторите действие."; }
+                localActionNotice_ = L"Диагностика последней завершенной записи скопирована. Аудио и текст встреч в нее не входят.";
+            } catch (...) { localActionNotice_ = L"Не удалось скопировать диагностику. Повторите действие."; }
             refreshNativeState();
         });
         captureCard.Children().Append(diagnosticsButton_);
@@ -1189,13 +982,13 @@ private:
         styleText(microphoneSourceText_, 12);
         captureCard.Children().Append(microphoneSourceText_);
         privacyNotice_ = TextBlock();
-        privacyNotice_.Text(L"GRAF не может проверить, выключен ли микрофон во встрече. Чтобы ваша речь не попала в запись, используйте «Паузу» или «Остановить» в GRAF.");
+        privacyNotice_.Text(L"GRAF не видит статус микрофона во встрече. Используйте «Выключить микрофон» или «Остановить».");
         styleText(privacyNotice_, 12);
         captureCard.Children().Append(privacyNotice_);
         auto meters = StackPanel();
         meters.Spacing(6);
         auto metersTitle = TextBlock();
-        metersTitle.Text(L"Уровни звука");
+        metersTitle.Text(L"Уровни записи");
         styleText(metersTitle, 12, FontWeights::SemiBold());
         meters.Children().Append(metersTitle);
         auto microphoneMeterLabel = TextBlock();
@@ -1251,6 +1044,11 @@ private:
         auto automaticSettings = styledButton(L"Настроить автозапись");
         automaticSettings.Click([this](auto const&, auto const&) {
             cancelPendingSharedActivation();
+            if (webCabinetReachable() && cabinet_ &&
+                cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/recording").decision == graf::windows::RouteDecision::allow) {
+                openMainWindow();
+                return;
+            }
             openNativeSettings();
         });
         captureCard.Children().Append(automaticSettings);
@@ -1258,21 +1056,17 @@ private:
         auto custody = StackPanel();
         custody.Spacing(6);
         auto custodyHeader = TextBlock();
-        custodyHeader.Text(L"Локальная сохранность");
+        custodyHeader.Text(L"Локальные копии");
         styleText(custodyHeader, 13, FontWeights::SemiBold());
         custody.Children().Append(custodyHeader);
         auto custodyBody = StackPanel();
         custodyBody.Spacing(6);
-        auto custodyTitle = TextBlock();
-        custodyTitle.Text(L"Запись сначала сохраняется на этом компьютере");
-        styleText(custodyTitle, 13, FontWeights::SemiBold());
         auto custodyDetail = TextBlock();
-        custodyDetail.Text(L"После финализации отправим ее автоматически. Если сеть или вход недоступны, пакет останется в очереди.");
+        custodyDetail.Text(L"Запись сохраняется здесь и отправляется сама, когда есть сеть и вход.");
         styleText(custodyDetail, 12);
         custodyStatus_ = TextBlock();
         custodyStatus_.Text(L"Локальная очередь загружается…");
         styleText(custodyStatus_, 12, FontWeights::SemiBold());
-        custodyBody.Children().Append(custodyTitle);
         custodyBody.Children().Append(custodyDetail);
         custodyBody.Children().Append(custodyStatus_);
         selectedRecordingPanel_ = ContentControl();
@@ -1284,7 +1078,7 @@ private:
         body.Children().Append(card(custody, 12));
 
         runtimeText_ = TextBlock();
-        runtimeText_.Text(L"WebView2: проверяем кабинет…");
+        runtimeText_.Text(L"Подключаемся к кабинету…");
         styleText(runtimeText_, 11);
         body.Children().Append(runtimeText_);
         trayFailureText_ = TextBlock();
@@ -1293,7 +1087,7 @@ private:
         body.Children().Append(trayFailureText_);
         trayExitButton_ = styledButton(L"Закрыть GRAF");
         trayExitButton_.Visibility(Visibility::Collapsed);
-        trayExitButton_.Click([this](auto const&, auto const&) { requestExit(); });
+        trayExitButton_.Click([this](auto const&, auto const&) { confirmQuitDuringRecording(); });
         setAccessible(trayExitButton_, L"Закрыть GRAF после сохранения записи");
         body.Children().Append(trayExitButton_);
         scroll.Content(body);
@@ -1361,6 +1155,7 @@ private:
         });
         // Тема уже решена до создания среды: страница обязана увидеть ту же.
         host.setPreferredColorScheme(shellIsDark_);
+        host.setWorkspaceZoom(zoomStore_.preference());
         host.setNavigationHandler([this](graf::windows::RouteEvaluation evaluation) {
             handleCabinetNavigation(std::move(evaluation));
         });
@@ -1402,7 +1197,15 @@ private:
                 runtimeText_.Text(L"Кабинет GRAF открыт");
             }
         });
-        host.setQuitHandler([this]() { requestExit(); });
+        host.setQuitHandler([this, alive = alive_]() {
+            winrt::Microsoft::UI::Dispatching::DispatcherQueue dispatcher{nullptr};
+            if (root_) dispatcher = root_.DispatcherQueue();
+            else if (window_) dispatcher = window_.DispatcherQueue();
+            if (!dispatcher) return;
+            (void)dispatcher.TryEnqueue([this, alive]() {
+                if (alive->load()) confirmQuitDuringRecording();
+            });
+        });
         host.setUpdateHandler([this] { openUpdateWindow(); });
         host.setAppUpdateAvailable(appUpdate_.available());
         host.setAuthSessionHandler([this](std::string token, bool currentCookieRead) {
@@ -1437,7 +1240,6 @@ private:
             const auto environment = cabinet_->webView().recreationEnvironment();
             meetingsSurface_.Children().RemoveAt(index);
             webView_ = WebView2();
-            Grid::SetRow(webView_, 1);
             meetingsSurface_.Children().InsertAt(index, webView_);
             cabinet_->webView().attach(webView_, environment);
         });
@@ -1494,14 +1296,19 @@ private:
         if (isDark == shellIsDark_ && highContrast == shellHighContrast_ && root_) return;
         shellIsDark_ = isDark;
         shellHighContrast_ = highContrast;
-        refreshShellPalette(isDark);
+        refreshShellPalette(isDark, true);
         if (capture_) capture_->notificationCard().setDarkTheme(isDark);
         // Страница узнаёт системную тему из `prefers-color-scheme`: без этого
         // кабинет с оформлением «системная» рисуется тёмным на светлом окне.
         if (cabinet_) cabinet_->webView().setPreferredColorScheme(isDark);
         const auto requested = isDark ? ElementTheme::Dark : ElementTheme::Light;
         // Заголовки окон рисует система: без явных цветов они остаются светлыми.
-        if (window_) applyWindowChrome(nativeWindowHandle(window_), isDark);
+        if (window_) {
+            applyWindowChrome(nativeWindowHandle(window_), isDark);
+            if (winrt::Microsoft::UI::Windowing::AppWindowTitleBar::IsCustomizationSupported()) {
+                graf::windows::applyTitleBarChrome(window_.AppWindow().TitleBar(), isDark, highContrast);
+            }
+        }
         if (settingsWindow_) applyWindowChrome(nativeWindowHandle(settingsWindow_), isDark);
         if (playbackWindow_) {
             playbackPanel_.RequestedTheme(requested);
@@ -1542,6 +1349,7 @@ private:
     void showLocalPlayback(std::uint64_t generation) {
         playbackWindow_ = Window();
         playbackWindow_.Title(L"Локальная запись");
+        applyWindowIcon(playbackWindow_);
         playbackPanel_ = StackPanel();
         playbackPanel_.Padding(Thickness{16, 8, 16, 8}); playbackPanel_.Spacing(4);
         playbackPanel_.Background(themeBrush(L"GrafBackgroundBrush"));
@@ -1846,8 +1654,14 @@ private:
         deletionSelectionsInFlight_ = 0;
     }
 
+    [[nodiscard]] bool calendarDialogOpen() const {
+        return static_cast<bool>(calendarDialog_ || calendarDialogOperation_);
+    }
+
     void confirmLocalAction(hstring title, hstring body, hstring button, std::function<void()> confirmed) {
-        if (exitRequested_ || !capture_ || localActionDialogOpen_) return;
+        if (shuttingDown_ || exitRequested_ || !capture_ || !root_ || !root_.XamlRoot() ||
+            localActionDialogOpen_->load() || permissionDialogOpen_->load() || quitDialogOpen_->load() ||
+            calendarDialogOpen()) return;
         ContentDialog dialog;
         dialog.XamlRoot(root_.XamlRoot());
         dialog.Title(box_value(title));
@@ -1857,12 +1671,17 @@ private:
         dialog.DefaultButton(ContentDialogButton::Close);
         const auto dispatcher = root_.DispatcherQueue();
         const auto alive = alive_;
-        localActionDialogOpen_ = true;
+        const auto localActionOpen = localActionDialogOpen_;
+        localActionOpen->store(true);
         try {
-            dialog.ShowAsync().Completed([this, alive, dispatcher, confirmed = std::move(confirmed)](auto const& operation, auto const&) {
-                dispatcher.TryEnqueue([this, alive, operation, confirmed] {
+            dialog.ShowAsync().Completed([this, alive, localActionOpen, dispatcher, confirmed = std::move(confirmed)](auto const& operation, auto const&) {
+                if (!dispatcher) {
+                    localActionOpen->store(false);
+                    return;
+                }
+                const bool queued = dispatcher.TryEnqueue([this, alive, localActionOpen, operation, confirmed] {
+                    localActionOpen->store(false);
                     if (!alive->load()) return;
-                    localActionDialogOpen_ = false;
                     try {
                         if (operation.GetResults() == ContentDialogResult::Primary) {
                             if (exitRequested_ || !capture_)
@@ -1874,8 +1693,9 @@ private:
                         updateLocalRecordings();
                     } catch (...) { localActionNotice_ = L"Не удалось завершить действие с локальной записью."; }
                 });
+                if (!queued) localActionOpen->store(false);
             });
-        } catch (...) { localActionDialogOpen_ = false; localActionNotice_ = L"Закройте другое диалоговое окно и повторите действие."; }
+        } catch (...) { localActionOpen->store(false); localActionNotice_ = L"Закройте другое диалоговое окно и повторите действие."; }
     }
 
     void showCabinetFallback(std::wstring title, std::wstring detail) {
@@ -1962,7 +1782,7 @@ private:
             body.Children().Append(empty);
         }
         auto rules = TextBlock();
-        rules.Text(L"«Спрашивать»: запись начнется через 8 секунд. «Записать сейчас» и «Не записывать» действуют на текущую встречу. «Запомнить выбор» сохраняет «Всегда» или «Никогда» только после нажатия.");
+        rules.Text(L"«Спрашивать»: запись начнется через 8 секунд. При наведении курсора таймер останавливается. «Записать» и «Не записывать» действуют на текущую встречу. «Запомнить выбор» сохраняет «Всегда» или «Никогда» только после нажатия.");
         styleText(rules, 12);
         body.Children().Append(rules);
         automaticSettingsError_ = TextBlock();
@@ -2031,10 +1851,6 @@ private:
             winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationLiveSetting::Polite);
         body.Children().Append(localNotificationStatus_);
         refreshLocalNotificationSettings();
-        auto captureTitle = TextBlock();
-        captureTitle.Text(L"Запись и разрешения");
-        styleText(captureTitle, 16, FontWeights::SemiBold());
-        body.Children().Append(captureTitle);
         auto permissionTitle = TextBlock();
         permissionTitle.Text(L"Разрешения Windows");
         styleText(permissionTitle, 16, FontWeights::SemiBold());
@@ -2054,9 +1870,16 @@ private:
         auto account = styledButton(L"Настройки аккаунта в кабинете");
         account.Click([this](auto const&, auto const&) {
             cancelPendingSharedActivation();
-            if (cabinet_) (void)cabinet_->open("https://rec.2brain.pro/desktop/account/profile");
-            if (settingsWindow_) settingsWindow_.Close();
-            window_.Activate();
+            if (webCabinetReachable() && cabinet_ &&
+                cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/account").decision == graf::windows::RouteDecision::allow) {
+                if (settingsWindow_) settingsWindow_.Close();
+                window_.Activate();
+            } else {
+                inspectorExpanded_ = true;
+                updateInspectorVisibility();
+                openMainWindow();
+                if (runtimeText_) runtimeText_.Text(L"Кабинет пока не готов. Откройте настройки в главном окне.");
+            }
         });
         setAccessible(account, L"Открыть настройки аккаунта");
         body.Children().Append(account);
@@ -2347,7 +2170,8 @@ private:
         result.oneActionStopAvailable = result.visibleIndicatorAvailable && indicatorStop_ &&
             indicatorStop_.Visibility() == Visibility::Visible &&
             (!capture_->indicator().visible || capture_->indicator().stopAvailable);
-        result.suppressed = shuttingDown_ || exitRequested_ || capture_->updateAdmissionBlocked() || permissionDialogOpen_ || localActionDialogOpen_ ||
+        result.suppressed = shuttingDown_ || exitRequested_ || capture_->updateAdmissionBlocked() ||
+            permissionDialogOpen_->load() || localActionDialogOpen_->load() || quitDialogOpen_->load() ||
             !interactionPermit().allowed;
         return result;
     }
@@ -2573,31 +2397,18 @@ private:
         if (updateWindow_) { updateWindow_.Activate(); return; }
         updateWindow_ = Window();
         updateWindow_.Title(L"Обновления GRAF");
-        updateContent_ = StackPanel();
-        updateContent_.RequestedTheme(shellIsDark_ ? ElementTheme::Dark : ElementTheme::Light);
-        updateContent_.Spacing(18);
-        updateContent_.Padding(Thickness{24, 24, 24, 24});
-        updateContent_.Background(themeBrush(L"ApplicationPageBackgroundThemeBrush"));
-        auto title = TextBlock();
-        title.Text(L"Обновления GRAF");
-        styleText(title, 24, FontWeights::SemiBold());
-        updateContent_.Children().Append(title);
-        updateDetail_ = TextBlock();
-        styleText(updateDetail_, 14);
-        winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetLiveSetting(updateDetail_,
-            winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationLiveSetting::Polite);
-        updateContent_.Children().Append(updateDetail_);
-        updateCheckButton_ = styledButton(L"Проверить снова", true);
-        setAccessible(updateCheckButton_, L"Проверить обновления GRAF", L"Проверка не прерывает запись и не устанавливает обновление");
+        applyWindowIcon(updateWindow_);
+        auto views = buildUpdateWindowViews(shellIsDark_);
+        updateContent_ = views.content;
+        updateDetail_ = views.detail;
+        updateCheckButton_ = views.checkButton;
+        updateInstallButton_ = views.installButton;
+        updateCancelButton_ = views.cancelButton;
         updateCheckButton_.Click([this](auto const&, auto const&) {
             if (shuttingDown_ || exitRequested_) return;
             (void)appUpdate_.check(graf::windows::WindowsAppUpdateController::Clock::now());
             refreshUpdateWindow();
         });
-        updateContent_.Children().Append(updateCheckButton_);
-        updateInstallButton_ = styledButton(L"Установить обновление", true);
-        setAccessible(updateInstallButton_, L"Установить обновление GRAF",
-            L"Дождаться завершения фоновых операций и передать установку Windows. Во время записи установка недоступна");
         updateInstallButton_.Click([this](auto const&, auto const&) {
             if (shuttingDown_ || exitRequested_ || !capture_ || !appUpdate_.canInstall()) return;
             // Close admission before native source checks can enter COM and
@@ -2612,19 +2423,12 @@ private:
             }
             refreshUpdateWindow();
         });
-        updateContent_.Children().Append(updateInstallButton_);
-        updateCancelButton_ = styledButton(L"Отменить обновление");
-        setAccessible(updateCancelButton_, L"Отменить обновление GRAF",
-            L"После начала установки нужно дождаться подтверждения отмены от Windows");
         updateCancelButton_.Click([this](auto const&, auto const&) {
             appUpdate_.close();
             syncUpdateAdmission();
             refreshUpdateWindow();
         });
-        updateContent_.Children().Append(updateCancelButton_);
-        auto close = styledButton(L"Закрыть");
-        close.Click([this](auto const&, auto const&) { if (updateWindow_) updateWindow_.Close(); });
-        updateContent_.Children().Append(close);
+        views.closeButton.Click([this](auto const&, auto const&) { if (updateWindow_) updateWindow_.Close(); });
         auto scroll = ScrollViewer();
         scroll.Content(updateContent_);
         updateWindow_.Content(scroll);
@@ -2649,26 +2453,23 @@ private:
     }
 
     void showPermissionOnboarding() {
-        if (permissionDialogOpen_ || !root_.XamlRoot()) return;
-        permissionDialogOpen_ = true;
-        ContentDialog dialog;
-        dialog.XamlRoot(root_.XamlRoot());
-        dialog.Title(box_value(L"Разрешите запись звука"));
-        dialog.Content(box_value(L"Чтобы вас было слышно в записи, GRAF нужен доступ к микрофону.\n\n"
-            L"1. Нажмите «Открыть настройки».\n"
-            L"2. Включите доступ к микрофону вообще и для GRAF в списке приложений.\n"
-            L"3. Вернитесь сюда и нажмите «Проверить еще раз».\n\n"
-            L"Если переключатель нельзя включить, возможно, доступ ограничил администратор компьютера."));
-        dialog.PrimaryButtonText(L"Открыть настройки");
-        dialog.SecondaryButtonText(L"Проверить еще раз");
-        dialog.CloseButtonText(L"Позже");
+        if (shuttingDown_ || exitRequested_ || permissionDialogOpen_->load() ||
+            localActionDialogOpen_->load() || quitDialogOpen_->load() || calendarDialogOpen() ||
+            !root_ || !root_.XamlRoot()) return;
+        const auto permissionOpen = permissionDialogOpen_;
+        permissionOpen->store(true);
+        auto dialog = buildPermissionOnboardingDialog(root_.XamlRoot());
         const auto dispatcher = root_.DispatcherQueue();
         const auto alive = alive_;
         try {
-            dialog.ShowAsync().Completed([this, alive, dispatcher](auto const& operation, auto const&) {
-                dispatcher.TryEnqueue([this, alive, operation] {
+            dialog.ShowAsync().Completed([this, alive, permissionOpen, dispatcher](auto const& operation, auto const&) {
+                if (!dispatcher) {
+                    permissionOpen->store(false);
+                    return;
+                }
+                const bool queued = dispatcher.TryEnqueue([this, alive, permissionOpen, operation] {
+                    permissionOpen->store(false);
                     if (!alive->load()) return;
-                    permissionDialogOpen_ = false;
                     try {
                         const auto result = operation.GetResults();
                         if (result == ContentDialogResult::Primary) {
@@ -2676,9 +2477,10 @@ private:
                         } else if (result == ContentDialogResult::Secondary) refreshNativeState();
                     } catch (...) {}
                 });
+                if (!queued) permissionOpen->store(false);
             });
         } catch (...) {
-            permissionDialogOpen_ = false;
+            permissionOpen->store(false);
         }
     }
 
@@ -2743,6 +2545,76 @@ private:
         if (!window_ || shuttingDown_) return;
         beginExit();
         if (exitWorkDrained()) window_.Close();
+    }
+    void confirmQuitDuringRecording() {
+        if (shuttingDown_ || exitRequested_) return;
+        const auto state = capture_ ? capture_->indicator().state : graf::windows::SessionState::idle;
+        const bool activeCapture = state == graf::windows::SessionState::starting ||
+            state == graf::windows::SessionState::recording ||
+            state == graf::windows::SessionState::paused ||
+            state == graf::windows::SessionState::degraded;
+        if (!activeCapture) {
+            requestExit();
+            return;
+        }
+        const auto alive = alive_;
+        const auto quitDialogOpen = quitDialogOpen_;
+        auto fallbackNativeConfirm = [this, alive, quitDialogOpen]() {
+            if (!alive->load() || shuttingDown_ || exitRequested_ || quitDialogOpen->load()) return;
+            quitDialogOpen->store(true);
+            const bool confirmed = MessageBoxW(
+                mainWindowHandle_,
+                L"Сейчас идет запись. Если закрыть GRAF, она остановится и сохранится на этом компьютере.",
+                L"Остановить запись и выйти?",
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+            quitDialogOpen->store(false);
+            if (!alive->load()) return;
+            if (!shuttingDown_ && !exitRequested_ && confirmed) requestExit();
+        };
+        if (quitDialogOpen->load()) return;
+        openMainWindow();
+        if (!root_ || !root_.XamlRoot() || permissionDialogOpen_->load() || localActionDialogOpen_->load() ||
+            calendarDialogOpen()) {
+            fallbackNativeConfirm();
+            return;
+        }
+        quitDialogOpen->store(true);
+        ContentDialog dialog;
+        dialog.XamlRoot(root_.XamlRoot());
+        dialog.RequestedTheme(shellIsDark_ ? ElementTheme::Dark : ElementTheme::Light);
+        dialog.Title(box_value(L"Остановить запись и выйти?"));
+        dialog.Content(box_value(L"Сейчас идет запись. Если закрыть GRAF, она остановится и сохранится на этом компьютере."));
+        dialog.PrimaryButtonText(L"Остановить и выйти");
+        dialog.CloseButtonText(L"Продолжить запись");
+        dialog.DefaultButton(ContentDialogButton::Close);
+        const auto dispatcher = root_.DispatcherQueue();
+        try {
+            dialog.ShowAsync().Completed([this, alive, quitDialogOpen, dispatcher, fallbackNativeConfirm](auto const& operation, auto const status) {
+                if (!dispatcher) {
+                    quitDialogOpen->store(false);
+                    return;
+                }
+                const bool queued = dispatcher.TryEnqueue([this, alive, quitDialogOpen, operation, status, fallbackNativeConfirm] {
+                    quitDialogOpen->store(false);
+                    if (!alive->load()) return;
+                    if (shuttingDown_ || exitRequested_) return;
+                    if (status == winrt::Windows::Foundation::AsyncStatus::Error) {
+                        fallbackNativeConfirm();
+                        return;
+                    }
+                    if (status != winrt::Windows::Foundation::AsyncStatus::Completed) return;
+                    try {
+                        if (operation.GetResults() == ContentDialogResult::Primary) requestExit();
+                    } catch (...) {
+                        fallbackNativeConfirm();
+                    }
+                });
+                if (!queued) quitDialogOpen->store(false);
+            });
+        } catch (...) {
+            quitDialogOpen->store(false);
+            fallbackNativeConfirm();
+        }
     }
 
     bool recordingIndicatorAvailable() const {
@@ -2829,6 +2701,7 @@ private:
         const auto state = capture_->indicator().state;
         return state == graf::windows::SessionState::failed ||
             state == graf::windows::SessionState::degraded ||
+            !capture_->microphonePermissionGranted() ||
             capture_->waitingAfterDrainTimeout() ||
             capture_->custodyAttentionCount() != 0 || !localActionNotice_.empty() || storageWarningAttention_;
     }
@@ -3163,10 +3036,7 @@ private:
 
     bool calendarSourceCurrent() {
         if (!calendarFlight_) return false;
-        {
-            std::lock_guard<std::mutex> lock(activationMutex);
-            if (pendingActivation.sharedRoute) return false;
-        }
+        if (hasPendingSharedRoute()) return false;
         const auto& flight = *calendarFlight_;
         const auto& context = flight.context;
         bool source = calendarAuthCurrent(context, flight.interactionEpoch);
@@ -3371,8 +3241,19 @@ private:
         calendarFlight_->work = ticket; calendarFlight_->https.clear();
         calendarFlight_->retryDialog = retry;
         calendarFlight_->confirmedAt.reset(); calendarFlight_->hideRequested = false;
+        auto failureReason = CalendarJoinReason::launchFailed;
         try {
+            if (shuttingDown_ || exitRequested_ || calendarDialogOpen() ||
+                quitDialogOpen_->load() || permissionDialogOpen_->load() ||
+                localActionDialogOpen_->load() || !root_) {
+                failureReason = CalendarJoinReason::dependencyUnavailable;
+                throw std::runtime_error("calendar dialog blocked");
+            }
             openMainWindow();
+            if (!root_.XamlRoot()) {
+                failureReason = CalendarJoinReason::dependencyUnavailable;
+                throw std::runtime_error("calendar dialog blocked");
+            }
             calendarDialog_ = ContentDialog(); calendarDialog_.XamlRoot(root_.XamlRoot());
             calendarDialog_.RequestedTheme(shellIsDark_ ? ElementTheme::Dark : ElementTheme::Light);
             calendarDialog_.Title(box_value(retry ? L"Не удалось открыть встречу" : L"Не удалось открыть приложение встречи"));
@@ -3405,7 +3286,7 @@ private:
             calendarDialog_ = nullptr;
             (void)calendarJoin_.complete(*ticket, calendarFlight_->context, std::chrono::steady_clock::now());
             calendarFlight_->work.reset();
-            if (retry) cancelCalendarJoin(); else failCalendarJoin(CalendarJoinReason::launchFailed);
+            if (retry) cancelCalendarJoin(); else failCalendarJoin(failureReason);
         }
     }
 
@@ -3741,8 +3622,9 @@ private:
     void publishCaptureState() {
         const auto& snapshot = capture_->indicator();
         const bool active = snapshot.visible;
+        const bool degraded = snapshot.state == graf::windows::SessionState::degraded;
         const bool paused = snapshot.state == graf::windows::SessionState::paused;
-        const bool microphoneLost = snapshot.state == graf::windows::SessionState::degraded &&
+        const bool microphoneLost = degraded &&
             snapshot.reason == graf::windows::ReasonCode::microphoneEndpointUnavailable;
         captureStatus_.Text(winrt::to_hstring(snapshot.statusText));
         recordingStripText_.Text(winrt::to_hstring(snapshot.statusText +
@@ -3762,6 +3644,14 @@ private:
         setAccessible(captureStatus_, std::wstring(captureStatus_.Text().c_str()));
         setAccessible(compactStatus_, L"Статус записи: " + std::wstring(captureStatus_.Text().c_str()));
         compactStatus_.Symbol(paused ? Symbol::Pause : snapshot.state == graf::windows::SessionState::degraded ? Symbol::Important : Symbol::Microphone);
+        if (recordingStripPause_) {
+            const bool pendingPrivacy = capture_->privacyPending();
+            const wchar_t* label = pendingPrivacy ? L"Подождите…" : paused ? L"Включить микрофон" : L"Выключить микрофон";
+            recordingStripPause_.Content(box_value(label));
+            setAccessible(recordingStripPause_, label);
+            recordingStripPause_.IsEnabled(!pendingPrivacy && !degraded && (snapshot.state == graf::windows::SessionState::recording || paused));
+            recordingStripPause_.Visibility(degraded ? Visibility::Collapsed : Visibility::Visible);
+        }
         recordingStripStop_.IsEnabled(snapshot.stopAvailable);
         stopButton_.IsEnabled(snapshot.stopAvailable);
         if (tray_) tray_->setState(snapshot, canStartRecording(), exitRequested_, capture_->privacyPending());
@@ -3807,6 +3697,7 @@ private:
             backButton_.IsEnabled(cabinet_->webView().canGoBack());
             forwardButton_.IsEnabled(cabinet_->webView().canGoForward());
         }
+        updateTitleBarInsets();
         const auto now = GetTickCount64();
         if (lastStateTick_ && now - lastStateTick_ > 5000) capture_->recover(graf::windows::RecoveryTrigger::wake);
         lastStateTick_ = now;
@@ -3882,12 +3773,13 @@ private:
                 active ? 44.0 : 0.0, GridUnitType::Pixel));
         }
         const bool permissionMissing = !capture_->microphonePermissionGranted();
+        const bool degraded = snapshot.state == graf::windows::SessionState::degraded;
         const bool paused = snapshot.state == graf::windows::SessionState::paused;
-        const bool microphoneLost = snapshot.state == graf::windows::SessionState::degraded &&
+        const bool microphoneLost = degraded &&
             snapshot.reason == graf::windows::ReasonCode::microphoneEndpointUnavailable;
         const auto privacySummary = capture_->privacyActionSummary();
         std::wstring readinessText = microphoneLost ? L"Микрофон отключен. Продолжается только системный звук. Запись будет сохранена с ограничением." :
-            active && !privacySummary.empty() ? privacySummary : active ? (paused ? L"Микрофон на паузе. Системный звук продолжает записываться."
+            active && !privacySummary.empty() ? privacySummary : active ? (paused ? L"Микрофон выключен. Системный звук продолжает записываться."
                                                              : L"Общий системный звук и локальный микрофон")
                                    : capture_->readinessSummary();
         // Last storage observation explains pressure; it never grants or blocks Start.
@@ -3936,7 +3828,10 @@ private:
             }
             tray_->setNotificationState(capture_->notificationCard().visible(), std::move(history));
         }
-        refreshTrayAvailability();
+        if (!tray_ || lastTrayAvailabilityCheck_ == 0 || now - lastTrayAvailabilityCheck_ >= 5000) {
+            lastTrayAvailabilityCheck_ = now;
+            refreshTrayAvailability();
+        }
         pauseButton_.Visibility(active ? Visibility::Visible : Visibility::Collapsed);
         stopButton_.Visibility(active ? Visibility::Visible : Visibility::Collapsed);
         if (meters_) {
@@ -3950,10 +3845,12 @@ private:
                 updateMeter(systemRenderMeter_, systemRenderMeterFill_, 0.0F);
             }
         }
-        if (active) pauseButton_.Content(box_value(capture_->privacyPending() ? L"Подождите…" :
-            snapshot.state == graf::windows::SessionState::paused ? L"Включить микрофон" : L"Выключить микрофон"));
-        pauseButton_.IsEnabled(!capture_->privacyPending() && (snapshot.state == graf::windows::SessionState::recording || paused));
-        setAccessible(pauseButton_, paused ? L"Включить микрофон" : L"Выключить микрофон");
+        const bool pendingPrivacy = capture_->privacyPending();
+        const wchar_t* pauseLabel = pendingPrivacy ? L"Подождите…" :
+            snapshot.state == graf::windows::SessionState::paused ? L"Включить микрофон" : L"Выключить микрофон";
+        if (active) pauseButton_.Content(box_value(pauseLabel));
+        pauseButton_.IsEnabled(!pendingPrivacy && (snapshot.state == graf::windows::SessionState::recording || paused));
+        setAccessible(pauseButton_, pauseLabel);
         if (compactRecordButton_) compactRecordButton_.IsEnabled(canStartRecording());
         if (compactRecordButton_) compactRecordButton_.Visibility(active ? Visibility::Collapsed : Visibility::Visible);
         if (compactAttentionButton_) {
@@ -4001,12 +3898,19 @@ private:
     Button indicatorStop_{nullptr};
     winrt::Microsoft::UI::Xaml::XamlTypeInfo::XamlControlsXamlMetaDataProvider xamlMetadata_;
     Grid root_{nullptr};
+    Grid titleBar_{nullptr};
+    Border titleBarDrag_{nullptr};
+    ColumnDefinition titleBarRightInset_{nullptr};
     RowDefinition recordingStripRow_{nullptr};
     Grid content_{nullptr};
     Grid meetingsSurface_{nullptr};
     WebView2 webView_{nullptr};
     Button backButton_{nullptr};
     Button forwardButton_{nullptr};
+    Button zoomOutButton_{nullptr};
+    Button zoomResetButton_{nullptr};
+    Button zoomInButton_{nullptr};
+    graf::windows::WorkspaceZoomStore zoomStore_;
     Border expandedInspector_{nullptr};
     Border compactInspector_{nullptr};
     ColumnDefinition inspectorColumn_{nullptr};
@@ -4017,6 +3921,7 @@ private:
     Button compactAttentionButton_{nullptr};
     Border recordingStrip_{nullptr};
     TextBlock recordingStripText_{nullptr};
+    Button recordingStripPause_{nullptr};
     Button recordingStripStop_{nullptr};
     TextBlock custodyStatus_{nullptr};
     ContentControl selectedRecordingPanel_{nullptr};
@@ -4060,7 +3965,8 @@ private:
     bool placementSubscribed_ = false;
     std::unique_ptr<graf::windows::WindowsTray> tray_;
     HWND mainWindowHandle_ = nullptr;
-    bool permissionDialogOpen_ = false;
+    std::shared_ptr<std::atomic_bool> permissionDialogOpen_ = std::make_shared<std::atomic_bool>(false);
+    std::shared_ptr<std::atomic_bool> quitDialogOpen_ = std::make_shared<std::atomic_bool>(false);
     bool inspectorExpanded_ = false;
     bool attentionExpansionDismissed_ = false;
     bool storageWarningAttention_ = false;
@@ -4078,6 +3984,7 @@ private:
     std::wstring microphoneSettingError_;
     bool updatingMicrophonePicker_ = false;
     ULONGLONG lastReadinessCheck_ = 0;
+    ULONGLONG lastTrayAvailabilityCheck_ = 0;
     StackPanel meters_{nullptr};
     Grid microphoneMeter_{nullptr};
     Border microphoneMeterFill_{nullptr};
@@ -4147,7 +4054,7 @@ private:
     std::shared_ptr<std::atomic_bool> alive_ = std::make_shared<std::atomic_bool>(true);
     std::wstring localActionNotice_;
     std::wstring previousLocalActionNotice_;
-    bool localActionDialogOpen_ = false;
+    std::shared_ptr<std::atomic_bool> localActionDialogOpen_ = std::make_shared<std::atomic_bool>(false);
     graf::windows::WindowsAppUpdateController appUpdate_;
     Window updateWindow_{nullptr};
     StackPanel updateContent_{nullptr};
@@ -4245,12 +4152,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
         // Seed the cold event and subscribe before publishing this instance.
         // A newer redirected handoff must never be overwritten by the cold one.
-        receiveActivation(activation);
-        const auto token = current.Activated([](auto const&, auto const& args) { receiveActivation(args); });
+        graf::windows::app::receiveActivation(activation);
+        const auto token = current.Activated([](auto const&, auto const& args) {
+            graf::windows::app::receiveActivation(args);
+        });
         const auto instance = AppInstance::FindOrRegisterForKey(L"GRAF.Windows.Desktop");
         if (!instance.IsCurrent()) {
             current.Activated(token);
-            redirectActivation(instance, activation);
+            graf::windows::app::redirectActivation(instance, activation);
             return 0;
         }
         winrt::Microsoft::UI::Xaml::Application::Start([](auto&&) {
@@ -4259,10 +4168,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         current.Activated(token);
         return 0;
     } catch (const winrt::hresult_error& error) {
-        MessageBoxW(nullptr, error.message().c_str(), L"GRAF startup error", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, error.message().c_str(), L"Ошибка запуска GRAF", MB_OK | MB_ICONERROR);
         return static_cast<int>(error.code().value);
     } catch (...) {
-        MessageBoxW(nullptr, L"Unknown GRAF startup error", L"GRAF startup error", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, L"Неизвестная ошибка запуска GRAF", L"Ошибка запуска GRAF", MB_OK | MB_ICONERROR);
         return 1;
     }
 }

@@ -22,8 +22,8 @@ def test_quality_guide_is_indexable_and_marks_examples_without_product_accuracy_
         assert "noindex" not in response.headers.get("x-robots-tag", "")
         assert "Все примеры учебные" in response.text
         assert "Имена, реплики и таймкоды ниже вымышлены" in response.text
-        assert "не результат ГРАФ" in response.text
-        assert "не приводится WER или процент точности ГРАФ" in response.text
+        assert "не результат GRAF" in response.text
+        assert "не приводится WER или процент точности GRAF" in response.text
         assert "Срок не согласован" in response.text
         assert "synthetic-secret" not in response.text
         external = [link for link in parser.links if link.startswith("https://")]

@@ -600,6 +600,7 @@ struct WebView2Host::NativeExportPicker {
     std::string exportUri;
     std::unique_ptr<ExportSavePanel> panel;
     bool revoked = false;
+    bool awaitingRetryPath = false;
     bool finished = false;
     bool browserSubmitted = false;
     bool browserSettled = false;
@@ -787,6 +788,8 @@ void WebView2Host::requestAccountStorageClear() {
     ++accountStorage_->requested;
     ++documentGeneration_;
     navigationId_ = 0;
+    logoutNavigationId_ = 0;
+    logoutCookieReconcilePending_ = false;
     clearAccountNavigation();
     clearHistorySession();
     resetDocumentResponse();
@@ -1011,6 +1014,8 @@ bool WebView2Host::authSessionDocumentCurrent(std::uint64_t generation, std::str
     if (accountStorageBlocked() || !alive_ || !alive_->load() || generation != documentGeneration_ || navigationId_ != 0 || historyBusy() ||
         url != currentUrl_ || url != committedDocumentUrl_ || nonce != documentNonce_) return false;
     if (runtimeState_ == WebRuntimeState::ready) return policy_.allowsNativeBridge(url);
+    if (runtimeState_ == WebRuntimeState::authRequired)
+        return nonce.empty() && policy_.evaluate(url).kind == RouteKind::authRecovery;
     return runtimeState_ == WebRuntimeState::unprivileged && nonce.empty() && documentResponse_ &&
         publicDocumentResponse(url, *documentResponse_);
 }
@@ -1043,6 +1048,13 @@ bool WebView2Host::reconcileAuthSessionForDocument(std::uint64_t generation, std
     const auto revision = userTimeRevision_;
     const auto handler = authSessionHandler_;
     if (signedOut) {
+        if (requestedDocumentUrl_.empty() && runtimeState_ == WebRuntimeState::authRequired) {
+            const auto base = std::string_view(url).substr(0, std::string_view(url).find('#'));
+            const auto entry = base.substr(0, base.find('?'));
+            if (entry == policy_.trustedOrigin() + "/login" || entry == policy_.trustedOrigin() + "/sign-up") {
+                requestedDocumentUrl_ = url;
+            }
+        }
         storageAccount_ = {};
         requestAccountStorageClear();
         // Revoke the old document before the owner callback can reenter it.
@@ -1107,6 +1119,8 @@ void WebView2Host::fail(std::string_view stage, std::int32_t code) noexcept {
     authContinuation_ = AuthContinuation::none;
     payment_.stop();
     navigationId_ = 0;
+    logoutNavigationId_ = 0;
+    logoutCookieReconcilePending_ = false;
     resetDocumentResponse();
     committedDocumentUrl_.clear();
     cancelDialog();
@@ -1230,6 +1244,18 @@ RouteEvaluation WebView2Host::beginDocumentNavigation(std::string_view url, std:
     recoveryReason_ = WebResponseDecision::unavailable;
     navigationSourceUrl_ = source;
     requestedDocumentUrl_.clear();
+    const auto urlBase = std::string_view(url).substr(0, std::string_view(url).find('#'));
+    const auto urlNoQuery = urlBase.substr(0, urlBase.find('?'));
+    const bool startsLogout = !redirected && id != 0 &&
+        urlNoQuery == policy_.trustedOrigin() + "/logout" &&
+        (method.empty() || method == "POST");
+    if (startsLogout) {
+        logoutNavigationId_ = id;
+        logoutCookieReconcilePending_ = false;
+    } else if (!redirected || id == 0 || id != logoutNavigationId_) {
+        logoutNavigationId_ = 0;
+        logoutCookieReconcilePending_ = false;
+    }
     navigationUrl_ = std::string(url);
     navigationMethod_ = std::string(method);
     revokeCalendarDocument();
@@ -1445,7 +1471,10 @@ WebResponseDecision WebView2Host::completeDocumentNavigation(std::string_view ur
         fail("document-changed", 0);
         return D::blocked;
     }
+    const bool completedLogout = id != 0 && id == logoutNavigationId_;
     navigationId_ = 0;
+    logoutNavigationId_ = 0;
+    logoutCookieReconcilePending_ = false;
     const auto result = policy_.response(url, response, activeAuthContinuation(), payment_.live(now)).decision;
     if (result != D::cabinet) clearAccountNavigation();
     payment_.loaded(policy_, url, now);
@@ -1459,6 +1488,7 @@ WebResponseDecision WebView2Host::completeDocumentNavigation(std::string_view ur
     } else if (result == D::interactiveForm) {
         committedDocumentUrl_ = std::string(url);
         const auto kind = policy_.evaluate(url).kind;
+        logoutCookieReconcilePending_ = completedLogout && kind == RouteKind::authRecovery;
         setRuntimeState(kind == RouteKind::authRecovery ? WebRuntimeState::authRequired : WebRuntimeState::unprivileged);
     } else if (result == D::cabinet && documentResponse_ && publicDocumentResponse(url, response)) {
         committedDocumentUrl_ = std::string(url);
@@ -1507,6 +1537,8 @@ void WebView2Host::closeControl(bool retainAccountStorage) noexcept {
     if (alive_) alive_->store(false);
     ++documentGeneration_;
     navigationId_ = 0;
+    logoutNavigationId_ = 0;
+    logoutCookieReconcilePending_ = false;
     authContinuation_ = AuthContinuation::none;
     payment_.stop();
     committedDocumentUrl_.clear();
@@ -1540,6 +1572,7 @@ void WebView2Host::closeControl(bool retainAccountStorage) noexcept {
     historyCookieObserved_ = false;
     nativeStopResponseTimer_ = {};
     preferredColorScheme_ = {};
+    nativeApplyZoom_ = {};
     userTimeAccount_ = {};
     setRuntimeState(WebRuntimeState::closed);
 }
@@ -2917,6 +2950,7 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
             core.Settings().AreHostObjectsAllowed(false);
             core.Settings().IsStatusBarEnabled(false);
             core.Settings().AreDefaultScriptDialogsEnabled(false);
+            core.Settings().IsZoomControlEnabled(false);
             // Тема страницы и тема окна обязаны совпадать: кабинет узнаёт
             // системную тему из `prefers-color-scheme`, а окно — из системной
             // настройки, и по умолчанию они расходятся.
@@ -2932,6 +2966,21 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                 }
             };
             preferredColorScheme_(colorSchemeIsDark_);
+            nativeApplyZoom_ = [this, alive, core] {
+                if (!alive->load()) return;
+                try {
+                    const auto value = workspaceZoom_.cssZoomValue();
+                    const std::string quoted = value.empty() ? "''" : "'" + value + "'";
+                    const std::string script =
+                        "(() => { const root = document.documentElement; if (root) root.style.zoom = " + quoted + "; })();";
+                    (void)core.ExecuteScriptAsync(winrt::to_hstring(script));
+                } catch (...) {
+                }
+            };
+            nativeApplyZoom_();
+            core.DOMContentLoaded([this, alive](auto const&, auto const&) {
+                if (alive->load() && nativeApplyZoom_) nativeApplyZoom_();
+            });
             core.SourceChanged([this, alive](auto const& core, auto const& args) {
                 if (!alive->load()) return;
                 try {
@@ -3233,7 +3282,11 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                                     if (current(*picker)) {
                                         const std::filesystem::path destination(*path);
                                         if (picker->work) {
-                                            (void)picker->work->retryDestination(destination);
+                                            picker->awaitingRetryPath = false;
+                                            if (picker->work->retryDestination(destination)) return;
+                                            picker->dismiss();
+                                            publish(*picker, ExportSaveResult::ioError);
+                                            finish(*picker);
                                             return;
                                         }
                                         picker->work = ExportSaveWorker::start(destination);
@@ -3258,13 +3311,17 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                                                         }
                                                     }
                                                     selected->observeBrowserStop();
+                                                    if (selected->awaitingRetryPath && !selected->revoked) return;
                                                     if (const auto result = selected->work->result()) {
                                                         // Window destruction may pump messages before the cancel callback.
                                                         if (!selected->revoked && selected->panel &&
                                                             !selected->panel->acceptsResult()) return;
                                                         if (retryableExportSave(*result) &&
                                                             !selected->revoked && selected->panel &&
-                                                            selected->panel->retryAfter(*result)) return;
+                                                            selected->panel->retryAfter(*result)) {
+                                                            selected->awaitingRetryPath = true;
+                                                            return;
+                                                        }
                                                         selected->finished = true;
                                                         publish(*selected, *result);
                                                         const bool restoreFocus = !selected->revoked &&
@@ -3503,9 +3560,11 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                     // Native acceptance must prove request/response correlation
                     // on WebView2. Never ignore a possible recovery header and
                     // install a bridge merely because NavigationCompleted says 200.
+                    const bool authRecoveryDocument = runtimeState_ == WebRuntimeState::authRequired &&
+                        documentResponse_ && policy_.evaluate(source).kind == RouteKind::authRecovery;
                     const bool publicDocument = runtimeState_ == WebRuntimeState::unprivileged && documentResponse_ &&
                         publicDocumentResponse(source, *documentResponse_);
-                    if (!documentResponse_ || (!publicDocument && !policy_.allowsNativeBridge(source))) {
+                    if (!documentResponse_ || (!publicDocument && !authRecoveryDocument && !policy_.allowsNativeBridge(source))) {
                         fail("response-metadata", E_ACCESSDENIED);
                         return;
                     }
@@ -3514,7 +3573,7 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                     ordinaryNavigation_ = false;
                     const auto generation = documentGeneration_;
                     std::string nonce;
-                    if (!publicDocument) {
+                    if (!publicDocument && !authRecoveryDocument) {
                         nonce = newNonce();
                         if (nonce.empty()) { fail("nonce", E_FAIL); return; }
                         setRuntimeState(WebRuntimeState::ready);
@@ -3558,7 +3617,7 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                     } catch (...) {
                         (void)reconcileAuthSessionForDocument(generation, nonce, source, {}, false);
                     }
-                    if (publicDocument) return; // Own-session observation grants no document capabilities.
+                    if (publicDocument || authRecoveryDocument) return; // Own-session/auth-recovery observation grants no document capabilities.
                     nativeReplyCalendarJoin_ = [this, alive, core, generation](const CalendarJoinRequest& request, CalendarJoinResult result) {
                         if (!alive->load() || generation != documentGeneration_ || !calendarDocumentCurrent(request) ||
                             utf8(core.Source()) != currentUrl_) return;
@@ -3842,7 +3901,14 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                     const auto result = tryFinishDocumentNavigation(now);
                     if (result == WebResponseDecision::ignore) return;
                     if (result == WebResponseDecision::cabinet) finishHistoryAcceptance();
-                    else { historySingleForward_.clear(); cancelHistoryIntent(); }
+                    else {
+                        historySingleForward_.clear(); cancelHistoryIntent();
+                        if (std::exchange(logoutCookieReconcilePending_, false) &&
+                            result == WebResponseDecision::interactiveForm &&
+                            runtimeState_ == WebRuntimeState::authRequired && nativeActivateDocument_) {
+                            nativeActivateDocument_();
+                        }
+                    }
                 } catch (const winrt::hresult_error& error) { fail("document", error.code().value); }
                 catch (...) { fail("document", E_FAIL); }
             };

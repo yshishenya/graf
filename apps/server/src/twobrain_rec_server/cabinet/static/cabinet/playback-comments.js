@@ -285,8 +285,26 @@
       }
       actions.append(button("Ссылка", async () => {
         const url = new URL(location.href); url.searchParams.set("comment_id", comment.id);
-        try { await navigator.clipboard.writeText(url.href); announce("Ссылка скопирована. Доступ к записи не изменился."); }
-        catch { announce("Не удалось скопировать ссылку."); }
+        let copied = false;
+        if (navigator.clipboard?.writeText) {
+          try { await navigator.clipboard.writeText(url.href); copied = true; } catch {}
+        }
+        if (!copied && document?.body && typeof document.execCommand === "function") {
+          const fallback = document.createElement("textarea");
+          fallback.value = url.href;
+          fallback.setAttribute("readonly", "true");
+          fallback.style.position = "fixed";
+          fallback.style.opacity = "0";
+          const focused = document.activeElement;
+          const modals = typeof document.querySelectorAll === "function" ? document.querySelectorAll("dialog[open]:modal") : [];
+          const container = (modals.length ? modals[modals.length - 1] : null) || focused?.closest?.("dialog[open]") || document.body;
+          container.append(fallback);
+          fallback.select();
+          try { copied = document.execCommand("copy"); } catch {}
+          fallback.remove();
+          if (focused instanceof HTMLElement && focused.isConnected) focused.focus({ preventScroll: true });
+        }
+        announce(copied ? "Ссылка скопирована. Доступ к записи не изменился." : "Не удалось скопировать ссылку.");
       }));
       if (rights.can_delete) actions.append(button("Удалить", event => confirmDelete(comment, event.currentTarget)));
       card.append(reactions, actions);
@@ -477,18 +495,24 @@
     }
     trigger.setAttribute("aria-expanded", "false");
     trigger.addEventListener("click", async () => {
+      if (composer) { composer.querySelector("textarea")?.focus(); return; }
+      if (!aside.hidden) { hide(); return; }
       returnFocus = trigger;
       await load();
-      if (loading) return;
-      if (capabilities.can_comment) edit(); else show();
+      if (loading || composer) return;
+      if (capabilities.can_comment && roots.length === 0) edit();
+      else { show(); close.focus(); }
     });
     stateSelect.addEventListener("change", () => load()); authorSelect.addEventListener("change", () => load());
-    shell.addEventListener("keydown", event => {
-      if (event.key !== "Escape" || event.target.closest("dialog")) return;
+    const onKeydown = event => {
+      if (!shell.isConnected) { document.removeEventListener("keydown", onKeydown); return; }
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.closest("dialog")) return;
       if (picker) { event.preventDefault(); event.stopPropagation(); dismissPicker(); composer?.querySelector("textarea")?.focus(); }
-      else if (composer) { event.preventDefault(); event.stopPropagation(); if (composer.dataset.pending !== "true") { dismissEditor(); trigger.focus(); } }
+      else if (composer) { event.preventDefault(); event.stopPropagation(); if (composer.dataset.pending !== "true") { dismissEditor(); (aside.hidden ? trigger : (!add.hidden ? add : close)).focus(); } }
       else if (!aside.hidden) { event.preventDefault(); event.stopPropagation(); hide(); }
-    });
+    };
+    document.addEventListener("keydown", onKeydown);
     const commentId = new URL(location.href).searchParams.get("comment_id");
     load().then(() => { if (commentId) openThread(commentId); });
   }

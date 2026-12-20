@@ -79,7 +79,7 @@ public struct ProductAttributionHandoff: Codable, Equatable, Sendable {
     }
 
     /// Разбирает ссылку передачи атрибуции. Всё, что не похоже на ссылку
-    /// приложения ГРАФ, отвергается целиком.
+    /// приложения GRAF, отвергается целиком.
     public init?(link rawValue: String, receivedAt: Date = Date()) {
         guard let components = URLComponents(string: rawValue.trimmingCharacters(in: .whitespacesAndNewlines)),
               components.scheme?.lowercased() == Self.urlScheme,

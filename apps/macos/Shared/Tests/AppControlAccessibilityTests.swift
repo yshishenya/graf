@@ -532,10 +532,13 @@ final class AppControlAccessibilityTests: XCTestCase {
                 || source.components(separatedBy: "isDisabled: promptCapableTargets.isEmpty || !settingsAvailable").count == 3,
             "Per-app rules must be disabled while stored settings are unavailable"
         )
-        XCTAssertTrue(source.contains("selection?.displayName ?? \"Разные правила\""))
-        XCTAssertTrue(source.contains("NativeSettingsComboBox("))
-        XCTAssertTrue(source.contains("selectedID: selection?.rawValue"))
-        XCTAssertTrue(source.contains("NativeSettingsComboBox.matchesSearch($0.displayName, query: search)"))
+        XCTAssertTrue(source.contains("Text(\"Разные правила\").tag(nil as AutomaticRecordingRule?)"))
+        XCTAssertTrue(source.contains("Picker(title, selection: pickerSelection)"))
+        XCTAssertTrue(source.contains("TextField(\"Выберите приложение или начните вводить\", text: $search)"))
+        XCTAssertTrue(source.contains("Self.matchesAppSearch($0.displayName, query: search)"))
+        XCTAssertTrue(MeetingDetectionSettingsView.matchesAppSearch("Zoom Rooms", query: "  zoom   rooms "))
+        XCTAssertTrue(MeetingDetectionSettingsView.matchesAppSearch("UTC−05:00", query: " utc–05 "))
+        XCTAssertFalse(MeetingDetectionSettingsView.matchesAppSearch("Telemost", query: "zoom"))
         XCTAssertFalse(source.contains(".frame(width: 112"))
         XCTAssertFalse(source.contains("app.dashed"))
         XCTAssertTrue(source.contains(".disabled(isDisabled)"))

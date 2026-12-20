@@ -372,7 +372,7 @@ def test_list_shell_renders_dense_controls_without_marketing_copy() -> None:
     assert 'aria-label="Сортировка: Недавно обновленные"' in page
     assert 'value="updated_desc" selected>Недавно обновленные</option>' in page
     css = _cabinet_css()
-    assert ".desktop-embedded .cabinet-workspace {\n  width: min(100%, 1240px);\n  max-width: none;\n  margin-inline: auto;\n}" in css
+    assert ".desktop-embedded .cabinet-workspace {\n  width: min(100%, 980px);\n  max-width: none;\n  margin-inline: auto;\n}" in css
     # Список встреч занимает ту же колонку, что календарь и топбар.
     assert (
         ".list-card.cabinet-card {\n  max-width: none;\n  border-color: var(--line-soft);"
@@ -1672,7 +1672,7 @@ def test_feature_159_download_and_profile_surface_contract_is_surface_aware() ->
         assert menu_match is not None
         menu = menu_match.group(0)
         ordered_labels = (
-            "Длинное синтетическое имя пользователя", "Вид", "Настройки", "Выйти",
+            "Длинное синтетическое имя пользователя", "Вид", "Выйти",
         )
         assert all(menu.index(label) < menu.index(ordered_labels[index + 1]) for index, label in enumerate(ordered_labels[:-1]))
         assert ">Аккаунт</strong>" not in menu
@@ -1681,7 +1681,7 @@ def test_feature_159_download_and_profile_surface_contract_is_surface_aware() ->
         assert menu.count('aria-disabled="true"') == 0
         assert "disabled" not in menu.replace("<fieldset data-settings-inputs disabled>", "")
         assert f'href="{account_href}"' in menu
-        assert f'href="{settings_href}"' in menu
+        assert f'href="{settings_href}"' not in menu
         assert ('data-graf-app-quit' in menu) is quit_marker
         assert ("Закрыть GRAF" in menu) is quit_marker
         if quit_marker:
@@ -3917,3 +3917,111 @@ def test_deletion_report_shell_renders_metadata_only_lifecycle_truth() -> None:
     assert "external_job_id" not in page
     assert "/Users/" not in page
     assert "SAFE_TRANSCRIPT_TEXT" not in page
+
+
+def test_home_upcoming_meta_avoids_leading_dot_and_preserves_sync_status() -> None:
+    from dataclasses import replace
+
+    start = datetime(2026, 9, 8, 10, 0, tzinfo=UTC)
+    surface = replace(
+        calendar_settings_surface(provider_payloads=[], sources=[]),
+        overview_loaded=True,
+        overview=(
+            cabinet_view_models.UpcomingPreviewItemView(
+                event_id="evt-stale",
+                title="Встреча со ссылкой и устаревшими данными",
+                title_state="available",
+                starts_at=start,
+                ends_at=start + timedelta(minutes=30),
+                source_ids=("src-1",),
+                meeting_link_present=True,
+                open_meeting_available=False,
+                sync_confidence_state="stale",
+            ),
+            cabinet_view_models.UpcomingPreviewItemView(
+                event_id="evt-repeat",
+                title="Повторяющаяся встреча без ссылки",
+                title_state="available",
+                starts_at=start + timedelta(hours=1),
+                ends_at=start + timedelta(hours=1, minutes=30),
+                source_ids=("src-1",),
+                meeting_link_present=False,
+                open_meeting_available=False,
+                sync_confidence_state="updating",
+                series_key="series-1",
+            ),
+        ),
+    )
+    page = render_meeting_list_page(
+        MeetingListResponse(
+            items=[],
+            filters=MeetingFilterState(q=None, status=None, access=None, sort="updated_desc"),
+            generated_at=datetime.now(UTC),
+        ),
+        calendar_surface=surface,
+    )
+    assert "<small>Данные могут быть устаревшими</small>" in page
+    assert "<small> · данные могут быть устаревшими</small>" not in page
+    assert "· без ссылки · обновляется</small>" in page
+
+
+def test_recovery_login_without_active_providers_omits_method_heading_and_keeps_login_link() -> None:
+    page = render_login_page(
+        workspace_id=uuid4(),
+        providers=[],
+        next_path="/settings/account",
+        error="ambiguous_email_recovery_required",
+        recovery_mode=True,
+    )
+    assert "Способ входа" not in page
+    assert 'href="/login?next=%2Fsettings%2Faccount"' in page
+    assert "Вернуться на экран обычного входа" in page
+
+
+def test_billing_usage_approaching_threshold_omits_dangling_or_when_billing_disabled() -> None:
+    from twobrain_rec_server.cabinet.templates import render_template
+
+    common = {
+        "embedded": False,
+        "plan_code": "free",
+        "billing_owner": True,
+        "processing_unlimited": False,
+        "processing_reserved": 0,
+        "processing_used_label": "250 минут",
+        "free_processing_limit_label": "300 минут",
+        "processing_remaining_label": "50 минут",
+        "processing_reset_at_label": "01.01.2027, 00:00 (МСК)",
+        "processing_threshold": "approaching",
+        "storage_used_label": "0 МБ",
+        "storage_reserved_label": "0 МБ",
+        "storage_available_label": "250 МБ",
+        "storage_capacity_label": "250 МБ",
+        "storage_threshold": "normal",
+    }
+    trial_only = render_template(
+        "cabinet/pages/billing_usage_content.html",
+        **common,
+        trial_eligible=True,
+        billing_enabled=False,
+    )
+    assert '>Начать 7 дней бесплатно</a>. Подождать сброса можно без перехода.' in trial_only
+    assert "или  Подождать" not in trial_only
+
+    both = render_template(
+        "cabinet/pages/billing_usage_content.html",
+        **common,
+        trial_eligible=True,
+        billing_enabled=True,
+    )
+    assert (
+        '>Начать 7 дней бесплатно</a> или <a href="/billing">Выбрать «Личный»</a>. '
+        "Подождать сброса можно без перехода."
+    ) in both
+
+    neither = render_template(
+        "cabinet/pages/billing_usage_content.html",
+        **common,
+        trial_eligible=False,
+        billing_enabled=False,
+    )
+    assert "01.01.2027, 00:00 (МСК). Подождать сброса можно без перехода." in neither

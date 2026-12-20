@@ -107,7 +107,7 @@ void testAudioClockFailureDoesNotBlameSystemTime() {
         const auto text = recordingFailureText(ReasonCode::clockDiscontinuity, retained);
         assert(contains(text, L"синхронизац"));
         assert(!contains(text, L"системное время"));
-        assert(contains(text, L"безопасную сводку"));
+        assert(contains(text, L"диагностику"));
         assert(namesNextStep(text));
     }
 }

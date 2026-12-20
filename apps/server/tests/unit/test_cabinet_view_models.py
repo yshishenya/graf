@@ -470,6 +470,9 @@ def test_recording_display_title_uses_app_context_then_generic_fallback() -> Non
 
     assert view_models.recording_display_title(app_context) == "Zoom — 16.06.2026, 08:00 (UTC)"
     assert view_models.recording_display_title(generic) == "Запись 16.06.2026, 08:00 (UTC)"
+    assert view_models.recording_display_title(generic, include_recording_time=False) == "Запись без названия"
+    assert view_models.meeting_list_title(generic, include_recording_time=False) == "Запись"
+    assert view_models.meeting_list_title(app_context, include_recording_time=False) == "Zoom"
 
 
 def test_recording_display_title_preserves_authoritative_user_title() -> None:
@@ -1061,7 +1064,7 @@ def test_previous_recurring_readiness_keeps_current_lineaged_transcript_ready() 
 
 def test_processing_reason_copy_covers_terminal_input_outcomes() -> None:
     assert view_models.reason_label("no_recognizable_speech") == (
-        "MediaScribe обработал запись, но расшифровка не создана: распознаваемая речь не найдена."
+        "Сервис расшифровки обработал запись, но распознаваемая речь не найдена."
     )
     assert (
         view_models.reason_label("invalid_audio_payload")

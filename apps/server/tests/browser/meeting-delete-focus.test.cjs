@@ -18,9 +18,9 @@ const dialog = {
 document.querySelector = selector => selector === '[data-meeting-delete-dialog]' ? dialog : opener;
 vm.runInNewContext(`
   ${section('const modalFocusTargets =', 'const updateSelection =')}
-  ${section('const initMeetingDeleteDialog =', 'const copyBillingText =')}
+  ${section('const initMeetingDeleteDialog =', 'const writeClipboardText =')}
   initMeetingDeleteDialog();
-`, { document, isUsableFocusTarget: () => true });
+`, { document, isUsableFocusTarget: () => true, closeOnBackdropClick: () => {}, restoreMeetingActionFocus: () => {} });
 
 // WebKit may skip buttons in its native Tab order: every transition must be handled.
 for (const [from, shiftKey, to] of [

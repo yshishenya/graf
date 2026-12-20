@@ -1,4 +1,5 @@
 #include "RecordingNoticePresenter.h"
+#include "ShellPalette.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -41,7 +42,7 @@ bool highContrast() {
         (value.dwFlags & HCF_HIGHCONTRASTON);
 }
 
-// Cubic bezier ease-in-out (0.42, 0, 0.58, 1) matching Krisp 3.20.9 slide curve.
+// Cubic bezier ease-in-out (0.42, 0, 0.58, 1) matching clean-room slide curve.
 double easeInOut(double t) {
     t = std::clamp(t, 0.0, 1.0);
     const double u0 = 0.42, u1 = 0.58;
@@ -574,14 +575,23 @@ std::optional<NoticePlacement> RecordingNoticePresenter::place(NoticeRect work, 
 
 #ifdef _WIN32
 namespace {
+constexpr COLORREF toColorRef(graf::windows::ShellColor color) noexcept {
+    return RGB((color.rgb >> 16) & 0xFF, (color.rgb >> 8) & 0xFF, color.rgb & 0xFF);
+}
 COLORREF background(HWND window) {
-    return highContrast() ? GetSysColor(COLOR_WINDOW) : GetPropW(window, kDark) ? RGB(28, 31, 32) : RGB(254, 254, 254);
+    return highContrast() ? GetSysColor(COLOR_WINDOW)
+        : toColorRef(GetPropW(window, kDark) ? graf::windows::ShellNoticePaletteTokens::backgroundDark
+                                             : graf::windows::ShellNoticePaletteTokens::backgroundLight);
 }
 COLORREF foreground(HWND window) {
-    return highContrast() ? GetSysColor(COLOR_WINDOWTEXT) : GetPropW(window, kDark) ? RGB(250, 250, 250) : RGB(31, 31, 31);
+    return highContrast() ? GetSysColor(COLOR_WINDOWTEXT)
+        : toColorRef(GetPropW(window, kDark) ? graf::windows::ShellNoticePaletteTokens::foregroundDark
+                                             : graf::windows::ShellNoticePaletteTokens::foregroundLight);
 }
 COLORREF border(HWND window) {
-    return highContrast() ? GetSysColor(COLOR_WINDOWTEXT) : GetPropW(window, kDark) ? RGB(58, 61, 63) : RGB(223, 226, 230);
+    return highContrast() ? GetSysColor(COLOR_WINDOWTEXT)
+        : toColorRef(GetPropW(window, kDark) ? graf::windows::ShellNoticePaletteTokens::borderDark
+                                             : graf::windows::ShellNoticePaletteTokens::borderLight);
 }
 COLORREF secondaryFill(HWND window) {
     return highContrast() ? GetSysColor(COLOR_BTNFACE) : GetPropW(window, kDark) ? RGB(46, 49, 51) : RGB(239, 241, 244);
@@ -669,10 +679,12 @@ COLORREF serviceGlyphInk(MeetingService service) {
 void paintNoticeIcon(HDC dc, const NoticeContent& content, int x, int y, int size, bool dark, bool hc) {
     const auto s = [size](int v) { return MulDiv(v, size, 28); };
     if (content.kind == NoticeKind::shortRecording) {
-        // Clean-room Krisp-style document silhouette + blue 'i' cutout badge (no square tile).
+        // Clean-room document silhouette + blue 'i' cutout badge (no square tile).
         const COLORREF docFill = hc ? GetSysColor(COLOR_WINDOWTEXT) : dark ? RGB(236, 238, 240) : RGB(56, 62, 70);
         const COLORREF lineInk = hc ? GetSysColor(COLOR_WINDOW) : dark ? RGB(42, 46, 50) : RGB(248, 249, 250);
-        const COLORREF cardBg = hc ? GetSysColor(COLOR_WINDOW) : dark ? RGB(28, 31, 32) : RGB(254, 254, 254);
+        const COLORREF cardBg = hc ? GetSysColor(COLOR_WINDOW)
+            : toColorRef(dark ? graf::windows::ShellNoticePaletteTokens::backgroundDark
+                              : graf::windows::ShellNoticePaletteTokens::backgroundLight);
         auto docBrush = CreateSolidBrush(docFill);
         auto docPen = CreatePen(PS_SOLID, 1, docFill);
         auto oldB = SelectObject(dc, docBrush);
@@ -851,7 +863,7 @@ LRESULT CALLBACK cardProc(HWND window, UINT message, WPARAM wparam, LPARAM lpara
         const auto scale = [dpi](int value) { return MulDiv(value, static_cast<int>(dpi ? dpi : 96), 96); };
         const bool dark = GetPropW(window, kDark) != nullptr;
         const bool hc = highContrast();
-        const COLORREF cardStroke = hc ? GetSysColor(COLOR_WINDOWTEXT) : dark ? RGB(88, 91, 93) : RGB(210, 211, 212);
+        const COLORREF cardStroke = border(window);
         auto brush = CreateSolidBrush(background(window));
         auto pen = CreatePen(PS_SOLID, 1, cardStroke);
         auto oldBrush = SelectObject(dc, brush); auto oldPen = SelectObject(dc, pen);
@@ -889,10 +901,11 @@ LRESULT CALLBACK cardProc(HWND window, UINT message, WPARAM wparam, LPARAM lpara
         const auto cardBg = background(window);
         const auto fill = isClose ? (dark ? RGB(42, 45, 48) : closeFill(window))
             : isGhost ? cardBg
-            : primary ? (hc ? GetSysColor(COLOR_HIGHLIGHT) : RGB(98, 72, 213))
+            : primary ? (hc ? GetSysColor(COLOR_HIGHLIGHT)
+                            : toColorRef(dark ? graf::windows::ShellNoticePaletteTokens::accentDark
+                                              : graf::windows::ShellNoticePaletteTokens::accentLight))
             : secondaryFill(window);
-        const auto strokeColor = hc ? border(window)
-            : isGhost ? (dark ? RGB(88, 91, 93) : RGB(186, 190, 196))
+        const auto strokeColor = (hc || isGhost) ? border(window)
             : (isClose && dark) ? RGB(58, 61, 63)
             : fill;
         const auto ink = primary ? (hc ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(255, 255, 255)) : foreground(window);

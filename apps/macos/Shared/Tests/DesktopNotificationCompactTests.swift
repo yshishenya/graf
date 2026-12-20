@@ -302,7 +302,7 @@ final class DesktopNotificationCompactTests: XCTestCase {
         presenter.present(F277CardTestSupport.prompt(seconds: 7), onAction: { _ in })
         let (view, card) = try F277CardTestSupport.fitted(presenter)
         let checkbox = try F277CardTestSupport.checkbox(view)
-        XCTAssertEqual(checkbox.title, "Запомнить выбор для Zoom")
+        XCTAssertEqual(checkbox.title, "Запомнить выбор")
         XCTAssertEqual(checkbox.state, .off)
         let checkboxBottom = F277CardTestSupport.verticalInterval(checkbox, in: card).bottom
         for button in F277CardTestSupport.actions(view) {

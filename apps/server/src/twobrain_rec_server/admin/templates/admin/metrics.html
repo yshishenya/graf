@@ -43,8 +43,10 @@
             <div><dt>Считается по</dt><dd>{{ admin_label("metric_denominator", metric.denominator) }}</dd></div>
             <div><dt>Источник данных</dt><dd>{{ admin_label("metric_source", metric.source_category) }}</dd></div>
             <div><dt>Актуальность</dt><dd>{{ admin_label("freshness", metric.freshness) }}</dd></div>
-            <div><dt>Период</dt><dd>{{ format_user_datetime(metric.date_window['from'], date_only=True) if metric.date_window['from'] else "нет данных" }} - {{ format_user_datetime(metric.date_window['to'], date_only=True) if metric.date_window['to'] else "нет данных" }}</dd></div>
+            <div><dt>Период</dt><dd>{{ format_user_datetime(metric.date_window['from'], date_only=True) if metric.date_window['from'] else "нет данных" }} — {{ format_user_datetime(metric.date_window['to'], date_only=True) if metric.date_window['to'] else "нет данных" }}</dd></div>
+            {% if metric.drill_down_path and not metric.drill_down_path.startswith('/admin/metrics') %}
             <div><dt>Подробности</dt><dd><a href="{{ metric.drill_down_path }}" aria-label="Открыть подробности: {{ metric.label }}">Открыть</a></dd></div>
+            {% endif %}
           </dl>
         </article>
       {% endfor %}

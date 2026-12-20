@@ -383,7 +383,7 @@
           document.querySelector('#meeting-list-region')?.after(inventoryState);
         }
         inventoryState.textContent = localRecordingState === 'checking'
-          ? 'Локальные записи проверяются. Показано последнее подтверждённое состояние.'
+          ? 'Локальные записи проверяются. Показано последнее подтвержденное состояние.'
           : 'Не удалось подтвердить список локальных записей. Это не означает, что записей нет. Используйте диагностику GRAF.';
       }
       const nextRows = Array.isArray(rows) ? rows : [];

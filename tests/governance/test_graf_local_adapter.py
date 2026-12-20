@@ -518,6 +518,37 @@ def test_pid_ownership_requires_matching_process_start_token(monkeypatch, tmp_pa
     assert adapter._pid_owned(dict(record, start_token="Tue Aug 31 01:02:03 2026")) is False
     assert adapter._pid_owned({"pid": 77, "command": record["command"]}) is False
 
+    # Same UTC instant observed after a timezone offset change stays owned when started_at confirms it.
+    weekdays = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    months = ("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    def format_lstart(stamp: dev_harness.dt.datetime) -> str:
+        return (
+            f"{weekdays[stamp.weekday()]} {months[stamp.month]} {stamp.day:2d} "
+            f"{stamp.hour:02d}:{stamp.minute:02d}:{stamp.second:02d} {stamp.year}"
+        )
+
+    utc_instant = dev_harness.dt.datetime(2026, 12, 13, 19, 59, 21, tzinfo=dev_harness.dt.timezone.utc)
+    local_dt = utc_instant.astimezone()
+    observed_in_current_tz = format_lstart(local_dt)
+    local_offset = local_dt.utcoffset() or dev_harness.dt.timedelta()
+    alt_offset = local_offset + dev_harness.dt.timedelta(hours=-2 if local_offset >= dev_harness.dt.timedelta(hours=12) else 2)
+    alt_token = format_lstart((utc_instant + alt_offset).replace(tzinfo=None))
+    assert alt_token != observed_in_current_tz
+    tz_shifted = {
+        "pid": 77,
+        "command": "/tmp/start-dev.sh",
+        "start_token": alt_token,
+        "started_at": "2026-12-13T19:59:21Z",
+    }
+    monkeypatch.setattr(
+        dev_harness.subprocess,
+        "check_output",
+        lambda command, **_kwargs: tz_shifted["command"] if command[-1] == "command=" else observed_in_current_tz,
+    )
+    assert adapter._pid_owned(tz_shifted) is True
+    assert adapter._pid_owned(dict(tz_shifted, started_at="2026-12-13T18:59:21Z")) is False
+    assert adapter._pid_owned(dict(tz_shifted, started_at="2026-12-13T19:59:21")) is False
+
 
 def test_pid_alive_treats_zombie_as_stopped(monkeypatch, tmp_path):
     adapter = dev_harness.GrafLocalAdapter(tmp_path, tmp_path)

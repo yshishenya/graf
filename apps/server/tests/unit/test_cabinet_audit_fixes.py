@@ -326,7 +326,7 @@ def test_trial_discloses_terms_before_separate_confirmation(page_name):
     for text in (
         "Карта не нужна",
         "Автосписания не будет",
-        "Free",
+        "тариф «Бесплатный»",
         "06.09.2026",
         "13.09.2026",
         "Подтвердить запуск на 7 дней",

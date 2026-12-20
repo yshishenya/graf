@@ -9,15 +9,15 @@
     {% endif %}
     <title>{{ page_title }}</title>
     {% with social_image_filename="graf-summary-landing.png",
-            social_image_alt="Пример итогов встречи и следующих действий в ГРАФ",
+            social_image_alt="Пример итогов встречи и следующих действий в GRAF",
             social_image_width=1600, social_image_height=1000, social_card="summary",
             twitter_image_filename="graf-app-icon-dark-512.png",
-            twitter_image_alt="Знак приложения ГРАФ" %}
+            twitter_image_alt="Знак приложения GRAF" %}
     {% include "public/_meta.html" %}
     {% endwith %}
     <meta
       name="description"
-      content="ГРАФ записывает звонки в любом приложении и готовит расшифровку по спикерам, итоги и следующие действия. 7 дней бесплатно {% if show_windows %}на macOS и Windows (бета){% else %}на macOS{% endif %}."
+      content="GRAF записывает звонки в любом приложении и готовит расшифровку по спикерам, итоги и следующие действия. 7 дней бесплатно {% if show_windows %}на macOS и Windows (бета){% else %}на macOS{% endif %}."
     >
     <meta name="theme-color" content="#090b12">
     <link rel="icon" href="{{ cabinet_static_asset_url('favicon.ico') }}" sizes="any">
@@ -28,7 +28,7 @@
       {
         "@context": "https://schema.org",
         "@type": "WebSite",
-        "name": "ГРАФ",
+        "name": "GRAF",
         "url": {{ canonical_url | tojson }}
       }
     </script>
@@ -36,7 +36,7 @@
       {
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
-        "name": "ГРАФ",
+        "name": "GRAF",
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "{% if show_windows %}macOS 14.5+, Windows 10/11{% else %}macOS 14.5+{% endif %}",
         "description": "Приложение для записи звонков в любом сервисе, расшифровки со спикерами и таймкодами, саммари и следующих действий.",
@@ -65,18 +65,18 @@
         "mainEntity": [
           {
             "@type": "Question",
-            "name": "Насколько точно ГРАФ распознает русскую речь?",
+            "name": "Насколько точно GRAF распознает русскую речь?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Качество зависит от звука, темпа речи и одновременных реплик. Лучше всего ГРАФ работает с чистым звуком и наушниками."
+              "text": "Качество зависит от звука, темпа речи и одновременных реплик. Лучше всего GRAF работает с чистым звуком и наушниками."
             }
           },
           {
             "@type": "Question",
-            "name": "На каких системах работает ГРАФ?",
+            "name": "На каких системах работает GRAF?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "{% if show_windows %}ГРАФ работает на macOS 14.5 и новее (Apple Silicon и Intel), а также доступна бета-версия для Windows 10 и 11 (64-бит) через Microsoft Store.{% else %}ГРАФ работает на macOS 14.5 и новее (Apple Silicon и Intel).{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства."
+              "text": "{% if show_windows %}GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel), а также доступна бета-версия для Windows 10 и 11 (64-бит) через Microsoft Store.{% else %}GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel).{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства."
             }
           },
           {
@@ -89,10 +89,10 @@
           },
           {
             "@type": "Question",
-            "name": "Как ГРАФ использует Google Calendar?",
+            "name": "Как GRAF использует Google Calendar?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "ГРАФ читает список календарей и события только в тех календарях, которые вы выбрали. Это нужно, чтобы показывать ближайшие встречи, напоминать о них и предлагать подходящий контекст для записи. Доступ только для чтения: ГРАФ не создает, не изменяет и не удаляет события. Вы можете отключить календарь от ГРАФ в настройках. Подключение не начинает запись и не подключает ГРАФ к звонку. Доступ для всех пользователей откроется после проверки Google."
+              "text": "GRAF читает список календарей и события только в тех календарях, которые вы выбрали. Это нужно, чтобы показывать ближайшие встречи, напоминать о них и предлагать подходящий контекст для записи. Доступ только для чтения: GRAF не создает, не изменяет и не удаляет события. Вы можете отключить календарь от GRAF в настройках. Подключение не начинает запись и не подключает GRAF к звонку. Доступ для всех пользователей откроется после проверки Google."
             }
           }
         ]
@@ -106,8 +106,8 @@
 
     <header class="site-header" data-header>
       <div class="shell header-inner">
-        <a class="brand" href="#top" aria-label="ГРАФ — на главную">
-          <img src="{{ cabinet_static_asset_url('graf-wordmark-dark@2x.png') }}" alt="ГРАФ">
+        <a class="brand" href="#top" aria-label="GRAF — на главную">
+          <img src="{{ cabinet_static_asset_url('graf-wordmark-dark@2x.png') }}" alt="GRAF">
         </a>
         <nav class="desktop-nav" aria-label="Основная навигация">
           <a href="#for-whom">Для кого</a>
@@ -142,10 +142,10 @@
         <div class="hero-glow hero-glow-two"></div>
         <div class="shell hero-grid">
           <div class="hero-copy reveal">
-            <p class="eyebrow"><span class="eyebrow-dot"></span> ГРАФ · приложение для записи и расшифровки встреч</p>
+            <p class="eyebrow"><span class="eyebrow-dot"></span> GRAF · приложение для записи и расшифровки встреч</p>
             <h1>Записывайте звонки<br /><span>в любом приложении</span></h1>
             <p class="hero-lead">
-              ГРАФ сохранит разговор, разберет его по спикерам и подготовит
+              GRAF сохранит разговор, разберет его по спикерам и подготовит
               краткий итог со следующими действиями
             </p>
             <div class="hero-actions">
@@ -160,18 +160,18 @@
           </div>
 
           {# Иллюстрация, а не снимок экрана: вымышленная встреча, ничего из реальных
-             данных. Структура повторяет настоящий экран встречи ГРАФ: вкладки
+             данных. Структура повторяет настоящий экран встречи GRAF: вкладки
              «Итоги» и «Расшифровка», задачи со ссылкой на источник. #}
           <figure class="hero-product reveal reveal-delay" data-hero-product>
             <div
               class="product-illustration"
               role="img"
-              aria-label="Иллюстрация окна ГРАФ с готовой встречей «Планирование запуска». Вверху вкладки «Итоги» и «Расшифровка», открыты итоги: короткий вывод и три следующих действия, у каждого есть время реплики-источника. Ниже реплики трех спикеров с таймкодами. Все названия, реплики и задачи вымышлены."
+              aria-label="Иллюстрация окна GRAF с готовой встречей «Планирование запуска». Вверху вкладки «Итоги» и «Расшифровка», открыты итоги: короткий вывод и три следующих действия, у каждого есть время реплики-источника. Ниже реплики трех спикеров с таймкодами. Все названия, реплики и задачи вымышлены."
             >
               <div class="illustration-window">
                 <div class="illustration-bar">
                   <span class="illustration-dots"><i></i><i></i><i></i></span>
-                  <span class="illustration-bar-title">ГРАФ</span>
+                  <span class="illustration-bar-title">GRAF</span>
                 </div>
                 <div class="illustration-body">
                   <p class="illustration-kicker">Мои встречи</p>
@@ -210,7 +210,7 @@
         </div>
 
         <div class="shell hero-benefits-row">
-          <aside class="hero-benefit-panel reveal" aria-label="Ключевые преимущества ГРАФ">
+          <aside class="hero-benefit-panel reveal" aria-label="Ключевые преимущества GRAF">
             <ol class="hero-benefits">
               <li><span>01</span><p><b>Без ботов</b><br />и приглашений</p></li>
               <li><span>02</span><p><b>Без VPN</b><br />оплата в рублях</p></li>
@@ -272,12 +272,12 @@
         <div class="shell">
           <div class="section-heading reveal">
             <p class="eyebrow">Как работает</p>
-            <h2>ГРАФ встраивается<br /><span>в ваш рабочий ритм</span></h2>
+            <h2>GRAF встраивается<br /><span>в ваш рабочий ритм</span></h2>
             <p>От первой фразы в разговоре — до письма с планом действий по итогам</p>
           </div>
 
           <div class="walkthrough reveal" data-product-tabs>
-            <div class="walkthrough-tabs" role="tablist" aria-label="Этапы работы ГРАФ">
+            <div class="walkthrough-tabs" role="tablist" aria-label="Этапы работы GRAF">
               <button class="active" type="button" role="tab" id="tab-record" aria-selected="true" aria-controls="panel-record" tabindex="0" data-tab="recording"><span>01</span> Запись</button>
               <button type="button" role="tab" id="tab-transcript" aria-selected="false" aria-controls="panel-transcript" tabindex="-1" data-tab="transcript"><span>02</span> Расшифровка</button>
               <button type="button" role="tab" id="tab-summary" aria-selected="false" aria-controls="panel-summary" tabindex="-1" data-tab="outcomes"><span>03</span> Итоги и действия</button>
@@ -287,12 +287,12 @@
               <div class="walkthrough-copy">
                 <span class="step-number">01</span>
                 <h3>Запустите запись</h3>
-                <p>Установите ГРАФ один раз — подключать сервисы звонков и разбираться со сложными настройками не нужно. Откройте любое приложение и нажмите кнопку записи; бот не появится среди участников.</p>
+                <p>Установите GRAF один раз — подключать сервисы звонков и разбираться со сложными настройками не нужно. Откройте любое приложение и нажмите кнопку записи; бот не появится среди участников.</p>
               </div>
               <div class="shot-placeholder product-shot shot-record">
                 <img
                   src="{{ public_static_asset_url('graf-recording-landing.png') }}"
-                  alt="Экран ГРАФ во время записи встречи"
+                  alt="Экран GRAF во время записи встречи"
                   loading="lazy"
                   decoding="async"
                 />
@@ -303,7 +303,7 @@
               <div class="walkthrough-copy">
                 <span class="step-number">02</span>
                 <h3>Читайте, а не переслушивайте</h3>
-                <p>ГРАФ разделит реплики по спикерам и добавит таймкоды. Нажмите на нужный момент, чтобы проверить итог по исходной реплике.</p>
+                <p>GRAF разделит реплики по спикерам и добавит таймкоды. Нажмите на нужный момент, чтобы проверить итог по исходной реплике.</p>
               </div>
               <div class="shot-placeholder product-shot shot-transcript">
                 <picture>
@@ -313,7 +313,7 @@
                   />
                   <img
                     src="{{ public_static_asset_url('graf-transcript-landing.png') }}"
-                    alt="Экран ГРАФ: три спикера, крупные таймкоды, подсвеченная реплика и дорожки разговора"
+                    alt="Экран GRAF: три спикера, крупные таймкоды, подсвеченная реплика и дорожки разговора"
                     width="1600"
                     height="1000"
                     loading="lazy"
@@ -327,12 +327,12 @@
               <div class="walkthrough-copy">
                 <span class="step-number">03</span>
                 <h3>Получите итог и план действий</h3>
-                <p>ГРАФ соберет суть разговора и задачи с ответственными. Каждый вывод и действие можно сверить с исходной репликой.</p>
+                <p>GRAF соберет суть разговора и задачи с ответственными. Каждый вывод и действие можно сверить с исходной репликой.</p>
               </div>
               <div class="shot-placeholder product-shot shot-result">
                 <img
                   src="{{ public_static_asset_url('graf-summary-landing.png') }}"
-                  alt="Экран ГРАФ с итогами встречи и следующими действиями"
+                  alt="Экран GRAF с итогами встречи и следующими действиями"
                   loading="lazy"
                   decoding="async"
                 />
@@ -348,7 +348,7 @@
           <div class="section-heading reveal">
             <p class="eyebrow eyebrow-violet">Подписка</p>
             <h2>Записи и расшифровки<br />до 4 часов на встречу</h2>
-            <p>Попробуйте ГРАФ в своей работе — карта для пробного периода не нужна</p>
+            <p>Попробуйте GRAF в своей работе — карта для пробного периода не нужна</p>
             <div class="billing-toggle" role="group" aria-label="Период оплаты">
               <button type="button" aria-pressed="false" data-period="month" data-price="{{ public_offer.monthly_label }}" data-price-period="в месяц" data-price-note="Оплата раз в месяц">1 месяц</button>
               <button class="active" type="button" aria-pressed="true" data-period="year" data-price="{{ public_offer.annual_label }}" data-price-period="в год" data-price-note="≈ {{ public_offer.annual_monthly_equivalent_label }} в месяц · экономия {{ public_offer.annual_saving_label }}">1 год <span>{{ public_offer.annual_saving_label }} экономии</span></button>
@@ -358,14 +358,14 @@
             </noscript>
           </div>
           <article class="price-card reveal reveal-delay">
-            <div class="price-top"><span>ГРАФ</span><b>7 дней бесплатно</b></div>
+            <div class="price-top"><span>GRAF</span><b>7 дней бесплатно</b></div>
             <div class="price" aria-live="polite">
               <strong data-price-value>{{ public_offer.annual_label }}</strong>
               <span data-price-period-value>в год</span>
               <small data-price-note-value>≈ {{ public_offer.annual_monthly_equivalent_label }} в месяц · экономия {{ public_offer.annual_saving_label }}</small>
             </div>
             {% if not public_offer.sale_ready %}
-            <p class="price-notice" role="note"><strong>Оплата временно недоступна.</strong> Скачать ГРАФ и пользоваться пробным периодом можно уже сейчас.</p>
+            <p class="price-notice" role="note"><strong>Оплата временно недоступна.</strong> Скачать GRAF и пользоваться пробным периодом можно уже сейчас.</p>
             {% endif %}
             <ul>
               <li>Запись и расшифровка — до 4 часов на одну встречу</li>
@@ -389,14 +389,14 @@
             <h2>Коротко о важном</h2>
           </div>
           <div class="faq-list reveal reveal-delay">
-            <details data-faq-id="recognition"><summary>Насколько точно ГРАФ распознает русскую речь?<span>+</span></summary><p>Качество зависит от звука, темпа речи и одновременных реплик. Лучше всего ГРАФ работает с чистым звуком и наушниками.</p></details>
-            <details data-faq-id="calling_apps"><summary>С какими сервисами звонков работает ГРАФ?<span>+</span></summary><p>ГРАФ записывает системный звук и ваш микрофон {% if show_windows %}на Mac и в бета-версии для Windows{% else %}на Mac{% endif %}, поэтому отдельные интеграции и бот в звонке не нужны. Совместимость конкретного приложения зависит от того, разрешает ли система захват его системного звука.</p></details>
-            <details data-faq-id="upload"><summary>Можно ли загрузить готовую запись?<span>+</span></summary><p>Да. Загрузите готовое аудио или видео — ГРАФ подготовит расшифровку и обработает встречу так же, как запись из приложения.</p></details>
-            <details data-faq-id="results"><summary>Что можно сделать с результатами встречи?<span>+</span></summary><p>ГРАФ подготовит расшифровку по спикерам с таймкодами, краткий итог, принятые решения и следующие действия. Запись и результаты можно экспортировать и открыть для совместной работы.</p></details>
-            <details data-faq-id="platforms"><summary>На каких системах работает ГРАФ?<span>+</span></summary><p>{% if show_windows %}ГРАФ работает на macOS 14.5 и новее (Apple Silicon и Intel), а также доступна бета-версия для Windows 10 и 11 (64-бит) через Microsoft Store.{% else %}ГРАФ работает на macOS 14.5 и новее (Apple Silicon и Intel).{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства.</p></details>
+            <details data-faq-id="recognition"><summary>Насколько точно GRAF распознает русскую речь?<span>+</span></summary><p>Качество зависит от звука, темпа речи и одновременных реплик. Лучше всего GRAF работает с чистым звуком и наушниками.</p></details>
+            <details data-faq-id="calling_apps"><summary>С какими сервисами звонков работает GRAF?<span>+</span></summary><p>GRAF записывает системный звук и ваш микрофон {% if show_windows %}на Mac и в бета-версии для Windows{% else %}на Mac{% endif %}, поэтому отдельные интеграции и бот в звонке не нужны. Совместимость конкретного приложения зависит от того, разрешает ли система захват его системного звука.</p></details>
+            <details data-faq-id="upload"><summary>Можно ли загрузить готовую запись?<span>+</span></summary><p>Да. Загрузите готовое аудио или видео — GRAF подготовит расшифровку и обработает встречу так же, как запись из приложения.</p></details>
+            <details data-faq-id="results"><summary>Что можно сделать с результатами встречи?<span>+</span></summary><p>GRAF подготовит расшифровку по спикерам с таймкодами, краткий итог, принятые решения и следующие действия. Запись и результаты можно экспортировать и открыть для совместной работы.</p></details>
+            <details data-faq-id="platforms"><summary>На каких системах работает GRAF?<span>+</span></summary><p>{% if show_windows %}GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel), а также доступна бета-версия для Windows 10 и 11 (64-бит) через Microsoft Store.{% else %}GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel).{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства.</p></details>
             <details data-faq-id="offline"><summary>Нужен ли интернет во время звонка?<span>+</span></summary><p>Нет. Запись работает без интернета. Когда соединение появится, сохраненный разговор можно отправить на транскрибацию.</p></details>
-            <details data-faq-id="storage"><summary>Где хранятся записи?<span>+</span></summary><p>Записи хранятся в инфраструктуре ГРАФ в пределах места, включенного в ваш план. Актуальный объем виден в приложении; доступные объемы и точная доплата показываются до покупки в разделе «Хранилище».</p></details>
-            <details data-faq-id="google_calendar"><summary>Как ГРАФ использует Google Calendar?<span>+</span></summary><p>ГРАФ читает список календарей и события только в тех календарях, которые вы выбрали. Это нужно, чтобы показывать ближайшие встречи, напоминать о них и предлагать подходящий контекст для записи. Доступ только для чтения: ГРАФ не создает, не изменяет и не удаляет события. Вы можете отключить календарь от ГРАФ в настройках. Подключение не начинает запись и не подключает ГРАФ к звонку. Доступ для всех пользователей откроется после проверки Google. <a href="/privacy">Подробнее о работе с данными</a>.</p></details>
+            <details data-faq-id="storage"><summary>Где хранятся записи?<span>+</span></summary><p>Записи хранятся в инфраструктуре GRAF в пределах места, включенного в ваш план. Актуальный объем виден в приложении; доступные объемы и точная доплата показываются до покупки в разделе «Тариф и оплата».</p></details>
+            <details data-faq-id="google_calendar"><summary>Как GRAF использует Google Calendar?<span>+</span></summary><p>GRAF читает события только в тех календарях, которые вы выбрали, чтобы показывать ближайшие встречи, напоминать о них и предлагать контекст для записи. Доступ только для чтения: GRAF не создает, не изменяет и не удаляет события.</p><p>Вы можете отключить календарь от GRAF в настройках. Подключение не начинает запись и не подключает GRAF к звонку. Доступ для всех пользователей откроется после проверки Google. <a href="/privacy">Подробнее о работе с данными</a>.</p></details>
           </div>
         </div>
       </section>
@@ -405,8 +405,8 @@
         <div class="shell closing-inner reveal">
           <img src="{{ cabinet_static_asset_url('graf-icon@2x.png') }}" alt="">
           <p class="eyebrow">Попробуйте на своей следующей встрече</p>
-          <h2>Будьте в разговоре<br /><span>ГРАФ сделает остальное</span></h2>
-          <p>Установите ГРАФ и начните проводить звонки без заметок и ручной сборки итогов</p>
+          <h2>Будьте в разговоре<br /><span>GRAF сделает остальное</span></h2>
+          <p>Установите GRAF и начните проводить звонки без заметок и ручной сборки итогов</p>
           <a class="button button-primary button-large" href="/download" data-analytics-cta="final_download" data-analytics-target="download_page">Скачать — 7 дней бесплатно</a>
           <small>macOS 14.5+{% if show_windows %} · Windows 10/11 (бета){% endif %} · работает без VPN</small>
         </div>
@@ -415,7 +415,7 @@
 
     <footer class="site-footer">
       <div class="shell footer-grid">
-        <a class="brand" href="#top"><img src="{{ cabinet_static_asset_url('graf-wordmark-dark@2x.png') }}" alt="ГРАФ"></a>
+        <a class="brand" href="#top"><img src="{{ cabinet_static_asset_url('graf-wordmark-dark@2x.png') }}" alt="GRAF"></a>
         <p>Запись и расшифровка встреч<br />в любом сервисе звонков.</p>
         <div class="footer-links">
           <a href="/guides">Руководства</a>
@@ -441,7 +441,7 @@
           {% endif %}
         </div>
       </div>
-      <div class="shell footer-bottom"><span>© 2026 ГРАФ</span><span>Сделано для разговоров, которые двигают работу</span></div>
+      <div class="shell footer-bottom"><span>© 2026 GRAF</span><span>Сделано для разговоров, которые двигают работу</span></div>
     </footer>
     {% set suppress_analytics_footer = true %}
     {% include "public/_analytics.html" %}

@@ -378,13 +378,13 @@ def test_desktop_meetings_page_accepts_owner_session_cookie_without_legacy_heade
     assert response.status_code == 200
     assert "desktop-embedded" in response.text
     assert 'class="sidebar-logout"' in response.text
-    assert 'action="/desktop/meetings"' in response.text
+    assert 'action="/logout"' in response.text
     assert 'name="next" value="/login?next=/desktop/meetings"' in response.text
     assert "Мои встречи" in response.text
     assert "missing_auth_context" not in response.text
 
 
-def test_embedded_logout_uses_allowed_meetings_post_route(client) -> None:
+def test_embedded_logout_uses_canonical_logout_route(client) -> None:
     seed_cabinet_meetings(client)
     session = client.portal.call(_seed_owner_review_session, client)
     csrf_token = issue_csrf_token(
@@ -394,7 +394,7 @@ def test_embedded_logout_uses_allowed_meetings_post_route(client) -> None:
     client.cookies.set(AUTH_SESSION_COOKIE_NAME, OWNER_REVIEW_TEST_TOKEN)
 
     response = client.post(
-        "/desktop/meetings",
+        "/logout",
         data={"csrf_token": csrf_token, "next": "/login?next=/desktop/meetings"},
         follow_redirects=False,
     )
@@ -2703,7 +2703,8 @@ def test_desktop_billing_page_renders_embedded_shell_with_validated_session(clie
 
     assert response.status_code == 200
     assert 'data-surface-mode="desktop_embedded"' in response.text
-    assert 'href="/desktop/settings"' in response.text
+    assert 'href="/desktop/settings/account"' in response.text
+    assert 'href="/desktop/meetings"' in response.text
     assert "legacy_header_auth_disabled" not in response.text
 
 
@@ -3149,7 +3150,7 @@ def test_billing_handoff_rechecks_source_and_does_not_issue_session(client, tmp_
     client.portal.call(verify)
 
 
-@pytest.mark.parametrize('logout_path', ('/logout', '/desktop/meetings'))
+@pytest.mark.parametrize("logout_path", ("/logout",))
 def test_logout_preserves_last_activity_for_session_device_and_binding(client, logout_path):
     session = client.portal.call(_seed_owner_review_session, client)
     last_activity = datetime.now(UTC) - timedelta(minutes=20)

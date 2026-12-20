@@ -3,7 +3,7 @@
   <section class="auth-panel" aria-label="Регистрация">
     <div class="auth-brand-lockup">
       <picture class="brand-wordmark brand-wordmark--auth">
-        <img class="brand-wordmark__image" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" alt="ГРАФ">
+        <img class="brand-wordmark__image" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" alt="GRAF">
       </picture>
     </div>
     <div>
@@ -17,8 +17,8 @@
       <a class="email-mode-trigger" href="{{ signup_href }}">Продолжить другим способом</a>
       {% if error_message and workspace_configured and active_providers %}
       {{ providers_ui.active_list(active_providers) }}
-      {% endif %}
       <div class="auth-divider">или</div>
+      {% endif %}
       <form class="auth-form signup-email-form" action="/sign-up/email/start" method="post">
         <label>
           Рабочая почта
@@ -34,7 +34,9 @@
       {% if active_providers %}{{ providers_ui.active_list(active_providers) }}{% endif %}
       {{ providers_ui.planned_list(planned_providers) }}
       {% endif %}
+      {% if workspace_configured and active_providers %}
       <div class="auth-divider">или</div>
+      {% endif %}
       <a class="email-mode-trigger" href="{{ signup_email_href }}">
         <span class="provider-mark">@</span><span>Рабочая почта</span>
       </a>

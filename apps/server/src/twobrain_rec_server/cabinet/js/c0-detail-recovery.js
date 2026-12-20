@@ -1,4 +1,6 @@
   const stopPlaybackRecoveryPolling = () => {
+    playbackRecoveryAbort?.abort();
+    playbackRecoveryAbort = null;
     if (!playbackRecoveryTimer) return;
     window.clearInterval(playbackRecoveryTimer);
     playbackRecoveryTimer = null;
@@ -192,6 +194,7 @@
     detailPlayback(detail)?.querySelector("[data-playback-recovery-copy]")?.remove();
   };
 
+  let playbackRecoveryAbort = null;
   const refreshPlaybackRecovery = async () => {
     const detail = document.querySelector("[data-playback-poll-url]");
     if (!detail || detail.dataset.playbackPollActive !== "true" || playbackRecoveryRequest) return;
@@ -201,26 +204,40 @@
     const isCurrentDetail = () => detail.isConnected
       && document.querySelector('main[data-meeting-id]') === detail
       && detail.dataset.meetingId === meetingId;
-    playbackRecoveryRequest = fetch(pollUrl, {
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    playbackRecoveryAbort = controller;
+    let timedOut = false;
+    const timeout = controller ? window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 12000) : null;
+    const request = (playbackRecoveryRequest = fetch(pollUrl, {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
+      ...(controller ? { signal: controller.signal } : {}),
       headers: {
         "HX-Request": "true",
         ...(detail.dataset.cabinetEmbedded === "true" ? { "X-GRAF-Client": "desktop" } : {}),
       }
-    });
+    }));
+    const abortedAfterStart = () => {
+      if (!isCurrentDetail()) return true;
+      if (!controller?.signal?.aborted) return false;
+      if (timedOut) showPlaybackRecoveryNotice(detail);
+      return true;
+    };
     try {
-      const response = await playbackRecoveryRequest;
-      if (!isCurrentDetail()) return;
+      const response = await request;
+      if (abortedAfterStart()) return;
       if (await recoverMeetingDetailFromResponse(response)) return;
-      if (!isCurrentDetail()) return;
+      if (abortedAfterStart()) return;
       if (!response.ok) {
         showPlaybackRecoveryNotice(detail);
         return;
       }
       const responseText = await response.text();
-      if (!isCurrentDetail()) return;
+      if (abortedAfterStart()) return;
       const documentFragment = new DOMParser().parseFromString(responseText, "text/html");
       const nextDetail = documentFragment.querySelector("[data-playback-poll-url]");
       const currentPlayback = detailPlayback(detail);
@@ -234,8 +251,6 @@
         showPlaybackRecoveryNotice(detail);
         return;
       }
-      clearPlaybackRecoveryNotice(detail);
-      detail.dataset.playbackPollActive = nextDetail.dataset.playbackPollActive || "false";
       const recoverySignature = (node) => {
         // The native-only action is reconciled separately from the server fragment.
         const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
@@ -265,6 +280,26 @@
         return copy.innerHTML;
       };
       const transcriptChanged = transcriptMarkup(currentTranscript) !== transcriptMarkup(nextTranscript);
+      const playbackWillReplace = playbackChanged && (
+        !currentPlayback.querySelector("[data-playback-player]")
+        || !nextPlayback.querySelector("[data-playback-player]")
+        || !currentPlayback.dataset.meetingId
+        || !currentPlayback.dataset.mediaRevisionId
+        || ["meetingId", "workspaceId", "mediaRevisionId", "sourceMode"].some(
+          (key) => currentPlayback.dataset[key] !== nextPlayback.dataset[key]
+        )
+      );
+      const blockingDialogSelector = playbackWillReplace
+        ? "dialog[open]"
+        : "dialog[open]:not([data-timeline-interval-dialog])";
+      const blockingForm = (playbackWillReplace || transcriptChanged) && Boolean(
+        detail.querySelector?.("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])")
+        || (playbackWillReplace && currentPlayback.querySelector?.("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden]), .playback-comment-editor"))
+        || (typeof document !== "undefined" && document.querySelector?.(blockingDialogSelector))
+      );
+      if (blockingForm) return;
+      clearPlaybackRecoveryNotice(detail);
+      detail.dataset.playbackPollActive = nextDetail.dataset.playbackPollActive || "false";
       currentPlayback.dataset.playbackReason = nextPlayback.dataset.playbackReason || "";
       if (currentLiveStatus && nextLiveStatus && currentLiveStatus.textContent !== nextLiveStatus.textContent) {
         currentLiveStatus.textContent = nextLiveStatus.textContent || "";
@@ -286,12 +321,14 @@
       initSpeakerTimelineResize();
       initSpeakerNameForms();
       initPlaybackRecoveryPolling();
-    } catch {
-      if (!isCurrentDetail()) return;
+    } catch (error) {
+      if ((!timedOut && (controller?.signal?.aborted || error?.name === "AbortError")) || !isCurrentDetail()) return;
       showPlaybackRecoveryNotice(detail);
       return;
     } finally {
-      playbackRecoveryRequest = null;
+      if (timeout !== null) window.clearTimeout(timeout);
+      if (playbackRecoveryAbort === controller) playbackRecoveryAbort = null;
+      if (playbackRecoveryRequest === request) playbackRecoveryRequest = null;
     }
   };
 
@@ -398,9 +435,17 @@
     }
     if (document.body.dataset.playbackRecoveryListeners !== "true") {
       document.body.dataset.playbackRecoveryListeners = "true";
-      window.addEventListener("online", refreshPlaybackRecovery);
+      window.addEventListener("online", () => {
+        if (!document.hidden) void refreshPlaybackRecovery();
+      });
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) refreshPlaybackRecovery();
+        if (document.hidden) {
+          playbackRecoveryAbort?.abort();
+          playbackRecoveryAbort = null;
+          playbackRecoveryRequest = null;
+        } else {
+          refreshPlaybackRecovery();
+        }
       });
     }
   };

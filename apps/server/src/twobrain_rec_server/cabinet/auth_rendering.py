@@ -172,6 +172,7 @@ def render_login_page(
         next_path=safe_next,
         billing_return_path=_billing_return_for_auth(safe_next),
         signup_href=f"/sign-up?{urlencode({'next': safe_next})}",
+        login_href=f"/login?{urlencode({'next': safe_next})}",
         invitation_flow=invitation_flow,
         recovery_mode=recovery_mode,
         embedded=embedded,

@@ -505,7 +505,7 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
     }
 
     private func isLoginRoute(_ components: [String]) -> Bool {
-        components.first == "login"
+        components.first == "login" || components == ["logout"]
     }
 
     private func isSignupRoute(_ components: [String]) -> Bool {

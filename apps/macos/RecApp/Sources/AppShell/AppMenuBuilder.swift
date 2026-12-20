@@ -71,12 +71,6 @@ enum AppMenuBuilder {
         )
         addItem(
             to: appMenu,
-            title: "Меню GRAF",
-            action: #selector(AppLifecycleDelegate.openGrafMenu(_:)),
-            target: zoomTarget
-        )
-        addItem(
-            to: appMenu,
             title: "Перейти к уведомлению",
             action: #selector(AppLifecycleDelegate.focusNotification(_:)),
             target: zoomTarget,
@@ -105,7 +99,7 @@ enum AppMenuBuilder {
         appMenu.addItem(.separator())
         addItem(
             to: appMenu,
-            title: "Выйти из \(displayName)",
+            title: "Закрыть \(displayName)",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )

@@ -424,7 +424,7 @@ void testUpdateDetailIsPlainLanguage() {
     }
     // Когда установить из приложения нельзя, человеку говорят, что делать, а не к кому обращаться.
     const auto manual = appUpdateDetail(AppUpdateResult{AppUpdateState::unavailable, AppUpdateReason::noApprovedRelease});
-    assert(manual.find(L"пока нельзя") != std::wstring::npos && manual.find(L"установите") != std::wstring::npos);
+    assert(manual.find(L"пока нельзя") != std::wstring::npos && manual.find(L"Обновите GRAF вручную") != std::wstring::npos);
     // Доступное обновление не обещает кнопку, которой может не быть.
     const auto available = appUpdateDetail(AppUpdateResult{AppUpdateState::available});
     assert(available.find(L"Доступна новая версия") != std::wstring::npos);

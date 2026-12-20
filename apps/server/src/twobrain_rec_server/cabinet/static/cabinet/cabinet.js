@@ -565,7 +565,7 @@
           document.querySelector('#meeting-list-region')?.after(inventoryState);
         }
         inventoryState.textContent = localRecordingState === 'checking'
-          ? 'Локальные записи проверяются. Показано последнее подтверждённое состояние.'
+          ? 'Локальные записи проверяются. Показано последнее подтвержденное состояние.'
           : 'Не удалось подтвердить список локальных записей. Это не означает, что записей нет. Используйте диагностику GRAF.';
       }
       const nextRows = Array.isArray(rows) ? rows : [];
@@ -1840,17 +1840,54 @@
     document.querySelectorAll("[data-filter-disclosure], [data-sort-disclosure]").forEach((details) => {
       if (details.dataset.disclosureReady === "true") return;
       details.dataset.disclosureReady = "true";
+      let keyboardBrowsing = false;
       details.addEventListener("toggle", () => {
-        if (!details.open) return;
+        if (!details.open) {
+          keyboardBrowsing = false;
+          return;
+        }
         document.querySelectorAll("[data-filter-disclosure], [data-sort-disclosure]").forEach((peer) => {
           if (peer !== details) peer.open = false;
         });
       });
+      if (details.hasAttribute("data-sort-disclosure")) {
+        details.addEventListener("pointerdown", () => {
+          keyboardBrowsing = false;
+        });
+        details.addEventListener("focusout", () => {
+          keyboardBrowsing = false;
+        });
+        details.addEventListener("keydown", (event) => {
+          if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)
+            || (event.key.length === 1 && event.key !== " " && !event.metaKey && !event.ctrlKey && !event.altKey)) {
+            keyboardBrowsing = true;
+          } else if (event.key === "Enter" || event.key === " ") {
+            if (event.key === "Enter" && keyboardBrowsing && details.open && event.target instanceof HTMLSelectElement) {
+              const hadFocus = details.contains(document.activeElement);
+              details.open = false;
+              if (hadFocus) details.querySelector("summary")?.focus({ preventScroll: true });
+            }
+            keyboardBrowsing = false;
+          }
+        });
+        details.addEventListener("keyup", (event) => {
+          if (event.key === "Enter" || event.key === "Tab") {
+            keyboardBrowsing = false;
+          }
+        });
+        details.addEventListener("change", (event) => {
+          if (keyboardBrowsing && event.target instanceof HTMLSelectElement) return;
+          keyboardBrowsing = false;
+          const hadFocus = details.contains(document.activeElement);
+          details.open = false;
+          if (hadFocus) details.querySelector("summary")?.focus({ preventScroll: true });
+        });
+      }
     });
     if (document.body.dataset.listDisclosureDismissReady !== "true") {
       document.body.dataset.listDisclosureDismissReady = "true";
       document.body.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape") return;
+        if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
         const details = event.target instanceof Element
           ? event.target.closest("[data-filter-disclosure], [data-sort-disclosure]")
           : null;
@@ -1860,8 +1897,10 @@
         if (!openDisclosure) return;
         // Mark the key as handled so the sidebar does not fold on the same press.
         event.preventDefault();
+        event.stopPropagation();
+        const hadFocus = openDisclosure.contains(document.activeElement);
         openDisclosure.open = false;
-        openDisclosure.querySelector("summary")?.focus({ preventScroll: true });
+        if (hadFocus) openDisclosure.querySelector("summary")?.focus({ preventScroll: true });
       });
       document.body.addEventListener("click", (event) => {
         if (!(event.target instanceof Element)) return;
@@ -2802,7 +2841,7 @@
     mediascribe_validation_failed: "Сервис транскрипции отклонил файл: проверьте формат и повторите обработку.",
     mediascribe_payload_too_large: "Файл записи превышает допустимый размер.",
     mediascribe_auth_failed: "Сервис транскрипции отклонил доступ; повторить можно после проверки настройки сервера.",
-    mediascribe_malformed_response: "Сервис транскрипции вернул некорректный ответ. Повторите обработку; если ошибка повторится, обратитесь к оператору.",
+    mediascribe_malformed_response: "Сервис транскрипции вернул некорректный ответ. Повторите обработку; если ошибка повторится, напишите в поддержку.",
   };
 
   const processingRecoveryCopy = (projection, transcriptReady, replacementPublished = false) => {
@@ -2968,7 +3007,7 @@
         return {
           state: "retryable",
           title: "Результат еще не подтвержден",
-          copy: reasonCopy || "MediaScribe не сообщил об ошибке. Автоматическое ожидание остановлено; проверьте обработку вручную.",
+          copy: reasonCopy || "Сервис расшифровки не сообщил об ошибке. Автоматическое ожидание остановлено; проверьте обработку вручную.",
           canCheck: projection?.manual_action === "check_now" && !inFlight,
           canStartNewAttempt: false,
           showRefresh: true,
@@ -3296,6 +3335,48 @@
         retryFragmentRefresh();
         return false;
       }
+      const refreshTouchesPlayback = Boolean(
+        currentPlayback && nextPlayback && (refreshReplacement || refreshTranscript || sharedVersionChanged)
+      );
+      const playbackContentWillReplace = Boolean(
+        refreshTouchesPlayback && (
+          refreshReplacement
+          || (typeof currentPlayback.querySelector === "function" && !currentPlayback.querySelector("[data-playback-player]"))
+          || (typeof nextPlayback.querySelector === "function" && !nextPlayback.querySelector("[data-playback-player]"))
+          || !currentPlayback.dataset?.meetingId
+          || !currentPlayback.dataset?.mediaRevisionId
+          || ["meetingId", "workspaceId", "mediaRevisionId", "sourceMode"].some(
+            (key) => currentPlayback.dataset?.[key] !== nextPlayback.dataset?.[key]
+          )
+        )
+      );
+      const activeCommentDraft = playbackContentWillReplace
+        && typeof currentPlayback.querySelector === "function"
+        && Boolean(currentPlayback.querySelector(".playback-comment-editor, .playback-comments textarea"));
+      const blockingDialogSelector = playbackContentWillReplace
+        ? "dialog[open]"
+        : "dialog[open]:not([data-timeline-interval-dialog])";
+      const busyDialogOrForm = Boolean(
+        (typeof detail.querySelector === "function"
+          && detail.querySelector("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])"))
+        || (refreshTouchesPlayback
+          && typeof currentPlayback.querySelector === "function"
+          && currentPlayback.querySelector("[data-speaker-inline-form], [data-speaker-name-form]:not([hidden])"))
+        || activeCommentDraft
+        || (typeof document !== "undefined"
+          && typeof document.querySelector === "function"
+          && document.querySelector(blockingDialogSelector))
+      );
+      if (busyDialogOrForm) {
+        updateSharedLinkPosition(detail);
+        retryFragmentRefresh();
+        return false;
+      }
+      if (titleEditorActive() && !meetingTitleEditor.refreshDetail(nextDetail)) {
+        updateSharedLinkPosition(detail);
+        retryFragmentRefresh();
+        return false;
+      }
       releaseRefreshClaim();
       stopProcessingRecoveryCountdown();
       stopProcessingRecoveryPolling();
@@ -3309,13 +3390,7 @@
         currentPlayback.querySelector("audio")?.pause();
         currentPlayback.replaceWith(nextPlayback);
       }
-      if (titleEditorActive()) {
-        if (!meetingTitleEditor.refreshDetail(nextDetail)) {
-          updateSharedLinkPosition(detail);
-          retryFragmentRefresh();
-          return false;
-        }
-      } else detail.replaceWith(nextDetail);
+      if (!titleEditorActive()) detail.replaceWith(nextDetail);
       updateSharedLinkPosition(detail, nextDetail);
       window.setTimeout(() => {
         initCabinet();
@@ -5046,6 +5121,8 @@
       const requestTemplateVariant = async (template) => {
         if (!template?.key || !meetingId) return;
         const generation = ++candidateRequestGeneration;
+        candidateRequestInFlightGeneration = generation;
+        setBusy(true);
         try {
           const response = await fetch(
             `/api/v1/cabinet/meetings/${meetingId}/summaries/${encodeURIComponent(template.key)}`,
@@ -5060,6 +5137,8 @@
               && (!payload?.catalog_entry || payload.catalog_entry.result_state === "ready")
             ) {
               activeTemplate = template;
+              if (candidateRequestInFlightGeneration === generation) candidateRequestInFlightGeneration = null;
+              setBusy(false);
               reloadAfterSummaryChange(template);
               return;
             }
@@ -5386,6 +5465,8 @@
         if(["error","conflict"].includes(state)){const retry=document.createElement("button");retry.type="button";retry.className="button quiet";retry.textContent=state==="conflict"?"Применить мой выбор":"Повторить";retry.onclick=()=>queue.retry(state==="conflict");element.append(" ",retry);window.GRAFSettings.offerRemote(element,queue,state);}
       };
       let returnFocus = null;
+      let returnFocusTemplateId = null;
+      let closingDialog = false;
       let canManageDefault = false;
       const setStatus = (message) => { if (status) status.textContent = message; };
       const setError = (message = "") => {
@@ -5402,13 +5483,37 @@
         const payload = response.status === 204 ? null : await response.json();
         return payload;
       };
-      const closeDialog = async () => {
-        if(editingTemplate && !await window.GRAFSettings.prepareToLeave())return;
-        if (!(dialog instanceof HTMLDialogElement)) return;
-        dialog.close();
-        if(editingTemplate)await loadTemplates();
+      const focusTrigger = (returnFocus) => {
         if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
-        returnFocus = null;
+      };
+      const closeDialog = async () => {
+        if (closingDialog) return;
+        closingDialog = true;
+        try {
+          if (editingTemplate && !await window.GRAFSettings.prepareToLeave()) return;
+          if (!(dialog instanceof HTMLDialogElement)) return;
+          editorQueue?.dispose?.();
+          editorQueue = null;
+          const restoreId = returnFocusTemplateId;
+          const restoreFallback = returnFocus;
+          const shouldReload = Boolean(editingTemplate);
+          editingTemplate = null;
+          returnFocusTemplateId = null;
+          returnFocus = null;
+          dialog.close();
+          if (shouldReload) await loadTemplates();
+          if (dialog.open) return;
+          const active = document.activeElement;
+          if (active && active !== document.body && active !== document.documentElement) return;
+          const restoredTrigger = restoreId && list
+            ? [...list.querySelectorAll("[data-template-actions-id]")].find(
+                (node) => node.dataset.templateActionsId === restoreId
+              )
+            : null;
+          focusTrigger(restoredTrigger instanceof HTMLElement ? restoredTrigger : restoreFallback);
+        } finally {
+          closingDialog = false;
+        }
       };
       const setSections = (sections) => {
         form?.querySelectorAll('input[name="sections"]').forEach((input) => {
@@ -5419,6 +5524,7 @@
         if (!(dialog instanceof HTMLDialogElement) || !form) return;
         returnFocus = trigger;
         editingTemplate = template?.template_id ? template : null;
+        returnFocusTemplateId = editingTemplate ? String(editingTemplate.template_id) : null;
         form.reset();
         setError();
         const name = form.elements.namedItem("name");
@@ -5437,6 +5543,7 @@
         const submit=form.querySelector('[data-summary-template-submit]');
         submit.hidden=!!editingTemplate;
         form.querySelector('[data-summary-template-dialog-cancel]').textContent=editingTemplate ? 'Готово' : 'Отмена';
+        editorQueue?.dispose?.();
         editorQueue=null;
         if(editingTemplate) {
           const templateKey=editingTemplate.template_key;
@@ -5472,6 +5579,13 @@
       }[code] || "Не удалось сохранить формат. Проверьте поля и попробуйте снова.");
       const mutateTemplate = async (template, action) => {
         try {
+          const summaries = list ? Array.from(list.querySelectorAll("summary[data-template-actions-id]")) : [];
+          const currentIdx = template?.template_id
+            ? summaries.findIndex((node) => node.dataset.templateActionsId === String(template.template_id))
+            : -1;
+          const neighborId = currentIdx >= 0
+            ? (summaries[currentIdx + 1]?.dataset.templateActionsId || summaries[currentIdx - 1]?.dataset.templateActionsId || "")
+            : "";
           setStatus("Сохраняем…");
           if (action === "duplicate") {
             await request(`${endpoint}/${template.template_id}/duplicate`, "POST");
@@ -5488,6 +5602,14 @@
             await request(`${endpoint}/${template.template_id}`, "DELETE");
           }
           await loadTemplates();
+          if (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected) {
+            const nextSummaries = list ? Array.from(list.querySelectorAll("summary[data-template-actions-id]")) : [];
+            const targetId = action === "duplicate" && template?.template_id ? String(template.template_id) : neighborId;
+            const restoreNode = (targetId && nextSummaries.find((node) => node.dataset.templateActionsId === targetId))
+              || nextSummaries[0]
+              || createButton;
+            restoreNode?.focus({ preventScroll: true });
+          }
           setStatus(action === "duplicate" ? "Копия создана." : action === "archive" ? "Формат скрыт." : "Формат удален.");
         } catch (requestError) {
           setStatus(templateErrorCopy(requestError instanceof Error ? requestError.message : ""));
@@ -5515,11 +5637,14 @@
           const actions = document.createElement("details");
           actions.className = "summary-template-actions";
           const summary = document.createElement("summary");
+          if (template.template_id) {
+            summary.dataset.templateActionsId = String(template.template_id);
+          }
           summary.textContent = "⋯";
           summary.setAttribute("aria-label", `Действия с форматом «${template.name}»`);
           actions.append(summary);
           [
-            ["Изменить", () => openEditor(actions.querySelector("button"), template)],
+            ["Изменить", () => openEditor(summary, template)],
             ["Копировать", () => mutateTemplate(template, "duplicate")],
             ["Скрыть", () => mutateTemplate(template, "archive")],
             ["Удалить", () => mutateTemplate(template, "delete")]
@@ -5528,13 +5653,45 @@
             button.type = "button";
             button.className = "button quiet";
             button.textContent = text;
-            button.addEventListener("click", handler);
+            button.addEventListener("click", () => {
+              const hadFocus = actions.contains(document.activeElement);
+              actions.open = false;
+              if (hadFocus) summary.focus({ preventScroll: true });
+              handler();
+            });
             actions.append(button);
+          });
+          actions.addEventListener("toggle", () => {
+            if (!actions.open) return;
+            list.querySelectorAll(".summary-template-actions[open]").forEach((peer) => {
+              if (peer !== actions) peer.open = false;
+            });
           });
           row.append(copy, actions);
           return row;
         }));
       };
+      if (document.body.dataset.summaryTemplateActionsReady !== "true") {
+        document.body.dataset.summaryTemplateActionsReady = "true";
+        document.body.addEventListener("click", (event) => {
+          if (!(event.target instanceof Element)) return;
+          if (event.target.closest(".summary-template-actions")) return;
+          document.querySelectorAll(".summary-template-actions[open]").forEach((details) => {
+            details.open = false;
+          });
+        });
+        document.body.addEventListener("keydown", (event) => {
+          if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+          const openMenu = (event.target instanceof Element ? event.target.closest(".summary-template-actions[open]") : null)
+            || document.querySelector(".summary-template-actions[open]");
+          if (!openMenu) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const hadFocus = openMenu.contains(document.activeElement);
+          openMenu.open = false;
+          if (hadFocus) openMenu.querySelector("summary")?.focus({ preventScroll: true });
+        });
+      }
       const loadTemplates = async () => {
         try {
           const payload = await verifiedList();
@@ -6031,6 +6188,13 @@
       const playback = shell.closest("[data-playback-shell]");
       const handle = playback?.querySelector("[data-speaker-timeline-resize]");
       if (!timeline || !handle || !playback) return;
+      const resizeRow = typeof handle.closest === "function"
+        ? handle.closest(".speaker-timeline-resize-row")
+        : null;
+      const setHandleHidden = (isHidden) => {
+        handle.hidden = isHidden;
+        if (resizeRow) resizeRow.hidden = isHidden;
+      };
       shell.dataset.speakerTimelineResizeReady = "true";
 
       const defaultHeight = Number.parseFloat(
@@ -6078,7 +6242,7 @@
           currentHeight = minimumHeight;
           timeline.style.height = "";
           timeline.style.maxHeight = "";
-          handle.hidden = true;
+          setHandleHidden(true);
           handle.setAttribute("aria-valuemin", String(minimumHeight));
           handle.setAttribute("aria-valuemax", String(minimumHeight));
           handle.setAttribute("aria-valuenow", String(minimumHeight));
@@ -6089,7 +6253,7 @@
         }
         const maxHeight = maximumHeight();
         currentHeight = Math.max(minimumHeight, Math.min(maxHeight, requestedHeight));
-        handle.hidden = shell.classList.contains("is-collapsed");
+        setHandleHidden(shell.classList.contains("is-collapsed"));
         handle.setAttribute("aria-valuemin", String(minimumHeight));
         handle.setAttribute("aria-valuemax", String(maxHeight));
         handle.setAttribute("aria-valuenow", String(currentHeight));
@@ -6108,7 +6272,7 @@
         const previousHeight = currentHeight;
         timeline.style.height = "";
         timeline.style.maxHeight = "";
-        handle.hidden = false;
+        setHandleHidden(false);
         baselineBarTop = playback.getBoundingClientRect().top;
         refreshNaturalHeight();
         applyHeight(previousHeight);
@@ -6156,15 +6320,23 @@
       speakerTimelineResizeHandlers.set(shell, resetViewportBaseline);
       timeline.style.height = "";
       timeline.style.maxHeight = "";
-      handle.hidden = false;
+      setHandleHidden(true);
       baselineBarTop = playback.getBoundingClientRect().top;
       refreshNaturalHeight();
       applyHeight(Math.min(defaultHeight, measureNaturalHeight()));
       const collapse = playback.querySelector("[data-playback-timeline-toggle]");
+      if (collapse && shell.classList.contains("is-collapsed")) {
+        shell.inert = true;
+        setHandleHidden(true);
+        collapse.setAttribute("aria-expanded", "false");
+        collapse.setAttribute("aria-label", "Показать дорожки");
+      } else {
+        setHandleHidden(contentHeight() <= minimumHeight + 1);
+      }
       collapse?.addEventListener("click", () => {
         const collapsed = shell.classList.toggle("is-collapsed");
         shell.inert = collapsed;
-        handle.hidden = collapsed || contentHeight() <= minimumHeight + 1;
+        setHandleHidden(collapsed || contentHeight() <= minimumHeight + 1);
         collapse.setAttribute("aria-expanded", String(!collapsed));
         collapse.setAttribute("aria-label", collapsed ? "Показать дорожки" : "Скрыть дорожки");
       });
@@ -6648,6 +6820,7 @@
 
   let calendarRefreshInFlight = false;
   let calendarRefreshListenersReady = false;
+  let lastCalendarRefreshAt = 0;
 
   // Only server-rendered display regions are replaced. Forms and dialogs retain
   // their DOM identity, entered values and focus while a provider is syncing.
@@ -6658,6 +6831,7 @@
     const pageURL = window.location.href;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 10000);
+    let domChanged = false;
     try {
       const response = await fetch(pageURL, {
         credentials: "same-origin", cache: "no-store", signal: controller.signal,
@@ -6670,6 +6844,15 @@
         const replacement = [...next.querySelectorAll("[data-calendar-live]")]
           .find((item) => item.dataset.calendarLive === region.dataset.calendarLive);
         if (!replacement) return;
+        const showTitleNext = replacement.dataset.calendarShowTitle || '';
+        const showTimeNext = replacement.dataset.calendarShowTime || '';
+        const refreshAtNext = replacement.dataset.calendarUpcomingRefreshAt || '';
+        const unchanged = (region.dataset.calendarShowTitle || '') === showTitleNext
+          && (region.dataset.calendarShowTime || '') === showTimeNext
+          && (region.dataset.calendarUpcomingRefreshAt || '') === refreshAtNext
+          && region.innerHTML === replacement.innerHTML;
+        if (unchanged) return;
+        domChanged = true;
         const active = document.activeElement;
         const samePrivacy = region.dataset.calendarShowTitle === replacement.dataset.calendarShowTitle
           && region.dataset.calendarShowTime === replacement.dataset.calendarShowTime;
@@ -6695,8 +6878,10 @@
             panel.dispatchEvent(new CustomEvent('graf:calendar-series-refresh',{bubbles:true}));
           }
         });
-        region.dataset.calendarShowTitle = replacement.dataset.calendarShowTitle || '';
-        region.dataset.calendarShowTime = replacement.dataset.calendarShowTime || '';
+        region.dataset.calendarShowTitle = showTitleNext;
+        region.dataset.calendarShowTime = showTimeNext;
+        if (refreshAtNext) region.dataset.calendarUpcomingRefreshAt = refreshAtNext;
+        else delete region.dataset.calendarUpcomingRefreshAt;
         if (focusedLink && !seriesFocus?.isConnected) {
           const link = [...region.querySelectorAll("a[href]")]
             .find((item) => item.getAttribute("href") === focusedLink);
@@ -6707,10 +6892,14 @@
         const replacement = [...next.querySelectorAll("[data-calendar-source]")]
           .find((item) => item.dataset.calendarSource === source.dataset.calendarSource);
         if (!replacement) return;
-        source.dataset.state = replacement.dataset.state;
+        if (source.dataset.state !== replacement.dataset.state) {
+          source.dataset.state = replacement.dataset.state;
+          domChanged = true;
+        }
         const sync = source.querySelector("[data-calendar-mutation='sync'] button[type='submit']");
         const nextSync = replacement.querySelector("[data-calendar-mutation='sync'] button[type='submit']");
         if (sync && nextSync && sync.form?.dataset.state !== "submitting") {
+          if (sync.disabled !== nextSync.disabled || sync.textContent !== nextSync.textContent) domChanged = true;
           sync.disabled = nextSync.disabled;
           sync.setAttribute("aria-disabled", String(nextSync.disabled));
           sync.textContent = nextSync.textContent;
@@ -6720,6 +6909,7 @@
               ? "Календарь обновлен."
               : replacement.querySelector(".calendar-source-card__states")?.textContent?.trim() || "Проверьте состояние подключения.";
             delete sync.form.dataset.syncPending;
+            domChanged = true;
           }
         }
         const form = source.querySelector(".calendar-selection-form");
@@ -6727,7 +6917,10 @@
         if ((!form || (form.dataset.state === "pristine" && !form.contains(document.activeElement))) && Boolean(form) !== Boolean(nextForm)) {
           const pickerRegion = source.querySelector("[data-calendar-picker-region]");
           const nextPickerRegion = replacement.querySelector("[data-calendar-picker-region]");
-          if (pickerRegion && nextPickerRegion) pickerRegion.innerHTML = nextPickerRegion.innerHTML;
+          if (pickerRegion && nextPickerRegion && pickerRegion.innerHTML !== nextPickerRegion.innerHTML) {
+            pickerRegion.innerHTML = nextPickerRegion.innerHTML;
+            domChanged = true;
+          }
         }
         if (form && nextForm && form.dataset.state === "pristine" && !form.contains(document.activeElement)) {
           const picker = form.querySelector(".calendar-picker");
@@ -6736,11 +6929,15 @@
             picker.innerHTML = nextPicker.innerHTML;
             // Reset baseline after a provider catalog update, without replacing the form.
             form.dispatchEvent(new CustomEvent("calendar:baseline"));
+            domChanged = true;
           }
         }
       });
-      initCalendarSettings();
-      initSettingsFormState();
+      lastCalendarRefreshAt = Date.now();
+      if (domChanged) {
+        initCalendarSettings();
+        initSettingsFormState();
+      }
       document.querySelectorAll("[data-calendar-refresh-status]").forEach((status) => { status.hidden = true; });
     } catch (_) {
       document.querySelectorAll("[data-calendar-refresh-status]").forEach((status) => {
@@ -6760,7 +6957,7 @@
     if (!calendarRefreshListenersReady) {
       calendarRefreshListenersReady = true;
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) void refreshCalendarDisplay();
+        if (!document.hidden && Date.now() - lastCalendarRefreshAt >= 5000) void refreshCalendarDisplay();
       });
       window.addEventListener("online", () => { void refreshCalendarDisplay(); });
     }
@@ -8268,7 +8465,20 @@
         }
       });
       document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape" && !menu.hidden) { event.preventDefault(); setOpen(false, true); }
+        if (event.key !== "Escape" || event.defaultPrevented || menu.hidden) return;
+        if (document.querySelector("dialog[open]")) return;
+        const openSubmenu = Array.from(disclosures).find((details) => details.open);
+        if (openSubmenu && event.target instanceof Element && openSubmenu.contains(event.target)) {
+          event.preventDefault();
+          event.stopPropagation();
+          openSubmenu.open = false;
+          syncDisclosurePosition(openSubmenu);
+          openSubmenu.querySelector("summary")?.focus({ preventScroll: true });
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false, true);
       });
       document.addEventListener("click", (event) => {
         if (!menu.hidden && event.target instanceof Node && !root.contains(event.target)) setOpen(false);
@@ -8277,6 +8487,8 @@
   };
 
   const stopPlaybackRecoveryPolling = () => {
+    playbackRecoveryAbort?.abort();
+    playbackRecoveryAbort = null;
     if (!playbackRecoveryTimer) return;
     window.clearInterval(playbackRecoveryTimer);
     playbackRecoveryTimer = null;
@@ -8470,6 +8682,7 @@
     detailPlayback(detail)?.querySelector("[data-playback-recovery-copy]")?.remove();
   };
 
+  let playbackRecoveryAbort = null;
   const refreshPlaybackRecovery = async () => {
     const detail = document.querySelector("[data-playback-poll-url]");
     if (!detail || detail.dataset.playbackPollActive !== "true" || playbackRecoveryRequest) return;
@@ -8479,26 +8692,40 @@
     const isCurrentDetail = () => detail.isConnected
       && document.querySelector('main[data-meeting-id]') === detail
       && detail.dataset.meetingId === meetingId;
-    playbackRecoveryRequest = fetch(pollUrl, {
+    const controller = typeof AbortController === "function" ? new AbortController() : null;
+    playbackRecoveryAbort = controller;
+    let timedOut = false;
+    const timeout = controller ? window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 12000) : null;
+    const request = (playbackRecoveryRequest = fetch(pollUrl, {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
+      ...(controller ? { signal: controller.signal } : {}),
       headers: {
         "HX-Request": "true",
         ...(detail.dataset.cabinetEmbedded === "true" ? { "X-GRAF-Client": "desktop" } : {}),
       }
-    });
+    }));
+    const abortedAfterStart = () => {
+      if (!isCurrentDetail()) return true;
+      if (!controller?.signal?.aborted) return false;
+      if (timedOut) showPlaybackRecoveryNotice(detail);
+      return true;
+    };
     try {
-      const response = await playbackRecoveryRequest;
-      if (!isCurrentDetail()) return;
+      const response = await request;
+      if (abortedAfterStart()) return;
       if (await recoverMeetingDetailFromResponse(response)) return;
-      if (!isCurrentDetail()) return;
+      if (abortedAfterStart()) return;
       if (!response.ok) {
         showPlaybackRecoveryNotice(detail);
         return;
       }
       const responseText = await response.text();
-      if (!isCurrentDetail()) return;
+      if (abortedAfterStart()) return;
       const documentFragment = new DOMParser().parseFromString(responseText, "text/html");
       const nextDetail = documentFragment.querySelector("[data-playback-poll-url]");
       const currentPlayback = detailPlayback(detail);
@@ -8512,8 +8739,6 @@
         showPlaybackRecoveryNotice(detail);
         return;
       }
-      clearPlaybackRecoveryNotice(detail);
-      detail.dataset.playbackPollActive = nextDetail.dataset.playbackPollActive || "false";
       const recoverySignature = (node) => {
         // The native-only action is reconciled separately from the server fragment.
         const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
@@ -8543,6 +8768,26 @@
         return copy.innerHTML;
       };
       const transcriptChanged = transcriptMarkup(currentTranscript) !== transcriptMarkup(nextTranscript);
+      const playbackWillReplace = playbackChanged && (
+        !currentPlayback.querySelector("[data-playback-player]")
+        || !nextPlayback.querySelector("[data-playback-player]")
+        || !currentPlayback.dataset.meetingId
+        || !currentPlayback.dataset.mediaRevisionId
+        || ["meetingId", "workspaceId", "mediaRevisionId", "sourceMode"].some(
+          (key) => currentPlayback.dataset[key] !== nextPlayback.dataset[key]
+        )
+      );
+      const blockingDialogSelector = playbackWillReplace
+        ? "dialog[open]"
+        : "dialog[open]:not([data-timeline-interval-dialog])";
+      const blockingForm = (playbackWillReplace || transcriptChanged) && Boolean(
+        detail.querySelector?.("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])")
+        || (playbackWillReplace && currentPlayback.querySelector?.("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden]), .playback-comment-editor"))
+        || (typeof document !== "undefined" && document.querySelector?.(blockingDialogSelector))
+      );
+      if (blockingForm) return;
+      clearPlaybackRecoveryNotice(detail);
+      detail.dataset.playbackPollActive = nextDetail.dataset.playbackPollActive || "false";
       currentPlayback.dataset.playbackReason = nextPlayback.dataset.playbackReason || "";
       if (currentLiveStatus && nextLiveStatus && currentLiveStatus.textContent !== nextLiveStatus.textContent) {
         currentLiveStatus.textContent = nextLiveStatus.textContent || "";
@@ -8564,12 +8809,14 @@
       initSpeakerTimelineResize();
       initSpeakerNameForms();
       initPlaybackRecoveryPolling();
-    } catch {
-      if (!isCurrentDetail()) return;
+    } catch (error) {
+      if ((!timedOut && (controller?.signal?.aborted || error?.name === "AbortError")) || !isCurrentDetail()) return;
       showPlaybackRecoveryNotice(detail);
       return;
     } finally {
-      playbackRecoveryRequest = null;
+      if (timeout !== null) window.clearTimeout(timeout);
+      if (playbackRecoveryAbort === controller) playbackRecoveryAbort = null;
+      if (playbackRecoveryRequest === request) playbackRecoveryRequest = null;
     }
   };
 
@@ -8676,9 +8923,17 @@
     }
     if (document.body.dataset.playbackRecoveryListeners !== "true") {
       document.body.dataset.playbackRecoveryListeners = "true";
-      window.addEventListener("online", refreshPlaybackRecovery);
+      window.addEventListener("online", () => {
+        if (!document.hidden) void refreshPlaybackRecovery();
+      });
       document.addEventListener("visibilitychange", () => {
-        if (!document.hidden) refreshPlaybackRecovery();
+        if (document.hidden) {
+          playbackRecoveryAbort?.abort();
+          playbackRecoveryAbort = null;
+          playbackRecoveryRequest = null;
+        } else {
+          refreshPlaybackRecovery();
+        }
       });
     }
   };
@@ -9175,12 +9430,16 @@
       setBusy(true);
       setStatus("Готовим текст для копирования…", "progress", feedback);
       try {
-        if (!navigator.clipboard?.writeText) throw new Error("clipboard_unavailable");
         const response = await requestExport("txt", selectedScope);
         if (!response) return;
         const text = await response.text();
         if (!trigger.isConnected || !available(selectedScope, "txt")) throw new Error("export_unavailable");
-        await navigator.clipboard.writeText(text);
+        await (typeof writeClipboardText === "function"
+          ? writeClipboardText(text)
+          : (async () => {
+              if (!navigator.clipboard?.writeText) throw new Error("clipboard_unavailable");
+              await navigator.clipboard.writeText(text);
+            })());
         setStatus("Текст скопирован.", "success", feedback);
       } catch (error) {
         const code = error instanceof Error ? error.message : "export_failed";
@@ -9243,7 +9502,7 @@
     dialog.addEventListener("keydown", (event) => trapModalFocus(dialog, event, { cycleAll: true }));
   };
 
-  const copyBillingText = async (value) => {
+  const writeClipboardText = async (value) => {
     if (!value) throw new Error("clipboard_empty");
     if (navigator.clipboard?.writeText) {
       try {
@@ -9254,19 +9513,37 @@
         // clipboard access (common in embedded or non-secure contexts).
       }
     }
+    if (!document?.body || typeof document.execCommand !== "function") throw new Error("clipboard_unavailable");
     const fallback = document.createElement("textarea");
     fallback.value = value;
     fallback.setAttribute("readonly", "true");
     fallback.style.position = "fixed";
+    fallback.style.top = "0";
+    fallback.style.left = "0";
     fallback.style.opacity = "0";
     const focused = document.activeElement;
-    document.body.append(fallback);
+    let lastModalDialog = null;
+    try {
+      const modalDialogs = typeof document.querySelectorAll === "function"
+        ? document.querySelectorAll("dialog[open]:modal")
+        : null;
+      if (modalDialogs?.length) lastModalDialog = modalDialogs[modalDialogs.length - 1];
+    } catch (_) { /* Selector fallback for lightweight DOM mocks */ }
+    const focusedDialog = focused && typeof focused.closest === "function" ? focused.closest("dialog[open]") : null;
+    let focusedModal = null;
+    try {
+      focusedModal = focused && typeof focused.closest === "function" ? focused.closest("dialog[open]:modal") : null;
+    } catch (_) {
+      focusedModal = focusedDialog;
+    }
+    const container = focusedModal || lastModalDialog || focusedDialog || document.body;
+    container.append(fallback);
     fallback.select();
     try {
       if (!document.execCommand("copy")) throw new Error("clipboard_unavailable");
     } finally {
       fallback.remove();
-      if (document.activeElement === document.body && focused?.isConnected) {
+      if (focused?.isConnected) {
         focused.focus({ preventScroll: true });
       }
     }
@@ -9289,7 +9566,7 @@
           button.parentElement?.append(status);
         }
         try {
-          await copyBillingText(value);
+          await writeClipboardText(value);
           status.textContent = "Скопировано.";
         } catch {
           status.textContent = "Не удалось скопировать. Выделите текст вручную.";

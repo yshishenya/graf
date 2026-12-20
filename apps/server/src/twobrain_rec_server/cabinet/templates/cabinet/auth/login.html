@@ -3,7 +3,7 @@
   <section class="auth-panel" aria-label="{% if invitation_flow %}Вход по приглашению{% else %}Вход в кабинет{% endif %}">
     <div class="auth-brand-lockup">
       <picture class="brand-wordmark brand-wordmark--auth">
-        <img class="brand-wordmark__image" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" alt="ГРАФ">
+        <img class="brand-wordmark__image" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" alt="GRAF">
       </picture>
     </div>
     <div>
@@ -24,19 +24,23 @@
       <p>{{ error_message }}</p>
     </section>
     {% endif %}
-    {% if active_providers or planned_providers or not recovery_mode %}
+    {% if not workspace_configured or active_providers %}
     <div class="auth-methods">
       <div class="auth-method-title">Способ входа</div>
       {% if not workspace_configured %}
       <div class="truth-copy">Вход временно недоступен. Попробуйте позже.</div>
       {% else %}
-      {% if active_providers %}{{ providers_ui.active_list(active_providers, "auth-provider-grid--recovery" if recovery_mode else "") }}{% endif %}
+      {{ providers_ui.active_list(active_providers, "auth-provider-grid--recovery" if recovery_mode else "") }}
       {{ providers_ui.planned_list(planned_providers) }}
       {% endif %}
     </div>
+    {% elif recovery_mode %}
+    <p><a class="mini-link" href="{{ login_href or '/login' }}">Вернуться на экран обычного входа</a></p>
     {% endif %}
     {% if not recovery_mode %}
+    {% if workspace_configured and active_providers %}
     <div class="auth-divider">или</div>
+    {% endif %}
     <form class="auth-form" action="/login/email/start" method="post">
       <label>
         {% if invitation_flow %}Почта из приглашения{% else %}Рабочая почта{% endif %}

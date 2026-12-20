@@ -52,7 +52,7 @@ LABELS: dict[str, dict[str, str]] = {
     },
     "access": {
         "allowed": "Разрешен",
-        "denied_cross_workspace": "Другая рабочая область",
+        "denied_cross_workspace": "Другое рабочее пространство",
         "denied_not_admin": "Нужны права администратора",
         "unavailable_missing_artifact": "Нет файлов",
         "unavailable_deletion_active": "Встреча удаляется",
@@ -116,13 +116,13 @@ LABELS: dict[str, dict[str, str]] = {
         # Причины действий администраторов и удаления.
         "user_request": "По просьбе пользователя",
         "retention_expired": "Истек срок хранения",
-        "policy_blocked": "Остановлено правилами рабочей области",
+        "policy_blocked": "Остановлено правилами рабочего пространства",
         "retry": "Повторная попытка",
-        "account_close": "Закрытие учетной записи",
+        "account_close": "Закрытие аккаунта",
         "policy_violation": "Нарушение правил",
         "employee_left": "Сотрудник ушел из компании",
         "role_change": "Сменились обязанности",
-        "security": "Безопасность учетной записи",
+        "security": "Безопасность аккаунта",
         "other": "Другая причина",
         "admin_revoke": "Отозвано администратором",
         "admin_marked_non_target": "Администратор: это не программа для встреч",
@@ -168,7 +168,7 @@ LABELS: dict[str, dict[str, str]] = {
         "billing_storage": "Резерв хранилища",
     },
     "metric_denominator": {
-        "workspace members": "участники рабочей области",
+        "workspace members": "участники рабочего пространства",
         "workspace usage days": "дни использования",
         "meetings": "встречи",
         "playback normalization jobs": "задачи подготовки аудио",
@@ -205,7 +205,7 @@ LABELS: dict[str, dict[str, str]] = {
     },
     "audit_source": {
         "admin_audit_events": "Действия администраторов",
-        "auth_audit_events": "Вход и учетные записи",
+        "auth_audit_events": "Вход и аккаунты",
         "meeting_egress_audit_events": "Выдача данных встреч",
         "meeting_lifecycle_audit_events": "Жизненный цикл встреч",
     },
@@ -266,9 +266,9 @@ LABELS: dict[str, dict[str, str]] = {
         "playback_normalization_cancelled": "Подготовка аудио отменена",
         "playback_normalization_temp_cleaned": "Временные файлы подготовки аудио очищены",
         # Вход и учетные записи.
-        "workspace_join_offer_accepted": "Принято приглашение в рабочую область",
+        "workspace_join_offer_accepted": "Принято приглашение в рабочее пространство",
         "workspace_join_offer_rejected": "Приглашение отклонено",
-        "workspace_session_activated": "Вход в рабочую область",
+        "workspace_session_activated": "Вход в рабочее пространство",
         "provider_link_started": "Начато подключение способа входа",
         "provider_link_callback_verified": "Способ входа подтвержден",
         "provider_link_callback_rejected": "Подключение способа входа отклонено",
@@ -387,7 +387,7 @@ ERROR_TEXT: dict[str, str] = {
         "Администратор не может менять владельцев и других администраторов."
     ),
     "admin_forbidden": "У вас нет прав на это действие.",
-    "admin_user_not_found": "Пользователь не найден в этой рабочей области.",
+    "admin_user_not_found": "Пользователь не найден в этом рабочем пространстве.",
     "invitation_duplicate_active": "Для этого контакта уже есть действующее приглашение.",
     "invalid_invitation_target": "Проверьте контакт: он указан неверно.",
     "invitation_already_completed": "Приглашение уже принято, отозвать его нельзя.",
@@ -396,10 +396,10 @@ ERROR_TEXT: dict[str, str] = {
     "invitation_resend_unavailable": "Отправить еще раз можно только приглашение на почту.",
     "invitation_delivery_unavailable": "Письмо сейчас не удалось отправить. Попробуйте позже.",
     "workspace_invitation_unavailable": (
-        "Приглашения доступны только в корпоративной рабочей области."
+        "Приглашения доступны только в корпоративном рабочем пространстве."
     ),
     "meeting_detection_candidate_not_found": "Программа не найдена в очереди.",
-    "meeting_not_found": "Встреча не найдена в этой рабочей области.",
+    "meeting_not_found": "Встреча не найдена в этом рабочем пространстве.",
     "confirm_required": "Поставьте галочку «Понимаю последствия» и повторите действие.",
     "status_403": "У вас нет прав на это действие.",
     "status_404": "Нужный объект не найден.",

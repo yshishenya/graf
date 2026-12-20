@@ -309,7 +309,7 @@
     mediascribe_validation_failed: "Сервис транскрипции отклонил файл: проверьте формат и повторите обработку.",
     mediascribe_payload_too_large: "Файл записи превышает допустимый размер.",
     mediascribe_auth_failed: "Сервис транскрипции отклонил доступ; повторить можно после проверки настройки сервера.",
-    mediascribe_malformed_response: "Сервис транскрипции вернул некорректный ответ. Повторите обработку; если ошибка повторится, обратитесь к оператору.",
+    mediascribe_malformed_response: "Сервис транскрипции вернул некорректный ответ. Повторите обработку; если ошибка повторится, напишите в поддержку.",
   };
 
   const processingRecoveryCopy = (projection, transcriptReady, replacementPublished = false) => {
@@ -475,7 +475,7 @@
         return {
           state: "retryable",
           title: "Результат еще не подтвержден",
-          copy: reasonCopy || "MediaScribe не сообщил об ошибке. Автоматическое ожидание остановлено; проверьте обработку вручную.",
+          copy: reasonCopy || "Сервис расшифровки не сообщил об ошибке. Автоматическое ожидание остановлено; проверьте обработку вручную.",
           canCheck: projection?.manual_action === "check_now" && !inFlight,
           canStartNewAttempt: false,
           showRefresh: true,
@@ -803,6 +803,48 @@
         retryFragmentRefresh();
         return false;
       }
+      const refreshTouchesPlayback = Boolean(
+        currentPlayback && nextPlayback && (refreshReplacement || refreshTranscript || sharedVersionChanged)
+      );
+      const playbackContentWillReplace = Boolean(
+        refreshTouchesPlayback && (
+          refreshReplacement
+          || (typeof currentPlayback.querySelector === "function" && !currentPlayback.querySelector("[data-playback-player]"))
+          || (typeof nextPlayback.querySelector === "function" && !nextPlayback.querySelector("[data-playback-player]"))
+          || !currentPlayback.dataset?.meetingId
+          || !currentPlayback.dataset?.mediaRevisionId
+          || ["meetingId", "workspaceId", "mediaRevisionId", "sourceMode"].some(
+            (key) => currentPlayback.dataset?.[key] !== nextPlayback.dataset?.[key]
+          )
+        )
+      );
+      const activeCommentDraft = playbackContentWillReplace
+        && typeof currentPlayback.querySelector === "function"
+        && Boolean(currentPlayback.querySelector(".playback-comment-editor, .playback-comments textarea"));
+      const blockingDialogSelector = playbackContentWillReplace
+        ? "dialog[open]"
+        : "dialog[open]:not([data-timeline-interval-dialog])";
+      const busyDialogOrForm = Boolean(
+        (typeof detail.querySelector === "function"
+          && detail.querySelector("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])"))
+        || (refreshTouchesPlayback
+          && typeof currentPlayback.querySelector === "function"
+          && currentPlayback.querySelector("[data-speaker-inline-form], [data-speaker-name-form]:not([hidden])"))
+        || activeCommentDraft
+        || (typeof document !== "undefined"
+          && typeof document.querySelector === "function"
+          && document.querySelector(blockingDialogSelector))
+      );
+      if (busyDialogOrForm) {
+        updateSharedLinkPosition(detail);
+        retryFragmentRefresh();
+        return false;
+      }
+      if (titleEditorActive() && !meetingTitleEditor.refreshDetail(nextDetail)) {
+        updateSharedLinkPosition(detail);
+        retryFragmentRefresh();
+        return false;
+      }
       releaseRefreshClaim();
       stopProcessingRecoveryCountdown();
       stopProcessingRecoveryPolling();
@@ -816,13 +858,7 @@
         currentPlayback.querySelector("audio")?.pause();
         currentPlayback.replaceWith(nextPlayback);
       }
-      if (titleEditorActive()) {
-        if (!meetingTitleEditor.refreshDetail(nextDetail)) {
-          updateSharedLinkPosition(detail);
-          retryFragmentRefresh();
-          return false;
-        }
-      } else detail.replaceWith(nextDetail);
+      if (!titleEditorActive()) detail.replaceWith(nextDetail);
       updateSharedLinkPosition(detail, nextDetail);
       window.setTimeout(() => {
         initCabinet();

@@ -130,6 +130,7 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
     private let onOpenSettings: () -> Void
     private let onOpenMeetings: () -> Void
     private let onUpdate: () -> Void
+    private let onOpenLocalCache: (() -> Void)?
     private let onStartRecording: () -> Void
     private let onStopRecording: () -> Void
     private let onMuteMicrophone: () -> Void
@@ -152,6 +153,7 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
         onUnmuteMicrophone: @escaping () -> Void,
         onQuit: @escaping () -> Void,
         onUpdate: @escaping () -> Void = {},
+        onOpenLocalCache: (() -> Void)? = nil,
         notificationHistory: @escaping () -> [DesktopNotificationHistoryEntry] = { [] },
         canFocusNotification: @escaping () -> Bool = { false },
         onFocusNotification: @escaping () -> Void = {}
@@ -160,6 +162,7 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
         self.onOpenSettings = onOpenSettings
         self.onOpenMeetings = onOpenMeetings
         self.onUpdate = onUpdate
+        self.onOpenLocalCache = onOpenLocalCache
         self.notificationHistory = notificationHistory
         self.canFocusNotification = canFocusNotification
         self.onFocusNotification = onFocusNotification
@@ -267,7 +270,6 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
     public func invalidateNotificationHistory() {
         menu.items.first { $0.identifier?.rawValue == "graf.menu.notification-history" }?.submenu?.removeAllItems()
         menu.items.first { $0.identifier?.rawValue == "graf.menu.notification-focus" }?.isEnabled = false
-        if menuIsOpen { menu.cancelTracking() }
     }
 
     public func menuWillOpen(_ menu: NSMenu) {
@@ -343,8 +345,9 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
            !warning.isEmpty {
             let item = addItem(
                 Self.truncatedMenuTitle("Мало места на Mac"),
+                action: onOpenLocalCache == nil ? nil : #selector(openLocalCache),
                 id: "graf.menu.storage-warning",
-                informational: true
+                informational: onOpenLocalCache == nil
             )
             item.toolTip = warning
             item.setAccessibilityLabel("Мало места на Mac. \(warning)")
@@ -401,7 +404,7 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
             item.isEnabled = model.canCheckForUpdates
         }
         menu.addItem(.separator())
-        addItem("Выйти из GRAF", action: #selector(quitApp), id: "graf.menu.quit")
+        addItem("Закрыть GRAF", action: #selector(quitApp), id: "graf.menu.quit")
     }
 
     static let menuTitleMaxWidth: CGFloat = 240
@@ -502,7 +505,6 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
         guard model.recordingState != state else { return }
         model.recordingState = state
         updateStatusItem()
-        if menuIsOpen { menu.cancelTracking() }
     }
 
     var statusItemLabel: String {
@@ -541,15 +543,8 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
     private func refreshNow() {
         Task { [weak self] in
             guard let self else { return }
-            let previousEvents = self.model.events
-            let previousTitle = self.model.showUpcomingTitle
-            let previousTime = self.model.showUpcomingTime
             await self.model.refresh()
             self.updateStatusItem()
-            if self.menuIsOpen && (previousEvents != self.model.events ||
-                previousTitle != self.model.showUpcomingTitle || previousTime != self.model.showUpcomingTime) {
-                self.menu.cancelTracking()
-            }
         }
     }
 
@@ -578,6 +573,7 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
     @objc private func focusNotification() { onFocusNotification() }
     @objc private func quitApp() { onQuit() }
     @objc private func openMeetings() { onOpenMeetings() }
+    @objc private func openLocalCache() { onOpenLocalCache?() }
 
     @objc private func updateApp() {
         guard model.canCheckForUpdates else { return }

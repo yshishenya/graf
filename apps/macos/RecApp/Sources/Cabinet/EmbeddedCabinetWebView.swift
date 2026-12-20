@@ -82,7 +82,8 @@ public enum EmbeddedCabinetNavigationPolicy {
 
     fileprivate static func isTransientAuthDocument(_ url: URL) -> Bool {
         let components = url.path.split(separator: "/")
-        return components.count > 1 && ["login", "sign-up"].contains(components.first)
+        return components == ["logout"]
+            || (components.count > 1 && ["login", "sign-up"].contains(components.first))
     }
 
     public static func isEmailLinkFormDocument(_ url: URL?) -> Bool {
@@ -1707,6 +1708,9 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         private var authContinuation = AuthContinuation.none
         private var paymentNavigation: DesktopCabinetPaymentNavigation
         private var showsAppUpdateBadge: Bool
+        private var lastAppliedUpdateScript: (url: URL?, script: String)?
+        private var lastAppliedLocalRecordingsScript: (url: URL?, script: String)?
+        private var scriptEvaluationGeneration: UInt64 = 0
         private var onCheckForUpdates: CheckForUpdatesAction
         private let onOpenMeetingDetectionSettings: OpenMeetingDetectionSettingsAction
         private let notificationPresenter: DesktopNotificationPresenter
@@ -1880,24 +1884,59 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
 
         @MainActor
         public func applyUpdateVisibility(to webView: WKWebView) {
-            webView.evaluateJavaScript(
-                EmbeddedCabinetUpdateBridge.visibilityScript(showsBadge: showsAppUpdateBadge),
-                completionHandler: nil
-            )
+            guard !navigationController.isLoading else { return }
+            let url = webView.url
+            let generation = scriptEvaluationGeneration
+            let script = EmbeddedCabinetUpdateBridge.visibilityScript(showsBadge: showsAppUpdateBadge)
+            if let last = lastAppliedUpdateScript, last.url == url, last.script == script {
+                return
+            }
+            lastAppliedUpdateScript = (url, script)
+            webView.evaluateJavaScript(script) { [weak self, weak webView] _, error in
+                guard error != nil else { return }
+                Task { @MainActor in
+                    guard let self, let webView,
+                          self.scriptEvaluationGeneration == generation,
+                          let current = self.lastAppliedUpdateScript,
+                          current.url == url, current.script == script else { return }
+                    if webView.url == url {
+                        self.lastAppliedUpdateScript = nil
+                    }
+                }
+            }
         }
 
         @MainActor
         public func applyLocalRecordingRows(to webView: WKWebView) {
-            webView.evaluateJavaScript(
-                EmbeddedCabinetLocalRecordingBridge.rowsScript(localRecordingRows, operations: deletionOperations, recoveryRequired: recoveryRequired),
-                completionHandler: nil
-            )
+            guard !navigationController.isLoading else { return }
+            let url = webView.url
+            let generation = scriptEvaluationGeneration
+            let script = EmbeddedCabinetLocalRecordingBridge.rowsScript(localRecordingRows, operations: deletionOperations, recoveryRequired: recoveryRequired)
+            if let last = lastAppliedLocalRecordingsScript, last.url == url, last.script == script {
+                return
+            }
+            lastAppliedLocalRecordingsScript = (url, script)
+            webView.evaluateJavaScript(script) { [weak self, weak webView] _, error in
+                guard error != nil else { return }
+                Task { @MainActor in
+                    guard let self, let webView,
+                          self.scriptEvaluationGeneration == generation,
+                          let current = self.lastAppliedLocalRecordingsScript,
+                          current.url == url, current.script == script else { return }
+                    if webView.url == url {
+                        self.lastAppliedLocalRecordingsScript = nil
+                    }
+                }
+            }
         }
 
         @MainActor
         @discardableResult
         public func detachNavigationController(from webView: WKWebView) -> Task<Void, Never>? {
             isActive = false
+            scriptEvaluationGeneration &+= 1
+            lastAppliedUpdateScript = nil
+            lastAppliedLocalRecordingsScript = nil
             authContinuation = .none
             onVisibleRecordings([])
             userTimeDocumentRevision &+= 1
@@ -2508,6 +2547,9 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
 
         @MainActor
         public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            scriptEvaluationGeneration &+= 1
+            lastAppliedUpdateScript = nil
+            lastAppliedLocalRecordingsScript = nil
             navigationController.navigationDidCommit(webView: webView, navigation: navigation)
         }
 

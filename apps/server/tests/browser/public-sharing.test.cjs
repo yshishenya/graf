@@ -222,6 +222,12 @@ async function checkPendingSeek(browser) {
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     assert.equal(await page.evaluate(()=>window.seekWrites),1,'Updating the public link must not seek a second time');
    };
+   assert.equal(await page.locator('[data-speaker-timeline-shell]').evaluate(el=>el.classList.contains('is-collapsed')),true);
+   assert.equal(await page.locator('.speaker-timeline-resize-row').evaluate(el=>el.hidden),true);
+   await page.getByRole('button',{name:'Показать дорожки',exact:true}).click();
+   assert.equal(await page.locator('[data-speaker-timeline-shell]').evaluate(el=>el.classList.contains('is-collapsed')),false);
+   assert.equal(await page.locator('.speaker-timeline-resize-row').evaluate(el=>el.hidden),false);
+   assert.equal(await page.locator('[data-speaker-timeline-resize]').isVisible(),true);
    const lane = page.locator('[data-speaker-lane="speaker-1"]');
    const track = lane.locator('[data-timeline-track]');
    const intervals = lane.locator('[data-timeline-intervals]');
@@ -277,7 +283,11 @@ async function checkPendingSeek(browser) {
    assert.equal(await audio.evaluate(a=>a.playbackRate),1.5);
    await page.getByRole('button',{name:'Скрыть дорожки',exact:true}).click();
    assert.equal(await page.locator('[data-speaker-timeline-shell]').evaluate(el=>el.classList.contains('is-collapsed')),true);
+   assert.equal(await page.locator('.speaker-timeline-resize-row').evaluate(el=>el.hidden),true);
    await page.getByRole('button',{name:'Показать дорожки',exact:true}).click();
+   assert.equal(await page.locator('[data-speaker-timeline-shell]').evaluate(el=>el.classList.contains('is-collapsed')),false);
+   assert.equal(await page.locator('.speaker-timeline-resize-row').evaluate(el=>el.hidden),false);
+   assert.equal(await page.locator('[data-speaker-timeline-resize]').isVisible(),true);
    await page.locator('[data-timeline-track]').first().press('Home');
    assert.equal(await audio.evaluate(a=>a.currentTime),0);
    await page.evaluate(()=>{window.seekWrites=0;});

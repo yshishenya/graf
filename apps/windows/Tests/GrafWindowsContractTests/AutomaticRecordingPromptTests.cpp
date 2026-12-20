@@ -35,7 +35,7 @@ int main() {
     assert(observeFor(policy, 5, 5).state == AutomaticPromptState::countdown);
     const auto view = AutomaticRecordingPrompt::view(policy, at(5s));
     assert(view.visible && view.secondsRemaining == 8 && view.applicationName == "Meeting app");
-    assert(view.primaryAction == "Записать сейчас");
+    assert(view.primaryAction == "Записать");
     assert(view.secondaryAction == "Не записывать");
     assert(view.rememberChoiceLabel == "Запомнить выбор");
     assert(!view.accessibleDescription.empty());

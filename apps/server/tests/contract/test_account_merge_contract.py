@@ -348,7 +348,7 @@ def test_self_service_blockers_have_real_browser_and_desktop_actions(
     assert browser[0].action_href == "/logout"
     assert browser[0].action_next == f"/login?next={browser_next.replace('/', '%2F')}&error=account_linking_other_profile_required"
     assert desktop[0].action_label == "Войти во второй профиль"
-    assert desktop[0].action_href == "/desktop/meetings"
+    assert desktop[0].action_href == "/logout"
     assert desktop[0].action_next == f"/login?next={desktop_next.replace('/', '%2F')}&error=account_linking_other_profile_required"
     assert "вернитесь в основной профиль" in browser[0].detail
 

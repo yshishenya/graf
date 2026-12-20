@@ -184,13 +184,13 @@ public enum LocalCacheCleanupCandidatePolicy {
 
 public enum LocalCacheCleanupCopy {
     public static let actionTitle = "Освободить место"
-    public static let confirmationTitle = "Удалить локальную копию транскрипции?"
+    public static let confirmationTitle = "Удалить временную аудиокопию для расшифровки?"
     public static let confirmationBody =
-        "Будет удален только файл транскрипции этой записи. Аудио для прослушивания и описание записи " +
+        "Будет удалена только временная аудиокопия для расшифровки. Запись для прослушивания и описание " +
         "останутся на Mac. Встреча на сервере не удалится."
     public static let cancelTitle = "Отмена"
     public static let success =
-        "Локальная копия транскрипции удалена. Аудио для прослушивания осталось."
+        "Временная аудиокопия для расшифровки удалена. Запись для прослушивания осталась."
     public static let noop = "Эта запись уже очищена."
     public static let unexpectedMissing =
         "Файл уже отсутствует. Проверьте запись перед повторной очисткой."
@@ -202,30 +202,30 @@ public enum LocalCacheCleanupCopy {
         "Очистка сейчас недоступна. Запись оставлена на Mac."
 
     public static let accessibilityAction =
-        "Освободить место. Будет удален только локальный файл транскрипции. Аудио и описание записи останутся."
+        "Освободить место. Будет удалена только временная аудиокопия для расшифровки. Запись и описание останутся."
     public static let accessibilityConfirmation =
-        "Подтвердите удаление локальной копии транскрипции. Серверная встреча не удаляется."
+        "Подтвердите удаление временной аудиокопии для расшифровки. Серверная встреча не удаляется."
 
     public static let cacheTitle = "Локальные копии"
     public static let cacheExplanation =
-        "GRAF может автоматически удалять только локальные файлы транскрипции подтвержденных записей. " +
-        "Аудио для прослушивания и описание записи остаются."
+        "GRAF автоматически удаляет только временные аудиокопии подтвержденных записей. " +
+        "Запись для прослушивания и итоги остаются."
     public static let autoEvictionToggle = "Автоматически освобождать место"
     public static let autoEvictionToggleDetail =
-        "Удаляются только файлы транскрипции записей, которые уже доступны на сервере."
+        "Удаляются только временные аудиокопии записей, которые уже доступны на сервере."
     public static let autoEvictionDisabled =
         "Автоматическая очистка выключена. Новые файлы не удаляются."
     public static let autoEvictionOperatorOverride =
         "Автоматическая очистка временно отключена администратором."
     public static let cacheWarning =
-        "Локальные копии занимают много места. Старые подтвержденные файлы транскрипции будут удалены автоматически."
+        "Локальные копии занимают много места. Старые подтвержденные аудиокопии будут удалены автоматически."
 
     public static func spaceLine(size: String) -> String {
         "Освободится: \(size)."
     }
 
     public static func confirmButtonTitle(size: String) -> String {
-        "Удалить текст, освободить \(size)"
+        "Удалить копию, освободить \(size)"
     }
 
     public static func evictionResult(size: String) -> String {

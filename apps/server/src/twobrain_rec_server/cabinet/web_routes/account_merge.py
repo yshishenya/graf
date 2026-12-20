@@ -181,7 +181,7 @@ def account_merge_blockers(
     calendar_href = (
         "/desktop/settings/integrations/calendar" if embedded else "/settings/integrations/calendar"
     )
-    logout_href = "/desktop/meetings" if embedded else "/logout"
+    logout_href = "/logout"
     self_service = {
         "billing_conflict": (
             f"Данные не изменены. Войдите во второй профиль, завершите активные операции в оплате, затем вернитесь в основной профиль и подключите {provider_label} заново.",

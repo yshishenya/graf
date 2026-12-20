@@ -23,11 +23,11 @@ calendar=calendar_settings_calendar(source,selected=True)
 event=calendar_settings_snapshot(source,calendar,title='Планирование команды',starts_at=datetime(2026,10,5,12,tzinfo=UTC),open_meeting_available=True)
 surface=calendar_settings_surface(provider_payloads=[],sources=[source],calendars_by_source={source.id:[calendar]},preview_events=[event])
 surface=replace(surface,overview_loaded=True,overview=(replace(upcoming_preview_item(event),series_key='v2-'+('a'*64)),))
-def render(value):
-    return render_meeting_list_page(_meeting_response(),calendar_surface=value,embedded=True,display_timezone='Europe/Istanbul',csrf_token='synthetic')
+def render(value, *, embedded=True):
+    return render_meeting_list_page(_meeting_response(),calendar_surface=value,embedded=embedded,display_timezone='Europe/Istanbul',csrf_token='synthetic')
 masked=replace(surface,preferences=replace(surface.preferences,show_upcoming_title=False,show_upcoming_time=False))
 renamed=replace(surface,overview=(replace(surface.overview[0],title='Отдельная повестка ближайшей даты'),))
-print(json.dumps({'normal':render(surface),'masked':render(masked),'renamed':render(renamed)}))
+print(json.dumps({'normal':render(surface),'webNormal':render(surface,embedded=False),'masked':render(masked),'renamed':render(renamed)}))
 `],{cwd:serverRoot,env:{...process.env,PYTHONPATH:path.join(serverRoot,'src')},encoding:'utf8'}));
 const html=rendered.normal;
 const bridge=readFileSync(path.join(serverRoot,'../macos/RecApp/Sources/Cabinet/EmbeddedCabinetCalendarJoinBridge.swift'),'utf8').split('static let documentScript = #"""')[1].split('"""#')[0];
@@ -92,7 +92,7 @@ const server=createServer((req,res)=>{
     }));
     res.end(JSON.stringify({occurrences,next_cursor:second||!occurrences.length?null:'second',coverage_range:{from:'2026-04-01T00:00:00Z',to:'2026-11-01T00:00:00Z'},coverage_note:'Показаны сохраненные доступные даты.'}));return;
   }
-  res.setHeader('Content-Type','text/html; charset=utf-8');res.end(rendered[scenario] || html);
+  res.setHeader('Content-Type','text/html; charset=utf-8');res.end(req.url==='/meetings'&&scenario==='normal'?rendered.webNormal:(rendered[scenario]||html));
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await (process.env.CALENDAR_ENGINE==='webkit'?webkit:chromium).launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{})});

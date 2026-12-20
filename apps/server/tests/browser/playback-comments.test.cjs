@@ -52,7 +52,7 @@ const stylesheet = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/s
     await page.getByRole('alert').filter({ hasText: 'Не удалось' }).waitFor();
     assert.match(await input.inputValue(), /<script>bad/);
     await page.getByRole('button', { name: 'Отправить', exact: true }).click();
-    await page.getByText('Комментарий сохранён.', { exact: true }).waitFor();
+    await page.getByText('Комментарий сохранен.', { exact: true }).waitFor();
     assert.equal(saves[0].request_id, saves[1].request_id, 'retry reuses request identity');
     assert.equal(saves[1].source_segment_id, 'segment'); assert.equal(saves[1].end_ms, 5000);
     assert.equal(saves[1].mentions[0].start, 4, 'Unicode code points include unchanged leading whitespace');
@@ -69,6 +69,11 @@ const stylesheet = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/s
     assert.equal(await page.locator('[data-source-segments="segment"]').evaluate(node => node === document.activeElement), true);
     assert.equal(await page.getByRole('button', { name: 'Обсуждения реплики: 53', exact: true }).count(), 1, 'server aggregate, not the single loaded root');
     await page.getByRole('button', { name: 'Закрыть', exact: true }).click();
+    await page.getByRole('button', { name: 'Комментарий', exact: true }).click();
+    await page.locator('.playback-comments:not([hidden])').waitFor();
+    assert.equal(await input.count(), 0, 'existing discussions open as list first, not blank composer');
+    await page.getByRole('button', { name: 'Комментарий', exact: true }).click();
+    assert.equal(await page.locator('.playback-comments').evaluate(node => node.hidden), true, 'clicking comment trigger toggles open panel');
     await page.getByRole('button', { name: 'Обсуждения реплики: 53', exact: true }).click();
     await page.getByRole('button', { name: 'Эта реплика ×', exact: true }).waitFor(); assert.equal(sourceFilterSeen, true);
     await page.getByRole('button', { name: 'Эта реплика ×', exact: true }).click();
@@ -100,7 +105,7 @@ const stylesheet = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/s
     await page.getByText('Новый ответ', { exact: true }).waitFor();
     root.next_reply_cursor = 'cursor1';
     await page.getByRole('combobox', { name: 'Состояние обсуждения' }).selectOption('all');
-    await page.getByRole('button', { name: 'Ещё ответы' }).click();
+    await page.getByRole('button', { name: 'Еще ответы' }).click();
     await page.getByText('Поздний ответ', { exact: true }).waitFor(); assert.equal(replyPage, true);
     await page.getByRole('button', { name: 'Завершить', exact: true }).click();
     await page.getByRole('button', { name: 'Возобновить', exact: true }).waitFor();
@@ -153,10 +158,27 @@ const stylesheet = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/s
     }), true, 'direct reply is visible and receives keyboard focus');
     root.next_reply_cursor = 'cursor1';
     await page.getByRole('combobox', { name: 'Состояние обсуждения' }).selectOption('all');
-    await page.getByRole('button', { name: 'Ещё ответы' }).click();
+    await page.getByRole('button', { name: 'Еще ответы' }).click();
     await page.getByText('Поздний ответ', { exact: true }).waitFor();
     const ids = await page.locator('.playback-comment-replies article').evaluateAll(nodes => nodes.map(node => node.dataset.commentCardId));
     assert.deepEqual(ids, [...ids].sort((a, b) => a.localeCompare(b)), 'loaded siblings restore chronological order around the linked reply');
+    await page.setContent(`
+      <main class="detail-page-main">
+        <article class="segment" data-transcript-turn data-source-segments="segment">
+          <button type="button" class="timestamp">00:05</button>
+          <div class="speaker">Спикер</div>
+          <div class="text">Текст реплики</div>
+          <button type="button" class="playback-comment-count" data-comment-count><span>3</span></button>
+        </article>
+      </main>
+    `);
+    await page.addStyleTag({ path: path.join(path.dirname(stylesheet), 'cabinet.css') });
+    await page.addStyleTag({ path: stylesheet });
+    const tsBox = await page.locator('.detail-page-main .segment .timestamp').boundingBox();
+    const badgeBox = await page.locator('.detail-page-main .segment .playback-comment-count').boundingBox();
+    assert.ok(tsBox && badgeBox);
+    const overlapsTimestamp = tsBox.x < badgeBox.x + badgeBox.width && badgeBox.x < tsBox.x + tsBox.width && tsBox.y < badgeBox.y + badgeBox.height && badgeBox.y < tsBox.y + tsBox.height;
+    assert.equal(overlapsTimestamp, false, 'comment count badge must not overlap timestamp');
     assert.deepEqual(failures, []);
     console.log('PASS: comments UI; plain text, Unicode mentions, retry identity, stale edit recovery, reactions, reply pagination, resolve, delete confirmation, narrow viewport, focus and idempotent init');
   } finally { await browser.close(); }

@@ -490,12 +490,16 @@
       setBusy(true);
       setStatus("Готовим текст для копирования…", "progress", feedback);
       try {
-        if (!navigator.clipboard?.writeText) throw new Error("clipboard_unavailable");
         const response = await requestExport("txt", selectedScope);
         if (!response) return;
         const text = await response.text();
         if (!trigger.isConnected || !available(selectedScope, "txt")) throw new Error("export_unavailable");
-        await navigator.clipboard.writeText(text);
+        await (typeof writeClipboardText === "function"
+          ? writeClipboardText(text)
+          : (async () => {
+              if (!navigator.clipboard?.writeText) throw new Error("clipboard_unavailable");
+              await navigator.clipboard.writeText(text);
+            })());
         setStatus("Текст скопирован.", "success", feedback);
       } catch (error) {
         const code = error instanceof Error ? error.message : "export_failed";
@@ -558,7 +562,7 @@
     dialog.addEventListener("keydown", (event) => trapModalFocus(dialog, event, { cycleAll: true }));
   };
 
-  const copyBillingText = async (value) => {
+  const writeClipboardText = async (value) => {
     if (!value) throw new Error("clipboard_empty");
     if (navigator.clipboard?.writeText) {
       try {
@@ -569,19 +573,37 @@
         // clipboard access (common in embedded or non-secure contexts).
       }
     }
+    if (!document?.body || typeof document.execCommand !== "function") throw new Error("clipboard_unavailable");
     const fallback = document.createElement("textarea");
     fallback.value = value;
     fallback.setAttribute("readonly", "true");
     fallback.style.position = "fixed";
+    fallback.style.top = "0";
+    fallback.style.left = "0";
     fallback.style.opacity = "0";
     const focused = document.activeElement;
-    document.body.append(fallback);
+    let lastModalDialog = null;
+    try {
+      const modalDialogs = typeof document.querySelectorAll === "function"
+        ? document.querySelectorAll("dialog[open]:modal")
+        : null;
+      if (modalDialogs?.length) lastModalDialog = modalDialogs[modalDialogs.length - 1];
+    } catch (_) { /* Selector fallback for lightweight DOM mocks */ }
+    const focusedDialog = focused && typeof focused.closest === "function" ? focused.closest("dialog[open]") : null;
+    let focusedModal = null;
+    try {
+      focusedModal = focused && typeof focused.closest === "function" ? focused.closest("dialog[open]:modal") : null;
+    } catch (_) {
+      focusedModal = focusedDialog;
+    }
+    const container = focusedModal || lastModalDialog || focusedDialog || document.body;
+    container.append(fallback);
     fallback.select();
     try {
       if (!document.execCommand("copy")) throw new Error("clipboard_unavailable");
     } finally {
       fallback.remove();
-      if (document.activeElement === document.body && focused?.isConnected) {
+      if (focused?.isConnected) {
         focused.focus({ preventScroll: true });
       }
     }
@@ -604,7 +626,7 @@
           button.parentElement?.append(status);
         }
         try {
-          await copyBillingText(value);
+          await writeClipboardText(value);
           status.textContent = "Скопировано.";
         } catch {
           status.textContent = "Не удалось скопировать. Выделите текст вручную.";

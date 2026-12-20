@@ -20,7 +20,7 @@ const html = ready => `<meta charset="utf-8"><button id="outside">Вне фор�
 <div data-playback-transcript>${ready ? [2, 6].map((start, i) => `<article data-transcript-turn data-speaker-key="s${i}" data-source-segments="seg${i}" data-start-seconds="${start}" data-end-seconds="${start + 3}" tabindex="-1">Синтетическая реплика</article>`).join('') : ''}</div></main>
 <section class="detail-playback" data-playback-shell data-meeting-id="meeting" data-workspace-id="workspace" data-media-revision-id="media" data-processing-result-id="${ready ? 'result' : ''}" data-source-mode="archive">
 <audio data-playback-player src="${audioSource}"></audio>
-<div class="speaker-timeline-resize-row" ${ready ? '' : 'hidden'}><div data-speaker-timeline-resize></div></div>
+<div class="speaker-timeline-resize-row" hidden><div data-speaker-timeline-resize style="height:12px"></div></div>
 <div class="playback-tools"><button data-playback-timeline-toggle ${ready ? '' : 'disabled'}>Дорожки</button>
 <div class="playback-menu-anchor" ${ready ? '' : 'hidden'}><button data-playback-listen-toggle>Слушать</button><div data-playback-listen-menu hidden><input data-listen-all type="checkbox" checked>${ready ? '<input type="checkbox" data-listen-speaker="s0"><input type="checkbox" data-listen-speaker="s1">' : ''}</div></div>
 <button data-playback-comment>Комментарий</button>${ready ? '<div data-speaker-manager>Спикеры</div>' : ''}</div>
@@ -107,8 +107,10 @@ ${ready ? '<div data-speaker-timeline-shell>' : ''}<div data-speaker-timeline da
     await page.getByRole('button', { name: 'Отмена', exact: true }).click();
     await page.locator('[data-playback-timeline-toggle]').click();
     assert.equal(await page.locator('[data-playback-timeline-toggle]').getAttribute('aria-expanded'), 'false', 'one collapse handler after repeated refresh');
+    assert.equal(await page.locator('.speaker-timeline-resize-row').evaluate(el => el.hidden), true);
     await page.locator('[data-playback-timeline-toggle]').click();
     assert.equal(await page.locator('[data-playback-timeline-toggle]').getAttribute('aria-expanded'), 'true');
+    assert.equal(await page.locator('.speaker-timeline-resize-row').evaluate(el => el.hidden), await page.locator('[data-speaker-timeline-resize]').evaluate(el => el.hidden));
     await page.evaluate(() => { savedAudio.pause(); savedAudio.currentTime = 2.5; });
     await page.getByRole('button', { name: 'Комментарий', exact: true }).click();
     await page.getByRole('button', { name: 'К реплике', exact: true }).waitFor();

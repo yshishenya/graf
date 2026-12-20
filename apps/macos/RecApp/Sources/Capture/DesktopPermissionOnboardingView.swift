@@ -352,7 +352,9 @@ public struct DesktopPermissionOnboardingView: View {
                     Text("Сначала дождитесь окончания записи и сохранения файла.").foregroundStyle(supportingTextColor)
                 }
             }
-            Text(Self.systemAudioStepDetail(for: applicationName)).foregroundStyle(supportingTextColor)
+            if step == .systemAudio {
+                Text(Self.systemAudioStepDetail(for: applicationName)).foregroundStyle(supportingTextColor)
+            }
             Text("Название раздела может немного отличаться в вашей версии macOS.").foregroundStyle(supportingTextColor)
         }
     }

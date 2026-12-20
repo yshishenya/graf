@@ -27,6 +27,7 @@ namespace graf::windows {
 struct WebView2AccountStorageFixture {
     unsigned closes = 0, recreates = 0, navigates = 0;
     bool closeFails = false, dispatchFails = false;
+    std::string lastNavigatedUrl;
     std::vector<std::uint64_t> clears;
     WebView2Host host;
     static constexpr auto origin = "https://rec.2brain.pro";
@@ -40,7 +41,10 @@ struct WebView2AccountStorageFixture {
     void install() {
         host.alive_ = std::make_shared<std::atomic_bool>(true);
         host.nativeClose_ = [this] { ++closes; if (closeFails) throw std::runtime_error("close"); };
-        host.nativeNavigate_ = [this](std::string_view) { ++navigates; };
+        host.nativeNavigate_ = [this](std::string_view target) {
+            ++navigates;
+            lastNavigatedUrl = std::string(target);
+        };
         host.nativeClearAccountStorage_ = [this](auto revision) {
             clears.push_back(revision);
             if (dispatchFails) throw std::runtime_error("dispatch");
@@ -150,6 +154,43 @@ struct WebView2AccountStorageFixture {
             f.account(b);
             assert(f.host.accountStorageBlocked() && f.host.accountStorage_->failed.load());
             assert(f.navigates == 0 && f.clears.empty()); // A missing actual-context proof cannot bypass cleanup.
+        }
+        {
+            WebView2AccountStorageFixture f;
+            f.account(a); f.document();
+            const std::string logoutUrl = std::string(origin) + "/logout";
+            const std::string loginUrl =
+                std::string(origin) + "/login?next=%2Fdesktop%2Fsettings%2Faccount&error=account_linking_other_profile_required";
+            int signedOutCalls = 0;
+            f.host.setAuthSessionHandler([&](std::string token, bool known) {
+                if (known) {
+                    assert(token.empty());
+                    ++signedOutCalls;
+                }
+            });
+            // Ordinary /login recovery without /logout does not arm post-logout cookie reconciliation.
+            assert(f.host.beginDocumentNavigation(loginUrl, 9, false, 0, "GET").decision == RouteDecision::allow);
+            assert(f.host.completeDocumentNavigation(loginUrl, 9, {200, true, "text/html"}, 1) ==
+                WebResponseDecision::interactiveForm);
+            assert(!f.host.logoutCookieReconcilePending_);
+
+            // POST /logout -> 303 redirect to /login?... arms post-logout cookie reconciliation and preserves exact login URL across storage clear.
+            f.document();
+            assert(f.host.beginDocumentNavigation(logoutUrl, 10, false, 1, "POST").decision == RouteDecision::allow);
+            assert(f.host.beginDocumentNavigation(loginUrl, 10, true, 1, "GET").decision == RouteDecision::allow);
+            assert(f.host.completeDocumentNavigation(loginUrl, 10, {200, true, "text/html"}, 2) ==
+                WebResponseDecision::interactiveForm);
+            assert(f.host.logoutCookieReconcilePending_);
+            assert(f.host.runtimeState() == WebRuntimeState::authRequired);
+            assert(f.host.documentNonce_.empty());
+            assert(f.host.authSessionDocumentCurrent(f.host.documentGeneration(), {}, loginUrl));
+            assert(!f.host.authSessionDocumentCurrent(f.host.documentGeneration(), "nonce", loginUrl));
+            assert(!f.host.reconcileAuthSessionForDocument(f.host.documentGeneration(), {}, loginUrl, {}, true));
+            assert(signedOutCalls == 1 && f.recreates == 1 && f.host.accountStorageBlocked());
+            f.host.startAccountStorageClear();
+            assert(f.clears.size() == 1);
+            f.host.completeAccountStorageClear(f.clears.back(), true);
+            assert(!f.host.accountStorageBlocked() && f.navigates == 1 && f.lastNavigatedUrl == loginUrl);
         }
     }
 };

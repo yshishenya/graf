@@ -76,7 +76,7 @@ def test_help_has_concrete_audio_branches_and_code_grounded_labels():
             assert label in onboarding and label in text
         for expected in (
             "Слышно только меня", "Слышно только собеседника", "macOS 14.5",
-            "Видео экрана ГРАФ не сохраняет", "Одни индикаторы", "не возвращает звук",
+            "Видео экрана GRAF не сохраняет", "Одни индикаторы", "не возвращает звук",
             "не подтверждается", "не публикуйте запись",
         ):
             assert expected.casefold() in text.casefold()

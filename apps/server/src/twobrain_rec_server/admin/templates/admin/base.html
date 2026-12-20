@@ -37,7 +37,7 @@
       <aside class="sidebar admin-sidebar">
         <div class="brand brand--wordmark">
           <picture class="brand-wordmark brand-wordmark--sidebar">
-            <img class="brand-wordmark__image" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" alt="ГРАФ">
+            <img class="brand-wordmark__image" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" alt="GRAF">
           </picture>
           <div>
             <div class="workspace-subtitle">Админка</div>
@@ -51,11 +51,13 @@
           </nav>
         {% endif %}
         <a class="admin-nav__back" href="/meetings">В кабинет</a>
+        {% if csrf_token %}
         <form class="admin-nav__logout" method="post" action="/logout">
           <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
           <input type="hidden" name="next" value="/login?next=/admin">
           <button class="admin-nav__back admin-nav__logout-button" type="submit">Выйти</button>
         </form>
+        {% endif %}
       </aside>
       <main id="admin-main" class="main admin-main" tabindex="-1">
         <header class="topline admin-header">

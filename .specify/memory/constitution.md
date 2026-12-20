@@ -1,4 +1,11 @@
 <!--
+Sync Impact Report — 2026-12-20, clean-room Krisp client inspection boundary
+Version change: 7.1.0 -> 7.2.0
+Authority: explicit product-owner instruction on 2026-12-20 to allow inspecting installed Krisp client source/bundles to understand how UI, state, and interactions are structured.
+Modified principle: VII. Reference-Fidelity Product Design — explicitly permits read-only local inspection and reverse-engineering research of installed Krisp packaged frontend/app bundles, Electron `app.asar` structure, and observable client code strictly to study UX/UI/IA mechanics and client behavior; preserves clean-room independent implementation, non-copying of third-party code/assets/secrets/private user content, and anti-circumvention prohibitions (no bypassing auth, licensing, DRM, access controls, or direct calls to private competitor APIs).
+Follow-up items: synchronize `docs/agent-guidance/product-gates.md` (`UX Reference Fidelity`) with Constitution 7.2.0 before/alongside the next reference-research task.
+No application, release, deployment, or GitHub state was changed by this amendment.
+
 Sync Impact Report — 2026-09-20, automatic independent checklist review
 Version change: 7.0.0 -> 7.1.0
 Added governance gate: before implementation of an active slice with a reviewer-owned checklist, an independent read-only reviewer agent is started automatically; it checks every item against evidence, marks only supported items, records reasons for unsupported items, rereads the checklist and reports totals. The reviewer may edit only the checklist and separate review report; failed or unverifiable review leaves the gate unsatisfied.
@@ -440,23 +447,35 @@ would copy a known defect, create misleading state, violate an applicable GRAF
 gate, or prevent WCAG 2.2 AA and equivalent embedded-macOS operation.
 
 All implementation code MUST be independently written. No competitor source
-code, extracted application assets, binaries, private APIs, protocols, secrets,
-model behavior or private user content may be reused. Screenshots containing
-private data remain outside git and are research evidence, not distributable
-assets. Functional visible labels and interaction microcopy observed through
-ordinary use MAY be reproduced literally under this principle. Logos,
-trademarks, fonts, icons, illustrations and other third-party assets MAY ship
-only when GRAF has a documented right to use them; otherwise the implementation
-MUST recreate the required function and visual role with GRAF-owned or properly
-licensed material. Krisp-specific legal notices, consent/privacy statements,
-plan or pricing terms and marketing claims MUST NOT be copied where they would
-be untrue or inapplicable to GRAF. Ordinary black-box product inspection and
-metadata-only installed-app inspection are permitted; decompilation or
-circumvention remains prohibited.
+code, extracted application assets, binaries, private APIs, secrets, model
+behavior or private user content may be copied or reused into GRAF. Screenshots
+and research notes containing private data remain outside git and are research
+evidence, not distributable assets; committed research documents MUST contain
+only independently described behavior, layout geometry, and clean-room GRAF
+contracts rather than verbatim third-party code or private user data.
+Functional visible labels and interaction microcopy observed through ordinary
+use MAY be reproduced literally under this principle. Logos, trademarks, fonts,
+icons, illustrations and other third-party assets MAY ship only when GRAF has a
+documented right to use them; otherwise the implementation MUST recreate the
+required function and visual role with GRAF-owned or properly licensed
+material. Krisp-specific legal notices, consent/privacy statements, plan or
+pricing terms and marketing claims MUST NOT be copied where they would be untrue
+or inapplicable to GRAF.
+
+Ordinary black-box product inspection, metadata-only installed-app inspection,
+and read-only local inspection or reverse-engineering research of the installed
+Krisp client's packaged frontend/app bundles (such as Electron `app.asar`
+structure and observable client modules) are permitted as UX/UI/IA and
+behavioral research to understand how components, state transitions, and
+interactions are designed. Circumvention remains strictly prohibited: research
+MUST NOT bypass authentication, licensing, DRM, paywalls, OS permissions, or
+access controls, modify/patch third-party binaries, or send unauthorized direct
+requests to Krisp's private backend APIs.
 
 Rationale: the product decision is to use a proven interaction model instead
-of requiring design novelty for its own sake, while preserving independent
-implementation, legal provenance and all trust-critical product gates.
+of requiring design novelty for its own sake—and to allow deep clean-room study
+of how the reference client behaves internally—while preserving independent
+GRAF implementation, legal provenance, and all trust-critical product gates.
 
 ## Product And Platform Constraints
 
@@ -583,4 +602,4 @@ Amendment procedure:
 - Every implementation review MUST verify that tasks and code preserve the
   applicable constitution gates.
 
-**Version**: 7.1.0 | **Ratified**: 2026-05-27 | **Last Amended**: 2026-09-20
+**Version**: 7.2.0 | **Ratified**: 2026-05-27 | **Last Amended**: 2026-12-20

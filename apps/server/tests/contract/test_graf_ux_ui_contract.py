@@ -16,11 +16,15 @@ def test_cabinet_shell_preserves_primary_routes_and_landmarks() -> None:
         ROOT / "src/twobrain_rec_server/cabinet/web_routes/browser.py"
     ).read_text(encoding="utf-8")
 
+    view_models = (
+        ROOT / "src/twobrain_rec_server/cabinet/view_models.py"
+    ).read_text(encoding="utf-8")
+
     assert 'href="/meetings"' in sections
     assert "navigation.items" in sections
     for marker in ("/meetings", "/shared-with-me"):
         assert marker in browser_routes
-    assert "'/desktop/settings' if embedded else '/settings'" in sections
+    assert 'settings_href = "/desktop/settings" if embedded else "/settings"' in view_models
     all_templates = sections + list_page + detail_page + list_fragment + detail_fragment
     for marker in ('id="cabinet-main"', 'id="meeting-list-region"', 'id="meeting-detail-region"'):
         assert marker in all_templates

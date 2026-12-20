@@ -284,3 +284,51 @@ def test_settings_navigation_groups_have_one_canonical_home() -> None:
     assert items[1].href == "/referrals"
     assert items[2].href == "/billing"
     assert items[8].href == "/desktop/account/fair-use"
+
+
+def test_windows_device_and_session_projection_match_macos_parity() -> None:
+    from datetime import timedelta
+
+    from twobrain_rec_server.db.models import AuthSessionDeviceBinding
+
+    now = datetime(2026, 9, 6, 12, 0, tzinfo=UTC)
+    device = RegisteredDevice(
+        id=uuid4(),
+        workspace_id=uuid4(),
+        user_id=uuid4(),
+        device_public_id="windows-device",
+        platform="windows",
+        client_version="1.2.3",
+        status="active",
+        registration_state="approved",
+        last_seen_at=now,
+    )
+    device_view = account_device_view(device, current_device_id=device.id)
+    assert device_view.platform_label == "Windows"
+    assert device_view.version_label == "1.2.3"
+
+    session = AuthSession(
+        id=uuid4(),
+        user_id=device.user_id,
+        workspace_id=device.workspace_id,
+        device_id=device.id,
+        provider="email",
+        status="active",
+        issued_at=now - timedelta(hours=1),
+        last_seen_at=now - timedelta(minutes=2),
+        expires_at=now + timedelta(hours=1),
+    )
+    binding = AuthSessionDeviceBinding(
+        auth_session_id=session.id,
+        registered_device_id=device.id,
+        device_state="trusted",
+    )
+    surface = account_settings_surface(
+        devices=(device,),
+        sessions=(session,),
+        bindings=(binding,),
+        current_session_id=session.id,
+        now=now,
+    )
+    assert surface.active_sessions[0].client_label == "GRAF для Windows"
+    assert surface.active_sessions[0].client_detail == "Версия 1.2.3"

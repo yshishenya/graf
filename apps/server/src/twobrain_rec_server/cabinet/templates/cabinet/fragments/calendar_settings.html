@@ -268,15 +268,15 @@
             </div>
           </section>
         </div>
-        <section class="calendar-preference-group">
-          <h3>Также показывать</h3>
+        <details class="calendar-preference-group calendar-advanced-filters">
+          <summary>Дополнительные фильтры</summary>
           <div class="calendar-preference-list">
             {{ ui.switch("include_events_without_participants", "Без участников", checked=surface.preferences.include_events_without_participants) }}
             {{ ui.switch("include_events_without_link_or_location", "Без ссылки или места", checked=surface.preferences.include_events_without_link_or_location) }}
             {{ ui.switch("include_all_day_events", "На весь день", checked=surface.preferences.include_all_day_events) }}
             {{ ui.switch("include_private_free_busy_prompt_candidates", "Только занятость", checked=surface.preferences.include_private_free_busy_prompt_candidates) }}
           </div>
-        </section>
+        </details>
         <p class="settings-form-status" data-settings-form-status role="status" aria-live="polite" hidden></p>
 
       </fieldset></form>

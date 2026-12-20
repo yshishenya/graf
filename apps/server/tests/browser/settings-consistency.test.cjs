@@ -444,11 +444,7 @@ const pages=['account','workspace','recording','summaries','integrations/calenda
     assert.equal(await disclosure.locator('form[data-settings-autosave]').count(),0,'Closure never autosaves');
     assert(await closePage.getByRole('button',{name:'Закрыть через 7 дней',exact:true}).isVisible());
     assert(await closePage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Closure fits narrow width');
-    if(javaScriptEnabled){
-     const hint=closePage.locator('#account-close-access');
-     await closePage.getByRole('button',{name:'Что будет с доступом и данными',exact:true}).click();
-     assert(await hint.isVisible());await closePage.keyboard.press('Escape');assert(!await hint.isVisible());
-    }
+    assert(await closePage.locator('#account-close-help').textContent().then(text => text && text.includes('доступ сохранится')));
     await disclosure.locator('summary').click();assert(!await field.isVisible());
    }
    await context.close();

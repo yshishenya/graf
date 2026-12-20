@@ -149,17 +149,17 @@ def test_oversized_manifest_is_rejected(tmp_path: Path) -> None:
 def test_download_page_keeps_the_planned_card_without_a_release() -> None:
     html = render_template(
         "public/download.html",
-        page_title="Скачать ГРАФ для macOS",
+        page_title="Скачать GRAF для macOS",
         start_url="/login?next=/meetings",
         public_analytics={},
         canonical_url="https://rec.2brain.pro/download",
-        social_title="Скачать ГРАФ",
+        social_title="Скачать GRAF",
         social_description="Приложение для записи и расшифровки встреч.",
     )
 
     assert 'data-platform-status="planned"' in html
     assert "Версии для Windows пока нет" in html
-    assert "Скачать установщик ГРАФ для Windows" not in html
+    assert "Скачать установщик GRAF для Windows" not in html
 
 
 def test_download_page_offers_windows_only_for_a_published_release() -> None:
@@ -173,18 +173,18 @@ def test_download_page_offers_windows_only_for_a_published_release() -> None:
 
     html = render_template(
         "public/download.html",
-        page_title="Скачать ГРАФ",
+        page_title="Скачать GRAF",
         start_url="/login?next=/meetings",
         public_analytics={},
         canonical_url="https://rec.2brain.pro/download",
-        social_title="Скачать ГРАФ",
+        social_title="Скачать GRAF",
         social_description="Приложение для записи и расшифровки встреч.",
         windows_release=release,
     )
 
     assert 'data-platform="windows" data-platform-status="available"' in html
     assert 'href="/static/public/downloads/windows/GRAF-Windows.appinstaller"' in html
-    assert "Скачать установщик ГРАФ для Windows" in html
+    assert "Скачать установщик GRAF для Windows" in html
     assert "2026.12.08.1" in html
     assert 'data-analytics-cta="download_page_installer"' in html
     assert 'data-platform="windows" data-platform-status="available"' in html
@@ -240,11 +240,11 @@ def _write_store(directory: Path, payload: object) -> Path:
 def _render_download(**context: object) -> str:
     return render_template(
         "public/download.html",
-        page_title="Скачать ГРАФ",
+        page_title="Скачать GRAF",
         start_url="/login?next=/meetings",
         public_analytics={},
         canonical_url="https://rec.2brain.pro/download",
-        social_title="Скачать ГРАФ",
+        social_title="Скачать GRAF",
         social_description="Приложение для записи и расшифровки встреч.",
         **context,
     )

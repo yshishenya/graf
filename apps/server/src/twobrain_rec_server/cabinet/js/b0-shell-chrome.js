@@ -275,7 +275,20 @@
         }
       });
       document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape" && !menu.hidden) { event.preventDefault(); setOpen(false, true); }
+        if (event.key !== "Escape" || event.defaultPrevented || menu.hidden) return;
+        if (document.querySelector("dialog[open]")) return;
+        const openSubmenu = Array.from(disclosures).find((details) => details.open);
+        if (openSubmenu && event.target instanceof Element && openSubmenu.contains(event.target)) {
+          event.preventDefault();
+          event.stopPropagation();
+          openSubmenu.open = false;
+          syncDisclosurePosition(openSubmenu);
+          openSubmenu.querySelector("summary")?.focus({ preventScroll: true });
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false, true);
       });
       document.addEventListener("click", (event) => {
         if (!menu.hidden && event.target instanceof Node && !root.contains(event.target)) setOpen(false);

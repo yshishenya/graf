@@ -14,6 +14,15 @@ struct LocalCacheStatusCardView: View {
     let onRefresh: () -> Void
 
     @State private var userEnabled = true
+    @State private var freeDiskSpaceLabel: String?
+
+    private static func readVolumeAvailableSpaceLabel() -> String? {
+        let homeURL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        guard let values = try? homeURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+              let bytes = values.volumeAvailableCapacityForImportantUsage,
+              bytes > 0 else { return nil }
+        return "Свободно на Mac: \(LocalCacheByteFormat.string(from: bytes))"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -22,7 +31,10 @@ struct LocalCacheStatusCardView: View {
                     .font(.subheadline)
                     .fontWeight(.semibold)
                 Spacer()
-                Button(action: onRefresh) {
+                Button(action: {
+                    freeDiskSpaceLabel = Self.readVolumeAvailableSpaceLabel()
+                    onRefresh()
+                }) {
                     Image(systemName: "arrow.clockwise")
                         .frame(minWidth: 24, minHeight: 24)
                 }
@@ -31,6 +43,13 @@ struct LocalCacheStatusCardView: View {
                 .help("Обновить состояние локальных копий")
                 .accessibilityLabel("Обновить состояние локальных копий")
                 .accessibilityIdentifier("local-cache-status-refresh")
+            }
+
+            if let freeDiskSpaceLabel {
+                Text(freeDiskSpaceLabel)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("local-cache-free-disk-space")
             }
 
             if let status {
@@ -123,9 +142,16 @@ struct LocalCacheStatusCardView: View {
         .accessibilityIdentifier("local-cache-status")
         .onAppear {
             userEnabled = status?.settings.userEnabled ?? true
+            freeDiskSpaceLabel = Self.readVolumeAvailableSpaceLabel()
         }
         .onChange(of: status?.settings.userEnabled) { _, value in
             if let value { userEnabled = value }
+        }
+        .onChange(of: status?.usedBytes) { _, _ in
+            freeDiskSpaceLabel = Self.readVolumeAvailableSpaceLabel()
+        }
+        .onChange(of: status?.lastFreedBytes) { _, _ in
+            freeDiskSpaceLabel = Self.readVolumeAvailableSpaceLabel()
         }
     }
 }
@@ -215,11 +241,15 @@ struct LocalCachePanelView: View {
     let timeZone: TimeZone
     let onRefreshStatus: () async -> LocalCacheStatusPresentation?
     let onSetAutoEvictionEnabled: (Bool) -> Void
-    let onRequestCleanup: (LocalCacheCleanupPrompt) -> Void
+    let onConfirmCleanup: (LocalCacheCleanupPrompt) async -> String?
     let onClose: () -> Void
 
     @State private var status: LocalCacheStatusPresentation?
     @State private var refreshInProgress = false
+    @State private var refreshPending = false
+    @State private var confirmPrompt: LocalCacheCleanupPrompt?
+    @State private var cleanupInProgress = false
+    @State private var cleanupFeedbackMessage: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -232,6 +262,7 @@ struct LocalCachePanelView: View {
                         .frame(minWidth: 24, minHeight: 24)
                 }
                 .buttonStyle(.borderless)
+                .disabled(cleanupInProgress)
                 .frame(minWidth: 40, minHeight: 40)
                 .help("Закрыть")
                 .accessibilityLabel("Закрыть локальные копии")
@@ -240,6 +271,11 @@ struct LocalCachePanelView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if let cleanupFeedbackMessage {
+                        LocalCacheCleanupResultBanner(message: cleanupFeedbackMessage) {
+                            self.cleanupFeedbackMessage = nil
+                        }
+                    }
                     LocalCacheStatusCardView(
                         status: status,
                         onSetAutoEvictionEnabled: { enabled in
@@ -261,18 +297,40 @@ struct LocalCachePanelView: View {
             if status == nil { status = initialStatus }
         }
         .task { await refresh() }
+        .sheet(item: $confirmPrompt) { prompt in
+            LocalCacheCleanupConfirmationView(
+                bytes: prompt.bytes,
+                isRunning: cleanupInProgress,
+                onConfirm: {
+                    guard !cleanupInProgress else { return }
+                    cleanupInProgress = true
+                    Task {
+                        if let message = await onConfirmCleanup(prompt) {
+                            cleanupFeedbackMessage = message
+                        }
+                        cleanupInProgress = false
+                        confirmPrompt = nil
+                        await refresh()
+                    }
+                },
+                onCancel: {
+                    if !cleanupInProgress { confirmPrompt = nil }
+                }
+            )
+            .interactiveDismissDisabled(cleanupInProgress)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("local-cache-panel")
     }
 
     private var candidatesSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Файлы транскрипции, готовые к очистке")
+            Text("Временные аудиокопии, готовые к очистке")
                 .font(.subheadline)
                 .fontWeight(.semibold)
             Text(
                 "Показаны записи, которые можно очистить после проверки серверной копии. " +
-                "Аудио для прослушивания и описание записи остаются."
+                "Запись для прослушивания и описание остаются."
             )
             .font(.caption2)
             .foregroundStyle(.secondary)
@@ -282,7 +340,7 @@ struct LocalCachePanelView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Нет файлов, готовых к очистке.")
                         .font(.callout)
-                    Text("Когда локальные файлы транскрипции будут готовы к очистке, они появятся здесь.")
+                    Text("Когда временные аудиокопии для расшифровки будут готовы к очистке, они появятся здесь.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -340,9 +398,8 @@ struct LocalCachePanelView: View {
             }
             Spacer(minLength: 8)
             Button(LocalCacheCleanupCopy.actionTitle) {
-                onRequestCleanup(
-                    LocalCacheCleanupPrompt(itemID: candidate.itemID, bytes: candidate.bytes)
-                )
+                guard !cleanupInProgress else { return }
+                confirmPrompt = LocalCacheCleanupPrompt(itemID: candidate.itemID, bytes: candidate.bytes)
             }
             .buttonStyle(DesktopWebButtonStyle(.secondary))
             .frame(minHeight: 40)
@@ -357,9 +414,18 @@ struct LocalCachePanelView: View {
 
     @MainActor
     private func refresh() async {
-        guard !refreshInProgress else { return }
+        if refreshInProgress {
+            refreshPending = true
+            return
+        }
         refreshInProgress = true
-        defer { refreshInProgress = false }
-        status = await onRefreshStatus()
+        defer {
+            refreshInProgress = false
+            refreshPending = false
+        }
+        repeat {
+            refreshPending = false
+            status = await onRefreshStatus()
+        } while refreshPending
     }
 }

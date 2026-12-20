@@ -66,7 +66,7 @@
     {{ date_order_warning(view.filters.date_from, view.filters.date_to) }}
     {% if view.audit.entries %}
       <table class="admin-table">
-        <caption class="sr-only">Журнал аудита: последние события рабочей области</caption>
+        <caption class="sr-only">Журнал аудита: последние события рабочего пространства</caption>
         <thead><tr><th scope="col">Дата и время</th><th scope="col">Кто</th><th scope="col">Действие</th><th scope="col">Над чем</th><th scope="col">Результат</th><th scope="col">Причина</th><th scope="col">Источник</th></tr></thead>
         <tbody>
           {% for entry in view.audit.entries %}
@@ -93,7 +93,7 @@
         </tbody>
       </table>
       <p class="admin-count">
-        {% if view.audit.truncated %}Показаны последние {{ view.audit.entries | length }} событий. Есть более ранние: сузьте период или добавьте фильтры, чтобы найти нужное.{% else %}Показано {{ view.audit.entries | length }} из {{ view.audit.entries | length }}{% endif %}
+        {% if view.audit.truncated %}Показаны последние записи: {{ view.audit.entries | length }}. Есть более ранние: сузьте период или добавьте фильтры, чтобы найти нужное.{% else %}Показано {{ view.audit.entries | length }} из {{ view.audit.entries | length }}{% endif %}
       </p>
     {% else %}
       <p class="admin-empty">Событий не найдено.{% if view.filters.date_from or view.filters.date_to or view.filters.user_id or view.filters.action or view.filters.object_kind or view.filters.outcome %} Попробуйте расширить период или нажмите «Сбросить».{% else %} Пока нет событий аудита.{% endif %}</p>

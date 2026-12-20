@@ -2,7 +2,7 @@ import Foundation
 
 /// Кто попросил завершить приложение.
 enum ApplicationQuitOrigin: Equatable {
-    /// Пользователь: ⌘Q, «Выйти из GRAF» в меню или в меню-баре, Dock.
+    /// Пользователь: ⌘Q, «Закрыть GRAF» в меню или в меню-баре, Dock.
     case user
     /// Система: выход из учётной записи, перезагрузка или выключение Mac.
     case system

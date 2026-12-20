@@ -369,11 +369,11 @@ std::wstring appUpdateDetail(AppUpdateResult result, bool operationPending) {
         return L"Не удалось получить состояние проверки. Ожидаем завершения запроса Windows; затем можно будет повторить.";
     switch (result.reason) {
     case AppUpdateReason::noPackage: return L"Проверка работает только в установленном приложении GRAF. Запустите установленную версию и повторите проверку.";
-    case AppUpdateReason::noAssociation: return L"Эта установка не умеет проверять обновления сама. Чтобы получить новую версию, установите ее так же, как вы ставили GRAF.";
-    case AppUpdateReason::invalidSource: return L"Источник обновлений не прошел проверку безопасности, обновление не выполнено. Чтобы получить новую версию, установите ее так же, как вы ставили GRAF.";
-    case AppUpdateReason::unsupported: return L"Windows не позволяет проверить обновления на этом компьютере. Чтобы получить новую версию, установите ее так же, как вы ставили GRAF.";
-    case AppUpdateReason::timeout: return L"Проверка или подготовка обновления не завершилась вовремя. Повторите попытку после завершения текущего запроса.";
-    case AppUpdateReason::noApprovedRelease: return L"Установить обновление из приложения пока нельзя. Чтобы получить новую версию, установите ее так же, как вы ставили GRAF.";
+    case AppUpdateReason::noAssociation: return L"Эта сборка не проверяет обновления автоматически. Обновите GRAF обычным способом установки.";
+    case AppUpdateReason::invalidSource: return L"Источник обновлений не прошел проверку безопасности. Обновите GRAF вручную из проверенного источника.";
+    case AppUpdateReason::unsupported: return L"Windows не позволяет проверить обновления на этом компьютере. Обновите GRAF вручную.";
+    case AppUpdateReason::timeout: return L"Проверка или подготовка обновления не завершилась вовремя. Повторите попытку.";
+    case AppUpdateReason::noApprovedRelease: return L"Установить обновление из приложения пока нельзя. Обновите GRAF вручную.";
     case AppUpdateReason::captureActive: return L"Обновление не начато: сначала остановите запись и дождитесь ее сохранения.";
     case AppUpdateReason::custodyUnhealthy: return L"Обновление не начато: сначала устраните ошибку локального хранилища.";
     case AppUpdateReason::notReady: return L"Условия установки изменились или приложение еще не готово. Обновление не начато.";

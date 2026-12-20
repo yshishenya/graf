@@ -118,7 +118,7 @@ def test_cabinet_shell_macro_uses_embedded_allowed_logout_target() -> None:
     )
 
     assert 'class="sidebar-logout"' in html
-    assert 'action="/desktop/meetings"' in html
+    assert 'action="/logout"' in html
     assert 'name="csrf_token" value="embedded-csrf-token"' in html
     assert 'name="next" value="/login?next=/desktop/meetings"' in html
     assert 'data-graf-app-update' in html

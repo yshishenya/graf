@@ -773,6 +773,8 @@
       const requestTemplateVariant = async (template) => {
         if (!template?.key || !meetingId) return;
         const generation = ++candidateRequestGeneration;
+        candidateRequestInFlightGeneration = generation;
+        setBusy(true);
         try {
           const response = await fetch(
             `/api/v1/cabinet/meetings/${meetingId}/summaries/${encodeURIComponent(template.key)}`,
@@ -787,6 +789,8 @@
               && (!payload?.catalog_entry || payload.catalog_entry.result_state === "ready")
             ) {
               activeTemplate = template;
+              if (candidateRequestInFlightGeneration === generation) candidateRequestInFlightGeneration = null;
+              setBusy(false);
               reloadAfterSummaryChange(template);
               return;
             }
@@ -1113,6 +1117,8 @@
         if(["error","conflict"].includes(state)){const retry=document.createElement("button");retry.type="button";retry.className="button quiet";retry.textContent=state==="conflict"?"Применить мой выбор":"Повторить";retry.onclick=()=>queue.retry(state==="conflict");element.append(" ",retry);window.GRAFSettings.offerRemote(element,queue,state);}
       };
       let returnFocus = null;
+      let returnFocusTemplateId = null;
+      let closingDialog = false;
       let canManageDefault = false;
       const setStatus = (message) => { if (status) status.textContent = message; };
       const setError = (message = "") => {
@@ -1129,13 +1135,37 @@
         const payload = response.status === 204 ? null : await response.json();
         return payload;
       };
-      const closeDialog = async () => {
-        if(editingTemplate && !await window.GRAFSettings.prepareToLeave())return;
-        if (!(dialog instanceof HTMLDialogElement)) return;
-        dialog.close();
-        if(editingTemplate)await loadTemplates();
+      const focusTrigger = (returnFocus) => {
         if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
-        returnFocus = null;
+      };
+      const closeDialog = async () => {
+        if (closingDialog) return;
+        closingDialog = true;
+        try {
+          if (editingTemplate && !await window.GRAFSettings.prepareToLeave()) return;
+          if (!(dialog instanceof HTMLDialogElement)) return;
+          editorQueue?.dispose?.();
+          editorQueue = null;
+          const restoreId = returnFocusTemplateId;
+          const restoreFallback = returnFocus;
+          const shouldReload = Boolean(editingTemplate);
+          editingTemplate = null;
+          returnFocusTemplateId = null;
+          returnFocus = null;
+          dialog.close();
+          if (shouldReload) await loadTemplates();
+          if (dialog.open) return;
+          const active = document.activeElement;
+          if (active && active !== document.body && active !== document.documentElement) return;
+          const restoredTrigger = restoreId && list
+            ? [...list.querySelectorAll("[data-template-actions-id]")].find(
+                (node) => node.dataset.templateActionsId === restoreId
+              )
+            : null;
+          focusTrigger(restoredTrigger instanceof HTMLElement ? restoredTrigger : restoreFallback);
+        } finally {
+          closingDialog = false;
+        }
       };
       const setSections = (sections) => {
         form?.querySelectorAll('input[name="sections"]').forEach((input) => {
@@ -1146,6 +1176,7 @@
         if (!(dialog instanceof HTMLDialogElement) || !form) return;
         returnFocus = trigger;
         editingTemplate = template?.template_id ? template : null;
+        returnFocusTemplateId = editingTemplate ? String(editingTemplate.template_id) : null;
         form.reset();
         setError();
         const name = form.elements.namedItem("name");
@@ -1164,6 +1195,7 @@
         const submit=form.querySelector('[data-summary-template-submit]');
         submit.hidden=!!editingTemplate;
         form.querySelector('[data-summary-template-dialog-cancel]').textContent=editingTemplate ? 'Готово' : 'Отмена';
+        editorQueue?.dispose?.();
         editorQueue=null;
         if(editingTemplate) {
           const templateKey=editingTemplate.template_key;
@@ -1199,6 +1231,13 @@
       }[code] || "Не удалось сохранить формат. Проверьте поля и попробуйте снова.");
       const mutateTemplate = async (template, action) => {
         try {
+          const summaries = list ? Array.from(list.querySelectorAll("summary[data-template-actions-id]")) : [];
+          const currentIdx = template?.template_id
+            ? summaries.findIndex((node) => node.dataset.templateActionsId === String(template.template_id))
+            : -1;
+          const neighborId = currentIdx >= 0
+            ? (summaries[currentIdx + 1]?.dataset.templateActionsId || summaries[currentIdx - 1]?.dataset.templateActionsId || "")
+            : "";
           setStatus("Сохраняем…");
           if (action === "duplicate") {
             await request(`${endpoint}/${template.template_id}/duplicate`, "POST");
@@ -1215,6 +1254,14 @@
             await request(`${endpoint}/${template.template_id}`, "DELETE");
           }
           await loadTemplates();
+          if (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected) {
+            const nextSummaries = list ? Array.from(list.querySelectorAll("summary[data-template-actions-id]")) : [];
+            const targetId = action === "duplicate" && template?.template_id ? String(template.template_id) : neighborId;
+            const restoreNode = (targetId && nextSummaries.find((node) => node.dataset.templateActionsId === targetId))
+              || nextSummaries[0]
+              || createButton;
+            restoreNode?.focus({ preventScroll: true });
+          }
           setStatus(action === "duplicate" ? "Копия создана." : action === "archive" ? "Формат скрыт." : "Формат удален.");
         } catch (requestError) {
           setStatus(templateErrorCopy(requestError instanceof Error ? requestError.message : ""));
@@ -1242,11 +1289,14 @@
           const actions = document.createElement("details");
           actions.className = "summary-template-actions";
           const summary = document.createElement("summary");
+          if (template.template_id) {
+            summary.dataset.templateActionsId = String(template.template_id);
+          }
           summary.textContent = "⋯";
           summary.setAttribute("aria-label", `Действия с форматом «${template.name}»`);
           actions.append(summary);
           [
-            ["Изменить", () => openEditor(actions.querySelector("button"), template)],
+            ["Изменить", () => openEditor(summary, template)],
             ["Копировать", () => mutateTemplate(template, "duplicate")],
             ["Скрыть", () => mutateTemplate(template, "archive")],
             ["Удалить", () => mutateTemplate(template, "delete")]
@@ -1255,13 +1305,45 @@
             button.type = "button";
             button.className = "button quiet";
             button.textContent = text;
-            button.addEventListener("click", handler);
+            button.addEventListener("click", () => {
+              const hadFocus = actions.contains(document.activeElement);
+              actions.open = false;
+              if (hadFocus) summary.focus({ preventScroll: true });
+              handler();
+            });
             actions.append(button);
+          });
+          actions.addEventListener("toggle", () => {
+            if (!actions.open) return;
+            list.querySelectorAll(".summary-template-actions[open]").forEach((peer) => {
+              if (peer !== actions) peer.open = false;
+            });
           });
           row.append(copy, actions);
           return row;
         }));
       };
+      if (document.body.dataset.summaryTemplateActionsReady !== "true") {
+        document.body.dataset.summaryTemplateActionsReady = "true";
+        document.body.addEventListener("click", (event) => {
+          if (!(event.target instanceof Element)) return;
+          if (event.target.closest(".summary-template-actions")) return;
+          document.querySelectorAll(".summary-template-actions[open]").forEach((details) => {
+            details.open = false;
+          });
+        });
+        document.body.addEventListener("keydown", (event) => {
+          if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+          const openMenu = (event.target instanceof Element ? event.target.closest(".summary-template-actions[open]") : null)
+            || document.querySelector(".summary-template-actions[open]");
+          if (!openMenu) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const hadFocus = openMenu.contains(document.activeElement);
+          openMenu.open = false;
+          if (hadFocus) openMenu.querySelector("summary")?.focus({ preventScroll: true });
+        });
+      }
       const loadTemplates = async () => {
         try {
           const payload = await verifiedList();

@@ -295,17 +295,54 @@
     document.querySelectorAll("[data-filter-disclosure], [data-sort-disclosure]").forEach((details) => {
       if (details.dataset.disclosureReady === "true") return;
       details.dataset.disclosureReady = "true";
+      let keyboardBrowsing = false;
       details.addEventListener("toggle", () => {
-        if (!details.open) return;
+        if (!details.open) {
+          keyboardBrowsing = false;
+          return;
+        }
         document.querySelectorAll("[data-filter-disclosure], [data-sort-disclosure]").forEach((peer) => {
           if (peer !== details) peer.open = false;
         });
       });
+      if (details.hasAttribute("data-sort-disclosure")) {
+        details.addEventListener("pointerdown", () => {
+          keyboardBrowsing = false;
+        });
+        details.addEventListener("focusout", () => {
+          keyboardBrowsing = false;
+        });
+        details.addEventListener("keydown", (event) => {
+          if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)
+            || (event.key.length === 1 && event.key !== " " && !event.metaKey && !event.ctrlKey && !event.altKey)) {
+            keyboardBrowsing = true;
+          } else if (event.key === "Enter" || event.key === " ") {
+            if (event.key === "Enter" && keyboardBrowsing && details.open && event.target instanceof HTMLSelectElement) {
+              const hadFocus = details.contains(document.activeElement);
+              details.open = false;
+              if (hadFocus) details.querySelector("summary")?.focus({ preventScroll: true });
+            }
+            keyboardBrowsing = false;
+          }
+        });
+        details.addEventListener("keyup", (event) => {
+          if (event.key === "Enter" || event.key === "Tab") {
+            keyboardBrowsing = false;
+          }
+        });
+        details.addEventListener("change", (event) => {
+          if (keyboardBrowsing && event.target instanceof HTMLSelectElement) return;
+          keyboardBrowsing = false;
+          const hadFocus = details.contains(document.activeElement);
+          details.open = false;
+          if (hadFocus) details.querySelector("summary")?.focus({ preventScroll: true });
+        });
+      }
     });
     if (document.body.dataset.listDisclosureDismissReady !== "true") {
       document.body.dataset.listDisclosureDismissReady = "true";
       document.body.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape") return;
+        if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
         const details = event.target instanceof Element
           ? event.target.closest("[data-filter-disclosure], [data-sort-disclosure]")
           : null;
@@ -315,8 +352,10 @@
         if (!openDisclosure) return;
         // Mark the key as handled so the sidebar does not fold on the same press.
         event.preventDefault();
+        event.stopPropagation();
+        const hadFocus = openDisclosure.contains(document.activeElement);
         openDisclosure.open = false;
-        openDisclosure.querySelector("summary")?.focus({ preventScroll: true });
+        if (hadFocus) openDisclosure.querySelector("summary")?.focus({ preventScroll: true });
       });
       document.body.addEventListener("click", (event) => {
         if (!(event.target instanceof Element)) return;

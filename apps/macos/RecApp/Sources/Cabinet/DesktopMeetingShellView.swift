@@ -203,7 +203,6 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
     @State private var cleanupInProgress = false
     @State private var cleanupResultMessage: String?
     @State private var showsLocalCachePanel = false
-    @State private var pendingCleanupAfterPanel: LocalCacheCleanupPrompt?
     @State private var cleanupOfferableItemIDs: Set<String>?
     @ObservedObject private var controlModel = DesktopControlModel.shared
     @AccessibilityFocusState private var focusedRecordingSessionID: String?
@@ -326,6 +325,11 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
         .onChange(of: uploadQueueItems) { _, _ in
             Task { await refreshCleanupAvailability() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .twoBrainRecOpenLocalCacheFromTray)) { _ in
+            guard !cleanupInProgress, cleanupPrompt == nil else { return }
+            Task { await refreshCleanupAvailability() }
+            showsLocalCachePanel = true
+        }
         .sheet(item: $cleanupPrompt) { prompt in
             LocalCacheCleanupConfirmationView(
                 bytes: prompt.bytes,
@@ -333,16 +337,13 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
                 onConfirm: {
                     Task { await runLocalCacheCleanup(prompt) }
                 },
-                onCancel: { cleanupPrompt = nil }
+                onCancel: {
+                    if !cleanupInProgress { cleanupPrompt = nil }
+                }
             )
+            .interactiveDismissDisabled(cleanupInProgress)
         }
-        .sheet(isPresented: $showsLocalCachePanel, onDismiss: {
-            guard let pending = pendingCleanupAfterPanel else { return }
-            pendingCleanupAfterPanel = nil
-            DispatchQueue.main.async {
-                cleanupPrompt = pending
-            }
-        }) {
+        .sheet(isPresented: $showsLocalCachePanel) {
             LocalCachePanelView(
                 initialStatus: localCacheStatusPresentation,
                 candidates: localCachePanelCandidates,
@@ -357,12 +358,12 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
                     onSetAutoEvictionEnabled?(enabled)
                     Task { await refreshLocalCacheStatus() }
                 },
-                onRequestCleanup: { prompt in
-                    pendingCleanupAfterPanel = prompt
-                    showsLocalCachePanel = false
+                onConfirmCleanup: { prompt in
+                    await runLocalCacheCleanup(prompt, publishBanner: false)
                 },
                 onClose: { showsLocalCachePanel = false }
             )
+            .interactiveDismissDisabled(cleanupInProgress)
         }
         .overlay(alignment: .top) {
             if cabinetConfigured, let cleanupResultMessage {
@@ -563,13 +564,6 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
         }.joined(separator: ";")
     }
 
-    private var showsLocalDeleteConfirmationCopy: Bool {
-        attentionCustodySummaries.contains { summary in
-            summary.primaryProjection.custodyState == .cannotSend ||
-                summary.primaryProjection.custodyState == .terminalUndelivered
-        }
-    }
-
     private func localRecordingRow(_ item: DesktopUploadQueueItem) -> some View {
         HStack(spacing: 12) {
             Image(systemName: localRecordingIcon(for: item))
@@ -665,15 +659,23 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
     }
 
     @MainActor
-    private func runLocalCacheCleanup(_ prompt: LocalCacheCleanupPrompt) async {
-        guard let onFreeLocalSpace, !cleanupInProgress else { return }
+    @discardableResult
+    private func runLocalCacheCleanup(
+        _ prompt: LocalCacheCleanupPrompt,
+        publishBanner: Bool = true
+    ) async -> String? {
+        guard let onFreeLocalSpace, !cleanupInProgress else { return nil }
         cleanupInProgress = true
         let outcome = await onFreeLocalSpace(prompt.itemID)
         cleanupInProgress = false
         cleanupPrompt = nil
-        cleanupResultMessage = LocalCacheCleanupCopy.outcomeMessage(outcome)
-        await refreshLocalCacheStatus()
+        let message = LocalCacheCleanupCopy.outcomeMessage(outcome)
+        if publishBanner {
+            cleanupResultMessage = message
+            await refreshLocalCacheStatus()
+        }
         await refreshCleanupAvailability()
+        return message
     }
 
     private func localRecordingTitle(for item: DesktopUploadQueueItem) -> String {
@@ -918,6 +920,7 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
                         } label: {
                             Label(LocalCacheCleanupCopy.cacheTitle, systemImage: "internaldrive")
                                 .labelStyle(.iconOnly)
+                                .foregroundStyle(DesktopDesignTokens.muted)
                         }
                         .buttonStyle(.borderless)
                         .frame(
@@ -930,6 +933,7 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
                         Button(action: onOpenSettings) {
                             Label(DesktopMeetingShellChrome.settingsRailLabel, systemImage: "gearshape")
                                 .labelStyle(.iconOnly)
+                                .foregroundStyle(DesktopDesignTokens.muted)
                         }
                         .buttonStyle(.borderless)
                         .frame(
@@ -947,10 +951,6 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
                         .background(
                             RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.sm)
                                 .fill(DesktopMeetingShellChrome.shellSurfaceColor)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.sm)
-                                .stroke(shellStrokeColor, lineWidth: 1)
                         )
 
                     if attentionCustodyItemCount > 0 {
@@ -994,14 +994,6 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(attentionCustodySummaries, id: \.stableIdentity) { summary in
                     custodyDetailRow(summary)
-                }
-
-                if showsLocalDeleteConfirmationCopy {
-                    Text("Удаление локальной копии доступно только после отдельного подтверждения: «Удалить локальную копию на этом Mac. Серверные данные не изменятся.»")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityLabel("Удаление локальной копии доступно только после отдельного подтверждения. Серверные данные не изменятся.")
                 }
             }
             .padding(.top, 8)
@@ -1093,7 +1085,9 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
     }
 
     private var hasInspectorAttention: Bool {
-        hasActionableCaptureProblem || attentionCustodyItemCount > 0
+        // Не открываем 308pt панель автоматически из-за прошлых локальных записей:
+        // на свернутой 52pt рейке уже есть заметный желтый счетчик.
+        hasActionableCaptureProblem
     }
 
     private func toggleInspector() {
@@ -1456,7 +1450,7 @@ private struct RecordingTitlebarHUD: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.card, style: .continuous)
-                    .stroke(DesktopMeetingShellChrome.recordingStripColor.opacity(0.58), lineWidth: 1)
+                    .stroke(CaptureStatusItem.indicatorColor(for: session).opacity(0.45), lineWidth: 1)
             )
             .background(DesktopNotificationProtectedRegion(card: notificationCard).allowsHitTesting(false))
 

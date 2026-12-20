@@ -1,5 +1,13 @@
+import Combine
 import SwiftUI
 import TwoBrainRecShared
+
+@MainActor
+public final class RecordingMetersModel: ObservableObject {
+    @Published public var levels: LiveRecordingLevels = .inactive
+
+    public init() {}
+}
 
 public struct CaptureControlView: View {
     private let session: CaptureSession?
@@ -14,6 +22,7 @@ public struct CaptureControlView: View {
     private let meetingDetectionStatus: MeetingDetectionStatus?
     private let readinessStatus: DesktopPermissionOnboardingStatus
     private let recordingLevels: LiveRecordingLevels
+    private let metersModel: RecordingMetersModel?
     private let recordDisabled: Bool
     private let stopDisabled: Bool
     private let pauseDisabled: Bool
@@ -41,6 +50,7 @@ public struct CaptureControlView: View {
         meetingDetectionStatus: MeetingDetectionStatus? = nil,
         readinessStatus: DesktopPermissionOnboardingStatus = .unknown,
         recordingLevels: LiveRecordingLevels = .inactive,
+        metersModel: RecordingMetersModel? = nil,
         recordDisabled: Bool = false,
         stopDisabled: Bool = false,
         pauseDisabled: Bool = false,
@@ -66,6 +76,7 @@ public struct CaptureControlView: View {
         self.meetingDetectionStatus = meetingDetectionStatus
         self.readinessStatus = readinessStatus
         self.recordingLevels = recordingLevels
+        self.metersModel = metersModel
         self.recordDisabled = recordDisabled
         self.stopDisabled = stopDisabled
         self.pauseDisabled = pauseDisabled
@@ -184,11 +195,11 @@ public struct CaptureControlView: View {
 
             if calendarPrompt == nil,
                let meetingDetectionSummary = Self.meetingDetectionSummary(for: meetingDetectionStatus) {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .center, spacing: 10) {
                     StatusNoteView(
                         icon: "dot.radiowaves.left.and.right",
                         title: meetingDetectionSummary,
-                        detail: "Настройте, когда GRAF должен предлагать запись.",
+                        detail: meetingDetectionStatus == .configured ? nil : "Настройте, когда GRAF должен предлагать запись.",
                         iconColor: secondaryTextColor
                     )
                     .accessibilityLabel(meetingDetectionSummary)
@@ -196,7 +207,8 @@ public struct CaptureControlView: View {
 
                     Button(action: onMeetingDetectionSettings) {
                         Image(systemName: "gearshape")
-                            .font(.system(size: 18))
+                            .font(.system(size: 16))
+                            .foregroundStyle(secondaryTextColor)
                             .frame(width: 40, height: 40)
                     }
                     .buttonStyle(.borderless)
@@ -264,17 +276,28 @@ public struct CaptureControlView: View {
             }
 
             if let muteTruthWarning, !muteTruthWarning.isEmpty {
-                StatusNoteView(
-                    icon: "shield.lefthalf.filled.badge.checkmark",
-                    title: "Не удалось проверить микрофон во встрече",
-                    detail: muteTruthWarning,
-                    iconColor: secondaryTextColor
-                )
-                    .accessibilityLabel(muteTruthWarning)
-                    .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.muteTruthWarning)
+                if session?.state == .paused {
+                    StatusNoteView(
+                        icon: "shield.lefthalf.filled.badge.checkmark",
+                        title: "Не удалось проверить микрофон во встрече",
+                        detail: muteTruthWarning,
+                        iconColor: secondaryTextColor
+                    )
+                        .accessibilityLabel(muteTruthWarning)
+                        .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.muteTruthWarning)
+                } else {
+                    Text(muteTruthWarning)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(muteTruthWarning)
+                        .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.muteTruthWarning)
+                }
             }
 
-            if Self.shouldShowMeters(for: recordingLevels) {
+            if let metersModel {
+                LiveRecordingMetersObservedView(meters: metersModel)
+            } else if Self.shouldShowMeters(for: recordingLevels) {
                 Divider()
 
                 LiveRecordingMetersView(
@@ -613,6 +636,17 @@ private struct StatusNoteView: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct LiveRecordingMetersObservedView: View {
+    @ObservedObject var meters: RecordingMetersModel
+
+    var body: some View {
+        if CaptureControlView.shouldShowMeters(for: meters.levels) {
+            Divider()
+            LiveRecordingMetersView(recordingLevels: meters.levels)
+        }
     }
 }
 

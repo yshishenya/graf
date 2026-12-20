@@ -650,7 +650,7 @@ void testCloseSourceWiring() {
     const auto fallback = section(app, "    void refreshTrayAvailability()", "    void buildShell()");
     assert(fallback.find("tray_->available()") != std::string::npos);
     assert(fallback.find("window_.AppWindow().Show(false)") != std::string::npos);
-    assert(app.find("trayExitButton_.Click([this](auto const&, auto const&) { requestExit(); })") != std::string::npos);
+    assert(app.find("trayExitButton_.Click([this](auto const&, auto const&) { confirmQuitDuringRecording(); })") != std::string::npos);
     const auto startup = section(app, "    void showStartupError(", "    static double reminderWallTime()");
     assert(startup.find("requestExit()") != std::string::npos);
 }
