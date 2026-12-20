@@ -11207,10 +11207,10 @@ paths:
         required: false
         schema:
           enum:
-          - important
-          - history
+          - unread
+          - all
           type: string
-          default: important
+          default: unread
           title: Filter
       - name: cursor
         in: query
@@ -11287,10 +11287,10 @@ paths:
         required: false
         schema:
           enum:
-          - important
-          - history
+          - unread
+          - all
           type: string
-          default: important
+          default: unread
           title: Filter
       - name: cursor
         in: query
@@ -11359,10 +11359,10 @@ paths:
         required: false
         schema:
           enum:
-          - important
-          - history
+          - unread
+          - all
           type: string
-          default: important
+          default: unread
           title: Filter
       - name: cursor
         in: query
@@ -13378,6 +13378,58 @@ paths:
           type: string
           format: uuid
           title: Meeting Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/notifications/read-all:
+    post:
+      tags:
+      - cabinet-web
+      - cabinet-web
+      summary: Notifications Read All
+      operationId: notifications_read_all_api_v1_notifications_read_all_post
+      parameters:
       - name: X-User-Id
         in: header
         required: false

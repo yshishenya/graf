@@ -248,7 +248,7 @@
         iconWrap.setAttribute('aria-hidden', 'true');
         const check = iconFor('check');
         if (check) iconWrap.append(check);
-        empty.append(iconWrap, text('strong', 'Всё прочитано'), text('p', 'Новые итоги, упоминания и сбои появятся здесь.'));
+        empty.append(iconWrap, text('strong', 'Все прочитано'), text('p', 'Новые итоги, упоминания и сбои появятся здесь.'));
       } else {
         empty.append(text('strong', 'Пока нет уведомлений'), text('p', 'Здесь появятся готовые итоги, упоминания и встречи, которыми с вами поделились.'));
       }

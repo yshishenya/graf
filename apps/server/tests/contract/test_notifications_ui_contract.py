@@ -117,7 +117,7 @@ def test_notification_history_empty_states_use_shared_empty_state() -> None:
     all_items = _render_history(embedded=False, filter="all", items=[])
 
     assert 'class="notification-empty empty-state"' in unread
-    assert "Всё прочитано" in unread
+    assert "Все прочитано" in unread
     assert "Пока нет уведомлений" in all_items
 
 
