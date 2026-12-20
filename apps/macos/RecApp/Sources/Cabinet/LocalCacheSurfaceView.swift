@@ -300,9 +300,12 @@ struct LocalCachePanelView: View {
                 bytes: prompt.bytes,
                 isRunning: cleanupInProgress,
                 onConfirm: {
+                    guard !cleanupInProgress else { return }
                     cleanupInProgress = true
                     Task {
-                        cleanupFeedbackMessage = await onConfirmCleanup(prompt)
+                        if let message = await onConfirmCleanup(prompt) {
+                            cleanupFeedbackMessage = message
+                        }
                         cleanupInProgress = false
                         confirmPrompt = nil
                         await refresh()

@@ -219,15 +219,15 @@
     }));
     try {
       const response = await request;
-      if (!isCurrentDetail()) return;
+      if (!isCurrentDetail() || controller?.signal?.aborted) return;
       if (await recoverMeetingDetailFromResponse(response)) return;
-      if (!isCurrentDetail()) return;
+      if (!isCurrentDetail() || controller?.signal?.aborted) return;
       if (!response.ok) {
         showPlaybackRecoveryNotice(detail);
         return;
       }
       const responseText = await response.text();
-      if (!isCurrentDetail()) return;
+      if (!isCurrentDetail() || controller?.signal?.aborted) return;
       const documentFragment = new DOMParser().parseFromString(responseText, "text/html");
       const nextDetail = documentFragment.querySelector("[data-playback-poll-url]");
       const currentPlayback = detailPlayback(detail);
@@ -407,7 +407,9 @@
     }
     if (document.body.dataset.playbackRecoveryListeners !== "true") {
       document.body.dataset.playbackRecoveryListeners = "true";
-      window.addEventListener("online", refreshPlaybackRecovery);
+      window.addEventListener("online", () => {
+        if (!document.hidden) void refreshPlaybackRecovery();
+      });
       document.addEventListener("visibilitychange", () => {
         if (document.hidden) playbackRecoveryAbort?.abort();
         else refreshPlaybackRecovery();

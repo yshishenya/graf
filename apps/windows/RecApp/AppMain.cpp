@@ -262,7 +262,7 @@ void refreshShellPalette(bool isDark, bool force = false) {
     initialized = true;
     lastDark = isDark;
     lastHighContrast = highContrast;
-    // Пересборка 24 кистей пропускается на 250-мс тиках, пока тема и режим
+    // Пересборка 25 кистей пропускается на 250-мс тиках, пока тема и режим
     // высокой контрастности не изменились.
     const auto contrastColor = [](std::wstring_view key) {
         // В высокой контрастности полоса записи рисует белый текст (`GrafAccentForegroundBrush` -> COLOR_HIGHLIGHTTEXT)
@@ -2060,6 +2060,8 @@ private:
                 if (settingsWindow_) settingsWindow_.Close();
                 window_.Activate();
             } else {
+                inspectorExpanded_ = true;
+                updateInspectorVisibility();
                 openMainWindow();
                 runtimeText_.Text(L"Кабинет пока не готов. Откройте настройки в главном окне.");
             }
@@ -2745,6 +2747,7 @@ private:
         if (exitWorkDrained()) window_.Close();
     }
     void confirmQuitDuringRecording() {
+        if (shuttingDown_ || exitRequested_) return;
         const auto state = capture_ ? capture_->indicator().state : graf::windows::SessionState::idle;
         const bool activeCapture = state == graf::windows::SessionState::starting ||
             state == graf::windows::SessionState::recording ||
@@ -2754,20 +2757,22 @@ private:
             requestExit();
             return;
         }
-        auto fallbackNativeConfirm = [this]() {
-            if (quitDialogOpen_) return;
+        const auto alive = alive_;
+        auto fallbackNativeConfirm = [this, alive]() {
+            if (!alive->load() || shuttingDown_ || exitRequested_ || quitDialogOpen_) return;
             quitDialogOpen_ = true;
             const bool confirmed = MessageBoxW(
                 mainWindowHandle_,
                 L"Сейчас идет запись. Если закрыть GRAF, она остановится и сохранится на этом компьютере.",
                 L"Остановить запись и выйти?",
                 MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+            if (!alive->load()) return;
             quitDialogOpen_ = false;
-            if (confirmed) requestExit();
+            if (!shuttingDown_ && !exitRequested_ && confirmed) requestExit();
         };
         if (quitDialogOpen_) return;
         openMainWindow();
-        if (!root_.XamlRoot() || permissionDialogOpen_ || localActionDialogOpen_) {
+        if (!root_ || !root_.XamlRoot() || permissionDialogOpen_ || localActionDialogOpen_) {
             fallbackNativeConfirm();
             return;
         }
@@ -2780,12 +2785,12 @@ private:
         dialog.CloseButtonText(L"Продолжить запись");
         dialog.DefaultButton(ContentDialogButton::Close);
         const auto dispatcher = root_.DispatcherQueue();
-        const auto alive = alive_;
         try {
             dialog.ShowAsync().Completed([this, alive, dispatcher, fallbackNativeConfirm](auto const& operation, auto const status) {
-                dispatcher.TryEnqueue([this, alive, operation, status, fallbackNativeConfirm] {
+                const bool queued = dispatcher.TryEnqueue([this, alive, operation, status, fallbackNativeConfirm] {
                     if (!alive->load()) return;
                     quitDialogOpen_ = false;
+                    if (shuttingDown_ || exitRequested_) return;
                     if (status == winrt::Windows::Foundation::AsyncStatus::Error) {
                         fallbackNativeConfirm();
                         return;
@@ -2797,6 +2802,7 @@ private:
                         fallbackNativeConfirm();
                     }
                 });
+                if (!queued && alive->load()) quitDialogOpen_ = false;
             });
         } catch (...) {
             quitDialogOpen_ = false;
