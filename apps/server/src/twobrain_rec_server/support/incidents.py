@@ -10,10 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twobrain_rec_server.db.models.normalization import PlaybackNormalizationJob
-from twobrain_rec_server.db.models.support import (
-    SUPPORT_INCIDENT_GITHUB_REPO,
-    SupportIncident,
-)
+from twobrain_rec_server.db.models.support import SupportIncident
 from twobrain_rec_server.normalization.audit import (
     add_normalization_audit_event,
     build_audit_receipt,
@@ -101,7 +98,6 @@ async def record_playback_normalization_incident(
         first_received_at=now,
         last_received_at=now,
         redaction_result="accepted",
-        github_repo=SUPPORT_INCIDENT_GITHUB_REPO,
     )
     try:
         async with db.begin_nested():
@@ -207,7 +203,6 @@ async def record_impossible_legacy_normalization_incident(
         first_received_at=now,
         last_received_at=now,
         redaction_result="accepted",
-        github_repo=SUPPORT_INCIDENT_GITHUB_REPO,
     )
     try:
         async with db.begin_nested():

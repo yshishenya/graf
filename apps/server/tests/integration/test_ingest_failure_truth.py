@@ -11,7 +11,6 @@ def _assert_problem_custody_contract(body: dict[str, object]) -> None:
         "product_automatic",
         "meeting_owner",
         "workspace_admin",
-        "support",
         "policy_lifecycle",
     }
     assert body["retry_class"] in {
@@ -28,7 +27,6 @@ def _assert_problem_custody_contract(body: dict[str, object]) -> None:
         "grant_permission",
         "open_review",
         "open_diagnostics",
-        "copy_safe_report",
         "delete_local_copy",
     }
     assert body["normal_user_action"] not in LEGACY_UI_ACTIONS

@@ -66,7 +66,7 @@ def test_problem_supports_metadata_safe_custody_extensions() -> None:
 
     assert problem.custody_owner == CustodyOwner.WORKSPACE_ADMIN
     assert problem.retry_class == CustodyRetryClass.PAUSED_UNTIL_ADMIN_ACTION
-    assert problem.normal_user_action == CustodyNormalUserAction.COPY_SAFE_REPORT
+    assert problem.normal_user_action == CustodyNormalUserAction.NONE
     assert problem.metadata_safety == CustodyMetadataSafety.METADATA_ONLY
 
 
@@ -157,7 +157,7 @@ def test_custody_read_model_exposes_metadata_safe_incident_fields() -> None:
         upload_state="blocked",
         owner="workspace_admin",
         retry_class="paused_until_admin_action",
-        normal_user_action="copy_safe_report",
+        normal_user_action="none",
         safe_incident_available=True,
         copy_key="custody.needs_admin",
         incident={
@@ -166,7 +166,7 @@ def test_custody_read_model_exposes_metadata_safe_incident_fields() -> None:
             "problem_code": "server_meeting_deleted",
             "owner": "workspace_admin",
             "retry_class": "paused_until_admin_action",
-            "normal_user_action": "copy_safe_report",
+            "normal_user_action": "none",
             "lifecycle_state": "retained_awaiting_condition",
             "server_identity_present": True,
             "metadata_safety": "metadata_only",
@@ -240,7 +240,7 @@ def test_desktop_sync_populates_safe_incident_for_admin_blocker() -> None:
     assert custody.safe_incident_available is True
     assert custody.incident is not None
     assert custody.incident.owner == CustodyOwner.WORKSPACE_ADMIN
-    assert custody.incident.normal_user_action == CustodyNormalUserAction.COPY_SAFE_REPORT
+    assert custody.incident.normal_user_action == CustodyNormalUserAction.NONE
     assert custody.incident.problem_code == "server_meeting_deleted"
     assert custody.incident.safe_recording_identity.startswith("server:")
     assert "stop_upload" not in custody.incident.model_dump_json()

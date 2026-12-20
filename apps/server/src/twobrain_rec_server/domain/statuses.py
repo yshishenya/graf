@@ -98,7 +98,6 @@ class CustodyOwner(StrEnum):
     PRODUCT_AUTOMATIC = "product_automatic"
     MEETING_OWNER = "meeting_owner"
     WORKSPACE_ADMIN = "workspace_admin"
-    SUPPORT = "support"
     POLICY_LIFECYCLE = "policy_lifecycle"
 
 
@@ -117,7 +116,6 @@ class CustodyNormalUserAction(StrEnum):
     GRANT_PERMISSION = "grant_permission"
     OPEN_REVIEW = "open_review"
     OPEN_DIAGNOSTICS = "open_diagnostics"
-    COPY_SAFE_REPORT = "copy_safe_report"
     DELETE_LOCAL_COPY = "delete_local_copy"
 
 

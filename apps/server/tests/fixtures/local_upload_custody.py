@@ -27,7 +27,7 @@ def custody_problem_extension_fixture(**overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
         "custody_owner": "workspace_admin",
         "retry_class": "paused_until_admin_action",
-        "normal_user_action": "copy_safe_report",
+        "normal_user_action": "none",
         "metadata_safety": "metadata_only",
     }
     payload.update(overrides)

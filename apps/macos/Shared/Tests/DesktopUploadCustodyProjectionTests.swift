@@ -133,7 +133,9 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
         XCTAssertEqual(projection.processingState, .failedTerminal)
         XCTAssertEqual(projection.deletionState, .none)
         XCTAssertEqual(projection.localPurgeState, .none)
-        XCTAssertEqual(projection.normalUserAction, .copySafeReport)
+        XCTAssertEqual(projection.owner, .workspaceAdmin)
+        XCTAssertEqual(projection.normalUserAction, .none)
+        XCTAssertTrue(projection.requiresUserAttention)
         XCTAssertFalse(projection.reviewAvailable)
     }
 
@@ -159,7 +161,8 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
         XCTAssertEqual(projection.deletionState, .serverDeleted)
         XCTAssertEqual(projection.localPurgeState, .pending)
         XCTAssertEqual(projection.owner, .workspaceAdmin)
-        XCTAssertEqual(projection.normalUserAction, .copySafeReport)
+        XCTAssertEqual(projection.normalUserAction, .none)
+        XCTAssertTrue(projection.requiresUserAttention)
     }
 
     func testServerDeletionWinsOverStaleUploadedAndFinalizedFlags() throws {
@@ -178,15 +181,15 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
         )
 
         let projection = DesktopUploadCustodyProjection(item: item)
-        let report = try XCTUnwrap(DesktopUploadCustodySafeReport(item: item, projection: projection))
 
         XCTAssertEqual(projection.copyKey, "custody.needs_admin")
         XCTAssertEqual(projection.deletionState, .serverDeleted)
         XCTAssertFalse(projection.reviewAvailable)
-        XCTAssertEqual(report.owner, .workspaceAdmin)
-        XCTAssertEqual(report.problemCode, "needs_admin")
-        XCTAssertTrue(report.serverIdentityPresent)
-        XCTAssertTrue(report.localMediaRetained)
+        XCTAssertEqual(projection.owner, .workspaceAdmin)
+        XCTAssertEqual(projection.normalUserAction, .none)
+        XCTAssertTrue(projection.requiresUserAttention)
+        XCTAssertNotNil(projection.serverMeetingId)
+        XCTAssertTrue(item.retentionDecision.localArtifactsRetained)
     }
 
     func testUnknownServerDeletionBlocksAccessWithoutClaimingDeletion() throws {
@@ -202,17 +205,18 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
                 )
             )
             let projection = DesktopUploadCustodyProjection(item: item)
-            let report = try XCTUnwrap(DesktopUploadCustodySafeReport(item: item, projection: projection))
 
             XCTAssertFalse(item.hasConfirmedDeletion, state)
             XCTAssertTrue(item.lifecycleBlocksContent, state)
             XCTAssertEqual(projection.deletionState, .accessBlocked, state)
             XCTAssertFalse(projection.reviewAvailable, state)
             XCTAssertEqual(projection.copyKey, "custody.needs_admin", state)
-            XCTAssertEqual(report.lifecycleState, .retainedAwaitingCondition, state)
-            XCTAssertEqual(report.owner, .workspaceAdmin, state)
-            XCTAssertTrue(report.localMediaRetained, state)
-            XCTAssertFalse(report.clipboardText.contains("server_meeting_deleted"), state)
+            XCTAssertEqual(projection.custodyState, .retainedAwaitingCondition, state)
+            XCTAssertEqual(projection.owner, .workspaceAdmin, state)
+            XCTAssertEqual(projection.normalUserAction, .none, state)
+            XCTAssertTrue(projection.requiresUserAttention, state)
+            XCTAssertTrue(item.retentionDecision.localArtifactsRetained, state)
+            XCTAssertNotEqual(item.syncConflictState, .serverMeetingDeleted, state)
         }
     }
 
@@ -235,14 +239,15 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
                 syncConflictState: states.contains(state) ? .none : .serverMeetingDeleted
             )
             let projection = DesktopUploadCustodyProjection(item: item)
-            let report = try XCTUnwrap(DesktopUploadCustodySafeReport(item: item, projection: projection))
 
             XCTAssertTrue(item.hasConfirmedDeletion, state)
             XCTAssertTrue(item.lifecycleBlocksContent, state)
             XCTAssertEqual(projection.deletionState, .serverDeleted, state)
             XCTAssertFalse(projection.reviewAvailable, state)
-            XCTAssertEqual(report.owner, .workspaceAdmin, state)
-            XCTAssertTrue(report.localMediaRetained, state)
+            XCTAssertEqual(projection.owner, .workspaceAdmin, state)
+            XCTAssertEqual(projection.normalUserAction, .none, state)
+            XCTAssertTrue(projection.requiresUserAttention, state)
+            XCTAssertTrue(item.retentionDecision.localArtifactsRetained, state)
         }
     }
 
@@ -294,12 +299,10 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
                     XCTAssertNotEqual(projection.normalUserAction, .openReview)
                     XCTAssertNil(link.destination)
                     XCTAssertNotEqual(link.availability, .available)
-                    guard let report = DesktopUploadCustodySafeReport(item: item, projection: projection) else {
-                        XCTFail("Confirmed deletion must retain its safe report")
-                        continue
-                    }
-                    XCTAssertEqual(report.owner, .workspaceAdmin)
-                    XCTAssertTrue(report.localMediaRetained)
+                    XCTAssertEqual(projection.owner, .workspaceAdmin)
+                    XCTAssertEqual(projection.normalUserAction, .none)
+                    XCTAssertTrue(projection.requiresUserAttention)
+                    XCTAssertTrue(item.retentionDecision.localArtifactsRetained)
                 }
             }
         }
@@ -329,13 +332,14 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
                 RecordingDeletionOperation.self, from: JSONSerialization.data(withJSONObject: json)
             )
             let projection = DesktopUploadCustodyProjection(item: item)
-            let report = try XCTUnwrap(DesktopUploadCustodySafeReport(item: item, projection: projection))
 
             XCTAssertFalse(item.hasConfirmedDeletion)
             XCTAssertFalse(item.hasConfirmedServerDeletion)
             XCTAssertTrue(item.lifecycleBlocksContent)
             XCTAssertEqual(projection.deletionState, .accessBlocked)
-            XCTAssertEqual(report.owner, .workspaceAdmin)
+            XCTAssertEqual(projection.owner, .workspaceAdmin)
+            XCTAssertEqual(projection.normalUserAction, .none)
+            XCTAssertTrue(projection.requiresUserAttention)
         }
     }
 
@@ -381,12 +385,13 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
         )
 
         let projection = DesktopUploadCustodyProjection(item: item)
-        let report = try XCTUnwrap(DesktopUploadCustodySafeReport(item: item, projection: projection))
 
         XCTAssertEqual(projection.copyKey, "custody.needs_admin")
         XCTAssertEqual(projection.deletionState, .accessBlocked)
-        XCTAssertEqual(report.owner, .workspaceAdmin)
-        XCTAssertTrue(report.localMediaRetained)
+        XCTAssertEqual(projection.owner, .workspaceAdmin)
+        XCTAssertEqual(projection.normalUserAction, .none)
+        XCTAssertTrue(projection.requiresUserAttention)
+        XCTAssertTrue(item.retentionDecision.localArtifactsRetained)
     }
 
     func testVerifiedTerminalLocalPurgeDoesNotOverclaimUploadDelivery() {
@@ -439,7 +444,7 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
         XCTAssertFalse(projection.reviewAvailable)
     }
 
-    func testLocalArtifactFailureUsesSupportDiagnosticsNotManualRetry() {
+    func testLocalArtifactFailureRequiresAttentionWithoutManualRetry() {
         let item = custodyFixtureQueueItem(
             state: .blocked,
             retryMode: .manualOnly
@@ -455,15 +460,16 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
         let projection = DesktopUploadCustodyProjection(item: item)
 
         XCTAssertEqual(projection.custodyState, .cannotSend)
-        XCTAssertEqual(projection.owner, .support)
+        XCTAssertEqual(projection.owner, .meetingOwner)
         XCTAssertEqual(projection.retryClass, .notRetryable)
-        XCTAssertEqual(projection.normalUserAction, .copySafeReport)
+        XCTAssertEqual(projection.normalUserAction, .none)
+        XCTAssertTrue(projection.requiresUserAttention)
         XCTAssertNotEqual(projection.normalUserAction, .deleteLocalCopy)
         XCTAssertEqual(projection.copyKey, "custody.cannot_send")
         XCTAssertFalse(projection.reviewAvailable)
     }
 
-    func testServerConflictMapsToAdminSafeReportNotRetry() {
+    func testServerConflictMapsToWorkspaceAdminAttentionNotRetry() {
         let item = custodyFixtureQueueItem(
             state: .blocked,
             retryMode: .manualOnly,
@@ -476,7 +482,8 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
         XCTAssertEqual(projection.custodyState, .retainedAwaitingCondition)
         XCTAssertEqual(projection.owner, .workspaceAdmin)
         XCTAssertEqual(projection.retryClass, .pausedUntilAdminAction)
-        XCTAssertEqual(projection.normalUserAction, .copySafeReport)
+        XCTAssertEqual(projection.normalUserAction, .none)
+        XCTAssertTrue(projection.requiresUserAttention)
         XCTAssertEqual(projection.copyKey, "custody.needs_admin")
         XCTAssertFalse(projection.reviewAvailable)
     }
@@ -514,7 +521,8 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
         XCTAssertEqual(projection.custodyState, .terminalUndelivered)
         XCTAssertEqual(projection.owner, .policyLifecycle)
         XCTAssertEqual(projection.retryClass, .terminal)
-        XCTAssertEqual(projection.normalUserAction, .copySafeReport)
+        XCTAssertEqual(projection.normalUserAction, .none)
+        XCTAssertTrue(projection.requiresUserAttention)
         XCTAssertNotEqual(projection.normalUserAction, .deleteLocalCopy)
     }
 
@@ -546,7 +554,7 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
 
         XCTAssertEqual(summary?.primaryItem.id, "disk-pressure")
         XCTAssertEqual(summary?.title, "Не можем отправить запись")
-        XCTAssertEqual(summary?.ownerLabel, "Поддержка")
+        XCTAssertEqual(summary?.ownerLabel, "Владелец встречи")
         XCTAssertEqual(summary?.pendingCount, 3)
     }
 
@@ -612,8 +620,8 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
             state: .retrying,
             retryMode: .automatic
         )
-        let support = custodyFixtureQueueItem(
-            id: "support",
+        let localFailure = custodyFixtureQueueItem(
+            id: "local-failure",
             state: .blocked,
             retryMode: .manualOnly
         ).withTransition(
@@ -632,7 +640,7 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
         )
 
         let count = DesktopUploadCustodySummary.attentionItemCount(
-            for: [auth, admin, support, automatic, retentionWarning],
+            for: [auth, admin, localFailure, automatic, retentionWarning],
             now: Date(timeIntervalSince1970: 1_000)
         )
 
@@ -669,67 +677,25 @@ final class DesktopUploadCustodyProjectionTests: XCTestCase {
 
         XCTAssertEqual(warningSummary.pendingCount, terminalSummary.pendingCount)
         XCTAssertNotEqual(warningSummary.stableIdentity, terminalSummary.stableIdentity)
-        XCTAssertEqual(terminalSummary.primaryProjection.normalUserAction, .copySafeReport)
+        XCTAssertEqual(terminalSummary.primaryProjection.normalUserAction, .none)
+        XCTAssertTrue(terminalSummary.primaryProjection.requiresUserAttention)
     }
 
-    func testSafeIncidentReportUsesMetadataOnlyAdminTruth() throws {
-        let item = custodyFixtureQueueItem(
-            id: "admin-incident",
-            state: .blocked,
-            retryMode: .manualOnly,
-            serverTruth: ServerTruthFingerprint(meetingId: "server-meeting-sensitive-id"),
-            failureReason: "/Users/private/recording Bearer leaked-token",
-            syncConflictState: .serverMeetingDeleted,
-            updatedAt: Date(timeIntervalSince1970: 200)
-        )
-        let projection = DesktopUploadCustodyProjection(item: item)
+    func testUnsupportedRecordingSourceAndGenericBlockedDoNotTriggerAttention() {
+        var unsupported = custodyFixtureQueueItem(id: "legacy", state: .blocked, retryMode: .manualOnly)
+        unsupported.artifactProfile.schemaVersion = "local-recording-manifest.v4"
+        unsupported.artifactProfile.isUploadable = false
+        let genericBlocked = custodyFixtureQueueItem(id: "generic-blocked", state: .blocked, retryMode: .automatic)
 
-        let report = try XCTUnwrap(DesktopUploadCustodySafeReport(item: item, projection: projection))
+        let unsupportedProjection = DesktopUploadCustodyProjection(item: unsupported)
+        let genericBlockedProjection = DesktopUploadCustodyProjection(item: genericBlocked)
 
-        XCTAssertEqual(report.owner, .workspaceAdmin)
-        XCTAssertEqual(report.reasonCategory, "server_meeting_deleted")
-        XCTAssertEqual(report.problemCode, "server_meeting_deleted")
-        XCTAssertEqual(report.lifecycleState, .retainedAwaitingCondition)
-        XCTAssertEqual(report.metadataSafety, .metadataOnly)
-        XCTAssertTrue(report.serverIdentityPresent)
-        XCTAssertTrue(report.safeRecordingIdentity.hasPrefix("server:"))
-        XCTAssertTrue(report.clipboardText.contains("Что произошло: нужна проверка доступа или политики рабочего пространства."))
-        XCTAssertTrue(report.clipboardText.contains("Что делать: отправьте этот отчет администратору рабочего пространства или поддержке."))
-        XCTAssertTrue(report.clipboardText.contains("schema_version=desktop-custody-safe-report.v1"))
-        XCTAssertFalse(report.safeRecordingIdentity.contains("server-meeting-sensitive-id"))
-        XCTAssertFalse(report.clipboardText.contains("/Users/private"))
-        XCTAssertFalse(report.clipboardText.contains("Bearer"))
-    }
-
-    func testSafeIncidentReportTracksTerminalLifecycleWithoutRecoveryPromise() throws {
-        let item = custodyFixtureQueueItem(
-            id: "terminal-incident",
-            state: .failed,
-            retryMode: .terminal,
-            syncConflictState: .retentionExpired,
-            retentionDeadline: Date(timeIntervalSince1970: 10),
-            updatedAt: Date(timeIntervalSince1970: 20)
-        )
-        let projection = DesktopUploadCustodyProjection(item: item, now: Date(timeIntervalSince1970: 20))
-
-        let report = try XCTUnwrap(DesktopUploadCustodySafeReport(item: item, projection: projection))
-
-        XCTAssertEqual(report.owner, .policyLifecycle)
-        XCTAssertEqual(report.lifecycleState, .terminalUndelivered)
-        XCTAssertEqual(report.retentionDeadline, Date(timeIntervalSince1970: 10))
-        XCTAssertTrue(report.localMediaRetained)
-        XCTAssertTrue(report.clipboardText.contains("Что произошло: истек срок автоматической отправки, запись не отправлена."))
-        XCTAssertTrue(report.clipboardText.contains("Локальное хранение: политика считает локальные данные удерживаемыми на этом Mac."))
-        XCTAssertTrue(report.clipboardText.contains("Связь с сервером: серверная запись не подтверждена."))
-        XCTAssertFalse(report.clipboardText.localizedCaseInsensitiveContains("recovery"))
-        XCTAssertFalse(report.clipboardText.localizedCaseInsensitiveContains("восстанов"))
-    }
-
-    func testAutomaticCustodyDoesNotCreateIncidentReport() {
-        let item = custodyFixtureQueueItem(id: "automatic", state: .queued)
-        let projection = DesktopUploadCustodyProjection(item: item)
-
-        XCTAssertNil(DesktopUploadCustodySafeReport(item: item, projection: projection))
+        XCTAssertEqual(unsupportedProjection.custodyState, .cannotSend)
+        XCTAssertEqual(unsupportedProjection.owner, .policyLifecycle)
+        XCTAssertEqual(unsupportedProjection.normalUserAction, .none)
+        XCTAssertFalse(unsupportedProjection.requiresUserAttention)
+        XCTAssertEqual(genericBlockedProjection.owner, .productAutomatic)
+        XCTAssertFalse(genericBlockedProjection.requiresUserAttention)
     }
 
     func testQueueServiceBuildsCustodyProjectionsInDisplayOrder() {

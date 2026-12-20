@@ -2015,7 +2015,7 @@ final class DesktopUploadQueueTests: XCTestCase {
         XCTAssertFalse(dependencyFailure.detail.contains("/Users/test"))
     }
 
-    func testCustodySafeReportRedactionKeepsIncidentMetadataOnly() throws {
+    func testCustodyServerDeletedKeepsAdminAttentionWithoutLeakingPath() throws {
         let item = makeQueueItem(
             state: .blocked,
             retryMode: .manualOnly,
@@ -2027,24 +2027,16 @@ final class DesktopUploadQueueTests: XCTestCase {
             item: item,
             now: Date(timeIntervalSince1970: 900)
         )
-        let report = try XCTUnwrap(DesktopUploadCustodySafeReport(item: item, projection: projection))
+        let summary = try XCTUnwrap(DesktopUploadCustodySummary.summary(for: [item], now: Date(timeIntervalSince1970: 900)))
 
-        let result = DiagnosticRedactor().redact(report.diagnosticManifest)
-        let incident = try XCTUnwrap(result.manifest["custodyIncident"])
-
-        XCTAssertEqual(result.status, .redacted)
-        guard case .object(let fields) = incident else {
-            return XCTFail("custodyIncident must be an object")
-        }
-        XCTAssertEqual(fields["owner"], .string("workspace_admin"))
-        XCTAssertEqual(fields["problemCode"], .string("server_meeting_deleted"))
-        XCTAssertEqual(fields["metadataSafety"], .string("metadata_only"))
-        XCTAssertNil(fields["privateLocalPath"])
-        XCTAssertNil(fields["signedUrl"])
-        XCTAssertFalse(report.clipboardText.contains("/Users/test"))
-        XCTAssertFalse(report.clipboardText.contains("Bearer"))
-        XCTAssertFalse(report.clipboardText.localizedCaseInsensitiveContains("transcript"))
-        XCTAssertFalse(report.clipboardText.localizedCaseInsensitiveContains("audio"))
+        XCTAssertEqual(projection.owner, .workspaceAdmin)
+        XCTAssertEqual(projection.normalUserAction, .none)
+        XCTAssertTrue(projection.requiresUserAttention)
+        XCTAssertEqual(projection.metadataSafety, .metadataOnly)
+        XCTAssertFalse(summary.detail.contains("/Users/test"))
+        XCTAssertFalse(summary.detail.contains("Bearer"))
+        XCTAssertFalse(summary.accessibilityLabel.contains("/Users/test"))
+        XCTAssertFalse(summary.accessibilityLabel.contains("Bearer"))
     }
 
     func testRetentionExpiryMarksRecoverableConflictWithoutDeletingArtifacts() throws {
@@ -2705,36 +2697,6 @@ final class DesktopUploadQueueTests: XCTestCase {
         )
 
         XCTAssertEqual(decoded.items.first?.partialContinuity, true)
-    }
-
-    func testLegacyQueueDocumentWithSupportIncidentSubmissionDecodesCleanly() throws {
-        let item = makeQueueItem(id: "legacy-support-incident", state: .blocked, retryMode: .manualOnly)
-        let encoded = try JSONEncoder.uploadQueueTestEncoder.encode(
-            DesktopUploadQueueDocument(updatedAt: item.updatedAt, items: [item])
-        )
-        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        var items = try XCTUnwrap(json["items"] as? [[String: Any]])
-        items[0]["supportIncidentSubmission"] = [
-            "state": "pending_sync",
-            "localReportFingerprint": "report_fpr_legacy",
-            "dedupeKey": "support_dedupe_legacy",
-            "incidentNumber": "CUST-LEGACY-1",
-            "githubIssueNumber": 42,
-            "lastSubmissionAttemptAt": "2026-01-01T00:00:00Z",
-            "copyFallbackAvailable": true,
-            "accessibilityLabel": "Legacy support incident"
-        ]
-        json["items"] = items
-        let legacyData = try JSONSerialization.data(withJSONObject: json)
-
-        let decoded = try JSONDecoder.uploadQueueTestDecoder.decode(
-            DesktopUploadQueueDocument.self,
-            from: legacyData
-        )
-
-        XCTAssertEqual(decoded.items.count, 1)
-        XCTAssertEqual(decoded.items.first?.id, "legacy-support-incident")
-        XCTAssertEqual(decoded.items.first?.state, .blocked)
     }
 
     private func temporaryRoot() -> URL {
