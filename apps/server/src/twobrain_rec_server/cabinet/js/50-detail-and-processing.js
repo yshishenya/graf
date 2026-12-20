@@ -821,7 +821,7 @@
       );
       const activeCommentDraft = playbackContentWillReplace
         && typeof currentPlayback.querySelectorAll === "function"
-        && Array.from(currentPlayback.querySelectorAll(".playback-comments:not([hidden]) textarea")).some(
+        && Array.from(currentPlayback.querySelectorAll(".playback-comment-editor textarea, .playback-comments textarea")).some(
           (node) => typeof node.value === "string" && node.value.trim().length > 0
         );
       const blockingDialogSelector = playbackContentWillReplace

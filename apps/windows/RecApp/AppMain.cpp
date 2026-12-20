@@ -2782,13 +2782,20 @@ private:
         const auto dispatcher = root_.DispatcherQueue();
         const auto alive = alive_;
         try {
-            dialog.ShowAsync().Completed([this, alive, dispatcher](auto const& operation, auto const&) {
-                dispatcher.TryEnqueue([this, alive, operation] {
+            dialog.ShowAsync().Completed([this, alive, dispatcher, fallbackNativeConfirm](auto const& operation, auto const status) {
+                dispatcher.TryEnqueue([this, alive, operation, status, fallbackNativeConfirm] {
                     if (!alive->load()) return;
                     quitDialogOpen_ = false;
+                    if (status == winrt::Windows::Foundation::AsyncStatus::Error) {
+                        fallbackNativeConfirm();
+                        return;
+                    }
+                    if (status != winrt::Windows::Foundation::AsyncStatus::Completed) return;
                     try {
                         if (operation.GetResults() == ContentDialogResult::Primary) requestExit();
-                    } catch (...) {}
+                    } catch (...) {
+                        fallbackNativeConfirm();
+                    }
                 });
             });
         } catch (...) {
@@ -3906,10 +3913,12 @@ private:
                 updateMeter(systemRenderMeter_, systemRenderMeterFill_, 0.0F);
             }
         }
-        if (active) pauseButton_.Content(box_value(capture_->privacyPending() ? L"Подождите…" :
-            snapshot.state == graf::windows::SessionState::paused ? L"Включить микрофон" : L"Выключить микрофон"));
-        pauseButton_.IsEnabled(!capture_->privacyPending() && (snapshot.state == graf::windows::SessionState::recording || paused));
-        setAccessible(pauseButton_, paused ? L"Включить микрофон" : L"Выключить микрофон");
+        const bool pendingPrivacy = capture_->privacyPending();
+        const wchar_t* pauseLabel = pendingPrivacy ? L"Подождите…" :
+            snapshot.state == graf::windows::SessionState::paused ? L"Включить микрофон" : L"Выключить микрофон";
+        if (active) pauseButton_.Content(box_value(pauseLabel));
+        pauseButton_.IsEnabled(!pendingPrivacy && (snapshot.state == graf::windows::SessionState::recording || paused));
+        setAccessible(pauseButton_, pauseLabel);
         if (compactRecordButton_) compactRecordButton_.IsEnabled(canStartRecording());
         if (compactRecordButton_) compactRecordButton_.Visibility(active ? Visibility::Collapsed : Visibility::Visible);
         if (compactAttentionButton_) {

@@ -1070,6 +1070,7 @@
       };
       let returnFocus = null;
       let returnFocusTemplateId = null;
+      let closingDialog = false;
       let canManageDefault = false;
       const setStatus = (message) => { if (status) status.textContent = message; };
       const setError = (message = "") => {
@@ -1090,26 +1091,33 @@
         if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
       };
       const closeDialog = async () => {
-        if (editingTemplate && !await window.GRAFSettings.prepareToLeave()) return;
-        if (!(dialog instanceof HTMLDialogElement)) return;
-        editorQueue?.dispose?.();
-        editorQueue = null;
-        const restoreId = returnFocusTemplateId;
-        const restoreFallback = returnFocus;
-        const shouldReload = Boolean(editingTemplate);
-        returnFocusTemplateId = null;
-        returnFocus = null;
-        dialog.close();
-        if (shouldReload) await loadTemplates();
-        if (dialog.open) return;
-        const active = document.activeElement;
-        if (active && active !== document.body && active !== document.documentElement) return;
-        const restoredTrigger = restoreId && list
-          ? [...list.querySelectorAll("[data-template-actions-id]")].find(
-              (node) => node.dataset.templateActionsId === restoreId
-            )
-          : null;
-        focusTrigger(restoredTrigger instanceof HTMLElement ? restoredTrigger : restoreFallback);
+        if (closingDialog) return;
+        closingDialog = true;
+        try {
+          if (editingTemplate && !await window.GRAFSettings.prepareToLeave()) return;
+          if (!(dialog instanceof HTMLDialogElement)) return;
+          editorQueue?.dispose?.();
+          editorQueue = null;
+          const restoreId = returnFocusTemplateId;
+          const restoreFallback = returnFocus;
+          const shouldReload = Boolean(editingTemplate);
+          editingTemplate = null;
+          returnFocusTemplateId = null;
+          returnFocus = null;
+          dialog.close();
+          if (shouldReload) await loadTemplates();
+          if (dialog.open) return;
+          const active = document.activeElement;
+          if (active && active !== document.body && active !== document.documentElement) return;
+          const restoredTrigger = restoreId && list
+            ? [...list.querySelectorAll("[data-template-actions-id]")].find(
+                (node) => node.dataset.templateActionsId === restoreId
+              )
+            : null;
+          focusTrigger(restoredTrigger instanceof HTMLElement ? restoredTrigger : restoreFallback);
+        } finally {
+          closingDialog = false;
+        }
       };
       const setSections = (sections) => {
         form?.querySelectorAll('input[name="sections"]').forEach((input) => {

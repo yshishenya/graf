@@ -3308,7 +3308,7 @@
       );
       const activeCommentDraft = playbackContentWillReplace
         && typeof currentPlayback.querySelectorAll === "function"
-        && Array.from(currentPlayback.querySelectorAll(".playback-comments:not([hidden]) textarea")).some(
+        && Array.from(currentPlayback.querySelectorAll(".playback-comment-editor textarea, .playback-comments textarea")).some(
           (node) => typeof node.value === "string" && node.value.trim().length > 0
         );
       const blockingDialogSelector = playbackContentWillReplace
@@ -5376,6 +5376,7 @@
       };
       let returnFocus = null;
       let returnFocusTemplateId = null;
+      let closingDialog = false;
       let canManageDefault = false;
       const setStatus = (message) => { if (status) status.textContent = message; };
       const setError = (message = "") => {
@@ -5396,26 +5397,33 @@
         if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
       };
       const closeDialog = async () => {
-        if (editingTemplate && !await window.GRAFSettings.prepareToLeave()) return;
-        if (!(dialog instanceof HTMLDialogElement)) return;
-        editorQueue?.dispose?.();
-        editorQueue = null;
-        const restoreId = returnFocusTemplateId;
-        const restoreFallback = returnFocus;
-        const shouldReload = Boolean(editingTemplate);
-        returnFocusTemplateId = null;
-        returnFocus = null;
-        dialog.close();
-        if (shouldReload) await loadTemplates();
-        if (dialog.open) return;
-        const active = document.activeElement;
-        if (active && active !== document.body && active !== document.documentElement) return;
-        const restoredTrigger = restoreId && list
-          ? [...list.querySelectorAll("[data-template-actions-id]")].find(
-              (node) => node.dataset.templateActionsId === restoreId
-            )
-          : null;
-        focusTrigger(restoredTrigger instanceof HTMLElement ? restoredTrigger : restoreFallback);
+        if (closingDialog) return;
+        closingDialog = true;
+        try {
+          if (editingTemplate && !await window.GRAFSettings.prepareToLeave()) return;
+          if (!(dialog instanceof HTMLDialogElement)) return;
+          editorQueue?.dispose?.();
+          editorQueue = null;
+          const restoreId = returnFocusTemplateId;
+          const restoreFallback = returnFocus;
+          const shouldReload = Boolean(editingTemplate);
+          editingTemplate = null;
+          returnFocusTemplateId = null;
+          returnFocus = null;
+          dialog.close();
+          if (shouldReload) await loadTemplates();
+          if (dialog.open) return;
+          const active = document.activeElement;
+          if (active && active !== document.body && active !== document.documentElement) return;
+          const restoredTrigger = restoreId && list
+            ? [...list.querySelectorAll("[data-template-actions-id]")].find(
+                (node) => node.dataset.templateActionsId === restoreId
+              )
+            : null;
+          focusTrigger(restoredTrigger instanceof HTMLElement ? restoredTrigger : restoreFallback);
+        } finally {
+          closingDialog = false;
+        }
       };
       const setSections = (sections) => {
         form?.querySelectorAll('input[name="sections"]').forEach((input) => {
@@ -8571,7 +8579,7 @@
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     playbackRecoveryAbort = controller;
     const timeout = controller ? window.setTimeout(() => controller.abort(), 12000) : null;
-    playbackRecoveryRequest = fetch(pollUrl, {
+    const request = fetch(pollUrl, {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
@@ -8581,8 +8589,9 @@
         ...(detail.dataset.cabinetEmbedded === "true" ? { "X-GRAF-Client": "desktop" } : {}),
       }
     });
+    playbackRecoveryRequest = request;
     try {
-      const response = await playbackRecoveryRequest;
+      const response = await request;
       if (!isCurrentDetail()) return;
       if (await recoverMeetingDetailFromResponse(response)) return;
       if (!isCurrentDetail()) return;
@@ -8664,7 +8673,7 @@
     } finally {
       if (timeout !== null) window.clearTimeout(timeout);
       if (playbackRecoveryAbort === controller) playbackRecoveryAbort = null;
-      playbackRecoveryRequest = null;
+      if (playbackRecoveryRequest === request) playbackRecoveryRequest = null;
     }
   };
 

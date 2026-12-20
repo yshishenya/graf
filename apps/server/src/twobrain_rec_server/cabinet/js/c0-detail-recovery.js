@@ -207,7 +207,7 @@
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     playbackRecoveryAbort = controller;
     const timeout = controller ? window.setTimeout(() => controller.abort(), 12000) : null;
-    playbackRecoveryRequest = fetch(pollUrl, {
+    const request = fetch(pollUrl, {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
@@ -217,8 +217,9 @@
         ...(detail.dataset.cabinetEmbedded === "true" ? { "X-GRAF-Client": "desktop" } : {}),
       }
     });
+    playbackRecoveryRequest = request;
     try {
-      const response = await playbackRecoveryRequest;
+      const response = await request;
       if (!isCurrentDetail()) return;
       if (await recoverMeetingDetailFromResponse(response)) return;
       if (!isCurrentDetail()) return;
@@ -300,7 +301,7 @@
     } finally {
       if (timeout !== null) window.clearTimeout(timeout);
       if (playbackRecoveryAbort === controller) playbackRecoveryAbort = null;
-      playbackRecoveryRequest = null;
+      if (playbackRecoveryRequest === request) playbackRecoveryRequest = null;
     }
   };
 
