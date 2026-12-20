@@ -1,6 +1,8 @@
 #include "RecordingNoticePresenter.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
+#include <new>
 #include <utility>
 
 #ifdef _WIN32
@@ -8,12 +10,73 @@
 #endif
 
 namespace graf::windows {
-RecordingNoticePresenter::~RecordingNoticePresenter() { dismiss(); }
+RecordingNoticePresenter::~RecordingNoticePresenter() {
+#ifdef _WIN32
+    destroyExitingWindow();
+#endif
+    finish(false);
+}
 
 namespace {
 std::size_t identity(const NoticeContent& content) { return std::hash<std::string>{}(content.id); }
-bool significant(NoticeKind kind) { return kind == NoticeKind::shortRecording || kind == NoticeKind::problem; }
+bool significant(NoticeKind kind) {
+    return kind == NoticeKind::summaryReady || kind == NoticeKind::shortRecording || kind == NoticeKind::problem;
+}
 #ifdef _WIN32
+constexpr wchar_t kClass[] = L"GrafNotificationCard";
+constexpr wchar_t kButtonProc[] = L"GrafNotificationButtonProc";
+constexpr wchar_t kExitingClass[] = L"GrafNotificationCardExiting";
+constexpr wchar_t kExitingTag[] = L"GrafNotificationExitOwner";
+constexpr wchar_t kCloseRevealProp[] = L"GrafNotificationCloseRevealed";
+constexpr wchar_t kDark[] = L"GrafNotificationDark";
+constexpr wchar_t kBrush[] = L"GrafNotificationBrush";
+constexpr UINT_PTR kTick = 1;
+constexpr UINT_PTR kAnimTimer = 2;
+constexpr double kEnterDurationMs = 400.0;
+constexpr double kExitDurationMs = 320.0;
+
+// Cubic bezier ease-in-out (0.42, 0, 0.58, 1) matching Krisp 3.20.9 slide curve.
+double easeInOut(double t) {
+    t = std::clamp(t, 0.0, 1.0);
+    const double u0 = 0.42, u1 = 0.58;
+    double s = t;
+    for (int i = 0; i < 6; ++i) {
+        const double inv = 1.0 - s;
+        const double x = 3.0 * inv * inv * s * u0 + 3.0 * inv * s * s * u1 + s * s * s;
+        const double dx = 3.0 * inv * inv * u0 + 6.0 * inv * s * (u1 - u0) + 3.0 * s * s * (1.0 - u1);
+        if (std::abs(dx) < 1e-6) break;
+        s = std::clamp(s - (x - t) / dx, 0.0, 1.0);
+    }
+    const double inv = 1.0 - s;
+    return 3.0 * inv * s * s + s * s * s;
+}
+
+void installClippedCardRegion(HWND window, int width, int height, int inset, int dpi, int clipWidth) {
+    const int d = dpi ? dpi : 96;
+    const int radius = MulDiv(32, d, 96);
+    const int closeSize = MulDiv(28, d, 96);
+    auto region = CreateRoundRectRgn(inset, inset, inset + width + 1, inset + height + 1, radius, radius);
+    auto closeRegion = CreateEllipticRgn(0, 0, closeSize + 1, closeSize + 1);
+    if (!region || !closeRegion) {
+        if (region) DeleteObject(region);
+        if (closeRegion) DeleteObject(closeRegion);
+        return;
+    }
+    if (CombineRgn(region, region, closeRegion, RGN_OR) != ERROR) {
+        if (clipWidth > 0 && clipWidth < width + 2 * inset) {
+            auto clip = CreateRectRgn(0, 0, clipWidth, height + 2 * inset + 2);
+            if (clip) {
+                CombineRgn(region, region, clip, RGN_AND);
+                DeleteObject(clip);
+            }
+        }
+        if (!SetWindowRgn(window, region, TRUE)) DeleteObject(region);
+        else region = nullptr;
+    }
+    if (region) DeleteObject(region);
+    DeleteObject(closeRegion);
+}
+
 bool cursorOverCard(HWND window) {
     RECT rect{};
     POINT point{};
@@ -32,6 +95,8 @@ bool cursorOverCard(HWND window) {
 void RecordingNoticePresenter::recordHistory(const NoticeContent& content, Clock::time_point until) {
     const auto key = identity(content);
     if (std::any_of(seen_.begin(), seen_.end(), [&](const auto& entry) { return entry.identity == key && entry.kind == content.kind; })) return;
+    // Bounded deduplication; if flooded, refuse new presentation and history insertion until expiry.
+    if (seen_.size() >= 256) return;
     bool recorded = false, consumed = false;
     for (std::size_t i = 0; i < history_.size(); ++i)
         if (history_[i].kind == content.kind && historyIdentities_[i] && historyIdentities_[i]->identity == key) {
@@ -43,13 +108,10 @@ void RecordingNoticePresenter::recordHistory(const NoticeContent& content, Clock
         historyIdentities_.insert(historyIdentities_.begin(), HistoryIdentity{key, false});
         if (history_.size() > 50) { history_.pop_back(); historyIdentities_.pop_back(); }
     }
-    // Bounded deduplication; if flooded, refuse new presentation until expiry.
-    if (seen_.size() >= 256) return;
     seen_.push_back({key, content.kind, until, consumed});
 }
 
-void RecordingNoticePresenter::recordProblemHistory(const std::string& id, Clock::time_point until) {
-    const auto now = Clock::now();
+void RecordingNoticePresenter::recordProblemHistory(const std::string& id, Clock::time_point until, Clock::time_point now) {
     if (id.empty() || id.size() > 1024 || until <= now) return;
     until = std::min(until, now + std::chrono::seconds(300));
     recordHistory({NoticeKind::problem, id, L"", L"", {}}, until);
@@ -57,6 +119,33 @@ void RecordingNoticePresenter::recordProblemHistory(const std::string& id, Clock
     for (auto& entry : seen_)
         if (entry.kind == NoticeKind::problem && entry.identity == key && !entry.shown)
             entry.until = std::max(entry.until, until);
+}
+
+void RecordingNoticePresenter::recordSummaryReadyHistory(const std::string& id, Clock::time_point until, Clock::time_point now) {
+    if (id.empty() || id.size() > 1024 || until <= now) return;
+    until = std::min(until, now + std::chrono::seconds(300));
+    recordHistory({NoticeKind::summaryReady, id, L"", L"", {}}, until);
+    const auto key = std::hash<std::string>{}(id);
+    for (auto& entry : seen_)
+        if (entry.kind == NoticeKind::summaryReady && entry.identity == key && !entry.shown)
+            entry.until = std::max(entry.until, until);
+}
+
+void RecordingNoticePresenter::allowSummaryRequeue(const std::string& id, NoticeKind kind) {
+    const auto key = std::hash<std::string>{}(id);
+    for (auto& entry : seen_)
+        if (entry.kind == kind && entry.identity == key)
+            entry.shown = false;
+}
+
+void RecordingNoticePresenter::updateVisibleText(const std::string& id, std::wstring title, std::wstring body) {
+    if (!visible_ || content_.id != id) return;
+    content_.title = std::move(title);
+    content_.body = std::move(body);
+#ifdef _WIN32
+    try { if (!updateWindow()) invalidate(); }
+    catch (...) { invalidate(); }
+#endif
 }
 
 void RecordingNoticePresenter::markConsumed(const NoticeContent& content) {
@@ -89,9 +178,17 @@ bool RecordingNoticePresenter::requireInteraction() {
 }
 
 std::wstring_view RecordingNoticePresenter::historyMessage(NoticeKind kind) noexcept {
+    if (kind == NoticeKind::summaryReady) return L"Итоги встречи готовы";
     if (kind == NoticeKind::shortRecording) return message();
-    if (kind == NoticeKind::problem) return L"Возникла проблема с записью. Проверьте ее состояние в GRAF.";
+    if (kind == NoticeKind::problem) return L"Запись требует вашего внимания";
     return {};
+}
+
+bool RecordingNoticePresenter::suppressedByPreference(NoticeKind kind) const noexcept {
+    if (quiet_ && kind != NoticeKind::recordingPrompt && kind != NoticeKind::preview) return true;
+    if (kind == NoticeKind::shortRecording && !showShortRecordings_) return true;
+    if (kind == NoticeKind::summaryReady && !showSummaryReady_) return true;
+    return false;
 }
 
 bool RecordingNoticePresenter::present(NoticeContent content, Clock::time_point now, Clock::time_point deadline,
@@ -99,16 +196,19 @@ bool RecordingNoticePresenter::present(NoticeContent content, Clock::time_point 
     if (preparing_) return false; // a claim cannot overwrite an owned, still-hidden HWND
     if (deadline <= now || content.id.empty() || content.buttons.size() > 3 || content.id.size() > 1024 ||
         content.title.size() > 4096 || content.body.size() > 4096 || content.checkboxTitle.size() > 1024 ||
-        static_cast<int>(content.kind) < 0 || static_cast<int>(content.kind) > 4) return false;
+        static_cast<int>(content.kind) < 0 || static_cast<int>(content.kind) > 5) return false;
     for (std::size_t i = 0; i < content.buttons.size(); ++i) {
         const auto& button = content.buttons[i];
-        if (button.title.empty() || button.title.size() > 1024 || static_cast<int>(button.action) < 0 || static_cast<int>(button.action) > 4) return false;
+        if (button.title.empty() || button.title.size() > 1024 || static_cast<int>(button.action) < 0 || static_cast<int>(button.action) > 5) return false;
         for (std::size_t j = 0; j < i; ++j) if (content.buttons[j].action == button.action) return false;
     }
     tick(now);
     if (content.kind == NoticeKind::preview && occupied()) return false;
     if (content.kind == NoticeKind::shortRecording) {
-        content.title.clear(); content.body = message(); content.buttons.clear(); content.checkboxTitle.clear();
+        content.title = L"Запись не сохранена";
+        content.body = shortBody();
+        content.buttons = {{L"Не показывать", NoticeAction::hideShortRecordings}};
+        content.checkboxTitle.clear();
     }
     std::stable_sort(content.buttons.begin(), content.buttons.end(), [](const auto& a, const auto& b) {
         const auto primary = [](NoticeAction action) { return action == NoticeAction::record || action == NoticeAction::joinAndRecord || action == NoticeAction::openRecording; };
@@ -136,7 +236,7 @@ bool RecordingNoticePresenter::present(NoticeContent content, Clock::time_point 
     if (content.kind != NoticeKind::preview) recordHistory(content, deadline);
     const auto key = identity(content);
     const auto seen = std::find_if(seen_.begin(), seen_.end(), [&](const auto& e) { return e.identity == key && e.kind == content.kind; });
-    if (quiet_ && content.kind != NoticeKind::recordingPrompt && content.kind != NoticeKind::preview) {
+    if (suppressedByPreference(content.kind)) {
         markConsumed(content);
         return false;
     }
@@ -200,20 +300,20 @@ bool RecordingNoticePresenter::present(NoticeContent content, Clock::time_point 
         return false;
     }
 }
-void RecordingNoticePresenter::showShortRecordingDiscarded(Clock::time_point now, std::function<void()> onPresented) {
-    NoticePresentationHooks hooks;
-    hooks.onPresented = std::move(onPresented);
-    (void)present({NoticeKind::shortRecording, "short-recording-" + std::to_string(++shortSequence_), L"", std::wstring(message()), {}},
-                  now, now + std::chrono::milliseconds(durationMilliseconds), {}, {}, std::move(hooks));
-}
 void RecordingNoticePresenter::queueShortRecordingDiscarded(Clock::time_point now, std::function<void()> onPresented) {
     tick(now);
     NoticeContent content{NoticeKind::shortRecording, "short-recording-" + std::to_string(++shortSequence_),
-                          L"", std::wstring(message()), {}};
+                          L"Запись не сохранена", std::wstring(shortBody()),
+                          {{L"Не показывать", NoticeAction::hideShortRecordings}}};
     const auto until = now + std::chrono::milliseconds(durationMilliseconds);
+    const auto key = identity(content);
     recordHistory(content, until);
+    const bool tracked = std::any_of(seen_.begin(), seen_.end(), [&](const auto& entry) {
+        return entry.identity == key && entry.kind == content.kind;
+    });
+    if (!tracked) return;
     pendingShort_.reset();
-    if (quiet_) { markConsumed(content); return; }
+    if (quiet_ || !showShortRecordings_) { markConsumed(content); return; }
     const auto permit = readInteractionPermit();
     if (!permit.allowed || permit.epoch == 0) return;
     NoticePresentationHooks hooks;
@@ -224,11 +324,26 @@ bool RecordingNoticePresenter::allowsHold() const noexcept {
     return content_.kind == NoticeKind::preview || significant(content_.kind);
 }
 void RecordingNoticePresenter::setInteraction(bool hovered, bool focused, Clock::time_point now) {
-    if (!visible_ || !allowsHold()) return;
+    if (!visible_) return;
+#ifdef _WIN32
+    const bool reveal = hovered || focused;
+    if (reveal != closeRevealed_) {
+        closeRevealed_ = reveal;
+        if (window_) {
+            auto hwnd = static_cast<HWND>(window_);
+            if (reveal) SetPropW(hwnd, kCloseRevealProp, reinterpret_cast<HANDLE>(1));
+            else RemovePropW(hwnd, kCloseRevealProp);
+            if (auto closeBtn = GetDlgItem(hwnd, 100))
+                RedrawWindow(closeBtn, nullptr, nullptr, RDW_INVALIDATE);
+        }
+    }
+#endif
+    if (!allowsHold()) return;
     if (hovered || focused) {
         if (expired(now)) return;
         if (!holdStarted_) holdStarted_ = now;
     } else if (holdStarted_) {
+        // Preserve Windows pause-and-resume contract (remaining display time is restored on leave).
         deadline_ += std::max(Clock::duration::zero(), now - *holdStarted_);
         holdStarted_.reset();
     }
@@ -242,8 +357,21 @@ void RecordingNoticePresenter::tick(Clock::time_point now) {
     if (visible_) {
         auto window = static_cast<HWND>(window_);
         if (!window || !IsWindowVisible(window) || IsIconic(window)) { invalidatePresentation(); return; }
+        if (animatingIn_) {
+            const double elapsed = static_cast<double>(GetTickCount64() - enterStartedMs_);
+            const double t = std::clamp(elapsed / kEnterDurationMs, 0.0, 1.0);
+            const int offset = static_cast<int>(std::lround((1.0 - easeInOut(t)) * cardOuterWidth_));
+            const auto dpi = static_cast<int>(GetDpiForWindow(window));
+            const int inset = MulDiv(14, dpi ? dpi : 96, 96);
+            animClipWidth_ = t >= 1.0 ? 0 : std::max(1, cardOuterWidth_ - offset);
+            SetWindowPos(window, nullptr, targetX_ + offset, targetY_, cardOuterWidth_, cardOuterHeight_,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
+            installClippedCardRegion(window, cardOuterWidth_ - 2 * inset,
+                cardOuterHeight_ - 2 * inset, inset, dpi ? dpi : 96, animClipWidth_);
+            if (t >= 1.0) { animatingIn_ = false; animClipWidth_ = 0; KillTimer(window, kAnimTimer); }
+        }
         const auto focused = GetFocus();
-        if (allowsHold()) setInteraction(cursorOverCard(window), focused == window || IsChild(window, focused), now);
+        setInteraction(cursorOverCard(window), focused == window || IsChild(window, focused), now);
     }
 #endif
     if (visible_ && content_.kind == NoticeKind::recordingPrompt &&
@@ -251,7 +379,7 @@ void RecordingNoticePresenter::tick(Clock::time_point now) {
     lastTick_ = now;
     if (expired(now)) {
         auto expiredCallback = hooks_.onExpired;
-        dismiss();
+        finish(false, true);
         if (expiredCallback) expiredCallback();
     }
     if (pendingShort_ && now >= pendingShort_->until) pendingShort_.reset();
@@ -265,18 +393,20 @@ bool RecordingNoticePresenter::presentPendingShort(Clock::time_point now) {
             return false;
         }
     }
-    if (quiet_ || (visible_ && content_.kind >= NoticeKind::shortRecording) || !pendingShort_) return false;
+    if (quiet_ || !showShortRecordings_ || (visible_ && content_.kind >= NoticeKind::shortRecording) || !pendingShort_) return false;
     auto pending = std::move(*pendingShort_); pendingShort_.reset();
     return present(std::move(pending.content), now, now + std::chrono::seconds(20),
         std::move(pending.onAction), std::move(pending.onClose), std::move(pending.hooks));
 }
-void RecordingNoticePresenter::finish(bool invalidated) {
+void RecordingNoticePresenter::finish(bool invalidated, bool allowExitAnimation) {
     auto callback = invalidated ? std::move(hooks_.onInvalidated) : std::function<void()>{};
     visible_ = false; ++generation_; holdStarted_.reset(); actionPending_ = false;
     interactionEpoch_ = 0;
     onClose_ = {}; onAction_ = {}; hooks_ = {};
 #ifdef _WIN32
-    destroyWindow();
+    destroyWindow(allowExitAnimation && !invalidated);
+#else
+    (void)allowExitAnimation;
 #endif
     if (callback) callback();
 }
@@ -297,10 +427,22 @@ void RecordingNoticePresenter::setQuiet(bool quiet) {
         if (visible_ && content_.kind != NoticeKind::recordingPrompt && content_.kind != NoticeKind::preview) invalidate();
     }
 }
+void RecordingNoticePresenter::setShowShortRecordings(bool show) {
+    showShortRecordings_ = show;
+    if (!show) {
+        pendingShort_.reset();
+        if (visible_ && content_.kind == NoticeKind::shortRecording) invalidate();
+    }
+}
+void RecordingNoticePresenter::setShowSummaryReady(bool show) {
+    showSummaryReady_ = show;
+    if (!show && visible_ && content_.kind == NoticeKind::summaryReady) invalidate();
+}
 void RecordingNoticePresenter::resetContext() {
     pendingShort_.reset();
     auto invalidated = hooks_.onInvalidated;
-    dismiss(); content_ = {}; history_.clear(); historyIdentities_.clear(); seen_.clear(); quiet_ = false;
+    dismiss(); content_ = {}; history_.clear(); historyIdentities_.clear(); seen_.clear();
+    quiet_ = false; showShortRecordings_ = true; showSummaryReady_ = true;
     if (invalidated) invalidated();
 }
 void RecordingNoticePresenter::resolveProblem(const std::string& id) {
@@ -317,7 +459,9 @@ void RecordingNoticePresenter::close() { close(generation_); }
 void RecordingNoticePresenter::close(std::uint64_t token) {
     if (!visible_ || token != generation_) return;
     if (!requireInteraction()) return;
-    auto callback = onClose_; dismiss(); if (callback) callback();
+    auto callback = onClose_;
+    finish(false, true);
+    if (callback) callback();
     if (!occupied() && pendingShort_ && onPendingShortUnblocked) onPendingShortUnblocked();
 }
 void RecordingNoticePresenter::invoke(NoticeAction action) { invoke(action, generation_, Clock::now()); }
@@ -329,6 +473,8 @@ void RecordingNoticePresenter::invoke(NoticeAction action, std::uint64_t token, 
     const bool offered = std::any_of(content_.buttons.begin(), content_.buttons.end(), [action](const auto& b) { return b.action == action; });
     if (!offered) return;
     auto callback = onAction_;
+    auto hideShort = (content_.kind == NoticeKind::shortRecording && action == NoticeAction::hideShortRecordings)
+        ? onHideShortRecordings : std::function<void()>{};
     if (content_.kind == NoticeKind::meeting && (action == NoticeAction::join || action == NoticeAction::joinAndRecord)) {
         // A click is not handoff. Keep close/expiry available, block every action
         // before native layout/callback can reenter, and preserve this deadline.
@@ -339,8 +485,9 @@ void RecordingNoticePresenter::invoke(NoticeAction action, std::uint64_t token, 
         catch (...) { invalidate(); return; }
 #endif
         if (!visible_ || token != generation_ || !requireInteraction()) return;
-    } else dismiss(); // Record/skip/problem actions remain terminal before callback.
+    } else dismiss(); // Record/skip/problem/hide actions remain terminal before callback.
     if (callback) callback(action);
+    if (hideShort) hideShort();
 }
 void RecordingNoticePresenter::setRememberChoice(bool value) {
     if (!visible_ || content_.kind != NoticeKind::recordingPrompt) return;
@@ -409,25 +556,25 @@ std::optional<NoticePlacement> RecordingNoticePresenter::place(NoticeRect work, 
 
 #ifdef _WIN32
 namespace {
-constexpr wchar_t kClass[] = L"GrafNotificationCard";
-constexpr wchar_t kButtonProc[] = L"GrafNotificationButtonProc";
-constexpr wchar_t kDark[] = L"GrafNotificationDark";
-constexpr wchar_t kBrush[] = L"GrafNotificationBrush";
-constexpr UINT_PTR kTick = 1;
-
 bool highContrast() {
     HIGHCONTRASTW value{}; value.cbSize = sizeof(value);
     return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(value), &value, 0) &&
         (value.dwFlags & HCF_HIGHCONTRASTON);
 }
 COLORREF background(HWND window) {
-    return highContrast() ? GetSysColor(COLOR_WINDOW) : GetPropW(window, kDark) ? RGB(31, 31, 31) : RGB(255, 255, 255);
+    return highContrast() ? GetSysColor(COLOR_WINDOW) : GetPropW(window, kDark) ? RGB(28, 31, 32) : RGB(254, 254, 254);
 }
 COLORREF foreground(HWND window) {
     return highContrast() ? GetSysColor(COLOR_WINDOWTEXT) : GetPropW(window, kDark) ? RGB(250, 250, 250) : RGB(31, 31, 31);
 }
 COLORREF border(HWND window) {
-    return highContrast() ? GetSysColor(COLOR_WINDOWTEXT) : GetPropW(window, kDark) ? RGB(148, 148, 148) : RGB(115, 115, 115);
+    return highContrast() ? GetSysColor(COLOR_WINDOWTEXT) : GetPropW(window, kDark) ? RGB(58, 61, 63) : RGB(223, 226, 230);
+}
+COLORREF secondaryFill(HWND window) {
+    return highContrast() ? GetSysColor(COLOR_BTNFACE) : GetPropW(window, kDark) ? RGB(46, 49, 51) : RGB(239, 241, 244);
+}
+COLORREF closeFill(HWND window) {
+    return highContrast() ? GetSysColor(COLOR_WINDOW) : GetPropW(window, kDark) ? RGB(42, 45, 48) : RGB(255, 255, 255);
 }
 void interaction(HWND window, RecordingNoticePresenter& presenter) {
     auto focus = GetFocus();
@@ -468,6 +615,9 @@ LRESULT CALLBACK buttonProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
     }
     // BM_CLICK on keydown is terminal; swallow keyup to avoid a second activation.
     if (message == WM_KEYUP && (wparam == VK_RETURN || wparam == VK_SPACE) && GetDlgCtrlID(window) != 200) return 0;
+    if (message == WM_NCDESTROY) {
+        RemovePropW(window, kButtonProc);
+    }
     const auto result = CallWindowProcW(old, window, message, wparam, lparam);
     if (message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_MOUSEMOVE) {
         auto parent = GetParent(window);
@@ -476,6 +626,179 @@ LRESULT CALLBACK buttonProc(HWND window, UINT message, WPARAM wparam, LPARAM lpa
     }
     return result;
 }
+
+bool animationsEnabled() {
+    BOOL enabled = TRUE;
+    return !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0) || enabled != FALSE;
+}
+
+COLORREF serviceColor(MeetingService service) {
+    switch (service) {
+    case MeetingService::generic: return RGB(98, 72, 213);
+    case MeetingService::googleMeet: return RGB(0, 172, 71);
+    case MeetingService::zoom: return RGB(45, 140, 255);
+    case MeetingService::teams: return RGB(91, 95, 199);
+    case MeetingService::telemost: return RGB(245, 183, 0);
+    case MeetingService::konturTalk: return RGB(0, 168, 168);
+    case MeetingService::telegram: return RGB(42, 171, 238);
+    case MeetingService::mtsLink: return RGB(227, 6, 17);
+    case MeetingService::saluteJazz: return RGB(33, 160, 56);
+    }
+    return RGB(98, 72, 213);
+}
+
+COLORREF serviceGlyphInk(MeetingService service) {
+    return service == MeetingService::telemost ? RGB(28, 31, 32) : RGB(255, 255, 255);
+}
+
+
+
+void paintNoticeIcon(HDC dc, const NoticeContent& content, int x, int y, int size, bool dark, bool hc) {
+    const auto s = [size](int v) { return MulDiv(v, size, 28); };
+    if (content.kind == NoticeKind::shortRecording) {
+        // Clean-room Krisp-style document silhouette + blue 'i' cutout badge (no square tile).
+        const COLORREF docFill = hc ? GetSysColor(COLOR_WINDOWTEXT) : dark ? RGB(236, 238, 240) : RGB(56, 62, 70);
+        const COLORREF lineInk = hc ? GetSysColor(COLOR_WINDOW) : dark ? RGB(42, 46, 50) : RGB(248, 249, 250);
+        const COLORREF cardBg = hc ? GetSysColor(COLOR_WINDOW) : dark ? RGB(28, 31, 32) : RGB(254, 254, 254);
+        auto docBrush = CreateSolidBrush(docFill);
+        auto docPen = CreatePen(PS_SOLID, 1, docFill);
+        auto oldB = SelectObject(dc, docBrush);
+        auto oldP = SelectObject(dc, docPen);
+        RoundRect(dc, x + s(2), y + s(2), x + s(19), y + s(24), s(4), s(4));
+        auto linePen = CreatePen(PS_SOLID, std::max(1, s(2)), lineInk);
+        SelectObject(dc, linePen);
+        for (int row : {8, 12, 16}) {
+            MoveToEx(dc, x + s(6), y + s(row), nullptr);
+            LineTo(dc, x + s(row == 16 ? 12 : 15), y + s(row));
+        }
+        auto cutBrush = CreateSolidBrush(cardBg);
+        auto cutPen = CreatePen(PS_SOLID, 1, cardBg);
+        SelectObject(dc, cutBrush); SelectObject(dc, cutPen);
+        Ellipse(dc, x + s(12), y + s(12), x + s(27), y + s(27));
+        const COLORREF infoBlue = hc ? GetSysColor(COLOR_HIGHLIGHT) : RGB(29, 118, 242);
+        auto blueBrush = CreateSolidBrush(infoBlue);
+        auto bluePen = CreatePen(PS_SOLID, 1, infoBlue);
+        SelectObject(dc, blueBrush); SelectObject(dc, bluePen);
+        Ellipse(dc, x + s(14), y + s(14), x + s(25), y + s(25));
+        const COLORREF iInk = hc ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(255, 255, 255);
+        auto iBrush = CreateSolidBrush(iInk);
+        auto iPen = CreatePen(PS_SOLID, 1, iInk);
+        SelectObject(dc, iBrush); SelectObject(dc, iPen);
+        Ellipse(dc, x + s(18), y + s(16), x + s(21), y + s(19));
+        Rectangle(dc, x + s(19), y + s(20), x + s(21), y + s(24));
+        SelectObject(dc, oldP); SelectObject(dc, oldB);
+        DeleteObject(docBrush); DeleteObject(docPen); DeleteObject(linePen);
+        DeleteObject(cutBrush); DeleteObject(cutPen); DeleteObject(blueBrush); DeleteObject(bluePen);
+        DeleteObject(iBrush); DeleteObject(iPen);
+        return;
+    }
+    COLORREF tileColor = RGB(98, 72, 213);
+    COLORREF inkColor = RGB(255, 255, 255);
+    if (content.kind == NoticeKind::meeting) {
+        tileColor = hc ? GetSysColor(COLOR_HIGHLIGHT) : serviceColor(content.service);
+        inkColor = hc ? GetSysColor(COLOR_HIGHLIGHTTEXT) : serviceGlyphInk(content.service);
+    } else if (content.kind == NoticeKind::summaryReady) {
+        tileColor = hc ? GetSysColor(COLOR_HIGHLIGHT) : dark ? RGB(26, 60, 44) : RGB(220, 252, 231);
+        inkColor = hc ? GetSysColor(COLOR_HIGHLIGHTTEXT) : dark ? RGB(74, 222, 128) : RGB(22, 163, 74);
+    } else if (content.kind == NoticeKind::problem) {
+        tileColor = hc ? GetSysColor(COLOR_HIGHLIGHT) : dark ? RGB(72, 48, 16) : RGB(254, 243, 199);
+        inkColor = hc ? GetSysColor(COLOR_HIGHLIGHTTEXT) : dark ? RGB(251, 191, 36) : RGB(217, 119, 6);
+    } else {
+        tileColor = hc ? GetSysColor(COLOR_HIGHLIGHT) : dark ? RGB(52, 42, 92) : RGB(237, 233, 254);
+        inkColor = hc ? GetSysColor(COLOR_HIGHLIGHTTEXT) : dark ? RGB(196, 181, 253) : RGB(98, 72, 213);
+    }
+    auto tileBrush = CreateSolidBrush(tileColor);
+    auto tilePen = CreatePen(PS_SOLID, 1, tileColor);
+    auto oldB = SelectObject(dc, tileBrush);
+    auto oldP = SelectObject(dc, tilePen);
+    RoundRect(dc, x, y, x + size, y + size, s(8), s(8));
+    auto inkBrush = CreateSolidBrush(inkColor);
+    auto inkPen = CreatePen(PS_SOLID, std::max(1, s(2)), inkColor);
+    SelectObject(dc, inkBrush); SelectObject(dc, inkPen);
+    if (content.kind == NoticeKind::summaryReady) {
+        MoveToEx(dc, x + s(8), y + s(14), nullptr);
+        LineTo(dc, x + s(12), y + s(19));
+        LineTo(dc, x + s(20), y + s(9));
+    } else if (content.kind == NoticeKind::problem) {
+        Rectangle(dc, x + s(13), y + s(7), x + s(15), y + s(16));
+        Ellipse(dc, x + s(12), y + s(18), x + s(16), y + s(22));
+    } else if (content.kind == NoticeKind::meeting) {
+        if (content.service == MeetingService::generic) {
+            SelectObject(dc, tileBrush);
+            RoundRect(dc, x + s(7), y + s(8), x + s(21), y + s(21), s(3), s(3));
+            SelectObject(dc, inkBrush);
+            Rectangle(dc, x + s(7), y + s(8), x + s(21), y + s(12));
+        } else if (content.service == MeetingService::telegram) {
+            POINT tri[3] = {{x + s(7), y + s(14)}, {x + s(21), y + s(8)}, {x + s(16), y + s(21)}};
+            Polygon(dc, tri, 3);
+        } else if (content.service == MeetingService::teams) {
+            Ellipse(dc, x + s(8), y + s(8), x + s(15), y + s(15));
+            Ellipse(dc, x + s(15), y + s(10), x + s(21), y + s(16));
+            RoundRect(dc, x + s(6), y + s(16), x + s(17), y + s(22), s(4), s(4));
+            RoundRect(dc, x + s(14), y + s(17), x + s(22), y + s(22), s(3), s(3));
+        } else {
+            RoundRect(dc, x + s(6), y + s(9), x + s(18), y + s(19), s(4), s(4));
+            POINT lens[3] = {{x + s(18), y + s(12)}, {x + s(23), y + s(9)}, {x + s(23), y + s(19)}};
+            Polygon(dc, lens, 3);
+        }
+    } else {
+        Ellipse(dc, x + s(10), y + s(10), x + s(18), y + s(18));
+    }
+    SelectObject(dc, oldP); SelectObject(dc, oldB);
+    DeleteObject(tileBrush); DeleteObject(tilePen); DeleteObject(inkBrush); DeleteObject(inkPen);
+}
+
+struct ExitingState {
+    int startX = 0, targetY = 0, outerWidth = 0, outerHeight = 0, inset = 0, dpi = 96;
+    std::uint64_t startedMs = 0;
+    HBITMAP snapshot = nullptr;
+    void** ownerSlot = nullptr;
+};
+
+LRESULT CALLBACK exitingProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    auto* state = reinterpret_cast<ExitingState*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (message == WM_PAINT && state && state->snapshot) {
+        PAINTSTRUCT paint{};
+        const auto dc = BeginPaint(window, &paint);
+        if (auto mem = CreateCompatibleDC(dc)) {
+            auto old = SelectObject(mem, state->snapshot);
+            BitBlt(dc, 0, 0, state->outerWidth, state->outerHeight, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old);
+            DeleteDC(mem);
+        }
+        EndPaint(window, &paint);
+        return 0;
+    }
+    if (message == WM_TIMER && wparam == kAnimTimer && state) {
+        const double elapsed = static_cast<double>(GetTickCount64() - state->startedMs);
+        const double t = std::clamp(elapsed / kExitDurationMs, 0.0, 1.0);
+        const int offset = static_cast<int>(std::lround(easeInOut(t) * state->outerWidth));
+        const int visibleWidth = std::max(1, state->outerWidth - offset);
+        SetWindowPos(window, nullptr, state->startX + offset, state->targetY,
+            state->outerWidth, state->outerHeight, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
+        installClippedCardRegion(window, state->outerWidth - 2 * state->inset,
+            state->outerHeight - 2 * state->inset, state->inset, state->dpi, visibleWidth);
+        if (t >= 1.0) {
+            KillTimer(window, kAnimTimer);
+            DestroyWindow(window);
+        }
+        return 0;
+    }
+    if (message == WM_ERASEBKGND) return 1;
+    if (message == WM_NCDESTROY) {
+        RemovePropW(window, kExitingTag);
+        KillTimer(window, kAnimTimer);
+        SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+        if (state) {
+            if (state->ownerSlot && *state->ownerSlot == window) *state->ownerSlot = nullptr;
+            if (state->snapshot) DeleteObject(state->snapshot);
+            delete state;
+        }
+        return 0;
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
 LRESULT CALLBACK cardProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     auto* presenter = reinterpret_cast<RecordingNoticePresenter*>(GetWindowLongPtrW(window, GWLP_USERDATA));
     try {
@@ -490,10 +813,11 @@ LRESULT CALLBACK cardProc(HWND window, UINT message, WPARAM wparam, LPARAM lpara
         if (reinterpret_cast<HWND>(lparam) != GetDlgItem(window, id)) return 0;
         if (id == 100) presenter->close();
         else if (id == 201) presenter->setRememberChoice(SendMessageW(GetDlgItem(window, 201), BM_GETCHECK, 0, 0) == BST_CHECKED);
-        else if (id >= 101 && id <= 105) presenter->invoke(static_cast<NoticeAction>(id - 101));
+        else if (id >= 101 && id <= 106) presenter->invoke(static_cast<NoticeAction>(id - 101));
         return 0;
     }
     if (presenter && message == WM_TIMER && wparam == kTick) { presenter->tick(RecordingNoticePresenter::Clock::now()); return 0; }
+    if (presenter && message == WM_TIMER && wparam == kAnimTimer) { presenter->tick(RecordingNoticePresenter::Clock::now()); return 0; }
     if (presenter && message == WM_DPICHANGED) {
         PostMessageW(window, WM_APP + 74, 0, 0); return 0;
     }
@@ -512,10 +836,29 @@ LRESULT CALLBACK cardProc(HWND window, UINT message, WPARAM wparam, LPARAM lpara
         RECT area{}; GetClientRect(window, &area);
         const auto dpi = GetDpiForWindow(window);
         const auto scale = [dpi](int value) { return MulDiv(value, static_cast<int>(dpi ? dpi : 96), 96); };
+        const bool dark = GetPropW(window, kDark) != nullptr;
+        const bool hc = highContrast();
+        const COLORREF cardStroke = hc ? GetSysColor(COLOR_WINDOWTEXT) : dark ? RGB(88, 91, 93) : RGB(210, 211, 212);
         auto brush = CreateSolidBrush(background(window));
-        auto pen = CreatePen(PS_SOLID, 1, border(window));
+        auto pen = CreatePen(PS_SOLID, 1, cardStroke);
         auto oldBrush = SelectObject(dc, brush); auto oldPen = SelectObject(dc, pen);
-        RoundRect(dc, scale(14), scale(14), area.right - scale(14), area.bottom - scale(14), scale(24), scale(24));
+        const int inset = scale(14);
+        RoundRect(dc, inset, inset, area.right - inset, area.bottom - inset, scale(32), scale(32));
+        if (presenter) {
+            const auto& content = presenter->content();
+            if (content.kind == NoticeKind::meeting && !hc) {
+                auto stripeBrush = CreateSolidBrush(serviceColor(content.service));
+                auto stripePen = CreatePen(PS_SOLID, 1, serviceColor(content.service));
+                SelectObject(dc, stripeBrush); SelectObject(dc, stripePen);
+                RoundRect(dc, inset + scale(5), inset + scale(14), inset + scale(8),
+                    area.bottom - inset - scale(14), scale(3), scale(3));
+                SelectObject(dc, oldPen); SelectObject(dc, oldBrush);
+                DeleteObject(stripeBrush); DeleteObject(stripePen);
+            }
+            const int iconX = inset + scale(content.kind == NoticeKind::meeting ? 14 : 12);
+            const int iconY = inset + scale(12);
+            paintNoticeIcon(dc, content, iconX, iconY, scale(28), dark, hc);
+        }
         SelectObject(dc, oldPen); SelectObject(dc, oldBrush);
         DeleteObject(pen); DeleteObject(brush); EndPaint(window, &paint); return 0;
     }
@@ -525,14 +868,34 @@ LRESULT CALLBACK cardProc(HWND window, UINT message, WPARAM wparam, LPARAM lpara
         auto rect = item->rcItem;
         const auto dpi = GetDpiForWindow(window);
         const auto scale = [dpi](int value) { return MulDiv(value, static_cast<int>(dpi ? dpi : 96), 96); };
+        const bool dark = GetPropW(window, kDark) != nullptr;
+        const bool hc = highContrast();
         const bool primary = item->CtlID == 101 || item->CtlID == 103 || item->CtlID == 105;
-        const auto fill = primary ? (highContrast() ? GetSysColor(COLOR_HIGHLIGHT) : RGB(97, 77, 230)) : background(window);
-        const auto ink = primary ? (highContrast() ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(255, 255, 255)) : foreground(window);
-        auto brush = CreateSolidBrush(fill); auto pen = CreatePen(PS_SOLID, scale(1), border(window));
-        FillRect(item->hDC, &item->rcItem, brush);
+        const bool isGhost = item->CtlID == 106;
+        const bool isClose = item->CtlID == 100;
+        const auto cardBg = background(window);
+        const auto fill = isClose ? (dark ? RGB(42, 45, 48) : closeFill(window))
+            : isGhost ? cardBg
+            : primary ? (hc ? GetSysColor(COLOR_HIGHLIGHT) : RGB(98, 72, 213))
+            : secondaryFill(window);
+        const auto strokeColor = hc ? border(window)
+            : isGhost ? (dark ? RGB(88, 91, 93) : RGB(186, 190, 196))
+            : (isClose && dark) ? RGB(58, 61, 63)
+            : fill;
+        const auto ink = primary ? (hc ? GetSysColor(COLOR_HIGHLIGHTTEXT) : RGB(255, 255, 255)) : foreground(window);
+        if (isClose) {
+            const bool revealed = hc || GetPropW(window, kCloseRevealProp) != nullptr ||
+                (item->itemState & ODS_FOCUS) || GetFocus() == item->hwndItem;
+            if (!revealed) return TRUE;
+        }
+        if (auto bgBrush = CreateSolidBrush(cardBg)) {
+            FillRect(item->hDC, &item->rcItem, bgBrush);
+            DeleteObject(bgBrush);
+        }
+        auto brush = CreateSolidBrush(fill); auto pen = CreatePen(PS_SOLID, std::max(1, scale(1)), strokeColor);
         auto oldBrush = SelectObject(item->hDC, brush); auto oldPen = SelectObject(item->hDC, pen);
-        if (item->CtlID == 100) {
-            InflateRect(&rect, -scale(5), -scale(5)); // 18 DIP circle inside 28 DIP hit
+        if (isClose) {
+            InflateRect(&rect, -scale(4), -scale(4)); // 20 DIP circle inside 28 DIP hit target
             Ellipse(item->hDC, rect.left, rect.top, rect.right, rect.bottom);
             auto glyphPen = CreatePen(PS_SOLID, std::max(1, scale(1)), ink);
             SelectObject(item->hDC, glyphPen);
@@ -541,13 +904,23 @@ LRESULT CALLBACK cardProc(HWND window, UINT message, WPARAM wparam, LPARAM lpara
             MoveToEx(item->hDC, b, a, nullptr); LineTo(item->hDC, a, b);
             SelectObject(item->hDC, pen); DeleteObject(glyphPen);
         } else {
-            RoundRect(item->hDC, rect.left, rect.top, rect.right, rect.bottom, scale(8), scale(8));
+            const int corner = isGhost ? scale(20) : scale(16);
+            RoundRect(item->hDC, rect.left, rect.top, rect.right, rect.bottom, corner, corner);
             wchar_t label[1025]{};
             GetWindowTextW(item->hwndItem, label, 1025);
             auto font = reinterpret_cast<HFONT>(SendMessageW(item->hwndItem, WM_GETFONT, 0, 0));
             auto oldFont = SelectObject(item->hDC, font);
             SetBkMode(item->hDC, TRANSPARENT); SetTextColor(item->hDC, ink);
             InflateRect(&rect, -scale(12), -scale(6));
+            RECT measured = rect;
+            const int textHeight = DrawTextW(item->hDC, label, -1, &measured,
+                DT_CALCRECT | DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+            const int boxHeight = rect.bottom - rect.top;
+            if (textHeight > 0 && textHeight < boxHeight) {
+                const int offset = (boxHeight - textHeight) / 2;
+                rect.top += offset;
+                rect.bottom = rect.top + textHeight;
+            }
             DrawTextW(item->hDC, label, -1, &rect, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
             SelectObject(item->hDC, oldFont);
         }
@@ -559,7 +932,13 @@ LRESULT CALLBACK cardProc(HWND window, UINT message, WPARAM wparam, LPARAM lpara
         SelectObject(item->hDC, oldPen); SelectObject(item->hDC, oldBrush);
         DeleteObject(pen); DeleteObject(brush); return TRUE;
     }
-    if (message == WM_DESTROY) KillTimer(window, kTick);
+    if (message == WM_DESTROY) {
+        RemovePropW(window, kBrush);
+        RemovePropW(window, kDark);
+        RemovePropW(window, kCloseRevealProp);
+        KillTimer(window, kTick);
+        KillTimer(window, kAnimTimer);
+    }
     return DefWindowProcW(window, message, wparam, lparam);
     } catch (...) {
         // No C++ exception may cross the native window-procedure boundary.
@@ -582,6 +961,7 @@ bool setTextIfChanged(HWND control, const std::wstring& text) {
 }
 
 bool RecordingNoticePresenter::createWindow() {
+    destroyExitingWindow();
     WNDCLASSEXW cls{}; cls.cbSize = sizeof(cls); cls.lpfnWndProc = cardProc;
     cls.hInstance = GetModuleHandleW(nullptr); cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     cls.lpszClassName = kClass;
@@ -597,6 +977,7 @@ bool RecordingNoticePresenter::createWindow() {
         1, 1, nullptr, nullptr, cls.hInstance, this);
     if (!window) return false;
     window_ = window;
+    closeRevealed_ = false;
     const auto control = [&](const wchar_t* type, const wchar_t* text, DWORD style, int id) {
         auto child = CreateWindowExW(0, type, text, WS_CHILD | style, 0, 0, 1, 1, window,
             reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), cls.hInstance, nullptr);
@@ -607,7 +988,7 @@ bool RecordingNoticePresenter::createWindow() {
     bool ok = control(L"BUTTON", L"Закрыть уведомление", WS_TABSTOP | BS_OWNERDRAW, 100) &&
         control(L"EDIT", L"", WS_TABSTOP | ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL, 200) &&
         control(L"BUTTON", L"", WS_TABSTOP | BS_AUTOCHECKBOX | BS_MULTILINE, 201);
-    for (int id = 101; ok && id <= 105; ++id) ok = control(L"BUTTON", L"", WS_TABSTOP | BS_OWNERDRAW, id);
+    for (int id = 101; ok && id <= 106; ++id) ok = control(L"BUTTON", L"", WS_TABSTOP | BS_OWNERDRAW, id);
     if (!ok || !updateWindow()) { destroyWindow(); return false; }
     return true;
 }
@@ -657,12 +1038,14 @@ bool RecordingNoticePresenter::updateWindow() {
     auto oldBrush = static_cast<HBRUSH>(background_);
     if (!SetPropW(window, kBrush, brush)) { font_ = oldFont; DeleteObject(font); DeleteObject(brush); return false; }
     background_ = brush;
-    for (int id : {100, 200, 201, 101, 102, 103, 104, 105})
+    for (int id : {100, 200, 201, 101, 102, 103, 104, 105, 106})
         SendMessageW(GetDlgItem(window, id), WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
     const NoticeRect work{info.rcWork.left, info.rcWork.top,
         info.rcWork.right - info.rcWork.left, info.rcWork.bottom - info.rcWork.top};
     const int width = std::min(scale(380), work.width - scale(44));
     const int padding = scale(12), gap = scale(8), inset = scale(14);
+    const int iconLead = scale(content_.kind == NoticeKind::meeting ? 48 : 44);
+    const bool inlineShort = content_.kind == NoticeKind::shortRecording && content_.buttons.size() == 1;
     const auto dc = GetDC(window);
     if (!dc) { if (oldFont) DeleteObject(oldFont); if (oldBrush) DeleteObject(oldBrush); return false; }
     const auto savedFont = SelectObject(dc, font);
@@ -674,9 +1057,6 @@ bool RecordingNoticePresenter::updateWindow() {
     };
     const auto body = content_.title.empty() ? content_.body :
         content_.body.empty() ? content_.title : content_.title + L"\r\n" + content_.body;
-    const int textWidth = width - 2 * padding - scale(4);
-    int textHeight = measure(body, textWidth);
-    const int checkboxHeight = content_.checkboxTitle.empty() ? 0 : std::max(scale(24), measure(content_.checkboxTitle, width - 2 * padding - scale(24)));
     std::vector<int> buttonWidths, buttonHeights;
     int totalWidth = 0;
     for (const auto& button : content_.buttons) {
@@ -686,7 +1066,12 @@ bool RecordingNoticePresenter::updateWindow() {
         totalWidth += buttonWidths.back();
     }
     if (!buttonWidths.empty()) totalWidth += static_cast<int>(buttonWidths.size() - 1) * gap;
-    const bool vertical = totalWidth > width - 2 * padding;
+    const int inlineBtnWidth = inlineShort && !buttonWidths.empty() ? buttonWidths[0] : 0;
+    const bool sideBySideShort = inlineShort && (width - iconLead - padding - gap - inlineBtnWidth) >= scale(140);
+    const int textWidth = std::max(scale(80), width - iconLead - padding - (sideBySideShort ? inlineBtnWidth + gap : 0));
+    int textHeight = std::max(scale(28), measure(body, textWidth));
+    const int checkboxHeight = content_.checkboxTitle.empty() ? 0 : std::max(scale(24), measure(content_.checkboxTitle, width - 2 * padding - scale(24)));
+    const bool vertical = !sideBySideShort && totalWidth > width - 2 * padding;
     int actionsHeight = 0;
     for (std::size_t i = 0; i < content_.buttons.size(); ++i) {
         const int h = std::max(scale(32), measure(content_.buttons[i].title,
@@ -694,9 +1079,11 @@ bool RecordingNoticePresenter::updateWindow() {
         buttonHeights.push_back(h);
         actionsHeight = vertical ? actionsHeight + h + (i ? gap : 0) : std::max(actionsHeight, h);
     }
-    const int controlsHeight = (checkboxHeight ? gap + checkboxHeight : 0) + (actionsHeight ? gap + actionsHeight : 0);
-    const int desired = std::max(scale(44), 2 * padding + textHeight + controlsHeight);
-    const int minimum = 2 * padding + std::min(textHeight, fontHeight + scale(4)) + controlsHeight;
+    const int contentHeight = sideBySideShort ? std::max(textHeight, buttonHeights[0]) : textHeight;
+    const int controlsHeight = sideBySideShort ? 0 : ((checkboxHeight ? gap + checkboxHeight : 0) + (actionsHeight ? gap + actionsHeight : 0));
+    const int desired = std::max(scale(52), 2 * padding + contentHeight + controlsHeight);
+    const int minRow = sideBySideShort ? std::max(std::min(textHeight, fontHeight + scale(4)), buttonHeights[0]) : std::min(textHeight, fontHeight + scale(4));
+    const int minimum = 2 * padding + minRow + controlsHeight;
     auto placement = place(work, desired, std::max(scale(44), minimum), protectedFrames, static_cast<int>(dpi ? dpi : 96));
     SelectObject(dc, savedFont); ReleaseDC(window, dc);
     if (!placement) { if (oldFont) DeleteObject(oldFont); if (oldBrush) DeleteObject(oldBrush); return false; }
@@ -713,14 +1100,14 @@ bool RecordingNoticePresenter::updateWindow() {
     SetWindowLongPtrW(GetDlgItem(window, 200), GWL_STYLE, scrolls ? textStyle | WS_TABSTOP : textStyle & ~WS_TABSTOP);
     ShowScrollBar(GetDlgItem(window, 200), SB_VERT, scrolls);
     ok = layout(100, 0, 0, scale(28), scale(28), true) &&
-        layout(200, inset + padding + scale(4), inset + padding, textWidth, visibleTextHeight, !body.empty()) && ok;
+        layout(200, inset + iconLead, inset + padding, textWidth, std::max(1, visibleTextHeight), !body.empty()) && ok;
     ok = setTextIfChanged(GetDlgItem(window, 201), content_.checkboxTitle) && ok;
     SendMessageW(GetDlgItem(window, 201), BM_SETCHECK, content_.rememberChoice ? BST_CHECKED : BST_UNCHECKED, 0);
     int y = inset + padding + visibleTextHeight;
     if (checkboxHeight) y += gap;
     ok = layout(201, inset + padding, y, width - 2 * padding, std::max(1, checkboxHeight), checkboxHeight != 0) && ok;
     y += checkboxHeight;
-    if (actionsHeight) y += gap;
+    if (actionsHeight && !sideBySideShort) y += gap;
     int x = inset + width - padding - totalWidth;
     // Z-order defines native Tab order: close, text, checkbox, secondary, primary.
     HWND previousControl = HWND_TOP;
@@ -730,7 +1117,7 @@ bool RecordingNoticePresenter::updateWindow() {
         previousControl = control;
     }
     HWND previous = GetDlgItem(window, 201);
-    for (int id = 101; id <= 105; ++id) {
+    for (int id = 101; id <= 106; ++id) {
         const bool offered = std::any_of(content_.buttons.begin(), content_.buttons.end(), [id](const auto& button) {
             return 101 + static_cast<int>(button.action) == id;
         });
@@ -741,26 +1128,28 @@ bool RecordingNoticePresenter::updateWindow() {
         auto child = GetDlgItem(window, 101 + static_cast<int>(button.action));
         EnableWindow(child, !actionPending_);
         ok = setTextIfChanged(child, button.title) && ok;
-        const int h = vertical ? buttonHeights[i] : actionsHeight;
-        ok = layout(101 + static_cast<int>(button.action), vertical ? inset + padding : x, y,
-            vertical ? width - 2 * padding : buttonWidths[i], h, true) && ok;
+        if (sideBySideShort) {
+            const int h = buttonHeights[i];
+            const int bx = inset + width - padding - inlineBtnWidth;
+            const int by = inset + (placement->cardHeight - h) / 2;
+            ok = layout(101 + static_cast<int>(button.action), bx, by, inlineBtnWidth, h, true) && ok;
+        } else {
+            const int h = vertical ? buttonHeights[i] : actionsHeight;
+            ok = layout(101 + static_cast<int>(button.action), vertical ? inset + padding : x, y,
+                vertical ? width - 2 * padding : buttonWidths[i], h, true) && ok;
+            if (vertical) y += h + gap; else x += buttonWidths[i] + gap;
+        }
         ok = SetWindowPos(child, previous, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) && ok;
         previous = child;
-        if (vertical) y += h + gap; else x += buttonWidths[i] + gap;
     }
-    // Rounded card plus separate 28-DIP close hit region, both inside outer inset.
-    auto region = CreateRoundRectRgn(inset, inset, inset + width + 1, inset + placement->cardHeight + 1, scale(24), scale(24));
-    auto closeRegion = CreateEllipticRgn(0, 0, scale(28) + 1, scale(28) + 1);
-    if (!region || !closeRegion) ok = false;
-    else {
-        if (CombineRgn(region, region, closeRegion, RGN_OR) == ERROR) ok = false;
-        if (!SetWindowRgn(window, region, FALSE)) { DeleteObject(region); ok = false; }
-        region = nullptr; // window owns a successfully installed region
-    }
-    if (region) DeleteObject(region);
-    if (closeRegion) DeleteObject(closeRegion);
     const auto& frame = placement->frame;
-    ok = SetWindowPos(window, HWND_TOPMOST, frame.x, frame.y, frame.width, frame.height, SWP_NOACTIVATE) && ok;
+    targetX_ = frame.x; targetY_ = frame.y;
+    cardOuterWidth_ = frame.width; cardOuterHeight_ = frame.height;
+    installClippedCardRegion(window, width, placement->cardHeight, inset, static_cast<int>(dpi ? dpi : 96),
+        animatingIn_ ? animClipWidth_ : 0);
+    if (!animatingIn_) {
+        ok = SetWindowPos(window, HWND_TOPMOST, frame.x, frame.y, frame.width, frame.height, SWP_NOACTIVATE) && ok;
+    }
     if (oldFont) DeleteObject(oldFont);
     if (oldBrush) DeleteObject(oldBrush);
     RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
@@ -772,21 +1161,106 @@ bool RecordingNoticePresenter::showWindow() {
     // Claim may have moved Stop or changed the work area. Revalidate while hidden.
     if (!updateWindow()) return false;
     if (!requireInteraction()) return false;
+    const bool slide = animationsEnabled();
+    if (slide) {
+        const auto dpi = static_cast<int>(GetDpiForWindow(window));
+        const int inset = MulDiv(14, dpi ? dpi : 96, 96);
+        enterStartedMs_ = GetTickCount64();
+        animatingIn_ = true;
+        animClipWidth_ = 1;
+        SetWindowPos(window, HWND_TOPMOST, targetX_ + cardOuterWidth_, targetY_,
+            cardOuterWidth_, cardOuterHeight_, SWP_NOACTIVATE);
+        installClippedCardRegion(window, cardOuterWidth_ - 2 * inset,
+            cardOuterHeight_ - 2 * inset, inset, dpi ? dpi : 96, 1);
+    } else {
+        animatingIn_ = false;
+        animClipWidth_ = 0;
+    }
     ShowWindow(window, SW_SHOWNOACTIVATE);
     if (!IsWindowVisible(window) || IsIconic(window)) return false;
     if (!requireInteraction()) return false;
     if (!SetTimer(window, kTick, 100, nullptr)) return false;
+    if (slide) SetTimer(window, kAnimTimer, 16, nullptr);
     NotifyWinEvent(EVENT_SYSTEM_ALERT, window, OBJID_CLIENT, CHILDID_SELF);
     return true;
 }
-void RecordingNoticePresenter::destroyWindow() {
+void RecordingNoticePresenter::destroyExitingWindow() {
+    auto hwnd = static_cast<HWND>(exitingWindow_);
+    exitingWindow_ = nullptr;
+    if (hwnd && IsWindow(hwnd) && GetPropW(hwnd, kExitingTag) == this) {
+        if (auto* state = reinterpret_cast<ExitingState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)))
+            state->ownerSlot = nullptr;
+        KillTimer(hwnd, kAnimTimer);
+        ShowWindow(hwnd, SW_HIDE);
+        DestroyWindow(hwnd);
+    }
+}
+void RecordingNoticePresenter::destroyWindow(bool allowExitAnimation) {
     auto window = static_cast<HWND>(window_);
     auto previous = static_cast<HWND>(previousForeground_);
     const bool restore = explicitFocus_ && window && GetForegroundWindow() == window;
-    window_ = nullptr; selectedMonitor_ = nullptr; previousForeground_ = nullptr; explicitFocus_ = false;
+    const bool wasAnimatingIn = animatingIn_;
+    window_ = nullptr; selectedMonitor_ = nullptr; previousForeground_ = nullptr;
+    explicitFocus_ = false; animatingIn_ = false; animClipWidth_ = 0; closeRevealed_ = false;
     if (window) {
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);
         KillTimer(window, kTick);
+        KillTimer(window, kAnimTimer);
+        // Snapshot into a childless WS_EX_LAYERED | WS_EX_TRANSPARENT ghost window
+        // so the real window and child buttonProc controls destroy immediately.
+        if (allowExitAnimation && !wasAnimatingIn && animationsEnabled() && IsWindowVisible(window)) {
+            RECT rect{}; GetWindowRect(window, &rect);
+            const int w = rect.right - rect.left, h = rect.bottom - rect.top;
+            const auto dpi = static_cast<int>(GetDpiForWindow(window));
+            const int inset = MulDiv(14, dpi ? dpi : 96, 96);
+            if (w > 2 * inset && h > 2 * inset) {
+                WNDCLASSEXW exitCls{}; exitCls.cbSize = sizeof(exitCls);
+                exitCls.lpfnWndProc = exitingProc;
+                exitCls.hInstance = GetModuleHandleW(nullptr);
+                exitCls.lpszClassName = kExitingClass;
+                if (RegisterClassExW(&exitCls) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
+                    HDC screen = GetDC(window);
+                    HDC mem = screen ? CreateCompatibleDC(screen) : nullptr;
+                    HBITMAP bmp = screen ? CreateCompatibleBitmap(screen, w, h) : nullptr;
+                    bool captured = false;
+                    if (mem && bmp) {
+                        auto oldBmp = SelectObject(mem, bmp);
+                        captured = PrintWindow(window, mem, PW_RENDERFULLCONTENT) != FALSE;
+                        if (!captured) captured = BitBlt(mem, 0, 0, w, h, screen, 0, 0, SRCCOPY) != FALSE;
+                        SelectObject(mem, oldBmp);
+                    }
+                    if (mem) DeleteDC(mem);
+                    if (screen) ReleaseDC(window, screen);
+                    if (captured) {
+                        destroyExitingWindow();
+                        HWND ghost = CreateWindowExW(
+                            WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                            kExitingClass, L"", WS_POPUP, rect.left, rect.top, w, h, nullptr, nullptr, exitCls.hInstance, nullptr);
+                        auto* state = ghost ? new (std::nothrow) ExitingState{
+                            rect.left, rect.top, w, h, inset, dpi ? dpi : 96, GetTickCount64(), bmp, &exitingWindow_
+                        } : nullptr;
+                        if (ghost && state) {
+                            SetLayeredWindowAttributes(ghost, 0, 255, LWA_ALPHA);
+                            SetWindowLongPtrW(ghost, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
+                            SetPropW(ghost, kExitingTag, this);
+                            installClippedCardRegion(ghost, w - 2 * inset, h - 2 * inset, inset, dpi ? dpi : 96, w);
+                            ShowWindow(ghost, SW_SHOWNOACTIVATE);
+                            if (SetTimer(ghost, kAnimTimer, 16, nullptr) != 0) {
+                                exitingWindow_ = ghost;
+                                bmp = nullptr;
+                            } else {
+                                DestroyWindow(ghost);
+                                bmp = nullptr;
+                            }
+                        } else {
+                            if (ghost) DestroyWindow(ghost);
+                            delete state;
+                        }
+                    }
+                    if (bmp) DeleteObject(bmp);
+                }
+            }
+        }
         ShowWindow(window, SW_HIDE);
         DestroyWindow(window);
     }

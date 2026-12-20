@@ -115,9 +115,73 @@ def test_internal_share_notification_is_token_free_and_reports_outcome() -> None
     )[0]
 
     assert "send_meeting_invitation" in helper
-    assert "/meetings/{meeting.id}" in helper
+    assert "/shared-meetings/{meeting.id}" in helper
+    assert "workspace_id={meeting.workspace_id}" in helper
     assert "raw_token" not in helper
     assert 'notification_status="not_attempted"' in source
+
+
+@pytest.mark.asyncio
+async def test_internal_share_notification_builds_shared_meeting_url(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from twobrain_rec_server.api import cabinet as cabinet_api
+
+    meeting_id = uuid4()
+    workspace_id = uuid4()
+    grant_id = uuid4()
+    recipient_id = uuid4()
+    inviter_id = uuid4()
+    captured: dict[str, object] = {}
+
+    class _FakeDb:
+        async def scalar(self, _stmt):
+            return "teammate@example.test"
+
+        async def get(self, _model, _pk):
+            return SimpleNamespace(display_name="Owner Name")
+
+    async def _fake_send(**kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr(cabinet_api.email_delivery, "send_meeting_invitation", _fake_send)
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                settings=SimpleNamespace(public_base_url="https://graf.example.test/")
+            )
+        )
+    )
+    meeting = SimpleNamespace(
+        id=meeting_id,
+        workspace_id=workspace_id,
+        title="Synthetic meeting",
+        started_at=None,
+        created_at=None,
+        duration_seconds=60,
+    )
+    grant = SimpleNamespace(
+        id=grant_id,
+        audience_type="user",
+        content_scope="summary",
+        expires_at=None,
+    )
+
+    status = await cabinet_api._send_internal_share_notification(
+        _FakeDb(),
+        request=request,
+        meeting=meeting,
+        grant=grant,
+        recipient_user_id=recipient_id,
+        inviter_user_id=inviter_id,
+    )
+
+    assert status == "sent"
+    assert (
+        captured["acceptance_url"]
+        == f"https://graf.example.test/shared-meetings/{meeting_id}?workspace_id={workspace_id}"
+    )
 
 
 def test_share_token_paths_are_redacted_and_non_indexable() -> None:

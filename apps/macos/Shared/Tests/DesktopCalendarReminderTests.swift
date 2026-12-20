@@ -9,103 +9,6 @@ import XCTest
 
 @MainActor
 final class DesktopCalendarReminderTests: XCTestCase {
-    func testMeetingDetectionJoinIntentHintUsesServiceFamilyWithoutRawURL() throws {
-        let event = makeEvent(
-            startsAt: date(120),
-            endsAt: date(300),
-            title: "Private browser call",
-            titleState: .privateRedacted,
-            meetingLinkPresent: true,
-            joinPromptDueAt: date(60),
-            openMeetingURL: try XCTUnwrap(URL(string: "https://telemost.yandex.ru/j/browser-room"))
-        )
-
-        let hint = try XCTUnwrap(
-            DesktopCalendarReminderService.meetingDetectionJoinIntentHint(
-                from: [event],
-                now: date(60),
-                isRecordingActive: false
-            )
-        )
-
-        XCTAssertEqual(hint.serviceFamily, "yandex_telemost")
-        XCTAssertEqual(hint.source, .calendarJoinPrompt)
-        XCTAssertEqual(hint.matchingEventCount, 1)
-        XCTAssertFalse(hint.isAmbiguous)
-    }
-
-    func testMeetingDetectionJoinIntentHintFailsClosedForOverlap() throws {
-        let firstURL = try XCTUnwrap(URL(string: "https://telemost.yandex.ru/j/first"))
-        let secondURL = try XCTUnwrap(URL(string: "https://meet.google.com/abc-defg-hij"))
-        let events = [
-            makeEvent(
-                eventId: "first",
-                startsAt: date(120),
-                endsAt: date(300),
-                meetingLinkPresent: true,
-                joinPromptDueAt: date(60),
-                openMeetingURL: firstURL
-            ),
-            makeEvent(
-                eventId: "second",
-                startsAt: date(120),
-                endsAt: date(300),
-                meetingLinkPresent: true,
-                joinPromptDueAt: date(60),
-                openMeetingURL: secondURL
-            )
-        ]
-
-        XCTAssertNil(
-            DesktopCalendarReminderService.meetingDetectionJoinIntentHint(
-                from: events,
-                now: date(60),
-                isRecordingActive: false
-            )
-        )
-    }
-
-    func testMeetingDetectionJoinIntentHintRequiresSafeKnownMeetingURL() throws {
-        let unknownURL = try XCTUnwrap(URL(string: "https://example.test/standup"))
-        let event = makeEvent(
-            startsAt: date(120),
-            endsAt: date(300),
-            meetingLinkPresent: true,
-            joinPromptDueAt: date(60),
-            openMeetingURL: unknownURL
-        )
-
-        XCTAssertNil(
-            DesktopCalendarReminderService.meetingDetectionJoinIntentHint(
-                from: [event],
-                now: date(60),
-                isRecordingActive: false
-            )
-        )
-    }
-
-    func testMeetingDetectionRecordOverlapHintUsesCurrentSingleMeetingLinkOnly() throws {
-        let event = makeEvent(
-            startsAt: date(100),
-            endsAt: date(300),
-            meetingLinkPresent: true,
-            recordPromptDueAt: date(100),
-            openMeetingURL: try XCTUnwrap(URL(string: "https://meet.google.com/abc-defg-hij"))
-        )
-
-        let hint = try XCTUnwrap(
-            DesktopCalendarReminderService.meetingDetectionJoinIntentHint(
-                from: [event],
-                now: date(160),
-                isRecordingActive: false
-            )
-        )
-
-        XCTAssertEqual(hint.serviceFamily, "google_meet")
-        XCTAssertEqual(hint.source, .calendarRecordPrompt)
-        XCTAssertEqual(hint.matchingEventCount, 1)
-    }
-
     func testJoinPromptIsDueOneMinuteBeforeStart() throws {
         let event = makeEvent(
             startsAt: date(120),
@@ -1198,6 +1101,29 @@ final class DesktopCalendarReminderTests: XCTestCase {
         XCTAssertTrue(prompt.accessibilityLabel.contains(SystemAudioStatusLabels.calendarPromptRecordActionTitle))
         XCTAssertTrue(prompt.accessibilityLabel.contains("Запись не начинается автоматически"))
         XCTAssertEqual(SystemAudioAccessibilityIdentifier.calendarPrompt, "systemAudio.calendar.prompt")
+    }
+
+    func testActivePromptMasksTitlesWhenShowTitlesIsDisabled() throws {
+        let single = makeEvent(eventId: "private-1", startsAt: date(120), endsAt: date(180), title: "Секретный синк")
+        let hiddenSingle = try XCTUnwrap(
+            DesktopCalendarReminderService.activePrompt(
+                from: [single], now: date(120), isRecordingActive: false, showTitles: false
+            )
+        )
+        XCTAssertEqual(hiddenSingle.title, SystemAudioStatusLabels.calendarGenericMeetingTitle)
+        XCTAssertFalse(hiddenSingle.accessibilityLabel.contains("Секретный синк"))
+
+        let second = makeEvent(eventId: "private-2", startsAt: date(121), endsAt: date(180), title: "Второй синк")
+        let hiddenOverlap = try XCTUnwrap(
+            DesktopCalendarReminderService.activePrompt(
+                from: [single, second], now: date(125), isRecordingActive: false, showTitles: false
+            )
+        )
+        XCTAssertEqual(hiddenOverlap.choices.prefix(2).map(\.title), [
+            "\(SystemAudioStatusLabels.calendarGenericMeetingTitle) 1",
+            "\(SystemAudioStatusLabels.calendarGenericMeetingTitle) 2",
+        ])
+        XCTAssertFalse(hiddenOverlap.choices.contains { $0.title.contains("Секретный") || $0.title.contains("Второй") })
     }
 
     private func assertCalendarFailure(

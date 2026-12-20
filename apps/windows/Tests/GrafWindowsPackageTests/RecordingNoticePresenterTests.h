@@ -113,10 +113,11 @@ inline void testF277RecordingNoticePresenter() {
         RecordingNoticePresenter card;
         card.interactionPermitProvider = [] { return InteractionPermit{true, 1}; };
         int presented = 0;
-        card.showShortRecordingDiscarded(now, [&] {
+        card.queueShortRecordingDiscarded(now, [&] {
             assert(card.visible() && card.kind() == NoticeKind::shortRecording);
             ++presented;
         });
+        assert(card.presentPendingShort(now));
         assert(presented == 1 && card.visible());
         const auto deadline = card.deadline();
         assert(card.present(card.content(), now + seconds(1), now + seconds(21)));
@@ -124,7 +125,8 @@ inline void testF277RecordingNoticePresenter() {
         assert(presented == 1 && card.deadline() == deadline);
         card.close();
         assert(presented == 1 && !card.presentPendingShort(now + seconds(2)));
-        card.showShortRecordingDiscarded(now + seconds(2)); // legacy call, no callback
+        card.queueShortRecordingDiscarded(now + seconds(2)); // no callback
+        assert(card.presentPendingShort(now + seconds(2)));
         assert(card.visible() && presented == 1);
     }
     for (int suppressed = 0; suppressed != 3; ++suppressed) {
@@ -135,7 +137,8 @@ inline void testF277RecordingNoticePresenter() {
         };
         card.setQuiet(suppressed == 0);
         int presented = 0;
-        card.showShortRecordingDiscarded(now, [&] { ++presented; });
+        card.queueShortRecordingDiscarded(now, [&] { ++presented; });
+        assert(!card.presentPendingShort(now));
         assert(!card.visible() && presented == 0);
         card.tick(now + seconds(1));
         assert(!card.presentPendingShort(now + seconds(1)) && presented == 0);
@@ -146,7 +149,7 @@ inline void testF277RecordingNoticePresenter() {
         assert(card.present(promptCard("short-sound-blocker"), now, now + seconds(8)));
         const auto shownAt = card.deadline() - seconds(8);
         int presented = 0;
-        card.showShortRecordingDiscarded(shownAt, [&] {
+        card.queueShortRecordingDiscarded(shownAt, [&] {
             assert(card.visible() && card.kind() == NoticeKind::shortRecording);
             ++presented;
         });
@@ -203,7 +206,7 @@ inline void testF277RecordingNoticePresenter() {
         prompt.buttons = {{L"Записать", NoticeAction::record}};
         assert(card.present(prompt, now, now + seconds(8), [&](auto) { ++acted; }, [&] { ++closed; }, hooks));
         const auto shownAt = card.deadline() - seconds(8);
-        card.showShortRecordingDiscarded(shownAt);
+        card.queueShortRecordingDiscarded(shownAt);
         // Even a now-unlocked desktop cannot revive the pre-lock generation.
         ++permit.epoch;
         switch (operation) {
@@ -320,8 +323,8 @@ inline void testF277RecordingNoticePresenter() {
         eventTime = card.deadline() - seconds(8); // use the visible instant, not pre-show time
         const auto token = card.generation();
         assert(!card.present({NoticeKind::problem, "problem", L"", L"", {}}, eventTime, eventTime + seconds(20)));
-        card.showShortRecordingDiscarded(eventTime);
-        card.showShortRecordingDiscarded(eventTime + seconds(1));
+        card.queueShortRecordingDiscarded(eventTime);
+        card.queueShortRecordingDiscarded(eventTime + seconds(1));
         assert(card.history().size() == 3 && displaced == 0 && card.automaticPromptActive());
         card.close(token - 1); assert(card.automaticPromptActive());
         card.close(token);
@@ -446,7 +449,7 @@ inline void testF277RecordingNoticePresenter() {
         card.resetContext();
         assert(card.present(promptCard("pending-budget"), now, now + seconds(8)));
         const auto shownAt = card.deadline() - seconds(8);
-        card.showShortRecordingDiscarded(shownAt);
+        card.queueShortRecordingDiscarded(shownAt);
         assert(card.automaticPromptActive());
         card.dismiss();
         assert(!card.presentPendingShort(shownAt + seconds(20))); // unseen budget cannot restart
@@ -517,5 +520,49 @@ inline void testF277RecordingNoticePresenter() {
         assert(lifecycle.find("pendingShort_.reset()") != std::string::npos);
         assert(lifecycle.find("explicitFocus_ = false") < lifecycle.find("invalidate()"));
         assert(lifecycle.find("history_.clear()") == std::string::npos);
+    }
+    {
+        // v3: shortRecording Krisp layout, hideShortRecordings, leave grace, summaryReady priority.
+        RecordingNoticePresenter card;
+        card.interactionPermitProvider = [] { return InteractionPermit{true, 1}; };
+        int hideCalls = 0;
+        card.onHideShortRecordings = [&] {
+            assert(!card.visible());
+            ++hideCalls;
+        };
+        card.queueShortRecordingDiscarded(now);
+        assert(card.presentPendingShort(now));
+        assert(card.content().title == L"Запись не сохранена");
+        assert(card.content().body == L"Записи короче 30 секунд не сохраняются.");
+        assert(card.content().buttons.size() == 1 &&
+               card.content().buttons[0].action == NoticeAction::hideShortRecordings &&
+               card.content().buttons[0].title == L"Не показывать");
+        card.invoke(NoticeAction::hideShortRecordings, card.generation(), now);
+        assert(hideCalls == 1 && !card.visible());
+
+        card.setShowShortRecordings(false);
+        const auto historyBefore = card.history().size();
+        card.queueShortRecordingDiscarded(now + seconds(1));
+        assert(card.history().size() == historyBefore + 1);
+        assert(!card.presentPendingShort(now + seconds(1)));
+        card.setShowShortRecordings(true);
+
+        // Priority: preview (0) < summaryReady (1) < meeting (2) < shortRecording (3) < problem (4) < recordingPrompt (5).
+        assert(static_cast<int>(NoticeKind::preview) < static_cast<int>(NoticeKind::summaryReady));
+        assert(static_cast<int>(NoticeKind::summaryReady) < static_cast<int>(NoticeKind::meeting));
+        assert(static_cast<int>(NoticeKind::meeting) < static_cast<int>(NoticeKind::shortRecording));
+        assert(static_cast<int>(NoticeKind::shortRecording) < static_cast<int>(NoticeKind::problem));
+        assert(static_cast<int>(NoticeKind::problem) < static_cast<int>(NoticeKind::recordingPrompt));
+
+        // Summary history is recorded even when showSummaryReady is disabled.
+        card.setShowSummaryReady(false);
+        const auto summaryHistoryBefore = card.history().size();
+        card.recordSummaryReadyHistory("graf.local.summary-ready.test", now + seconds(60));
+        assert(card.history().size() == summaryHistoryBefore + 1 &&
+               card.history().front().kind == NoticeKind::summaryReady);
+        assert(!card.present({NoticeKind::summaryReady, "graf.local.summary-ready.test",
+            L"Итоги готовы", L"Встреча в GRAF", {{L"Открыть запись", NoticeAction::openRecording}}},
+            now, now + seconds(20)));
+        assert(RecordingNoticePresenter::historyMessage(NoticeKind::summaryReady) == L"Итоги встречи готовы");
     }
 }

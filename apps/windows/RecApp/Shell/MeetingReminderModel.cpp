@@ -171,14 +171,6 @@ Result projectRecordingProblems(
 }
 }
 
-std::vector<LocalProblemProjection> projectLocalRecordingProblems(
-    const LocalProblemContext& currentContext, const LocalProblemContext& queueContext,
-    const std::vector<UploadCustodyItem>& items, bool queueComplete,
-    const std::optional<CurrentCaptureProblem>& capture, std::uint64_t nowMs) {
-    return projectRecordingProblems<std::vector<LocalProblemProjection>>(
-        currentContext, queueContext, items, queueComplete, capture, nowMs);
-}
-
 CustodyVector<ProtectedLocalProblemProjection> projectProtectedLocalRecordingProblems(
     const LocalProblemContext& currentContext, const LocalProblemContext& queueContext,
     const CustodyVector<BasicUploadCustodyItem<CustodyString, CustodyString>>& items, bool queueComplete,
@@ -191,24 +183,33 @@ NotificationPreferences NotificationPreferenceStore::load(std::string_view owner
     NotificationPreferences result;
     if (owner.empty() || !read) return result;
     const auto bytes = read(sha256(owner));
-    if (!bytes || !((bytes->size() == 8 && bytes->substr(0, 4) == "v1:\n") ||
-                    (bytes->size() == 9 && bytes->substr(0, 4) == "v2:\n" && ((*bytes)[8] == '0' || (*bytes)[8] == '1'))) ||
+    if (!bytes) return result;
+    const bool isV2 = bytes->size() == 9 && bytes->substr(0, 4) == "v2:\n";
+    const bool isV3 = bytes->size() == 11 && bytes->substr(0, 4) == "v3:\n";
+    if ((!isV2 && !isV3) ||
         ((*bytes)[4] != '0' && (*bytes)[4] != '1') ||
         ((*bytes)[5] != '0' && (*bytes)[5] != '1') ||
         ((*bytes)[6] != '0' && (*bytes)[6] != '1') ||
-        ((*bytes)[7] != '0' && (*bytes)[7] != '1' && (*bytes)[7] != '5')) return result;
+        ((*bytes)[7] != '0' && (*bytes)[7] != '1' && (*bytes)[7] != '5') ||
+        ((*bytes)[8] != '0' && (*bytes)[8] != '1')) return result;
+    if (isV3 && (((*bytes)[9] != '0' && (*bytes)[9] != '1') ||
+        ((*bytes)[10] != '0' && (*bytes)[10] != '1'))) return result;
     result.reminders = (*bytes)[4] == '1'; result.showTitles = (*bytes)[5] == '1';
     result.sound = (*bytes)[6] == '1'; result.offsetMinutes = (*bytes)[7] - '0';
-    result.quiet = bytes->size() == 9 && (*bytes)[8] == '1';
+    result.quiet = (*bytes)[8] == '1';
+    result.showShortRecordings = isV3 ? (*bytes)[9] == '1' : true;
+    result.showSummaryReady = isV3 ? (*bytes)[10] == '1' : true;
     return result;
 }
 
 bool NotificationPreferenceStore::save(const NotificationPreferences& value, std::string_view owner) const {
     if (owner.empty() || !read || !write || !validOffset(value.offsetMinutes)) return false;
-    std::string bytes = "v2:\n";
+    std::string bytes = "v3:\n";
     bytes += value.reminders ? '1' : '0'; bytes += value.showTitles ? '1' : '0';
     bytes += value.sound ? '1' : '0'; bytes += static_cast<char>('0' + value.offsetMinutes);
     bytes += value.quiet ? '1' : '0';
+    bytes += value.showShortRecordings ? '1' : '0';
+    bytes += value.showSummaryReady ? '1' : '0';
     const auto key = sha256(owner);
     return write(key, bytes) && read(key) == bytes;
 }
@@ -238,6 +239,54 @@ bool NotificationPreferenceStore::claimProblem(std::string_view origin, std::str
 bool NotificationPreferenceStore::resolveProblem(std::string_view origin, std::string_view owner,
     std::string_view workspace, std::string_view incidentIdentity) const {
     return updateProblemClaim(*this, origin, owner, workspace, incidentIdentity, true);
+}
+
+bool NotificationPreferenceStore::claimSummaryOutcome(std::string_view origin, std::string_view owner,
+    std::string_view workspace, std::string_view sessionId, std::string_view status, double now) const {
+    if (!read || !write || sessionId.empty() || sessionId.size() > 512 ||
+        sessionId.find(':') != std::string_view::npos ||
+        status.empty() || status.size() > 64 || !std::isfinite(now) || now <= 0) return false;
+    try {
+        MeetingReminderModel context;
+        context.bind(std::string(owner), std::string(workspace), std::string(origin));
+        const auto contextKey = context.contextKey();
+        if (contextKey.empty()) return false;
+        const auto key = contextKey + ".summaries";
+        const auto previous = read(key);
+        constexpr std::string_view header = "summaries-v1\n";
+        std::map<std::string, double> claims;
+        if (previous) {
+            if (previous->size() > maxStoreBytes || previous->substr(0, header.size()) != header ||
+                previous->back() != '\n') return false;
+            std::istringstream input(previous->substr(header.size()));
+            input.imbue(std::locale::classic());
+            std::string line;
+            while (std::getline(input, line)) {
+                std::istringstream row(line); row.imbue(std::locale::classic());
+                std::string digest; double stamped = 0;
+                if (!(row >> digest >> stamped) || !digestKey(digest) || !std::isfinite(stamped) ||
+                    stamped <= 0 || !(row >> std::ws).eof() || claims.count(digest) || claims.size() >= 256)
+                    return false;
+                claims.emplace(std::move(digest), stamped);
+            }
+        }
+        const auto digest = sha256("graf.local.summary." + std::string(sessionId) + ":" + std::string(status));
+        if (claims.count(digest)) return false;
+        if (claims.size() >= 256) {
+            std::vector<std::pair<std::string, double>> sorted(claims.begin(), claims.end());
+            std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+                return a.second == b.second ? a.first < b.first : a.second > b.second;
+            });
+            claims.clear();
+            for (std::size_t i = 0; i < sorted.size() && i < 192; ++i) claims.insert(sorted[i]);
+        }
+        claims.emplace(digest, now);
+        std::string bytes(header);
+        for (const auto& [entryKey, stamped] : claims) bytes += entryKey + " " + instant(stamped) + "\n";
+        return write(key, bytes) && read(key) == bytes;
+    } catch (...) {
+        return false;
+    }
 }
 
 NotificationPreferenceStore NotificationPreferenceStore::native() {
@@ -305,20 +354,6 @@ bool MeetingReminderModel::update(CalendarReminderSnapshot snapshot, std::uint64
     recordSnapshotRequestedAt_ = upcomingAvailable_ ? requestedAt : std::nullopt;
     showUpcomingTime_ = snapshot.showUpcomingTime; showUpcomingTitle_ = snapshot.showUpcomingTitle;
     events_ = std::move(snapshot.events); return true;
-}
-std::vector<CalendarReminderEvent> MeetingReminderModel::recordCandidates(double now, bool recording,
-    std::chrono::steady_clock::time_point steadyNow) const {
-    if (recording || !std::isfinite(now) || !recordSnapshotRequestedAt_ || steadyNow < *recordSnapshotRequestedAt_ ||
-        steadyNow - *recordSnapshotRequestedAt_ >= std::chrono::seconds(60)) return {};
-    std::vector<CalendarReminderEvent> result;
-    for (const auto& event : events_) {
-        if (event.recordPromptDueAt && std::isfinite(*event.recordPromptDueAt) && !event.eventId.empty() &&
-            *event.recordPromptDueAt <= now && event.startsAt <= now && now < event.endsAt) result.push_back(event);
-    }
-    std::sort(result.begin(), result.end(), [](const auto& left, const auto& right) {
-        return left.startsAt < right.startsAt || (left.startsAt == right.startsAt && left.eventId < right.eventId);
-    });
-    return result;
 }
 std::optional<CalendarReminderSnapshot> MeetingReminderModel::upcoming() const {
     if (!upcomingAvailable_) return std::nullopt;
@@ -388,5 +423,32 @@ const CalendarReminderEvent* MeetingReminderModel::currentEvent(const ReminderAc
 
 bool MeetingReminderModel::safeMeetingUrl(std::string_view url) {
     return CalendarMeetingOpener::validatedHTTPS(url).has_value();
+}
+
+MeetingService MeetingReminderModel::detectService(std::string_view url) {
+    if (url.find('#') != std::string_view::npos) return MeetingService::generic;
+    const auto validated = CalendarMeetingOpener::validatedHTTPS(url);
+    if (!validated || validated->rfind("https://", 0) != 0) return MeetingService::generic;
+    const auto hostStart = std::size_t{8};
+    const auto hostEnd = validated->find_first_of("/:?#", hostStart);
+    if (hostEnd != std::string::npos && (*validated)[hostEnd] == ':') {
+        const auto portEnd = validated->find_first_of("/?#", hostEnd + 1);
+        const auto port = validated->substr(hostEnd + 1, portEnd == std::string::npos ? std::string::npos : portEnd - hostEnd - 1);
+        if (!port.empty() && port != "443") return MeetingService::generic;
+    }
+    auto host = normalized(validated->substr(hostStart, hostEnd == std::string::npos ? std::string::npos : hostEnd - hostStart));
+    while (!host.empty() && host.back() == '.') host.pop_back();
+    const auto hasSuffix = [&](std::string_view suffix) {
+        return host.size() > suffix.size() && host.compare(host.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    if (host == "meet.google.com") return MeetingService::googleMeet;
+    if (host == "zoom.us" || host == "zoomgov.com" || hasSuffix(".zoom.us") || hasSuffix(".zoomgov.com")) return MeetingService::zoom;
+    if (host == "teams.microsoft.com" || host == "teams.live.com") return MeetingService::teams;
+    if (host == "telemost.yandex.ru" || host == "telemost.yandex.com") return MeetingService::telemost;
+    if (host == "ktalk.ru" || hasSuffix(".ktalk.ru")) return MeetingService::konturTalk;
+    if (host == "t.me" || host == "telegram.me") return MeetingService::telegram;
+    if (host == "my.mts-link.ru" || host == "mts-link.ru" || host == "events.webinar.ru" || hasSuffix(".mts-link.ru")) return MeetingService::mtsLink;
+    if (host == "salutejazz.ru" || host == "jazz.sber.ru") return MeetingService::saluteJazz;
+    return MeetingService::generic;
 }
 } // namespace graf::windows

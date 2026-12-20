@@ -258,7 +258,10 @@ async def _send_internal_share_notification(
         await email_delivery.send_meeting_invitation(
             settings=request.app.state.settings,
             recipient_email=recipient_email,
-            acceptance_url=(f"{str(public_base_url).rstrip('/')}/meetings/{meeting.id}"),
+            acceptance_url=(
+                f"{str(public_base_url).rstrip('/')}/shared-meetings/{meeting.id}"
+                f"?workspace_id={meeting.workspace_id}"
+            ),
             delivery_key=str(grant.id),
             content_scope=grant.content_scope,
             inviter_name=inviter.display_name if inviter is not None else None,

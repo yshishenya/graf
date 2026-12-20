@@ -132,7 +132,7 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
                 return current() && result
             }
             p.updateCalendar(f.calendar([event]))
-            let title = joinAndRecord ? "Подключиться и начать запись" : "Подключиться"
+            let title = joinAndRecord ? "Открыть и записать" : "Открыть"
             let button = try XCTUnwrap(notificationButtons(p.card.window?.contentView).first { $0.title == title })
             let deadline = p.card.deadline
             button.performClick(nil); button.performClick(nil)
@@ -151,7 +151,7 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
             XCTAssertTrue(p.card.presentedContent?.accessibilitySummary.contains("Не удалось") == true)
             XCTAssertTrue(f.actions.isEmpty)
             let retry = try XCTUnwrap(notificationButtons(p.card.window?.contentView).first {
-                $0.title == (joinAndRecord ? title : "Повторить подключение")
+                $0.title == (joinAndRecord ? title : "Повторить")
             })
             retry.performClick(nil)
             for _ in 0..<100 where pending == nil { await Task.yield() }
@@ -179,7 +179,7 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
                 }, isCurrent: current, open: { _ in handoffs += 1; return true })
             }
             p.updateCalendar(f.calendar([event]))
-            let button = try XCTUnwrap(notificationButtons(p.card.window?.contentView).first { $0.title == "Подключиться и начать запись" })
+            let button = try XCTUnwrap(notificationButtons(p.card.window?.contentView).first { $0.title == "Открыть и записать" })
             button.performClick(nil)
             for _ in 0..<100 where pending == nil { await Task.yield() }
             XCTAssertNotNil(pending)
@@ -200,7 +200,7 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
     }
 
     func testF277RetainedCalendarActionsAreSingleUseAndRejectStaleButtons() async throws {
-        for title in ["Подключиться", "Подключиться и начать запись", "Начать запись"] {
+        for title in ["Открыть", "Открыть и записать", "Начать запись"] {
             for invalidation in ["none", "deadline", "context", "link"] {
                 let f = try notificationFixture(self)
                 let p = f.presenter()
@@ -226,7 +226,7 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
                 if invalidation != "link" {
                     XCTAssertTrue(p.calendarEvents.isEmpty, "Retained data must be released after action or expiry")
                 }
-                XCTAssertEqual(f.actions, invalidation == "none" && title != "Подключиться" ? [.start] : [])
+                XCTAssertEqual(f.actions, invalidation == "none" && title != "Открыть" ? [.start] : [])
                 XCTAssertEqual(f.openedEventIDs, invalidation == "none" && title != "Начать запись" ? [event.eventId] : [])
                 XCTAssertFalse(p.card.isVisible)
             }
@@ -409,95 +409,6 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
         restored.updateCalendar(f.calendar([event]))
         XCTAssertNil(restored.card.presentedContent)
         XCTAssertEqual(f.sounds, 1)
-    }
-
-    func testF277MeetingClaimDeliveredLegacyStableAndStartAliasPreventPopup() throws {
-        for includesStart in [false, true] {
-            for hasPastReservation in [false, true] {
-                let f = try notificationFixture(self)
-                let event = f.event(start: f.now.addingTimeInterval(60))
-                let digest = f.legacyMeetingDigest(event, includesStart: includesStart)
-                f.seedLegacyMeetingClaim(digest,
-                    scheduledFor: hasPastReservation ? f.now.addingTimeInterval(-1) : nil)
-                var prefs = DesktopNotificationPreferences(); prefs.sound = true
-                try f.store.save(prefs, owner: "owner")
-                let restored = f.presenter(restoredStore: true)
-                defer { restored.dismissAllCards() }
-                restored.updateCalendar(f.calendar([event]))
-                XCTAssertNil(restored.card.presentedContent,
-                             "Delivered legacy claim must suppress before showing; includesStart=\(includesStart)")
-                XCTAssertEqual(f.sounds, 0)
-                restored.dismissAllCards()
-                let second = f.presenter(restoredStore: true)
-                defer { second.dismissAllCards() }
-                second.updateCalendar(f.calendar([event]))
-                XCTAssertNil(second.card.presentedContent, "One-way migration must survive another restart")
-                XCTAssertEqual(f.sounds, 0)
-            }
-        }
-    }
-
-    func testF277MeetingClaimCancelledFutureReservationRemainsEligibleAfterItsOldDueTime() throws {
-        let f = try notificationFixture(self)
-        let retiredAt = f.now
-        let event = f.event(start: retiredAt.addingTimeInterval(60))
-        let oldDue = event.startsAt // Previous offset zero; current setting is one minute.
-        for includesStart in [false, true] {
-            f.seedLegacyMeetingClaim(f.legacyMeetingDigest(event, includesStart: includesStart), scheduledFor: oldDue)
-        }
-        var prefs = DesktopNotificationPreferences(); prefs.sound = true
-        try f.store.save(prefs, owner: "owner")
-        // First upgrade retires OS scheduling, but the calendar arrives later.
-        let initial = f.presenter()
-        initial.dismissAllCards()
-        f.now = retiredAt.addingTimeInterval(70)
-        let restored = f.presenter(restoredStore: true)
-        defer { restored.dismissAllCards() }
-        restored.updateCalendar(f.calendar([event]))
-        XCTAssertEqual(restored.card.presentedContent?.identifier, "graf.card.meeting",
-                       "Compare reservation due with retirement time, not delayed calendar arrival")
-        XCTAssertEqual(f.sounds, 1)
-        f.now = retiredAt.addingTimeInterval(120)
-        restored.reconcileCard(now: f.now)
-        XCTAssertNil(restored.card.presentedContent, "Migration cannot reset the absolute deadline")
-    }
-
-    func testF277MeetingClaimDeliveredAliasDominatesFutureReservationForOtherAlias() throws {
-        let f = try notificationFixture(self)
-        let event = f.event(start: f.now.addingTimeInterval(60))
-        f.seedLegacyMeetingClaim(f.legacyMeetingDigest(event, includesStart: false),
-                                 scheduledFor: event.startsAt)
-        f.seedLegacyMeetingClaim(f.legacyMeetingDigest(event, includesStart: true), scheduledFor: nil)
-        let restored = f.presenter()
-        defer { restored.dismissAllCards() }
-        restored.updateCalendar(f.calendar([event]))
-        XCTAssertNil(restored.card.presentedContent,
-                     "A future reservation cannot override another consumed legacy key")
-        XCTAssertEqual(f.sounds, 0)
-    }
-
-    func testMeetingMigrationCutoverPrecedesDelayedOwnerAndCalendar() throws {
-        let f = try notificationFixture(self)
-        let event = f.event(start: f.now.addingTimeInterval(60))
-        f.seedLegacyMeetingClaim(f.legacyMeetingDigest(event, includesStart: false), scheduledFor: event.startsAt)
-        let p = f.presenter(user: "", workspace: "")
-        defer { p.dismissAllCards() }
-        f.now = f.now.addingTimeInterval(70)
-        p.updateContext(user: "owner", workspace: "workspace")
-        p.updateCalendar(f.calendar([event]))
-        XCTAssertEqual(p.card.presentedContent?.identifier, "graf.card.meeting",
-                       "Use initialization/OS-retirement time, not the first confirmed owner")
-    }
-
-    func testF277MeetingClaimReservationDueExactlyAtRetirementIsAlreadyConsumed() throws {
-        let f = try notificationFixture(self)
-        let event = f.event(start: f.now.addingTimeInterval(60))
-        f.seedLegacyMeetingClaim(f.legacyMeetingDigest(event, includesStart: false), scheduledFor: f.now)
-        let p = f.presenter()
-        defer { p.dismissAllCards() }
-        p.updateCalendar(f.calendar([event]))
-        XCTAssertNil(p.card.presentedContent, "Only scheduledFor strictly after retirement is an unused reservation")
-        XCTAssertEqual(f.sounds, 0)
     }
 
     func testF277MeetingClaimContextIsolationAndReturnToOriginalContext() throws {
@@ -1035,6 +946,84 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
         blockedSnap.blocker = "mic_denied"
         XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: blockedSnap, now: now).map(\.sessionID), [requested.sessionId])
     }
+
+    func testFailedCardPresentationRetainsPendingShortAndProblemForLaterRetry() async throws {
+        let f = try notificationFixture(self)
+        let defaultScreen = NotificationCardScreen(id: 1, frame: NSRect(x: 0, y: 0, width: 1440, height: 900),
+            visibleFrame: NSRect(x: 0, y: 0, width: 1440, height: 875), isMain: true)
+        var availableScreens: [NotificationCardScreen] = []
+        var environment = NotificationCardEnvironment()
+        environment.now = { f.now }
+        environment.automaticallyTicks = false
+        environment.announce = { _, _ in }
+        environment.screens = { availableScreens }
+        let p = DesktopNotificationPresenter(store: f.store, model: f.model, clock: { f.now },
+            playSound: { f.sounds += 1 },
+            card: DesktopNotificationCardPresenter(environment: environment))
+        defer { p.dismissAllCards() }
+        p.updateContext(user: "owner", workspace: "workspace")
+
+        XCTAssertFalse(p.presentShortRecording())
+        availableScreens = [defaultScreen]
+        p.reconcileCard(now: f.now)
+        XCTAssertEqual(p.card.presentedContent, .shortRecording)
+        try notificationClose(p)
+
+        availableScreens = []
+        let item = f.item(); f.bind(item)
+        await p.updateSnapshot(f.snapshot([item]))?.value
+        XCTAssertNil(p.card.presentedContent)
+        availableScreens = [defaultScreen]
+        p.reconcileCard(now: f.now)
+        guard case let .problem(_, _, _, sessionID) = p.card.presentedContent else {
+            return XCTFail("Pending problem must retry when a screen becomes available")
+        }
+        XCTAssertEqual(sessionID, item.sessionId)
+    }
+
+    func testSummaryReadyAndFailedStayQueuedWhilePresentationBlocked() async throws {
+        let f = try notificationFixture(self)
+        let p = f.presenter()
+        defer { p.dismissAllCards() }
+
+        var ready = f.item(id: "sum-ready-lock", state: .uploaded)
+        ready.serverTruth.summaryStatus = "generating"
+        f.bind(ready)
+        await p.updateSnapshot(f.snapshot([ready]))?.value
+        XCTAssertNil(p.card.presentedContent)
+
+        p.setPresentationBlocked(.lock, blocked: true)
+        ready.serverTruth.summaryStatus = "available"
+        await p.updateSnapshot(f.snapshot([ready]))?.value
+        XCTAssertNil(p.card.presentedContent)
+
+        f.now = f.now.addingTimeInterval(60)
+        p.setPresentationBlocked(.lock, blocked: false)
+        p.reconcileCard(now: f.now)
+        guard case let .summaryReady(_, sessionID) = p.card.presentedContent else {
+            return XCTFail("Summary ready notice must display once presentation resumes within 5 minutes")
+        }
+        XCTAssertEqual(sessionID, ready.sessionId)
+        try notificationClose(p)
+
+        var failed = f.item(id: "sum-fail-lock", state: .uploaded)
+        failed.serverTruth.summaryStatus = "generating"
+        f.bind(failed)
+        await p.updateSnapshot(f.snapshot([failed]))?.value
+
+        p.setPresentationBlocked(.lock, blocked: true)
+        failed.serverTruth.summaryStatus = "failed"
+        await p.updateSnapshot(f.snapshot([failed]))?.value
+        XCTAssertNil(p.card.presentedContent)
+
+        f.now = f.now.addingTimeInterval(60)
+        p.setPresentationBlocked(.lock, blocked: false)
+        p.reconcileCard(now: f.now)
+        guard case let .problem(_, _, _, failedSessionID) = p.card.presentedContent else {
+            return XCTFail("Summary failure notice must display once presentation resumes within 5 minutes")
+        }
+        XCTAssertEqual(failedSessionID, failed.sessionId)
+    }
 }
 
 @MainActor
@@ -1107,24 +1096,6 @@ final class NotificationTestFixture {
             card: DesktopNotificationCardPresenter(environment: environment))
         result.updateContext(user: user, workspace: workspace)
         return result
-    }
-    func legacyMeetingDigest(_ event: DesktopCalendarPromptEvent, includesStart: Bool) -> String {
-        let raw = "owner:workspace:" + event.eventId
-            + (includesStart ? ":" + String(event.startsAt.timeIntervalSince1970) : "")
-        let identifier = "graf.local.reminder." + DesktopNotificationPreferencesStore.digest(raw)
-        return DesktopNotificationPreferencesStore.digest(identifier)
-    }
-    func seedLegacyMeetingClaim(_ digest: String, scheduledFor: Date?) {
-        let root = "graf.notifications." + DesktopNotificationPreferencesStore.digest("owner")
-        var attempts = defaults.dictionary(forKey: root + ".attempts") ?? [:]
-        attempts[digest] = Date.distantFuture.timeIntervalSince1970
-        defaults.set(attempts, forKey: root + ".attempts")
-        if let scheduledFor {
-            var reservations = defaults.dictionary(forKey: root + ".attempts.reservations") ?? [:]
-            reservations[digest] = ["expires": Date.distantFuture.timeIntervalSince1970,
-                                    "scheduledFor": scheduledFor.timeIntervalSince1970]
-            defaults.set(reservations, forKey: root + ".attempts.reservations")
-        }
     }
     func prompt(_ p: DesktopNotificationPresenter) -> Bool {
         p.presentRecordingPrompt(displayName: "Zoom",

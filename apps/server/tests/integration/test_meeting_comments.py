@@ -146,8 +146,9 @@ def test_comment_lifecycle_and_mentions(client):
     assert result.status_code == 200, result.text
     assert client.get(url, headers=auth_headers()).json()["items"] == []
     assert len(client.get(url + "?status=resolved", headers=auth_headers()).json()["items"]) == 1
-    inbox = client.get("/api/v1/notifications?filter=history", headers=auth_headers_for()).json()
+    inbox = client.get("/api/v1/notifications?filter=unread", headers=auth_headers_for()).json()
     assert any("comment_id=" in item["href"] for item in inbox["items"])
+    assert inbox["unread_count"] >= 1
     deleted = client.request(
         "DELETE",
         url + "/" + root["id"],
@@ -156,7 +157,7 @@ def test_comment_lifecycle_and_mentions(client):
     )
     assert deleted.status_code == 204, deleted.text
     assert client.get(url + "/" + reply.json()["id"], headers=auth_headers_for()).status_code == 404
-    inbox = client.get("/api/v1/notifications?filter=history", headers=auth_headers_for()).json()
+    inbox = client.get("/api/v1/notifications?filter=all", headers=auth_headers_for()).json()
     assert not any("comment_id=" in item["href"] for item in inbox["items"])
 
 

@@ -567,6 +567,28 @@ public:
             reminders_ = std::make_unique<graf::windows::MeetingReminderPresenter>(capture_->notificationCard());
             reminders_->onMeetingPresented = [this] { playOptionalNotificationSound(); };
             const auto alive = alive_;
+            reminders_->onPreferencesChanged = [this, alive] {
+                if (!alive->load()) return;
+                refreshLocalNotificationSettings();
+                if (cabinet_) cabinet_->webView().refreshNativeSettings();
+                queueRecordingNoticeReconcile();
+            };
+            reminders_->onOpenRecordingRequested = [this, alive](std::string meetingId) {
+                if (!alive->load() || shuttingDown_ || exitRequested_) return;
+                cancelPendingSharedActivation();
+                openMainWindow();
+                initializeWebView();
+                if (!cabinet_) return;
+                const bool safeId = !meetingId.empty() && meetingId.size() <= 128 &&
+                    std::all_of(meetingId.begin(), meetingId.end(), [](unsigned char c) {
+                        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                            (c >= '0' && c <= '9') || c == '-' || c == '_';
+                    });
+                const std::string origin = cabinet_->webView().routePolicy().trustedOrigin();
+                const std::string targetUrl = safeId ? origin + "/desktop/meetings/" + meetingId
+                    : origin + "/desktop/meetings";
+                (void)cabinet_->open(targetUrl);
+            };
             capture_->onShortRecordingPresented = [this, alive] {
                 if (alive->load()) playOptionalNotificationSound();
             };
@@ -1956,6 +1978,8 @@ private:
         localNotificationToggles_.clear();
         for (const auto& [field, label] : std::vector<std::pair<std::string, std::wstring>>{
                  {"reminders", L"Напоминать о встречах"}, {"showTitles", L"Показывать названия встреч"},
+                 {"showShortRecordings", L"Сообщать о коротких записях"},
+                 {"showSummaryReady", L"Сообщать о готовности итогов"},
                  {"sound", L"Звук уведомлений"}, {"quiet", L"Тихий режим"}}) {
             CheckBox toggle;
             toggle.Content(box_value(label));
@@ -1975,10 +1999,10 @@ private:
             body.Children().Append(toggle);
         }
         localNotificationOffset_ = ComboBox();
-        localNotificationOffset_.Header(box_value(L"Напомнить до начала встречи"));
+        localNotificationOffset_.Header(box_value(L"Когда напоминать"));
         localNotificationOffset_.HorizontalAlignment(HorizontalAlignment::Stretch);
-        setAccessible(localNotificationOffset_, L"Напомнить до начала встречи");
-        for (const auto label : {L"В момент начала", L"За 1 минуту", L"За 5 минут"})
+        setAccessible(localNotificationOffset_, L"Когда напоминать");
+        for (const auto label : {L"В момент начала", L"За минуту", L"За 5 минут"})
             localNotificationOffset_.Items().Append(box_value(label));
         localNotificationOffset_.SelectionChanged([this](auto const&, auto const&) {
             if (updatingLocalNotifications_) return;
@@ -2103,8 +2127,12 @@ private:
         const auto preferences = reminders_ ? reminders_->preferences() : graf::windows::NotificationPreferences{};
         updatingLocalNotifications_ = true;
         for (const auto& [field, toggle] : localNotificationToggles_) {
-            const auto value = field == "reminders" ? preferences.reminders : field == "showTitles" ? preferences.showTitles :
-                field == "sound" ? preferences.sound : preferences.quiet;
+            const auto value = field == "reminders" ? preferences.reminders
+                : field == "showTitles" ? preferences.showTitles
+                : field == "showShortRecordings" ? preferences.showShortRecordings
+                : field == "showSummaryReady" ? preferences.showSummaryReady
+                : field == "sound" ? preferences.sound
+                : preferences.quiet;
             toggle.IsChecked(value);
             toggle.IsEnabled(editable);
         }
@@ -2133,8 +2161,9 @@ private:
             return;
         }
         try {
+            const std::string zone = cabinet_ ? cabinet_->webView().preferredUserTimeZone() : std::string{};
             const auto reply = reminders_->settings(request, reminderWallTime(), std::chrono::steady_clock::now(),
-                capture_->indicator().visible);
+                capture_->indicator().visible, zone);
             const auto result = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(reply));
             refreshLocalNotificationSettings(); // failed save restores the persisted values
             setLocalNotificationStatus(result.HasKey(L"error") ? result.GetNamedString(L"error") : result.GetNamedString(L"message"));
@@ -2207,8 +2236,9 @@ private:
             if (!reminders_ || !request.notification)
                 return graf::windows::NativeSettingsBridge::notificationSettingsReply({}, false, {}, "Обновите окно настроек. Запрос уведомлений не поддерживается.");
             bindNotificationContext();
+            const std::string zone = cabinet_ ? cabinet_->webView().preferredUserTimeZone() : std::string{};
             const auto reply = reminders_->settings(*request.notification, reminderWallTime(), std::chrono::steady_clock::now(),
-                capture_->indicator().visible);
+                capture_->indicator().visible, zone);
             refreshLocalNotificationSettings();
             return reply;
         }
@@ -3190,8 +3220,9 @@ private:
             catch (...) { cancelCalendarJoin(); }
         } else if (calendarFlight_->native && reminders_ && capture_ &&
             (result.state == graf::windows::CalendarJoinState::failed || result.state == graf::windows::CalendarJoinState::cancelled)) {
+            const std::string zone = cabinet_ ? cabinet_->webView().preferredUserTimeZone() : std::string{};
             reminders_->failAction(calendarFlight_->native->target, calendarFlight_->native->action,
-                result.reason, reminderWallTime(), capture_->indicator().visible);
+                result.reason, reminderWallTime(), capture_->indicator().visible, zone);
         }
     }
 
@@ -3222,8 +3253,11 @@ private:
         using namespace graf::windows;
         const auto deny = [&](CalendarJoinReason reason) {
             if (document && cabinet_) cabinet_->webView().replyCalendarJoin(*document, {CalendarJoinState::cancelled, reason});
-            else if (native && reminders_ && capture_) reminders_->failAction(native->target, native->action, reason,
-                reminderWallTime(), capture_->indicator().visible);
+            else if (native && reminders_ && capture_) {
+                const std::string zone = cabinet_ ? cabinet_->webView().preferredUserTimeZone() : std::string{};
+                reminders_->failAction(native->target, native->action, reason,
+                    reminderWallTime(), capture_->indicator().visible, zone);
+            }
         };
         if (calendarCalling_ || calendarJoin_.busy() || calendarFlight_ || calendarResolverThread_.joinable()) {
             deny(CalendarJoinReason::busy); return;
@@ -3503,7 +3537,9 @@ private:
         reconcileRecordingProblems();
         if (!capture_ || shuttingDown_ || exitRequested_ || capture_->updateAdmissionBlocked() ||
             !interactionPermit().allowed) return;
-        (void)capture_->notificationCard().presentPendingShort(std::chrono::steady_clock::now());
+        const auto steadyNow = std::chrono::steady_clock::now();
+        (void)capture_->notificationCard().presentPendingShort(steadyNow);
+        if (reminders_) reminders_->reconcileSummaries(reminderWallTime(), steadyNow);
     }
 
     void queueRecordingNoticeReconcile() {
@@ -3593,7 +3629,8 @@ private:
             try { auto future = task.get_future(); std::thread(std::move(task)).detach(); reminderFuture_ = std::move(future); }
             catch (...) { reminders_->calendarFailed(false, reminderWallTime()); reminderFlightAction_.reset(); reminderRequestIdentity_ = {}; }
         }
-        reminders_->reconcile(reminderWallTime(), std::chrono::steady_clock::now(), capture_->indicator().visible);
+        const std::string zone = cabinet_ ? cabinet_->webView().preferredUserTimeZone() : std::string{};
+        reminders_->reconcile(reminderWallTime(), std::chrono::steady_clock::now(), capture_->indicator().visible, zone);
     }
 
     void publishCaptureState() {

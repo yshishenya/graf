@@ -38,16 +38,18 @@ def test_authenticated_inbox_http_pagination_csrf_and_read_race(client):
     assert first.status_code == 200, first.text
     assert first.headers['cache-control'] == 'no-store'
     page = first.json()
-    assert page['has_unseen_action_required'] and len(page['items']) == 1
+    assert page['has_unseen_action_required'] and page['has_unread'] and page['unread_count'] == 3 and len(page['items']) == 1
     second = client.get('/api/v1/notifications', params={'limit':1, 'cursor':page['next_cursor']})
     assert second.status_code == 200
     item = page['items'][0]
     assert second.json()['items'][0]['id'] != item['id']
-    assert client.get('/api/v1/notifications', params={'filter':'history', 'cursor':page['next_cursor']}).status_code == 422
+    assert client.get('/api/v1/notifications', params={'filter':'all', 'cursor':page['next_cursor']}).status_code == 422
+    assert client.get('/api/v1/notifications?filter=important').status_code == 422
     assert client.get('/api/v1/notifications?filter=local_upload').status_code == 422
     assert client.get('/api/v1/notifications?limit=0').status_code == 422
     path = f"/api/v1/notifications/{item['id']}/read"
     assert client.post(path, data={'revision':item['revision']}).status_code == 403
+    assert client.post('/api/v1/notifications/read-all').status_code == 403
     csrf = issue_csrf_token(secret=client.app.state.settings.web_csrf_secret, session_id=session_id)
     headers = {'X-CSRF-Token':csrf, 'Accept':'application/json'}
     foreign_session_csrf = issue_csrf_token(secret=client.app.state.settings.web_csrf_secret, session_id=uuid4())
@@ -69,7 +71,7 @@ def test_authenticated_inbox_http_pagination_csrf_and_read_race(client):
     changed = next(row for row in current['items'] if row['id'] == item['id'])
     assert changed['unseen'] and changed['revision'] > item['revision']
     fallback = client.get('/notifications')
-    assert fallback.status_code == 200 and 'Просмотрено' in fallback.text
+    assert fallback.status_code == 200 and 'Отметить прочитанным' in fallback.text
     embedded = client.get('/desktop/notifications')
     assert embedded.status_code == 200 and '/desktop/meetings/' in embedded.text
     older_id = second.json()['items'][0]['id']
@@ -88,9 +90,9 @@ def test_authenticated_inbox_http_pagination_csrf_and_read_race(client):
     client.portal.call(change_older, 'summary_failed')
     assert client.get('/api/v1/notifications?limit=1').json()['items'][0]['updated_at'] == unchanged
     client.portal.call(change_older, 'result_ready')
-    resolved = client.get('/api/v1/notifications?filter=history&limit=1').json()['items'][0]
+    resolved = client.get('/api/v1/notifications?filter=all&limit=1').json()['items'][0]
     assert resolved['id'] == older_id and resolved['resolved'] and not resolved['requires_action']
-    assert 'Проблема решена' in client.get('/notifications?filter=history').text
+    assert 'Итоги готовы' in client.get('/notifications?filter=all').text
     async def expire():
         async with client.app_state['sessionmaker']() as db:
             await apply_tenant_scope(db, tenant_scope())
@@ -99,6 +101,10 @@ def test_authenticated_inbox_http_pagination_csrf_and_read_race(client):
             await db.commit()
     client.portal.call(expire)
     assert client.post(path, data={'revision':item['revision']}, headers=headers).status_code == 404
+    read_all = client.post('/api/v1/notifications/read-all', headers=headers)
+    assert read_all.status_code == 200 and read_all.json()['updated'] == 2
+    after_all = client.get('/api/v1/notifications').json()
+    assert after_all['items'] == [] and after_all['unread_count'] == 0 and not after_all['has_unread']
 
 
 @pytest.mark.parametrize("path", ["/settings/notifications", "/desktop/settings/notifications"])
@@ -118,6 +124,37 @@ def test_notification_settings_save_conflict_and_html_draft(client, path):
     assert 'Загрузите актуальные настройки' in conflict.text
     invalid = client.post(path, data={**data, 'version':'1', 'optional_email_enabled':'invalid'})
     assert invalid.status_code == 422
-    assert 'Загрузите актуальные настройки' in invalid.text
+    assert 'некорректное значение' in invalid.text
+    assert 'Загрузите актуальные настройки' not in invalid.text
     data['version'] = '1'
     assert client.post(path, data=data, follow_redirects=False).status_code == 303
+
+
+def test_read_all_processes_multiple_batches(client, monkeypatch):
+    from twobrain_rec_server.cabinet.web_routes import notifications as notifications_route
+
+    monkeypatch.setattr(notifications_route, 'READ_ALL_BATCH_SIZE', 2)
+
+    async def seed():
+        session = await _seed_owner_review_session(client)
+        async with client.app_state['sessionmaker']() as db:
+            await apply_tenant_scope(db, tenant_scope())
+            for index in range(5):
+                meeting = Meeting(id=uuid4(), workspace_id=WORKSPACE_ID, created_by_user_id=USER_ID,
+                    device_id=DEVICE_ID, local_recording_id=str(uuid4()), title=f'Batch {index}',
+                    duration_seconds=30, deletion_state='none')
+                db.add(meeting)
+                await db.flush()
+                await record_event(db, meeting=meeting, kind='processing_failed', source_revision='first')
+            await db.commit()
+        return session.id
+
+    session_id = client.portal.call(seed)
+    client.cookies.set(AUTH_SESSION_COOKIE_NAME, OWNER_REVIEW_TEST_TOKEN)
+    csrf = issue_csrf_token(secret=client.app.state.settings.web_csrf_secret, session_id=session_id)
+    headers = {'X-CSRF-Token': csrf, 'Accept': 'application/json'}
+    read_all = client.post('/api/v1/notifications/read-all', headers=headers)
+    assert read_all.status_code == 200, read_all.text
+    assert read_all.json()['updated'] == 5
+    after = client.get('/api/v1/notifications').json()
+    assert after['items'] == [] and after['unread_count'] == 0 and not after['has_unread']

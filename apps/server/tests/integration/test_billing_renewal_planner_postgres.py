@@ -886,7 +886,7 @@ async def _assert_final_failure_notice(db, case, invoice_id):
     assert notice.safe_payload == {
         "invoice": invoice.safe_number,
         "access_until": access_until,
-        "action_path": "/billing/subscription",
+        "action_path": "/billing",
     }
     title, body = notification_copy(build_notification(
         event_id=notice.event_id, kind=BillingNotification.PAYMENT_FAILED,
@@ -1239,7 +1239,7 @@ async def test_cutoff_commits_one_unknown_notice_for_current_payer_and_period(
         assert notice.event_id == f"renewal:{invoice_id}:unknown"
         assert notice.state == "pending" and notice.attempts == 0
         assert notice.safe_payload == {
-            "invoice": invoice.safe_number, "action_path": "/billing/subscription"
+            "invoice": invoice.safe_number, "action_path": "/billing"
         }
         title, body = notification_copy(build_notification(
             event_id=notice.event_id, kind=BillingNotification.RENEWAL_UNKNOWN,
@@ -1465,7 +1465,7 @@ async def _assert_upcoming_notice(db, case):
         "amount_minor": str(case.amount), "currency": "RUB", "cycle": "month",
         "scheduled_at": label(case.t0),
         "access_until": label(case.original["subscription"]["paid_through"]),
-        "last4": "4444", "action_path": "/billing/subscription",
+        "last4": "4444", "action_path": "/billing",
     }
     title, body = notification_copy(build_notification(
         event_id=notice.event_id, kind=BillingNotification.RENEWAL_UPCOMING,

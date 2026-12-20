@@ -32,14 +32,10 @@ class BillingEvent(StrEnum):
     PAYMENT_SUCCEEDED = "payment.succeeded"
     PAYMENT_FAILED = "payment.failed"
     RENEWAL_UNKNOWN = "renewal.unknown"
-    RENEWAL_LATE_SUCCESS = "renewal.late_success"
-    RENEWAL_LATE_SUCCESS_REFUSED = "renewal.late_success_refused"
-    RENEWAL_MANUAL_RESUME = "renewal.manual_resume"
     RENEWAL_METHOD_REQUIRED = "renewal.method_required"
     TRANSIENT_PURGE_INCIDENT = "transient_purge.incident"
     STORAGE_THRESHOLD = "storage.threshold"
     RECEIPT_AVAILABLE = "receipt.available"
-    REFERRAL_CREDIT = "referral.credit"
     REFERRAL_AVAILABLE = "referral.available"
     REFERRAL_APPLIED = "referral.applied"
     REFERRAL_REVERSED = "referral.reversed"
@@ -54,14 +50,10 @@ _EVENT_NOTIFICATION_KIND: dict[BillingEvent, BillingNotification] = {
     BillingEvent.PAYMENT_SUCCEEDED: BillingNotification.PAYMENT_SUCCEEDED,
     BillingEvent.PAYMENT_FAILED: BillingNotification.PAYMENT_FAILED,
     BillingEvent.RENEWAL_UNKNOWN: BillingNotification.RENEWAL_UNKNOWN,
-    BillingEvent.RENEWAL_LATE_SUCCESS: BillingNotification.RENEWAL_LATE_SUCCESS,
-    BillingEvent.RENEWAL_LATE_SUCCESS_REFUSED: BillingNotification.RENEWAL_LATE_SUCCESS_REFUSED,
-    BillingEvent.RENEWAL_MANUAL_RESUME: BillingNotification.RENEWAL_MANUAL_RESUME,
     BillingEvent.RENEWAL_METHOD_REQUIRED: BillingNotification.RENEWAL_METHOD_REQUIRED,
     BillingEvent.TRANSIENT_PURGE_INCIDENT: BillingNotification.TRANSIENT_PURGE_INCIDENT,
     BillingEvent.STORAGE_THRESHOLD: BillingNotification.STORAGE_THRESHOLD,
     BillingEvent.RECEIPT_AVAILABLE: BillingNotification.RECEIPT_AVAILABLE,
-    BillingEvent.REFERRAL_CREDIT: BillingNotification.REFERRAL_CREDIT,
     BillingEvent.REFERRAL_AVAILABLE: BillingNotification.REFERRAL_AVAILABLE,
     BillingEvent.REFERRAL_APPLIED: BillingNotification.REFERRAL_APPLIED,
     BillingEvent.REFERRAL_REVERSED: BillingNotification.REFERRAL_REVERSED,

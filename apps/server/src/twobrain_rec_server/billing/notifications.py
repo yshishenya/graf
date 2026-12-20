@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from twobrain_rec_server.admin.presentation import format_bytes
 from twobrain_rec_server.billing.catalog import classify_storage_threshold
 from twobrain_rec_server.db.models import BillingInvoice, BillingNotificationDelivery
 
@@ -27,16 +28,12 @@ class BillingNotification(StrEnum):
     STORAGE_SELECTION_CHANGED = "storage_selection_changed"
     STORAGE_THRESHOLD = "storage_threshold"
     RECEIPT_AVAILABLE = "receipt_available"
-    REFERRAL_CREDIT = "referral_credit"
     REFERRAL_AVAILABLE = "referral_available"
     REFERRAL_APPLIED = "referral_applied"
     REFERRAL_REVERSED = "referral_reversed"
     RENEWAL_UNKNOWN = "renewal_unknown"
     RENEWAL_UPCOMING = "renewal_upcoming"
     RENEWAL_ATTEMPT_FAILED = "renewal_attempt_failed"
-    RENEWAL_LATE_SUCCESS = "renewal_late_success"
-    RENEWAL_LATE_SUCCESS_REFUSED = "renewal_late_success_refused"
-    RENEWAL_MANUAL_RESUME = "renewal_manual_resume"
     RENEWAL_METHOD_REQUIRED = "renewal_method_required"
     TRANSIENT_PURGE_INCIDENT = "transient_purge_incident"
     FAIR_USE_REVIEW = "fair_use_review"
@@ -63,9 +60,6 @@ MANDATORY_NOTIFICATION_KINDS = frozenset(
         BillingNotification.RENEWAL_UNKNOWN,
         BillingNotification.RENEWAL_UPCOMING,
         BillingNotification.RENEWAL_ATTEMPT_FAILED,
-        BillingNotification.RENEWAL_LATE_SUCCESS,
-        BillingNotification.RENEWAL_LATE_SUCCESS_REFUSED,
-        BillingNotification.RENEWAL_MANUAL_RESUME,
         BillingNotification.RENEWAL_METHOD_REQUIRED,
         BillingNotification.TRANSIENT_PURGE_INCIDENT,
         BillingNotification.FAIR_USE_REVIEW,
@@ -82,86 +76,6 @@ class NotificationEvent:
 
 
 STORAGE_SELECTION_EMAIL_CHANNEL = "storage_email"
-
-
-@dataclass(frozen=True, slots=True)
-class NotificationDelivery:
-    event_id: str
-    recipient_id: str
-    channel: str
-    state: str = "pending"
-    attempts: int = 0
-    last_error_code: str | None = None
-
-
-class NotificationOutbox:
-    """Idempotent metadata-only outbox primitive; persistence is supplied by support outbox."""
-
-    def __init__(self) -> None:
-        self._rows: dict[tuple[str, str, str], NotificationDelivery] = {}
-
-    def enqueue(
-        self,
-        event: NotificationEvent,
-        *,
-        recipient_id: str,
-        channel: str = "email",
-        marketing_allowed: bool = True,
-    ) -> NotificationDelivery | None:
-        if not recipient_id.strip() or channel not in {"email", "in_app"}:
-            raise ValueError("notification recipient or channel is invalid")
-        if (
-            channel == "email"
-            and not marketing_allowed
-            and event.kind not in MANDATORY_NOTIFICATION_KINDS
-        ):
-            return None
-        key = (event.event_id, recipient_id, channel)
-        existing = self._rows.get(key)
-        if existing is not None:
-            return existing
-        row = NotificationDelivery(event.event_id, recipient_id, channel)
-        self._rows[key] = row
-        return row
-
-    def mark_delivered(
-        self, *, event_id: str, recipient_id: str, channel: str
-    ) -> NotificationDelivery:
-        key = (event_id, recipient_id, channel)
-        row = self._rows[key]
-        delivered = NotificationDelivery(
-            row.event_id,
-            row.recipient_id,
-            row.channel,
-            "delivered",
-            row.attempts,
-            row.last_error_code,
-        )
-        self._rows[key] = delivered
-        return delivered
-
-    def mark_failed(
-        self,
-        *,
-        event_id: str,
-        recipient_id: str,
-        channel: str,
-        error_code: str,
-        retryable: bool = True,
-    ) -> NotificationDelivery:
-        key = (event_id, recipient_id, channel)
-        row = self._rows[key]
-        attempts = row.attempts + 1
-        failed = NotificationDelivery(
-            row.event_id,
-            row.recipient_id,
-            row.channel,
-            "retry" if retryable and attempts < 5 else "failed",
-            attempts,
-            error_code[:64],
-        )
-        self._rows[key] = failed
-        return failed
 
 
 class DurableNotificationOutbox:
@@ -319,11 +233,11 @@ def notification_copy(
             return "Выбор хранилища", "Актуальные условия и состояние проверьте в управлении хранилищем."
         saved = datetime.fromisoformat(snapshot["storage_selection_saved_at"]).astimezone(ZoneInfo("Europe/Moscow"))
         when = saved.strftime("%d.%m.%Y %H:%M:%S МСК")
-        target = snapshot["storage_target_capacity_bytes"]
+        target = format_bytes(int(snapshot["storage_target_capacity_bytes"]))
         tail = "Актуальные условия и состояние проверьте в управлении хранилищем."
         if snapshot["storage_selection_phase"] == "canceled":
             return "Отмена выбора хранилища сохранена", (
-                f"Вы отменили сохранённый выбор хранилища {when}. Удалённый будущий выбор: {target} байт. "
+                f"Вы отменили сохранённый выбор хранилища {when}. Удалённый будущий выбор: {target}. "
                 "Это действие не создавало платёж, не сокращало оплаченные права "
                 f"и не подтверждало новую цену. {tail}"
             )
@@ -333,7 +247,7 @@ def notification_copy(
         cycle = {"month": "месяц", "year": "год"}[snapshot["storage_cycle"]]
         return "Выбор хранилища сохранён", (
             f"Вы сохранили выбор хранилища {when}. В принятом расчёте: "
-            f"исходный объём {snapshot['storage_current_capacity_bytes']} байт, выбранный объём {target} байт; "
+            f"исходный объём {format_bytes(int(snapshot['storage_current_capacity_bytes']))}, выбранный объём {target}; "
             f"период {cycle}, полная цена {price}. Начало следующего неоплаченного периода "
             f"было указано как {effective:%d.%m.%Y %H:%M:%S} МСК. "
             "Это сохранение выбора не создавало платёж сейчас и не меняло ранее оплаченные права. " + tail
@@ -364,7 +278,7 @@ def notification_copy(
         return (
             f"Хранилище: достигнут порог {snapshot['storage_level']}%",
             f"По состоянию на {snapshot['storage_observed_at']} МСК было занято "
-            f"{snapshot['storage_used_bytes']} из {snapshot['storage_capacity_bytes']} байт. "
+            f"{format_bytes(int(snapshot['storage_used_bytes']))} из {format_bytes(int(snapshot['storage_capacity_bytes']))}. "
             "Посмотрите актуальное использование и способы освободить или восстановить объём в кабинете. "
             "Если пространств несколько, выберите нужное пространство штатным переключателем.",
         )
@@ -424,11 +338,6 @@ def notification_copy(
         )
     renewal_access_until = event.safe_payload.get("access_until", "в конце оплаченного периода")
     ended_at = f" {event.safe_payload['access_until']} МСК" if "access_until" in event.safe_payload else ""
-    support_instruction = (
-        f" Напишите в поддержку: {support_email}."
-        if support_email and "\n" not in support_email and "\r" not in support_email
-        else " Обратитесь в поддержку через историю платежей."
-    )
     purge_support = (
         f" За подробностями напишите в поддержку: {support_email}."
         if support_email and "\n" not in support_email and "\r" not in support_email
@@ -471,10 +380,6 @@ def notification_copy(
             f"{payload.get('next_attempt_label', 'указана в управлении подпиской')}. "
             "Актуальное состояние и отмена — в управлении подпиской.",
         ),
-        BillingNotification.STORAGE_SELECTION_CHANGED: (
-            "Выбор объёма обновлён",
-            "Изменён выбор хранилища для следующего ещё не оплаченного периода. Текущий оплаченный объём сохранён. Проверьте объём, дату и полную цену в кабинете.",
-        ),
         BillingNotification.PAYMENT_SUCCEEDED: (
             "Платеж подтвержден",
             f"Оплата была подтверждена. Сумма: {price}. "
@@ -495,17 +400,9 @@ def notification_copy(
             "Повторные автоматические попытки после окончания этого периода не планируются. "
             "Актуальный статус и доступные действия — в кабинете.",
         ),
-        BillingNotification.STORAGE_THRESHOLD: (
-            "Заканчивается место",
-            "Проверьте использование хранилища или увеличьте его емкость.",
-        ),
         BillingNotification.RECEIPT_AVAILABLE: (
             "Чек доступен",
             "Откройте историю платежей, чтобы посмотреть чек.",
-        ),
-        BillingNotification.REFERRAL_CREDIT: (
-            "Начислен реферальный бонус",
-            "Дополнительные дни применены к вашему оплачиваемому периоду.",
         ),
         BillingNotification.REFERRAL_AVAILABLE: (
             "Реферальный бонус доступен",
@@ -536,19 +433,6 @@ def notification_copy(
             f"Доступ отключится {renewal_access_until} МСК. "
             "Проверьте карту в кабинете, чтобы продлить подписку.",
         ),
-        BillingNotification.RENEWAL_LATE_SUCCESS: (
-            "Продление подтверждено поздно",
-            "Мы восстановили оплаченный период. Проверьте дату следующего списания.",
-        ),
-        BillingNotification.RENEWAL_LATE_SUCCESS_REFUSED: (
-            "Платеж подтвержден после отключения продления",
-            "Платный период не включен, потому что разрешение на продление было отозвано."
-            + support_instruction,
-        ),
-        BillingNotification.RENEWAL_MANUAL_RESUME: (
-            "Подписку можно возобновить",
-            "Продление не подтверждено. Если хотите снова включить автопродление, откройте управление подпиской.",
-        ),
         BillingNotification.RENEWAL_METHOD_REQUIRED: (
             "Нужен способ оплаты для продления",
             "При проверке продления сохранённый способ оплаты не найден, "
@@ -572,10 +456,6 @@ def notification_copy(
             f"Функция «{fair_use_capability}» временно может быть ограничена. "
             f"Причина: {fair_use_reason}. Срок проверки: {fair_use_deadline} МСК. "
             "Откройте кабинет, чтобы подать апелляцию или обратиться в поддержку.",
-        ),
-        BillingNotification.ACCOUNT_CLOSE: (
-            "Закрытие аккаунта",
-            "Проверьте запланированную дату и последствия удаления данных в кабинете.",
         ),
     }
     return copy[event.kind]
@@ -677,7 +557,6 @@ def build_notification(
     allowed_keys = {
         BillingNotification.AUTORENEWAL_DISABLED: set(),
         BillingNotification.AUTORENEWAL_ENABLED: {"amount_minor", "currency", "next_attempt_label"},
-        BillingNotification.STORAGE_SELECTION_CHANGED: set(),
         BillingNotification.PAYMENT_SUCCEEDED: {
             "invoice", "amount_minor", "currency", "service_periods",
             "planned_service_periods", "purchased_duration", "renewal_timing",
@@ -690,21 +569,15 @@ def build_notification(
             "amount_minor", "currency", "cycle", "scheduled_at", "access_until", "last4",
         },
         BillingNotification.RENEWAL_ATTEMPT_FAILED: {"invoice", "access_until"},
-        BillingNotification.RENEWAL_LATE_SUCCESS: {"invoice"},
-        BillingNotification.RENEWAL_LATE_SUCCESS_REFUSED: {"invoice"},
-        BillingNotification.RENEWAL_MANUAL_RESUME: {"invoice"},
         BillingNotification.RENEWAL_METHOD_REQUIRED: {"access_until"},
         BillingNotification.TRANSIENT_PURGE_INCIDENT: {"due_at"},
         BillingNotification.TRIAL_STARTED: {"trial_starts_at", "trial_ends_at"},
         BillingNotification.TRIAL_ENDING: {"trial_starts_at", "trial_ends_at"},
         BillingNotification.TRIAL_EXPIRED: {"trial_starts_at", "trial_ends_at"},
-        BillingNotification.STORAGE_THRESHOLD: set(),
-        BillingNotification.REFERRAL_CREDIT: set(),
         BillingNotification.REFERRAL_AVAILABLE: {"referral_expiry"},
         BillingNotification.REFERRAL_APPLIED: {"referral_days", "referral_start", "referral_end"},
         BillingNotification.REFERRAL_REVERSED: {"referral_reversed"},
         BillingNotification.FAIR_USE_REVIEW: {"capability", "reason", "review_by", "phase", "fair_use_review_id"},
-        BillingNotification.ACCOUNT_CLOSE: set(),
     }[kind]
     safe: dict[str, str] = {}
     for key in allowed_keys:
@@ -766,7 +639,7 @@ def build_notification(
             "fair_use_review_id": r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
         }.get(key) or (
             r"\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}"
-            if key in {"review_by", "access_until", "scheduled_at", "referral_expiry",
+            if key in {"access_until", "scheduled_at", "referral_expiry",
                        "referral_start", "referral_end", "referral_reversed"}
             else r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}"
         )

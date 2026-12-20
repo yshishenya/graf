@@ -50,8 +50,9 @@ def test_detail_and_shared_identity_use_current_metadata(version, label):
         meeting_title=review.meeting.title, occurred_at=review.meeting.started_at,
         duration_seconds=120, summary_sections=[], protocol=document, generator_version=version,
     )
+    import re
     for html in (detail, shared):
-        assert html.split("<template")[0].count("<h1") == 1
+        assert re.sub(r"<template\b.*?</template>", "", html, flags=re.DOTALL).count("<h1") == 1
         assert label in html
         assert "Техническое проектирование уведомлений" in html
         assert "&lt;Участник&gt;" in html
