@@ -2750,7 +2750,20 @@ private:
             return;
         }
         openMainWindow();
+        auto fallbackNativeConfirm = [this]() {
+            if (MessageBoxW(
+                    mainWindowHandle_,
+                    L"Сейчас идет запись. Если закрыть GRAF, она остановится и сохранится на этом компьютере.",
+                    L"Остановить запись и выйти?",
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
+                requestExit();
+            }
+        };
         if (quitDialogOpen_) return;
+        if (permissionDialogOpen_ || localActionDialogOpen_) {
+            fallbackNativeConfirm();
+            return;
+        }
         quitDialogOpen_ = true;
         ContentDialog dialog;
         dialog.XamlRoot(root_.XamlRoot());
@@ -2773,6 +2786,7 @@ private:
             });
         } catch (...) {
             quitDialogOpen_ = false;
+            fallbackNativeConfirm();
         }
     }
 
@@ -3687,9 +3701,10 @@ private:
         setAccessible(compactStatus_, L"Статус записи: " + std::wstring(captureStatus_.Text().c_str()));
         compactStatus_.Symbol(paused ? Symbol::Pause : snapshot.state == graf::windows::SessionState::degraded ? Symbol::Important : Symbol::Microphone);
         if (recordingStripPause_) {
-            recordingStripPause_.Content(box_value(paused ? L"Включить микрофон" : L"Выключить микрофон"));
+            const bool pendingPrivacy = capture_->privacyPending();
+            recordingStripPause_.Content(box_value(pendingPrivacy ? L"Подождите…" : paused ? L"Включить микрофон" : L"Выключить микрофон"));
             setAccessible(recordingStripPause_, paused ? L"Включить микрофон" : L"Выключить микрофон");
-            recordingStripPause_.IsEnabled(snapshot.stopAvailable && !degraded);
+            recordingStripPause_.IsEnabled(!pendingPrivacy && !degraded && (snapshot.state == graf::windows::SessionState::recording || paused));
             recordingStripPause_.Visibility(degraded ? Visibility::Collapsed : Visibility::Visible);
         }
         recordingStripStop_.IsEnabled(snapshot.stopAvailable);

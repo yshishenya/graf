@@ -1,7 +1,7 @@
 # Поэкранный план полировки интерфейса GRAF (Web, macOS, Windows)
 
 Дата составления: `2026-12-20`
-Ветка: `scoped/ui-simplification-pass` (на базе `origin/master` @ `72816bd49`)
+Ветка: `scoped/ui-simplification-pass` (на базе `origin/master` @ `366423243`)
 Режим работы: `scoped` lane ([spec-kit-flow.md](agent-guidance/spec-kit-flow.md), снятие запрета на инфраструктуру `#8464`, чистка `#8463`, Конституция `7.2.0`).
 
 ---
@@ -30,7 +30,7 @@
 ## 3. Пройденный задел (готово)
 
 - [x] **W0.1** Конституция обновлена до `7.2.0` (`22ec77fcc`), раздел `UX Reference Fidelity` в [product-gates.md](agent-guidance/product-gates.md) синхронизирован.
-- [x] **W0.2** Волна 1 базового упрощения и чистки (`6a43670c3`, `e3dd36473`, `a497bca7b`) и влит свежий `origin/master` (`72816bd49`, с удалением `#8463` и снятием запрета на инфраструктуру `#8464`).
+- [x] **W0.2** Волна 1 базового упрощения и чистки (`6a43670c3`, `e3dd36473`, `a497bca7b`) и влит свежий `origin/master` (`366423243`: `#8463` `72816bd49` + снятие запрета на инфраструктуру `#8464` `366423243`).
 - [x] **W0.3 (Пакет 1 багов веба, `0c338e5cc`):** исправлены `summary-sharing.js` (`pointerdown` поверх `GRAFConfirm` + `Escape` подсказок), `playback-comments.js`/`.css` (список при наличии комментариев, `Escape` на `document`, сетка `.playback-comment-count` и `.timestamp`), `b0-shell-chrome.js` и `30-meeting-list-init.js` (приоритет `Escape` и автозакрытие сортировки), `d0-detail-actions.js` (WebKit fallback копирования), `60-summary-formats.js` (`dispose()` очереди и закрытие меню), `queries.py`/`rendering.py` (`source_sync_by_id` и метастрока ближайших встреч без ведущей точки).
 
 ---
@@ -49,7 +49,7 @@
   - Добавлен `asset_profile` в `base.html`: профиль `cabinet` не грузит `public-sharing.js`, а профили `public_reader`, `public_summary` и `auth` отсекают лишние скрипты/стили (`cabinet.js` и `user-time.js` сохранены там, где нужны общим контролам и контрактам).
   - Сокращены дублирующиеся правила и удалены мертвые `.auth-planned*` / дублирующиеся `.public-reader` правила в `cabinet.css`.
   - Добавлена поддержка `windows` в `account_device_view` / `_session_client` (`view_models.py`), чтобы устройства Windows отображались как `Windows` / `GRAF для Windows` наравне с macOS.
-  - Удален легаси `POST /desktop/meetings` logout workaround (`desktop.py`, `dependencies.py`, `account_merge.py`, `rendering.py`), все формы и связанные контракты переведены на `/logout` (allowlist `/logout` добавлен в `DesktopCabinetRoutePolicy` и `WebViewRoutePolicy`). `expected_values` в `settings_save.py` оставлен (активно используется `settings-autosave.js`).
+  - Удален легаси `POST /desktop/meetings` logout workaround (`desktop.py`, `dependencies.py`, `account_merge.py`, `rendering.py`), все формы и связанные контракты переведены на `/logout` (allowlist `/logout` добавлен в `DesktopCabinetRoutePolicy` и `WebViewRoutePolicy`). Удаление выполнено по явному решению владельца от 2026-12-20 («старых клиентов нет»); выкладка сервера должна идти одновременно или после обновления macOS/Windows клиентов (вынесено в блок «Ждет владельца»). `expected_values` в `settings_save.py` оставлен (активно используется `settings-autosave.js`).
 
 - [x] **W3. Главная — список встреч и блок `Ближайшие встречи` (`meeting_list_content.html`, `20/30-meeting-list*`, `80-calendar.js`, `view_models.py`, `rendering.py`)**
   - Убрано дублирование даты/времени в `display_title` для безымянных встреч (`recording_display_title(..., include_recording_time=False)` возвращает `"Запись без названия"` -> в списке `"Запись"` без повтора времени) и добавлена компактная плашка длительности (`tabular-nums`, `.meeting-duration`).
@@ -59,8 +59,8 @@
 - [x] **W4. Карточка встречи, фокус-режим, плеер и `Поделиться | Экспорт` (`meeting_detail_content.html`, `meeting_share.html`, `meeting_governance.html`, `50/60/70/c0/d0-*.js`)**
   - Спокойная широкая колонка чтения (`720 px`), негромкие метаданные и легкий `< Назад` с сохранением фильтров/сортировки списка (`initMeetingListReturn`), редактирование заголовка без лишней рамки.
   - Единый блок действий `Поделиться` + `Еще` (`Экспорт и файлы…`, `Сведения`, `Повторно обработать`, `Удалить`).
-  - Защита `refreshProcessingDetail()` (`50-detail-and-processing.js`) от сноса открытых диалогов и форм переименования спикера; в `c0-detail-recovery.js` добавлены `AbortController`, таймаут 12 с, отмена опроса при скрытой вкладке и тихий пропуск намеренного `AbortError`.
-  - В `60-summary-formats.js` возврат фокуса после редактирования формата перенесен на видимый `<summary>`.
+  - Защита `refreshProcessingDetailContentOnce()` (`50-detail-and-processing.js`) от сноса открытых диалогов (включая сиблинг `.detail-playback` и открытые `<dialog>`), редактирования заголовка и форм переименования спикера выполняется до остановки опроса и паузы аудио; в `c0-detail-recovery.js` добавлены `AbortController`, таймаут 12 с, отмена опроса при скрытой вкладке и тихий пропуск намеренного `AbortError`.
+  - В `60-summary-formats.js` возврат фокуса после редактирования формата привязан к `data-template-actions-id`, чтобы после обновления списка `loadTemplates()` фокус возвращался на видимый `<summary>`.
 
 - [x] **W5. Настройки и Биллинг (`settings_*.html`, `billing_*.html`, `billing.py`, `settings.py`, `fair_use.py`)**
   - Навигация 9 разделов настроек (`account`, `referrals`, `billing`, `workspace`, `recording`, `summaries`, `calendar`, `notifications`, `fair-use`) проверена по контрактам `test_settings_view_models.py` и `test_settings_ui_contract.py`.
@@ -90,7 +90,7 @@
 
 - [x] **M4. Трей, меню, уведомления и локальные настройки (`CalendarTray.swift`, `MeetingDetectionSettingsView.swift`, `DesktopNotificationPresenter.swift`, `DesktopCabinetRoutePolicy.swift`)**
   - Убраны принудительные `menu.cancelTracking()` при фоновых обновлениях состояния записи, истории уведомлений и календаря в `CalendarTray.swift`; пункт `"Мало места на Mac"` (`graf.menu.storage-warning`) открывает панель локального кэша через `AppLifecycleDelegate` и `DesktopMeetingShellView` с обновлением доступности.
-  - Удалены 5 файлов самописного `NativeSettingsComboBox*` (~593 строки + тест): заменены на нативный SwiftUI `Picker`, стандартный `TextField` поиска (кнопка очистки 36x36 pt) и `MeetingDetectionSettingsView.matchesAppSearch` с тестом нормализации в `AppControlAccessibilityTests`.
+  - Удалены 5 файлов самописного `NativeSettingsComboBox*` (4 файла реализации = 593 строки и файл тестов `NativeSettingsComboBoxTests.swift` = 633 строки; итого 1226 строк): заменены на нативный SwiftUI `Picker`, стандартный `TextField` поиска (кнопка очистки `32x32 pt` внутри строки минимальной высоты `32 pt`) и `MeetingDetectionSettingsView.matchesAppSearch` с тестом нормализации в `AppControlAccessibilityTests`. История уведомлений в меню трея компактно ограничена 5 последними записями (`CalendarTray.swift`, `DesktopNotificationTrayTests`).
   - В `LocalSettingsFallbackView` скрыты заглушечные вкладки кабинета (`filter(\.isAvailableLocally)`); подтверждено `Info.plist` с первым языком `ru` (`DevChannelPackagingTests`); маршрут `/logout` добавлен в `DesktopCabinetRoutePolicy.isLoginRoute` (`DesktopCabinetRoutePolicyTests`).
 
 - [x] **M5. Вычистка легаси в `apps/macos/` («старых клиентов нет»)**
@@ -108,11 +108,11 @@
   - Причина переноса: разрезание `AppMain.cpp` (~4200 строк) и вынос UI-строк из `NativeCapture.h` требует компиляции под Windows x64/WinUI 3, так как пакетные тесты `RecordingIndicatorTests` и `WebView2HostLifecycleTests` делают строковые срез-проверки по `AppMain.cpp`.
 
 - [ ] **Win2. Паритет индикатора, полосы записи и навигации WebView (`AppMain.cpp`, `RecordingIndicator.cpp`) — частично выполнено; перенос панели навигации и zoom перенесен на Windows x64 PR**
-  - Выполнено: в `recordingStrip_` исправлен контраст текста через `GrafAccentForegroundBrush` (и `COLOR_HIGHLIGHT` в режиме высокой контрастности), добавлена кнопка `Выключить микрофон` / `Включить микрофон` (`recordingStripPause_`) и `Auto`-колонки; добавлено fail-closed подтверждение выхода из трея и веб-кабинета во время записи (`confirmQuitDuringRecording()`, без блокировки системного завершения; `trayExitButton_` сохранен по контракту `RecordingIndicatorTests`).
+  - Выполнено: в `recordingStrip_` исправлен контраст текста через `GrafAccentForegroundBrush` (и `COLOR_HIGHLIGHT` в режиме высокой контрастности), добавлена кнопка `Выключить микрофон` / `Включить микрофон` (`recordingStripPause_`, согласованная с `pauseButton_` по состоянию `recording`/`paused` и `privacyPending()`) и `Auto`-колонки; добавлено fail-closed подтверждение выхода из трея и веб-кабинета во время записи (`confirmQuitDuringRecording()` с нативным `MessageBoxW`-fallback при конфликте `ContentDialog`, без блокировки системного завершения; `trayExitButton_` сохранен по контракту `RecordingIndicatorTests`).
   - Причина переноса: перенос панели навигации WebView в titlebar и горячие клавиши масштаба в WinUI 3 требуют живой сборки MSBuild и проверки на Windows x64.
 
 - [x] **Win3. Реальные настройки в WebView2 и паритет текстов (`AppMain.cpp`, `WebViewRoutePolicy.cpp`, `AutomaticRecordingPrompt.cpp`, `AutomaticRecordingPolicy.cpp`)**
-  - Кнопка `Настроить автозапись` в инспекторе переведена на открытие `/desktop/settings/recording` в WebView2 при готовности кабинета (`webCabinetReachable()`), а на экран `localFallback_` добавлена кнопка `Локальные настройки` для гарантированного доступа без сети/входа; в `openNativeSettings()` битая ссылка `/desktop/account/profile` заменена на `trustedOrigin() + "/desktop/settings/account"`.
+  - Кнопка `Настроить автозапись` в инспекторе переведена на открытие `/desktop/settings/recording` в WebView2 при готовности кабинета (`webCabinetReachable()`), а на экран `localFallback_` добавлена кнопка `Локальные настройки` для гарантированного доступа без сети/входа; в `openNativeSettings()` редирект-алиас `/desktop/account/profile` заменен на прямой канонический URL `trustedOrigin() + "/desktop/settings/account"`.
   - В `WebViewRoutePolicy.cpp` разрешен `/logout` (`RouteKind::authRecovery`) по паритету с macOS (`WebViewRoutePolicyTests` обновлен и проверен).
   - Тексты приведены к паритету 1-к-1 с macOS без буквы «е» с точками («ё»): `«Записывать после отсчета»` и `«Записать»` (`AutomaticRecordingPrompt.cpp`, `AutomaticRecordingPolicy.cpp`, `AppMain.cpp` с обновлением `AutomaticRecordingPromptTests.cpp` и `VerifiedTargetPolicyTests.cpp`), добавлено объяснение паузы таймера по наведению, `"Микрофон выключен. Системный звук продолжает записываться."` (`AppMain.cpp` + `AppMainStorageWarningUiLaunch.inc`), `"Уровни записи"`, уточнен текст `showPermissionOnboarding` для микрофона и аудиоустройства Windows.
 
@@ -121,7 +121,7 @@
   - Причина переноса: замена 985-строчного неблокирующего `ExportSavePanel` на COM `IFileSaveDialog` требует WinSDK/MSBuild и проверки модальной петли WebView2 на живом Windows x64.
 
 - [x] **Win5. Вычистка легаси Windows и актуализация [parity-matrix.md](../specs/200-windows-desktop-app/parity-matrix.md)**
-  - Убраны битый URL `/desktop/account/profile`, ежетикный пересчет кистей XAML, лишние `NIM_MODIFY` в простое и захардкоженные RGB уведомлений. Контрактно-тестируемые символы совместимости (`WebView2Host::setLocalRecordings`, `desktop-upload-queue.v2`, `ProtectedCustodyMigrationPair`, `CustodyMigrationValue` в `ContractFixtures`/`DesktopUploadQueueV2Tests`/`ProtectedCustodyFilesTests`) сохранены без ослабления переносимых тестов.
+  - Убраны переходный редирект `/desktop/account/profile` в WebView-навигации, ежетикный пересчет кистей XAML, лишние `NIM_MODIFY` в простое и захардкоженные RGB уведомлений. Контрактно-тестируемые символы совместимости (`WebView2Host::setLocalRecordings`, `desktop-upload-queue.v2`, `ProtectedCustodyMigrationPair`, `CustodyMigrationValue` в `ContractFixtures`/`DesktopUploadQueueV2Tests`/`ProtectedCustodyFilesTests`) сохранены без ослабления переносимых тестов.
   - В [parity-matrix.md](../specs/200-windows-desktop-app/parity-matrix.md) добавлен актуальный срез `2026-12-20` по паритету Windows <-> macOS.
 
 ---

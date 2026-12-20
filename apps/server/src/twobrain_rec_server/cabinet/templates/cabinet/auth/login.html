@@ -24,13 +24,13 @@
       <p>{{ error_message }}</p>
     </section>
     {% endif %}
-    {% if active_providers or planned_providers or not recovery_mode %}
+    {% if not workspace_configured or active_providers %}
     <div class="auth-methods">
       <div class="auth-method-title">Способ входа</div>
       {% if not workspace_configured %}
       <div class="truth-copy">Вход временно недоступен. Попробуйте позже.</div>
       {% else %}
-      {% if active_providers %}{{ providers_ui.active_list(active_providers, "auth-provider-grid--recovery" if recovery_mode else "") }}{% endif %}
+      {{ providers_ui.active_list(active_providers, "auth-provider-grid--recovery" if recovery_mode else "") }}
       {{ providers_ui.planned_list(planned_providers) }}
       {% endif %}
     </div>

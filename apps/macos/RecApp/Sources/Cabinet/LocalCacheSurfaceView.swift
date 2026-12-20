@@ -42,6 +42,13 @@ struct LocalCacheStatusCardView: View {
                 .accessibilityIdentifier("local-cache-status-refresh")
             }
 
+            if let freeDiskSpaceLabel {
+                Text(freeDiskSpaceLabel)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("local-cache-free-disk-space")
+            }
+
             if let status {
                 Text(
                     LocalCacheCleanupCopy.statusLine(
@@ -56,13 +63,6 @@ struct LocalCacheStatusCardView: View {
                         budget: LocalCacheByteFormat.string(from: status.budgetBytes)
                     )
                 )
-
-                if let freeDiskSpaceLabel {
-                    Text(freeDiskSpaceLabel)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("local-cache-free-disk-space")
-                }
 
                 Text(LocalCacheCleanupCopy.cacheExplanation)
                     .font(.caption2)

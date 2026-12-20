@@ -804,6 +804,23 @@
         retryFragmentRefresh();
         return false;
       }
+      const busyDialogOrForm = Boolean(
+        (typeof detail.querySelector === "function"
+          && detail.querySelector("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])"))
+        || (typeof currentPlayback?.querySelector === "function"
+          && currentPlayback.querySelector("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])"))
+        || (typeof document.querySelector === "function" && document.querySelector("dialog[open]"))
+      );
+      if (busyDialogOrForm) {
+        updateSharedLinkPosition(detail);
+        retryFragmentRefresh();
+        return false;
+      }
+      if (titleEditorActive() && !meetingTitleEditor.refreshDetail(nextDetail)) {
+        updateSharedLinkPosition(detail);
+        retryFragmentRefresh();
+        return false;
+      }
       releaseRefreshClaim();
       stopProcessingRecoveryCountdown();
       stopProcessingRecoveryPolling();
@@ -817,18 +834,7 @@
         currentPlayback.querySelector("audio")?.pause();
         currentPlayback.replaceWith(nextPlayback);
       }
-      if (titleEditorActive()) {
-        if (!meetingTitleEditor.refreshDetail(nextDetail)) {
-          updateSharedLinkPosition(detail);
-          retryFragmentRefresh();
-          return false;
-        }
-      } else if (typeof detail.querySelector === "function"
-        && detail.querySelector("dialog[open], [data-speaker-inline-form], [data-speaker-name-form]:not([hidden])")) {
-        updateSharedLinkPosition(detail);
-        retryFragmentRefresh();
-        return false;
-      } else detail.replaceWith(nextDetail);
+      if (!titleEditorActive()) detail.replaceWith(nextDetail);
       updateSharedLinkPosition(detail, nextDetail);
       window.setTimeout(() => {
         initCabinet();

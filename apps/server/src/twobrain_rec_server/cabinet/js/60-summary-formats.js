@@ -1069,6 +1069,7 @@
         if(["error","conflict"].includes(state)){const retry=document.createElement("button");retry.type="button";retry.className="button quiet";retry.textContent=state==="conflict"?"Применить мой выбор":"Повторить";retry.onclick=()=>queue.retry(state==="conflict");element.append(" ",retry);window.GRAFSettings.offerRemote(element,queue,state);}
       };
       let returnFocus = null;
+      let returnFocusTemplateId = null;
       let canManageDefault = false;
       const setStatus = (message) => { if (status) status.textContent = message; };
       const setError = (message = "") => {
@@ -1091,8 +1092,19 @@
         editorQueue?.dispose?.();
         editorQueue = null;
         dialog.close();
-        if(editingTemplate)await loadTemplates();
-        if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+        if (editingTemplate) await loadTemplates();
+        const restoreId = returnFocusTemplateId;
+        returnFocusTemplateId = null;
+        const restoredTrigger = restoreId
+          ? [...list.querySelectorAll("[data-template-actions-id]")].find(
+              (node) => node.dataset.templateActionsId === restoreId
+            )
+          : null;
+        if (restoredTrigger instanceof HTMLElement) {
+          restoredTrigger.focus({ preventScroll: true });
+        } else if (returnFocus?.isConnected) {
+          returnFocus.focus({ preventScroll: true });
+        }
         returnFocus = null;
       };
       const setSections = (sections) => {
@@ -1104,6 +1116,7 @@
         if (!(dialog instanceof HTMLDialogElement) || !form) return;
         returnFocus = trigger;
         editingTemplate = template?.template_id ? template : null;
+        returnFocusTemplateId = editingTemplate ? String(editingTemplate.template_id) : null;
         form.reset();
         setError();
         const name = form.elements.namedItem("name");
@@ -1201,6 +1214,9 @@
           const actions = document.createElement("details");
           actions.className = "summary-template-actions";
           const summary = document.createElement("summary");
+          if (template.template_id) {
+            summary.dataset.templateActionsId = String(template.template_id);
+          }
           summary.textContent = "⋯";
           summary.setAttribute("aria-label", `Действия с форматом «${template.name}»`);
           actions.append(summary);

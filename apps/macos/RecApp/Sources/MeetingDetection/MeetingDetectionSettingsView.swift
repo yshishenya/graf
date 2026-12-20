@@ -144,13 +144,13 @@ public struct MeetingDetectionSettingsView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .frame(minWidth: 36, minHeight: 36)
+                            .frame(minWidth: 32, minHeight: 32)
                             .contentShape(Rectangle())
                             .accessibilityLabel("Очистить поиск")
                         }
                     }
                     .frame(maxWidth: 380)
-                    .frame(height: 32)
+                    .frame(minHeight: 32)
                     Divider()
                     if promptCapableTargets.isEmpty {
                         Text("Список приложений пока недоступен. Попробуйте открыть настройки позже.")
