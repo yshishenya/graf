@@ -1104,7 +1104,6 @@ for runtime_service_secret in \
   "${TWOBRAIN_POSTAL_API_SECRET_FILE:-./secrets/twobrain_postal_api_key}" \
   "${TWOBRAIN_YANDEX_CLIENT_SECRET_FILE:-./secrets/twobrain_yandex_client_secret}" \
   "${TWOBRAIN_VK_CLIENT_SECRET_FILE:-./secrets/twobrain_vk_client_secret}" \
-  "${TWOBRAIN_SUPPORT_INCIDENT_GITHUB_TOKEN_FILE:-./secrets/twobrain_support_incident_github_token}" \
   "${TWOBRAIN_LANGFUSE_PUBLIC_KEY_SECRET_FILE:-./secrets/twobrain_langfuse_public_key}" \
   "${TWOBRAIN_LANGFUSE_SECRET_KEY_SECRET_FILE:-./secrets/twobrain_langfuse_secret_key}" \
   "${TWOBRAIN_MEDIASCRIBE_API_KEY_FILE:-./secrets/twobrain_mediascribe_api_key}" \
@@ -1267,9 +1266,8 @@ prune_old_release_images >/tmp/twobrain-rec-prune-images.out 2>&1 \
 rm -f /tmp/twobrain-rec-prune-backups.out /tmp/twobrain-rec-prune-images.out
 # The restore rehearsal is no longer part of the release: it restores the whole
 # database and object store into disposable targets and dominated release time.
-# It now runs on a schedule instead (`.github/workflows/backup-restore-
-# rehearsal.yml`, see also `infra/scripts/rehearse-restore-scheduled.sh`), while
-# the release keeps its own fresh backup above and reports it as
+# Off-host backup verification runs on Hetzner via `hetzner-restic-verify.timer`,
+# while the release keeps its own fresh backup above and reports it as
 # `backup_reference=`. A deployment without a fresh backup still blocks.
 
 "${compose[@]}" config >/tmp/twobrain-rec-compose-deploy.yml

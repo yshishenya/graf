@@ -17,7 +17,6 @@ public struct DesktopCabinetWorkspaceView: View {
     private let onCheckForUpdates: EmbeddedCabinetWebView.CheckForUpdatesAction
     private let onOpenMeetingDetectionSettings: EmbeddedCabinetWebView.OpenMeetingDetectionSettingsAction
     private let notificationPresenter: DesktopNotificationPresenter?
-    private let supportIncidentBridge: EmbeddedCabinetSupportIncidentBridge?
     private let recoveryRequired: Bool
     private let deletionOperations: [RecordingDeletionOperation]
     private let localRecordingRows: [EmbeddedCabinetLocalRecordingRow]
@@ -42,7 +41,6 @@ public struct DesktopCabinetWorkspaceView: View {
         onCheckForUpdates: @escaping EmbeddedCabinetWebView.CheckForUpdatesAction = {},
         onOpenMeetingDetectionSettings: @escaping EmbeddedCabinetWebView.OpenMeetingDetectionSettingsAction = {},
         notificationPresenter: DesktopNotificationPresenter? = nil,
-        supportIncidentBridge: EmbeddedCabinetSupportIncidentBridge? = nil,
         localRecordingRows: [EmbeddedCabinetLocalRecordingRow] = [],
         deletionOperations: [RecordingDeletionOperation] = [],
         recoveryRequired: Bool = false,
@@ -61,7 +59,6 @@ public struct DesktopCabinetWorkspaceView: View {
         self.onCheckForUpdates = onCheckForUpdates
         self.onOpenMeetingDetectionSettings = onOpenMeetingDetectionSettings
         self.notificationPresenter = notificationPresenter
-        self.supportIncidentBridge = supportIncidentBridge
         self.localRecordingRows = localRecordingRows
         self.deletionOperations = deletionOperations
         self.recoveryRequired = recoveryRequired
@@ -106,7 +103,6 @@ public struct DesktopCabinetWorkspaceView: View {
                 showsAppUpdateBadge: showsAppUpdateBadge,
                 onCheckForUpdates: onCheckForUpdates,
                 onOpenMeetingDetectionSettings: onOpenMeetingDetectionSettings,
-                supportIncidentBridge: supportIncidentBridge,
                 localRecordingRows: localRecordingRows,
                 deletionOperations: deletionOperations,
             recoveryRequired: recoveryRequired,

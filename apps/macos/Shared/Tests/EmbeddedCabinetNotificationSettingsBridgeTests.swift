@@ -83,7 +83,7 @@ final class EmbeddedCabinetNotificationSettingsBridgeTests: XCTestCase {
         let coordinator = EmbeddedCabinetWebView.Coordinator(routePolicy: policy, desktopHeaders: [:],
             cabinetState: .constant(.ready), currentRoute: .constant(url), navigationEventLogger: nil,
             showsAppUpdateBadge: false, onCheckForUpdates: {}, onOpenMeetingDetectionSettings: {},
-            supportIncidentBridge: nil, notificationPresenter: presenter, navigationController: navigation)
+            notificationPresenter: presenter, navigationController: navigation)
         if observesCookies { coordinator.observeAuthCookies(in: web) }
         defer { coordinator.detachNavigationController(from: web); presenter.invalidate() }
         let dispatched = expectation(description: "settings navigation dispatched")
@@ -146,7 +146,7 @@ final class EmbeddedCabinetNotificationSettingsBridgeTests: XCTestCase {
             let coordinator = EmbeddedCabinetWebView.Coordinator(routePolicy: policy, desktopHeaders: [:],
                 cabinetState: .constant(.ready), currentRoute: .constant(url), navigationEventLogger: nil,
                 showsAppUpdateBadge: false, onCheckForUpdates: {}, onOpenMeetingDetectionSettings: {},
-                supportIncidentBridge: nil, notificationPresenter: presenter, navigationController: navigation)
+                notificationPresenter: presenter, navigationController: navigation)
             let dispatched = expectation(description: "settings navigation dispatched")
             coordinator.dispatchAuthNavigation(in: web, targetURL: url,
                 decisionHandler: { _ in XCTFail("current navigation cancelled") }, dispatch: { dispatched.fulfill() })

@@ -90,7 +90,6 @@ USER_IDENTITY_FK_DISPOSITIONS = {
     ("summary_auto_send_rules", "distributor_user_id"): "historical_only",
     ("summary_auto_send_exceptions", "owner_user_id"): "historical_only",
     ("summary_email_suppressions", "sender_user_id"): "historical_only",
-    ("support_incident_rate_limit_buckets", "reporter_user_id"): "historical_only",
     ("support_incidents", "reporter_user_id"): "historical_only",
     ("trial_activations", "user_id"): "lineage_aware",
     ("upload_sessions", "created_by_user_id"): "blocking",

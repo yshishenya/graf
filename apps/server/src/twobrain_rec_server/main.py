@@ -27,7 +27,6 @@ from twobrain_rec_server.api.product_analytics import router as product_analytic
 from twobrain_rec_server.api.product_analytics_guard import ProductAnalyticsIngressGuard
 from twobrain_rec_server.api.summary_autosend import router as summary_autosend_router
 from twobrain_rec_server.api.summary_sharing import router as summary_sharing_router
-from twobrain_rec_server.api.support_incidents import router as support_incidents_router
 from twobrain_rec_server.auth.session_renewal import session_renewal_middleware
 from twobrain_rec_server.cabinet.templates import CABINET_STATIC_URL, cabinet_static_dir
 from twobrain_rec_server.cabinet.web import router as cabinet_web_router
@@ -42,7 +41,6 @@ from twobrain_rec_server.public.templates import (
 )
 from twobrain_rec_server.public.web import router as public_web_router
 from twobrain_rec_server.storage.minio_client import get_storage
-from twobrain_rec_server.support.incidents import support_incident_configuration_status
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -85,7 +83,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db_sessionmaker = create_sessionmaker(engine, settings)
     app.state.storage = storage
     app.state.web_csrf_secret = settings.web_csrf_secret
-    app.state.support_incident_integration_status = support_incident_configuration_status(settings)
     from twobrain_rec_server.cabinet.user_time import user_time_middleware
 
     app.middleware("http")(user_time_middleware)
@@ -110,7 +107,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(processing_router)
     app.include_router(product_analytics_router)
     app.include_router(calendar_router)
-    app.include_router(support_incidents_router)
     app.include_router(admin_api_router)
     app.include_router(cabinet_api_router)
     app.include_router(cabinet_summary_router)

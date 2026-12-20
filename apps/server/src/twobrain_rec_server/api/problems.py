@@ -92,7 +92,7 @@ def _custody_defaults(problem: ProblemDetail) -> dict[str, str]:
         return _custody_default(
             owner=CustodyOwner.WORKSPACE_ADMIN,
             retry_class=CustodyRetryClass.PAUSED_UNTIL_ADMIN_ACTION,
-            action=CustodyNormalUserAction.COPY_SAFE_REPORT,
+            action=CustodyNormalUserAction.NONE,
         )
     if code in {
         "storage_unavailable",
@@ -127,9 +127,9 @@ def _custody_defaults(problem: ProblemDetail) -> dict[str, str]:
         "meeting_deletion_active",
     }:
         return _custody_default(
-            owner=CustodyOwner.SUPPORT,
+            owner=CustodyOwner.WORKSPACE_ADMIN,
             retry_class=CustodyRetryClass.NOT_RETRYABLE,
-            action=CustodyNormalUserAction.COPY_SAFE_REPORT,
+            action=CustodyNormalUserAction.NONE,
         )
     if problem.status in {401, 403}:
         return _custody_default(
@@ -141,7 +141,7 @@ def _custody_defaults(problem: ProblemDetail) -> dict[str, str]:
         return _custody_default(
             owner=CustodyOwner.WORKSPACE_ADMIN,
             retry_class=CustodyRetryClass.PAUSED_UNTIL_ADMIN_ACTION,
-            action=CustodyNormalUserAction.COPY_SAFE_REPORT,
+            action=CustodyNormalUserAction.NONE,
         )
     if problem.status in {408, 429, 503}:
         return _custody_default(
@@ -150,9 +150,9 @@ def _custody_defaults(problem: ProblemDetail) -> dict[str, str]:
             action=CustodyNormalUserAction.NONE,
         )
     return _custody_default(
-        owner=CustodyOwner.SUPPORT,
+        owner=CustodyOwner.WORKSPACE_ADMIN,
         retry_class=CustodyRetryClass.NOT_RETRYABLE,
-        action=CustodyNormalUserAction.COPY_SAFE_REPORT,
+        action=CustodyNormalUserAction.NONE,
     )
 
 

@@ -117,7 +117,7 @@ final class EmbeddedCabinetResultVisibilityTests: XCTestCase {
             let coordinator = EmbeddedCabinetWebView.Coordinator(routePolicy: policy, desktopHeaders: [:],
                 cabinetState: .constant(.ready), currentRoute: .constant(url), navigationEventLogger: nil,
                 showsAppUpdateBadge: false, onCheckForUpdates: {}, onOpenMeetingDetectionSettings: {},
-                supportIncidentBridge: nil, notificationPresenter: presenter, navigationController: navigation)
+                notificationPresenter: presenter, navigationController: navigation)
             let dispatched = expectation(description: "Synthetic auth navigation dispatched")
             coordinator.dispatchAuthNavigation(in: web, targetURL: url,
                 decisionHandler: { _ in XCTFail("Current navigation cancelled") }, dispatch: { dispatched.fulfill() })

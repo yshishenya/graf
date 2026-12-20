@@ -479,7 +479,7 @@ final class DesktopCabinetSessionBridgeTests: XCTestCase {
         return EmbeddedCabinetWebView.Coordinator(routePolicy: policy, desktopHeaders: [:],
             cabinetState: .constant(.ready), currentRoute: .constant(view.url), navigationEventLogger: nil,
             showsAppUpdateBadge: false, onCheckForUpdates: {}, onOpenMeetingDetectionSettings: {},
-            supportIncidentBridge: nil, notificationPresenter: DesktopNotificationPresenter(
+            notificationPresenter: DesktopNotificationPresenter(
                 store: .init(defaults: UserDefaults(suiteName: UUID().uuidString)!),
                 model: DesktopControlModel()), navigationController: navigation)
     }

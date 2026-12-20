@@ -206,7 +206,6 @@ final class DesktopCabinetPaymentPopupTests: XCTestCase {
             showsAppUpdateBadge: false,
             onCheckForUpdates: {},
             onOpenMeetingDetectionSettings: {},
-            supportIncidentBridge: nil,
             notificationPresenter: DesktopNotificationPresenter(
                 store: .init(defaults: UserDefaults(suiteName: UUID().uuidString)!),
                 model: DesktopControlModel()

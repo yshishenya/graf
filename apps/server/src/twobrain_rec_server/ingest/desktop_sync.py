@@ -512,7 +512,7 @@ def _custody_owner_action_retry(
     if conflict.state in {SyncConflictState.ACCESS_REVOKED, SyncConflictState.STALE_DEVICE_IDENTITY}:
         return (
             CustodyOwner.WORKSPACE_ADMIN,
-            CustodyNormalUserAction.COPY_SAFE_REPORT,
+            CustodyNormalUserAction.NONE,
             CustodyRetryClass.PAUSED_UNTIL_ADMIN_ACTION,
             "custody.needs_admin",
             True,
@@ -524,7 +524,7 @@ def _custody_owner_action_retry(
     }:
         return (
             CustodyOwner.WORKSPACE_ADMIN,
-            CustodyNormalUserAction.COPY_SAFE_REPORT,
+            CustodyNormalUserAction.NONE,
             CustodyRetryClass.PAUSED_UNTIL_ADMIN_ACTION,
             "custody.needs_admin",
             True,
@@ -539,8 +539,8 @@ def _custody_owner_action_retry(
         SyncConflictState.DEPENDENCY_UNAVAILABLE,
     }:
         return (
-            CustodyOwner.SUPPORT,
-            CustodyNormalUserAction.COPY_SAFE_REPORT,
+            CustodyOwner.WORKSPACE_ADMIN,
+            CustodyNormalUserAction.NONE,
             CustodyRetryClass.NOT_RETRYABLE,
             "custody.unknown_blocked",
             True,
@@ -548,7 +548,7 @@ def _custody_owner_action_retry(
     if conflict.state == SyncConflictState.RETENTION_EXPIRED:
         return (
             CustodyOwner.POLICY_LIFECYCLE,
-            CustodyNormalUserAction.COPY_SAFE_REPORT,
+            CustodyNormalUserAction.NONE,
             CustodyRetryClass.TERMINAL,
             "custody.terminal_undelivered",
             True,

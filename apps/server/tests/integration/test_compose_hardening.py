@@ -278,7 +278,6 @@ def test_production_compose_declares_docker_secret_files_for_required_secret_cla
         "twobrain_minio_media_secret_key",
         "twobrain_smoke_credential",
         "twobrain_web_csrf_secret",
-        "twobrain_support_incident_github_token",
         "twobrain_yookassa_secret",
         "twobrain_yookassa_webhook_secret",
         "twobrain_billing_referral_secret",
@@ -293,7 +292,6 @@ def test_production_compose_declares_docker_secret_files_for_required_secret_cla
         "twobrain_minio_api_secret_key",
         "twobrain_smoke_credential",
         "twobrain_web_csrf_secret",
-        "twobrain_support_incident_github_token",
         "twobrain_yookassa_secret",
         "twobrain_yookassa_webhook_secret",
         "twobrain_billing_referral_secret",
@@ -301,10 +299,6 @@ def test_production_compose_declares_docker_secret_files_for_required_secret_cla
     assert api["environment"]["TWOBRAIN_BILLING_YOOKASSA_SECRET_FILE"] == "/run/secrets/twobrain_yookassa_secret"
     assert api["environment"]["TWOBRAIN_BILLING_YOOKASSA_WEBHOOK_SECRET_FILE"] == "/run/secrets/twobrain_yookassa_webhook_secret"
     assert api["environment"]["TWOBRAIN_BILLING_REFERRAL_SECRET_FILE"] == "/run/secrets/twobrain_billing_referral_secret"
-    assert (
-        api["environment"]["TWOBRAIN_SUPPORT_INCIDENT_GITHUB_TOKEN_FILE"]
-        == "/run/secrets/twobrain_support_incident_github_token"
-    )
 
     postgres = compose["services"]["rec-postgres"]
     assert any(secret["source"] == "twobrain_postgres_password" for secret in postgres["secrets"])
@@ -410,7 +404,6 @@ def test_production_env_template_does_not_broadcast_service_specific_secret_file
             "TWOBRAIN_LANGFUSE_PUBLIC_KEY_FILE",
             "TWOBRAIN_LANGFUSE_SECRET_KEY_FILE",
             "TWOBRAIN_LITELLM_API_KEY_FILE",
-            "TWOBRAIN_SUPPORT_INCIDENT_GITHUB_TOKEN_FILE",
             "TWOBRAIN_WEB_CSRF_SECRET_FILE",
         }
     )
@@ -595,7 +588,6 @@ def test_private_group_runtime_secrets_are_only_mounted_by_group_enabled_service
         "twobrain_postal_api_key",
         "twobrain_yandex_client_secret",
         "twobrain_vk_client_secret",
-        "twobrain_support_incident_github_token",
         "twobrain_yookassa_secret",
         "twobrain_yookassa_webhook_secret",
         "twobrain_billing_referral_secret",

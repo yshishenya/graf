@@ -40,6 +40,10 @@ SUPPORT_INCIDENT_MIGRATION = (
     REPO_ROOT
     / "apps/server/src/twobrain_rec_server/db/migrations/versions/0012_support_incidents.py"
 )
+DROP_GITHUB_SUPPORT_LEGACY_MIGRATION = (
+    REPO_ROOT
+    / "apps/server/src/twobrain_rec_server/db/migrations/versions/0118_drop_github_support_legacy.py"
+)
 ADMIN_MIGRATION = (
     REPO_ROOT
     / "apps/server/src/twobrain_rec_server/db/migrations/versions/0013_workspace_admin_panel.py"
@@ -146,6 +150,10 @@ def test_rls_validation_inventory_matches_031_migration_policy_maps() -> None:
     support_incident_migration = _load_migration_module(
         SUPPORT_INCIDENT_MIGRATION,
         "support_incident_migration",
+    )
+    drop_github_support_legacy_migration = _load_migration_module(
+        DROP_GITHUB_SUPPORT_LEGACY_MIGRATION,
+        "drop_github_support_legacy_migration",
     )
     admin_migration = _load_migration_module(
         ADMIN_MIGRATION,
@@ -270,6 +278,7 @@ def test_rls_validation_inventory_matches_031_migration_policy_maps() -> None:
         }
     )
 
+    migration_tables -= set(drop_github_support_legacy_migration.DROPPED_TABLES)
     assert set(RLS_COVERED_TABLES) == migration_tables
 
 
