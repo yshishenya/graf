@@ -66,6 +66,12 @@ WINDOWS_WORKFLOWS = frozenset({
     ".github/workflows/windows-store-status.yml",
     ".github/workflows/windows-tester-build.yml",
 })
+NON_MACOS_WORKFLOWS = frozenset({
+    ".github/workflows/master-full.yml",
+    ".github/workflows/pr-metadata.yml",
+    ".github/workflows/release-full.yml",
+    *WINDOWS_WORKFLOWS,
+})
 NON_WINDOWS_WORKFLOWS = frozenset({
     ".github/workflows/governance-fast.yml",
     ".github/workflows/macos-diagnostic.yml",
@@ -94,19 +100,33 @@ def _is_shared_independent(path: str) -> bool:
     ))
 
 
+def _is_macos_independent(path: str) -> bool:
+    if _has_unsafe_path_syntax(path):
+        return False
+    if path in SERVER_TEST_FIXTURES_READ_BY_NATIVE:
+        return False
+    if path.startswith(TOOLING_DIRECTORIES) and path not in TOOLING_READ_BY_NATIVE:
+        return True
+    if _is_shared_independent(path):
+        return True
+    # Windows-only app sources and workflows never affect macOS Swift builds/tests.
+    return path.startswith("apps/windows/") or path in NON_MACOS_WORKFLOWS
+
+
 def macos_required(paths: list[str]) -> bool:
-    def independent(path: str) -> bool:
-        if _has_unsafe_path_syntax(path):
-            return False
-        if path in SERVER_TEST_FIXTURES_READ_BY_NATIVE:
-            return False
-        if path.startswith(TOOLING_DIRECTORIES) and path not in TOOLING_READ_BY_NATIVE:
-            return True
-        if _is_shared_independent(path):
-            return True
-        # Windows-only app sources and workflows never affect macOS Swift builds/tests.
-        return path.startswith("apps/windows/") or path in WINDOWS_WORKFLOWS
-    return not paths or not all(independent(path) for path in paths)
+    return not paths or not all(_is_macos_independent(path) for path in paths)
+
+
+def macos_scope(paths: list[str]) -> str:
+    if not macos_required(paths):
+        return "none"
+    relevant = [path for path in paths if not _is_macos_independent(path)]
+    if relevant and all(
+        not _has_unsafe_path_syntax(path) and path.startswith("apps/server/src/twobrain_rec_server/cabinet/")
+        for path in relevant
+    ):
+        return "cabinet_only"
+    return "full"
 
 
 def windows_required(paths: list[str]) -> bool:
@@ -168,14 +188,24 @@ def resolve(event: dict, event_name: str) -> dict:
         ], stderr=subprocess.DEVNULL).decode("utf-8", errors="surrogateescape").split("\0")
         paths = [path for path in paths if path]
     macos = macos_required(paths)
+    macos_mode = macos_scope(paths)
     windows = windows_required(paths)
     governance_tests = governance_tests_required(paths)
+    governance_targets = "tests/governance"
+    gov_scope_path = Path(__file__).with_name("ci_governance_scope.py")
+    if governance_tests and gov_scope_path.is_file():
+        spec_gov = importlib.util.spec_from_file_location("ci_governance_scope", gov_scope_path)
+        mod_gov = importlib.util.module_from_spec(spec_gov)
+        spec_gov.loader.exec_module(mod_gov)
+        governance_targets = " ".join(mod_gov.resolve_governance_targets(paths, Path.cwd()))
     result.update(
         text_only=event_name == "pull_request" and text_only(event),
         macos_required=macos,
+        macos_scope=macos_mode,
         windows_required=windows,
         native_required=macos or windows,
         governance_tests_required=governance_tests,
+        governance_targets=governance_targets,
         paths_digest=hashlib.sha256("\0".join(paths).encode("utf-8", errors="surrogateescape")).hexdigest(),
     )
     return result

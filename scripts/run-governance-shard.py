@@ -21,21 +21,21 @@ def _parse_shard(value: str) -> tuple[int, int]:
     return index, total
 
 
-def _collect_nodeids(target: str) -> list[str]:
+def _collect_nodeids(targets: list[str]) -> list[str]:
     collector = (
         "import json, sys, pytest\n"
         "nodes = []\n"
         "class Plugin:\n"
         "    def pytest_collection_modifyitems(self, items):\n"
         "        nodes.extend(item.nodeid for item in items)\n"
-        "code = pytest.main(['-q', '--collect-only', sys.argv[1]], plugins=[Plugin()])\n"
+        "code = pytest.main(['-q', '--collect-only', *sys.argv[1:]], plugins=[Plugin()])\n"
         "if code != 0:\n"
         "    raise SystemExit(code)\n"
         "print('GRAF_COLLECTED_JSON=' + json.dumps(nodes))\n"
     )
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     result = subprocess.run(
-        [sys.executable, "-c", collector, target],
+        [sys.executable, "-c", collector, *targets],
         capture_output=True,
         text=True,
         env=env,
@@ -59,11 +59,11 @@ def _collect_nodeids(target: str) -> list[str]:
     return sorted(nodes)
 
 
-def run_shard(shard: str, evidence_dir: Path, workers: int, target: str) -> int:
+def run_shard(shard: str, evidence_dir: Path, workers: int, targets: list[str]) -> int:
     index, total = _parse_shard(shard)
     if workers < 1 or workers > 8:
         raise ValueError(f"invalid worker count: {workers}")
-    full_nodes = _collect_nodeids(target)
+    full_nodes = _collect_nodeids(targets)
     shard_nodes = full_nodes[index::total]
     if not shard_nodes:
         raise RuntimeError(f"shard {shard} selected zero tests")
@@ -125,13 +125,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--evidence-dir", type=Path, help="Directory for shard coverage files")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--total", type=int, default=4)
-    parser.add_argument("--target", default="tests/governance")
+    parser.add_argument("--target", nargs="+", default=["tests/governance"])
     args = parser.parse_args(argv)
     if args.verify is not None:
         return verify_shards(args.verify, args.total)
     if args.evidence_dir is None:
         parser.error("--evidence-dir is required with --shard")
-    return run_shard(args.shard, args.evidence_dir, args.workers, args.target)
+    targets = [item for entry in args.target for item in entry.split() if item] or ["tests/governance"]
+    return run_shard(args.shard, args.evidence_dir, args.workers, targets)
 
 
 if __name__ == "__main__":
