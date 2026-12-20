@@ -17,6 +17,7 @@ from twobrain_rec_server.db.models import Meeting as MeetingModel
 from twobrain_rec_server.db.models import ProcessingPlaceholder, PurgeJournal, UploadPart
 from twobrain_rec_server.db.models import UploadSession as UploadSessionModel
 from twobrain_rec_server.domain.statuses import (
+    MediaRevisionSourceKind,
     MediaRevisionStatus,
     MeetingStatus,
     ProcessingStatus,
@@ -569,7 +570,15 @@ async def finalize_upload(
         recovery = storage_recovery_token(settings)
         if recovery in {None, "legacy"}:
             raise _strict_part_unavailable()
-    meeting = store_module.store.meetings[session.meeting_id]
+    meeting = store_module.store.meetings.get(session.meeting_id)
+    if meeting is None and db is not None:
+        meeting = await load_meeting_record(db, meeting_id=session.meeting_id)
+    if meeting is None:
+        raise ProblemDetail(
+            status=404,
+            code="upload_session_not_found",
+            title="Upload session not found",
+        )
     deletion_epoch_at_start: int | None = None
     if db is not None:
         persisted_meeting = await db.scalar(
@@ -914,7 +923,17 @@ async def finalize_upload(
             reused_strict_keys=strict_keys,
             commit=False,
         )
-        if archive_audio or any(track.track_role == TrackRole.MEDIA for track in tracks):
+        is_manual_upload = (
+            str(
+                getattr(
+                    session.media_revision_source_kind,
+                    "value",
+                    session.media_revision_source_kind,
+                )
+            )
+            == MediaRevisionSourceKind.MANUAL_UPLOAD.value
+        )
+        if archive_audio or is_manual_upload:
             await upsert_playback_normalization_job(
                 db,
                 workspace_id=meeting.workspace_id,

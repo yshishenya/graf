@@ -343,7 +343,9 @@ async def request_meeting_deletion(
         deletion_request_id=request_id,
         local_buffer_expiry_days=local_buffer_expiry_days,
     )
-    outcomes_materialized, workflow_ids = await _mark_outcomes_deleting(db, meeting=meeting)
+    outcomes_materialized, workflow_ids, external_mediascribe_job_ids = await _mark_outcomes_deleting(
+        db, meeting=meeting
+    )
     post_egress_safe_reason = await _post_egress_safe_reason(db, meeting=meeting)
     initial_artifact_states = _initial_artifact_states(
         meeting,
@@ -384,7 +386,12 @@ async def request_meeting_deletion(
         temporal_client,
         workflow_ids=workflow_ids,
     )
-    recovery = storage_recovery_token(_runtime_settings(db))
+    runtime_settings = _runtime_settings(db)
+    await _request_mediascribe_job_deletions(
+        runtime_settings,
+        external_job_ids=external_mediascribe_job_ids,
+    )
+    recovery = storage_recovery_token(runtime_settings)
     try:
         if recovery is None:
             raise _recovery_unverified()
@@ -741,10 +748,17 @@ async def retry_meeting_deletion(
             if journal.artifact_class == STRICT_UPLOAD_ATTEMPT:
                 journal.attempt_count = 0
                 journal.completed_at = None
-    _, workflow_ids = await _mark_outcomes_deleting(db, meeting=meeting)
+    _, workflow_ids, external_mediascribe_job_ids = await _mark_outcomes_deleting(
+        db, meeting=meeting
+    )
     await db.commit()
     await _request_temporal_cancellation(temporal_client, workflow_ids=workflow_ids)
-    recovery = storage_recovery_token(_runtime_settings(db))
+    runtime_settings = _runtime_settings(db)
+    await _request_mediascribe_job_deletions(
+        runtime_settings,
+        external_job_ids=external_mediascribe_job_ids,
+    )
+    recovery = storage_recovery_token(runtime_settings)
     try:
         if recovery is None:
             raise _recovery_unverified()
@@ -3860,11 +3874,38 @@ async def _post_egress_safe_reason(db: AsyncSession, *, meeting: Meeting) -> str
     return "post_egress_events:" + ",".join(unique_event_types)
 
 
+async def _request_mediascribe_job_deletions(
+    settings: Settings,
+    *,
+    external_job_ids: tuple[str, ...],
+) -> None:
+    if (
+        not external_job_ids
+        or settings.mediascribe_base_url is None
+        or settings.mediascribe_api_key_file is None
+    ):
+        return
+    from twobrain_rec_server.mediascribe.client import MediaScribeClient
+
+    try:
+        client = MediaScribeClient.from_settings(settings, reuse_connections=True)
+    except Exception:
+        return
+    try:
+        for external_job_id in external_job_ids:
+            with suppress(Exception):
+                async with asyncio.timeout(5.0):
+                    await client.delete_job(external_job_id)
+    finally:
+        with suppress(Exception):
+            await client.aclose()
+
+
 async def _mark_outcomes_deleting(
     db: AsyncSession,
     *,
     meeting: Meeting,
-) -> tuple[bool, tuple[str, ...]]:
+) -> tuple[bool, tuple[str, ...], tuple[str, ...]]:
     summary_slot_exists = (
         await db.scalar(
             select(MeetingSummarySlot.id)
@@ -3978,18 +4019,25 @@ async def _mark_outcomes_deleting(
             .where(
                 MediaScribeJob.workspace_id == meeting.workspace_id,
                 MediaScribeJob.meeting_id == meeting.id,
-                MediaScribeJob.status.notin_({"ready", "failed", "blocked"}),
             )
             .with_for_update()
             .execution_options(populate_existing=True)
         )
     ).all()
+    external_job_ids = tuple(
+        dict.fromkeys(
+            job.external_job_id.strip()
+            for job in mediascribe_jobs
+            if isinstance(job.external_job_id, str) and job.external_job_id.strip()
+        )
+    )
     for job in mediascribe_jobs:
-        job.status = "blocked"
-        job.last_error_code = "meeting_deleting"
-        job.last_error_message = "Meeting deletion fence is active"
-        job.submission_claim_token = None
-        job.submission_claimed_at = None
+        if job.status not in {"ready", "failed", "blocked"}:
+            job.status = "blocked"
+            job.last_error_code = "meeting_deleting"
+            job.last_error_message = "Meeting deletion fence is active"
+            job.submission_claim_token = None
+            job.submission_claimed_at = None
 
     dispatch_intents = (
         await db.scalars(
@@ -4016,7 +4064,11 @@ async def _mark_outcomes_deleting(
     # Outcome-attempt accounting is tracked separately in
     # ``materialized_artifact_classes``. Do not report a summary purge when a
     # queued attempt never produced an outcome set.
-    return bool(outcome_sets) or summary_slot_exists, tuple(dict.fromkeys(workflow_ids))
+    return (
+        bool(outcome_sets) or summary_slot_exists,
+        tuple(dict.fromkeys(workflow_ids)),
+        external_job_ids,
+    )
 
 
 async def _request_temporal_cancellation(

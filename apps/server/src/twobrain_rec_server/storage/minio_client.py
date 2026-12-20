@@ -1,8 +1,9 @@
 import asyncio
 import os
 import stat
+import weakref
 from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from hashlib import sha256
 from math import isfinite
@@ -53,6 +54,61 @@ class StorageObjectStat:
     """Metadata needed to validate an object before serving it to a user."""
 
     size: int
+
+
+def _close_minio_response(response: object) -> None:
+    close = getattr(response, "close", None)
+    if callable(close):
+        with suppress(Exception):
+            close()
+    release_conn = getattr(response, "release_conn", None)
+    if callable(release_conn):
+        with suppress(Exception):
+            release_conn()
+
+
+class _ManagedMinioObjectStream(Iterator[bytes]):
+    def __init__(self, response: object, *, length: int | None, chunk_size: int) -> None:
+        self._response = response
+        self._remaining = length
+        self._chunk_size = chunk_size
+        self._closed = False
+        self._finalizer = weakref.finalize(self, _close_minio_response, response)
+
+    def __iter__(self) -> Iterator[bytes]:
+        return self
+
+    def __next__(self) -> bytes:
+        if self._closed:
+            raise StopIteration
+        if self._remaining is not None and self._remaining <= 0:
+            self.close()
+            raise StopIteration
+        read_size = (
+            self._chunk_size
+            if self._remaining is None
+            else min(self._chunk_size, self._remaining)
+        )
+        try:
+            chunk = self._response.read(read_size)  # type: ignore[attr-defined]
+        except BaseException:
+            self.close()
+            raise
+        if not chunk:
+            remaining = self._remaining
+            self.close()
+            if remaining:
+                raise StorageTransferError("storage_object_size_mismatch")
+            raise StopIteration
+        if self._remaining is not None:
+            self._remaining -= len(chunk)
+        return chunk
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._finalizer()
 
 
 class MinioStorage:
@@ -503,24 +559,7 @@ class MinioStorage:
                 raise KeyError(object_key) from exc
             raise
 
-        def chunks() -> Iterator[bytes]:
-            remaining = length
-            try:
-                while remaining is None or remaining > 0:
-                    read_size = chunk_size if remaining is None else min(chunk_size, remaining)
-                    chunk = response.read(read_size)
-                    if not chunk:
-                        break
-                    if remaining is not None:
-                        remaining -= len(chunk)
-                    yield chunk
-                if remaining:
-                    raise StorageTransferError("storage_object_size_mismatch")
-            finally:
-                response.close()
-                response.release_conn()
-
-        return chunks()
+        return _ManagedMinioObjectStream(response, length=length, chunk_size=chunk_size)
 
     def delete_object(self, object_key: str) -> None:
         if is_strict_upload_key(object_key):

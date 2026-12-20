@@ -97,7 +97,7 @@ from twobrain_rec_server.outcomes.service import (
     load_meeting_default_slot,
     load_pinned_egress_outcome,
 )
-from twobrain_rec_server.processing.fences import lock_meeting_fence, meeting_is_deleted_or_deleting
+from twobrain_rec_server.processing.fences import meeting_is_deleted_or_deleting
 from twobrain_rec_server.processing.results import (
     complete_processing_result_clause,
     effective_processing_result_query,
@@ -136,7 +136,6 @@ ALLOWED_AUDIT_KEYS = {
     "renderer_version",
     "turn_policy_version",
 }
-STORAGE_MATERIALIZATION_TIMEOUT_SECONDS = 30
 PLAYBACK_PROOF_TIMEOUT_SECONDS = 2.0
 PLAYBACK_PROOF_READ_PROBE_BYTES = 16 * 1024
 IMPLICIT_OWNER_ONLY_POLICY_SOURCES = frozenset({"meeting_default", "workspace_default"})
@@ -2153,12 +2152,14 @@ async def download_artifact(
     device_id: UUID,
     recipient_proof: ShareRecipientAccessProof | None = None,
 ) -> DownloadArtifact:
-    locked_meeting = await lock_meeting_fence(
-        db, workspace_id=meeting.workspace_id, meeting_id=meeting.id
+    refreshed_meeting = await db.scalar(
+        select(Meeting)
+        .where(Meeting.workspace_id == meeting.workspace_id, Meeting.id == meeting.id)
+        .execution_options(populate_existing=True)
     )
-    if locked_meeting is None:
+    if refreshed_meeting is None:
         raise ProblemDetail(status=404, code="meeting_not_found", title="Meeting not found")
-    meeting = locked_meeting
+    meeting = refreshed_meeting
     if result is not None:
         await db.refresh(result)
     access = await _refresh_egress_access(
@@ -2246,15 +2247,13 @@ async def download_artifact(
                 object_key=playback.storage_object_key,
                 expected_size=playback.byte_length,
             )
-            body = await _stream_storage_object(
+            raw_stream = await _stream_storage_object(
                 storage,
                 playback.storage_object_key,
                 offset=0,
                 length=playback.byte_length,
             )
-            # Materialize the bounded review artifact while the meeting row
-            # lock is held; deletion cannot advance its tombstone mid-stream.
-            body = await _materialize_storage_stream(body, expected_length=playback.byte_length)
+            body = _bounded_public_stream(raw_stream, expected_length=playback.byte_length)
         except ReviewAudioBuildError as exc:
             status = 503 if exc.reason in {"storage_unavailable", "storage_timeout"} else 409
             code = "storage_unavailable" if status == 503 else "audio_unavailable"
@@ -2303,20 +2302,26 @@ async def download_artifact(
     if artifact_class == "audio":
         download_metadata["stream_state"] = "prepared"
 
-    await record_egress_audit_event(
-        db,
-        workspace_id=meeting.workspace_id,
-        meeting_id=meeting.id,
-        actor_user_id=actor_user_id,
-        device_id=device_id,
-        event_type="download_stream_prepared"
-        if artifact_class == "audio"
-        else "download_completed",
-        outcome="prepared" if artifact_class == "audio" else "completed",
-        artifact_class=artifact_class,
-        policy_reason="policy_allowed",
-        metadata=download_metadata,
-    )
+    try:
+        await record_egress_audit_event(
+            db,
+            workspace_id=meeting.workspace_id,
+            meeting_id=meeting.id,
+            actor_user_id=actor_user_id,
+            device_id=device_id,
+            event_type="download_stream_prepared"
+            if artifact_class == "audio"
+            else "download_completed",
+            outcome="prepared" if artifact_class == "audio" else "completed",
+            artifact_class=artifact_class,
+            policy_reason="policy_allowed",
+            metadata=download_metadata,
+        )
+    except BaseException:
+        close = getattr(body, "close", None)
+        if callable(close):
+            close()
+        raise
     return DownloadArtifact(
         filename=filename, media_type=media_type, body=body, byte_length=byte_length
     )
@@ -2335,12 +2340,14 @@ async def playback_artifact(
     public_proof: PublicShareProof | None = None,
     media_version: str | None = None,
 ) -> PlaybackArtifact:
-    locked_meeting = await lock_meeting_fence(
-        db, workspace_id=meeting.workspace_id, meeting_id=meeting.id
+    refreshed_meeting = await db.scalar(
+        select(Meeting)
+        .where(Meeting.workspace_id == meeting.workspace_id, Meeting.id == meeting.id)
+        .execution_options(populate_existing=True)
     )
-    if locked_meeting is None:
+    if refreshed_meeting is None:
         raise ProblemDetail(status=404, code="meeting_not_found", title="Meeting not found")
-    meeting = locked_meeting
+    meeting = refreshed_meeting
     revision = None
     if public_proof is not None:
         from twobrain_rec_server.cabinet.public_sharing import (
@@ -2426,16 +2433,13 @@ async def playback_artifact(
         raise
 
     try:
-        response_body = await _stream_storage_object(
+        raw_stream = await _stream_storage_object(
             storage,
             playback.storage_object_key,
             offset=offset,
             length=length,
         )
-        if public_proof is None:
-            response_body = iter((await _materialize_storage_stream(response_body, expected_length=length),))
-        else:
-            response_body = _bounded_public_stream(response_body, expected_length=length)
+        response_body = _bounded_public_stream(raw_stream, expected_length=length)
     except (KeyError, ReviewAudioBuildError) as exc:
         reason = exc.reason if isinstance(exc, ReviewAudioBuildError) else "storage_unavailable"
         status = 503 if reason in {"storage_unavailable", "storage_timeout"} else 409
@@ -2451,47 +2455,53 @@ async def playback_artifact(
         await db.commit()
         raise ProblemDetail(status=status, code=code, title=title) from exc
 
-    await record_egress_audit_event(
-        db,
-        workspace_id=meeting.workspace_id,
-        meeting_id=meeting.id,
-        actor_user_id=actor_user_id,
-        device_id=device_id,
-        event_type="playback_requested",
-        outcome="allowed",
-        artifact_class="audio",
-        policy_reason="server_mediated_review_playback",
-        metadata={
+    try:
+        await record_egress_audit_event(
+            db,
+            workspace_id=meeting.workspace_id,
+            meeting_id=meeting.id,
+            actor_user_id=actor_user_id,
+            device_id=device_id,
+            event_type="playback_requested",
+            outcome="allowed",
+            artifact_class="audio",
+            policy_reason="server_mediated_review_playback",
+            metadata={
+                "artifact_class": "audio",
+                "viewer_access_state": access.state,
+                **({"share_grant_id": str(public_proof.grant_id)} if public_proof is not None else {}),
+                "request_class": "playback",
+                "source_mode": "stored_review_m4a",
+            },
+        )
+        playback_metadata: dict[str, object] = {
             "artifact_class": "audio",
-            "viewer_access_state": access.state,
-            **({"share_grant_id": str(public_proof.grant_id)} if public_proof is not None else {}),
-            "request_class": "playback",
+            "outcome": "prepared",
+            "byte_length": length,
             "source_mode": "stored_review_m4a",
-        },
-    )
-    playback_metadata: dict[str, object] = {
-        "artifact_class": "audio",
-        "outcome": "prepared",
-        "byte_length": length,
-        "source_mode": "stored_review_m4a",
-        "stream_state": "prepared",
-    }
-    if length > 0:
-        playback_metadata["range_start"] = offset
-        playback_metadata["range_end"] = offset + length - 1
+            "stream_state": "prepared",
+        }
+        if length > 0:
+            playback_metadata["range_start"] = offset
+            playback_metadata["range_end"] = offset + length - 1
 
-    await record_egress_audit_event(
-        db,
-        workspace_id=meeting.workspace_id,
-        meeting_id=meeting.id,
-        actor_user_id=actor_user_id,
-        device_id=device_id,
-        event_type="playback_stream_prepared",
-        outcome="prepared",
-        artifact_class="audio",
-        policy_reason="server_mediated_review_playback",
-        metadata=playback_metadata,
-    )
+        await record_egress_audit_event(
+            db,
+            workspace_id=meeting.workspace_id,
+            meeting_id=meeting.id,
+            actor_user_id=actor_user_id,
+            device_id=device_id,
+            event_type="playback_stream_prepared",
+            outcome="prepared",
+            artifact_class="audio",
+            policy_reason="server_mediated_review_playback",
+            metadata=playback_metadata,
+        )
+    except BaseException:
+        close = getattr(response_body, "close", None)
+        if callable(close):
+            close()
+        raise
     return PlaybackArtifact(
         media_type="audio/mp4",
         body=response_body,
@@ -2538,21 +2548,6 @@ async def _stream_storage_object(
         raise ReviewAudioBuildError("storage_unavailable") from exc
 
 
-async def _materialize_storage_stream(
-    body: Iterator[bytes], *, expected_length: int
-) -> bytes:
-    try:
-        async with asyncio.timeout(STORAGE_MATERIALIZATION_TIMEOUT_SECONDS):
-            materialized = await to_thread.run_sync(lambda: b"".join(body))
-    except TimeoutError as exc:
-        raise ReviewAudioBuildError("storage_timeout") from exc
-    except Exception as exc:
-        raise ReviewAudioBuildError("storage_unavailable") from exc
-    if len(materialized) != expected_length:
-        raise ReviewAudioBuildError("storage_object_size_mismatch")
-    return materialized
-
-
 def _playback_response_for_range(
     total_length: int,
     range_header: str | None,
@@ -2561,7 +2556,9 @@ def _playback_response_for_range(
 ) -> tuple[int, dict[str, str], int, int]:
     headers = {
         "Accept-Ranges": "bytes",
+        "Cache-Control": "private, no-store",
         "Content-Disposition": f'inline; filename="{filename}"',
+        "X-Content-Type-Options": "nosniff",
     }
     if not range_header:
         headers["Content-Length"] = str(total_length)

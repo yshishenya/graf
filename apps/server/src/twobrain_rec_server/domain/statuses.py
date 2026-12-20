@@ -367,8 +367,6 @@ class DeletionArtifactState(StrEnum):
 
 class LocalPurgeTaskType(StrEnum):
     PURGE_LOCAL_BUFFERS = "purge_local_buffers"
-    PURGE_LOCAL_EXPORTS = "purge_local_exports"
-    CONFIRM_LOCAL_EXPIRY = "confirm_local_expiry"
 
 
 class LocalPurgeTaskState(StrEnum):

@@ -73,15 +73,15 @@ async def create_local_purge_tasks_for_request(
     deletion_request_id: UUID,
     local_buffer_expiry_days: int | None = None,
 ) -> list[LocalPurgeTaskModel]:
-    devices = (
-        await db.scalars(
-            select(RegisteredDevice)
-            .where(RegisteredDevice.workspace_id == meeting.workspace_id)
-            .where(RegisteredDevice.status == "active")
-            .where(RegisteredDevice.registration_state == "approved")
-            .order_by(RegisteredDevice.created_at.asc())
-        )
-    ).all()
+    device_query = (
+        select(RegisteredDevice)
+        .where(RegisteredDevice.workspace_id == meeting.workspace_id)
+        .where(RegisteredDevice.status == "active")
+        .where(RegisteredDevice.registration_state == "approved")
+    )
+    if meeting.created_by_user_id is not None:
+        device_query = device_query.where(RegisteredDevice.user_id == meeting.created_by_user_id)
+    devices = (await db.scalars(device_query.order_by(RegisteredDevice.created_at.asc()))).all()
     now = datetime.now(UTC)
     expiry_days = (
         local_buffer_expiry_days
@@ -496,6 +496,12 @@ async def ensure_local_purge_task(
             device_id=device_id, task_type=LocalPurgeTaskType.PURGE_LOCAL_BUFFERS.value,
             state=LocalPurgeTaskState.PENDING.value, reason_code="delete_requested",
             expires_at=datetime.now(UTC) + timedelta(days=LOCAL_PURGE_TASK_EXPIRY_DAYS),
+            metadata_json=build_lifecycle_audit_metadata(
+                task_type=LocalPurgeTaskType.PURGE_LOCAL_BUFFERS,
+                device_state=LocalPurgeTaskState.PENDING,
+                outcome=LifecycleAuditOutcome.ACCEPTED,
+                safe_reason="delete_requested",
+            ),
         )
         db.add(task)
         await db.flush()

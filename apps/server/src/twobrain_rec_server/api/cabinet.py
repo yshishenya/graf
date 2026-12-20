@@ -1715,8 +1715,10 @@ async def download_meeting_artifact_route(
     )
     await db.commit()
     headers = {
+        "Cache-Control": "private, no-store",
         "Content-Disposition": f'attachment; filename="{download.filename}"',
         "Content-Length": str(download.byte_length),
+        "X-Content-Type-Options": "nosniff",
     }
     if not isinstance(download.body, bytes):
         return StreamingResponse(
@@ -1828,8 +1830,10 @@ async def download_shared_meeting_artifact_route(
     )
     await db.commit()
     headers = {
+        "Cache-Control": "private, no-store",
         "Content-Disposition": f'attachment; filename="{download.filename}"',
         "Content-Length": str(download.byte_length),
+        "X-Content-Type-Options": "nosniff",
     }
     if not isinstance(download.body, bytes):
         return StreamingResponse(
