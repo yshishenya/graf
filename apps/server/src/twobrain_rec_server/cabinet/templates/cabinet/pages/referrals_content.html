@@ -19,8 +19,7 @@
         </div>
         {% else %}
         <div class="referral-activate-row">
-          <p class="muted" role="status">Ссылка еще не активирована для учета приглашений.</p>
-          <form action="{{ referral_issue_action|default('/referrals/issue') }}" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<button class="button primary" type="submit">Активировать ссылку</button></form>
+          <p class="muted" role="status">Реферальная ссылка активируется автоматически для владельца личного аккаунта. Сейчас она недоступна — попробуйте обновить страницу или обратитесь в поддержку.</p>
         </div>
         {% endif %}
       </section>

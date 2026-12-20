@@ -4103,8 +4103,6 @@ private:
     std::uint64_t automaticPromptGeneration_ = 0;
 };
 
-} // namespace
-
 namespace {
 
 int verifyAudioBackendForInstalledPackage() noexcept {

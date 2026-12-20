@@ -56,6 +56,90 @@ from twobrain_rec_server.public.templates import public_analytics_page_context
 router = APIRouter(tags=["cabinet-web"])
 
 
+async def _ensure_active_referral_link(
+    db: AsyncSession,
+    *,
+    workspace_id,
+    user_id,
+    token_hash: str,
+    now: datetime,
+) -> ReferralLink | None:
+    """Create or renew a user's active referral link automatically without a manual button."""
+    expires_at = now + timedelta(days=REFERRAL_TOKEN_MAX_AGE_DAYS)
+    link_record = await db.scalar(
+        select(ReferralLink)
+        .where(
+            ReferralLink.token_hash == token_hash,
+            ReferralLink.workspace_id == workspace_id,
+            ReferralLink.inviter_user_id == user_id,
+        )
+        .with_for_update()
+    )
+    if link_record is None:
+        values = {
+            "id": uuid4(),
+            "workspace_id": workspace_id,
+            "inviter_user_id": user_id,
+            "token_hash": token_hash,
+            "campaign_version": "referral-v1",
+            "expires_at": expires_at,
+            "state": "active",
+        }
+        if db.get_bind().dialect.name == "postgresql":
+            await db.execute(
+                pg_insert(ReferralLink).values(**values).on_conflict_do_nothing(
+                    index_elements=[ReferralLink.token_hash]
+                )
+            )
+        else:
+            db.add(ReferralLink(**values))
+        await db.commit()
+        await apply_tenant_context(
+            db,
+            WorkspaceAuthContext(workspace_id=workspace_id, user_id=user_id),
+        )
+        return await db.scalar(
+            select(ReferralLink).where(
+                ReferralLink.token_hash == token_hash,
+                ReferralLink.workspace_id == workspace_id,
+                ReferralLink.inviter_user_id == user_id,
+            )
+        )
+    if link_record.expires_at is None:
+        issued_at = link_record.issued_at or expires_at
+        link_record.expires_at = issued_at + timedelta(days=REFERRAL_TOKEN_MAX_AGE_DAYS)
+        if link_record.state != "active":
+            link_record.state = "active"
+        await db.commit()
+        await apply_tenant_context(
+            db,
+            WorkspaceAuthContext(workspace_id=workspace_id, user_id=user_id),
+        )
+        return await db.scalar(
+            select(ReferralLink).where(
+                ReferralLink.token_hash == token_hash,
+                ReferralLink.workspace_id == workspace_id,
+                ReferralLink.inviter_user_id == user_id,
+            )
+        )
+    elif link_record.expires_at <= now or link_record.state != "active":
+        link_record.expires_at = expires_at
+        link_record.state = "active"
+        await db.commit()
+        await apply_tenant_context(
+            db,
+            WorkspaceAuthContext(workspace_id=workspace_id, user_id=user_id),
+        )
+        return await db.scalar(
+            select(ReferralLink).where(
+                ReferralLink.token_hash == token_hash,
+                ReferralLink.workspace_id == workspace_id,
+                ReferralLink.inviter_user_id == user_id,
+            )
+        )
+    return link_record
+
+
 @router.get("/referrals", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/account/referrals", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/desktop/referrals", response_class=HTMLResponse, include_in_schema=False)
@@ -94,14 +178,12 @@ async def referrals_page(
             WorkspaceAuthContext(workspace_id=tenant_scope.workspace_id, user_id=principal.user_id),
         )
         try:
-            link_record = await db.scalar(
-                select(ReferralLink).where(
-                    ReferralLink.token_hash == token_hash,
-                    ReferralLink.workspace_id == tenant_scope.workspace_id,
-                    ReferralLink.inviter_user_id == principal.user_id,
-                    ReferralLink.state == "active",
-                    ReferralLink.expires_at.is_(None) | (ReferralLink.expires_at > datetime.now(UTC)),
-                )
+            link_record = await _ensure_active_referral_link(
+                db,
+                workspace_id=tenant_scope.workspace_id,
+                user_id=principal.user_id,
+                token_hash=token_hash,
+                now=datetime.now(UTC),
             )
             attributions = list(
                 await db.scalars(
@@ -242,45 +324,15 @@ async def issue_referral_link(
     token_hash = referral_token_hash(
         create_referral_token(user_id=principal.user_id, workspace_id=tenant_scope.workspace_id, secret=secret)
     )
-    expires_at = datetime.now(UTC) + timedelta(days=REFERRAL_TOKEN_MAX_AGE_DAYS)
     await apply_tenant_context(db, WorkspaceAuthContext(workspace_id=tenant_scope.workspace_id, user_id=principal.user_id))
     try:
-        link_record = await db.scalar(
-            select(ReferralLink)
-            .where(
-                ReferralLink.token_hash == token_hash,
-                ReferralLink.workspace_id == tenant_scope.workspace_id,
-                ReferralLink.inviter_user_id == principal.user_id,
-            )
-            .with_for_update()
+        await _ensure_active_referral_link(
+            db,
+            workspace_id=tenant_scope.workspace_id,
+            user_id=principal.user_id,
+            token_hash=token_hash,
+            now=datetime.now(UTC),
         )
-        if link_record is None:
-            values = {
-                "id": uuid4(),
-                "workspace_id": tenant_scope.workspace_id,
-                "inviter_user_id": principal.user_id,
-                "token_hash": token_hash,
-                "campaign_version": "referral-v1",
-                "expires_at": expires_at,
-                "state": "active",
-            }
-            if db.get_bind().dialect.name == "postgresql":
-                await db.execute(
-                    pg_insert(ReferralLink).values(**values).on_conflict_do_nothing(
-                        index_elements=[ReferralLink.token_hash]
-                    )
-                )
-            else:
-                db.add(ReferralLink(**values))
-            await db.commit()
-        elif link_record.expires_at is None:
-            issued_at = link_record.issued_at or expires_at
-            link_record.expires_at = issued_at + timedelta(days=REFERRAL_TOKEN_MAX_AGE_DAYS)
-            await db.commit()
-        elif link_record.expires_at <= datetime.now(UTC) or link_record.state != "active":
-            link_record.expires_at = expires_at
-            link_record.state = "active"
-            await db.commit()
     finally:
         await apply_tenant_scope(db, tenant_scope)
     return RedirectResponse(f"{base}?result=issued", status_code=303)

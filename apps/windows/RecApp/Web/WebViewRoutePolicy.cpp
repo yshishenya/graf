@@ -532,8 +532,10 @@ RouteEvaluation WebViewRoutePolicy::evaluate(std::string_view url, bool topLevel
     else if (exactOrChild(path, "/desktop/deletion-report")) result.kind = RouteKind::deletionReport;
     else if (exactOrChild(path, "/desktop/share")) result.kind = RouteKind::share;
     else if (billingRoute(path)) result.kind = RouteKind::billing;
-    else if (exactOrChild(path, "/admin") || exactOrChild(path, "/referrals") ||
-             exactOrChild(path, "/account/referrals")) {
+    else if (path == "/desktop/referrals" || path == "/desktop/referrals/issue" ||
+             path == "/referrals" || path == "/referrals/issue" ||
+             path == "/account/referrals") result.kind = RouteKind::settings;
+    else if (exactOrChild(path, "/admin")) {
         result.decision = RouteDecision::openExternal;
         result.kind = RouteKind::external;
         return result;
@@ -616,6 +618,7 @@ std::string WebViewRoutePolicy::safeRecoveryUrl(std::string_view url, std::strin
     for (const auto exact : {"/desktop/meetings", "/desktop/shared-with-me", "/desktop/notifications", "/notifications",
          "/desktop/deletions", "/desktop/settings", "/desktop/settings/account", "/desktop/settings/recording",
          "/desktop/settings/notifications", "/desktop/settings/integrations/calendar", "/desktop/settings/spaces",
+         "/desktop/referrals", "/referrals",
          "/desktop/account", "/desktop/account/profile", "/desktop/account/security", "/desktop/account/notifications",
          "/desktop/account/fair-use", "/billing", "/billing/plans", "/billing/usage", "/billing/subscription",
          "/billing/payment-method", "/billing/checkout", "/billing/history", "/billing/discounts", "/billing/storage"}) {
