@@ -92,20 +92,19 @@ final class DesktopCabinetBillingHandoffTests: XCTestCase {
         XCTAssertNil(insecurePolicy.sanitizedExternalURL(for: insecureOffer))
     }
 
-    func testReferralMenuRoutesOpenInTheBrowserWithoutCarryingQueryData() throws {
+    func testReferralMenuRoutesStayInsideTheEmbeddedCabinet() throws {
         let policy = DesktopCabinetRoutePolicy(
             baseURL: try XCTUnwrap(URL(string: "https://rec.2brain.dev"))
         )
 
-        for path in ["/referrals", "/account/referrals"] {
+        for path in ["/desktop/referrals", "/desktop/referrals/issue", "/referrals", "/referrals/issue", "/account/referrals"] {
             let url = try XCTUnwrap(URL(string: "https://rec.2brain.dev\(path)"))
             let decision = policy.decision(for: url)
-            XCTAssertEqual(decision.decision, .openExternally, path)
-            XCTAssertEqual(decision.reason, .openBrowserOwnedAccount, path)
-            XCTAssertNil(url.query)
+            XCTAssertEqual(decision.decision, .allow, path)
+            XCTAssertEqual(decision.reason, .allowedSettings, path)
         }
 
-        for path in ["/referrals/extra", "/account/referrals/extra", "/referrals/unsafe/path"] {
+        for path in ["/referrals/extra", "/account/referrals/extra", "/referrals/unsafe/path", "/desktop/referrals/extra"] {
             let decision = policy.decision(for: try XCTUnwrap(URL(string: "https://rec.2brain.dev\(path)")))
             XCTAssertEqual(decision.decision, .blockWithMessage, path)
         }

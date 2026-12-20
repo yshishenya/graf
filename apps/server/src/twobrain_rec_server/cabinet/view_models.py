@@ -1692,7 +1692,7 @@ def settings_category_navigation(
     )
     # These pages live outside the settings tree; the sidebar still lists them as settings sections.
     standalone_hrefs = {
-        "referrals": "/referrals",
+        "referrals": "/desktop/referrals" if embedded else "/referrals",
         "fair-use": "/desktop/account/fair-use" if embedded else "/account/fair-use",
     }
     return tuple(

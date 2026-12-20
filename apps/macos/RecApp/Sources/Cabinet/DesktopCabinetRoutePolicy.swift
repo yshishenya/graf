@@ -568,6 +568,11 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
     }
 
     private func isSettingsRoute(_ components: [String]) -> Bool {
+        if components == ["desktop", "referrals"] || components == ["desktop", "referrals", "issue"] ||
+            components == ["referrals"] || components == ["referrals", "issue"] ||
+            components == ["account", "referrals"] {
+            return true
+        }
         if components.count >= 2,
            components[0] == "desktop",
            components[1] == "account" {
@@ -778,7 +783,7 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
     }
 
     private func isBrowserOwnedAccountRoute(_ components: [String]) -> Bool {
-        components == ["referrals"] || components == ["account", "referrals"]
+        false
     }
 
     private func isNativeCaptureControlRoute(_ components: [String]) -> Bool {

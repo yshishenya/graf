@@ -10584,11 +10584,11 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   }
 }
 
-/* Запись встреч: единая ширина 640px, панель поиска с иконкой лупы и чистый список приложений без обрезки строк */
+/* Запись встреч: единая ширина полотна настроек (860px), две колонки без внутренней прокрутки */
 .recording-rules-intro {
   display: grid;
   gap: 4px;
-  max-width: 640px;
+  max-width: none;
 }
 .recording-rules-subtitle {
   margin: 0;
@@ -10596,12 +10596,14 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 }
 .recording-settings-panel {
   display: grid;
-  gap: 14px;
-  max-width: 640px;
+  gap: 16px;
+  max-width: none;
+  width: 100%;
 }
 .settings-page .recording-bulk-row {
-  max-width: 640px;
-  padding: 12px 14px;
+  max-width: none;
+  width: 100%;
+  padding: 14px 16px;
   border-radius: 10px;
   border: 1px solid var(--line-soft);
   background: var(--surface);
@@ -10612,8 +10614,9 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   align-items: center;
   justify-content: space-between;
   gap: 10px 16px;
-  max-width: 640px;
-  padding-top: 4px;
+  max-width: none;
+  width: 100%;
+  padding-top: 2px;
 }
 .recording-apps-toolbar__title {
   font-size: 13.5px;
@@ -10622,15 +10625,20 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 }
 .recording-apps-toolbar .settings-search {
   margin: 0;
-  width: 264px;
+  width: 300px;
   max-width: 100%;
 }
 .settings-combobox--filter:has(> input[aria-expanded="true"]) .settings-combobox__toggle .ui-icon {
   transform: none;
 }
 .settings-page [data-recording-settings-targets] {
-  max-width: 640px;
-  max-height: 472px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: none;
+  width: 100%;
+  max-height: none;
+  overflow: visible;
+  scrollbar-gutter: auto;
   padding: 0;
   border: 1px solid var(--line-soft);
   border-radius: 10px;
@@ -10638,16 +10646,35 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 }
 .settings-page [data-recording-settings-targets] .settings-control-row {
   max-width: none;
-  min-height: 46px;
-  padding: 5px 14px;
-  grid-template-columns: minmax(0, 1fr) 148px;
-  align-items: center;
-}
-.settings-page [data-recording-settings-targets] .settings-control-row__title {
-  display: inline-flex;
+  min-width: 0;
+  min-height: 48px;
+  padding: 6px 14px;
+  grid-template-columns: minmax(0, 1fr) 136px;
   align-items: center;
   gap: 10px;
+  border-top: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: transparent;
+}
+.settings-page [data-recording-settings-targets] .settings-control-row:nth-child(odd) {
+  border-right: 1px solid var(--line-soft);
+}
+.settings-page [data-recording-settings-targets] .settings-control-row:last-child,
+.settings-page [data-recording-settings-targets] .settings-control-row:nth-last-child(2):nth-child(odd) {
+  border-bottom: 0;
+}
+.settings-page [data-recording-settings-targets] .settings-control-row select {
+  width: 136px;
+}
+.settings-page [data-recording-settings-targets] .settings-control-row__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .settings-page [data-recording-settings-targets] .settings-control-row__title::before {
   content: attr(data-app-initial);
@@ -10670,12 +10697,26 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 .settings-page [data-recording-settings-targets] .settings-control-row[data-rule="never"] .settings-control-row__title {
   color: var(--muted);
 }
+.settings-page [data-recording-settings-targets] .settings-control-row:has(> .settings-control-row__title):hover {
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+@media (max-width: 720px) {
+  .settings-page [data-recording-settings-targets] {
+    grid-template-columns: 1fr;
+  }
+  .settings-page [data-recording-settings-targets] .settings-control-row:nth-child(odd) {
+    border-right: 0;
+  }
+}
 @media (max-width: 540px) {
   .recording-apps-toolbar .settings-search {
     width: 100%;
   }
   .settings-page [data-recording-settings-targets] .settings-control-row {
-    grid-template-columns: minmax(0, 1fr) 136px;
+    grid-template-columns: minmax(0, 1fr) 128px;
+  }
+  .settings-page [data-recording-settings-targets] .settings-control-row select {
+    width: 128px;
   }
 }
 

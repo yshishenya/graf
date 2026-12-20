@@ -138,8 +138,9 @@ def test_account_center_aliases_redirect_to_the_single_account_page(client) -> N
         assert primary_sidebar.group(0).count('aria-current="page"') == 1
         # The two pages that used to be reachable only from the second strip are in the sidebar.
         fair_use = "/desktop/account/fair-use" if path.startswith("/desktop/") else "/account/fair-use"
+        referrals = "/desktop/referrals" if path.startswith("/desktop/") else "/referrals"
         assert f'href="{fair_use}"' in primary_sidebar.group(0)
-        assert 'href="/referrals"' in primary_sidebar.group(0)
+        assert f'href="{referrals}"' in primary_sidebar.group(0)
 
 
 def test_settings_sidebar_is_present_and_calendar_maps_to_parent_category(client) -> None:

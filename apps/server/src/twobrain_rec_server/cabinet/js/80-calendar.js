@@ -48,9 +48,20 @@
           const controller = new AbortController();
           const timeout = window.setTimeout(() => controller.abort(), 10000);
           try {
+            const formData = new FormData(form);
+            const csrfToken = String(
+              formData.get("csrf_token")
+              || document.querySelector("meta[name='csrf-token']")?.getAttribute("content")
+              || ""
+            );
+            const headers = { "Accept": "text/html" };
+            if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
             const response = await fetch(form.action, {
-              method: "POST", body: new FormData(form), credentials: "same-origin", signal: controller.signal,
-              headers: { "Accept": "text/html" },
+              method: "POST",
+              body: new URLSearchParams(formData),
+              credentials: "same-origin",
+              signal: controller.signal,
+              headers,
             });
             if (!response.ok || (response.redirected && !new URL(response.url).pathname.endsWith("/settings/integrations/calendar"))) throw new Error("calendar_sync_failed");
             const result = new DOMParser().parseFromString(await response.text(), "text/html");

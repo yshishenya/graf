@@ -20,7 +20,7 @@
         {% else %}
         <div class="referral-activate-row">
           <p class="muted" role="status">Ссылка еще не активирована для учета приглашений.</p>
-          <form action="/referrals/issue" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<button class="button primary" type="submit">Активировать ссылку</button></form>
+          <form action="{{ referral_issue_action|default('/referrals/issue') }}" method="post">{{ sections.csrf_field(csrf_token|default(None)) }}<button class="button primary" type="submit">Активировать ссылку</button></form>
         </div>
         {% endif %}
       </section>

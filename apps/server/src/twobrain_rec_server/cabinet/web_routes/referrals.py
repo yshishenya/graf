@@ -58,12 +58,14 @@ router = APIRouter(tags=["cabinet-web"])
 
 @router.get("/referrals", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/account/referrals", response_class=HTMLResponse, include_in_schema=False)
+@router.get("/desktop/referrals", response_class=HTMLResponse, include_in_schema=False)
 async def referrals_page(
     request: Request,
     tenant_scope: TenantScope = WebTenantDependency,
     principal: AuthenticatedPrincipal = PrincipalDependency,
     db: AsyncSession | None = WebDbDependency,
 ) -> HTMLResponse:
+    embedded = request.url.path.startswith("/desktop/")
     referral_enabled = bool(request.app.state.settings.billing_checkout_enabled)
     secret_path = getattr(request.app.state.settings, "billing_referral_secret_file", None)
     try:
@@ -167,7 +169,7 @@ async def referrals_page(
     )
     content = _page_shell(
         "Пригласить друзей",
-        embedded=False,
+        embedded=embedded,
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         active_nav="settings",
         settings_active="referrals",
@@ -177,8 +179,10 @@ async def referrals_page(
             "billing_referrals",
             principal=principal,
             tenant_scope=tenant_scope,
+            device_class="desktop_webview" if embedded else "browser",
         ),
         content_template="cabinet/pages/referrals_content.html",
+        referral_issue_action="/desktop/referrals/issue" if embedded else "/referrals/issue",
         referral_link=link,
         referral_token_hash=token_hash,
         referral_issued=link_record is not None,
@@ -198,6 +202,7 @@ async def referrals_page(
 
 
 @router.post("/referrals/issue", response_class=HTMLResponse, include_in_schema=False)
+@router.post("/desktop/referrals/issue", response_class=HTMLResponse, include_in_schema=False)
 async def issue_referral_link(
     request: Request,
     _csrf: None = WebCSRFDependency,
@@ -206,13 +211,14 @@ async def issue_referral_link(
     db: AsyncSession | None = WebDbDependency,
 ) -> RedirectResponse:
     """Persist referral attribution only after an explicit user action."""
+    base = "/desktop/referrals" if request.url.path.startswith("/desktop/") else "/referrals"
     if not request.app.state.settings.billing_checkout_enabled:
-        return RedirectResponse("/referrals?result=unavailable", status_code=303)
+        return RedirectResponse(f"{base}?result=unavailable", status_code=303)
     if db is None:
-        return RedirectResponse("/referrals?result=unavailable", status_code=303)
+        return RedirectResponse(f"{base}?result=unavailable", status_code=303)
     sessionmaker = getattr(request.app.state, "db_sessionmaker", None)
     if sessionmaker is None:
-        return RedirectResponse("/referrals?result=unavailable", status_code=303)
+        return RedirectResponse(f"{base}?result=unavailable", status_code=303)
     retry_after = await enforce_auth_rate_limits(
         None,
         workspace_id=tenant_scope.workspace_id,
@@ -232,7 +238,7 @@ async def issue_referral_link(
         secret = ""
     workspace = await db.scalar(select(Workspace).where(Workspace.id == tenant_scope.workspace_id))
     if not secret or workspace is None or workspace.kind != "personal" or workspace.owner_user_id != principal.user_id:
-        return RedirectResponse("/referrals?result=unavailable", status_code=303)
+        return RedirectResponse(f"{base}?result=unavailable", status_code=303)
     token_hash = referral_token_hash(
         create_referral_token(user_id=principal.user_id, workspace_id=tenant_scope.workspace_id, secret=secret)
     )
@@ -277,7 +283,7 @@ async def issue_referral_link(
             await db.commit()
     finally:
         await apply_tenant_scope(db, tenant_scope)
-    return RedirectResponse("/referrals?result=issued", status_code=303)
+    return RedirectResponse(f"{base}?result=issued", status_code=303)
 
 
 def _referral_landing_html(

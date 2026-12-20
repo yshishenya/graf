@@ -281,7 +281,7 @@ def test_settings_navigation_groups_have_one_canonical_home() -> None:
         "Приложение",
     ]
     assert items[0].href == "/desktop/settings/account"
-    assert items[1].href == "/referrals"
+    assert items[1].href == "/desktop/referrals"
     assert items[2].href == "/billing"
     assert items[8].href == "/desktop/account/fair-use"
 
