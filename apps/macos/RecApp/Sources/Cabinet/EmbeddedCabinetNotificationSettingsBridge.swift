@@ -85,7 +85,7 @@ final class EmbeddedCabinetNotificationSettingsBridge: NSObject, @preconcurrency
         case "set":
             keys.formUnion(["field", "value"])
             switch (request.field, request.value) {
-            case ("reminders", .bool), ("showTitles", .bool), ("sound", .bool), ("quiet", .bool): break
+            case ("reminders", .bool), ("showTitles", .bool), ("showShortRecordings", .bool), ("showSummaryReady", .bool), ("sound", .bool), ("quiet", .bool): break
             case ("offsetMinutes", .minutes(let minutes)) where [0, 1, 5].contains(minutes): break
             default: return nil
             }
@@ -107,6 +107,8 @@ final class EmbeddedCabinetNotificationSettingsBridge: NSObject, @preconcurrency
             switch (request.field, request.value) {
             case ("reminders", .bool(let flag)): value.reminders = flag
             case ("showTitles", .bool(let flag)): value.showTitles = flag
+            case ("showShortRecordings", .bool(let flag)): value.showShortRecordings = flag
+            case ("showSummaryReady", .bool(let flag)): value.showSummaryReady = flag
             case ("sound", .bool(let flag)): value.sound = flag
             case ("quiet", .bool(let flag)): value.quiet = flag
             case ("offsetMinutes", .minutes(let minutes)) where [0, 1, 5].contains(minutes): value.offsetMinutes = minutes
@@ -132,7 +134,7 @@ final class EmbeddedCabinetNotificationSettingsBridge: NSObject, @preconcurrency
     private func snapshot(error: String? = nil) -> [String: Any] {
         let value = presenter.preferences
         var result: [String: Any] = ["version": 2,
-            "preferences": ["reminders": value.reminders, "offsetMinutes": value.offsetMinutes, "showTitles": value.showTitles, "sound": value.sound, "quiet": value.quiet],
+            "preferences": ["reminders": value.reminders, "offsetMinutes": value.offsetMinutes, "showTitles": value.showTitles, "showShortRecordings": value.showShortRecordings, "showSummaryReady": value.showSummaryReady, "sound": value.sound, "quiet": value.quiet],
             "canEdit": presenter.canEdit, "message": presenter.message]
         if let error { result["error"] = error }
         return result

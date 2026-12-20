@@ -132,7 +132,7 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
                 return current() && result
             }
             p.updateCalendar(f.calendar([event]))
-            let title = joinAndRecord ? "Подключиться и начать запись" : "Подключиться"
+            let title = joinAndRecord ? "Открыть и записать" : "Открыть"
             let button = try XCTUnwrap(notificationButtons(p.card.window?.contentView).first { $0.title == title })
             let deadline = p.card.deadline
             button.performClick(nil); button.performClick(nil)
@@ -151,7 +151,7 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
             XCTAssertTrue(p.card.presentedContent?.accessibilitySummary.contains("Не удалось") == true)
             XCTAssertTrue(f.actions.isEmpty)
             let retry = try XCTUnwrap(notificationButtons(p.card.window?.contentView).first {
-                $0.title == (joinAndRecord ? title : "Повторить подключение")
+                $0.title == (joinAndRecord ? title : "Повторить")
             })
             retry.performClick(nil)
             for _ in 0..<100 where pending == nil { await Task.yield() }
@@ -179,7 +179,7 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
                 }, isCurrent: current, open: { _ in handoffs += 1; return true })
             }
             p.updateCalendar(f.calendar([event]))
-            let button = try XCTUnwrap(notificationButtons(p.card.window?.contentView).first { $0.title == "Подключиться и начать запись" })
+            let button = try XCTUnwrap(notificationButtons(p.card.window?.contentView).first { $0.title == "Открыть и записать" })
             button.performClick(nil)
             for _ in 0..<100 where pending == nil { await Task.yield() }
             XCTAssertNotNil(pending)
@@ -200,7 +200,7 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
     }
 
     func testF277RetainedCalendarActionsAreSingleUseAndRejectStaleButtons() async throws {
-        for title in ["Подключиться", "Подключиться и начать запись", "Начать запись"] {
+        for title in ["Открыть", "Открыть и записать", "Начать запись"] {
             for invalidation in ["none", "deadline", "context", "link"] {
                 let f = try notificationFixture(self)
                 let p = f.presenter()
@@ -226,7 +226,7 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
                 if invalidation != "link" {
                     XCTAssertTrue(p.calendarEvents.isEmpty, "Retained data must be released after action or expiry")
                 }
-                XCTAssertEqual(f.actions, invalidation == "none" && title != "Подключиться" ? [.start] : [])
+                XCTAssertEqual(f.actions, invalidation == "none" && title != "Открыть" ? [.start] : [])
                 XCTAssertEqual(f.openedEventIDs, invalidation == "none" && title != "Начать запись" ? [event.eventId] : [])
                 XCTAssertFalse(p.card.isVisible)
             }
@@ -409,95 +409,6 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
         restored.updateCalendar(f.calendar([event]))
         XCTAssertNil(restored.card.presentedContent)
         XCTAssertEqual(f.sounds, 1)
-    }
-
-    func testF277MeetingClaimDeliveredLegacyStableAndStartAliasPreventPopup() throws {
-        for includesStart in [false, true] {
-            for hasPastReservation in [false, true] {
-                let f = try notificationFixture(self)
-                let event = f.event(start: f.now.addingTimeInterval(60))
-                let digest = f.legacyMeetingDigest(event, includesStart: includesStart)
-                f.seedLegacyMeetingClaim(digest,
-                    scheduledFor: hasPastReservation ? f.now.addingTimeInterval(-1) : nil)
-                var prefs = DesktopNotificationPreferences(); prefs.sound = true
-                try f.store.save(prefs, owner: "owner")
-                let restored = f.presenter(restoredStore: true)
-                defer { restored.dismissAllCards() }
-                restored.updateCalendar(f.calendar([event]))
-                XCTAssertNil(restored.card.presentedContent,
-                             "Delivered legacy claim must suppress before showing; includesStart=\(includesStart)")
-                XCTAssertEqual(f.sounds, 0)
-                restored.dismissAllCards()
-                let second = f.presenter(restoredStore: true)
-                defer { second.dismissAllCards() }
-                second.updateCalendar(f.calendar([event]))
-                XCTAssertNil(second.card.presentedContent, "One-way migration must survive another restart")
-                XCTAssertEqual(f.sounds, 0)
-            }
-        }
-    }
-
-    func testF277MeetingClaimCancelledFutureReservationRemainsEligibleAfterItsOldDueTime() throws {
-        let f = try notificationFixture(self)
-        let retiredAt = f.now
-        let event = f.event(start: retiredAt.addingTimeInterval(60))
-        let oldDue = event.startsAt // Previous offset zero; current setting is one minute.
-        for includesStart in [false, true] {
-            f.seedLegacyMeetingClaim(f.legacyMeetingDigest(event, includesStart: includesStart), scheduledFor: oldDue)
-        }
-        var prefs = DesktopNotificationPreferences(); prefs.sound = true
-        try f.store.save(prefs, owner: "owner")
-        // First upgrade retires OS scheduling, but the calendar arrives later.
-        let initial = f.presenter()
-        initial.dismissAllCards()
-        f.now = retiredAt.addingTimeInterval(70)
-        let restored = f.presenter(restoredStore: true)
-        defer { restored.dismissAllCards() }
-        restored.updateCalendar(f.calendar([event]))
-        XCTAssertEqual(restored.card.presentedContent?.identifier, "graf.card.meeting",
-                       "Compare reservation due with retirement time, not delayed calendar arrival")
-        XCTAssertEqual(f.sounds, 1)
-        f.now = retiredAt.addingTimeInterval(120)
-        restored.reconcileCard(now: f.now)
-        XCTAssertNil(restored.card.presentedContent, "Migration cannot reset the absolute deadline")
-    }
-
-    func testF277MeetingClaimDeliveredAliasDominatesFutureReservationForOtherAlias() throws {
-        let f = try notificationFixture(self)
-        let event = f.event(start: f.now.addingTimeInterval(60))
-        f.seedLegacyMeetingClaim(f.legacyMeetingDigest(event, includesStart: false),
-                                 scheduledFor: event.startsAt)
-        f.seedLegacyMeetingClaim(f.legacyMeetingDigest(event, includesStart: true), scheduledFor: nil)
-        let restored = f.presenter()
-        defer { restored.dismissAllCards() }
-        restored.updateCalendar(f.calendar([event]))
-        XCTAssertNil(restored.card.presentedContent,
-                     "A future reservation cannot override another consumed legacy key")
-        XCTAssertEqual(f.sounds, 0)
-    }
-
-    func testMeetingMigrationCutoverPrecedesDelayedOwnerAndCalendar() throws {
-        let f = try notificationFixture(self)
-        let event = f.event(start: f.now.addingTimeInterval(60))
-        f.seedLegacyMeetingClaim(f.legacyMeetingDigest(event, includesStart: false), scheduledFor: event.startsAt)
-        let p = f.presenter(user: "", workspace: "")
-        defer { p.dismissAllCards() }
-        f.now = f.now.addingTimeInterval(70)
-        p.updateContext(user: "owner", workspace: "workspace")
-        p.updateCalendar(f.calendar([event]))
-        XCTAssertEqual(p.card.presentedContent?.identifier, "graf.card.meeting",
-                       "Use initialization/OS-retirement time, not the first confirmed owner")
-    }
-
-    func testF277MeetingClaimReservationDueExactlyAtRetirementIsAlreadyConsumed() throws {
-        let f = try notificationFixture(self)
-        let event = f.event(start: f.now.addingTimeInterval(60))
-        f.seedLegacyMeetingClaim(f.legacyMeetingDigest(event, includesStart: false), scheduledFor: f.now)
-        let p = f.presenter()
-        defer { p.dismissAllCards() }
-        p.updateCalendar(f.calendar([event]))
-        XCTAssertNil(p.card.presentedContent, "Only scheduledFor strictly after retirement is an unused reservation")
-        XCTAssertEqual(f.sounds, 0)
     }
 
     func testF277MeetingClaimContextIsolationAndReturnToOriginalContext() throws {
@@ -935,6 +846,212 @@ final class DesktopLocalNotificationDeliveryTests: XCTestCase {
         XCTAssertEqual(starts, 0); XCTAssertEqual(cancelled, 1)
         XCTAssertNil(p.card.presentedContent); XCTAssertTrue(p.history.isEmpty)
     }
+
+    func testDeletingRecordingDoesNotTriggerLocalAttentionIncident() throws {
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+
+        // Benign server deletion states suppress the transient attention card.
+        for state in ["requested", "deleting", "active_purge_complete", "pending_backup_expiry", "complete", "deleted", "purged"] {
+            var item = custodyFixtureQueueItem(id: "del-\(state)", state: .uploaded, updatedAt: now)
+            item.serverTruth.deletionState = state
+            var snap = DesktopControlSnapshot(); snap.uploadItems = [item]
+            XCTAssertTrue(DesktopLocalNotificationIncident.incidents(in: snap, now: now).isEmpty, state)
+        }
+
+        // Confirmed deletion with nil deletionState suppresses when no local purge/upload failure exists.
+        var confirmed = custodyFixtureQueueItem(id: "del-conf", state: .uploaded, updatedAt: now)
+        confirmed.serverTruth.deletionState = nil
+        confirmed.syncConflictState = .serverMeetingDeleted
+        var confSnap = DesktopControlSnapshot(); confSnap.uploadItems = [confirmed]
+        XCTAssertTrue(DesktopLocalNotificationIncident.incidents(in: confSnap, now: now).isEmpty)
+
+        // Open deletion operations suppress attention alerts while serverTruth.deletionState is nil or "none".
+        let scope = try RecordingDeletionScope(
+            serverOrigin: "https://example.test", workspaceID: "ws-1", actorUserID: "user-1"
+        )
+        let baseOp = try RecordingDeletionOperation(
+            scope: scope, target: .ownOrigin("del-op-dir"), requestedAt: now.addingTimeInterval(-10)
+        )
+        for deletionState in [String?.none, "none"] {
+            for phase in [RecordingDeletionPhase.queued, .sending, .resolving] {
+                var item = custodyFixtureQueueItem(id: "op-\(phase.rawValue)", state: .uploaded, updatedAt: now)
+                item.syncConflictState = .authRequired
+                item.serverTruth.deletionState = deletionState
+                item.deletionOperation = baseOp.applying(phase, at: now)
+                var snap = DesktopControlSnapshot(); snap.uploadItems = [item]
+                XCTAssertTrue(DesktopLocalNotificationIncident.incidents(in: snap, now: now).isEmpty, "\(phase.rawValue)/\(deletionState ?? "nil")")
+            }
+            var rejected = custodyFixtureQueueItem(id: "op-rejected", state: .uploaded, updatedAt: now)
+            rejected.syncConflictState = .authRequired
+            rejected.serverTruth.deletionState = deletionState
+            rejected.deletionOperation = baseOp.applying(.rejected, at: now)
+            var rejectedSnap = DesktopControlSnapshot(); rejectedSnap.uploadItems = [rejected]
+            XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: rejectedSnap, now: now).map(\.sessionID), [rejected.sessionId])
+        }
+        var serverFailedWithOp = custodyFixtureQueueItem(id: "op-srv-fail", state: .uploaded, updatedAt: now)
+        serverFailedWithOp.syncConflictState = .authRequired
+        serverFailedWithOp.serverTruth.deletionState = "terminal_failed"
+        serverFailedWithOp.deletionOperation = baseOp.applying(.queued, at: now)
+        var serverFailedSnap = DesktopControlSnapshot(); serverFailedSnap.uploadItems = [serverFailedWithOp]
+        XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: serverFailedSnap, now: now).map(\.sessionID), [serverFailedWithOp.sessionId])
+
+        // Rejected local deletion operation must still alert even if serverTruth.deletionState is benign.
+        var rejectedAfterRequested = custodyFixtureQueueItem(id: "op-rej-req", state: .uploaded, updatedAt: now)
+        rejectedAfterRequested.syncConflictState = .authRequired
+        rejectedAfterRequested.serverTruth.deletionState = "requested"
+        rejectedAfterRequested.deletionOperation = baseOp.applying(.rejected, at: now)
+        var rejReqSnap = DesktopControlSnapshot(); rejReqSnap.uploadItems = [rejectedAfterRequested]
+        XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: rejReqSnap, now: now).map(\.sessionID), [rejectedAfterRequested.sessionId])
+
+        // Failed, blocked, unverified, empty, or unknown deletion states must still alert.
+        for state in ["retryable_failed", "terminal_failed", "policy_blocked", "post_egress_limit", "local_purge_unverified", "unknown", "", "future_deletion_state"] {
+            var item = custodyFixtureQueueItem(id: "bad-\(state)", state: .uploaded, updatedAt: now)
+            item.serverTruth.deletionState = state
+            var snap = DesktopControlSnapshot(); snap.uploadItems = [item]
+            XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: snap, now: now).map(\.sessionID), [item.sessionId], state)
+        }
+
+        // Local purge failures or terminal .failed state must still alert even during benign server deletion.
+        for reason in ["local_purge_unverified", "local_purge_failed", "local_artifacts_still_present"] {
+            var item = custodyFixtureQueueItem(id: "purge-\(reason)", state: .uploaded, updatedAt: now)
+            item.serverTruth.deletionState = "active_purge_complete"
+            item.failureReason = reason
+            var snap = DesktopControlSnapshot(); snap.uploadItems = [item]
+            XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: snap, now: now).map(\.sessionID), [item.sessionId], reason)
+        }
+
+        var failedDuringDelete = custodyFixtureQueueItem(id: "fail-del", state: .failed, updatedAt: now)
+        failedDuringDelete.serverTruth.deletionState = "requested"
+        var failedDelSnap = DesktopControlSnapshot(); failedDelSnap.uploadItems = [failedDuringDelete]
+        XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: failedDelSnap, now: now).map(\.sessionID), [failedDuringDelete.sessionId])
+
+        // deletionState = nil / "none" with real upload failure still alerts.
+        for nilOrNone in [String?.none, "none"] {
+            var realFailure = custodyFixtureQueueItem(id: "real-fail", state: .failed, updatedAt: now)
+            realFailure.serverTruth.deletionState = nilOrNone
+            var failSnap = DesktopControlSnapshot(); failSnap.uploadItems = [realFailure]
+            XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: failSnap, now: now).map(\.sessionID), [realFailure.sessionId])
+        }
+
+        // Unrelated failing row in the same session is NOT hidden by a deleting sibling row.
+        var deletingSibling = custodyFixtureQueueItem(id: "sib-del", state: .uploaded, updatedAt: now)
+        deletingSibling.serverTruth.deletionState = "requested"
+        var failingSibling = custodyFixtureQueueItem(id: "sib-fail", state: .failed, updatedAt: now)
+        failingSibling.sessionId = deletingSibling.sessionId
+        failingSibling.serverTruth.deletionState = "none"
+        var sibSnap = DesktopControlSnapshot(); sibSnap.uploadItems = [deletingSibling, failingSibling]
+        XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: sibSnap, now: now).map(\.sessionID), [deletingSibling.sessionId])
+
+        // Active capture blocker is never suppressed.
+        var requested = custodyFixtureQueueItem(id: "del-req", state: .uploaded, updatedAt: now)
+        requested.serverTruth.deletionState = "requested"
+        var blockedSnap = DesktopControlSnapshot()
+        blockedSnap.uploadItems = [requested]
+        blockedSnap.session = CaptureSession(id: requested.sessionId, mode: .audioRecording, state: .active,
+            sourceAppEligibility: .eligible, policySnapshotRef: "policy", triggerEvidence: [:],
+            visibleIndicatorState: .active, stopActionAvailable: true,
+            bufferSummaryId: nil, startedAt: now, stoppedAt: nil)
+        blockedSnap.blocker = "mic_denied"
+        XCTAssertEqual(DesktopLocalNotificationIncident.incidents(in: blockedSnap, now: now).map(\.sessionID), [requested.sessionId])
+    }
+
+    func testFailedCardPresentationRetainsPendingShortAndProblemForLaterRetry() async throws {
+        let f = try notificationFixture(self)
+        let defaultScreen = NotificationCardScreen(id: 1, frame: NSRect(x: 0, y: 0, width: 1440, height: 900),
+            visibleFrame: NSRect(x: 0, y: 0, width: 1440, height: 875), isMain: true)
+        var availableScreens: [NotificationCardScreen] = []
+        var environment = NotificationCardEnvironment()
+        environment.now = { f.now }
+        environment.automaticallyTicks = false
+        environment.announce = { _, _ in }
+        environment.screens = { availableScreens }
+        let p = DesktopNotificationPresenter(store: f.store, model: f.model, clock: { f.now },
+            playSound: { f.sounds += 1 },
+            card: DesktopNotificationCardPresenter(environment: environment))
+        defer { p.dismissAllCards() }
+        p.updateContext(user: "owner", workspace: "workspace")
+
+        XCTAssertFalse(p.presentShortRecording())
+        availableScreens = [defaultScreen]
+        p.reconcileCard(now: f.now)
+        XCTAssertEqual(p.card.presentedContent, .shortRecording)
+        try notificationClose(p)
+
+        availableScreens = []
+        let item = f.item(); f.bind(item)
+        await p.updateSnapshot(f.snapshot([item]))?.value
+        XCTAssertNil(p.card.presentedContent)
+        availableScreens = [defaultScreen]
+        p.reconcileCard(now: f.now)
+        guard case let .problem(_, _, _, sessionID) = p.card.presentedContent else {
+            return XCTFail("Pending problem must retry when a screen becomes available")
+        }
+        XCTAssertEqual(sessionID, item.sessionId)
+    }
+
+    func testSummaryReadyAndFailedStayQueuedWhilePresentationBlocked() async throws {
+        let f = try notificationFixture(self)
+        let p = f.presenter()
+        defer { p.dismissAllCards() }
+
+        var ready = f.item(id: "sum-ready-lock", state: .uploaded)
+        ready.serverTruth.summaryStatus = "generating"
+        f.bind(ready)
+        await p.updateSnapshot(f.snapshot([ready]))?.value
+        XCTAssertNil(p.card.presentedContent)
+
+        p.setPresentationBlocked(.lock, blocked: true)
+        ready.serverTruth.summaryStatus = "available"
+        await p.updateSnapshot(f.snapshot([ready]))?.value
+        // Chained transient block (.lock -> .screens) must not drop unexpired pending summary cards.
+        p.setPresentationBlocked(.screens, blocked: true)
+        XCTAssertNil(p.card.presentedContent)
+
+        f.now = f.now.addingTimeInterval(60)
+        p.setPresentationBlocked(.lock, blocked: false)
+        p.setPresentationBlocked(.screens, blocked: false)
+        p.reconcileCard(now: f.now)
+        guard case let .summaryReady(_, sessionID) = p.card.presentedContent else {
+            return XCTFail("Summary ready notice must display once presentation resumes within 5 minutes")
+        }
+        XCTAssertEqual(sessionID, ready.sessionId)
+        try notificationClose(p)
+
+        // Duplicate rows for one sessionID: canonical selection keeps uploaded row with non-nil summaryStatus.
+        var dupOther = f.item(id: "dup-other", state: .uploading)
+        dupOther.sessionId = "dup-summary-session"
+        dupOther.serverTruth.summaryStatus = nil
+        var dupUploaded = f.item(id: "dup-uploaded", state: .uploaded)
+        dupUploaded.sessionId = "dup-summary-session"
+        dupUploaded.serverTruth.summaryStatus = "generating"
+        f.bind(dupUploaded)
+        await p.updateSnapshot(f.snapshot([dupOther, dupUploaded]))?.value
+        dupUploaded.serverTruth.summaryStatus = "available"
+        await p.updateSnapshot(f.snapshot([dupOther, dupUploaded]))?.value
+        guard case let .summaryReady(_, dupSessionID) = p.card.presentedContent else {
+            return XCTFail("Canonical selection must retain uploaded row with summaryStatus across duplicate rows")
+        }
+        XCTAssertEqual(dupSessionID, "dup-summary-session")
+        try notificationClose(p)
+
+        var failed = f.item(id: "sum-fail-lock", state: .uploaded)
+        failed.serverTruth.summaryStatus = "generating"
+        f.bind(failed)
+        await p.updateSnapshot(f.snapshot([failed]))?.value
+
+        p.setPresentationBlocked(.lock, blocked: true)
+        failed.serverTruth.summaryStatus = "failed"
+        await p.updateSnapshot(f.snapshot([failed]))?.value
+        XCTAssertNil(p.card.presentedContent)
+
+        f.now = f.now.addingTimeInterval(60)
+        p.setPresentationBlocked(.lock, blocked: false)
+        p.reconcileCard(now: f.now)
+        guard case let .problem(_, _, _, failedSessionID) = p.card.presentedContent else {
+            return XCTFail("Summary failure notice must display once presentation resumes within 5 minutes")
+        }
+        XCTAssertEqual(failedSessionID, failed.sessionId)
+    }
 }
 
 @MainActor
@@ -1007,24 +1124,6 @@ final class NotificationTestFixture {
             card: DesktopNotificationCardPresenter(environment: environment))
         result.updateContext(user: user, workspace: workspace)
         return result
-    }
-    func legacyMeetingDigest(_ event: DesktopCalendarPromptEvent, includesStart: Bool) -> String {
-        let raw = "owner:workspace:" + event.eventId
-            + (includesStart ? ":" + String(event.startsAt.timeIntervalSince1970) : "")
-        let identifier = "graf.local.reminder." + DesktopNotificationPreferencesStore.digest(raw)
-        return DesktopNotificationPreferencesStore.digest(identifier)
-    }
-    func seedLegacyMeetingClaim(_ digest: String, scheduledFor: Date?) {
-        let root = "graf.notifications." + DesktopNotificationPreferencesStore.digest("owner")
-        var attempts = defaults.dictionary(forKey: root + ".attempts") ?? [:]
-        attempts[digest] = Date.distantFuture.timeIntervalSince1970
-        defaults.set(attempts, forKey: root + ".attempts")
-        if let scheduledFor {
-            var reservations = defaults.dictionary(forKey: root + ".attempts.reservations") ?? [:]
-            reservations[digest] = ["expires": Date.distantFuture.timeIntervalSince1970,
-                                    "scheduledFor": scheduledFor.timeIntervalSince1970]
-            defaults.set(reservations, forKey: root + ".attempts.reservations")
-        }
     }
     func prompt(_ p: DesktopNotificationPresenter) -> Bool {
         p.presentRecordingPrompt(displayName: "Zoom",

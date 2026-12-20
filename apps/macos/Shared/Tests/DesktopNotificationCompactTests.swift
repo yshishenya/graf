@@ -191,12 +191,13 @@ final class F277CardFixture {
 
 @MainActor
 final class DesktopNotificationCompactTests: XCTestCase {
-    func testFiveFamiliesHave380PointVisibleWidthAnd12PointCorners() throws {
+    func testFiveFamiliesHave380PointVisibleWidthAnd16PointCorners() throws {
         try F277CardTestSupport.requireScreen()
         let contents: [DesktopNotificationCardContent] = [
             .meeting(title: "Встреча", startText: "Начало в 10:00", hasJoinLink: true),
             F277CardTestSupport.prompt(),
             .problem(title: "Нужна проверка", message: "Откройте запись", actionTitle: "Открыть запись", sessionID: "synthetic"),
+            .summaryReady(title: "Синк команды", sessionID: "synthetic"),
             F277CardTestSupport.shortRecording,
             .preview(title: "Проверка", message: "Проверочное сообщение")
         ]
@@ -206,21 +207,31 @@ final class DesktopNotificationCompactTests: XCTestCase {
             presenter.present(content, onAction: { _ in })
             let (_, card) = try F277CardTestSupport.fitted(presenter)
             XCTAssertEqual(card.bounds.width, 380, accuracy: 0.5, content.identifier)
-            XCTAssertEqual(try XCTUnwrap(card.layer).cornerRadius, 12, accuracy: 0.5)
+            // Krisp 3.20.9 floating notification card corner radius.
+            XCTAssertEqual(try XCTUnwrap(card.layer).cornerRadius, 16, accuracy: 0.5)
         }
     }
 
-    func testShortRecordingHasOneFixedMessageNoActionsAndCompactHeight() throws {
+    func testShortRecordingUsesKrispHorizontalBandWithGhostHideButton() throws {
         try F277CardTestSupport.requireScreen()
         let presenter = DesktopNotificationCardPresenter()
         defer { presenter.dismiss() }
         presenter.present(F277CardTestSupport.shortRecording, onAction: { _ in })
         let (view, card) = try F277CardTestSupport.fitted(presenter)
-        XCTAssertEqual(F277CardTestSupport.labels(view).map(\.stringValue),
-                       ["Запись не сохранена — короче 30 секунд"])
-        XCTAssertTrue(F277CardTestSupport.actions(view).isEmpty)
-        XCTAssertGreaterThanOrEqual(card.bounds.height, 44)
-        XCTAssertLessThanOrEqual(card.bounds.height, 52)
+        let labels = F277CardTestSupport.labels(view)
+        XCTAssertEqual(labels.map(\.stringValue),
+                       ["Запись не сохранена", "Записи короче 30 секунд не сохраняются."])
+        let actions = F277CardTestSupport.actions(view)
+        XCTAssertEqual(actions.count, 1)
+        XCTAssertEqual(actions[0].title, "Не показывать")
+        XCTAssertTrue(actions[0].isGhost)
+        let buttonFrame = actions[0].convert(actions[0].bounds, to: card)
+        let titleFrame = labels[0].convert(labels[0].bounds, to: card)
+        // Right-aligned vertically centered beside the copy at standard scale.
+        XCTAssertGreaterThan(buttonFrame.minX, titleFrame.maxX)
+        XCTAssertEqual(buttonFrame.midY, card.bounds.midY, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(card.bounds.height, 60)
+        XCTAssertLessThanOrEqual(card.bounds.height, 92)
     }
 
     func testAbsentTitleDoesNotLeaveAnEmptyLabelOrReservedRow() throws {
@@ -250,7 +261,8 @@ final class DesktopNotificationCompactTests: XCTestCase {
         XCTAssertEqual(closeFrame.midY, card.isFlipped ? card.bounds.minY : card.bounds.maxY, accuracy: 1)
         let title = try XCTUnwrap(F277CardTestSupport.labels(view).first { $0.stringValue == "Проверка" })
         let textFrame = title.convert(title.bounds, to: card)
-        XCTAssertLessThanOrEqual(textFrame.minX, 12 + 18 + 8 + 1)
+        // 12pt outer padding + 28pt tinted icon tile + 10pt gap + 1pt tolerance.
+        XCTAssertLessThanOrEqual(textFrame.minX, 12 + 28 + 10 + 1)
         XCTAssertFalse(closeFrame.intersects(textFrame))
     }
 
@@ -330,6 +342,113 @@ final class DesktopNotificationCompactTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(F277CardTestSupport.verticalInterval(checkbox, in: card).top, labelBottom + 7)
             let scroll = try XCTUnwrap(F277CardTestSupport.descendants(view).compactMap { $0 as? NSScrollView }.first)
             XCTAssertFalse(scroll.hasVerticalScroller, "Обычный экран должен вместить обе строки без прокрутки")
+        }
+    }
+
+    func testCountdownProgressBarIsPromptOnlyDecorativeAndFreezesOnHold() throws {
+        try F277CardTestSupport.requireScreen()
+        let fixture = F277CardFixture()
+        let presenter = fixture.presenter()
+        defer { presenter.dismiss() }
+        let nonPrompt: [DesktopNotificationCardContent] = [
+            .meeting(title: "Встреча", startText: "Начало в 10:00", hasJoinLink: true),
+            .problem(title: "Нужна проверка", message: "Откройте запись", actionTitle: "Открыть запись", sessionID: "synthetic"),
+            .summaryReady(title: "Синк команды", sessionID: "synthetic"),
+            F277CardTestSupport.shortRecording,
+            .preview(title: "Проверка", message: "Проверочное сообщение")
+        ]
+        for content in nonPrompt {
+            XCTAssertTrue(presenter.present(content, onAction: { _ in }))
+            let (_, card) = try F277CardTestSupport.fitted(presenter)
+            XCTAssertFalse(card.isProgressVisible, content.identifier)
+            XCTAssertNil(presenter.countdownProgress, content.identifier)
+        }
+        XCTAssertTrue(presenter.present(F277CardTestSupport.prompt(), onAction: { _ in }))
+        let (promptView, card) = try F277CardTestSupport.fitted(presenter)
+        let pillLabel = try XCTUnwrap(F277CardTestSupport.descendants(promptView).compactMap { $0 as? NSTextField }
+            .first { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue.hasSuffix(" с") })
+        XCTAssertFalse(pillLabel.isAccessibilityElement())
+        XCTAssertEqual(pillLabel.stringValue, "8 с")
+        XCTAssertTrue(card.isProgressVisible)
+        XCTAssertEqual(card.progressBarView.bounds.height, 3, accuracy: 0.1)
+        let barFrame = card.progressBarView.convert(card.progressBarView.bounds, to: card)
+        XCTAssertEqual(barFrame.minX, 14, accuracy: 0.5)
+        XCTAssertEqual(barFrame.width, card.bounds.width - 28, accuracy: 0.5)
+        XCTAssertEqual(barFrame.minY, card.bounds.height - 9, accuracy: 0.5)
+        XCTAssertFalse(card.progressBarView.isAccessibilityElement())
+        XCTAssertFalse(card.progressFillView.isAccessibilityElement())
+        XCTAssertNil(card.progressBarView.hitTest(NSPoint(x: 10, y: 1.5)))
+        XCTAssertEqual(try XCTUnwrap(presenter.countdownProgress), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(card.countdownFraction), 1.0, accuracy: 0.001)
+        let fullWidth = card.progressBarView.bounds.width
+        XCTAssertEqual(card.progressFillView.bounds.width, fullWidth, accuracy: 0.5)
+
+        // Tick 1s at a time: gaps > 2.5s are invalidated as sleep/lock on recording prompts.
+        for _ in 1...3 {
+            fixture.now.addTimeInterval(1)
+            presenter.refresh()
+        }
+        XCTAssertEqual(try XCTUnwrap(presenter.countdownProgress), 5.0 / 8.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(card.countdownFraction), 5.0 / 8.0, accuracy: 0.001)
+        XCTAssertEqual(card.progressFillView.bounds.width, fullWidth * (5.0 / 8.0), accuracy: 0.5)
+
+        presenter.setHovered(true)
+        XCTAssertEqual(pillLabel.stringValue, "⏸ 8 с")
+        for _ in 1...60 {
+            fixture.now.addTimeInterval(1)
+            presenter.refresh()
+        }
+        XCTAssertEqual(try XCTUnwrap(presenter.countdownProgress), 5.0 / 8.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(card.countdownFraction), 5.0 / 8.0, accuracy: 0.001)
+        XCTAssertEqual(card.progressFillView.bounds.width, fullWidth * (5.0 / 8.0), accuracy: 0.5)
+
+        presenter.setHovered(false)
+        XCTAssertEqual(pillLabel.stringValue, "8 с")
+        for _ in 1...2 {
+            fixture.now.addTimeInterval(1)
+            presenter.refresh()
+        }
+        XCTAssertEqual(try XCTUnwrap(presenter.countdownProgress), 3.0 / 8.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(card.countdownFraction), 3.0 / 8.0, accuracy: 0.001)
+        XCTAssertEqual(card.progressFillView.bounds.width, fullWidth * (3.0 / 8.0), accuracy: 0.5)
+    }
+
+    func testMeetingAccentStripeIsMeetingOnlyDecorativeAndClearOfControls() throws {
+        try F277CardTestSupport.requireScreen()
+        let fixture = F277CardFixture()
+        let presenter = fixture.presenter()
+        defer { presenter.dismiss() }
+        let nonMeeting: [DesktopNotificationCardContent] = [
+            F277CardTestSupport.prompt(),
+            .problem(title: "Нужна проверка", message: "Откройте запись", actionTitle: "Открыть запись", sessionID: "synthetic"),
+            F277CardTestSupport.shortRecording,
+            .preview(title: "Проверка", message: "Проверочное сообщение")
+        ]
+        for content in nonMeeting {
+            XCTAssertTrue(presenter.present(content, onAction: { _ in }))
+            let (_, card) = try F277CardTestSupport.fitted(presenter)
+            XCTAssertFalse(card.isMeetingAccentVisible, content.identifier)
+        }
+        for scale in [CGFloat(1), CGFloat(1.6)] {
+            let scaledPresenter = F277CardFixture().presenter(scale: scale)
+            defer { scaledPresenter.dismiss() }
+            XCTAssertTrue(scaledPresenter.present(.meeting(title: "Встреча команды", startText: "Начало в 14:30", hasJoinLink: true), onAction: { _ in }))
+            let (view, card) = try F277CardTestSupport.fitted(scaledPresenter)
+            XCTAssertTrue(card.isMeetingAccentVisible)
+            let stripe = card.meetingAccentView
+            XCTAssertEqual(stripe.bounds.width, 3, accuracy: 0.1)
+            XCTAssertEqual(try XCTUnwrap(stripe.layer).cornerRadius, 1.5, accuracy: 0.1)
+            XCTAssertFalse(stripe.isAccessibilityElement())
+            XCTAssertNil(stripe.hitTest(NSPoint(x: 1.5, y: 10)))
+            let stripeFrame = stripe.convert(stripe.bounds, to: card)
+            let closeFrame = try F277CardTestSupport.close(view).convert(try F277CardTestSupport.close(view).bounds, to: card)
+            XCTAssertFalse(stripeFrame.intersects(closeFrame))
+            for icon in F277CardTestSupport.descendants(view).compactMap({ $0 as? NSImageView }) where !icon.isHiddenOrHasHiddenAncestor {
+                XCTAssertFalse(stripeFrame.intersects(icon.convert(icon.bounds, to: card)))
+            }
+            for label in F277CardTestSupport.labels(view) {
+                XCTAssertFalse(stripeFrame.intersects(label.convert(label.bounds, to: card)))
+            }
         }
     }
 }

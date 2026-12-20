@@ -40,13 +40,15 @@ public struct DesktopCalendarReminderService: Sendable {
     public func activePrompt(
         from events: [DesktopCalendarPromptEvent],
         now: Date = Date(),
-        isRecordingActive: Bool
+        isRecordingActive: Bool,
+        showTitles: Bool = true
     ) -> DesktopCalendarPrompt? {
         Self.activePrompt(
             from: events,
             now: now,
             isRecordingActive: isRecordingActive,
-            dismissedPromptIDs: dismissedPromptIDs
+            dismissedPromptIDs: dismissedPromptIDs,
+            showTitles: showTitles
         )
     }
 
@@ -54,19 +56,20 @@ public struct DesktopCalendarReminderService: Sendable {
         from events: [DesktopCalendarPromptEvent],
         now: Date = Date(),
         isRecordingActive: Bool,
-        dismissedPromptIDs: Set<String> = []
+        dismissedPromptIDs: Set<String> = [],
+        showTitles: Bool = true
     ) -> DesktopCalendarPrompt? {
         let recordCandidates = isRecordingActive ? [] : events
             .filter { isRecordPromptDue(for: $0, now: now) }
             .sorted { $0.startsAt < $1.startsAt }
 
         if recordCandidates.count > 1 {
-            let prompt = overlapRecordPrompt(for: recordCandidates)
+            let prompt = overlapRecordPrompt(for: recordCandidates, showTitles: showTitles)
             return dismissedPromptIDs.contains(prompt.id) ? nil : prompt
         }
 
         if let event = recordCandidates.first {
-            let prompt = recordPrompt(for: event)
+            let prompt = recordPrompt(for: event, showTitles: showTitles)
             if !dismissedPromptIDs.contains(prompt.id) {
                 return prompt
             }
@@ -77,58 +80,18 @@ public struct DesktopCalendarReminderService: Sendable {
             .sorted { $0.startsAt < $1.startsAt }
 
         if joinCandidates.count > 1 {
-            let prompt = overlapJoinPrompt(for: joinCandidates)
+            let prompt = overlapJoinPrompt(for: joinCandidates, showTitles: showTitles)
             return dismissedPromptIDs.contains(prompt.id) ? nil : prompt
         }
 
         if let event = joinCandidates.first {
-            let prompt = joinPrompt(for: event)
+            let prompt = joinPrompt(for: event, showTitles: showTitles)
             if !dismissedPromptIDs.contains(prompt.id) {
                 return prompt
             }
         }
 
         return nil
-    }
-
-    public static func meetingDetectionJoinIntentHint(
-        from events: [DesktopCalendarPromptEvent],
-        now: Date = Date(),
-        isRecordingActive: Bool,
-        dismissedPromptIDs: Set<String> = []
-    ) -> MeetingDetectionCalendarJoinIntentHint? {
-        guard !isRecordingActive else {
-            return nil
-        }
-
-        let joinCandidates = events
-            .filter { isJoinPromptDue(for: $0, now: now) }
-            .sorted { $0.startsAt < $1.startsAt }
-        if let hint = meetingDetectionHint(
-            for: joinCandidates,
-            kind: .join,
-            source: .calendarJoinPrompt,
-            dismissedPromptIDs: dismissedPromptIDs
-        ) {
-            return hint
-        }
-        if joinCandidates.count > 1 {
-            return nil
-        }
-
-        let recordCandidates = events
-            .filter { event in
-                event.meetingLinkPresent &&
-                    event.openMeetingURL != nil &&
-                    isRecordPromptDue(for: event, now: now)
-            }
-            .sorted { $0.startsAt < $1.startsAt }
-        return meetingDetectionHint(
-            for: recordCandidates,
-            kind: .record,
-            source: .calendarRecordPrompt,
-            dismissedPromptIDs: dismissedPromptIDs
-        )
     }
 
     public static func isJoinPromptDue(for event: DesktopCalendarPromptEvent, now: Date) -> Bool {
@@ -147,8 +110,11 @@ public struct DesktopCalendarReminderService: Sendable {
             event.overlaps(now)
     }
 
-    public static func joinPrompt(for event: DesktopCalendarPromptEvent) -> DesktopCalendarPrompt {
-        let title = event.safeDisplayTitle()
+    public static func joinPrompt(
+        for event: DesktopCalendarPromptEvent,
+        showTitles: Bool = true
+    ) -> DesktopCalendarPrompt {
+        let title = displayTitle(for: event, showTitles: showTitles)
         return DesktopCalendarPrompt(
             id: promptID(kind: .join, eventIDs: [event.eventId]),
             kind: .join,
@@ -164,12 +130,15 @@ public struct DesktopCalendarReminderService: Sendable {
         )
     }
 
-    public static func overlapJoinPrompt(for events: [DesktopCalendarPromptEvent]) -> DesktopCalendarPrompt {
-        let choices = events.sorted { $0.startsAt < $1.startsAt }.map { event in
+    public static func overlapJoinPrompt(
+        for events: [DesktopCalendarPromptEvent],
+        showTitles: Bool = true
+    ) -> DesktopCalendarPrompt {
+        let choices = events.sorted { $0.startsAt < $1.startsAt }.enumerated().map { index, event in
             DesktopCalendarPromptChoice(
                 id: "event:\(event.eventId)",
                 eventId: event.eventId,
-                title: event.safeDisplayTitle(),
+                title: displayTitle(for: event, showTitles: showTitles, fallbackIndex: index + 1),
                 openMeetingURL: event.openMeetingURL
             )
         }
@@ -188,8 +157,11 @@ public struct DesktopCalendarReminderService: Sendable {
         )
     }
 
-    public static func recordPrompt(for event: DesktopCalendarPromptEvent) -> DesktopCalendarPrompt {
-        let title = event.safeDisplayTitle()
+    public static func recordPrompt(
+        for event: DesktopCalendarPromptEvent,
+        showTitles: Bool = true
+    ) -> DesktopCalendarPrompt {
+        let title = displayTitle(for: event, showTitles: showTitles)
         return DesktopCalendarPrompt(
             id: promptID(kind: .record, eventIDs: [event.eventId]),
             kind: .record,
@@ -204,12 +176,15 @@ public struct DesktopCalendarReminderService: Sendable {
         )
     }
 
-    public static func overlapRecordPrompt(for events: [DesktopCalendarPromptEvent]) -> DesktopCalendarPrompt {
-        let eventChoices = events.sorted { $0.startsAt < $1.startsAt }.map { event in
+    public static func overlapRecordPrompt(
+        for events: [DesktopCalendarPromptEvent],
+        showTitles: Bool = true
+    ) -> DesktopCalendarPrompt {
+        let eventChoices = events.sorted { $0.startsAt < $1.startsAt }.enumerated().map { index, event in
             DesktopCalendarPromptChoice(
                 id: "event:\(event.eventId)",
                 eventId: event.eventId,
-                title: event.safeDisplayTitle()
+                title: displayTitle(for: event, showTitles: showTitles, fallbackIndex: index + 1)
             )
         }
         let choices = eventChoices + [
@@ -234,29 +209,19 @@ public struct DesktopCalendarReminderService: Sendable {
         )
     }
 
-    private static func promptID(kind: DesktopCalendarPromptKind, eventIDs: [String]) -> String {
-        "\(kind.rawValue):\(eventIDs.sorted().joined(separator: ","))"
+    private static func displayTitle(
+        for event: DesktopCalendarPromptEvent,
+        showTitles: Bool,
+        fallbackIndex: Int? = nil
+    ) -> String {
+        guard showTitles else {
+            guard let fallbackIndex else { return SystemAudioStatusLabels.calendarGenericMeetingTitle }
+            return "\(SystemAudioStatusLabels.calendarGenericMeetingTitle) \(fallbackIndex)"
+        }
+        return event.safeDisplayTitle()
     }
 
-    private static func meetingDetectionHint(
-        for events: [DesktopCalendarPromptEvent],
-        kind: DesktopCalendarPromptKind,
-        source: MeetingDetectionCalendarJoinIntentSource,
-        dismissedPromptIDs: Set<String>
-    ) -> MeetingDetectionCalendarJoinIntentHint? {
-        guard events.count == 1,
-              let event = events.first,
-              !dismissedPromptIDs.contains(promptID(kind: kind, eventIDs: [event.eventId])),
-              event.meetingLinkPresent,
-              let url = event.openMeetingURL,
-              let serviceFamily = BrowserMeetingServiceFamilyResolver.serviceFamily(for: url)
-        else {
-            return nil
-        }
-        return MeetingDetectionCalendarJoinIntentHint(
-            serviceFamily: serviceFamily,
-            source: source,
-            matchingEventCount: 1
-        )
+    private static func promptID(kind: DesktopCalendarPromptKind, eventIDs: [String]) -> String {
+        "\(kind.rawValue):\(eventIDs.sorted().joined(separator: ","))"
     }
 }

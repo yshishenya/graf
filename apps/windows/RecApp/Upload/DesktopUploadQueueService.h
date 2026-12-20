@@ -383,6 +383,8 @@ template<class String> struct BasicUploadServerTruth {
     String processingStatus = {};
     String mediaRevisionStatus = {};
     std::optional<String> accessState = std::nullopt;
+    std::optional<String> summaryStatus = std::nullopt;
+    std::optional<String> deletionState = std::nullopt;
 };
 using UploadServerTruth = BasicUploadServerTruth<std::string>;
 

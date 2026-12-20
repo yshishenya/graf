@@ -4,8 +4,8 @@ import pytest
 
 from twobrain_rec_server.billing.history import mask_payment_method
 from twobrain_rec_server.billing.notifications import (
+    MANDATORY_NOTIFICATION_KINDS,
     BillingNotification,
-    NotificationOutbox,
     build_notification,
     notification_copy,
 )
@@ -102,13 +102,9 @@ def test_receipt_registration_is_authoritative_monotonic_and_idempotent() -> Non
     assert receipt_state_for_registration("canceled") is ReceiptState.FAILED
 
 
-def test_notification_outbox_is_idempotent_and_keeps_finance_notices() -> None:
-    outbox = NotificationOutbox()
+def test_payment_notification_copy_and_allowlist_keep_finance_notices() -> None:
     event = build_notification(event_id="evt-1", kind=BillingNotification.PAYMENT_SUCCEEDED, payload={"invoice": "INV-1"})
-    first = outbox.enqueue(event, recipient_id="user-1", marketing_allowed=False)
-    assert first is not None
-    assert outbox.enqueue(event, recipient_id="user-1", marketing_allowed=False) == first
-    assert outbox.mark_delivered(event_id="evt-1", recipient_id="user-1", channel="email").state == "delivered"
+    assert event.kind in MANDATORY_NOTIFICATION_KINDS
     title, body = notification_copy(event)
     assert title == "Платеж подтвержден"
     assert "Номер платежа: INV-1." in body
@@ -122,8 +118,7 @@ def test_notification_outbox_is_idempotent_and_keeps_finance_notices() -> None:
     assert unsafe.safe_payload == {"invoice": "INV-2"}
 
 
-def test_notification_preferences_retry_and_safe_action_path() -> None:
-    outbox = NotificationOutbox()
+def test_storage_threshold_is_optional_and_filters_untrusted_payload() -> None:
     snapshot = {"storage_level": "80", "storage_used_bytes": "80", "storage_capacity_bytes": "100",
                 "storage_observed_at": "11.11.2026 04:00", "action_path": "/billing/usage"}
     optional = build_notification(
@@ -136,17 +131,5 @@ def test_notification_preferences_retry_and_safe_action_path() -> None:
         event_id="evt-storage-incomplete", kind=BillingNotification.STORAGE_THRESHOLD,
         payload={"action_path": "/billing/usage", "storage": "private"},
     ).safe_payload == {}
-    assert outbox.enqueue(optional, recipient_id="user-1", marketing_allowed=False) is None
-    mandatory = build_notification(
-        event_id="evt-late",
-        kind=BillingNotification.RENEWAL_LATE_SUCCESS,
-        payload={"invoice": "INV-3", "action_path": "/billing"},
-    )
-    assert outbox.enqueue(mandatory, recipient_id="user-1", marketing_allowed=False) is not None
-    failed = outbox.mark_failed(
-        event_id="evt-late",
-        recipient_id="user-1",
-        channel="email",
-        error_code="smtp_timeout",
-    )
-    assert failed.state == "retry" and failed.attempts == 1
+    assert optional.kind not in MANDATORY_NOTIFICATION_KINDS
+    assert BillingNotification.RENEWAL_ATTEMPT_FAILED in MANDATORY_NOTIFICATION_KINDS

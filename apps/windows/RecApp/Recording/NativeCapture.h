@@ -1806,6 +1806,26 @@ public:
         }), problems.end());
         return problems;
     }
+    [[nodiscard]] std::optional<std::vector<graf::windows::DesktopHttpTransport::SummarySyncTarget>> uploadedSummaryTargets() const {
+        if (!currentAccount_) return std::nullopt;
+        const auto observation = localObservation();
+        if (!observation.value || !observation.complete) return std::nullopt;
+        std::vector<graf::windows::DesktopHttpTransport::SummarySyncTarget> targets;
+        for (const auto& item : observation.value->items()) {
+            if (item.status != graf::windows::UploadQueueStatus::uploaded) continue;
+            if (item.directoryId.empty() || item.localRecordingId.empty() || item.sessionId.empty()) continue;
+            if (std::string_view(item.ownerUserId) != currentAccount_->userId ||
+                std::string_view(item.ownerWorkspaceId) != currentAccount_->workspaceId) continue;
+            targets.push_back({
+                std::string(item.sessionId.data(), item.sessionId.size()),
+                std::string(item.directoryId.data(), item.directoryId.size()),
+                std::string(item.localRecordingId.data(), item.localRecordingId.size()),
+                std::string(item.meetingId.data(), item.meetingId.size()),
+                item.updatedAtMs
+            });
+        }
+        return targets;
+    }
     [[nodiscard]] const auto& custodyRoot() const noexcept { return custodyRoot_; }
     [[nodiscard]] bool uploadsBusy() const noexcept { return scheduler_.busy(); }
     void setUpdateAdmissionBlocked(bool blocked) noexcept {

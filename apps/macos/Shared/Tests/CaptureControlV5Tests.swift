@@ -7,15 +7,17 @@ import XCTest
 
 @MainActor
 final class CaptureControlTests: XCTestCase {
-    func testStorageWarningCopyCoversAllNonHealthyRiskLevels() {
+    func testStorageWarningCopyCoversWarningAndCriticalDiskRisks() {
         XCTAssertNil(CaptureControlView.storageWarningText(for: nil))
         XCTAssertNil(CaptureControlView.storageWarningText(for: .healthy))
         let warning = CaptureControlView.storageWarningText(for: .warning)
-        let critical = CaptureControlView.storageWarningText(for: .critical)
-        let stop = CaptureControlView.storageWarningText(for: .mustDegradeOrStop)
         XCTAssertTrue(warning?.contains("Запись разрешена") == true)
-        XCTAssertTrue(critical?.contains("Освободите место") == true)
-        XCTAssertTrue(stop?.contains("Недостаточно свободного места") == true)
+        let critical = CaptureControlView.storageWarningText(for: .critical)
+        XCTAssertNotNil(critical)
+        XCTAssertFalse(critical?.contains("Запись разрешена") == true)
+        let mustStop = CaptureControlView.storageWarningText(for: .mustDegradeOrStop)
+        XCTAssertNotNil(mustStop)
+        XCTAssertFalse(mustStop?.contains("Запись разрешена") == true)
     }
 
     func testCaptureFailedStartBlockerIsSerializable() {

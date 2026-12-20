@@ -162,16 +162,18 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        // Карточка не должна переживать закрытие окна GRAF: она принадлежит
-        // текущему процессу и не может оставаться самостоятельным баннером.
-        DesktopNotificationPresenter.shared.dismissAllCards()
-        NotificationCenter.default.post(name: .twoBrainRecDismissMeetingDetectionPrompt, object: nil)
         guard !settingsExitPending else { return false }
         settingsExitPending = true
         Task { [weak self, weak sender] in
             let allowed = await EmbeddedCabinetWebView.prepareSettingsToLeave(in: sender?.contentView)
             self?.settingsExitPending = false
-            if allowed { sender?.close() }
+            if allowed, let sender {
+                // Карточка не должна переживать закрытие окна GRAF: она принадлежит
+                // текущему процессу и не может оставаться самостоятельным баннером.
+                DesktopNotificationPresenter.shared.dismissAllCards()
+                NotificationCenter.default.post(name: .twoBrainRecDismissMeetingDetectionPrompt, object: nil)
+                sender.close()
+            }
         }
         return false
     }
@@ -230,10 +232,6 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             AppLog.writeRaw(event: "app_quit_confirmation_requested", detail: "state=\(trayRecordingState)")
             guard confirmQuitDuringRecording() else { return .terminateCancel }
         }
-        // Карточка живёт в отдельной панели и иначе остаётся поверх экрана,
-        // пока асинхронное завершение приложения ещё не закончено.
-        DesktopNotificationPresenter.shared.dismissAllCards()
-        NotificationCenter.default.post(name: .twoBrainRecDismissMeetingDetectionPrompt, object: nil)
         guard !terminationReplyPending else { return .terminateLater }
         guard !settingsExitPending else { return .terminateCancel }
         terminationReplyPending = true
@@ -248,6 +246,10 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
                 NSApp.reply(toApplicationShouldTerminate: false)
                 return
             }
+            // Карточка живёт в отдельной панели и иначе остаётся поверх экрана,
+            // пока асинхронное завершение приложения ещё не закончено.
+            DesktopNotificationPresenter.shared.dismissAllCards()
+            NotificationCenter.default.post(name: .twoBrainRecDismissMeetingDetectionPrompt, object: nil)
             self.appUpdateController.updateProtectedWork(
                 ProtectedUpdateWork(terminationCleanupPending: true)
             )

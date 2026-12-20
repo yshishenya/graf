@@ -7,6 +7,7 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
+#include <atomic>
 #include <cassert>
 #include "../GeneratedRecordingFixtures.h"
 #include <chrono>
@@ -2174,6 +2175,149 @@ int runLocalCacheHttpsFixture() {
 #endif
 }
 
+void testSummarySyncBatchAndTracker() {
+    using namespace graf::windows;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    DesktopHttpConfig config;
+    config.baseOrigin = "https://example.test";
+    config.workspaceId = owner.workspaceId;
+    config.sessionToken = "synthetic-summary-session";
+    config.scopedAccount = DeletionScope{owner.userId, owner.workspaceId};
+    config.confirmedIdentity = owner;
+    config.cancellation = cancel;
+
+    const auto makeTarget = [](const std::string& suffix, std::uint64_t updatedMs) {
+        return DesktopHttpTransport::SummarySyncTarget{
+            "sess-" + suffix, "rec-dir-" + suffix, "local-rec-" + suffix, "", updatedMs};
+    };
+    const auto makeBody = [](const std::string& localRec, const std::string& meetingId,
+                             const std::string& summaryStatus, const std::string& deletionState = "none") {
+        return std::string(R"({"local_recording_id":")") + localRec +
+            R"(","meeting":{"meeting_id":")" + meetingId +
+            R"(","access_state":"owner","deletion_state":")" + deletionState +
+            R"("},"conflict":{"state":"none"},"review":{"summary_status":")" + summaryStatus + R"("}})";
+    };
+
+    // Unscoped, missing confirmedIdentity, or mismatched configs never call the wire.
+    unsigned sends = 0;
+    auto noSend = [&](const DesktopHttpConfig&, const DesktopHttpTransport::UploadRequest&) {
+        ++sends; return DesktopHttpTransport::UploadResponse{};
+    };
+    auto unscoped = config; unscoped.scopedAccount.reset();
+    assert(DesktopHttpTransport::fetchSummarySyncBatch(unscoped, {makeTarget("a", 10)}, deadline, noSend).results.empty());
+    auto noConfirmed = config; noConfirmed.confirmedIdentity.reset();
+    assert(DesktopHttpTransport::fetchSummarySyncBatch(noConfirmed, {makeTarget("a", 10)}, deadline, noSend).results.empty());
+    auto mismatch = config; mismatch.confirmedIdentity = DesktopAccountIdentity{"other-user", owner.workspaceId};
+    assert(DesktopHttpTransport::fetchSummarySyncBatch(mismatch, {makeTarget("a", 10)}, deadline, noSend).results.empty());
+    assert(sends == 0);
+
+    // Normal poll: generating, available, empty/whitespace deletion_state -> nullopt, transient 500 -> ok=false.
+    const auto t1 = makeTarget("1", 100);
+    const auto t2 = makeTarget("2", 200);
+    const auto t3 = makeTarget("3", 300);
+    const std::string m1 = "11111111-1111-4111-8111-000000000001";
+    const std::string m2 = "11111111-1111-4111-8111-000000000002";
+    auto batch = DesktopHttpTransport::fetchSummarySyncBatch(config, {t1, t2, t3}, deadline,
+        [&](const DesktopHttpConfig& scoped, const DesktopHttpTransport::UploadRequest& req) {
+            ++sends;
+            assert(req.method == "GET" && req.jsonBody && req.body.empty());
+            assert(scoped.scopedAccount && scoped.scopedAccount->userId == owner.userId);
+            if (req.path.find("rec-dir-1") != std::string::npos) {
+                assert(req.path == "/api/v1/desktop/recordings/rec-dir-1/sync-state?local_media_revision_id=rec-dir-1--initial");
+                return DesktopHttpTransport::UploadResponse{200, makeBody(t1.localRecordingId, m1, "generating", "   "), false, {}, "2000000000"};
+            }
+            if (req.path.find("rec-dir-2") != std::string::npos) {
+                return DesktopHttpTransport::UploadResponse{200, makeBody(t2.localRecordingId, m2, "available"), false, {}, "2000000100"};
+            }
+            return DesktopHttpTransport::UploadResponse{500, "{}", true};
+        });
+    assert(sends == 3 && batch.authErrorStatus == 0 && batch.retryAfterSeconds == 0);
+    assert(batch.authExpiresAt && *batch.authExpiresAt == 2000000100);
+    assert(batch.results.size() == 3);
+    assert(batch.results[0].ok && batch.results[0].meetingId == m1 && batch.results[0].summaryStatus == "generating");
+    assert(!batch.results[0].deletionState.has_value()); // whitespace deletion_state is nullopt, never deletion
+    assert(batch.results[1].ok && batch.results[1].meetingId == m2 && batch.results[1].summaryStatus == "available");
+    assert(!batch.results[2].ok && batch.results[2].transportFailed);
+
+    // Tracker preserves pending state across transient errors and stops terminal rows after 300s tail.
+    DesktopHttpTransport::SummarySyncTracker tracker;
+    const std::vector<DesktopHttpTransport::SummarySyncTarget> snapshot{t1, t2, t3};
+    assert(!tracker.noteSnapshot(snapshot));
+    assert(!tracker.noteSnapshot(snapshot));
+    tracker.applyBatch(batch, 1000);
+    auto obs = tracker.buildObservations(snapshot);
+    assert(obs.size() == 3);
+    assert(obs[0].summaryStatus == "generating" && obs[0].meetingId == m1);
+    assert(obs[1].summaryStatus == "available" && obs[1].meetingId == m2);
+    assert(!obs[2].summaryStatus.has_value());
+
+    // Transient failure never erases prior state; terminal row retires after 300s tail.
+    DesktopHttpTransport::SummarySyncBatchResponse failedPoll;
+    failedPoll.results.push_back({"sess-1", "", std::nullopt, std::nullopt, 503, true, false});
+    tracker.applyBatch(failedPoll, 2000);
+    assert(tracker.buildObservations(snapshot)[0].summaryStatus == "generating");
+    assert(tracker.selectTargets(snapshot, 300999).size() == 3);
+    assert(tracker.selectTargets(snapshot, 301000).size() == 2); // t2 retired after 300s tail
+
+    // HTTP 404 stops polling immediately so missing server records never occupy slots forever.
+    DesktopHttpTransport::SummarySyncBatchResponse missingPoll;
+    missingPoll.results.push_back({"sess-3", "", std::nullopt, std::nullopt, 404, false, false});
+    tracker.applyBatch(missingPoll, 301500);
+    const auto after404 = tracker.selectTargets(snapshot, 301500);
+    assert(after404.size() == 1 && after404[0].sessionId == "sess-1");
+
+    // Deletion stops polling immediately.
+    DesktopHttpTransport::SummarySyncBatchResponse deletedPoll;
+    deletedPoll.results.push_back({"sess-1", m1, "available", "requested", 200, false, true});
+    tracker.applyBatch(deletedPoll, 302000);
+    assert(tracker.selectTargets(snapshot, 302000).empty());
+
+    // not_requested / unavailable / partial / nullopt stop after 24h idle.
+    auto idleTarget = makeTarget("idle", 500);
+    DesktopHttpTransport::SummarySyncTracker idleTracker;
+    DesktopHttpTransport::SummarySyncBatchResponse idleBatch;
+    idleBatch.results.push_back({"sess-idle", m1, "not_requested", "none", 200, false, true});
+    idleTracker.applyBatch(idleBatch, 1000);
+    assert(idleTracker.selectTargets({idleTarget}, 1000 + DesktopHttpTransport::kSummarySyncIdleMaxAgeMs - 1).size() == 1);
+    assert(idleTracker.selectTargets({idleTarget}, 1000 + DesktopHttpTransport::kSummarySyncIdleMaxAgeMs).empty());
+
+    // Brand-new uploaded row triggers noteSnapshot == true once; pruning drops removed rows.
+    auto t4 = makeTarget("4", 400);
+    assert(tracker.noteSnapshot({t1, t2, t3, t4}));
+    assert(!tracker.noteSnapshot({t1, t2, t3, t4}));
+    assert(tracker.prune({t4}));
+    assert(tracker.buildObservations({t4}).size() == 1);
+
+    // Selection caps at kMaxSummarySyncTargets (8) and rotates fairly across rounds so older rows never starve.
+    std::vector<DesktopHttpTransport::SummarySyncTarget> many;
+    for (int i = 0; i < 12; ++i) many.push_back(makeTarget("m" + std::to_string(i), static_cast<std::uint64_t>(i + 1)));
+    const auto round1 = tracker.selectTargets(many, 5000);
+    assert(round1.size() == DesktopHttpTransport::kMaxSummarySyncTargets);
+    assert(round1.front().updatedAtMs == 12 && round1.back().updatedAtMs == 5);
+    const auto round2 = tracker.selectTargets(many, 6000);
+    assert(round2.size() == DesktopHttpTransport::kMaxSummarySyncTargets);
+    assert(round2[0].updatedAtMs == 4 && round2[3].updatedAtMs == 1); // oldest 4 rotated to the front
+
+    // 401/403 and 429 stop the batch immediately.
+    unsigned authSends = 0;
+    const auto authBatch = DesktopHttpTransport::fetchSummarySyncBatch(config, {t1, t2}, deadline,
+        [&](const DesktopHttpConfig&, const DesktopHttpTransport::UploadRequest&) {
+            ++authSends; return DesktopHttpTransport::UploadResponse{401, "{}"};
+        });
+    assert(authSends == 1 && authBatch.authErrorStatus == 401);
+
+    unsigned rateSends = 0;
+    const auto rateBatch = DesktopHttpTransport::fetchSummarySyncBatch(config, {t1, t2}, deadline,
+        [&](const DesktopHttpConfig&, const DesktopHttpTransport::UploadRequest&) {
+            ++rateSends; return DesktopHttpTransport::UploadResponse{429, "{}", false, "45"};
+        });
+    assert(rateSends == 1 && rateBatch.retryAfterSeconds == 45);
+
+    tracker.reset();
+    assert(tracker.buildObservations({t4})[0].summaryStatus == std::nullopt);
+}
+
 int main(int argc, char** argv) {
     using namespace graf::windows;
     if (argc == 2 && std::string_view(argv[1]) == "--local-cache-https-fixture") {
@@ -2270,6 +2414,7 @@ int main(int argc, char** argv) {
     assert(queue.items()[3].status == UploadQueueStatus::retry);
     const std::array<std::uint64_t, 3> retriedBytes{11, 22, 33};
     assert(queue.items()[3].acceptedBytes == retriedBytes);
+    testSummarySyncBatchAndTracker();
     std::filesystem::remove_all(root);
     return 0;
 }

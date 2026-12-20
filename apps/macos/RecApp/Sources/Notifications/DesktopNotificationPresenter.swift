@@ -9,11 +9,45 @@ struct DesktopLocalNotificationIncident {
     var itemIDs: [String]
     var expires: Date
     var fresh: Bool
+    var hasUploadIssue: Bool = false
+    var hasCaptureBlocker: Bool = false
     var id: String { "graf.local.capture." + sessionID }
+
+    private static let benignDeletionStates: Set<String> = [
+        "requested", "deleting", "active_purge_complete",
+        "pending_backup_expiry", "complete", "deleted", "purged"
+    ]
+    private static let localPurgeFailureReasons: Set<String> = [
+        "local_purge_unverified", "local_purge_failed", "local_artifacts_still_present"
+    ]
+
+    private static func isBenignDeletionInProgress(_ item: DesktopUploadQueueItem) -> Bool {
+        if item.state == .failed { return false }
+        if item.deletionOperation?.phase == .rejected { return false }
+        if let reason = item.failureReason, localPurgeFailureReasons.contains(reason) {
+            return false
+        }
+        if let deletion = item.serverTruth.deletionState, deletion != "none" {
+            return benignDeletionStates.contains(deletion)
+        }
+        if item.syncConflictState == .serverMeetingDeleted { return true }
+        if let operation = item.deletionOperation {
+            switch operation.phase {
+            case .queued, .sending, .resolving:
+                return true
+            case .accepted, .verified:
+                return operation.receipt?.receiptType == .meetingDeletion
+            case .rejected:
+                return false
+            }
+        }
+        return false
+    }
 
     static func incidents(in snapshot: DesktopControlSnapshot, now: Date) -> [Self] {
         var grouped: [String: Self] = [:]
         for item in snapshot.uploadItems where item.state != .terminalDeleted {
+            if isBenignDeletionInProgress(item) { continue }
             let custody = DesktopUploadCustodyProjection(item: item, now: now)
             guard custody.requiresUserAttention, custody.normalUserAction != .openReview,
                   custody.custodyState != .processing else { continue }
@@ -21,24 +55,40 @@ struct DesktopLocalNotificationIncident {
             grouped[item.sessionId] = Self(sessionID: item.sessionId,
                 itemIDs: snapshot.uploadItems.filter { $0.sessionId == item.sessionId }.map(\.id),
                 expires: now.addingTimeInterval(300),
-                fresh: previous?.fresh == true || (0..<300).contains(now.timeIntervalSince(item.updatedAt)))
+                fresh: previous?.fresh == true || (0..<300).contains(now.timeIntervalSince(item.updatedAt)),
+                hasUploadIssue: true)
         }
         if let session = snapshot.session, snapshot.blocker?.isEmpty == false {
+            let previous = grouped[session.id]
             grouped[session.id] = Self(sessionID: session.id,
                 itemIDs: snapshot.uploadItems.filter { $0.sessionId == session.id }.map(\.id),
-                expires: now.addingTimeInterval(86_400), fresh: true)
+                expires: now.addingTimeInterval(86_400), fresh: true,
+                hasUploadIssue: previous?.hasUploadIssue == true,
+                hasCaptureBlocker: true)
         }
         return grouped.values.sorted { $0.sessionID < $1.sessionID }
+    }
+
+    var cardMessage: String {
+        if hasCaptureBlocker && !hasUploadIssue {
+            return "Откройте GRAF, чтобы проверить состояние записи и доступы."
+        }
+        if hasCaptureBlocker && hasUploadIssue {
+            return "Откройте запись в GRAF, чтобы проверить ее состояние и отправку."
+        }
+        return "Откройте запись в GRAF, чтобы проверить ее сохранность и отправку."
     }
 }
 
 public enum DesktopNotificationHistoryKind: Equatable, Sendable {
     case problem
     case shortRecording
+    case summaryReady
     public var message: String {
         switch self {
         case .problem: return "Запись требует вашего внимания"
         case .shortRecording: return "Запись не сохранена — короче 30 секунд"
+        case .summaryReady: return "Итоги встречи готовы"
         }
     }
 }
@@ -72,7 +122,6 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
     private let playSound: () -> Void
     private let openMeetingEvent: @MainActor (String, @escaping () -> Bool) async -> Bool
     private var context = ""
-    private var legacyContext = ""
     private var serverOrigin: String
     private var contextGeneration = 0
     private(set) var calendarEvents: [DesktopCalendarPromptEvent] = []
@@ -85,14 +134,28 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
     private var reconciling = false
     private var terminalMeetings: [String: Date] = [:]
     private var pendingProblems: [String: ProblemCandidate] = [:]
+    private var pendingSummaries: [String: SummaryCandidate] = [:]
+    private var seenPendingSummaries: Set<String> = []
     private var pendingShort: ShortCandidate?
     private var active: Envelope?
     enum PresentationBlock: Hashable { case sleep, screens, session, lock, termination }
     private var presentationBlocks: Set<PresentationBlock> = []
 
-    private enum Kind: Int { case preview = 0, meeting, shortRecording, problem, recordingPrompt }
+    private enum Kind: Int { case preview = 0, summaryReady, meeting, shortRecording, problem, recordingPrompt }
     private struct ProblemCandidate {
-        let incident: DesktopLocalNotificationIncident
+        let id: String
+        let sessionID: String
+        let title: String
+        let message: String
+        let expires: Date
+        let occurredAt: Date
+        let isSummaryFailure: Bool
+    }
+    private struct SummaryCandidate {
+        let id: String
+        let sessionID: String
+        let title: String
+        let expires: Date
         let occurredAt: Date
     }
     private struct ShortCandidate {
@@ -107,6 +170,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         var deadline: Date
         var content: DesktopNotificationCardContent
         var event: DesktopCalendarPromptEvent?
+        var summaryCandidate: SummaryCandidate?
         var retainsCalendarProjection = false
         var joinState: DesktopNotificationJoinState = .idle
         var joinTask: Task<Void, Never>?
@@ -138,7 +202,6 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         self.openMeetingEvent = openMeetingEvent
         self.card = card
         super.init()
-        store.beginCalendarRetirement(at: clock())
     }
 
     public override convenience init() {
@@ -201,8 +264,9 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         contextGeneration += 1; authEpoch += 1
         presentationEpoch &+= 1
         resetting = true; isPresentationAvailable = false
-        owner = ""; context = ""; legacyContext = ""
-        calendarEvents.removeAll(); pendingProblems.removeAll(); pendingShort = nil
+        owner = ""; context = ""
+        calendarEvents.removeAll(); pendingProblems.removeAll(); pendingSummaries.removeAll()
+        seenPendingSummaries.removeAll(); pendingShort = nil
         terminalMeetings.removeAll(); history.removeAll()
         preferences = .init(); draft = preferences; message = ""; saveFailed = false
         dismissAllCards()
@@ -217,12 +281,12 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
     func updateContext(user: String, workspace: String, serverOrigin: String? = nil) {
         guard !user.isEmpty, !workspace.isEmpty else { invalidate(); return }
         let origin = Self.normalizedOrigin(serverOrigin ?? self.serverOrigin)
-        let legacy = user.lowercased() + ":" + workspace.lowercased()
-        let next = origin.isEmpty ? legacy : origin + "|" + legacy
+        let scoped = user.lowercased() + ":" + workspace.lowercased()
+        let next = origin.isEmpty ? scoped : origin + "|" + scoped
         guard context != next else { return }
         invalidate()
         self.serverOrigin = origin
-        owner = user.lowercased(); context = next; legacyContext = legacy
+        owner = user.lowercased(); context = next
         preferences = store.load(owner: owner); draft = preferences
     }
 
@@ -257,7 +321,11 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
             try store.save(value, owner: owner)
             preferences = value; draft = value; saveFailed = false
             message = "Сохранено на этом Mac"
-            if value.quiet { pendingProblems.removeAll(); pendingShort = nil }
+            if value.quiet { pendingProblems.removeAll(); pendingSummaries.removeAll(); pendingShort = nil }
+            else {
+                if !value.showShortRecordings { pendingShort = nil }
+                if !value.showSummaryReady { pendingSummaries.removeAll() }
+            }
             reconcileCard(now: clock())
             return true
         } catch {
@@ -314,21 +382,94 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         guard snapshot == lastSnapshot, !owner.isEmpty, !context.isEmpty else { return }
         let now = clock()
         let sessionIDs = Set(snapshot.uploadItems.map(\.sessionId) + [snapshot.session?.id].compactMap { $0 })
-        for id in sessionIDs { store.adoptLegacySession(id, context: context, legacyContext: legacyContext) }
         let incidents = DesktopLocalNotificationIncident.incidents(in: snapshot, now: now)
             .filter { store.ownsSession($0.sessionID, context: context) }
         let ownedSessions = Set(sessionIDs.filter { store.ownsSession($0, context: context) })
         store.reconcileIncidents(incidents, knownSessions: ownedSessions, owner: owner)
         let current = Set(incidents.map(\.id))
-        pendingProblems = pendingProblems.filter { current.contains($0.key) && $0.value.incident.expires > now }
+        let itemsBySession = Dictionary(grouping: snapshot.uploadItems, by: \.sessionId)
+            .compactMapValues { Self.canonicalSummaryItem(in: $0) }
+        pendingProblems = pendingProblems.filter { key, candidate in
+            guard candidate.expires > now else { return false }
+            if candidate.isSummaryFailure {
+                guard let item = itemsBySession[candidate.sessionID] else { return false }
+                let deleted = item.serverTruth.deletionState != nil && item.serverTruth.deletionState != "none"
+                return !deleted && item.serverTruth.summaryStatus == "failed"
+            }
+            return current.contains(key)
+        }
+        pendingSummaries = pendingSummaries.filter { _, candidate in
+            guard candidate.expires > now, let item = itemsBySession[candidate.sessionID] else { return false }
+            let deleted = item.serverTruth.deletionState != nil && item.serverTruth.deletionState != "none"
+            return !deleted && item.serverTruth.summaryStatus == "available"
+        }
         for incident in incidents where incident.fresh {
             guard store.claimLocalIncident(incident, owner: owner, now: now) else { continue }
             appendHistory(.problem, now: now)
             guard !preferences.quiet, isPresentationAvailable else { continue }
             let occurred = snapshot.uploadItems.filter { $0.sessionId == incident.sessionID }.map(\.updatedAt).min() ?? now
-            pendingProblems[incident.id] = ProblemCandidate(incident: incident, occurredAt: occurred)
+            pendingProblems[incident.id] = ProblemCandidate(
+                id: incident.id, sessionID: incident.sessionID,
+                title: "Запись требует вашего внимания", message: incident.cardMessage,
+                expires: incident.expires, occurredAt: occurred, isSummaryFailure: false
+            )
+        }
+        // Surface Krisp-parity summary ready/failed notices only when an owned item
+        // transitions from an explicit pending server status during this session (no spam on launch).
+        for (sessionID, item) in itemsBySession.sorted(by: { $0.key < $1.key })
+        where item.state == .uploaded && store.ownsSession(sessionID, context: context) {
+            let deleted = item.serverTruth.deletionState != nil && item.serverTruth.deletionState != "none"
+            if deleted {
+                seenPendingSummaries.remove(item.sessionId)
+                pendingSummaries.removeValue(forKey: "graf.local.summary-ready." + item.sessionId)
+                pendingProblems.removeValue(forKey: "graf.local.summary-failed." + item.sessionId)
+                continue
+            }
+            guard let summary = item.serverTruth.summaryStatus else { continue }
+            if ["queued", "generating", "blocked_dependency", "not_requested"].contains(summary) {
+                seenPendingSummaries.insert(item.sessionId)
+                continue
+            }
+            guard seenPendingSummaries.contains(item.sessionId) else { continue }
+            if summary == "available" {
+                seenPendingSummaries.remove(item.sessionId)
+                guard store.claimSummaryOutcome(sessionID: item.sessionId, status: "available", owner: owner, now: now) else { continue }
+                appendHistory(.summaryReady, now: now)
+                guard !preferences.quiet, preferences.showSummaryReady else { continue }
+                let rawTitle = item.recordingMetadata?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let displayTitle = rawTitle.isEmpty ? "Встреча в GRAF" : rawTitle
+                let id = "graf.local.summary-ready." + item.sessionId
+                pendingSummaries[id] = SummaryCandidate(id: id, sessionID: item.sessionId,
+                    title: displayTitle, expires: now.addingTimeInterval(300), occurredAt: now)
+            } else if summary == "failed" {
+                seenPendingSummaries.remove(item.sessionId)
+                guard store.claimSummaryOutcome(sessionID: item.sessionId, status: "failed", owner: owner, now: now) else { continue }
+                appendHistory(.problem, now: now)
+                guard !preferences.quiet else { continue }
+                let id = "graf.local.summary-failed." + item.sessionId
+                pendingProblems[id] = ProblemCandidate(
+                    id: id, sessionID: item.sessionId,
+                    title: "Не удалось собрать итоги",
+                    message: "Расшифровка на месте — можно повторить.",
+                    expires: now.addingTimeInterval(300), occurredAt: now, isSummaryFailure: true
+                )
+            }
         }
         reconcileCard(now: now)
+    }
+
+    private static func canonicalSummaryItem(in items: [DesktopUploadQueueItem]) -> DesktopUploadQueueItem? {
+        if let uploadedWithStatus = items.last(where: { $0.state == .uploaded && $0.serverTruth.summaryStatus != nil }) {
+            return uploadedWithStatus
+        }
+        if let uploaded = items.last(where: { $0.state == .uploaded }) {
+            return uploaded
+        }
+        return items.last
+    }
+
+    private static func canonicalSummaryItem(for sessionID: String, in items: [DesktopUploadQueueItem]) -> DesktopUploadQueueItem? {
+        canonicalSummaryItem(in: items.filter { $0.sessionId == sessionID })
     }
 
     private func appendHistory(_ kind: DesktopNotificationHistoryKind, now: Date) {
@@ -355,13 +496,40 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
             && now >= cardDue(for: event, offsetMinutes: offsetMinutes)
             && now < cardDeadline(for: event, offsetMinutes: offsetMinutes)
     }
-    static func meetingCardContent(event: DesktopCalendarPromptEvent, preferences: DesktopNotificationPreferences,
-                                   timeZone: TimeZone = .autoupdatingCurrent, joinState: DesktopNotificationJoinState = .idle) -> DesktopNotificationCardContent {
+    private static let meetingTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "ru_RU"); formatter.timeZone = timeZone; formatter.dateFormat = "HH:mm"
+        formatter.locale = Locale(identifier: "ru_RU")
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+    static func meetingCardContent(event: DesktopCalendarPromptEvent, preferences: DesktopNotificationPreferences,
+                                   timeZone: TimeZone = .autoupdatingCurrent,
+                                   joinState: DesktopNotificationJoinState = .idle,
+                                   now: Date? = nil) -> DesktopNotificationCardContent {
+        let formatter = Self.meetingTimeFormatter
+        if formatter.timeZone != timeZone { formatter.timeZone = timeZone }
+        let time = formatter.string(from: event.startsAt)
+        let startText: String
+        if let now {
+            let secondsUntil = event.startsAt.timeIntervalSince(now)
+            if secondsUntil >= 60 {
+                startText = "Через \(Int(ceil(secondsUntil / 60))) мин · \(time)"
+            } else if secondsUntil > 0 {
+                startText = "Менее минуты · \(time)"
+            } else if event.endsAt > now {
+                startText = "Идет сейчас · \(time)"
+            } else {
+                startText = "Начало в \(time)"
+            }
+        } else {
+            startText = "Начало в \(time)"
+        }
+        let validatedURL = event.meetingLinkPresent ? safeMeetingURL(event.openMeetingURL) : nil
         return .meeting(title: preferences.showTitles ? event.safeDisplayTitle() : "Встреча в календаре",
-                        startText: "Начало в \(formatter.string(from: event.startsAt))",
-                        hasJoinLink: event.meetingLinkPresent && safeMeetingURL(event.openMeetingURL) != nil, joinState: joinState)
+                        startText: startText,
+                        hasJoinLink: validatedURL != nil,
+                        joinState: joinState,
+                        service: DesktopMeetingService.detect(from: validatedURL))
     }
     private func meetingEligible(_ event: DesktopCalendarPromptEvent, now: Date) -> Bool {
         !owner.isEmpty && preferences.reminders && !preferences.quiet
@@ -381,8 +549,19 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         case .problem:
             guard !preferences.quiet, let sessionID = envelope.sessionID,
                   store.ownsSession(sessionID, context: context) else { return false }
+            if envelope.identity.hasPrefix("graf.local.summary-failed.") {
+                guard let item = Self.canonicalSummaryItem(for: sessionID, in: lastSnapshot.uploadItems) else { return false }
+                let deleted = item.serverTruth.deletionState != nil && item.serverTruth.deletionState != "none"
+                return !deleted && item.serverTruth.summaryStatus == "failed"
+            }
             return DesktopLocalNotificationIncident.incidents(in: lastSnapshot, now: now).contains { $0.sessionID == sessionID }
-        case .shortRecording: return !preferences.quiet
+        case .summaryReady:
+            guard !preferences.quiet, preferences.showSummaryReady, let sessionID = envelope.sessionID,
+                  store.ownsSession(sessionID, context: context),
+                  let item = Self.canonicalSummaryItem(for: sessionID, in: lastSnapshot.uploadItems) else { return false }
+            let deleted = item.serverTruth.deletionState != nil && item.serverTruth.deletionState != "none"
+            return !deleted && item.serverTruth.summaryStatus == "available"
+        case .shortRecording: return !preferences.quiet && preferences.showShortRecordings
         case .preview: return true
         }
     }
@@ -394,9 +573,20 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         guard isPresentationAvailable else { return }
         terminalMeetings = terminalMeetings.filter { $0.value > now }
         let currentIncidents = Set(DesktopLocalNotificationIncident.incidents(in: lastSnapshot, now: now).map(\.id))
-        pendingProblems = pendingProblems.filter {
-            $0.value.incident.expires > now && currentIncidents.contains($0.key)
-                && store.ownsSession($0.value.incident.sessionID, context: context)
+        pendingProblems = pendingProblems.filter { key, candidate in
+            guard candidate.expires > now, store.ownsSession(candidate.sessionID, context: context) else { return false }
+            if candidate.isSummaryFailure {
+                guard let item = Self.canonicalSummaryItem(for: candidate.sessionID, in: lastSnapshot.uploadItems) else { return false }
+                let deleted = item.serverTruth.deletionState != nil && item.serverTruth.deletionState != "none"
+                return !deleted && item.serverTruth.summaryStatus == "failed"
+            }
+            return currentIncidents.contains(key)
+        }
+        pendingSummaries = pendingSummaries.filter { _, candidate in
+            guard candidate.expires > now, store.ownsSession(candidate.sessionID, context: context),
+                  let item = Self.canonicalSummaryItem(for: candidate.sessionID, in: lastSnapshot.uploadItems) else { return false }
+            let deleted = item.serverTruth.deletionState != nil && item.serverTruth.deletionState != "none"
+            return !deleted && item.serverTruth.summaryStatus == "available"
         }
         if let short = pendingShort, short.queuedUntil <= now { pendingShort = nil }
         if let current = active {
@@ -404,45 +594,67 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
             else if current.kind == .meeting, let event = calendarEvents.first(where: {
                 Self.reminderID($0, context: context) == current.identity
             }) {
-                let content = Self.meetingCardContent(event: event, preferences: preferences, timeZone: DesktopUserTimeContext.shared.timeZone, joinState: current.joinState)
+                let content = Self.meetingCardContent(event: event, preferences: preferences, timeZone: DesktopUserTimeContext.shared.timeZone, joinState: current.joinState, now: now)
+                current.content = content
+                if !card.update(content) { invalidateEnvelope(current) }
+            } else if current.kind == .summaryReady, let candidate = current.summaryCandidate {
+                let title = preferences.showTitles ? candidate.title : "Встреча в GRAF"
+                let content = DesktopNotificationCardContent.summaryReady(title: title, sessionID: candidate.sessionID)
                 current.content = content
                 if !card.update(content) { invalidateEnvelope(current) }
             }
         }
         if active?.kind == .recordingPrompt { return }
         if let problem = pendingProblems.values.sorted(by: {
-            $0.occurredAt == $1.occurredAt ? $0.incident.id < $1.incident.id : $0.occurredAt < $1.occurredAt
+            $0.occurredAt == $1.occurredAt ? $0.id < $1.id : $0.occurredAt < $1.occurredAt
         }).first, active == nil || active!.kind.rawValue < Kind.problem.rawValue {
-            let incident = problem.incident
-            let envelope = Envelope(epoch: authEpoch, identity: incident.id, kind: .problem,
+            let envelope = Envelope(epoch: authEpoch, identity: problem.id, kind: .problem,
                 deadline: now.addingTimeInterval(DesktopNotificationCardPresenter.noticeDisplayDuration),
-                content: .problem(title: "Запись требует вашего внимания",
-                    message: "Откройте запись в GRAF, чтобы проверить ее сохранность и отправку.",
-                    actionTitle: "Открыть запись", sessionID: incident.sessionID))
-            envelope.sessionID = incident.sessionID
-            pendingProblems.removeValue(forKey: incident.id)
-            _ = show(envelope)
+                content: .problem(title: problem.title,
+                    message: problem.message,
+                    actionTitle: "Открыть запись", sessionID: problem.sessionID))
+            envelope.sessionID = problem.sessionID
+            if show(envelope) {
+                pendingProblems.removeValue(forKey: problem.id)
+            }
         }
         if let short = pendingShort, active == nil || active!.kind.rawValue < Kind.shortRecording.rawValue {
-            pendingShort = nil
             let envelope = Envelope(epoch: authEpoch, identity: short.id, kind: .shortRecording,
                                     deadline: now.addingTimeInterval(DesktopNotificationCardPresenter.noticeDisplayDuration),
                                     content: .shortRecording)
-            _ = show(envelope)
+            if show(envelope), pendingShort?.id == short.id {
+                pendingShort = nil
+            }
         }
-        guard active == nil || active!.kind == .preview else { return }
-        let events = calendarEvents.filter { meetingEligible($0, now: now) }
-            .filter { terminalMeetings[Self.reminderID($0, context: context)] == nil }
-            .sorted { $0.startsAt == $1.startsAt ? $0.eventId < $1.eventId : $0.startsAt < $1.startsAt }
-        guard let event = events.first(where: {
-            store.claimMeeting(eventID: $0.eventId, startsAt: $0.startsAt, endsAt: $0.endsAt,
-                owner: owner, context: context, legacyContext: legacyContext, now: now)
-        }) else { return }
-        let envelope = Envelope(epoch: authEpoch, identity: Self.reminderID(event, context: context), kind: .meeting,
-            deadline: Self.cardDeadline(for: event, offsetMinutes: preferences.offsetMinutes),
-            content: Self.meetingCardContent(event: event, preferences: preferences, timeZone: DesktopUserTimeContext.shared.timeZone))
-        envelope.event = event
-        _ = show(envelope)
+        if active == nil || active!.kind.rawValue < Kind.meeting.rawValue {
+            let events = calendarEvents.filter { meetingEligible($0, now: now) }
+                .filter { terminalMeetings[Self.reminderID($0, context: context)] == nil }
+                .sorted { $0.startsAt == $1.startsAt ? $0.eventId < $1.eventId : $0.startsAt < $1.startsAt }
+            if let event = events.first(where: {
+                store.claimMeeting(eventID: $0.eventId, startsAt: $0.startsAt, endsAt: $0.endsAt,
+                    owner: owner, context: context, now: now)
+            }) {
+                let envelope = Envelope(epoch: authEpoch, identity: Self.reminderID(event, context: context), kind: .meeting,
+                    deadline: Self.cardDeadline(for: event, offsetMinutes: preferences.offsetMinutes),
+                    content: Self.meetingCardContent(event: event, preferences: preferences, timeZone: DesktopUserTimeContext.shared.timeZone, now: now))
+                envelope.event = event
+                _ = show(envelope)
+            }
+        }
+        if let summary = pendingSummaries.values.sorted(by: {
+            $0.occurredAt == $1.occurredAt ? $0.id < $1.id : $0.occurredAt < $1.occurredAt
+        }).first, active == nil || active!.kind.rawValue < Kind.summaryReady.rawValue {
+            let title = preferences.showTitles ? summary.title : "Встреча в GRAF"
+            let envelope = Envelope(epoch: authEpoch, identity: summary.id, kind: .summaryReady,
+                                    deadline: now.addingTimeInterval(DesktopNotificationCardPresenter.noticeDisplayDuration),
+                                    content: .summaryReady(title: title, sessionID: summary.sessionID))
+            envelope.sessionID = summary.sessionID
+            envelope.summaryCandidate = summary
+            if show(envelope) {
+                pendingSummaries.removeValue(forKey: summary.id)
+            }
+        }
+        return
     }
 
     // One one-shot wake complements the card's sole visible ticker.
@@ -474,6 +686,10 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         guard isPresentationAvailable else { return false }
         if let previous = active {
             guard envelope.kind.rawValue > previous.kind.rawValue else { return false }
+            if previous.kind == .summaryReady, let candidate = previous.summaryCandidate,
+               candidate.expires > clock(), !preferences.quiet, preferences.showSummaryReady {
+                pendingSummaries[candidate.id] = candidate
+            }
             invalidateEnvelope(previous)
             guard active == nil, isPresentationAvailable, envelope.epoch == authEpoch else { return false }
         }
@@ -615,7 +831,13 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
             case .record: model.send(.start)
             default: break
             }
-        } else if envelope.kind == .problem, case let .openRecording(sessionID) = action,
+        } else if envelope.kind == .shortRecording, action == .hideShortRecordings {
+            pendingShort = nil
+            var next = preferences
+            next.showShortRecordings = false
+            if !save(next) { reconcileCard(now: clock()) }
+            return
+        } else if (envelope.kind == .problem || envelope.kind == .summaryReady), case let .openRecording(sessionID) = action,
                   sessionID == envelope.sessionID { model.send(.localRecording(sessionID)) }
         reconcileCard(now: clock())
     }
@@ -641,7 +863,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
     public func presentShortRecording() -> Bool {
         let now = clock()
         appendHistory(.shortRecording, now: now)
-        guard !preferences.quiet, isPresentationAvailable else { return false }
+        guard !preferences.quiet, preferences.showShortRecordings, isPresentationAvailable else { return false }
         let id = UUID().uuidString
         pendingShort = ShortCandidate(id: id, queuedUntil: now.addingTimeInterval(20))
         reconcileCard(now: now)
@@ -674,9 +896,14 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         let wasResetting = resetting
         resetting = true; isPresentationAvailable = false
         wakeTask?.cancel(); wakeTask = nil; wakeGeneration += 1
-        pendingShort = nil; pendingProblems.removeAll()
+        // Preserve unexpired summary/problem candidates across chained transient blocks (.lock -> .screens);
+        // full clearing stays in invalidate().
+        let now = clock()
+        pendingShort = nil
+        pendingProblems = pendingProblems.filter { $0.value.expires > now }
+        pendingSummaries = pendingSummaries.filter { $0.value.expires > now }
         if let current = active { invalidateEnvelope(current) }
-        else { card.dismiss() }
+        card.dismissImmediately()
         resetting = wasResetting; isPresentationAvailable = presentationBlocks.isEmpty && !resetting
     }
 
@@ -691,7 +918,7 @@ public final class DesktopNotificationPresenter: NSObject, ObservableObject {
         guard let event = currentMeeting(for: target, events: events, now: now), event.meetingLinkPresent else { return nil }
         return safeMeetingURL(event.openMeetingURL)
     }
-    private static func safeMeetingURL(_ url: URL?) -> URL? {
+    static func safeMeetingURL(_ url: URL?) -> URL? {
         guard let url, url.fragment == nil else { return nil }
         return CalendarMeetingOpener.validatedHTTPS(url.absoluteString)
     }
@@ -739,10 +966,14 @@ public struct DesktopNotificationsSettingsView: View {
                         Text("За 5 минут").tag(5)
                     }
                     .labelsHidden()
-                    .frame(width: 190, height: 32)
+                    .pickerStyle(.menu)
+                    .frame(width: 190, minHeight: 32, alignment: .trailing)
+                    .accessibilityLabel("Когда напоминать")
                     .disabled(!presenter.draft.reminders)
                 }
                 Toggle("Показывать названия встреч", isOn: preference(\.showTitles))
+                Toggle("Сообщать о коротких записях", isOn: preference(\.showShortRecordings))
+                Toggle("Сообщать о готовности итогов", isOn: preference(\.showSummaryReady))
                 Toggle("Звук уведомлений", isOn: preference(\.sound))
                 Toggle("Тихий режим", isOn: preference(\.quiet))
                 Text("Тихий режим отключает необязательные сообщения и звук, но сохраняет вопрос о начале записи, индикатор и остановку записи.")

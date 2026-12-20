@@ -15,13 +15,13 @@ from twobrain_rec_server.db.models import Meeting
 from twobrain_rec_server.db.models.notifications import ServerNotification
 
 COPY = {
-    'transcript_ready': ('Расшифровка готова', 'Откройте встречу, чтобы прочитать расшифровку.'),
-    'result_ready': ('Итоги готовы', 'Результат доступен в карточке встречи.'),
-    'summary_failed': ('Не удалось подготовить итоги', 'Расшифровка доступна. Откройте встречу для восстановления.'),
-    'processing_failed': ('Не удалось обработать запись', 'Откройте встречу, чтобы проверить запись и доступные действия.'),
-    'no_speech': ('Речь не распознана', 'Проверьте звук записи или загрузите другой файл.'),
-    'mentioned': ('Вас упомянули в обсуждении', 'Откройте встречу, чтобы прочитать комментарий.'),
-    'shared': ('С вами поделились встречей', 'Откройте встречу, чтобы посмотреть доступный результат.'),
+    'transcript_ready': ('Расшифровка готова', 'Итоги еще не подготовлены.'),
+    'result_ready': ('Итоги готовы', 'Можно прочитать и поделиться.'),
+    'summary_failed': ('Не удалось собрать итоги', 'Расшифровка на месте — можно повторить.'),
+    'processing_failed': ('Не удалось обработать запись', 'Проверьте запись и повторите обработку.'),
+    'no_speech': ('Речь не распознана', 'Проверьте звук или загрузите другой файл.'),
+    'mentioned': ('Упоминание в комментарии', 'Вас отметили в обсуждении встречи.'),
+    'shared': ('Доступ к встрече', 'С вами поделились материалами.'),
 }
 ACTION_KINDS = frozenset({'summary_failed', 'processing_failed', 'no_speech'})
 
@@ -169,7 +169,7 @@ async def authorized_card(db, row, *, tenant_scope, sessionmaker):
     if meeting.deleted_at or meeting.deletion_state not in {None, 'none'}:
         return None
     title, body = COPY[row.kind]
-    return dict(id=str(row.id), revision=row.revision, title=title, body=body,
+    return dict(id=str(row.id), revision=row.revision, kind=row.kind, title=title, body=body,
                 meeting_title=meeting.title or 'Встреча', href=path,
                 requires_action=row.requires_action, unseen=row.read_revision < row.revision,
                 personal=row.family in {'share', 'comment'}, created_at=row.created_at.isoformat(),

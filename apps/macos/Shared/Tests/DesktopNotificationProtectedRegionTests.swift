@@ -173,7 +173,7 @@ final class DesktopNotificationProtectedRegionTests: XCTestCase {
         window.orderFrontRegardless()
         scroll.contentView.scroll(to: NSPoint(x: 0, y: 360))
         window.contentView?.layoutSubtreeIfNeeded()
-        defer { card.dismiss(); window.contentView = nil; window.orderOut(nil) }
+        defer { card.dismiss(); window.contentView = nil; window.orderOut(nil); window.close() }
         await Task.yield()
         let fullRegion = try XCTUnwrap(card.protectedFrames.first)
         XCTAssertEqual(fullRegion.height, 70, accuracy: 1)
@@ -249,7 +249,7 @@ final class DesktopNotificationProtectedRegionTests: XCTestCase {
             window.contentView?.layoutSubtreeIfNeeded()
             return window
         }
-        defer { card.dismiss(); windows.forEach { $0.orderOut(nil) } }
+        defer { card.dismiss(); windows.forEach { $0.contentView = nil; $0.orderOut(nil); $0.close() } }
         await Task.yield()
         XCTAssertEqual(card.protectedFrames.count, 2)
         windows[index].contentView = nil
@@ -270,7 +270,7 @@ final class DesktopNotificationProtectedRegionTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: DesktopNotificationProtectedRegion(card: card)
             .frame(width: 160, height: 70))
-        defer { card.dismiss(); window.orderOut(nil) }
+        defer { card.dismiss(); window.contentView = nil; window.orderOut(nil); window.close() }
         window.orderFrontRegardless()
         window.contentView?.layoutSubtreeIfNeeded()
         await Task.yield()

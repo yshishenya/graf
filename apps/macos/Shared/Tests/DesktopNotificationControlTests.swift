@@ -6,91 +6,14 @@ import TwoBrainRecShared
 
 @MainActor
 final class DesktopNotificationControlTests: XCTestCase {
-    func testF277MeetingClaimMigrationPreservesUnrelatedAndIncidentEvidence() throws {
-        let f = try notificationFixture(self, requiresScreen: false)
-        let root = "graf.notifications." + DesktopNotificationPreferencesStore.digest("owner")
-        let event = f.event(start: f.now.addingTimeInterval(60))
-        f.seedLegacyMeetingClaim(f.legacyMeetingDigest(event, includesStart: false), scheduledFor: nil)
-        let incidentKey = DesktopNotificationPreferencesStore.digest("graf.local.incident.previous-item")
-        var attempts = try XCTUnwrap(f.defaults.dictionary(forKey: root + ".attempts"))
-        attempts[incidentKey] = Date.distantFuture.timeIntervalSince1970
-        attempts["unknown-entry"] = ["opaque": "keep"]
-        f.defaults.set(attempts, forKey: root + ".attempts")
-        f.defaults.set(["session": ["previous-item"]], forKey: root + ".activeIncidents")
-        f.store.bindSession("session", context: "owner:workspace")
-        let p = f.presenter(screens: [])
-        defer { p.dismissAllCards() }
-        p.updateCalendar(f.calendar([event]))
-        let remaining = try XCTUnwrap(f.defaults.dictionary(forKey: root + ".attempts"))
-        XCTAssertNil(remaining[f.legacyMeetingDigest(event, includesStart: false)])
-        XCTAssertEqual(f.defaults.dictionary(forKey: root + ".meetingReceipts")?.count, 1)
-        XCTAssertEqual(remaining["unknown-entry"] as? [String: String], ["opaque": "keep"])
-        XCTAssertEqual(remaining[incidentKey] as? Double, Date.distantFuture.timeIntervalSince1970)
-        XCTAssertTrue(f.store.ownsSession("session", context: "owner:workspace"))
-        let current = DesktopLocalNotificationIncident(sessionID: "session", itemIDs: ["current-item"],
-            expires: f.now.addingTimeInterval(300), fresh: true)
-        f.store.reconcileIncidents([current], knownSessions: ["session"], owner: "owner")
-        XCTAssertFalse(f.store.claimLocalIncident(current, owner: "owner", now: f.now),
-                       "Calendar migration cannot lose a previous-item incident marker")
-    }
-
-    func testMigrationReadsPersistedPreviousItemsBeforePartialSnapshotReplacesThem() throws {
-        let name = "graf-f277-migration-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        let store = DesktopNotificationPreferencesStore(defaults: defaults)
-        let root = "graf.notifications." + DesktopNotificationPreferencesStore.digest("owner")
-        let oldItem = DesktopNotificationPreferencesStore.digest("graf.local.incident.old-item")
-        let unrelated = "unknown-entry"
-        let now = Date()
-        defaults.set([oldItem: Date.distantFuture.timeIntervalSince1970, unrelated: 42.0], forKey: root + ".attempts")
-        defaults.set(["session": ["old-item"]], forKey: root + ".activeIncidents")
-        let incident = DesktopLocalNotificationIncident(sessionID: "session", itemIDs: ["new-item"],
-            expires: now.addingTimeInterval(300), fresh: true)
-        store.reconcileIncidents([incident], knownSessions: ["session"], owner: "owner")
-        XCTAssertFalse(store.claimLocalIncident(incident, owner: "owner", now: now))
-        XCTAssertNil(defaults.dictionary(forKey: root + ".attempts")?[oldItem])
-        XCTAssertEqual(defaults.dictionary(forKey: root + ".attempts")?[unrelated] as? Double, 42)
-        XCTAssertFalse(DesktopNotificationPreferencesStore(defaults: defaults)
-            .claimLocalIncident(incident, owner: "owner", now: now))
-        store.reconcileIncidents([], knownSessions: ["session"], owner: "owner")
-        XCTAssertTrue(store.claimLocalIncident(incident, owner: "owner", now: now))
-    }
-
-    func testMigrationAcceptsEachKnownLegacyClaimWithoutWritingLegacyAliases() throws {
-        for oldID in ["graf.local.capture.session", "graf.local.incident.item"] {
-            let name = "graf-f277-migration-\(UUID())"
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-            defer { defaults.removePersistentDomain(forName: name) }
-            let root = "graf.notifications." + DesktopNotificationPreferencesStore.digest("owner")
-            defaults.set([DesktopNotificationPreferencesStore.digest(oldID): Date.distantFuture.timeIntervalSince1970],
-                         forKey: root + ".attempts")
-            let store = DesktopNotificationPreferencesStore(defaults: defaults)
-            let incident = DesktopLocalNotificationIncident(sessionID: "session", itemIDs: ["item"],
-                expires: Date().addingTimeInterval(300), fresh: true)
-            XCTAssertFalse(store.claimLocalIncident(incident, owner: "owner", now: Date()))
-            XCTAssertTrue(defaults.dictionary(forKey: root + ".attempts")?.isEmpty == true)
-            XCTAssertEqual(defaults.dictionary(forKey: root + ".incidentClaims")?.count, 1)
-        }
-    }
-
-    func testRetirementPreservesUnmatchedMigrationEvidenceAndOriginalCutover() throws {
+    func testRetirementCleansPendingAndDeliveredWithoutAffectingPreferences() throws {
         let name = "graf-f277-retire-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
-        let root = "graf.notifications." + DesktopNotificationPreferencesStore.digest("owner")
-        defaults.set(["unknown": ["value": "keep"]], forKey: root + ".attempts")
-        defaults.set(["calendar": ["scheduledFor": 1000]], forKey: root + ".attempts.reservations")
         let store = DesktopNotificationPreferencesStore(defaults: defaults)
         store.bindSession("session", context: "owner:workspace")
         var prefs = DesktopNotificationPreferences(); prefs.offsetMinutes = 5; prefs.sound = true
         try store.save(prefs, owner: "owner")
-        store.beginCalendarRetirement(at: Date(timeIntervalSince1970: 900))
-        store.beginCalendarRetirement(at: Date(timeIntervalSince1970: 1100))
-        XCTAssertEqual(defaults.double(forKey: "graf.notifications.calendarRetiredAt"), 900)
-        XCTAssertEqual(defaults.dictionary(forKey: root + ".attempts.reservations")?["calendar"] as? [String: Int],
-                       ["scheduledFor": 1000], "No known event yet: retain migration evidence, not an active scheduler")
-        XCTAssertNotNil(defaults.dictionary(forKey: root + ".attempts")?["unknown"])
         XCTAssertTrue(store.ownsSession("session", context: "owner:workspace"))
         XCTAssertEqual(store.load(owner: "owner"), prefs)
         var pending = 0, delivered = 0
@@ -103,18 +26,17 @@ final class DesktopNotificationControlTests: XCTestCase {
         let f = try notificationFixture(self, requiresScreen: false)
         let root = "graf.notifications." + DesktopNotificationPreferencesStore.digest("owner")
         let start = f.now.addingTimeInterval(60)
-        f.store.beginCalendarRetirement(at: f.now)
         XCTAssertTrue(f.store.claimMeeting(eventID: "meeting", startsAt: start, endsAt: start.addingTimeInterval(3600),
-            owner: "owner", context: "https://one.test|owner:workspace", legacyContext: "owner:workspace", now: f.now))
+            owner: "owner", context: "https://one.test|owner:workspace", now: f.now))
         let receipts = try XCTUnwrap(f.defaults.dictionary(forKey: root + ".meetingReceipts") as? [String: Double])
         XCTAssertEqual(Array(receipts.values), [start.addingTimeInterval(120).timeIntervalSince1970])
         XCTAssertFalse(f.store.claimMeeting(eventID: "meeting", startsAt: start, endsAt: start.addingTimeInterval(7200),
-            owner: "owner", context: "https://one.test|owner:workspace", legacyContext: "owner:workspace",
+            owner: "owner", context: "https://one.test|owner:workspace",
             now: f.now.addingTimeInterval(30)))
         XCTAssertEqual(f.defaults.dictionary(forKey: root + ".meetingReceipts") as? [String: Double], receipts)
         f.now = start.addingTimeInterval(121)
         XCTAssertTrue(f.store.claimMeeting(eventID: "next", startsAt: f.now, endsAt: f.now.addingTimeInterval(30),
-            owner: "owner", context: "https://one.test|owner:workspace", legacyContext: "owner:workspace", now: f.now))
+            owner: "owner", context: "https://one.test|owner:workspace", now: f.now))
         let remaining = try XCTUnwrap(f.defaults.dictionary(forKey: root + ".meetingReceipts") as? [String: Double])
         XCTAssertEqual(remaining.count, 1)
         XCTAssertEqual(Array(remaining.values), [f.now.addingTimeInterval(120).timeIntervalSince1970])
@@ -135,21 +57,6 @@ final class DesktopNotificationControlTests: XCTestCase {
         XCTAssertEqual(store.load(owner: "owner"), good)
     }
 
-    func testLegacySessionOwnershipIsAdoptedOnlyOnceByConfirmedOrigin() throws {
-        let name = "graf-f277-origin-\(UUID())"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        let store = DesktopNotificationPreferencesStore(defaults: defaults)
-        store.bindSession("session", context: "owner:workspace")
-        store.adoptLegacySession("session", context: "https://one.test|owner:workspace", legacyContext: "owner:workspace")
-        store.adoptLegacySession("session", context: "https://two.test|owner:workspace", legacyContext: "owner:workspace")
-        XCTAssertTrue(store.ownsSession("session", context: "https://one.test|owner:workspace"))
-        XCTAssertFalse(store.ownsSession("session", context: "https://two.test|owner:workspace"))
-        store.bindSession("unknown", context: "")
-        store.adoptLegacySession("unknown", context: "https://one.test|owner:workspace", legacyContext: "owner:workspace")
-        XCTAssertFalse(store.ownsSession("unknown", context: "https://one.test|owner:workspace"))
-    }
-
     // F277 RED: exercise the existing public API before replacing the transport.
     func testF277OldPreferencesDecodeQuietAsFalseWithoutLosingValues() throws {
         let data = Data(#"{"reminders":false,"offsetMinutes":5,"showTitles":true,"sound":true}"#.utf8)
@@ -162,6 +69,174 @@ final class DesktopNotificationControlTests: XCTestCase {
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         XCTAssertEqual(object["quiet"] as? Bool, false,
                        "Missing legacy quiet must decode to false and become part of current preferences")
+        XCTAssertEqual(object["showShortRecordings"] as? Bool, true,
+                       "Missing showShortRecordings must decode to true")
+        XCTAssertEqual(object["showSummaryReady"] as? Bool, true,
+                       "Missing showSummaryReady must decode to true")
+    }
+
+    func testHideShortRecordingsPersistsAndSuppressesOnlyCardsNotHistory() throws {
+        let f = try notificationFixture(self, requiresScreen: false)
+        let p = f.presenter()
+        XCTAssertTrue(p.preferences.showShortRecordings)
+        var prefs = p.preferences
+        prefs.showShortRecordings = false
+        XCTAssertTrue(p.save(prefs))
+        XCTAssertFalse(p.presentShortRecording())
+        XCTAssertEqual(p.history.map(\.kind), [.shortRecording])
+        XCTAssertFalse(f.store.load(owner: "owner").showShortRecordings)
+    }
+
+    func testSummaryOutcomeNotifiesOnceOnlyAfterPendingTransition() async throws {
+        let f = try notificationFixture(self)
+        let p = f.presenter()
+        defer { p.dismissAllCards() }
+        var alreadyReady = f.item()
+        alreadyReady.state = .uploaded
+        alreadyReady.serverTruth.processingStatus = "processed"
+        alreadyReady.serverTruth.summaryStatus = "available"
+        f.bind(alreadyReady)
+        await p.updateSnapshot(f.snapshot([alreadyReady]))?.value
+        XCTAssertNil(p.card.presentedContent, "Already-finished recording on launch must not spam")
+
+        var pending = f.item()
+        pending.sessionId = "session-summary-2"
+        pending.id = "item-summary-2"
+        pending.state = .uploaded
+        pending.serverTruth.processingStatus = "processed"
+        pending.serverTruth.summaryStatus = "generating"
+        f.bind(pending)
+        await p.updateSnapshot(f.snapshot([pending]))?.value
+        XCTAssertNil(p.card.presentedContent)
+
+        pending.serverTruth.summaryStatus = "available"
+        pending.recordingMetadata = RecordingDisplayMetadata(
+            recordingStartedAt: f.now,
+            recordingStoppedAt: f.now,
+            title: "Продуктовый синк",
+            titleStatus: .userConfirmed,
+            titleSource: .userConfirmed,
+            titleConfidence: .high,
+            titleGeneratedAt: f.now,
+            safeFileBasename: "sync",
+            stableSuffix: "abcd"
+        )
+        await p.updateSnapshot(f.snapshot([pending]))?.value
+        XCTAssertEqual(p.card.presentedContent?.identifier, "graf.card.summary-ready")
+        XCTAssertTrue(p.history.contains { $0.kind == .summaryReady })
+        // Respect showTitles = false (default).
+        XCTAssertEqual(p.card.presentedContent, .summaryReady(title: "Встреча в GRAF", sessionID: "session-summary-2"))
+
+        // Re-observing the same finished recording must not notify again.
+        p.dismissAllCards()
+        await p.refreshLocal(f.snapshot([pending]))
+        XCTAssertNil(p.card.presentedContent)
+    }
+
+    func testSummaryOutcomeIgnoresNilStatusClearsOnDeleteAndSurvivesPreemption() async throws {
+        let f = try notificationFixture(self)
+        let p = f.presenter()
+        defer { p.dismissAllCards() }
+        var nilStatus = f.item()
+        nilStatus.sessionId = "session-nil"
+        nilStatus.id = "item-nil"
+        nilStatus.state = .uploaded
+        nilStatus.serverTruth.processingStatus = "processed"
+        nilStatus.serverTruth.summaryStatus = nil
+        f.bind(nilStatus)
+        await p.updateSnapshot(f.snapshot([nilStatus]))?.value
+        nilStatus.serverTruth.summaryStatus = "available"
+        await p.updateSnapshot(f.snapshot([nilStatus]))?.value
+        XCTAssertNil(p.card.presentedContent, "summaryStatus == nil must not be treated as pending")
+
+        var pending = f.item()
+        pending.sessionId = "session-preempt"
+        pending.id = "item-preempt"
+        pending.state = .uploaded
+        pending.serverTruth.processingStatus = "processed"
+        pending.serverTruth.summaryStatus = "generating"
+        f.bind(pending)
+        await p.updateSnapshot(f.snapshot([pending]))?.value
+        pending.serverTruth.summaryStatus = "available"
+        await p.updateSnapshot(f.snapshot([pending]))?.value
+        XCTAssertEqual(p.card.presentedContent?.identifier, "graf.card.summary-ready")
+
+        // Short recording preempts summaryReady, then after dismiss summaryReady re-surfaces.
+        XCTAssertTrue(p.presentShortRecording())
+        XCTAssertEqual(p.card.presentedContent?.identifier, "graf.card.short-recording")
+        p.dismissShortRecording()
+        XCTAssertEqual(p.card.presentedContent?.identifier, "graf.card.summary-ready")
+
+        // Server deletion immediately retires the visible summaryReady card.
+        pending.serverTruth.deletionState = "requested"
+        await p.updateSnapshot(f.snapshot([pending]))?.value
+        XCTAssertNotEqual(p.card.presentedContent?.identifier, "graf.card.summary-ready")
+
+        // Removing the deleted item from the snapshot clears everything cleanly.
+        await p.updateSnapshot(f.snapshot([]))?.value
+        XCTAssertNil(p.card.presentedContent)
+    }
+
+    func testHideSummaryReadySuppressesOnlyReadyCardNotHistoryOrFailure() async throws {
+        let f = try notificationFixture(self)
+        let p = f.presenter()
+        defer { p.dismissAllCards() }
+        XCTAssertTrue(p.preferences.showSummaryReady)
+
+        // Turning off showSummaryReady hides an already-visible card immediately.
+        var active = f.item()
+        active.sessionId = "session-summary-hide-live"
+        active.id = "item-summary-hide-live"
+        active.state = .uploaded
+        active.serverTruth.processingStatus = "processed"
+        active.serverTruth.summaryStatus = "generating"
+        f.bind(active)
+        await p.updateSnapshot(f.snapshot([active]))?.value
+        active.serverTruth.summaryStatus = "available"
+        await p.updateSnapshot(f.snapshot([active]))?.value
+        XCTAssertEqual(p.card.presentedContent?.identifier, "graf.card.summary-ready")
+
+        var prefs = p.preferences
+        prefs.showSummaryReady = false
+        XCTAssertTrue(p.save(prefs))
+        XCTAssertNil(p.card.presentedContent)
+        XCTAssertFalse(f.store.load(owner: "owner").showSummaryReady)
+
+        // A new ready summary records history without popping a card.
+        var suppressed = f.item()
+        suppressed.sessionId = "session-summary-suppressed"
+        suppressed.id = "item-summary-suppressed"
+        suppressed.state = .uploaded
+        suppressed.serverTruth.processingStatus = "processed"
+        suppressed.serverTruth.summaryStatus = "generating"
+        f.bind(suppressed)
+        await p.updateSnapshot(f.snapshot([suppressed]))?.value
+        let historyCountBefore = p.history.filter { $0.kind == .summaryReady }.count
+        suppressed.serverTruth.summaryStatus = "available"
+        await p.updateSnapshot(f.snapshot([suppressed]))?.value
+        XCTAssertNil(p.card.presentedContent)
+        XCTAssertEqual(p.history.filter { $0.kind == .summaryReady }.count, historyCountBefore + 1)
+
+        // Re-enabling does not retroactively pop the already-claimed summary.
+        prefs.showSummaryReady = true
+        XCTAssertTrue(p.save(prefs))
+        await p.refreshLocal(f.snapshot([suppressed]))
+        XCTAssertNil(p.card.presentedContent)
+
+        // Summary failure remains visible when only showSummaryReady is disabled.
+        prefs.showSummaryReady = false
+        XCTAssertTrue(p.save(prefs))
+        var failed = f.item()
+        failed.sessionId = "session-summary-failed"
+        failed.id = "item-summary-failed"
+        failed.state = .uploaded
+        failed.serverTruth.processingStatus = "processed"
+        failed.serverTruth.summaryStatus = "generating"
+        f.bind(failed)
+        await p.updateSnapshot(f.snapshot([failed]))?.value
+        failed.serverTruth.summaryStatus = "failed"
+        await p.updateSnapshot(f.snapshot([failed]))?.value
+        XCTAssertEqual(p.card.presentedContent?.identifier, "graf.card.problem")
     }
 
     func testF277QuietPreferenceSurvivesDecodeAndSave() throws {
@@ -339,6 +414,21 @@ final class DesktopNotificationControlTests: XCTestCase {
         XCTAssertNil(DesktopNotificationPresenter.currentMeeting(for: event, events: [blocked], now: now))
     }
 
+    func testMeetingServiceDetectionMatchesKnownHTTPSHostsOnly() {
+        XCTAssertEqual(DesktopMeetingService.detect(from: URL(string: "https://meet.google.com/abc-defg-hij")), .googleMeet)
+        XCTAssertEqual(DesktopMeetingService.detect(from: URL(string: "https://us02web.zoom.us/j/123456")), .zoom)
+        XCTAssertEqual(DesktopMeetingService.detect(from: URL(string: "https://teams.microsoft.com/l/meetup-join/123")), .teams)
+        XCTAssertEqual(DesktopMeetingService.detect(from: URL(string: "https://telemost.yandex.ru/j/12345")), .telemost)
+        XCTAssertEqual(DesktopMeetingService.detect(from: URL(string: "https://team.ktalk.ru/abc")), .konturTalk)
+        XCTAssertEqual(DesktopMeetingService.detect(from: URL(string: "https://t.me/somecall")), .telegram)
+        XCTAssertEqual(DesktopMeetingService.detect(from: URL(string: "https://my.mts-link.ru/j/123")), .mtsLink)
+        XCTAssertEqual(DesktopMeetingService.detect(from: URL(string: "https://salutejazz.ru/abc")), .saluteJazz)
+        XCTAssertEqual(DesktopMeetingService.detect(from: URL(string: "https://example.test/room")), .generic)
+        XCTAssertEqual(DesktopMeetingService.detect(from: URL(string: "http://meet.google.com/abc")), .generic)
+        XCTAssertEqual(DesktopMeetingService.detect(from: URL(string: "https://meet.google.com/abc#frag")), .generic)
+        XCTAssertEqual(DesktopMeetingService.detect(from: nil), .generic)
+    }
+
 
 
     func testRecordingSuppressesEveryCalendarOccurrence() {
@@ -370,6 +460,23 @@ final class DesktopNotificationControlTests: XCTestCase {
         XCTAssertEqual(incidents.first?.sessionID, item.sessionId)
         XCTAssertEqual(incidents.first?.itemIDs, [item.id])
         XCTAssertEqual(incidents.first?.fresh, true)
+        XCTAssertEqual(incidents.first?.hasUploadIssue, true)
+        XCTAssertEqual(incidents.first?.hasCaptureBlocker, true)
+        XCTAssertEqual(incidents.first?.cardMessage, "Откройте запись в GRAF, чтобы проверить ее состояние и отправку.")
+
+        var blockerOnly = snapshot
+        blockerOnly.uploadItems = []
+        XCTAssertEqual(
+            DesktopLocalNotificationIncident.incidents(in: blockerOnly, now: now).first?.cardMessage,
+            "Откройте GRAF, чтобы проверить состояние записи и доступы."
+        )
+
+        var uploadOnly = snapshot
+        uploadOnly.blocker = nil
+        XCTAssertEqual(
+            DesktopLocalNotificationIncident.incidents(in: uploadOnly, now: now).first?.cardMessage,
+            "Откройте запись в GRAF, чтобы проверить ее сохранность и отправку."
+        )
     }
 
 

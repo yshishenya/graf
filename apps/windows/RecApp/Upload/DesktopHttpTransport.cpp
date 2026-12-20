@@ -749,6 +749,29 @@ std::optional<BasicDesktopRemoteUploadState<String>> decodeSyncStateUsing(
         if (const auto status = jsonStringField<String>(*processing, "status"))
             result.truth.processingStatus = normalizedStatus(*status);
     }
+    const auto boundedState = [&](std::string_view raw) -> std::optional<String> {
+        if (raw == "null") return std::nullopt;
+        String value;
+        bool bounded = true;
+        if (!json_detail::decodeString(raw, 64 * 6 + 2, false, [&](char byte) {
+            json_detail::checkCancellation(cancellation);
+            if (value.size() < 64) value += byte;
+            else bounded = false;
+        }) || !bounded) return std::nullopt;
+        auto normalized = normalizedStatus(value);
+        if (normalized.empty()) return std::nullopt;
+        return normalized;
+    };
+    const auto reviewField = root->find("review");
+    if (reviewField != root->end() && reviewField->second != "null") {
+        UploadJsonReader<String> reviewReader(reviewField->second, 32, true, cancellation);
+        if (const auto review = reviewReader.read()) {
+            const auto summaryField = review->find("summary_status");
+            if (summaryField != review->end()) result.truth.summaryStatus = boundedState(summaryField->second);
+        }
+    }
+    const auto deletionField = meeting->find("deletion_state");
+    if (deletionField != meeting->end()) result.truth.deletionState = boundedState(deletionField->second);
     const auto conflictState = nestedStringField<String>(json, "conflict", "state");
     if (!conflictState) return std::nullopt;
     // The server owns the retry classification. The Windows port records it and
@@ -2093,5 +2116,229 @@ std::shared_ptr<const ProtectedDesktopTransportResult> DesktopHttpTransport::upl
     return result;
 }
 #endif
+
+bool DesktopHttpTransport::SummarySyncTracker::prune(const std::vector<SummarySyncTarget>& currentUploaded) {
+    std::set<std::string_view> present;
+    for (const auto& item : currentUploaded) {
+        if (!item.sessionId.empty()) present.insert(item.sessionId);
+    }
+    bool removed = false;
+    for (auto it = states_.begin(); it != states_.end();) {
+        if (present.find(it->first) == present.end()) {
+            it = states_.erase(it);
+            removed = true;
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = knownSessions_.begin(); it != knownSessions_.end();) {
+        if (present.find(it->first) == present.end()) {
+            it = knownSessions_.erase(it);
+            removed = true;
+        } else {
+            ++it;
+        }
+    }
+    return removed;
+}
+
+bool DesktopHttpTransport::SummarySyncTracker::noteSnapshot(const std::vector<SummarySyncTarget>& currentUploaded) {
+    bool addedAfterInit = false;
+    std::map<std::string, bool> nextKnown;
+    for (const auto& item : currentUploaded) {
+        if (item.sessionId.empty()) continue;
+        if (initialized_ && knownSessions_.find(item.sessionId) == knownSessions_.end()) {
+            addedAfterInit = true;
+        }
+        nextKnown[item.sessionId] = true;
+    }
+    knownSessions_ = std::move(nextKnown);
+    initialized_ = true;
+    return addedAfterInit;
+}
+
+std::vector<DesktopHttpTransport::SummarySyncTarget> DesktopHttpTransport::SummarySyncTracker::selectTargets(
+    const std::vector<SummarySyncTarget>& currentUploaded,
+    std::uint64_t nowMs,
+    std::size_t maxBatch) {
+    (void)prune(currentUploaded);
+    const std::size_t cap = std::min(maxBatch, kMaxSummarySyncTargets);
+    std::vector<SummarySyncTarget> eligible;
+    eligible.reserve(currentUploaded.size());
+    for (const auto& item : currentUploaded) {
+        if (item.sessionId.empty() || item.directoryId.empty() || item.localRecordingId.empty()) continue;
+        const auto it = states_.find(item.sessionId);
+        if (it != states_.end()) {
+            if (it->second.stopPolling) continue;
+            if (it->second.terminalObservedAtMs &&
+                nowMs >= *it->second.terminalObservedAtMs &&
+                nowMs - *it->second.terminalObservedAtMs >= kSummarySyncTailMs) {
+                it->second.stopPolling = true;
+                continue;
+            }
+            if (it->second.idleObservedAtMs &&
+                nowMs >= *it->second.idleObservedAtMs &&
+                nowMs - *it->second.idleObservedAtMs >= kSummarySyncIdleMaxAgeMs) {
+                it->second.stopPolling = true;
+                continue;
+            }
+        }
+        eligible.push_back(item);
+    }
+    // Fair rotation: never-polled rows first, then oldest-polled, newest updatedAtMs as tie-break.
+    std::sort(eligible.begin(), eligible.end(), [&](const SummarySyncTarget& a, const SummarySyncTarget& b) {
+        const auto itA = states_.find(a.sessionId);
+        const auto itB = states_.find(b.sessionId);
+        const std::uint64_t lastA = itA == states_.end() ? 0 : itA->second.lastPollAttemptMs;
+        const std::uint64_t lastB = itB == states_.end() ? 0 : itB->second.lastPollAttemptMs;
+        if ((lastA == 0) != (lastB == 0)) return lastA == 0;
+        if (lastA != lastB) return lastA < lastB;
+        if (a.updatedAtMs != b.updatedAtMs) return a.updatedAtMs > b.updatedAtMs;
+        return a.sessionId < b.sessionId;
+    });
+    if (eligible.size() > cap) eligible.resize(cap);
+    for (const auto& item : eligible) states_[item.sessionId].lastPollAttemptMs = nowMs;
+    return eligible;
+}
+
+void DesktopHttpTransport::SummarySyncTracker::applyBatch(const SummarySyncBatchResponse& batch, std::uint64_t nowMs) {
+    for (const auto& result : batch.results) {
+        if (result.sessionId.empty()) continue;
+        if (!result.ok) {
+            // Stop hammering deleted/missing server records (404), keep retrying transient failures.
+            if (result.status == 404) states_[result.sessionId].stopPolling = true;
+            continue;
+        }
+        auto& entry = states_[result.sessionId];
+        if (!result.meetingId.empty()) entry.meetingId = result.meetingId;
+        entry.summaryStatus = result.summaryStatus;
+        entry.deletionState = result.deletionState;
+        if (result.deletionState && *result.deletionState != "none") {
+            entry.stopPolling = true;
+            entry.terminalObservedAtMs.reset();
+            entry.idleObservedAtMs.reset();
+            continue;
+        }
+        entry.stopPolling = false;
+        const bool isTerminal = result.summaryStatus &&
+            (*result.summaryStatus == "available" || *result.summaryStatus == "failed");
+        const bool isActivePending = result.summaryStatus &&
+            (*result.summaryStatus == "queued" || *result.summaryStatus == "generating" ||
+             *result.summaryStatus == "blocked_dependency");
+        if (isTerminal) {
+            if (!entry.terminalObservedAtMs) entry.terminalObservedAtMs = nowMs;
+            entry.idleObservedAtMs.reset();
+        } else if (isActivePending) {
+            entry.terminalObservedAtMs.reset();
+            entry.idleObservedAtMs.reset();
+        } else {
+            // not_requested / partial / candidate / unavailable / nullopt stop after 24h idle.
+            entry.terminalObservedAtMs.reset();
+            if (!entry.idleObservedAtMs) entry.idleObservedAtMs = nowMs;
+        }
+    }
+}
+
+std::vector<DesktopHttpTransport::SummaryOutcomeValue> DesktopHttpTransport::SummarySyncTracker::buildObservations(
+    const std::vector<SummarySyncTarget>& currentUploaded) const {
+    std::vector<SummaryOutcomeValue> out;
+    out.reserve(currentUploaded.size());
+    for (const auto& item : currentUploaded) {
+        if (item.sessionId.empty()) continue;
+        SummaryOutcomeValue obs{item.sessionId, item.meetingId, std::nullopt, std::nullopt};
+        const auto it = states_.find(item.sessionId);
+        if (it != states_.end()) {
+            if (!it->second.meetingId.empty()) obs.meetingId = it->second.meetingId;
+            obs.summaryStatus = it->second.summaryStatus;
+            obs.deletionState = it->second.deletionState;
+        }
+        out.push_back(std::move(obs));
+    }
+    return out;
+}
+
+void DesktopHttpTransport::SummarySyncTracker::reset() {
+    states_.clear();
+    knownSessions_.clear();
+    initialized_ = false;
+}
+
+DesktopHttpTransport::SummarySyncBatchResponse DesktopHttpTransport::fetchSummarySyncBatch(
+    const DesktopHttpConfig& config,
+    const std::vector<SummarySyncTarget>& targets,
+    std::chrono::steady_clock::time_point deadline,
+    const UploadSend& send) {
+    using Clock = std::chrono::steady_clock;
+    SummarySyncBatchResponse batch;
+    deadline = std::min(deadline, Clock::now() + std::chrono::seconds(20));
+    if (!config.cancellation || cancelled(config) || Clock::now() >= deadline || config.sessionToken.empty() ||
+        !config.scopedAccount || !config.confirmedIdentity ||
+        config.confirmedIdentity->userId != config.scopedAccount->userId ||
+        config.confirmedIdentity->workspaceId != config.scopedAccount->workspaceId ||
+        !DesktopApiClient::scopedAccountHeaders(*config.scopedAccount) ||
+        !DesktopUploadQueueService::validServerOrigin(config.baseOrigin)) {
+        return batch;
+    }
+    const std::size_t count = std::min(targets.size(), kMaxSummarySyncTargets);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (cancelled(config) || Clock::now() >= deadline) break;
+        const auto& target = targets[i];
+        if (target.sessionId.empty() || !isSafeIdentifier(target.directoryId) ||
+            !isSafeIdentifier(target.localRecordingId)) {
+            continue;
+        }
+        std::string path("/api/v1/desktop/recordings/");
+        path += target.directoryId;
+        path += "/sync-state?local_media_revision_id=";
+        path += target.directoryId;
+        path += "--initial";
+        UploadResponse response;
+        if (send) {
+            response = send(config, {"GET", path, "", true});
+        } else {
+#ifdef _WIN32
+            response = request<UploadResponse>(config, L"GET", utf8ToWide(path), "", true, {}, std::nullopt, {}, deadline);
+#else
+            response.transportFailed = true;
+#endif
+        }
+        if (response.status != 401 && response.status != 403) {
+            if (const auto expiry = parseEpochSeconds(response.authExpiresAt); expiry && *expiry > 0) {
+                if (!batch.authExpiresAt || *expiry > *batch.authExpiresAt) batch.authExpiresAt = *expiry;
+            }
+        }
+        if (response.status == 401 || response.status == 403) {
+            batch.authErrorStatus = response.status;
+            break;
+        }
+        if (response.status == 429) {
+            const auto pause = rateLimitPauseSeconds(response.status, response.retryAfter);
+            batch.retryAfterSeconds = std::max(batch.retryAfterSeconds, pause);
+            break;
+        }
+        SummarySyncResult item;
+        item.sessionId = target.sessionId;
+        item.meetingId = target.meetingId;
+        item.status = response.status;
+        if (response.transportFailed || response.nativeError || response.status != 200 ||
+            response.body.size() > kMaxJsonResponseBytes) {
+            item.transportFailed = response.transportFailed || response.nativeError;
+            batch.results.push_back(std::move(item));
+            continue;
+        }
+        const auto remote = decodeSyncStateUsing<std::string>(
+            response.body, target.localRecordingId, config.cancellation.get());
+        if (!remote) {
+            batch.results.push_back(std::move(item));
+            continue;
+        }
+        item.ok = true;
+        if (!remote->meetingId.empty()) item.meetingId = remote->meetingId;
+        item.summaryStatus = remote->truth.summaryStatus;
+        item.deletionState = remote->truth.deletionState;
+        batch.results.push_back(std::move(item));
+    }
+    return batch;
+}
 
 } // namespace graf::windows

@@ -40,7 +40,7 @@
   <a class="sidebar-download" data-sidebar-download href="/download" title="Скачать приложение">{{ icons.icon("download") }}<span class="sidebar-download__label">Скачать приложение</span></a>
   {%- endif %}
   <div class="sidebar-foot">
-    {% if navigation.active != "settings" %}{% include "cabinet/components/notification_inbox.html" %}{% endif %}
+    {% include "cabinet/components/notification_inbox.html" %}
     {% set profile_name = profile.display_name if profile and profile.display_name else "Профиль" %}
     {% set profile_email = profile.primary_email if profile and profile.primary_email else none %}
     <div class="sidebar-profile" data-profile-menu-root>

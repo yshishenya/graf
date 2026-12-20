@@ -8,11 +8,12 @@ import XCTest
 final class DesktopNotificationCardTests: XCTestCase {
     private var families: [(String, DesktopNotificationCardContent)] {
         [
-            ("meeting", .meeting(title: "Встреча команды", startText: "Начало в 14:30", hasJoinLink: true)),
+            ("meeting", .meeting(title: "Встреча команды", startText: "Идет сейчас · 14:30", hasJoinLink: true, service: .googleMeet)),
             ("prompt", F277CardTestSupport.prompt(seconds: 7)),
             ("problem", .problem(title: "Запись требует вашего внимания",
                                  message: "Откройте запись в GRAF, чтобы проверить ее сохранность и отправку.",
                                  actionTitle: "Открыть запись", sessionID: "synthetic-session")),
+            ("summary", .summaryReady(title: "Встреча команды", sessionID: "synthetic-session")),
             ("short", .shortRecording),
             ("preview", .preview(title: "Проверка уведомлений GRAF", message: "Так выглядит напоминание о встрече."))
         ]
@@ -173,12 +174,14 @@ final class DesktopNotificationCardTests: XCTestCase {
     }
 
     func testContentIdentifiersAndDisplayDurations() {
-        XCTAssertEqual(Set(families.map { $0.1.identifier }).count, 5)
+        XCTAssertEqual(Set(families.map { $0.1.identifier }).count, 6)
         XCTAssertEqual(DesktopNotificationCardPresenter.previewDisplayDuration, 6)
         XCTAssertEqual(DesktopNotificationCardPresenter.recordingPromptDisplayDuration, 8)
         XCTAssertEqual(DesktopNotificationCardPresenter.noticeDisplayDuration, 20)
         XCTAssertEqual(DesktopNotificationCardContent.shortRecording.accessibilitySummary,
-                       "Запись не сохранена — короче 30 секунд.")
+                       "Запись не сохранена. Записи короче 30 секунд не сохраняются.")
+        XCTAssertEqual(DesktopNotificationCardContent.summaryReady(title: "Синк", sessionID: "s").accessibilitySummary,
+                       "Итоги готовы. Синк.")
         XCTAssertEqual(DesktopNotificationCardContent.preview(title: "Проверка", message: "Сообщение.").accessibilitySummary,
                        "Проверка. Сообщение.")
     }
@@ -236,7 +239,7 @@ final class DesktopNotificationCardTests: XCTestCase {
                         XCTAssertTrue(view.bounds.contains(button.convert(button.bounds, to: view)), "\(name): \(button.title)")
                     }
                     let labels = F277CardTestSupport.labels(view)
-                    XCTAssertEqual(labels.count, content == .shortRecording ? 1 : 2, name)
+                    XCTAssertEqual(labels.count, 2, name)
                     for label in labels {
                         XCTAssertTrue(card.bounds.contains(label.convert(label.bounds, to: card)), "\(name): текст")
                         XCTAssertEqual(label.maximumNumberOfLines, 0)

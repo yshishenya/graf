@@ -7212,11 +7212,11 @@
     const controls=root.querySelector('[data-local-notification-controls]'),status=root.querySelector('[data-local-notification-status]');
     const retry=root.querySelector('[data-local-notification-retry]'),reload=root.querySelector('[data-local-notification-reload]');
     const fields=[...controls.querySelectorAll('[data-local-notification-field]')];
-    const preferenceKeys=['reminders','offsetMinutes','showTitles','sound','quiet'];
+    const preferenceKeys=['reminders','offsetMinutes','showTitles','showShortRecordings','showSummaryReady','sound','quiet'];
     const values=snapshot=>{
       const prefs=snapshot?.preferences;
-      if(snapshot?.version!==2||!prefs||Object.keys(prefs).length!==5||Object.keys(prefs).some(key=>!preferenceKeys.includes(key))||
-        !['reminders','showTitles','sound','quiet'].every(key=>typeof prefs[key]==='boolean')||![0,1,5].includes(prefs.offsetMinutes)||
+      if(snapshot?.version!==2||!prefs||Object.keys(prefs).length!==7||Object.keys(prefs).some(key=>!preferenceKeys.includes(key))||
+        !['reminders','showTitles','showShortRecordings','showSummaryReady','sound','quiet'].every(key=>typeof prefs[key]==='boolean')||![0,1,5].includes(prefs.offsetMinutes)||
         typeof snapshot.canEdit!=='boolean'||typeof snapshot.message!=='string'||
         Object.keys(snapshot).some(key=>!['version','preferences','canEdit','message','error'].includes(key))||
         ('error' in snapshot&&(typeof snapshot.error!=='string'||!snapshot.error)))throw new Error('unsupported');

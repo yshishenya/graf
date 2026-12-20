@@ -9,13 +9,13 @@ if(process.argv.includes('--notification-contract')){
  const cabinet=path.join(__dirname,'../../src/twobrain_rec_server/cabinet');
  const source=fs.readFileSync(path.join(cabinet,'static/cabinet/cabinet.js'),'utf8');
  const notificationSource=source.slice(source.indexOf('  let notificationSettingsNonce ='),source.indexOf('  const initSettingsFormState ='));
- const snapshot=()=>({version:2,preferences:{reminders:true,offsetMinutes:1,showTitles:false,sound:false,quiet:false},canEdit:true,message:''});
+ const snapshot=()=>({version:2,preferences:{reminders:true,offsetMinutes:1,showTitles:false,showShortRecordings:true,showSummaryReady:true,sound:false,quiet:false},canEdit:true,message:''});
  const settle=async()=>{for(let i=0;i<12;i++)await new Promise(resolve=>setImmediate(resolve));};
  const fixture=(reply=async()=>snapshot(),{realQueue=false}={})=>{
   const element=()=>({hidden:false,disabled:true,dataset:{},textContent:'',listeners:new Map(),addEventListener(name,fn){this.listeners.set(name,fn);},setAttribute(){},getAttribute(){return null;}});
   const controls=element(),status=element(),retry=element(),reload=element();
   const preview={...element(),dataset:{localNotificationAction:'test'}};
-  const fields=['reminders','offsetMinutes','showTitles','sound','quiet'].map(field=>({...element(),dataset:{localNotificationField:field},type:field==='offsetMinutes'?'select-one':'checkbox',checked:false,value:''}));
+  const fields=['reminders','offsetMinutes','showTitles','showShortRecordings','showSummaryReady','sound','quiet'].map(field=>({...element(),dataset:{localNotificationField:field},type:field==='offsetMinutes'?'select-one':'checkbox',checked:false,value:''}));
   controls.querySelectorAll=selector=>selector==='[data-local-notification-field]'?fields:selector==='[data-local-notification-action]'||selector==='[data-local-notification-action="test"]'?[preview]:[];
   const nodes={'[data-local-notification-controls]':controls,'[data-local-notification-status]':status,'[data-local-notification-retry]':retry,'[data-local-notification-reload]':reload};
   const listeners=new Map();
@@ -36,10 +36,10 @@ if(process.argv.includes('--notification-contract')){
   window.GRAFNotificationSettings.connect('current');
   return {window,root,controls,fields,status,preview,requests,ready:settle(),options:()=>queueOptions,queue:()=>actualQueue,disposed:()=>disposed};
  };
- test('F277 template exposes exactly five preferences and one preview action',()=>{
+ test('F277 template exposes exactly seven preferences and one preview action',()=>{
   const html=fs.readFileSync(path.join(cabinet,'templates/cabinet/pages/settings_notifications_content.html'),'utf8');
   const fields=[...html.matchAll(/(?:local_notification_field|data-local-notification-field)="([^"]+)"/g)].map(match=>match[1]);
-  assert.deepEqual(fields.sort(),['offsetMinutes','quiet','reminders','showTitles','sound']);
+  assert.deepEqual(fields.sort(),['offsetMinutes','quiet','reminders','showShortRecordings','showSummaryReady','showTitles','sound']);
   assert.deepEqual([...html.matchAll(/data-local-notification-action="([^"]+)"/g)].map(match=>match[1]),['test']);
   assert(!/data-local-notification-permission|разрешение macOS|Настройки macOS/.test(html));
  });
@@ -135,7 +135,9 @@ if(process.argv.includes('--notification-contract')){
   assert.equal(f.requests.filter(request=>request.action==='set').length,1,'Only already dispatched mutation may finish');
   await assert.rejects(oldOptions.save({quiet:true}));
   assert.equal(f.window.GRAFSettings.pending(),false);
-  assert.equal(f.controls.disabled,false);assert(f.fields.filter(field=>field.type==='checkbox'&&field.dataset.localNotificationField!=='reminders').every(field=>!field.checked));
+  assert.equal(f.controls.disabled,false);
+  assert(f.fields.filter(field=>field.type==='checkbox'&&!['reminders','showShortRecordings','showSummaryReady'].includes(field.dataset.localNotificationField)).every(field=>!field.checked));
+  assert(f.fields.filter(field=>['reminders','showShortRecordings','showSummaryReady'].includes(field.dataset.localNotificationField)).every(field=>field.checked));
   f.window.GRAFNotificationSettings.disconnect();
  });
  test('F277 unavailable context cannot edit preferences or start preview',async()=>{
@@ -324,7 +326,7 @@ const pages=['account','workspace','recording','summaries','integrations/calenda
   const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.addInitScript(()=>{
    const targets=[{id:'zoom',name:'Zoom',rule:'ask'},{id:'teams',name:'Microsoft Teams',rule:'never'}];
-   const preferences={reminders:true,offsetMinutes:1,showTitles:false,sound:false,quiet:false};
+   const preferences={reminders:true,offsetMinutes:1,showTitles:false,showShortRecordings:true,showSummaryReady:true,sound:false,quiet:false};
    window.webkit={messageHandlers:{
     grafRecordingSettings:{postMessage:async()=>({version:1,targets})},
     grafNotificationSettings:{postMessage:async request=>{if(request.version!==2)throw Error('Обновите окно настроек');return {version:2,preferences,canEdit:true,message:''};}}

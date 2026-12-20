@@ -574,6 +574,28 @@ public:
             reminders_ = std::make_unique<graf::windows::MeetingReminderPresenter>(capture_->notificationCard());
             reminders_->onMeetingPresented = [this] { playOptionalNotificationSound(); };
             const auto alive = alive_;
+            reminders_->onPreferencesChanged = [this, alive] {
+                if (!alive->load()) return;
+                refreshLocalNotificationSettings();
+                if (cabinet_) cabinet_->webView().refreshNativeSettings();
+                queueRecordingNoticeReconcile();
+            };
+            reminders_->onOpenRecordingRequested = [this, alive](std::string meetingId) {
+                if (!alive->load() || shuttingDown_ || exitRequested_) return;
+                cancelPendingSharedActivation();
+                openMainWindow();
+                initializeWebView();
+                if (!cabinet_) return;
+                const bool safeId = !meetingId.empty() && meetingId.size() <= 128 &&
+                    std::all_of(meetingId.begin(), meetingId.end(), [](unsigned char c) {
+                        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                            (c >= '0' && c <= '9') || c == '-' || c == '_';
+                    });
+                const std::string origin = cabinet_->webView().routePolicy().trustedOrigin();
+                const std::string targetUrl = safeId ? origin + "/desktop/meetings/" + meetingId
+                    : origin + "/desktop/meetings";
+                (void)cabinet_->open(targetUrl);
+            };
             capture_->onShortRecordingPresented = [this, alive] {
                 if (alive->load()) playOptionalNotificationSound();
             };
@@ -636,6 +658,7 @@ public:
             alive_->store(false);
             if (reminderCancellation_) reminderCancellation_->store(true);
             reminderRequestIdentity_ = {};
+            resetSummarySync();
             if (reminders_) reminders_->invalidate();
             automaticPolicy_.cancel();
             (void)closeAutomaticPrompt(automaticPromptGeneration_);
@@ -1479,6 +1502,7 @@ private:
         cancelCalendarJoin();
         if (reminderCancellation_) reminderCancellation_->store(true);
         reminderRequestIdentity_ = {};
+        resetSummarySync();
         if (reminders_) reminders_->invalidate();
         pendingReminderAction_.reset(); reminderFlightAction_.reset(); lastReminderRequest_ = 0;
     }
@@ -2005,6 +2029,8 @@ private:
         localNotificationToggles_.clear();
         for (const auto& [field, label] : std::vector<std::pair<std::string, std::wstring>>{
                  {"reminders", L"Напоминать о встречах"}, {"showTitles", L"Показывать названия встреч"},
+                 {"showShortRecordings", L"Сообщать о коротких записях"},
+                 {"showSummaryReady", L"Сообщать о готовности итогов"},
                  {"sound", L"Звук уведомлений"}, {"quiet", L"Тихий режим"}}) {
             CheckBox toggle;
             toggle.Content(box_value(label));
@@ -2024,10 +2050,10 @@ private:
             body.Children().Append(toggle);
         }
         localNotificationOffset_ = ComboBox();
-        localNotificationOffset_.Header(box_value(L"Напомнить до начала встречи"));
+        localNotificationOffset_.Header(box_value(L"Когда напоминать"));
         localNotificationOffset_.HorizontalAlignment(HorizontalAlignment::Stretch);
-        setAccessible(localNotificationOffset_, L"Напомнить до начала встречи");
-        for (const auto label : {L"В момент начала", L"За 1 минуту", L"За 5 минут"})
+        setAccessible(localNotificationOffset_, L"Когда напоминать");
+        for (const auto label : {L"В момент начала", L"За минуту", L"За 5 минут"})
             localNotificationOffset_.Items().Append(box_value(label));
         localNotificationOffset_.SelectionChanged([this](auto const&, auto const&) {
             if (updatingLocalNotifications_) return;
@@ -2155,8 +2181,12 @@ private:
         const auto preferences = reminders_ ? reminders_->preferences() : graf::windows::NotificationPreferences{};
         updatingLocalNotifications_ = true;
         for (const auto& [field, toggle] : localNotificationToggles_) {
-            const auto value = field == "reminders" ? preferences.reminders : field == "showTitles" ? preferences.showTitles :
-                field == "sound" ? preferences.sound : preferences.quiet;
+            const auto value = field == "reminders" ? preferences.reminders
+                : field == "showTitles" ? preferences.showTitles
+                : field == "showShortRecordings" ? preferences.showShortRecordings
+                : field == "showSummaryReady" ? preferences.showSummaryReady
+                : field == "sound" ? preferences.sound
+                : preferences.quiet;
             toggle.IsChecked(value);
             toggle.IsEnabled(editable);
         }
@@ -2185,8 +2215,9 @@ private:
             return;
         }
         try {
+            const std::string zone = cabinet_ ? cabinet_->webView().preferredUserTimeZone() : std::string{};
             const auto reply = reminders_->settings(request, reminderWallTime(), std::chrono::steady_clock::now(),
-                capture_->indicator().visible);
+                capture_->indicator().visible, zone);
             const auto result = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(reply));
             refreshLocalNotificationSettings(); // failed save restores the persisted values
             setLocalNotificationStatus(result.HasKey(L"error") ? result.GetNamedString(L"error") : result.GetNamedString(L"message"));
@@ -2259,8 +2290,9 @@ private:
             if (!reminders_ || !request.notification)
                 return graf::windows::NativeSettingsBridge::notificationSettingsReply({}, false, {}, "Обновите окно настроек. Запрос уведомлений не поддерживается.");
             bindNotificationContext();
+            const std::string zone = cabinet_ ? cabinet_->webView().preferredUserTimeZone() : std::string{};
             const auto reply = reminders_->settings(*request.notification, reminderWallTime(), std::chrono::steady_clock::now(),
-                capture_->indicator().visible);
+                capture_->indicator().visible, zone);
             refreshLocalNotificationSettings();
             return reply;
         }
@@ -2758,6 +2790,7 @@ private:
         cancelPendingSharedActivation(true);
         cancelLocalPlayback();
         cancelCalendarJoin();
+        resetSummarySync();
         automaticPolicy_.cancel();
         (void)closeAutomaticPrompt(automaticPromptGeneration_);
         appUpdate_.close();
@@ -3322,8 +3355,9 @@ private:
             catch (...) { cancelCalendarJoin(); }
         } else if (calendarFlight_->native && reminders_ && capture_ &&
             (result.state == graf::windows::CalendarJoinState::failed || result.state == graf::windows::CalendarJoinState::cancelled)) {
+            const std::string zone = cabinet_ ? cabinet_->webView().preferredUserTimeZone() : std::string{};
             reminders_->failAction(calendarFlight_->native->target, calendarFlight_->native->action,
-                result.reason, reminderWallTime(), capture_->indicator().visible);
+                result.reason, reminderWallTime(), capture_->indicator().visible, zone);
         }
     }
 
@@ -3354,8 +3388,11 @@ private:
         using namespace graf::windows;
         const auto deny = [&](CalendarJoinReason reason) {
             if (document && cabinet_) cabinet_->webView().replyCalendarJoin(*document, {CalendarJoinState::cancelled, reason});
-            else if (native && reminders_ && capture_) reminders_->failAction(native->target, native->action, reason,
-                reminderWallTime(), capture_->indicator().visible);
+            else if (native && reminders_ && capture_) {
+                const std::string zone = cabinet_ ? cabinet_->webView().preferredUserTimeZone() : std::string{};
+                reminders_->failAction(native->target, native->action, reason,
+                    reminderWallTime(), capture_->indicator().visible, zone);
+            }
         };
         if (calendarCalling_ || calendarJoin_.busy() || calendarFlight_ || calendarResolverThread_.joinable()) {
             deny(CalendarJoinReason::busy); return;
@@ -3646,7 +3683,9 @@ private:
         reconcileRecordingProblems();
         if (!capture_ || shuttingDown_ || exitRequested_ || capture_->updateAdmissionBlocked() ||
             !interactionPermit().allowed) return;
-        (void)capture_->notificationCard().presentPendingShort(std::chrono::steady_clock::now());
+        const auto steadyNow = std::chrono::steady_clock::now();
+        (void)capture_->notificationCard().presentPendingShort(steadyNow);
+        if (reminders_) reminders_->reconcileSummaries(reminderWallTime(), steadyNow);
     }
 
     void queueRecordingNoticeReconcile() {
@@ -3708,6 +3747,7 @@ private:
                     reminders_->calendarFailed(response.temporarilyUnavailable(), reminderWallTime());
                     if (intent) localActionNotice_ = L"Не удалось подтвердить встречу. Проверьте подключение и календарь GRAF.";
                     if (response.status == 401 || response.status == 403) {
+                        resetSummarySync();
                         reminders_->invalidate(); reminderRejectedGeneration_ = generation;
                         pendingReminderAction_.reset(); return;
                     }
@@ -3736,7 +3776,109 @@ private:
             try { auto future = task.get_future(); std::thread(std::move(task)).detach(); reminderFuture_ = std::move(future); }
             catch (...) { reminders_->calendarFailed(false, reminderWallTime()); reminderFlightAction_.reset(); reminderRequestIdentity_ = {}; }
         }
-        reminders_->reconcile(reminderWallTime(), std::chrono::steady_clock::now(), capture_->indicator().visible);
+        const std::string zone = cabinet_ ? cabinet_->webView().preferredUserTimeZone() : std::string{};
+        reminders_->reconcile(reminderWallTime(), std::chrono::steady_clock::now(), capture_->indicator().visible, zone);
+    }
+
+    void resetSummarySync() {
+        if (summarySyncCancellation_) summarySyncCancellation_->store(true);
+        summarySyncRequestIdentity_ = {};
+        summarySyncTracker_.reset();
+        summarySyncRejectedGeneration_.reset();
+        lastSummarySyncRequest_ = 0;
+        summarySyncDeferUntil_ = 0;
+        summarySyncPendingNow_ = false;
+    }
+
+    void observeSummaryTargets(const std::vector<graf::windows::DesktopHttpTransport::SummarySyncTarget>& targets) {
+        if (!reminders_) return;
+        const auto values = summarySyncTracker_.buildObservations(targets);
+        std::vector<graf::windows::SummaryOutcomeObservation> observations;
+        observations.reserve(values.size());
+        for (const auto& value : values) {
+            observations.push_back({value.sessionId, value.meetingId, {}, value.summaryStatus, value.deletionState});
+        }
+        reminders_->observeSummaryOutcomes(observations, reminderWallTime(), std::chrono::steady_clock::now());
+    }
+
+    void refreshSummaryStatuses() {
+        if (!reminders_ || !capture_ || shuttingDown_ || exitRequested_ || capture_->updateAdmissionBlocked()) return;
+        const auto generation = capture_->authGeneration();
+        const auto now = GetTickCount64();
+        const auto account = capture_->currentAccount();
+        if (!account) {
+            resetSummarySync();
+            return;
+        }
+        if (reminders_->owner().empty()) return;
+        const auto maybeTargets = capture_->uploadedSummaryTargets();
+        if (!maybeTargets) return; // Incomplete local queue observation must never prune tracker/cards.
+        const auto& targets = *maybeTargets;
+        bool pruned = summarySyncTracker_.prune(targets);
+        if (summarySyncTracker_.noteSnapshot(targets)) summarySyncPendingNow_ = true;
+        bool observed = false;
+        if (summarySyncFuture_.valid() && summarySyncFuture_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            graf::windows::DesktopHttpTransport::SummarySyncBatchResponse batch;
+            try { batch = summarySyncFuture_.get(); } catch (...) {}
+            const auto request = std::move(summarySyncRequestIdentity_);
+            summarySyncRequestIdentity_ = {};
+            lastSummarySyncRequest_ = now;
+            if (request.matches(generation, reminders_->epoch(), capture_->authSessionToken()) &&
+                (!summarySyncCancellation_ || !summarySyncCancellation_->load())) {
+                const auto nowSec = static_cast<std::int64_t>(reminderWallTime());
+                if (batch.authErrorStatus == 0 && batch.authExpiresAt && *batch.authExpiresAt > nowSec && cabinet_) {
+                    cabinet_->webView().extendAuthCookieExpiry(request.sessionToken, *batch.authExpiresAt);
+                }
+                if (batch.authErrorStatus == 401 || batch.authErrorStatus == 403) {
+                    if (pruned) observeSummaryTargets(targets);
+                    summarySyncRejectedGeneration_ = generation;
+                    summarySyncPendingNow_ = false;
+                    return;
+                }
+                summarySyncRejectedGeneration_.reset();
+                if (batch.retryAfterSeconds > 0) {
+                    summarySyncDeferUntil_ = now + static_cast<ULONGLONG>(batch.retryAfterSeconds) * 1000ULL;
+                }
+                summarySyncTracker_.applyBatch(batch, now);
+                pruned = summarySyncTracker_.prune(targets) || pruned;
+                observeSummaryTargets(targets);
+                observed = true;
+            }
+        }
+        if (pruned && !observed) observeSummaryTargets(targets);
+        if (summarySyncRejectedGeneration_ && *summarySyncRejectedGeneration_ == generation &&
+            lastSummarySyncRequest_ && now - lastSummarySyncRequest_ < 30000) return;
+        if (summarySyncDeferUntil_ && now < summarySyncDeferUntil_) return;
+        const bool due = !lastSummarySyncRequest_ || now - lastSummarySyncRequest_ >= 30000 ||
+            (summarySyncPendingNow_ && now - lastSummarySyncRequest_ >= 2000);
+        if (summarySyncFuture_.valid() || !due || !interactionPermit().allowed) return;
+        auto batchTargets = summarySyncTracker_.selectTargets(targets, now);
+        if (batchTargets.empty()) {
+            summarySyncPendingNow_ = false;
+            return;
+        }
+        summarySyncPendingNow_ = false;
+        lastSummarySyncRequest_ = now;
+        graf::windows::DesktopHttpConfig config;
+        config.sessionToken = capture_->authSessionToken();
+        config.workspaceId = account->workspaceId;
+        config.confirmedIdentity = account;
+        config.scopedAccount = graf::windows::DeletionScope{account->userId, account->workspaceId};
+        summarySyncCancellation_ = std::make_shared<std::atomic_bool>(false);
+        config.cancellation = summarySyncCancellation_;
+        summarySyncRequestIdentity_ = {generation, reminders_->epoch(), config.sessionToken};
+        std::packaged_task<graf::windows::DesktopHttpTransport::SummarySyncBatchResponse()> task(
+            [config = std::move(config), batchTargets = std::move(batchTargets)] {
+                return graf::windows::DesktopHttpTransport::fetchSummarySyncBatch(
+                    config, batchTargets, std::chrono::steady_clock::now() + std::chrono::seconds(20));
+            });
+        try {
+            auto future = task.get_future();
+            std::thread(std::move(task)).detach();
+            summarySyncFuture_ = std::move(future);
+        } catch (...) {
+            summarySyncRequestIdentity_ = {};
+        }
     }
 
     void publishCaptureState() {
@@ -3851,6 +3993,7 @@ private:
         reconcileRecordingNotices();
         refreshSelectedRecording();
         refreshMeetingReminders();
+        refreshSummaryStatuses();
         const auto storageWarning = capture_->storageWarningText();
         storageWarningAttention_ = !storageWarning.empty();
         if (localActionNotice_ != previousLocalActionNotice_) {
@@ -4153,6 +4296,14 @@ private:
     graf::windows::ReminderRequestIdentity reminderRequestIdentity_;
     std::optional<std::uint64_t> reminderRejectedGeneration_;
     ULONGLONG lastReminderRequest_ = 0;
+    std::future<graf::windows::DesktopHttpTransport::SummarySyncBatchResponse> summarySyncFuture_;
+    std::shared_ptr<std::atomic_bool> summarySyncCancellation_;
+    graf::windows::ReminderRequestIdentity summarySyncRequestIdentity_;
+    graf::windows::DesktopHttpTransport::SummarySyncTracker summarySyncTracker_;
+    std::optional<std::uint64_t> summarySyncRejectedGeneration_;
+    ULONGLONG lastSummarySyncRequest_ = 0;
+    ULONGLONG summarySyncDeferUntil_ = 0;
+    bool summarySyncPendingNow_ = false;
     std::unique_ptr<graf::windows::CabinetWindow> cabinet_;
     std::shared_ptr<std::atomic_bool> alive_ = std::make_shared<std::atomic_bool>(true);
     std::wstring localActionNotice_;

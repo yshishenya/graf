@@ -417,6 +417,13 @@ struct ContentView: View {
                 (NSApp.delegate as? AppLifecycleDelegate)?.presentSettingsFallback(section: section)
             }
         }
+        .onReceive(DesktopNotificationPresenter.shared.$preferences.dropFirst()) { prefs in
+            if !prefs.reminders || prefs.quiet {
+                desktopCalendarPrompt = nil
+            } else if desktopCalendarPrompt != nil {
+                Task { await refreshCalendarReminder(reason: "notification_preferences_changed") }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .twoBrainRecOpenSettings)) { event in
             handleOpenSettings(event)
         }
@@ -935,10 +942,16 @@ struct ContentView: View {
         do {
             let response = try await client.listDesktopCalendarUpcoming()
             guard DesktopCabinetSessionBridge.isCurrentSession(generation) else { return }
+            let notificationPreferences = DesktopNotificationPresenter.shared.preferences
+            guard notificationPreferences.reminders && !notificationPreferences.quiet else {
+                desktopCalendarPrompt = nil
+                return
+            }
             desktopCalendarPrompt = desktopCalendarReminderService.activePrompt(
                 from: response.events,
                 now: Date(),
-                isRecordingActive: calendarPromptRecordingIsActive
+                isRecordingActive: calendarPromptRecordingIsActive,
+                showTitles: notificationPreferences.showTitles
             )
             if let prompt = desktopCalendarPrompt, prompt.id == desktopCalendarPendingPromptID,
                desktopCalendarPendingGeneration == generation {
