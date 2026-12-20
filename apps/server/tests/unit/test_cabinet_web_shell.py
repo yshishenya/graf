@@ -3963,3 +3963,16 @@ def test_home_upcoming_meta_avoids_leading_dot_and_preserves_sync_status() -> No
     assert "<small>Данные могут быть устаревшими</small>" in page
     assert "<small> · данные могут быть устаревшими</small>" not in page
     assert "· без ссылки · обновляется</small>" in page
+
+
+def test_recovery_login_without_active_providers_omits_method_heading_and_keeps_login_link() -> None:
+    page = render_login_page(
+        workspace_id=uuid4(),
+        providers=[],
+        next_path="/settings/account",
+        error="ambiguous_email_recovery_required",
+        recovery_mode=True,
+    )
+    assert "Способ входа" not in page
+    assert 'href="/login?next=%2Fsettings%2Faccount"' in page
+    assert "Вернуться на экран обычного входа" in page

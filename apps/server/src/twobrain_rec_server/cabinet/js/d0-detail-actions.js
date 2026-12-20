@@ -580,8 +580,10 @@
     fallback.style.position = "fixed";
     fallback.style.opacity = "0";
     const focused = document.activeElement;
+    const openDialogs = typeof document.querySelectorAll === "function" ? document.querySelectorAll("dialog[open]") : null;
+    const lastOpenDialog = openDialogs?.length ? openDialogs[openDialogs.length - 1] : document.querySelector?.("dialog[open]");
     const container = (focused && typeof focused.closest === "function" && focused.closest("dialog[open]"))
-      || document.querySelector?.("dialog[open]")
+      || lastOpenDialog
       || document.body;
     container.append(fallback);
     fallback.select();

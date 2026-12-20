@@ -221,17 +221,23 @@
         ...(detail.dataset.cabinetEmbedded === "true" ? { "X-GRAF-Client": "desktop" } : {}),
       }
     }));
+    const abortedAfterStart = () => {
+      if (!isCurrentDetail()) return true;
+      if (!controller?.signal?.aborted) return false;
+      if (timedOut) showPlaybackRecoveryNotice(detail);
+      return true;
+    };
     try {
       const response = await request;
-      if (!isCurrentDetail() || controller?.signal?.aborted) return;
+      if (abortedAfterStart()) return;
       if (await recoverMeetingDetailFromResponse(response)) return;
-      if (!isCurrentDetail() || controller?.signal?.aborted) return;
+      if (abortedAfterStart()) return;
       if (!response.ok) {
         showPlaybackRecoveryNotice(detail);
         return;
       }
       const responseText = await response.text();
-      if (!isCurrentDetail() || controller?.signal?.aborted) return;
+      if (abortedAfterStart()) return;
       const documentFragment = new DOMParser().parseFromString(responseText, "text/html");
       const nextDetail = documentFragment.querySelector("[data-playback-poll-url]");
       const currentPlayback = detailPlayback(detail);

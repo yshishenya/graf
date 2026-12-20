@@ -70,7 +70,7 @@
       let copied = false;
       try { copied = document.execCommand('copy'); } catch (_) {}
       box.remove();
-      if (document.activeElement === document.body && focused?.isConnected) focused.focus({preventScroll: true});
+      if (focused?.isConnected) focused.focus({preventScroll: true});
       tell(copied ? 'Скопировано' : 'Не удалось скопировать. Выделите нужный текст и скопируйте его вручную.');
     }
     const copyButton = one('[data-public-copy]'); copyButton.hidden = false;

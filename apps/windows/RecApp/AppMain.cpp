@@ -3460,13 +3460,19 @@ private:
         calendarFlight_->work = ticket; calendarFlight_->https.clear();
         calendarFlight_->retryDialog = retry;
         calendarFlight_->confirmedAt.reset(); calendarFlight_->hideRequested = false;
+        auto failureReason = CalendarJoinReason::launchFailed;
         try {
-            if (shuttingDown_ || exitRequested_ || quitDialogOpen_->load() ||
-                permissionDialogOpen_->load() || localActionDialogOpen_->load() ||
-                !root_ || !root_.XamlRoot()) {
+            if (shuttingDown_ || exitRequested_ || calendarDialogOpen() ||
+                quitDialogOpen_->load() || permissionDialogOpen_->load() ||
+                localActionDialogOpen_->load() || !root_) {
+                failureReason = CalendarJoinReason::dependencyUnavailable;
                 throw std::runtime_error("calendar dialog blocked");
             }
             openMainWindow();
+            if (!root_.XamlRoot()) {
+                failureReason = CalendarJoinReason::dependencyUnavailable;
+                throw std::runtime_error("calendar dialog blocked");
+            }
             calendarDialog_ = ContentDialog(); calendarDialog_.XamlRoot(root_.XamlRoot());
             calendarDialog_.RequestedTheme(shellIsDark_ ? ElementTheme::Dark : ElementTheme::Light);
             calendarDialog_.Title(box_value(retry ? L"Не удалось открыть встречу" : L"Не удалось открыть приложение встречи"));
@@ -3499,7 +3505,7 @@ private:
             calendarDialog_ = nullptr;
             (void)calendarJoin_.complete(*ticket, calendarFlight_->context, std::chrono::steady_clock::now());
             calendarFlight_->work.reset();
-            if (retry) cancelCalendarJoin(); else failCalendarJoin(CalendarJoinReason::launchFailed);
+            if (retry) cancelCalendarJoin(); else failCalendarJoin(failureReason);
         }
     }
 

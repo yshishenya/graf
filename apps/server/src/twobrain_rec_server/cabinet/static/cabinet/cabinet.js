@@ -8629,17 +8629,23 @@
         ...(detail.dataset.cabinetEmbedded === "true" ? { "X-GRAF-Client": "desktop" } : {}),
       }
     }));
+    const abortedAfterStart = () => {
+      if (!isCurrentDetail()) return true;
+      if (!controller?.signal?.aborted) return false;
+      if (timedOut) showPlaybackRecoveryNotice(detail);
+      return true;
+    };
     try {
       const response = await request;
-      if (!isCurrentDetail() || controller?.signal?.aborted) return;
+      if (abortedAfterStart()) return;
       if (await recoverMeetingDetailFromResponse(response)) return;
-      if (!isCurrentDetail() || controller?.signal?.aborted) return;
+      if (abortedAfterStart()) return;
       if (!response.ok) {
         showPlaybackRecoveryNotice(detail);
         return;
       }
       const responseText = await response.text();
-      if (!isCurrentDetail() || controller?.signal?.aborted) return;
+      if (abortedAfterStart()) return;
       const documentFragment = new DOMParser().parseFromString(responseText, "text/html");
       const nextDetail = documentFragment.querySelector("[data-playback-poll-url]");
       const currentPlayback = detailPlayback(detail);
@@ -9434,8 +9440,10 @@
     fallback.style.position = "fixed";
     fallback.style.opacity = "0";
     const focused = document.activeElement;
+    const openDialogs = typeof document.querySelectorAll === "function" ? document.querySelectorAll("dialog[open]") : null;
+    const lastOpenDialog = openDialogs?.length ? openDialogs[openDialogs.length - 1] : document.querySelector?.("dialog[open]");
     const container = (focused && typeof focused.closest === "function" && focused.closest("dialog[open]"))
-      || document.querySelector?.("dialog[open]")
+      || lastOpenDialog
       || document.body;
     container.append(fallback);
     fallback.select();
