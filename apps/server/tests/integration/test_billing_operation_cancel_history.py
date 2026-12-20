@@ -29,6 +29,7 @@ operator_db = operator_fixtures.operator_db
 operator_case = operator_fixtures.operator_case
 operator_migrations = operator_fixtures.operator_migrations
 MIGRATION = import_module("twobrain_rec_server.db.migrations.versions.0117_storage_cancel_history")
+HEAD_REVISION = "0118_drop_github_support_legacy"
 PREVIOUS_REVISION = "0116_retention_scan_maintenance"
 CANCEL = "storage_selection_cancel"
 REFUSED = "storage selection cancel history is immutable"
@@ -298,13 +299,13 @@ async def test_migration_round_trip_removes_and_restores_the_guard_without_touch
         async with c.owner.connect() as conn:
             return tuple((await conn.execute(text(catalog), names)).one())
 
-    assert await state() == (1, 1, MIGRATION.revision)
+    assert await state() == (1, 1, HEAD_REVISION)
     for _ in range(2):  # Repeating the round trip must be stable.
         await operator_migrations("downgrade", PREVIOUS_REVISION)
         assert await state() == (0, 0, PREVIOUS_REVISION)
         assert await _owner_row(c, values["id"]) == before
         await operator_migrations("upgrade", "head")
-        assert await state() == (1, 1, MIGRATION.revision)
+        assert await state() == (1, 1, HEAD_REVISION)
         assert await _owner_row(c, values["id"]) == before
         await _refused(c.app, _request_context(c.ids, "a"), STATEMENTS["request_snapshot"], values)
         await _refused(c.maintenance, CONTEXT, STATEMENTS["delete"], values)
@@ -317,6 +318,7 @@ def test_there_is_a_single_migration_head_and_it_is_the_cancel_history_guard() -
         "script_location", str(SERVER_ROOT / "src/twobrain_rec_server/db/migrations")
     )
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == [MIGRATION.revision]
+    assert scripts.get_heads() == [HEAD_REVISION]
+    assert scripts.get_revision(HEAD_REVISION).down_revision == MIGRATION.revision
     assert MIGRATION.down_revision == PREVIOUS_REVISION
     assert scripts.get_revision(MIGRATION.revision).down_revision == PREVIOUS_REVISION
