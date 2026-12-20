@@ -16,25 +16,23 @@ from hashlib import sha256
 from io import BytesIO
 from math import isfinite
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal, Protocol
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from twobrain_rec_server.outcomes.generator import canonical_transcript
 from twobrain_rec_server.outcomes.models import PROTOCOL_VERSION, OutcomeTranscriptSegment
-from twobrain_rec_server.outcomes.prompt_bundle import (
-    bind_snapshot_from_metadata,
-    snapshot_bundle_metadata,
-)
 from twobrain_rec_server.outcomes.prompts import (
     CONTROL_GATE_CONFIG_KEY,
     JUDGE_VARIABLES,
+    PROMPT_VARIABLE_RE,
+    PROTOCOL_REQUEST_KEYS,
     PromptSnapshot,
     canonical_json,
     langfuse_prompt_payload,
     prompt_variables,
     validate_meeting_protocol,
-    validate_outcome_result,
     validate_prompt_snapshot,
 )
 from twobrain_rec_server.outcomes.templates import OUTCOME_CATEGORIES
@@ -837,25 +835,21 @@ class PromptOptimizationAdapter:
         objective_scores: list[dict[str, float]] = []
         trajectories: list[OptimizationTrajectory] | None = [] if capture_traces else None
         for example in batch:
-            protocol = self.contract.source.config.get("contract_version") == PROTOCOL_VERSION
-            segments = _protocol_example_segments(example) if protocol else None
-            transcript_json = canonical_transcript(segments) if segments is not None else example.transcript_json
+            segments = _protocol_example_segments(example)
+            transcript_json = canonical_transcript(segments)
             _, validated = self._call_with_validation_retry(
                 phase="task",
                 snapshot=self.contract.source,
                 prompt_text=prompt_text,
                 variables=task_model_variables(
-                    transcript_json, protocol=protocol,
+                    transcript_json, protocol=True,
                 ),
                 example_id=example.id,
                 validator=lambda value, segments=segments, example=example: (
                     validate_meeting_protocol(
-                        value, segments=segments,
-                        processing_result_id=uuid5(NAMESPACE_URL, f"graf:synthetic:{example.id}"),
-                    ) if segments is not None else validate_outcome_result(
                         value,
-                        allowed_categories=example.required_categories,
-                        allowed_segment_ids=set(example.segment_ids),
+                        segments=segments,
+                        processing_result_id=uuid5(NAMESPACE_URL, f"graf:synthetic:{example.id}"),
                     )
                 ),
             )
@@ -1221,19 +1215,13 @@ def validate_candidate_prompt(
         parsed = json.loads(prompt_text)
     except json.JSONDecodeError as exc:
         raise PromptOptimizationError("candidate_prompt_invalid") from exc
-    candidate = validate_prompt_snapshot(
+    return validate_prompt_snapshot(
         name=source.name,
         version=source.version,
         prompt_type=source.prompt_type,
         prompt=parsed,
         config=source.config,
         source=source.source,
-    )
-    bundle_metadata = snapshot_bundle_metadata(source)
-    return (
-        bind_snapshot_from_metadata(candidate, bundle_metadata)
-        if bundle_metadata is not None
-        else candidate
     )
 
 
@@ -2097,7 +2085,7 @@ def persist_prompt_optimization_history(
 
 
 def _snapshot_payload(snapshot: PromptSnapshot) -> dict[str, object]:
-    payload = {
+    return {
         "name": snapshot.name,
         "version": snapshot.version,
         "prompt_type": snapshot.prompt_type,
@@ -2106,10 +2094,6 @@ def _snapshot_payload(snapshot: PromptSnapshot) -> dict[str, object]:
         "source": snapshot.source,
         "canonical_hash": snapshot.canonical_hash,
     }
-    bundle_metadata = snapshot_bundle_metadata(snapshot)
-    if bundle_metadata is not None:
-        payload["bundle_metadata"] = bundle_metadata
-    return payload
 
 
 def _snapshot_from_payload(value: Mapping[str, object]) -> PromptSnapshot:
@@ -2123,12 +2107,6 @@ def _snapshot_from_payload(value: Mapping[str, object]) -> PromptSnapshot:
     )
     if snapshot.canonical_hash != value.get("canonical_hash"):
         raise PromptOptimizationError("optimization_prompt_snapshot_mismatch")
-    bundle_metadata = value.get("bundle_metadata")
-    if bundle_metadata is not None:
-        try:
-            snapshot = bind_snapshot_from_metadata(snapshot, bundle_metadata)
-        except ValueError as exc:
-            raise PromptOptimizationError("optimization_prompt_bundle_invalid") from exc
     return snapshot
 
 
@@ -2444,14 +2422,22 @@ class _ProductionModelExecutor:
         messages = _compile_optimization_messages(effective, variables)
         result = asyncio.run(self.gateway.generate(snapshot=effective, messages=messages))
         usage = result.token_usage or {}
+        raw_input_tokens = usage.get("prompt_tokens")
+        if raw_input_tokens is None:
+            raw_input_tokens = usage.get("input_tokens")
+        if raw_input_tokens is None:
+            raw_input_tokens = usage.get("input")
+        raw_output_tokens = usage.get("completion_tokens")
+        if raw_output_tokens is None:
+            raw_output_tokens = usage.get("output_tokens")
+        if raw_output_tokens is None:
+            raw_output_tokens = usage.get("output")
         return ModelCall(
             request=result.request,
             raw_response=result.raw_response,
             validated_result=result.parsed_content,
-            input_tokens=_optional_int(usage.get("prompt_tokens") or usage.get("input_tokens")),
-            output_tokens=_optional_int(
-                usage.get("completion_tokens") or usage.get("output_tokens")
-            ),
+            input_tokens=_optional_int(raw_input_tokens),
+            output_tokens=_optional_int(raw_output_tokens),
             cost=(
                 Decimal(str(result.cost_details["total"]))
                 if result.cost_details and result.cost_details.get("total") is not None
@@ -2464,6 +2450,9 @@ class _ProductionModelExecutor:
         )
 
 
+_REFLECTION_PLACEHOLDER_RE = re.compile(r"<([a-z][a-z0-9_]*)>")
+
+
 def _compile_optimization_messages(
     snapshot: PromptSnapshot,
     variables: Mapping[str, str],
@@ -2471,11 +2460,15 @@ def _compile_optimization_messages(
     if snapshot.prompt_type == "text":
         if not isinstance(snapshot.prompt, str):
             raise PromptOptimizationError("optimization_prompt_invalid")
-        content = snapshot.prompt
-        for key, value in variables.items():
-            content = content.replace(f"<{key}>", value)
-        if "<curr_param>" in content or "<side_info>" in content:
+        template = snapshot.prompt
+        for key in variables:
+            template = template.replace(f"<{key}>", "")
+        if "<curr_param>" in template or "<side_info>" in template:
             raise PromptOptimizationError("optimization_prompt_variables_unresolved")
+        content = _REFLECTION_PLACEHOLDER_RE.sub(
+            lambda match: variables.get(match.group(1), match.group(0)),
+            snapshot.prompt,
+        )
         return [{"role": "user", "content": content}]
     if not isinstance(snapshot.prompt, list):
         raise PromptOptimizationError("optimization_prompt_invalid")
@@ -2483,11 +2476,16 @@ def _compile_optimization_messages(
     for item in snapshot.prompt:
         if not isinstance(item, Mapping):
             raise PromptOptimizationError("optimization_prompt_invalid")
-        content = str(item["content"])
-        for key, value in variables.items():
-            content = content.replace(f"{{{{{key}}}}}", value)
-        if "{{" in content or "}}" in content:
+        raw_content = str(item["content"])
+        template = raw_content
+        for key in variables:
+            template = template.replace(f"{{{{{key}}}}}", "")
+        if "{{" in template:
             raise PromptOptimizationError("optimization_prompt_variables_unresolved")
+        content = PROMPT_VARIABLE_RE.sub(
+            lambda match: variables.get(match.group(1), match.group(0)),
+            raw_content,
+        )
         messages.append({"role": str(item["role"]), "content": content})
     return messages
 
@@ -2565,9 +2563,6 @@ async def resolve_prompt_optimization_contract_activity(
             }
     finally:
         await engine.dispose()
-    root_bundle_binding = run_values["budget"].get("root_bundle_binding")
-    if not isinstance(root_bundle_binding, Mapping):
-        raise PromptOptimizationError("optimization_prompt_bundle_invalid")
     client = create_langfuse_client(settings)
     try:
         source = _fetch_exact_snapshot(
@@ -2576,14 +2571,12 @@ async def resolve_prompt_optimization_contract_activity(
             version=int(run_values["source_prompt_version"]),
             prompt_type="chat",
         )
-        source = bind_snapshot_from_metadata(source, root_bundle_binding)
         reflection = _fetch_exact_snapshot(
             client,
             name=str(run_values["reflection_prompt_name"]),
             version=int(run_values["reflection_prompt_version"]),
             prompt_type="text",
         )
-        reflection = bind_snapshot_from_metadata(reflection, root_bundle_binding)
         judges = {
             str(item["prompt_name"]): _fetch_exact_snapshot(
                 client,
@@ -2592,10 +2585,6 @@ async def resolve_prompt_optimization_contract_activity(
                 prompt_type="chat",
             )
             for item in run_values["judge_prompt_refs"]
-        }
-        judges = {
-            name: bind_snapshot_from_metadata(snapshot, root_bundle_binding)
-            for name, snapshot in judges.items()
         }
     finally:
         shutdown_langfuse(client)
@@ -3539,21 +3528,17 @@ def _publish_optimization_observation(
     snapshot = value["snapshot"]
     phase = str(value["phase"])
     call_key = str(value["call_key"])
-    from twobrain_rec_server.observability.langfuse import deterministic_observation_scope
-
-    linked_prompt = client.get_prompt(
-        snapshot.name,
-        version=snapshot.version,
-        type=snapshot.prompt_type,
-        cache_ttl_seconds=60,
-        max_retries=0,
-        fetch_timeout_seconds=10,
+    from twobrain_rec_server.observability.langfuse import (
+        _usage_details,
+        deterministic_observation_scope,
     )
-    usage_details = {
-        str(key): value
-        for key, value in (value.get("token_usage") or {}).items()
-        if isinstance(value, int) and not isinstance(value, bool)
-    }
+
+    linked_prompt = SimpleNamespace(
+        name=snapshot.name,
+        version=snapshot.version,
+        is_fallback=False,
+    )
+    usage_details = _usage_details(value.get("token_usage"))  # type: ignore[arg-type]
     cost_details = {
         str(key): float(item)
         for key, item in (value.get("cost_details") or {}).items()
@@ -3586,7 +3571,7 @@ def _publish_optimization_observation(
             model=str(value.get("actual_model") or snapshot.model),
             model_parameters={
                 key: snapshot.config[key]
-                for key in ("temperature", "max_completion_tokens")
+                for key in (PROTOCOL_REQUEST_KEYS - {"response_format"})
                 if key in snapshot.config
             },
             prompt=linked_prompt,

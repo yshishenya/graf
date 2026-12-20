@@ -160,7 +160,14 @@ class LiteLLMGateway:
                 raw_response=dict(raw),
             ) from exc
         usage = raw.get("usage")
-        cost = hidden_mapping.get("response_cost") or raw.get("cost")
+        usage_mapping = usage if isinstance(usage, dict) else None
+        cost = hidden_mapping.get("response_cost")
+        if cost is None:
+            cost = raw.get("response_cost")
+        if cost is None and usage_mapping is not None:
+            cost = usage_mapping.get("cost")
+        if cost is None:
+            cost = raw.get("cost")
         return LiteLLMGenerationResult(
             request=request,
             raw_response=dict(raw),
@@ -168,8 +175,12 @@ class LiteLLMGateway:
             actual_model=actual_model,
             actual_provider=actual_provider,
             provider_request_id=_optional_string(raw.get("id")),
-            token_usage=dict(usage) if isinstance(usage, dict) else None,
-            cost_details={"total": cost} if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None,
+            token_usage=dict(usage_mapping) if usage_mapping is not None else None,
+            cost_details=(
+                {"total": float(cost)}
+                if isinstance(cost, (int, float)) and not isinstance(cost, bool)
+                else None
+            ),
         )
 
 
@@ -201,14 +212,25 @@ def compile_prompt_messages(
     detail_level: str,
     template_sections: Sequence[str],
     meeting_metadata: Mapping[str, object] | None = None,
+    template_name: str | None = None,
+    template_purpose: str | None = None,
 ) -> list[dict[str, str]]:
     if snapshot.prompt_type != "chat" or not isinstance(snapshot.prompt, list):
         raise ValueError("outcome generation requires a chat prompt")
+    sections_payload: object = (
+        {
+            "format_name": template_name,
+            "purpose": template_purpose,
+            "sections": list(template_sections),
+        }
+        if template_purpose
+        else list(template_sections)
+    )
     variables = {
         "transcript_json": transcript_json,
         "output_language": output_language,
         "detail_level": detail_level,
-        "template_sections_json": canonical_json(list(template_sections)),
+        "template_sections_json": canonical_json(sections_payload),
         "meeting_metadata_json": canonical_json(meeting_metadata or {}),
     }
     messages: list[dict[str, str]] = []
@@ -231,7 +253,7 @@ def compile_prompt_messages(
         template_content = content
         for key in variables:
             template_content = template_content.replace(f"{{{{{key}}}}}", "")
-        if "{{" in template_content or "}}" in template_content:
+        if "{{" in template_content:
             raise ValueError("chat prompt contains an unresolved variable")
         # Replace template variables in one pass so inserted data is never
         # processed as another variable.

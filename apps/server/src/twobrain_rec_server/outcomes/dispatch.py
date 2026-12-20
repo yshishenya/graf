@@ -7,7 +7,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import exists, or_, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -130,10 +130,18 @@ async def reconcile_orphaned_summary_candidates(
 
     if limit <= 0:
         return 0
-    candidate_has_attempt = exists(
+    result_has_ai_attempt = exists(
         select(MeetingOutcomeGenerationAttempt.id).where(
             MeetingOutcomeGenerationAttempt.workspace_id == MeetingOutcomeSet.workspace_id,
-            MeetingOutcomeGenerationAttempt.candidate_id == MeetingOutcomeSet.candidate_id,
+            MeetingOutcomeGenerationAttempt.meeting_id == MeetingOutcomeSet.meeting_id,
+            or_(
+                MeetingOutcomeGenerationAttempt.candidate_id == MeetingOutcomeSet.candidate_id,
+                and_(
+                    MeetingOutcomeGenerationAttempt.processing_result_id
+                    == MeetingOutcomeSet.processing_result_id,
+                    MeetingOutcomeGenerationAttempt.provider_kind == "litellm",
+                ),
+            ),
         )
     )
     orphaned = (
@@ -160,7 +168,7 @@ async def reconcile_orphaned_summary_candidates(
                 ProcessingResult.segment_count > 0,
                 Meeting.deleted_at.is_(None),
                 or_(Meeting.deletion_state.is_(None), Meeting.deletion_state == "none"),
-                ~candidate_has_attempt,
+                ~result_has_ai_attempt,
             )
             .order_by(MeetingOutcomeSet.created_at.asc(), MeetingOutcomeSet.id.asc())
             .limit(limit)
@@ -230,7 +238,10 @@ async def reconcile_unrequested_summary_candidates(
         select(MeetingSummarySlot.id).where(
             MeetingSummarySlot.workspace_id == Workspace.id,
             MeetingSummarySlot.meeting_id == Meeting.id,
-            MeetingSummarySlot.template_key == Workspace.default_summary_template_key,
+            or_(
+                MeetingSummarySlot.template_key == Workspace.default_summary_template_key,
+                MeetingSummarySlot.is_meeting_default.is_(True),
+            ),
             MeetingSummarySlot.current_outcome_set_id.is_not(None),
         )
     )
@@ -284,6 +295,7 @@ async def reconcile_unrequested_summary_candidates(
                 meeting_id=meeting_id,
             )
             if attempt is not None:
+                await db.commit()
                 backfilled += 1
             else:
                 await db.rollback()

@@ -5,6 +5,7 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -64,6 +65,9 @@ from twobrain_rec_server.outcomes.models import (
     PROTOCOL_VERSION,
     OutcomeTranscriptSegment,
 )
+from twobrain_rec_server.outcomes.prompt_optimization import (
+    load_verified_promoted_snapshot,
+)
 from twobrain_rec_server.outcomes.prompts import (
     PromptSnapshot,
     canonical_json,
@@ -107,7 +111,6 @@ from twobrain_rec_server.workflows.temporal_client import outcome_generation_wor
 
 AI_GENERATOR_VERSION = "meeting-protocol-v1"
 ZERO_UUID = UUID(int=0)
-_ACTIVE_CANDIDATE_STATUSES = ("queued", "generating", "blocked_dependency")
 _RETRYABLE_CANDIDATE_FAILURES = frozenset(
     {
         "summary_dispatch_retries_exhausted",
@@ -411,6 +414,8 @@ async def create_summary_candidate(
         template_sections=template_sections,
         output_language=output_language,
         detail_level=detail_level,
+        template_name=template.name if template is not None else None,
+        template_purpose=template.purpose if template is not None else None,
         prompt_name=prompt_name,
     )
     idempotency_key = _candidate_idempotency_key(
@@ -816,11 +821,22 @@ async def create_summary_candidate(
         retryable_failed_attempt.failure_reason = None
         retryable_failed_attempt.ended_at = None
         retryable_failed_attempt.workflow_run_id = None
+        retryable_failed_attempt.prompt_version = None
+        retryable_failed_attempt.prompt_source = None
+        retryable_failed_attempt.prompt_definition = None
+        retryable_failed_attempt.prompt_config = None
+        retryable_failed_attempt.prompt_hash = None
+        retryable_failed_attempt.output_schema_version = None
+        retryable_failed_attempt.model_route = None
+        retryable_failed_attempt.model_parameters = None
+        retryable_failed_attempt.generator_config_hash = generator_config_hash
         retryable_failed_attempt.expires_at = now + timedelta(hours=24)
         retryable_failed_attempt.request_intent = request_intent
         retryable_failed_attempt.idempotency_key = f"{base_idempotency_key}:retry:{uuid4().hex}"
         metadata = dict(retryable_failed_attempt.metadata_json or {})
         metadata["speaker_attribution_revision"] = speaker_revision
+        if template is not None:
+            metadata["template_purpose"] = template.purpose
         if request_intent_id is not None:
             metadata["request_intent_id"] = str(request_intent_id)
         retryable_failed_attempt.metadata_json = metadata
@@ -866,6 +882,11 @@ async def create_summary_candidate(
         attempt_count=0,
         metadata_json={
             "template_sections": list(template_sections),
+            **(
+                {"template_purpose": template.purpose}
+                if template is not None
+                else {}
+            ),
             "meeting_metadata": {
                 "title": meeting.title if meeting.title_source in AUTHORITATIVE_TITLE_SOURCES else None,
                 "recording_started_at": meeting.started_at.isoformat() if meeting.started_at else None,
@@ -924,12 +945,36 @@ async def ensure_automatic_summary_candidate(
         or meeting_is_deleted_or_deleting(meeting)
     ):
         return None
-    definition = built_in_template_for_version(
-        workspace.default_summary_template_key,
-        workspace.default_summary_template_version,
-    )
-    if definition is None:
-        return None
+    selected_template_id: UUID | None = None
+    if workspace.default_summary_template_id is not None:
+        personal = await db.scalar(
+            select(SummaryTemplate).where(
+                SummaryTemplate.id == workspace.default_summary_template_id,
+                SummaryTemplate.workspace_id == workspace_id,
+                SummaryTemplate.owner_user_id == meeting.created_by_user_id,
+                SummaryTemplate.kind == "personal",
+                SummaryTemplate.template_key == workspace.default_summary_template_key,
+                SummaryTemplate.version == workspace.default_summary_template_version,
+                SummaryTemplate.status == "active",
+            )
+        )
+        if personal is not None:
+            selected_template_key = personal.template_key
+            selected_template_id = personal.id
+            selected_template_version = personal.version
+        else:
+            fallback_definition = BUILT_IN_BY_KEY["graf-auto-v1"]
+            selected_template_key = fallback_definition.key
+            selected_template_version = fallback_definition.version
+    else:
+        definition = built_in_template_for_version(
+            workspace.default_summary_template_key,
+            workspace.default_summary_template_version,
+        )
+        if definition is None:
+            return None
+        selected_template_key = definition.key
+        selected_template_version = definition.version
     with suppress(SummarySlotDefaultConflict):
         # The workspace automatic format is the product default for a meeting.
         # Persist that fact before creating the candidate so fresh imports and
@@ -939,16 +984,18 @@ async def ensure_automatic_summary_candidate(
             db,
             workspace_id=workspace_id,
             meeting_id=meeting_id,
-            template_key=definition.key,
+            template_key=selected_template_key,
             resolution_source="workspace",
-            resolution_version=f"workspace-default:{definition.key}:v{definition.version}",
+            resolution_version=(
+                f"workspace-default:{selected_template_key}:v{selected_template_version}"
+            ),
             resolved_at=datetime.now(UTC),
         )
     slot = await ensure_summary_slot(
         db,
         workspace_id=workspace_id,
         meeting_id=meeting_id,
-        template_key=definition.key,
+        template_key=selected_template_key,
     )
     try:
         attempt = await create_summary_candidate(
@@ -956,9 +1003,9 @@ async def ensure_automatic_summary_candidate(
             workspace_id=workspace_id,
             meeting_id=meeting_id,
             requested_by_user_id=meeting.created_by_user_id,
-            template_key=definition.key,
-            template_id=None,
-            template_version=definition.version,
+            template_key=selected_template_key,
+            template_id=selected_template_id,
+            template_version=selected_template_version,
             expected_current_outcome_set_id=slot.current_outcome_set_id,
         )
     except OutcomeGenerationTerminalError:
@@ -1056,46 +1103,87 @@ async def resolve_candidate_prompt(
                 template_sections=_template_sections(attempt),
                 output_language=attempt.output_language,
                 detail_level=attempt.detail_level,
+                template_name=(
+                    attempt.display_format_name if attempt.template_id is not None else None
+                ),
+                template_purpose=_template_purpose(attempt),
                 snapshot=stored,
             )
             await db.commit()
             return _prompt_result(stored, settings=settings)
         prompt_name = attempt.prompt_name
-    project_identity = _content_hash([
-        str(settings.langfuse_base_url), _read_secret(settings.langfuse_public_key_file),
-        settings.langfuse_environment,
-    ])
-    cache_key = prompt_cache_key(
-        project_identity=project_identity, name=prompt_name, label=settings.outcome_prompt_label,
+    project_identity = _content_hash(
+        [
+            str(settings.langfuse_base_url),
+            _read_langfuse_secret(settings.langfuse_public_key_file),
+            settings.langfuse_environment,
+        ]
     )
-    client = create_langfuse_client(settings)
+    cache_key = prompt_cache_key(
+        project_identity=project_identity,
+        name=prompt_name,
+        label=settings.outcome_prompt_label,
+    )
+    client = None
     try:
         try:
+            client = create_langfuse_client(settings)
             remote = await asyncio.to_thread(
-                fetch_prompt_by_label, client, name=prompt_name, prompt_type="chat",
+                fetch_prompt_by_label,
+                client,
+                name=prompt_name,
+                prompt_type="chat",
                 label=settings.outcome_prompt_label,
             )
         except Exception:
+            storage = get_storage(settings)
             try:
                 snapshot = await asyncio.to_thread(
-                    load_prompt_snapshot, get_storage(settings), key=cache_key, name=prompt_name,
+                    load_prompt_snapshot,
+                    storage,
+                    key=cache_key,
+                    name=prompt_name,
+                    label=settings.outcome_prompt_label,
                 )
-            except Exception as exc:
-                raise OutcomeGenerationDependencyError("langfuse_prompt_unavailable") from exc
+            except Exception as cache_exc:
+                if settings.outcome_prompt_label == "production":
+                    try:
+                        snapshot = await asyncio.to_thread(
+                            load_verified_promoted_snapshot,
+                            storage,
+                            prompt_name=prompt_name,
+                        )
+                    except Exception as exc:
+                        raise OutcomeGenerationDependencyError(
+                            "langfuse_prompt_unavailable"
+                        ) from exc
+                else:
+                    raise OutcomeGenerationDependencyError(
+                        "langfuse_prompt_unavailable"
+                    ) from cache_exc
         else:
             try:
                 snapshot = validate_prompt_snapshot(
-                    name=prompt_name, version=int(remote.version), prompt_type="chat",
-                    prompt=remote.prompt, config=remote.config or {},
-                    source=("langfuse_production" if settings.outcome_prompt_label == "production"
-                            else "langfuse_evaluation"),
+                    name=prompt_name,
+                    version=int(remote.version),
+                    prompt_type="chat",
+                    prompt=remote.prompt,
+                    config=remote.config or {},
+                    source=(
+                        "langfuse_production"
+                        if settings.outcome_prompt_label == "production"
+                        else "langfuse_evaluation"
+                    ),
                 )
             except ValueError as exc:
                 raise OutcomeGenerationTerminalError("summary_prompt_snapshot_invalid") from exc
             # Cache is a fallback, never a prerequisite for a successful live fetch.
             with suppress(Exception):
                 await asyncio.to_thread(
-                    persist_prompt_snapshot, get_storage(settings), key=cache_key, snapshot=snapshot,
+                    persist_prompt_snapshot,
+                    get_storage(settings),
+                    key=cache_key,
+                    snapshot=snapshot,
                 )
         if snapshot.config.get("contract_version") != PROTOCOL_VERSION:
             raise OutcomeGenerationTerminalError("summary_prompt_contract_incompatible")
@@ -1104,7 +1192,8 @@ async def resolve_candidate_prompt(
             guard_attempt = await _candidate_attempt(guard_db, workspace_id, candidate_id)
             await _ensure_candidate_source_or_mark_stale(guard_db, guard_attempt)
     finally:
-        shutdown_langfuse(client)
+        if client is not None:
+            shutdown_langfuse(client)
     async with sessionmaker() as db:
         await _apply_worker_workspace(db, workspace_id)
         _, attempt = await _lock_candidate_meeting_and_attempt(
@@ -1124,6 +1213,10 @@ async def resolve_candidate_prompt(
                 template_sections=_template_sections(attempt),
                 output_language=attempt.output_language,
                 detail_level=attempt.detail_level,
+                template_name=(
+                    attempt.display_format_name if attempt.template_id is not None else None
+                ),
+                template_purpose=_template_purpose(attempt),
                 snapshot=concurrent,
             )
             await db.commit()
@@ -1145,6 +1238,10 @@ async def resolve_candidate_prompt(
             template_sections=_template_sections(attempt),
             output_language=attempt.output_language,
             detail_level=attempt.detail_level,
+            template_name=(
+                attempt.display_format_name if attempt.template_id is not None else None
+            ),
+            template_purpose=_template_purpose(attempt),
             snapshot=snapshot,
         )
         attempt.status = "generating"
@@ -1211,6 +1308,10 @@ async def execute_candidate_generation(
             template_sections=_template_sections(attempt),
             output_language=attempt.output_language,
             detail_level=attempt.detail_level,
+            template_name=(
+                attempt.display_format_name if attempt.template_id is not None else None
+            ),
+            template_purpose=_template_purpose(attempt),
             snapshot=snapshot,
         )
         if meeting is None or meeting_is_deleted_or_deleting(meeting):
@@ -1469,6 +1570,10 @@ async def execute_candidate_generation(
             detail_level=attempt.detail_level or "standard",
             template_sections=sections,
             meeting_metadata=(attempt.metadata_json or {}).get("meeting_metadata"),
+            template_name=(
+                attempt.display_format_name if attempt.template_id is not None else None
+            ),
+            template_purpose=_template_purpose(attempt),
         )
         request = snapshot.litellm_request(messages)
         call = GenerationCall(
@@ -1956,7 +2061,7 @@ async def publish_generation_call(
         # Keep the canonical Meeting → Attempt → GenerationCall lock order
         # shared with execution/finalization; the unlocked seed only discovers
         # the candidate key.
-        meeting, attempt = await _lock_candidate_meeting_and_attempt(
+        _meeting, attempt = await _lock_candidate_meeting_and_attempt(
             db,
             workspace_id=workspace_id,
             candidate_id=seed_call.candidate_id,
@@ -1980,26 +2085,11 @@ async def publish_generation_call(
             return
         now = datetime.now(UTC)
         last_export_attempt_at = normalize_db_timestamp(call.last_export_attempt_at)
-        if call.export_status == "publishing":
-            if (
-                last_export_attempt_at is not None
-                and now - last_export_attempt_at < EXPORT_CLAIM_STALE_AFTER
-            ):
-                return
-        elif (
-            normalize_db_timestamp(call.next_export_attempt_at) is not None
-            and normalize_db_timestamp(call.next_export_attempt_at) > now
+        if (
+            call.export_status == "publishing"
+            and last_export_attempt_at is not None
+            and now - last_export_attempt_at < EXPORT_CLAIM_STALE_AFTER
         ):
-            return
-        allow_completed_observability = _generation_call_is_publishable(call)
-        if not allow_completed_observability and (
-            meeting is None
-            or meeting_is_deleted_or_deleting(meeting)
-            or int(meeting.deletion_epoch or 0) != int(attempt.deletion_epoch_at_start or 0)
-        ):
-            _complete_generation_call_without_response(call, call_state="canceled")
-            call.last_export_error_code = "meeting_deleting"
-            await db.commit()
             return
         snapshot = _stored_prompt_snapshot(attempt, require_current_contract=False)
         if snapshot is None or attempt.prompt_name is None or attempt.prompt_version is None:
@@ -2014,24 +2104,17 @@ async def publish_generation_call(
         await db.commit()
         prompt_name = attempt.prompt_name
         prompt_version = attempt.prompt_version
+        prompt_hash = attempt.prompt_hash
         selected_model = attempt.model_route or snapshot.model
         requested_by = attempt.requested_by_user_id
-    client = create_langfuse_client(settings)
+    client = None
     try:
-        prompt = await asyncio.to_thread(
-            client.get_prompt,
-            prompt_name,
+        client = create_langfuse_client(settings)
+        linked_prompt = SimpleNamespace(
+            name=prompt_name,
             version=prompt_version,
-            type="chat",
-            cache_ttl_seconds=60,
-            max_retries=0,
-            fetch_timeout_seconds=10,
+            is_fallback=False,
         )
-        async with sessionmaker() as guard_db:
-            await _apply_worker_workspace(guard_db, workspace_id)
-            guard_attempt = await _candidate_attempt(guard_db, workspace_id, call.candidate_id)
-            if not allow_completed_observability:
-                await _ensure_candidate_fence(guard_db, guard_attempt)
         await asyncio.to_thread(
             publish_completed_generation,
             client,
@@ -2041,7 +2124,7 @@ async def publish_generation_call(
                 selected_model=selected_model,
                 prompt_name=prompt_name,
                 prompt_version=prompt_version,
-                prompt_hash=attempt.prompt_hash,
+                prompt_hash=prompt_hash,
                 user_id=str(requested_by) if requested_by else None,
                 session_id=str(call.meeting_id),
                 activity_attempt=activity_attempt,
@@ -2049,10 +2132,9 @@ async def publish_generation_call(
                 temporal_run_id=temporal_run_id,
                 temporal_activity_id=temporal_activity_id,
             ),
-            prompt=prompt,
+            prompt=linked_prompt,
         )
     except Exception as exc:
-        blocked_by_deletion = False
         async with sessionmaker() as db:
             await _apply_worker_workspace(db, workspace_id)
             current_seed = await db.scalar(
@@ -2062,10 +2144,8 @@ async def publish_generation_call(
                 )
             )
             current = None
-            attempt = None
-            meeting = None
             if current_seed is not None:
-                meeting, attempt = await _lock_candidate_meeting_and_attempt(
+                await _lock_candidate_meeting_and_attempt(
                     db,
                     workspace_id=workspace_id,
                     candidate_id=current_seed.candidate_id,
@@ -2079,32 +2159,24 @@ async def publish_generation_call(
                     .with_for_update()
                     .execution_options(populate_existing=True)
                 )
-            blocked_by_deletion = not allow_completed_observability and (
-                meeting is None
-                or meeting_is_deleted_or_deleting(meeting)
-                or (
-                    attempt is not None
-                    and meeting is not None
-                    and int(meeting.deletion_epoch or 0)
-                    != int(attempt.deletion_epoch_at_start or 0)
-                )
-            )
-            if current is not None and blocked_by_deletion:
-                _complete_generation_call_without_response(current, call_state="canceled")
-                current.last_export_error_code = "meeting_deleting"
-            elif current is not None and (
+            if current is not None and (
                 current.export_status != "confirmed"
                 and normalize_db_timestamp(current.last_export_attempt_at) == claim_started_at
             ):
                 current.export_status = "pending"
                 current.last_export_error_code = "langfuse_delivery_failed"
-                current.next_export_attempt_at = datetime.now(UTC) + timedelta(minutes=5)
+                backoff_seconds = min(
+                    300,
+                    5 * (2 ** min(6, max(0, int(current.export_attempt_count) - 1))),
+                )
+                current.next_export_attempt_at = datetime.now(UTC) + timedelta(
+                    seconds=backoff_seconds
+                )
             await db.commit()
-        if blocked_by_deletion:
-            return
         raise OutcomeGenerationDependencyError("langfuse_delivery_failed") from exc
     finally:
-        shutdown_langfuse(client)
+        if client is not None:
+            shutdown_langfuse(client)
     async with sessionmaker() as db:
         await _apply_worker_workspace(db, workspace_id)
         current_seed = await db.scalar(
@@ -2113,8 +2185,9 @@ async def publish_generation_call(
                 GenerationCall.workspace_id == workspace_id,
             )
         )
+        current = None
         if current_seed is not None:
-            meeting, attempt = await _lock_candidate_meeting_and_attempt(
+            await _lock_candidate_meeting_and_attempt(
                 db,
                 workspace_id=workspace_id,
                 candidate_id=current_seed.candidate_id,
@@ -2128,26 +2201,15 @@ async def publish_generation_call(
                 .with_for_update()
                 .execution_options(populate_existing=True)
             )
-        else:
-            current = None
-            attempt = None
-            meeting = None
-        if current is not None and attempt is not None:
-            if not allow_completed_observability and (
-                meeting is None
-                or meeting_is_deleted_or_deleting(meeting)
-                or int(meeting.deletion_epoch or 0) != int(attempt.deletion_epoch_at_start or 0)
-            ):
-                _complete_generation_call_without_response(current, call_state="canceled")
-                current.last_export_error_code = "meeting_deleting"
-            elif (
-                current.export_status == "publishing"
-                and normalize_db_timestamp(current.last_export_attempt_at) == claim_started_at
-            ):
-                current.export_status = "confirmed"
-                current.export_confirmed_at = datetime.now(UTC)
-                current.next_export_attempt_at = None
-                current.last_export_error_code = None
+        if (
+            current is not None
+            and current.export_status == "publishing"
+            and normalize_db_timestamp(current.last_export_attempt_at) == claim_started_at
+        ):
+            current.export_status = "confirmed"
+            current.export_confirmed_at = datetime.now(UTC)
+            current.next_export_attempt_at = None
+            current.last_export_error_code = None
             await db.commit()
 
 
@@ -2210,7 +2272,11 @@ async def publish_candidate_generation_calls(
         ).all()
         pending_count = sum(_generation_call_is_publishable(call) for call in calls)
     return {
-        "candidate_terminal": attempt is None or attempt.status not in ACTIVE_CANDIDATE_STATUSES,
+        "candidate_terminal": (
+            attempt is None
+            or attempt.status not in ACTIVE_CANDIDATE_STATUSES
+            or is_expired(attempt.expires_at)
+        ),
         "pending_count": pending_count,
         "published_count": len(call_ids),
     }
@@ -2610,21 +2676,6 @@ async def _cas_summary_slot(
     return slot
 
 
-async def resolve_summary_candidate(
-    db: AsyncSession,
-    *,
-    workspace_id: UUID,
-    meeting_id: UUID,
-    candidate_id: UUID,
-    requested_by_user_id: UUID,
-    accept: bool,
-    expected_current_outcome_set_id: UUID | None,
-) -> MeetingOutcomeSet:
-    del db, workspace_id, meeting_id, candidate_id, requested_by_user_id
-    del accept, expected_current_outcome_set_id
-    raise OutcomeGenerationTerminalError("summary_candidate_deprecated")
-
-
 async def _candidate_attempt(
     db: AsyncSession,
     workspace_id: UUID,
@@ -2909,6 +2960,10 @@ def _stored_prompt_snapshot(
         or attempt.prompt_hash is None
     ):
         return None
+    is_current_contract = (
+        isinstance(attempt.prompt_config, dict)
+        and attempt.prompt_config.get("contract_version") == PROTOCOL_VERSION
+    )
     try:
         snapshot = validate_prompt_snapshot(
             name=attempt.prompt_name,
@@ -2917,14 +2972,14 @@ def _stored_prompt_snapshot(
             prompt=attempt.prompt_definition,
             config=attempt.prompt_config,
             source=attempt.prompt_source or "verified_promoted_snapshot",
-            require_current_schema=require_current_contract,
+            require_current_schema=require_current_contract and is_current_contract,
         )
     except ValueError as exc:
         raise OutcomeGenerationTerminalError("summary_prompt_snapshot_corrupt") from exc
     if snapshot.canonical_hash != attempt.prompt_hash:
         raise OutcomeGenerationTerminalError("summary_prompt_snapshot_corrupt")
     # Historical delivery checks original integrity, not today's generation schema.
-    if require_current_contract and snapshot.config.get("contract_version") != PROTOCOL_VERSION:
+    if require_current_contract and not is_current_contract:
         raise OutcomeGenerationTerminalError("summary_prompt_contract_incompatible")
     return snapshot
 
@@ -2964,6 +3019,13 @@ def _template_sections(attempt: MeetingOutcomeGenerationAttempt) -> tuple[str, .
     raise OutcomeGenerationTerminalError("summary_template_snapshot_invalid")
 
 
+def _template_purpose(attempt: MeetingOutcomeGenerationAttempt) -> str | None:
+    if attempt.template_id is None or not attempt.metadata_json:
+        return None
+    raw = attempt.metadata_json.get("template_purpose")
+    return str(raw).strip() if isinstance(raw, str) and raw.strip() else None
+
+
 def _content_hash(value: object) -> str:
     return sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
@@ -2976,6 +3038,8 @@ def _ai_generator_config_hash(
     template_sections: tuple[str, ...],
     output_language: str | None,
     detail_level: str | None,
+    template_name: str | None = None,
+    template_purpose: str | None = None,
     prompt_name: str | None = None,
     snapshot: PromptSnapshot | None = None,
 ) -> str:
@@ -2997,17 +3061,21 @@ def _ai_generator_config_hash(
             if isinstance(json_schema, dict):
                 output_schema_version = str(json_schema.get("name") or "")
             model_parameters = snapshot.request_parameters
+    template_meta: dict[str, object] = {
+        "id": str(template_id) if template_id is not None else None,
+        "key": template_key,
+        "version": template_version,
+        "sections": list(template_sections),
+        "output_language": output_language,
+        "detail_level": detail_level,
+    }
+    if template_id is not None and (template_name is not None or template_purpose is not None):
+        template_meta["name"] = template_name
+        template_meta["purpose"] = template_purpose
     return _content_hash(
         {
             "generator_version": AI_GENERATOR_VERSION,
-            "template": {
-                "id": str(template_id) if template_id is not None else None,
-                "key": template_key,
-                "version": template_version,
-                "sections": list(template_sections),
-                "output_language": output_language,
-                "detail_level": detail_level,
-            },
+            "template": template_meta,
             "prompt": {
                 "name": prompt_name,
                 "version": prompt_version,
@@ -3075,3 +3143,12 @@ def _read_secret(path: Path | None) -> str:
     if not value:
         raise OutcomeGenerationDependencyError("litellm_credential_unavailable")
     return value
+
+
+def _read_langfuse_secret(path: Path | None) -> str:
+    try:
+        return _read_secret(path)
+    except OutcomeGenerationDependencyError as exc:
+        if str(exc) == "litellm_credential_unavailable":
+            raise OutcomeGenerationDependencyError("langfuse_credential_unavailable") from exc
+        raise

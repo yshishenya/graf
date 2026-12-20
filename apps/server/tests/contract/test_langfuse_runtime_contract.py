@@ -10,7 +10,7 @@ from twobrain_rec_server.observability.langfuse import (
 )
 from twobrain_rec_server.outcomes.prompts import (
     langfuse_prompt_payload,
-    outcome_config,
+    meeting_protocol_config,
     validate_prompt_snapshot,
 )
 
@@ -93,10 +93,13 @@ def test_langfuse_v4_chat_wire_type_round_trips_to_stable_prompt_contract() -> N
         {
             "type": "message",
             "role": "user",
-            "content": "{{output_language}} {{detail_level}} {{template_sections_json}}",
+            "content": (
+                "{{output_language}} {{detail_level}} "
+                "{{template_sections_json}} {{meeting_metadata_json}}"
+            ),
         },
     ]
-    config = outcome_config(schema_name="test")
+    config = meeting_protocol_config(model="gpt-5.6-luna")
     wire_prompt = langfuse_prompt_payload(stable_prompt)
     request = CreateChatPromptRequest(
         name="graf/meeting-outcome/test",
