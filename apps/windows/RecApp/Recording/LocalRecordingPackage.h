@@ -94,6 +94,7 @@ public:
     private:
         friend class LocalRecordingPackage;
         friend class DesktopHttpTransport;
+        friend class NativeCapture;
         friend class ProtectedLocalRecordingPlayback;
         ProtectedInspection(std::shared_ptr<const ProtectedCustodyPackagePair>,
             CustodyPackageReaders&&, CustodyBytes&&, CustodyBytes&&, const ProtectedEvidence&,

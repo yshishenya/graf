@@ -207,6 +207,12 @@ public:
         bool saved = false, unknown = false;
         std::size_t accepted = 0, pending = 0, rejected = 0;
     };
+    enum class AudioExportStatus { idle, inProgress, saved, invalidPackage, nameConflict, unavailableLocation, ioError, cancelled };
+    struct AudioExportObservation {
+        std::uint64_t id = 0;
+        AudioExportStatus status = AudioExportStatus::idle;
+        std::filesystem::path destination;
+    };
 private:
     struct DeletionFlight {
         enum class Phase { intent, network, result, answer, purge, purgeAnswer, retire,
@@ -343,12 +349,6 @@ private:
         std::shared_ptr<const ProtectedCustodyPackagePair> pair;
         Phase phase = Phase::requestProof;
         bool proceed = false;
-    };
-    enum class AudioExportStatus { idle, inProgress, saved, invalidPackage, nameConflict, unavailableLocation, ioError, cancelled };
-    struct AudioExportObservation {
-        std::uint64_t id = 0;
-        AudioExportStatus status = AudioExportStatus::idle;
-        std::filesystem::path destination;
     };
     struct AudioExportWork {
         std::shared_ptr<const ProtectedUploadQueueValue> snapshot;
@@ -2285,12 +2285,12 @@ private:
             const auto& row = op->snapshot->items()[op->index];
             auto inspected = LocalRecordingPackage::inspectProtected(work->root, std::move(pair),
                 row.sessionId, op->cancelled);
-            if (!inspected.ok()) {
+            if (!inspected.ok() || !inspected.value || !*inspected.value || !(*inspected.value)->pair_) {
                 status = op->cancelled->load() ? AudioExportStatus::cancelled :
                     (inspected.error == CustodyFileError::invalidContent || inspected.error == CustodyFileError::identityMismatch)
                         ? AudioExportStatus::invalidPackage : AudioExportStatus::ioError;
             } else {
-                const auto& proof = *inspected.value;
+                const auto& proof = **inspected.value;
                 const auto& package = proof.pair_->current();
                 std::size_t playbackIndex = package.refCount;
                 for (std::size_t i = 0; i < package.refCount; ++i) {
