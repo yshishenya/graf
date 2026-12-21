@@ -86,7 +86,7 @@ def _media_minio_policy(compose: dict) -> dict:
 def test_production_compose_api_has_healthcheck_and_localhost_bind_policy() -> None:
     api = _compose()["services"]["rec-api"]
 
-    assert api["ports"] == ["127.0.0.1:18081:8080"]
+    assert api["ports"] == ["127.0.0.1:${TWOBRAIN_API_HOST_PORT:-18081}:8080"]
     assert api["environment"]["TWOBRAIN_PRODUCT_ANALYTICS_INTERNAL_HOSTS"] == (
         "${TWOBRAIN_PRODUCT_ANALYTICS_INTERNAL_HOSTS:-}"
     )

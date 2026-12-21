@@ -2,7 +2,7 @@
 set -eu
 
 if [ "${1:-}" = "--remote" ]; then
-  host="${TWOBRAIN_DEPLOY_HOST:-2brain.dev}"
+  host="${TWOBRAIN_DEPLOY_HOST:-ru-gpu}"
   path="${TWOBRAIN_DEPLOY_PATH:-/opt/projects/2brain-rec}"
   exec ssh "$host" "cd '$path' && TWOBRAIN_ENV=production ./infra/scripts/validate-production-config.sh"
 fi
