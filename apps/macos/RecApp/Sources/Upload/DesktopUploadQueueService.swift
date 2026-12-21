@@ -124,6 +124,45 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         "canceled"
     ]
 
+    private final class AudioExportOperation: @unchecked Sendable {
+        enum State {
+            case pending
+            case revoked
+            case committing
+        }
+
+        let id = UUID()
+        let itemId: String
+        let scope: RecordingDeletionScope?
+        let scopeGeneration: Int
+        let sourceURL: URL
+        private let lock = NSLock()
+        private var state: State = .pending
+
+        init(itemId: String, scope: RecordingDeletionScope?, scopeGeneration: Int, sourceURL: URL) {
+            self.itemId = itemId
+            self.scope = scope
+            self.scopeGeneration = scopeGeneration
+            self.sourceURL = sourceURL
+        }
+
+        func revoke() {
+            lock.lock()
+            if state == .pending {
+                state = .revoked
+            }
+            lock.unlock()
+        }
+
+        func beginCommit() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard state == .pending else { return false }
+            state = .committing
+            return true
+        }
+    }
+
     private let queueURL: URL
     public let recordingsRootURL: URL
     private let policy: LocalBufferPolicy
@@ -131,6 +170,9 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
     private let client: DesktopUploadClientProtocol?
     private let clock: Clock
     private let queue = DispatchQueue(label: "pro.2brain.graf.desktop-upload-queue", qos: .utility)
+    private let exportLock = NSLock()
+    private var activeAudioExports: [UUID: AudioExportOperation] = [:]
+    var beforeAudioExportCommit: (@Sendable (String) -> Void)?
     private var document: DesktopUploadQueueDocument?
     private var deletionExecutionInProgress = false
     private var localPurgeInProgress = false
@@ -208,6 +250,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
 
     /// Called with an authenticated native context, never a WebView supplied account.
     public func setDeletionScope(_ scope: RecordingDeletionScope?) {
+        revokeAudioExports { _ in true }
         let cancelled = queue.sync { () -> ([Task<Void, Error>], Task<Bool, Error>?) in
             activeDeletionScope = scope; allowsOfflineScopeRestore = false; deletionScopeGeneration += 1
             let cancelled = [lifecycleSyncTask?.task].compactMap { $0 }
@@ -1503,6 +1546,8 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
     }
 
     private func deleteLocalArtifacts(for items: [DesktopUploadQueueItem]) throws {
+        let itemIDs = Set(items.map(\.id))
+        revokeAudioExports { itemIDs.contains($0.itemId) }
         // Verify every target package before deleting any file (fail-closed).
         let plans = try items.map(verifiedLocalDeletionPlan)
         let files = FileManager.default
@@ -2358,6 +2403,37 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         let data = try JSONEncoder.uploadQueueEncoder.encode(document)
         try LocalCustodyFileProtection.write(data, to: queueURL)
         self.document = document
+        revokeBlockedAudioExports(in: document)
+    }
+
+    private func revokeAudioExports(matching predicate: (AudioExportOperation) -> Bool) {
+        exportLock.lock()
+        let snapshot = Array(activeAudioExports.values)
+        exportLock.unlock()
+        for operation in snapshot where predicate(operation) {
+            operation.revoke()
+        }
+    }
+
+    private func revokeBlockedAudioExports(in document: DesktopUploadQueueDocument) {
+        exportLock.lock()
+        let snapshot = Array(activeAudioExports.values)
+        exportLock.unlock()
+        guard !snapshot.isEmpty else { return }
+        for operation in snapshot {
+            guard operation.scope == activeDeletionScope,
+                  operation.scopeGeneration == deletionScopeGeneration,
+                  let storedItem = document.items.first(where: { $0.id == operation.itemId })
+            else {
+                operation.revoke()
+                continue
+            }
+            let projected = projectLifecycle(storedItem, in: document)
+            if projected.lifecycleBlocksContent ||
+                !Self.canProjectLocalAudioSave(item: projected, recordingsRootURL: recordingsRootURL) {
+                operation.revoke()
+            }
+        }
     }
 
     private func quarantineMalformedQueueDocument(data: Data, now: Date) throws {
@@ -2491,15 +2567,65 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
     }
 
     public func exportLocalReviewAudio(itemId: String, to destinationURL: URL) throws {
-        let sourceURL = try localReviewAudioURL(itemId: itemId)
+        let exportOp: AudioExportOperation = try queue.sync {
+            let document = try loadDocumentOnQueue()
+            guard let storedItem = document.items.first(where: { $0.id == itemId }) else {
+                throw DesktopUploadQueueServiceError.packageNotFound(itemId)
+            }
+            let item = projectLifecycle(storedItem, in: document)
+            guard Self.canExportLocalReviewAudio(item: item, recordingsRootURL: recordingsRootURL) else {
+                throw DesktopUploadQueueServiceError.localReviewAudioUnavailable(itemId)
+            }
+            let operation = AudioExportOperation(
+                itemId: itemId,
+                scope: activeDeletionScope,
+                scopeGeneration: deletionScopeGeneration,
+                sourceURL: URL(fileURLWithPath: item.reviewAudioPath)
+            )
+            exportLock.lock()
+            activeAudioExports[operation.id] = operation
+            exportLock.unlock()
+            return operation
+        }
+        defer {
+            exportLock.lock()
+            activeAudioExports.removeValue(forKey: exportOp.id)
+            exportLock.unlock()
+        }
+
         let fm = FileManager.default
         let standardizedDest = destinationURL.standardizedFileURL
         let parentDir = standardizedDest.deletingLastPathComponent()
         let tempDir = fm.isWritableFile(atPath: parentDir.path) ? parentDir : fm.temporaryDirectory
         let tempURL = tempDir.appendingPathComponent(".graf-export-\(UUID().uuidString).m4a.tmp")
         defer { try? fm.removeItem(at: tempURL) }
-        try fm.copyItem(at: sourceURL, to: tempURL)
+        try fm.copyItem(at: exportOp.sourceURL, to: tempURL)
         try? fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: tempURL.path)
+
+        beforeAudioExportCommit?(itemId)
+
+        let allowedToPublish = try queue.sync { () -> Bool in
+            let document = try loadDocumentOnQueue()
+            guard activeDeletionScope == exportOp.scope,
+                  deletionScopeGeneration == exportOp.scopeGeneration,
+                  let storedItem = document.items.first(where: { $0.id == itemId })
+            else {
+                exportOp.revoke()
+                return false
+            }
+            let current = projectLifecycle(storedItem, in: document)
+            guard Self.canProjectLocalAudioSave(item: current, recordingsRootURL: recordingsRootURL),
+                  exportOp.beginCommit()
+            else {
+                exportOp.revoke()
+                return false
+            }
+            return true
+        }
+        guard allowedToPublish else {
+            throw DesktopUploadQueueServiceError.localReviewAudioUnavailable(itemId)
+        }
+
         if fm.fileExists(atPath: standardizedDest.path) {
             if (try? fm.replaceItemAt(standardizedDest, withItemAt: tempURL)) != nil {
                 return

@@ -181,7 +181,19 @@ final class LocalAudioExportTests: XCTestCase {
         let mode = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
         XCTAssertEqual(mode & 0o600, 0o600)
 
-        _ = try service.requestDeletion(itemIDs: [item.id], localOnlyItemIDs: [item.id])
+        let itemId = item.id
+        let raceDestination = root.appendingPathComponent("race-\(loaded.exportAudioFileName)")
+        try Data("preexisting".utf8).write(to: raceDestination)
+        service.beforeAudioExportCommit = { _ in
+            _ = try? service.requestDeletion(itemIDs: [itemId], localOnlyItemIDs: [itemId])
+            try? service.finishLocalOnlyDeletions()
+        }
+        XCTAssertThrowsError(try service.exportLocalReviewAudio(itemId: itemId, to: raceDestination))
+        service.beforeAudioExportCommit = nil
+        XCTAssertEqual(try Data(contentsOf: raceDestination), Data("preexisting".utf8))
+        let strayTemps = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix(".graf-export-") }
+        XCTAssertTrue(strayTemps.isEmpty)
+
         XCTAssertThrowsError(try service.localReviewAudioURL(itemId: item.id))
         XCTAssertThrowsError(try service.exportLocalReviewAudio(itemId: item.id, to: exportDestination))
     }
