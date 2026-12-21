@@ -153,6 +153,7 @@ from twobrain_rec_server.outcomes.service import (
     load_meeting_default_slot,
     load_pinned_egress_outcome,
 )
+from twobrain_rec_server.storage.file_naming import build_content_disposition
 from twobrain_rec_server.workflows.temporal_client import (
     cancel_invitation_delivery_workflow,
     connect_temporal_client,
@@ -1720,7 +1721,7 @@ async def download_meeting_artifact_route(
     await _commit_or_close_stream(db, download.body)
     headers = {
         "Cache-Control": "private, no-store",
-        "Content-Disposition": f'attachment; filename="{download.filename}"',
+        "Content-Disposition": build_content_disposition("attachment", download.filename),
         "Content-Length": str(download.byte_length),
         "X-Content-Type-Options": "nosniff",
     }
@@ -1835,7 +1836,7 @@ async def download_shared_meeting_artifact_route(
     await _commit_or_close_stream(db, download.body)
     headers = {
         "Cache-Control": "private, no-store",
-        "Content-Disposition": f'attachment; filename="{download.filename}"',
+        "Content-Disposition": build_content_disposition("attachment", download.filename),
         "Content-Length": str(download.byte_length),
         "X-Content-Type-Options": "nosniff",
     }
@@ -1977,10 +1978,7 @@ async def create_shared_meeting_content_export_route(
         content=generated.body,
         media_type=generated.media_type,
         headers={
-            "Content-Disposition": (
-                f'attachment; filename="{generated.filename}"; '
-                f"filename*=UTF-8''{generated.filename}"
-            ),
+            "Content-Disposition": build_content_disposition("attachment", generated.filename),
             "Content-Length": str(generated.byte_length),
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, no-store",
@@ -2131,9 +2129,7 @@ async def create_meeting_content_export_route(
     await db.commit()
     filename = generated.filename
     headers = {
-        "Content-Disposition": (
-            f"attachment; filename=\"{filename}\"; filename*=UTF-8''{filename}"
-        ),
+        "Content-Disposition": build_content_disposition("attachment", filename),
         "Content-Length": str(generated.byte_length),
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, no-store",
@@ -2222,7 +2218,7 @@ async def download_meeting_export_package_route(
     return Response(
         content=download.body,
         media_type=download.media_type,
-        headers={"Content-Disposition": f'attachment; filename="{download.filename}"'},
+        headers={"Content-Disposition": build_content_disposition("attachment", download.filename)},
     )
 
 

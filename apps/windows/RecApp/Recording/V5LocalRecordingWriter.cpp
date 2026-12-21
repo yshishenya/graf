@@ -3,6 +3,7 @@
 #include "LocalRecordingPackage.h"
 #include "../Storage/ProtectedCustodyWriter.h"
 #include "../Storage/ProtectedPackedCustodyTree.h"
+#include "../Storage/RecordingFileNaming.h"
 #include "../Storage/Sha256.h"
 
 #include <algorithm>
@@ -261,6 +262,10 @@ struct V5LocalRecordingWriter::State {
     std::array<std::optional<CustodyPackageReference>,5> refs{};
     std::array<char,301> session{};
     std::size_t sessionLength = 0;
+    std::array<char,160> contextLabel{};
+    std::size_t contextLabelLength = 0;
+    std::array<char,160> fileStem{};
+    std::size_t fileStemLength = 0;
     bool shortIntent = false;
     CustodyVector<PrivacySegment> privacy;
     CustodyBytes recoveredPrivacy; // Exact validated history; empty only for live capture.
@@ -272,6 +277,10 @@ struct V5LocalRecordingWriter::State {
     ~State() {
         volatile auto* bytes = reinterpret_cast<volatile unsigned char*>(session.data());
         for (std::size_t i = 0; i < session.size(); ++i) bytes[i] = 0;
+        volatile auto* ctx = reinterpret_cast<volatile unsigned char*>(contextLabel.data());
+        for (std::size_t i = 0; i < contextLabel.size(); ++i) ctx[i] = 0;
+        volatile auto* stem = reinterpret_cast<volatile unsigned char*>(fileStem.data());
+        for (std::size_t i = 0; i < fileStem.size(); ++i) stem[i] = 0;
     }
 };
 
@@ -363,6 +372,12 @@ CustodyFileResult<std::shared_ptr<V5LocalRecordingWriter>> V5LocalRecordingWrite
         result.captureFailure=state->package->current().reason;
         result.durationMs=evidence.durationMs; result.startedAtMs=evidence.startedAtMs; result.stoppedAtMs=evidence.stoppedAtMs;
         result.displayTimezoneOffsetMinutes=evidence.displayTimezoneOffsetMinutes;
+        if (evidence.fileStemLength) {
+            const auto stemView = evidence.fileStemView();
+            std::copy(stemView.begin(), stemView.end(), state->fileStem.begin());
+            state->fileStemLength = stemView.size();
+            result.fileStem.assign(stemView.data(), stemView.size());
+        }
         for (std::size_t i=0;i<state->package->current().refCount;++i) {
             const auto& ref=state->package->current().refs[i];
             if (ref.role==CustodyRole::media) { result.wavBytes=*ref.length; result.wavSha256=hexHash(*ref.sha256); }
@@ -401,6 +416,12 @@ CustodyFileResult<std::shared_ptr<V5LocalRecordingWriter>> V5LocalRecordingWrite
     result.startedAtMs=history.value->evidence.startedAtMs; writer->startedAtMs_=result.startedAtMs;
     result.stoppedAtMs=history.value->evidence.stoppedAtMs;
     result.displayTimezoneOffsetMinutes=history.value->evidence.displayTimezoneOffsetMinutes;
+    if (history.value->evidence.fileStemLength) {
+        const auto stemView = history.value->evidence.fileStemView();
+        std::copy(stemView.begin(), stemView.end(), state->fileStem.begin());
+        state->fileStemLength = stemView.size();
+        result.fileStem.assign(stemView.data(), stemView.size());
+    }
     result.durationMs=writer->frameCount_*10;
     prefix.value.reset(); history.value.reset(); // Retire temporary readers, not native package/role/root leases.
     (void)writer->manifestJson(true); // Reserve room for final artifacts BEFORE the first publication.
@@ -414,9 +435,9 @@ CustodyFileResult<std::shared_ptr<V5LocalRecordingWriter>> V5LocalRecordingWrite
 
 CustodyFileResult<std::shared_ptr<V5LocalRecordingWriter>> V5LocalRecordingWriter::open(
     std::shared_ptr<ProtectedCustodyStoreOwner> owner, std::string_view session,
-    std::shared_ptr<const std::atomic<bool>> cancellation) try {
+    std::shared_ptr<const std::atomic<bool>> cancellation, std::string_view contextLabel) try {
 #ifndef _WIN32
-    (void)owner; (void)session; (void)cancellation;
+    (void)owner; (void)session; (void)cancellation; (void)contextLabel;
     return {std::nullopt,CustodyFileError::unsupportedPlatform,0};
 #else
     if (!owner || !cancellation || session.empty() || session.size() > 300)
@@ -426,6 +447,10 @@ CustodyFileResult<std::shared_ptr<V5LocalRecordingWriter>> V5LocalRecordingWrite
     auto state = std::allocate_shared<State>(CustodyAllocator<State>{});
     state->cancellation = std::move(cancellation);
     std::copy(session.begin(),session.end(),state->session.begin()); state->sessionLength = session.size();
+    const auto normalizedContext = RecordingFileNaming::sanitizeContextComponent(contextLabel);
+    const auto copyLen = (std::min)(normalizedContext.size(), state->contextLabel.size() - 1);
+    std::copy_n(normalizedContext.data(), copyLen, state->contextLabel.data());
+    state->contextLabelLength = copyLen;
     std::shared_ptr<V5LocalRecordingWriter> writer{new V5LocalRecordingWriter(state),
         std::default_delete<V5LocalRecordingWriter>{},CustodyAllocator<V5LocalRecordingWriter>{}};
     auto package = owner->createPackage(session,state->cancellation);
@@ -455,6 +480,30 @@ std::shared_ptr<ProtectedCustodyRecordingPackage> V5LocalRecordingWriter::packag
     return state_->package;
 }
 
+void V5LocalRecordingWriter::ensureFileStem(std::uint64_t wallMs) noexcept {
+    if (!state_ || state_->fileStemLength != 0 || wallMs == 0) return;
+    try {
+        const auto offset = displayOffsetMinutes(wallMs);
+        const std::string_view sessionView(state_->session.data(), state_->sessionLength);
+        std::string_view directoryView = sessionView;
+#ifdef _WIN32
+        if (state_->package) {
+            const auto& dir = state_->package->current().directory;
+            const auto dirLen = ::strnlen(dir.data(), dir.size());
+            if (dirLen > 0) directoryView = {dir.data(), dirLen};
+        }
+#endif
+        const std::string_view contextView(state_->contextLabel.data(), state_->contextLabelLength);
+        const auto stem = RecordingFileNaming::buildCanonicalFileStem(
+            wallMs, offset, contextView, directoryView, sessionView);
+        if (!stem.empty() && stem.size() < state_->fileStem.size()) {
+            std::copy_n(stem.data(), stem.size(), state_->fileStem.data());
+            state_->fileStemLength = stem.size();
+            result_.fileStem = stem;
+        }
+    } catch (...) {}
+}
+
 void V5LocalRecordingWriter::fail(V5WriterError error, CustodyFileError storage, std::uint32_t native) noexcept {
     if (result_.error == V5WriterError::none) {
         result_.error = error; result_.storageError = storage; result_.nativeError = native;
@@ -473,7 +522,10 @@ bool V5LocalRecordingWriter::append(const CanonicalAudioFrame& frame) {
     if (!wrote.ok() || *wrote.value != 1920) {
         fail(V5WriterError::storageUnavailable,wrote.ok() ? CustodyFileError::ioFailed : wrote.error,wrote.nativeError); return false;
     }
-    if (!startedAtMs_) startedAtMs_ = wallClockMs();
+    if (!startedAtMs_) {
+        startedAtMs_ = wallClockMs();
+        ensureFileStem(startedAtMs_);
+    }
     ++frameCount_;
     return true;
 }
@@ -883,6 +935,15 @@ CustodyBytes V5LocalRecordingWriter::manifestJson(bool capacityCheck) const {
         json.number(capacityCheck ? 840 : static_cast<std::uint64_t>(std::abs(result_.displayTimezoneOffsetMinutes)));
     }
     json.text(",\"sessionId\":\""); json.text({state_->session.data(),state_->sessionLength}); json.text("\"");
+    if (capacityCheck) {
+        json.text(",\"file_stem\":\"2026-01-01_00-00_");
+        for (std::size_t i = 0; i < kMaxFileStemUtf8Bytes - 24; ++i) json.text("a");
+        json.text("_000000\"");
+    } else if (state_->fileStemLength) {
+        json.text(",\"file_stem\":\"");
+        json.text({state_->fileStem.data(), state_->fileStemLength});
+        json.text("\"");
+    }
     if (capacityCheck || state_->shortIntent) { json.text(",\""); json.text(kShortRecordingDiscardedField); json.text("\":true"); }
     json.text(",\"privacySegments\":");
     if (!state_->recoveredPrivacy.empty()) json.text({reinterpret_cast<const char*>(state_->recoveredPrivacy.data()),state_->recoveredPrivacy.size()});
@@ -979,6 +1040,8 @@ V5WriterResult V5LocalRecordingWriter::finalize(ReasonCode failure, RecordingSto
     finalized_ = true;
     result_.captureFailure = failure;
     result_.startedAtMs = startedAtMs_;
+    if (state_->fileStemLength == 0 && startedAtMs_) ensureFileStem(startedAtMs_);
+    if (state_->fileStemLength) result_.fileStem.assign(state_->fileStem.data(), state_->fileStemLength);
     result_.stoppedAtMs = std::max(startedAtMs_,wallClockMs());
     result_.displayTimezoneOffsetMinutes = startedAtMs_ ? displayOffsetMinutes(startedAtMs_) : 0;
     result_.durationMs = frameCount_*10;

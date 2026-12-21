@@ -238,6 +238,19 @@ struct WasapiCaptureWorker::Impl {
     std::optional<std::uint64_t> releasedEnd;
     std::uint64_t lastClockPosition = 0, streamFrequency = 0;
     std::uint32_t streamSampleRate = 0;
+    bool pendingDiscontinuity = false;
+    unsigned consecutiveRecoveryResets = 0;
+
+    void resetStreamClockAndResumeStateLocked() noexcept {
+        resumeStatus = ResumeStatus::rejected;
+        resumeFrame.reset();
+        resumeFrameEpoch = 0;
+        resumeQpcFrequency = 0;
+        resumeLower100ns = 0;
+        releasedEnd.reset();
+        lastClockPosition = streamFrequency = 0;
+        streamSampleRate = 0;
+    }
 
     void recordTrace(CaptureStage stage, std::int32_t hresult = 0, std::uint32_t flags = 0,
                      std::uint32_t frameCount = 0, std::uint64_t devicePosition = 0,
@@ -285,211 +298,339 @@ struct WasapiCaptureWorker::Impl {
             return;
         }
         struct NativeResources {
-            HANDLE eventHandle = nullptr;
-            WAVEFORMATEX* format = nullptr;
             ~NativeResources() {
-                if (format != nullptr) CoTaskMemFree(format);
-                if (eventHandle != nullptr) CloseHandle(eventHandle);
                 CoUninitialize();
             }
         } resources;
         MmcssRegistration mmcss;
-        // Declared after the apartment guard so COM interfaces release first,
-        // including allocation/normalization exceptions during capture.
         Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
-        Microsoft::WRL::ComPtr<IMMDevice> device;
-        Microsoft::WRL::ComPtr<IAudioClient> client;
-        Microsoft::WRL::ComPtr<IAudioCaptureClient> capture;
-        Microsoft::WRL::ComPtr<IAudioClock> audioClock;
-        LoopbackSilenceKeepalive loopbackKeepalive;
-        EndpointLossRegistration notifications;
-        auto& eventHandle = resources.eventHandle;
-        auto& format = resources.format;
-        do {
-            if (!running.load()) break;
-            const auto enumeratorResult = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                                                           IID_PPV_ARGS(&enumerator));
-            recordTrace(CaptureStage::initialize, static_cast<std::int32_t>(enumeratorResult));
-            if (FAILED(enumeratorResult)) { error = CaptureWorkerError::initializationFailed; break; }
-            if (!running.load()) break;
-            const auto id = WasapiCaptureWorker::utf8ToWide(endpoint.stableId);
-            const auto deviceResult = id.empty() ? E_INVALIDARG : enumerator->GetDevice(id.c_str(), &device);
-            recordTrace(CaptureStage::initialize, static_cast<std::int32_t>(deviceResult));
-            if (FAILED(deviceResult)) {
-                error = CaptureWorkerError::invalidEndpoint; break;
-            }
-            if (owner.endpointLost_) {
-                notifications.enumerator = enumerator;
-                notifications.observer = Microsoft::WRL::Make<EndpointLossObserver>(
-                    [&, id](LPCWSTR changed, bool removed, DWORD state) {
-                        if (!changed || id != changed || (!removed && state != DEVICE_STATE_UNPLUGGED)) return;
-                        Microsoft::WRL::ComPtr<IMMDevice> current;
-                        const auto found = enumerator->GetDevice(id.c_str(), &current);
-                        if (removed && found == HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
-                            owner.observeEndpointLoss(endpoint.stableId, std::nullopt, true);
-                        else if (found == S_OK) {
-                            DWORD fresh = 0;
-                            if (current->GetState(&fresh) == S_OK)
-                                owner.observeEndpointLoss(endpoint.stableId, fresh, false);
-                        }
-                    });
-                if (!notifications.observer || enumerator->RegisterEndpointNotificationCallback(
-                        notifications.observer.Get()) != S_OK) {
-                    error.store(CaptureWorkerError::initializationFailed); break;
-                }
-            }
-            if (!running.load()) break;
-            const auto activateResult = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
-                                                          reinterpret_cast<void**>(client.GetAddressOf()));
-            if (FAILED(activateResult)) {
-                error = activateResult == E_ACCESSDENIED ? CaptureWorkerError::accessDenied
-                                                         : CaptureWorkerError::initializationFailed;
-                break;
-            }
-            if (!running.load()) break;
-            const auto formatResult = client->GetMixFormat(&format);
-            recordTrace(CaptureStage::initialize, static_cast<std::int32_t>(formatResult));
-            if (FAILED(formatResult)) { error = CaptureWorkerError::initializationFailed; break; }
-            if (!running.load()) break;
-            const auto pcmFormat = inspectFormat(*format);
-            if (pcmFormat == PcmSampleFormat::unsupported) {
-                error.store(CaptureWorkerError::unsupportedFormat);
-                break;
-            }
-            eventHandle = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-            if (eventHandle == nullptr) { error = CaptureWorkerError::initializationFailed; break; }
-            constexpr REFERENCE_TIME bufferDuration = 1'000'000;
-            DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
-            if (renderLoopback) flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
-            const auto initializeResult = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, bufferDuration, 0,
-                                                             format, nullptr);
-            if (FAILED(initializeResult)) {
-                error = initializeResult == E_ACCESSDENIED ? CaptureWorkerError::accessDenied
-                                                           : CaptureWorkerError::initializationFailed;
-                break;
-            }
-            if (!running.load()) break;
-            const auto eventResult = client->SetEventHandle(eventHandle);
-            recordTrace(CaptureStage::initialize, static_cast<std::int32_t>(eventResult));
-            if (FAILED(eventResult)) { error = CaptureWorkerError::initializationFailed; break; }
-            if (!running.load()) break;
-            const auto captureResult = client->GetService(IID_PPV_ARGS(&capture));
-            recordTrace(CaptureStage::initialize, static_cast<std::int32_t>(captureResult));
-            if (FAILED(captureResult)) {
-                error.store(CaptureWorkerError::initializationFailed);
-                break;
-            }
-            UINT64 audioClockFrequency = 0;
-            const auto audioClockResult = client->GetService(IID_PPV_ARGS(&audioClock));
-            recordTrace(CaptureStage::audioClock, static_cast<std::int32_t>(audioClockResult),
-                        0, 0, 0, 0, 0, audioClockFrequency);
-            const auto frequencyResult = audioClockResult == S_OK
-                ? audioClock->GetFrequency(&audioClockFrequency) : E_FAIL;
-            recordTrace(CaptureStage::audioClock, static_cast<std::int32_t>(frequencyResult),
-                        0, 0, 0, 0, 0, audioClockFrequency);
-            if (audioClockResult != S_OK || frequencyResult != S_OK || audioClockFrequency == 0) {
-                error.store(CaptureWorkerError::initializationFailed);
-                break;
-            }
-            if (!running.load()) break;
-            // Construct the callable before Start/GetBuffer: std::function may allocate.
-            const std::function<CaptureReleaseResult(std::uint32_t)> releasePacket = [&](std::uint32_t consumed) {
-                const auto releaseResult = capture->ReleaseBuffer(consumed);
-                return CaptureReleaseResult{SUCCEEDED(releaseResult), static_cast<std::int32_t>(releaseResult)};
-            };
-            const std::function<ResumeClockSample()> readResumeClock = [&] {
-                return readResumeClockSample(audioClock.Get(), audioClockFrequency, format->nSamplesPerSec);
-            };
-            if (renderLoopback) {
-                loopbackKeepalive.start(device.Get(), bufferDuration);
-            }
-            const auto startResult = client->Start();
-            if (FAILED(startResult)) {
-                error.store(startResult == E_ACCESSDENIED ? CaptureWorkerError::accessDenied
-                                                          : CaptureWorkerError::initializationFailed);
-                break;
-            }
-            static_assert(ClockObservation::dataDiscontinuity == AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY &&
-                ClockObservation::silent == AUDCLNT_BUFFERFLAGS_SILENT &&
-                ClockObservation::timestampError == AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR);
-            ClockMapper clockMapper;
-            AudioNormalizer normalizer(config.maxBatchFrames * 6);
-            while (running.load() && error.load() == CaptureWorkerError::none) {
-                owner.servicePrivacyResume(readResumeClock);
-                if (!running.load() || error.load() != CaptureWorkerError::none) break;
-                if (renderLoopback) loopbackKeepalive.topUp();
-                const auto waitResult = WaitForSingleObject(eventHandle, 50);
-                recordTrace(CaptureStage::wait, static_cast<std::int32_t>(waitResult));
-                if (waitResult == WAIT_TIMEOUT) continue;
-                if (waitResult != WAIT_OBJECT_0) {
-                    error.store(CaptureWorkerError::waitFailed);
-                    break;
-                }
-                if (!running.load()) break;
-                UINT32 frames = 0;
-                auto packetResult = capture->GetNextPacketSize(&frames);
-                recordTrace(CaptureStage::nextPacketSize, static_cast<std::int32_t>(packetResult), 0, frames);
-                if (FAILED(packetResult)) {
-                    error.store(CaptureWorkerError::packetReadFailed);
-                    break;
-                }
-                while (frames > 0 && running.load()) {
-                    owner.servicePrivacyResume(readResumeClock);
-                    if (!running.load() || error.load() != CaptureWorkerError::none) break;
-                    // Preserve provenance across GetBuffer/audio clock/release
-                    // and normalization; Resume must not rejuvenate this packet.
-                    const auto privacyEpoch = owner.capturePrivacyEpoch();
-                    BYTE* data = nullptr; UINT32 count = 0; DWORD flagsRead = 0;
-                    UINT64 devicePosition = 0; UINT64 qpcPosition = 0;
-                    const auto bufferResult = capture->GetBuffer(&data, &count, &flagsRead,
-                                                                 &devicePosition, &qpcPosition);
-                    recordTrace(CaptureStage::getBuffer, static_cast<std::int32_t>(bufferResult), flagsRead,
-                                count, devicePosition, qpcPosition);
-                    if (FAILED(bufferResult)) {
-                        error.store(CaptureWorkerError::bufferReadFailed); break;
+        const auto enumeratorResult = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                                       IID_PPV_ARGS(&enumerator));
+        recordTrace(CaptureStage::initialize, static_cast<std::int32_t>(enumeratorResult));
+        if (FAILED(enumeratorResult)) {
+            error.store(CaptureWorkerError::initializationFailed);
+            return;
+        }
+        const auto isInvalidatedHr = [](HRESULT hr) noexcept {
+            return hr == AUDCLNT_E_DEVICE_INVALIDATED ||
+                hr == AUDCLNT_E_RESOURCES_INVALIDATED ||
+                hr == AUDCLNT_E_SERVICE_NOT_RUNNING;
+        };
+        unsigned reopenAttempts = 0;
+        constexpr unsigned maxReopenAttempts = 6;
+        bool needDefaultEndpoint = false;
+        while (running.load() && error.load() == CaptureWorkerError::none) {
+            bool scheduleReopen = false;
+            unsigned sustainedPackets = 0;
+            {
+                struct AttemptResources {
+                    HANDLE eventHandle = nullptr;
+                    WAVEFORMATEX* format = nullptr;
+                    ~AttemptResources() {
+                        if (format != nullptr) CoTaskMemFree(format);
+                        if (eventHandle != nullptr) CloseHandle(eventHandle);
                     }
-                    if (count == 0) {
-                        const auto releaseResult = capture->ReleaseBuffer(0);
-                        recordTrace(CaptureStage::releaseBuffer, static_cast<std::int32_t>(releaseResult),
-                                    flagsRead, count, devicePosition, qpcPosition, 0, audioClockFrequency,
-                                    SUCCEEDED(releaseResult));
-                        packetResult = capture->GetNextPacketSize(&frames);
-                        recordTrace(CaptureStage::nextPacketSize, static_cast<std::int32_t>(packetResult),
-                                    0, frames);
-                        if (FAILED(releaseResult)) {
-                            error.store(CaptureWorkerError::releaseFailed);
+                } attemptResources;
+                // Declared after the apartment guard so COM interfaces release first.
+                Microsoft::WRL::ComPtr<IMMDevice> device;
+                Microsoft::WRL::ComPtr<IAudioClient> client;
+                Microsoft::WRL::ComPtr<IAudioCaptureClient> capture;
+                Microsoft::WRL::ComPtr<IAudioClock> audioClock;
+                LoopbackSilenceKeepalive loopbackKeepalive;
+                EndpointLossRegistration notifications;
+                auto& eventHandle = attemptResources.eventHandle;
+                auto& format = attemptResources.format;
+                do {
+                    if (!running.load()) break;
+                    HRESULT deviceResult = E_INVALIDARG;
+                    if (needDefaultEndpoint) {
+                        deviceResult = enumerator->GetDefaultAudioEndpoint(
+                            renderLoopback ? eRender : eCapture, eConsole, &device);
+                    } else {
+                        const auto id = WasapiCaptureWorker::utf8ToWide(endpoint.stableId);
+                        if (!id.empty()) deviceResult = enumerator->GetDevice(id.c_str(), &device);
+                    }
+                    recordTrace(CaptureStage::initialize, static_cast<std::int32_t>(deviceResult));
+                    if (FAILED(deviceResult)) {
+                        if (config.allowRouteRecovery && config.followDefaultDevice && reopenAttempts < maxReopenAttempts) {
+                            scheduleReopen = true;
                             break;
                         }
-                        if (FAILED(packetResult)) {
-                            error.store(CaptureWorkerError::packetReadFailed);
-                            break;
-                        }
-                        continue;
-                    }
-                    UINT64 audioClockPosition = 0;
-                    const auto positionResult = audioClock->GetPosition(&audioClockPosition, nullptr);
-                    recordTrace(CaptureStage::audioClock, static_cast<std::int32_t>(positionResult), flagsRead,
-                                count, devicePosition, qpcPosition, audioClockPosition, audioClockFrequency);
-                    if (!owner.consumePacket(clockMapper, normalizer,
-                            {qpcPosition, devicePosition, format->nSamplesPerSec, flagsRead, count,
-                             audioClockPosition, audioClockFrequency, static_cast<std::int32_t>(positionResult)},
-                            data, format->nChannels, pcmFormat, releasePacket, privacyEpoch)) break;
-                    packetResult = capture->GetNextPacketSize(&frames);
-                    recordTrace(CaptureStage::nextPacketSize, static_cast<std::int32_t>(packetResult),
-                                0, frames);
-                    if (FAILED(packetResult)) {
-                        error.store(CaptureWorkerError::packetReadFailed);
+                        error = CaptureWorkerError::invalidEndpoint;
                         break;
                     }
-                }
+                    if (!needDefaultEndpoint && owner.endpointLost_ && !config.followDefaultDevice) {
+                        const auto id = WasapiCaptureWorker::utf8ToWide(endpoint.stableId);
+                        notifications.enumerator = enumerator;
+                        notifications.observer = Microsoft::WRL::Make<EndpointLossObserver>(
+                            [&, id](LPCWSTR changed, bool removed, DWORD state) {
+                                if (!changed || id != changed || (!removed && state != DEVICE_STATE_UNPLUGGED)) return;
+                                Microsoft::WRL::ComPtr<IMMDevice> current;
+                                const auto found = enumerator->GetDevice(id.c_str(), &current);
+                                if (removed && found == HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
+                                    owner.observeEndpointLoss(endpoint.stableId, std::nullopt, true);
+                                else if (found == S_OK) {
+                                    DWORD fresh = 0;
+                                    if (current->GetState(&fresh) == S_OK)
+                                        owner.observeEndpointLoss(endpoint.stableId, fresh, false);
+                                }
+                            });
+                        if (!notifications.observer || enumerator->RegisterEndpointNotificationCallback(
+                                notifications.observer.Get()) != S_OK) {
+                            error.store(CaptureWorkerError::initializationFailed);
+                            break;
+                        }
+                    }
+                    if (!running.load()) break;
+                    const auto activateResult = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                                                                  reinterpret_cast<void**>(client.GetAddressOf()));
+                    if (FAILED(activateResult)) {
+                        if (isInvalidatedHr(activateResult) && config.allowRouteRecovery &&
+                            config.followDefaultDevice && reopenAttempts < maxReopenAttempts) {
+                            scheduleReopen = true;
+                            break;
+                        }
+                        error = activateResult == E_ACCESSDENIED ? CaptureWorkerError::accessDenied
+                                                                 : CaptureWorkerError::initializationFailed;
+                        break;
+                    }
+                    if (!running.load()) break;
+                    const auto formatResult = client->GetMixFormat(&format);
+                    recordTrace(CaptureStage::initialize, static_cast<std::int32_t>(formatResult));
+                    if (FAILED(formatResult)) {
+                        if (isInvalidatedHr(formatResult) && config.allowRouteRecovery &&
+                            config.followDefaultDevice && reopenAttempts < maxReopenAttempts) {
+                            scheduleReopen = true;
+                            break;
+                        }
+                        error = CaptureWorkerError::initializationFailed;
+                        break;
+                    }
+                    if (!running.load()) break;
+                    const auto pcmFormat = inspectFormat(*format);
+                    if (pcmFormat == PcmSampleFormat::unsupported) {
+                        error.store(CaptureWorkerError::unsupportedFormat);
+                        break;
+                    }
+                    eventHandle = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+                    if (eventHandle == nullptr) { error = CaptureWorkerError::initializationFailed; break; }
+                    constexpr REFERENCE_TIME bufferDuration = 1'000'000;
+                    DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+                    if (renderLoopback) flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
+                    const auto initializeResult = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, bufferDuration, 0,
+                                                                     format, nullptr);
+                    if (FAILED(initializeResult)) {
+                        if (isInvalidatedHr(initializeResult) && config.allowRouteRecovery &&
+                            config.followDefaultDevice && reopenAttempts < maxReopenAttempts) {
+                            scheduleReopen = true;
+                            break;
+                        }
+                        error = initializeResult == E_ACCESSDENIED ? CaptureWorkerError::accessDenied
+                                                                   : CaptureWorkerError::initializationFailed;
+                        break;
+                    }
+                    if (!running.load()) break;
+                    const auto eventResult = client->SetEventHandle(eventHandle);
+                    recordTrace(CaptureStage::initialize, static_cast<std::int32_t>(eventResult));
+                    if (FAILED(eventResult)) {
+                        if (isInvalidatedHr(eventResult) && config.allowRouteRecovery &&
+                            config.followDefaultDevice && reopenAttempts < maxReopenAttempts) {
+                            scheduleReopen = true;
+                            break;
+                        }
+                        error = CaptureWorkerError::initializationFailed;
+                        break;
+                    }
+                    if (!running.load()) break;
+                    const auto captureResult = client->GetService(IID_PPV_ARGS(&capture));
+                    recordTrace(CaptureStage::initialize, static_cast<std::int32_t>(captureResult));
+                    if (FAILED(captureResult)) {
+                        if (isInvalidatedHr(captureResult) && config.allowRouteRecovery &&
+                            config.followDefaultDevice && reopenAttempts < maxReopenAttempts) {
+                            scheduleReopen = true;
+                            break;
+                        }
+                        error.store(CaptureWorkerError::initializationFailed);
+                        break;
+                    }
+                    UINT64 audioClockFrequency = 0;
+                    const auto audioClockResult = client->GetService(IID_PPV_ARGS(&audioClock));
+                    recordTrace(CaptureStage::audioClock, static_cast<std::int32_t>(audioClockResult),
+                                0, 0, 0, 0, 0, audioClockFrequency);
+                    const auto frequencyResult = audioClockResult == S_OK
+                        ? audioClock->GetFrequency(&audioClockFrequency) : E_FAIL;
+                    recordTrace(CaptureStage::audioClock, static_cast<std::int32_t>(frequencyResult),
+                                0, 0, 0, 0, 0, audioClockFrequency);
+                    if (audioClockResult != S_OK || frequencyResult != S_OK || audioClockFrequency == 0) {
+                        const auto failedHr = audioClockResult != S_OK ? audioClockResult : frequencyResult;
+                        if (isInvalidatedHr(failedHr) && config.allowRouteRecovery &&
+                            config.followDefaultDevice && reopenAttempts < maxReopenAttempts) {
+                            scheduleReopen = true;
+                            break;
+                        }
+                        error.store(CaptureWorkerError::initializationFailed);
+                        break;
+                    }
+                    if (!running.load()) break;
+                    const std::function<CaptureReleaseResult(std::uint32_t)> releasePacket = [&](std::uint32_t consumed) {
+                        const auto releaseResult = capture->ReleaseBuffer(consumed);
+                        return CaptureReleaseResult{SUCCEEDED(releaseResult), static_cast<std::int32_t>(releaseResult)};
+                    };
+                    const std::function<ResumeClockSample()> readResumeClock = [&] {
+                        return readResumeClockSample(audioClock.Get(), audioClockFrequency, format->nSamplesPerSec);
+                    };
+                    if (renderLoopback) {
+                        loopbackKeepalive.start(device.Get(), bufferDuration);
+                    }
+                    const auto startResult = client->Start();
+                    if (FAILED(startResult)) {
+                        if (isInvalidatedHr(startResult) && config.allowRouteRecovery &&
+                            config.followDefaultDevice && reopenAttempts < maxReopenAttempts) {
+                            scheduleReopen = true;
+                            break;
+                        }
+                        error.store(startResult == E_ACCESSDENIED ? CaptureWorkerError::accessDenied
+                                                                  : CaptureWorkerError::initializationFailed);
+                        break;
+                    }
+                    static_assert(ClockObservation::dataDiscontinuity == AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY &&
+                        ClockObservation::silent == AUDCLNT_BUFFERFLAGS_SILENT &&
+                        ClockObservation::timestampError == AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR);
+                    ClockMapper clockMapper;
+                    AudioNormalizer normalizer(config.maxBatchFrames * 6);
+                    while (running.load() && error.load() == CaptureWorkerError::none) {
+                        owner.servicePrivacyResume(readResumeClock);
+                        if (!running.load() || error.load() != CaptureWorkerError::none) break;
+                        if (renderLoopback) loopbackKeepalive.topUp();
+                        const auto waitResult = WaitForSingleObject(eventHandle, 50);
+                        recordTrace(CaptureStage::wait, static_cast<std::int32_t>(waitResult));
+                        if (waitResult == WAIT_TIMEOUT) continue;
+                        if (waitResult != WAIT_OBJECT_0) {
+                            error.store(CaptureWorkerError::waitFailed);
+                            break;
+                        }
+                        if (!running.load()) break;
+                        UINT32 frames = 0;
+                        auto packetResult = capture->GetNextPacketSize(&frames);
+                        recordTrace(CaptureStage::nextPacketSize, static_cast<std::int32_t>(packetResult), 0, frames);
+                        if (FAILED(packetResult)) {
+                            if (isInvalidatedHr(packetResult)) {
+                                if (config.allowRouteRecovery && config.followDefaultDevice && reopenAttempts < maxReopenAttempts) {
+                                    scheduleReopen = true;
+                                } else {
+                                    error.store(CaptureWorkerError::deviceInvalidated);
+                                }
+                            } else {
+                                error.store(CaptureWorkerError::packetReadFailed);
+                            }
+                            break;
+                        }
+                        while (frames > 0 && running.load()) {
+                            owner.servicePrivacyResume(readResumeClock);
+                            if (!running.load() || error.load() != CaptureWorkerError::none) break;
+                            const auto privacyEpoch = owner.capturePrivacyEpoch();
+                            BYTE* data = nullptr; UINT32 count = 0; DWORD flagsRead = 0;
+                            UINT64 devicePosition = 0; UINT64 qpcPosition = 0;
+                            const auto bufferResult = capture->GetBuffer(&data, &count, &flagsRead,
+                                                                         &devicePosition, &qpcPosition);
+                            recordTrace(CaptureStage::getBuffer, static_cast<std::int32_t>(bufferResult), flagsRead,
+                                        count, devicePosition, qpcPosition);
+                            if (FAILED(bufferResult)) {
+                                if (isInvalidatedHr(bufferResult)) {
+                                    if (config.allowRouteRecovery && config.followDefaultDevice && reopenAttempts < maxReopenAttempts) {
+                                        scheduleReopen = true;
+                                    } else {
+                                        error.store(CaptureWorkerError::deviceInvalidated);
+                                    }
+                                } else {
+                                    error.store(CaptureWorkerError::bufferReadFailed);
+                                }
+                                break;
+                            }
+                            if (count == 0) {
+                                const auto releaseResult = capture->ReleaseBuffer(0);
+                                recordTrace(CaptureStage::releaseBuffer, static_cast<std::int32_t>(releaseResult),
+                                            flagsRead, count, devicePosition, qpcPosition, 0, audioClockFrequency,
+                                            SUCCEEDED(releaseResult));
+                                packetResult = capture->GetNextPacketSize(&frames);
+                                recordTrace(CaptureStage::nextPacketSize, static_cast<std::int32_t>(packetResult),
+                                            0, frames);
+                                if (FAILED(releaseResult)) {
+                                    error.store(CaptureWorkerError::releaseFailed);
+                                    break;
+                                }
+                                if (FAILED(packetResult)) {
+                                    if (isInvalidatedHr(packetResult)) {
+                                        if (config.allowRouteRecovery && config.followDefaultDevice && reopenAttempts < maxReopenAttempts) {
+                                            scheduleReopen = true;
+                                        } else {
+                                            error.store(CaptureWorkerError::deviceInvalidated);
+                                        }
+                                    } else {
+                                        error.store(CaptureWorkerError::packetReadFailed);
+                                    }
+                                    break;
+                                }
+                                continue;
+                            }
+                            UINT64 audioClockPosition = 0;
+                            const auto positionResult = audioClock->GetPosition(&audioClockPosition, nullptr);
+                            recordTrace(CaptureStage::audioClock, static_cast<std::int32_t>(positionResult), flagsRead,
+                                        count, devicePosition, qpcPosition, audioClockPosition, audioClockFrequency);
+                            if (!owner.consumePacket(clockMapper, normalizer,
+                                    {qpcPosition, devicePosition, format->nSamplesPerSec, flagsRead, count,
+                                     audioClockPosition, audioClockFrequency, static_cast<std::int32_t>(positionResult)},
+                                    data, format->nChannels, pcmFormat, releasePacket, privacyEpoch)) break;
+                            if (++sustainedPackets >= 10) reopenAttempts = 0;
+                            packetResult = capture->GetNextPacketSize(&frames);
+                            recordTrace(CaptureStage::nextPacketSize, static_cast<std::int32_t>(packetResult),
+                                        0, frames);
+                            if (FAILED(packetResult)) {
+                                if (isInvalidatedHr(packetResult)) {
+                                    if (config.allowRouteRecovery && config.followDefaultDevice && reopenAttempts < maxReopenAttempts) {
+                                        scheduleReopen = true;
+                                    } else {
+                                        error.store(CaptureWorkerError::deviceInvalidated);
+                                    }
+                                } else {
+                                    error.store(CaptureWorkerError::packetReadFailed);
+                                }
+                                break;
+                            }
+                        }
+                        if (scheduleReopen) break;
+                    }
+                    if (!scheduleReopen) {
+                        owner.completeNativeStop(static_cast<std::int32_t>(client->Stop()));
+                    } else {
+                        (void)client->Stop();
+                    }
+                } while (false);
             }
-            owner.completeNativeStop(static_cast<std::int32_t>(client->Stop()));
-        } while (false);
+            if (!scheduleReopen) break;
+            ++reopenAttempts;
+            owner.prepareForStreamReopen();
+            needDefaultEndpoint = true;
+            for (unsigned step = 0; step < 5 && running.load(); ++step) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        }
         // All native resources must be released before the outer thread wrapper
         // publishes finished; UI finalization relies on that completion fence.
 #endif
     }
 };
+
+void WasapiCaptureWorker::prepareForStreamReopen() noexcept {
+    ++impl_->config.routeGeneration;
+    impl_->pendingDiscontinuity = true;
+    {
+        std::lock_guard<std::mutex> lock(impl_->resumeMutex);
+        impl_->resetStreamClockAndResumeStateLocked();
+    }
+    impl_->resumeCondition.notify_all();
+    impl_->clockFault.store(ClockFault::none);
+}
 
 void WasapiCaptureWorker::completeNativeStop(std::int32_t hresult) noexcept {
     impl_->recordTrace(CaptureStage::stop, hresult);
@@ -690,19 +831,38 @@ bool WasapiCaptureWorker::consumePacket(ClockMapper& mapper, AudioNormalizer& no
         (void)release();
         return false; // A bound native source requires an existing, not future epoch.
     }
-    if (packet.audioClockResult != 0) {
-        impl_->error.store(CaptureWorkerError::audioClockFailed);
-        (void)release();
-        return false;
-    }
     if (packet.frameCount > impl_->config.maxBatchFrames || channels == 0 || channels > 32) {
         impl_->clockFault.store(ClockFault::invalidPacket);
         impl_->error.store(CaptureWorkerError::bufferOverflow);
         (void)release();
         return false;
     }
+    const auto resetRecoveryPipeline = [&] {
+        ++impl_->consecutiveRecoveryResets;
+        ++impl_->config.routeGeneration;
+        mapper = ClockMapper{};
+        normalizer = AudioNormalizer(impl_->config.maxBatchFrames * 6);
+        impl_->releasedEnd.reset();
+        impl_->lastClockPosition = 0;
+        impl_->pendingDiscontinuity = true;
+    };
+    if (packet.audioClockResult != 0) {
+        if (impl_->config.allowRouteRecovery && impl_->consecutiveRecoveryResets < 16) {
+            resetRecoveryPipeline();
+            (void)release();
+            return true;
+        }
+        impl_->error.store(CaptureWorkerError::audioClockFailed);
+        (void)release();
+        return false;
+    }
     if (packet.deviceFrames > std::numeric_limits<std::uint64_t>::max() - packet.frameCount ||
         (impl_->releasedEnd && packet.audioClockPosition < impl_->lastClockPosition)) {
+        if (impl_->config.allowRouteRecovery && impl_->consecutiveRecoveryResets < 16) {
+            resetRecoveryPipeline();
+            (void)release();
+            return true;
+        }
         impl_->clockFault.store(ClockFault::nonMonotonic);
         impl_->error.store(CaptureWorkerError::clockDiscontinuity);
         (void)release(); return false;
@@ -715,6 +875,11 @@ bool WasapiCaptureWorker::consumePacket(ClockMapper& mapper, AudioNormalizer& no
         return true;
     }
     if (!mapping.valid) {
+        if (impl_->config.allowRouteRecovery && impl_->consecutiveRecoveryResets < 16) {
+            resetRecoveryPipeline();
+            (void)release();
+            return true;
+        }
         impl_->clockFault.store(mapping.fault);
         impl_->error.store(CaptureWorkerError::clockDiscontinuity);
         (void)release();
@@ -756,14 +921,23 @@ bool WasapiCaptureWorker::consumePacket(ClockMapper& mapper, AudioNormalizer& no
                        packet.frameCount, packet.deviceFrames, packet.qpc100ns,
                        packet.audioClockPosition, packet.audioClockFrequency);
     if (!normalizedOk) {
+        if (impl_->config.allowRouteRecovery && impl_->consecutiveRecoveryResets < 16) {
+            resetRecoveryPipeline();
+            return true;
+        }
         impl_->error.store(CaptureWorkerError::normalizationFailed);
         return false;
     }
+    impl_->consecutiveRecoveryResets = 0;
     impl_->releasedEnd = packet.deviceFrames + packet.frameCount;
     impl_->lastClockPosition = packet.audioClockPosition;
     impl_->streamFrequency = packet.audioClockFrequency;
     impl_->streamSampleRate = packet.sampleRate;
     if (impl_->running.load() && !normalized.samples.empty()) {
+        if (impl_->pendingDiscontinuity) {
+            normalized.discontinuity = true;
+            impl_->pendingDiscontinuity = false;
+        }
         try {
             const auto accepted = impl_->callback(std::move(normalized));
             impl_->recordTrace(CaptureStage::callback, accepted ? 0 : -1, packet.flags,
@@ -826,16 +1000,14 @@ CaptureWorkerError WasapiCaptureWorker::start(CaptureBatchCallback callback) {
     if (impl_->thread.joinable()) impl_->thread.join();
     {
         std::lock_guard<std::mutex> lock(impl_->resumeMutex);
-        impl_->resumeStatus = Impl::ResumeStatus::rejected;
-        impl_->resumeFrame.reset();
-        impl_->releasedEnd.reset();
-        impl_->lastClockPosition = impl_->streamFrequency = 0;
-        impl_->streamSampleRate = 0;
+        impl_->resetStreamClockAndResumeStateLocked();
     }
     impl_->callback = std::move(callback);
     impl_->error.store(CaptureWorkerError::none);
     impl_->clockFault.store(ClockFault::none);
     impl_->startupDiscardedFrames.store(0);
+    impl_->pendingDiscontinuity = false;
+    impl_->consecutiveRecoveryResets = 0;
     {
         std::lock_guard<std::mutex> lock(impl_->traceMutex);
         impl_->traceStart = 0;

@@ -15,13 +15,13 @@ int main() {
         "https://rec.2brain.pro", BridgeDirection::webToNative, "request_app_quit", R"({"action":"quit"})", 1};
     assert(bridge.validate(message) == BridgeValidationError::none);
     assert(bridge.validate(message) == BridgeValidationError::replay);
-    message.messageId = 2; message.command = "local_recording"; message.payloadJson = R"({"action":"open","id":"known"})";
+    message.messageId = 2; message.command = "local_recording"; message.payloadJson = R"({"action":"save","id":"known"})";
     assert(bridge.validate(message) == BridgeValidationError::none);
     // Объявление оформления обязано проходить проверку: иначе живая смена темы
     // в кабинете молча теряется, а окно остаётся прежним до перезагрузки.
     message.messageId = 3; message.command = "app_appearance"; message.payloadJson = R"({"theme":"light"})";
     assert(bridge.validate(message) == BridgeValidationError::none);
-    message.messageId = 4; message.command = "capture_start"; message.payloadJson = R"({"action":"open","id":"known"})";
+    message.messageId = 4; message.command = "capture_start"; message.payloadJson = R"({"action":"save","id":"known"})";
     assert(bridge.validate(message) == BridgeValidationError::commandDenied);
     message.messageId = 5; message.command = "request_app_quit";
     assert(bridge.validate(message) == BridgeValidationError::none);
@@ -91,18 +91,19 @@ int main() {
     knownRow.status = "Ожидает отправки";
     knownRow.durationSeconds = 1;
     knownRow.sessionDurationSeconds = 1;
-    knownRow.canOpen = true;
+    knownRow.canSave = true;
     knownRow.canSend = true;
     host.setLocalRecordings({knownRow});
-    assert(!host.localRecordingActionAllowed("open", "known"));
+    assert(!host.localRecordingActionAllowed("save", "known"));
     host.setRuntimeState(WebRuntimeState::ready);
-    assert(host.localRecordingActionAllowed("open", "known"));
+    assert(host.localRecordingActionAllowed("save", "known"));
+    assert(!host.localRecordingActionAllowed("open", "known"));
     assert(host.localRecordingActionAllowed("send", "known"));
     assert(!host.localRecordingActionAllowed("delete", "known"));
     assert(!host.localRecordingActionAllowed("read_file", "known"));
-    assert(!host.localRecordingActionAllowed("open", "../../private"));
+    assert(!host.localRecordingActionAllowed("save", "../../private"));
     host.setLocalRecordings({});
-    assert(!host.localRecordingActionAllowed("open", "known"));
+    assert(!host.localRecordingActionAllowed("save", "known"));
     host.close();
     assert(!host.localRecordingActionAllowed("send", "known"));
     // Страницы настроек кабинета и удаление записи идут тем же конвертом, что и

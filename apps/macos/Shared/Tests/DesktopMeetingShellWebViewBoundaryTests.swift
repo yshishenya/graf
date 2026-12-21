@@ -262,7 +262,7 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
         XCTAssertFalse(rows[1].canSend)
         XCTAssertFalse(rows[0].canDelete)
         XCTAssertTrue(rows[1].canDelete)
-        XCTAssertTrue(rows[2].canOpen)
+        XCTAssertTrue(rows[2].canSave)
         XCTAssertTrue(rows[1].deletionIsLocalOnly)
         for attempted in [nil, true, false] as [Bool?] {
             failed.serverCreationAttempted = attempted
@@ -301,7 +301,7 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
         ))
         XCTAssertEqual(
             EmbeddedCabinetLocalRecordingBridge.allowedAction(
-                from: ["action": "open", "id": "playable-row"],
+                from: ["action": "save", "id": "playable-row"],
                 rows: rows
             )?.id,
             "playable-row"
@@ -311,19 +311,17 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
         XCTAssertFalse(rowsScript.contains("JSON.parse(atob("))
     }
 
-    func testDetailLocalPlaybackIsRouteBoundAndOpenOnly() throws {
+    func testDetailRouteRejectsLocalRecordingBridgeActionsAfterLocalPlaybackRemoval() throws {
         let meetingID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-        let data = Data(#"{"id":"local","meetingId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","title":"Synthetic","startedAt":0,"durationSeconds":1,"sessionDurationSeconds":1,"status":"Отправлено","canOpen":true,"showsPartialDuration":false,"canSend":true,"canDelete":true,"uploadComplete":true,"localDeletionPending":false,"deletionIsLocalOnly":false}"#.utf8)
+        let data = Data(#"{"id":"local","meetingId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","title":"Synthetic","startedAt":0,"durationSeconds":1,"sessionDurationSeconds":1,"status":"Отправлено","canSave":true,"showsPartialDuration":false,"canSend":true,"canDelete":true,"uploadComplete":true,"localDeletionPending":false,"deletionIsLocalOnly":false}"#.utf8)
         let row = try JSONDecoder().decode(EmbeddedCabinetLocalRecordingRow.self, from: data)
         let origin = URL(string: "https://synthetic.invalid")!
         let route = DesktopCabinetRoutePolicy(baseURL: origin).decision(for: origin.appendingPathComponent("desktop/meetings/\(meetingID)")).route
-        XCTAssertEqual(EmbeddedCabinetLocalRecordingBridge.allowedAction(from: ["action":"open", "id":"local"], rows:[row], route:route)?.id, "local")
-        for action in ["send", "delete", "open_path"] {
-            XCTAssertNil(EmbeddedCabinetLocalRecordingBridge.allowedAction(from: ["action":action, "id":"local"], rows:[row], route:route))
+        for action in ["save", "open", "send", "delete", "open_path"] {
+            XCTAssertNil(EmbeddedCabinetLocalRecordingBridge.allowedAction(from: ["action": action, "id": "local"], rows: [row], route: route))
         }
-        let other = DesktopCabinetRoutePolicy(baseURL: origin).decision(for: origin.appendingPathComponent("desktop/meetings/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")).route
-        XCTAssertNil(EmbeddedCabinetLocalRecordingBridge.allowedAction(from: ["action":"open", "id":"local"], rows:[row], route:other))
-        XCTAssertNil(EmbeddedCabinetLocalRecordingBridge.allowedAction(from: ["action":"open", "id":"local"], rows:[], route:route))
+        let listRoute = DesktopCabinetRoutePolicy(baseURL: origin).decision(for: origin.appendingPathComponent("desktop/meetings")).route
+        XCTAssertEqual(EmbeddedCabinetLocalRecordingBridge.allowedAction(from: ["action": "save", "id": "local"], rows: [row], route: listRoute)?.id, "local")
     }
 
     func testCabinetListOwnsLocalRecordingStatesAndUsesSendCopy() throws {

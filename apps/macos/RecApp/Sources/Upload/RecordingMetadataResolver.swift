@@ -65,11 +65,13 @@ public struct RecordingMetadataResolver: Sendable {
             }
         }
 
-        let stableSuffix = Self.stableSuffix(directoryId: directoryId, sessionId: sessionId)
-        let basename = safeBasename(
-            datePrefix: formattedMinute(startedAt, separator: "_").replacingOccurrences(of: ":", with: "-"),
-            title: titleChoice.0,
-            stableSuffix: stableSuffix
+        let stableSuffix = RecordingFileNaming.stableSuffix(directoryId: directoryId, sessionId: sessionId)
+        let basename = RecordingFileNaming.buildCanonicalFileStem(
+            startedAt: startedAt,
+            timeZone: displayTimeZone,
+            contextLabel: sanitizedVisibleTitle(userConfirmedTitle) ?? sanitizedVisibleTitle(approvedAppName),
+            directoryId: directoryId,
+            sessionId: sessionId
         )
         let validStoppedAt = stoppedAt.flatMap { $0 >= startedAt ? $0 : nil }
 
@@ -118,89 +120,10 @@ public struct RecordingMetadataResolver: Sendable {
     }
 
     private func containsUnsafePattern(_ value: String) -> Bool {
-        let lowered = value.lowercased()
-        if lowered.contains("http://") ||
-            lowered.contains("https://") ||
-            lowered.contains("file://") ||
-            lowered.contains("ftp://") ||
-            lowered.contains("mailto:") ||
-            lowered.contains("ws://") ||
-            lowered.contains("wss://") ||
-            lowered.contains("www.") ||
-            lowered.contains("token=") ||
-            lowered.contains("api_key=") ||
-            lowered.contains("x-amz-") ||
-            lowered.contains("pwd=") ||
-            lowered.contains("passcode") ||
-            lowered.contains("password") ||
-            lowered.contains("secret") ||
-            lowered.contains("/users/") ||
-            lowered.contains("/home/") ||
-            value.contains("\u{2028}") ||
-            value.contains("\u{2029}") ||
-            lowered.contains("bearer ") {
-            return true
-        }
-        if value.range(of: #"(^|[^A-Za-z0-9])[A-Za-z]:\\"#, options: .regularExpression) != nil {
-            return true
-        }
-        if value.range(
-            of: #"(^|[^A-Z0-9])sk-[A-Z0-9_-]{8,}"#,
-            options: [.regularExpression, .caseInsensitive]
-        ) != nil {
-            return true
-        }
-        if value.range(
-            of: #"\b(?:[A-Z0-9-]+\.)+[A-Z]{2,}/[^\s<>'"]+"#,
-            options: [.regularExpression, .caseInsensitive]
-        ) != nil {
-            return true
-        }
-        return value.range(
-            of: #"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}"#,
-            options: [.regularExpression, .caseInsensitive]
-        ) != nil
+        RecordingFileNaming.containsUnsafePattern(value)
     }
 
     private func hasNonEmptyInput(_ raw: String?) -> Bool {
         raw?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-    }
-
-    private func safeBasename(datePrefix: String, title: String, stableSuffix: String) -> String {
-        let slug = slugify(title)
-        return "\(datePrefix)_\(slug)_\(stableSuffix)"
-    }
-
-    private func slugify(_ title: String) -> String {
-        let folded = title
-            .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-            .lowercased()
-        var result = ""
-        var previousWasSeparator = false
-        for scalar in folded.unicodeScalars {
-            let value = scalar.value
-            let isAllowed = (48...57).contains(value) || (97...122).contains(value)
-            if isAllowed {
-                result.unicodeScalars.append(scalar)
-                previousWasSeparator = false
-            } else if !previousWasSeparator {
-                result.append("-")
-                previousWasSeparator = true
-            }
-        }
-
-        let trimmed = result.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        let slug = trimmed.isEmpty ? "recording" : trimmed
-        return String(slug.prefix(80)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-    }
-
-    private static func stableSuffix(directoryId: String, sessionId: String) -> String {
-        let value = "\(directoryId)|\(sessionId)"
-        var hash: UInt64 = 0xcbf29ce484222325
-        for byte in value.utf8 {
-            hash ^= UInt64(byte)
-            hash &*= 0x100000001b3
-        }
-        return String(String(format: "%016llx", hash).prefix(6))
     }
 }

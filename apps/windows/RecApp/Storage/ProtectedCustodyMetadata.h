@@ -82,7 +82,8 @@ private:
         const ProtectedUploadQueueValue& reservation, std::string_view session,
         std::shared_ptr<const ProtectedCustodyPackagePair>, std::uint64_t nowMs,
         std::shared_ptr<const std::atomic<bool>> cancellation,
-        std::string_view claimUser = {}, std::string_view claimWorkspace = {});
+        std::string_view claimUser = {}, std::string_view claimWorkspace = {},
+        bool allowDegradedPlayable = false);
     explicit ProtectedCustodyStoreOwner(CustodyPin&&);
     [[nodiscard]] CustodyFileResult<bool> validate(std::shared_ptr<const std::atomic<bool>>,
         std::shared_ptr<const ProtectedUploadQueueValue>* selectedValue = nullptr, bool coldAdmission = false,

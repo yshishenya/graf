@@ -245,7 +245,7 @@ public struct LocalCacheCleanupService: Sendable {
                 allReasons: decision.allReasons
             )
         }
-        // F284 fidelity: the review audio must still be openable before the
+        // F284 fidelity: the review audio must still be exportable before the
         // transcription WAV is removed. This is a read-only native check, never
         // a player call, and it runs before any pending receipt exists.
         let playbackItem = item
@@ -253,7 +253,7 @@ public struct LocalCacheCleanupService: Sendable {
         do {
             playbackAvailable = try await LocalCacheAsyncTimeout.run(seconds: 10) {
                 await Task.detached(priority: .utility) {
-                    DesktopUploadQueueService.canOpenLocalPlayback(
+                    DesktopUploadQueueService.canExportLocalReviewAudio(
                         item: playbackItem,
                         recordingsRootURL: recordingsRootURL
                     )
@@ -408,7 +408,7 @@ public struct LocalCacheCleanupService: Sendable {
             return nil
         }
         let url = URL(fileURLWithPath: item.transcriptionAudioPath)
-        guard url.lastPathComponent == "meeting-transcription.wav",
+        guard RecordingFileNaming.isSafeLocalBasename(url.lastPathComponent, expectedExtension: "wav"),
               LocalCacheArtifactProbe.isInside(url.path, root: recordingsRootURL) else {
             return nil
         }

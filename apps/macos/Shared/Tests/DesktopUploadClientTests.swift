@@ -238,11 +238,29 @@ final class DesktopUploadClientTests: XCTestCase {
         XCTAssertEqual(descriptors.first { $0.transportRole == .playback }?.url.lastPathComponent, "meeting-review.m4a")
     }
 
-    func testV5CreateMeetingPayloadDeclaresSingleWAVSource() throws {
-        let payload = try DesktopUploadClient.createMeetingPayload(for: makeV5QueueItem())
+    func testV5CreateMeetingPayloadDeclaresSingleWAVSourceAndFileStem() throws {
+        let item = makeV5QueueItem()
+        let legacyPayload = try DesktopUploadClient.createMeetingPayload(for: item)
 
-        XCTAssertEqual(payload.source_kind, "initial_mixed_recording")
-        XCTAssertEqual(payload.media_scribe_source_mode, "single_wav_v1")
+        XCTAssertEqual(legacyPayload.source_kind, "initial_mixed_recording")
+        XCTAssertEqual(legacyPayload.media_scribe_source_mode, "single_wav_v1")
+        XCTAssertNil(legacyPayload.file_stem)
+        XCTAssertNotNil(item.canonicalFileStem)
+
+        var namedItem = item
+        namedItem.recordingMetadata = RecordingDisplayMetadata(
+            recordingStartedAt: Date(timeIntervalSince1970: 10),
+            recordingStoppedAt: Date(timeIntervalSince1970: 11),
+            title: "Статус",
+            titleStatus: .userConfirmed,
+            titleSource: .appContext,
+            titleConfidence: .high,
+            titleGeneratedAt: Date(timeIntervalSince1970: 10),
+            safeFileBasename: "2026-12-21_00-00_Status_ab12cd",
+            stableSuffix: "ab12cd"
+        )
+        let namedPayload = try DesktopUploadClient.createMeetingPayload(for: namedItem)
+        XCTAssertEqual(namedPayload.file_stem, "2026-12-21_00-00_Status_ab12cd")
     }
 
     func testV5ProgressUsesAllRequiredPackageBytesRatherThanFixedHalf() {

@@ -25,6 +25,7 @@ struct CalendarMatchReplayInput {
     std::uint32_t durationSeconds;
     std::uint64_t startedAtMs, stoppedAtMs;
     int displayTimezoneOffsetMinutes;
+    std::string_view fileStem = {};
 };
 
 struct CalendarMatchReplay {

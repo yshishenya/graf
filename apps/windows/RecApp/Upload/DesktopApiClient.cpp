@@ -141,6 +141,11 @@ String DesktopApiClient::createMeetingBody(const BasicCreateMeetingRequest<Strin
         escape(body, request.calendarMatchAttemptId);
         body += '"';
     }
+    if (!request.fileStem.empty()) {
+        body += ",\"file_stem\":\"";
+        escape(body, request.fileStem);
+        body += '"';
+    }
     body += "}";
     return body;
 }
@@ -153,7 +158,8 @@ std::optional<BasicCreateMeetingRequest<String>> DesktopApiClient::createMeeting
     std::uint64_t startedAtMs,
     std::uint64_t stoppedAtMs,
     int displayTimezoneOffsetMinutes,
-    std::string_view calendarMatchAttemptId) {
+    std::string_view calendarMatchAttemptId,
+    std::string_view fileStem) {
     if (!safeIdentity(localRecordingId) || !safeIdentity(localMediaRevisionId) || durationSeconds == 0 ||
         (!calendarMatchAttemptId.empty() && !accountId(calendarMatchAttemptId))) {
         return std::nullopt;
@@ -165,6 +171,7 @@ std::optional<BasicCreateMeetingRequest<String>> DesktopApiClient::createMeeting
     request.mediaScribeSourceMode.assign(kV5MediaScribeSourceMode.data(), kV5MediaScribeSourceMode.size());
     request.durationSeconds = durationSeconds;
     if (!calendarMatchAttemptId.empty()) request.calendarMatchAttemptId.assign(calendarMatchAttemptId.data(), calendarMatchAttemptId.size());
+    if (!fileStem.empty()) request.fileStem.assign(fileStem.data(), fileStem.size());
     // A package without usable bounds is still uploaded; it simply carries no
     // timeline, exactly as before these fields existed.
     if (startedAtMs != 0 && stoppedAtMs >= startedAtMs) {
@@ -1009,10 +1016,10 @@ bool DesktopApiClient::sha256(std::string_view value) noexcept {
 }
 
 // Both representations share one serializer and validation algorithm.
-template std::optional<BasicCreateMeetingRequest<std::string>> DesktopApiClient::createMeetingRequest<std::string>(std::string_view, std::string_view, std::uint32_t, std::uint64_t, std::uint64_t, int, std::string_view);
+template std::optional<BasicCreateMeetingRequest<std::string>> DesktopApiClient::createMeetingRequest<std::string>(std::string_view, std::string_view, std::uint32_t, std::uint64_t, std::uint64_t, int, std::string_view, std::string_view);
 template std::optional<BasicCalendarMatchResolveRequest<std::string>> DesktopApiClient::calendarMatchResolveRequest<std::string>(std::string_view, std::uint64_t, CalendarMatchIntent, std::string_view);
 template std::optional<BasicCalendarMatchAttempt<std::string>> DesktopApiClient::decodeCalendarMatchAttempt<std::string>(std::string_view, CalendarMatchIntent, const std::atomic<bool>*);
-template std::optional<BasicCreateMeetingRequest<CustodyString>> DesktopApiClient::createMeetingRequest<CustodyString>(std::string_view, std::string_view, std::uint32_t, std::uint64_t, std::uint64_t, int, std::string_view);
+template std::optional<BasicCreateMeetingRequest<CustodyString>> DesktopApiClient::createMeetingRequest<CustodyString>(std::string_view, std::string_view, std::uint32_t, std::uint64_t, std::uint64_t, int, std::string_view, std::string_view);
 template std::optional<BasicCalendarMatchResolveRequest<CustodyString>> DesktopApiClient::calendarMatchResolveRequest<CustodyString>(std::string_view, std::uint64_t, CalendarMatchIntent, std::string_view);
 template std::optional<BasicCalendarMatchAttempt<CustodyString>> DesktopApiClient::decodeCalendarMatchAttempt<CustodyString>(std::string_view, CalendarMatchIntent, const std::atomic<bool>*);
 template std::string DesktopApiClient::formatDisplayMinute<std::string>(std::uint64_t, int) noexcept;

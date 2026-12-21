@@ -771,8 +771,18 @@ public enum SystemAudioStatusLabels {
         case "canonical_artifact_unavailable":
             reason = "не удалось сохранить итоговый аудиофайл"
         case "render_reference_missing":
-            reason = "не удалось получить опорный звук"
-        case "aec_capture_failed":
+            reason = "пропадал опорный системный звук"
+        case "missing_required_source":
+            reason = "не удалось подтвердить синхронизацию источников"
+        case "route_generation_changed":
+            reason = "сменилось аудиоустройство во время записи"
+        case "gap_exceeds_bound":
+            reason = "был длительный разрыв аудиопотока"
+        case "microphone_disconnected_continued_system_audio":
+            reason = "микрофон отключился, но звук встречи записан полностью"
+        case "microphone_gap_bridged_degraded":
+            reason = "в сигнале микрофона были паузы; звук встречи записан"
+        case "aec_capture_failed", "aec_output_invalid":
             reason = "не удалось обработать звук"
         case "source_stopped":
             reason = "источник звука отключился"

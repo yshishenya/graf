@@ -103,6 +103,10 @@ from twobrain_rec_server.processing.results import (
     effective_processing_result_query,
     result_lineage_is_current,
 )
+from twobrain_rec_server.storage.file_naming import (
+    build_content_disposition,
+    resolved_playback_download_filename,
+)
 from twobrain_rec_server.storage.strict_upload_keys import (
     is_strict_upload_key,
     strict_upload_attempt_query,
@@ -2276,7 +2280,10 @@ async def download_artifact(
             )
             await db.commit()
             raise ProblemDetail(status=status, code=code, title=title) from exc
-        filename = "meeting-review.m4a"
+        filename = resolved_playback_download_filename(
+            canonical_file_stem=getattr(meeting, "canonical_file_stem", None),
+            storage_object_key=playback.storage_object_key,
+        )
         media_type = "audio/mp4"
         byte_length = playback.byte_length
         source_mode = "stored_review_m4a"
@@ -2419,7 +2426,10 @@ async def playback_artifact(
         status_code, headers, offset, length = _playback_response_for_range(
             playback.byte_length,
             range_header,
-            filename="meeting-review.m4a",
+            filename=resolved_playback_download_filename(
+                canonical_file_stem=getattr(refreshed_meeting, "canonical_file_stem", None),
+                storage_object_key=playback.storage_object_key,
+            ),
         )
     except ProblemDetail:
         await _record_playback_denied(
@@ -2557,7 +2567,7 @@ def _playback_response_for_range(
     headers = {
         "Accept-Ranges": "bytes",
         "Cache-Control": "private, no-store",
-        "Content-Disposition": f'inline; filename="{filename}"',
+        "Content-Disposition": build_content_disposition("inline", filename),
         "X-Content-Type-Options": "nosniff",
     }
     if not range_header:

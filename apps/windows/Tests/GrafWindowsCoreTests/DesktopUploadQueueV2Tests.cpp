@@ -673,6 +673,24 @@ void testProtectedManualSend(std::string_view source) {
         for (const auto status : {UploadQueueStatus::pending, UploadQueueStatus::retry, UploadQueueStatus::uploaded}) {
             row = prepared; row.status = status; reject(row, owner, workspace);
         }
+        // Owned capture_prepared stays closed to default manual/auto send without proof,
+        // while explicit allowPreparedPlayable = true opens only capture_prepared (never calendar).
+        {
+            auto ownedPrepared = prepared;
+            ownedPrepared.ownerUserId = owner; ownedPrepared.ownerWorkspaceId = workspace;
+            auto ownedValue = fixture(ownedPrepared);
+            assert(!ownedValue.canManualSend(0, owner, workspace, false));
+            assert(!ownedValue.canManualSend(0, owner, workspace, true));
+            assert(ownedValue.canManualSend(0, owner, workspace, false, true));
+            assert(ownedValue.prepareManualSend(0, owner, workspace, false, 2000, cancel.get(), true));
+            assert(ownedValue.items().front().status == UploadQueueStatus::retry &&
+                   ownedValue.items().front().safeReason == "manual_retry");
+            auto calendarPrepared = ownedPrepared;
+            calendarPrepared.safeReason = calendarCapturePrepared;
+            auto calendarValue = fixture(calendarPrepared);
+            assert(!calendarValue.canManualSend(0, owner, workspace, false, true));
+            assert(!calendarValue.prepareManualSend(0, owner, workspace, false, 2000, cancel.get(), true));
+        }
         for (const auto reason : {"capture_owner_unknown", "", "retry_budget_exhausted"}) {
             row = prepared; row.safeReason = reason; reject(row, owner, workspace);
         }

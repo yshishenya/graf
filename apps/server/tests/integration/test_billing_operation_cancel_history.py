@@ -29,7 +29,7 @@ operator_db = operator_fixtures.operator_db
 operator_case = operator_fixtures.operator_case
 operator_migrations = operator_fixtures.operator_migrations
 MIGRATION = import_module("twobrain_rec_server.db.migrations.versions.0117_storage_cancel_history")
-HEAD_REVISION = "0121_meeting_detection_feedback"
+HEAD_REVISION = "0122_canonical_file_stem"
 PREVIOUS_REVISION = "0116_retention_scan_maintenance"
 CANCEL = "storage_selection_cancel"
 REFUSED = "storage selection cancel history is immutable"
@@ -319,9 +319,13 @@ def test_there_is_a_single_migration_head_and_it_is_the_cancel_history_guard() -
     )
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == [HEAD_REVISION]
-    assert any(
-        revision.revision == MIGRATION.revision
-        for revision in scripts.walk_revisions(head=HEAD_REVISION)
+    current = scripts.get_revision(HEAD_REVISION)
+    walked: list[str] = []
+    while current is not None and current.revision != MIGRATION.revision:
+        walked.append(current.revision)
+        current = scripts.get_revision(current.down_revision) if isinstance(current.down_revision, str) else None
+    assert current is not None and current.revision == MIGRATION.revision, (
+        f"{HEAD_REVISION} must descend linearly from {MIGRATION.revision} (walked {walked})"
     )
     assert MIGRATION.down_revision == PREVIOUS_REVISION
     assert scripts.get_revision(MIGRATION.revision).down_revision == PREVIOUS_REVISION

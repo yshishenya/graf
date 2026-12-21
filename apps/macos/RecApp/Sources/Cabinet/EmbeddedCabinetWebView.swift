@@ -1011,7 +1011,7 @@ public struct EmbeddedCabinetLocalRecordingRow: Codable, Equatable, Sendable {
     public let sessionDurationSeconds: Int
     public let status: String
     public let progressPercent: Int?
-    public let canOpen: Bool
+    public let canSave: Bool
     public let showsPartialDuration: Bool
     public let canSend: Bool
     public let canDelete: Bool
@@ -1042,12 +1042,12 @@ public struct EmbeddedCabinetLocalRecordingRow: Codable, Equatable, Sendable {
             let localCaptureFailure = item.captureFailureCode?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
                 && !item.artifactProfile.isUploadable
                 && [.degraded, .blocked, .failed].contains(item.state)
-            let canOpen = DesktopUploadQueueService.canProjectLocalPlayback(
+            let canSave = DesktopUploadQueueService.canProjectLocalAudioSave(
                 item: item,
                 recordingsRootURL: recordingsRootURL
             )
             let showsPartialDuration = localCaptureFailure
-                && canOpen
+                && canSave
                 && item.artifactProfile.durationSeconds < sessionDurationSeconds
             let status: String = if item.deletionOperation?.blocksContent == true {
                 "Удаление ожидает подтверждения"
@@ -1057,7 +1057,7 @@ public struct EmbeddedCabinetLocalRecordingRow: Codable, Equatable, Sendable {
                 "Запись повреждена"
             } else if item.hasUnsupportedRecordingSource && !item.state.isTerminal {
                 "Старый формат · отправка недоступна"
-            } else if localCaptureFailure && canOpen {
+            } else if localCaptureFailure && canSave {
                 "Сохранена часть записи"
             } else if item.state == .uploading,
                       let percent = DesktopMeetingShellLocalQueuePolicy.progressPercent(for: item) {
@@ -1085,7 +1085,7 @@ public struct EmbeddedCabinetLocalRecordingRow: Codable, Equatable, Sendable {
                 sessionDurationSeconds: sessionDurationSeconds,
                 status: status,
                 progressPercent: DesktopMeetingShellLocalQueuePolicy.progressPercent(for: item),
-                canOpen: canOpen,
+                canSave: canSave,
                 showsPartialDuration: showsPartialDuration,
                 canSend: !damaged && !item.lifecycleBlocksContent
                     && item.isUploadEligible
@@ -1153,7 +1153,7 @@ public struct EmbeddedCabinetDeletionSelection: Sendable {
 
 public enum EmbeddedCabinetLocalRecordingBridge {
     public static let messageHandlerName = "grafLocalRecording"
-    public static let openAction = "open"
+    public static let saveAction = "save"
     public static let sendAction = "send"
     public static let deleteAction = "delete"
     public static let freeSpaceAction = "freeSpace"
@@ -1198,10 +1198,10 @@ public enum EmbeddedCabinetLocalRecordingBridge {
         guard let object = body as? [String: Any],
               let action = object["action"] as? String,
               let id = object["id"] as? String,
-              [openAction, sendAction, deleteAction, freeSpaceAction].contains(action),
+              [saveAction, sendAction, deleteAction, freeSpaceAction].contains(action),
               let row = rows.first(where: { $0.id == id }),
-              action == openAction
-                ? row.canOpen
+              action == saveAction
+                ? row.canSave
                 : (action == sendAction
                     ? row.canSend
                     : (action == freeSpaceAction ? row.canFreeSpace == true : row.canDelete))
@@ -1211,11 +1211,6 @@ public enum EmbeddedCabinetLocalRecordingBridge {
         if let route {
             switch route.kind {
             case .meetingList: break
-            case .meetingDetail:
-                guard action == openAction,
-                      let meetingID = row.meetingId.flatMap(UUID.init(uuidString:)),
-                      let routeID = route.meetingId.flatMap(UUID.init(uuidString:)),
-                      meetingID == routeID else { return nil }
             default: return nil
             }
         }

@@ -18,18 +18,18 @@ from .legal_basis_lifecycle import LEVEL_RETENTION_CATEGORIES, LOCAL_CATEGORY_TA
 from .retention import retention_rule
 
 TABLES = LOCAL_CATEGORY_TABLES
-# Ten exact trigger rows from a fresh PG17 database at packaged head 0121.
+# Ten exact trigger rows from a fresh PG17 database at packaged head 0122.
 # Migrations 0107, 0109, 0111, 0113 and 0117 add these billing triggers, including ALWAYS modes.
 BILLING_TRIGGER_CATALOG_SHA256 = "46ec6d3b8907d2a7c5ed3ae57f883506a4c3f2a60d1a40fb682e1ad890683dc7"
-# Clean PG17/Alembic head 0121, not a fingerprint supplied by the checked server.
+# Clean PG17/Alembic head 0122, not a fingerprint supplied by the checked server.
 # A newer migration must deliberately re-pin the three hashes below (a unit test enforces it).
-PINNED_MIGRATION_HEAD = "0121_meeting_detection_feedback"
+PINNED_MIGRATION_HEAD = "0122_canonical_file_stem"
 EXPECTED_ROUTINES_SHA256 = "d575332d4555c1b751b6698bcb1ac176b9d8f4bbe82b1c78d34a5a7abce1b438"
 ROUTINES_FROM = """FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
     JOIN pg_catalog.pg_language l ON l.oid=p.prolang
     WHERE p.oid>=16384 OR (n.nspname<>'information_schema' AND n.nspname !~ '^pg_')"""
-# Clean PG17/Alembic head 0121 plus standard runtime-role bootstrap.
+# Clean PG17/Alembic head 0122 plus standard runtime-role bootstrap.
 EXPECTED_ACCESS_SHA256 = "89fe20b4a8c74653317b99ae0419061ec058edd2d43ecf6c3602c0f1c832c453"
 # Fixed supported metadata only; no recursive schema framework or source-supplied expected.
 ACCESS_QUERY = """

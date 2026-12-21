@@ -284,6 +284,7 @@ async def _create_meeting_response(
             duration_seconds=payload.duration_seconds,
             title=payload.title,
             title_source=payload.title_source,
+            file_stem=payload.file_stem,
             started_at=payload.started_at,
             ended_at=payload.ended_at,
             recording_display_timezone_offset_minutes=payload.recording_display_timezone_offset_minutes,

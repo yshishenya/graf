@@ -32,6 +32,7 @@ from twobrain_rec_server.ingest.store import (
     persist_meeting,
 )
 from twobrain_rec_server.processing.fences import meeting_is_deleted_or_deleting
+from twobrain_rec_server.storage.file_naming import sanitize_file_stem
 
 MEETING_TITLE_SOURCES = frozenset(
     {
@@ -84,6 +85,8 @@ async def create_or_get_meeting(
     duration_seconds: int,
     title: str | None,
     title_source: str | None = None,
+    file_stem: str | None = None,
+    canonical_file_stem_default: str | None = None,
     started_at: datetime | None = None,
     ended_at: datetime | None = None,
     recording_display_timezone_offset_minutes: int | None = None,
@@ -116,12 +119,21 @@ async def create_or_get_meeting(
         title=title,
         title_source=title_source,
     )
+    validate_file_stem_policy(file_stem)
+    normalized_file_stem = sanitize_file_stem(file_stem) if file_stem is not None else None
+    if file_stem is not None and normalized_file_stem is None:
+        raise ProblemDetail(
+            status=400,
+            code="unsafe_file_stem",
+            title="File stem rejected by file naming policy",
+        )
     create_request_fingerprint = meeting_create_request_fingerprint(
         local_recording_id=local_recording_id,
         local_media_revision_id=local_media_revision_id,
         duration_seconds=duration_seconds,
         title=title,
         title_source=normalized_title_source,
+        file_stem=normalized_file_stem,
         started_at=started_at,
         ended_at=ended_at,
         recording_display_timezone_offset_minutes=recording_display_timezone_offset_minutes,
@@ -190,6 +202,10 @@ async def create_or_get_meeting(
                 or not same_optional_instant(persisted.ended_at, ended_at)
                 or persisted.recording_display_timezone_offset_minutes
                 != recording_display_timezone_offset_minutes
+                or (
+                    normalized_file_stem is not None
+                    and persisted.canonical_file_stem != normalized_file_stem
+                )
                 or persisted.media_revision_source_kind != media_revision_source_kind
             )
         if request_conflicts:
@@ -221,6 +237,7 @@ async def create_or_get_meeting(
             )
         return persisted
     validate_meeting_title_policy(title)
+    resolved_file_stem = normalized_file_stem or sanitize_file_stem(canonical_file_stem_default)
     meeting = store_module.store.create_or_get_meeting(
         settings=settings,
         organization_id=tenant_scope.organization_id,
@@ -232,6 +249,7 @@ async def create_or_get_meeting(
         duration_seconds=duration_seconds,
         title=title,
         title_source=normalized_title_source,
+        canonical_file_stem=resolved_file_stem,
         media_revision_source_kind=media_revision_source_kind,
         retain_in_memory=not require_explicit_calendar_match,
     )
@@ -277,6 +295,7 @@ def meeting_create_request_fingerprint(
     duration_seconds: int,
     title: str | None,
     title_source: str,
+    file_stem: str | None = None,
     started_at: datetime | None,
     ended_at: datetime | None,
     recording_display_timezone_offset_minutes: int | None,
@@ -304,6 +323,8 @@ def meeting_create_request_fingerprint(
     }
     if media_scribe_source_mode is not None:
         payload["media_scribe_source_mode"] = media_scribe_source_mode
+    if file_stem is not None:
+        payload["file_stem"] = file_stem
     canonical = json.dumps(payload, separators=(",", ":"), sort_keys=True)
     return sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -331,6 +352,17 @@ def validate_meeting_title_policy(title: str | None) -> None:
             status=400,
             code="unsafe_meeting_title",
             title="Meeting title rejected by metadata policy",
+        )
+
+
+def validate_file_stem_policy(file_stem: str | None) -> None:
+    if file_stem is None:
+        return
+    if contains_forbidden_metadata_text(file_stem) or "/" in file_stem or "\\" in file_stem or ".." in file_stem:
+        raise ProblemDetail(
+            status=400,
+            code="unsafe_file_stem",
+            title="File stem rejected by file naming policy",
         )
 
 

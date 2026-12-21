@@ -194,7 +194,7 @@ final class LocalRecordingWriterSystemAudioTests: XCTestCase {
         XCTAssertEqual(manifest.echoProcessingHealth?.processedFrameCount, 10)
         XCTAssertEqual(
             Set(try FileManager.default.contentsOfDirectory(atPath: directory.directoryURL.path)),
-            Set(["manifest.json", "meeting-transcription.wav", "meeting-review.m4a"])
+            Set(["manifest.json", directory.transcriptionAudioURL.lastPathComponent, directory.reviewAudioURL.lastPathComponent])
         )
         XCTAssertGreaterThan(try Data(contentsOf: directory.transcriptionAudioURL).count, 44)
         XCTAssertGreaterThan(try Data(contentsOf: directory.reviewAudioURL).count, 0)
@@ -232,9 +232,9 @@ final class LocalRecordingWriterSystemAudioTests: XCTestCase {
         // Let the one-second reorder window publish a playable prefix.
         try await Task.sleep(nanoseconds: 1_200_000_000)
 
-        // 3 s is above the 500 ms bridge bound and below the 15 s hard bound:
+        // 3 s gap (from 102.0s to 105.0s) is above the 2 s bridge bound and below the 15 s hard bound:
         // the truthful outcome is a partial recording, not silence.
-        system.append(systemBatch(samples: Array(repeating: 0.2, count: 4_800), seconds: 103))
+        system.append(systemBatch(samples: Array(repeating: 0.2, count: 4_800), seconds: 105))
 
         let failureDeadline = Date().addingTimeInterval(10)
         var failureCode: String?

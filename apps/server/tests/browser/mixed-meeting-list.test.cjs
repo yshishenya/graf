@@ -21,7 +21,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       </ol></section></div></div>`);
     await page.addScriptTag({ path: path.join(assets, 'user-time.js') });
     await page.addScriptTag({ path: path.join(assets, 'cabinet.js') });
-    const local = { id:'local-b', title:'Бета', startedAt:'2026-09-05T21:30:00Z', durationSeconds:60, status:'Ожидает отправки', canOpen:true, canDelete:true, uploadComplete:false };
+    const local = { id:'local-b', title:'Бета', startedAt:'2026-09-05T21:30:00Z', durationSeconds:60, status:'Ожидает отправки', canSave:true, canDelete:true, uploadComplete:false };
     const order = () => page.locator('[data-meeting-row]').evaluateAll(rows=>rows.map(row=>row.dataset.meetingId || row.dataset.grafLocalRecordingId));
     const update = (rows = [local]) => page.evaluate(rows=>window.GRAFLocalRecordings.update(rows),rows);
     const expected = {
@@ -76,7 +76,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
     assert.equal(await page.locator('[data-graf-local-recording-row] .meeting-duration').textContent(), '1 мин', 'known duration restores on refresh');
     assert.equal(await page.locator('[data-graf-local-recording-row] time').textContent(),'06.09.2026, 02:30');
     assert.equal(await page.locator('[data-graf-local-recording-row] time').getAttribute('datetime'),local.startedAt);
-    assert.equal(await page.locator('[data-graf-local-recording-row] .meeting-title').getAttribute('aria-describedby'),'graf-local-time-local-b');
+    assert.equal(await page.locator('[data-graf-local-recording-row] [data-graf-local-recording-action="save"]').getAttribute('aria-describedby'),'graf-local-time-local-b');
     await page.fill('#meeting-search','06.09.2026'); await update();
     assert.equal(await page.locator('[data-graf-local-recording-row]').count(),1);
     await page.fill('#meeting-search','05.09.2026'); await update();
@@ -100,15 +100,16 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
     assert.equal(await page.locator('[data-graf-local-recording-row]').count(),0);
     await update([local]);
     assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-select]').count(),1);
-    await update([{...local, canDelete:false, canOpen:false}]);
+    await update([{...local, canDelete:false, canSave:false}]);
     assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-select]').isDisabled(),true);
-    assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-open]').count(),0);
-    await update([{...local, canDelete:true, canOpen:false}]);
+    assert.equal(await page.locator('[data-graf-local-recording-row] [data-graf-local-recording-action="save"]').count(),0);
+    await update([{...local, canDelete:true, canSave:false}]);
     assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-select]').isEnabled(),true);
-    assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-open]').count(),0);
-    await update([{...local, canDelete:false, canOpen:true}]);
+    assert.equal(await page.locator('[data-graf-local-recording-row] [data-graf-local-recording-action="save"]').count(),0);
+    await update([{...local, canDelete:false, canSave:true}]);
     assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-select]').isDisabled(),true);
-    assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-open]').count(),1);
+    assert.equal(await page.locator('[data-graf-local-recording-row] [data-graf-local-recording-action="save"]').count(),1);
+    assert.equal(await page.locator('[data-graf-local-recording-row] button.meeting-title').count(),0);
     await page.locator("ol.meeting-list").evaluate((list, html) => list.insertAdjacentHTML("beforeend", html), retainedServerRow);
     // Equal instants are ordered by stable IDs regardless of incoming array order.
     await page.selectOption('#meeting-sort','started_asc');
@@ -135,7 +136,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
     });
     await update([local]);
     await page.locator('[data-graf-local-recording-row] [data-meeting-select]').check();
-    await page.locator('[data-graf-local-recording-row] [data-graf-local-recording-action="open"]').focus();
+    await page.locator('[data-graf-local-recording-row] [data-graf-local-recording-action="save"]').focus();
     await update([{...local,meetingId:'server-a'}]);
     assert.equal(await page.locator('[data-meeting-id="server-a"] [data-meeting-select]').isChecked(),true);
     assert.equal(await page.locator('[data-meeting-id="server-a"] [data-meeting-open]').evaluate(node => node === document.activeElement),true);
@@ -224,7 +225,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
     assert.equal(await page.locator('[data-delete-dialog]').evaluate(node => node.open),false);
     assert.match(await page.locator('#delete-feedback-region').textContent(),/Ожидают подтверждения: 1/);
     await page.evaluate(() => { window.GRAFDesktopPlatform = 'windows'; window.GRAFLocalRecordings.update([
-      {id:'protected-unknown',title:'Запись',status:'Ожидает отправки',canOpen:false,canSend:false,canDelete:false}
+      {id:'protected-unknown',title:'Запись',status:'Ожидает отправки',canSave:false,canSend:false,canDelete:false}
     ], [], false); });
     assert.equal(await page.locator('[data-graf-local-recording-row] time').textContent(), 'На этом компьютере', 'protected inventory has no recording date');
     assert.equal(await page.locator('[data-graf-local-recording-row] .meeting-duration').textContent(), 'Длительность неизвестна');

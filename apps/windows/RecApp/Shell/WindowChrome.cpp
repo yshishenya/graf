@@ -7,6 +7,8 @@
 #pragma comment(lib, "dwmapi.lib")
 
 #ifdef GRAF_WINDOWS_APP_SDK
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Foundation.h>
 #include <winrt/Microsoft.UI.h>
 #include <winrt/Windows.UI.h>
 #endif

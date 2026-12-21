@@ -157,7 +157,7 @@ final class RecordingDeletionPurgeAcceptanceTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.items[0].transcriptionAudioPath))
         let acknowledgements = await client.acknowledgements
         XCTAssertTrue(acknowledgements.isEmpty)
-        XCTAssertThrowsError(try service.localPlaybackURL(itemId: fixture.items[0].id))
+        XCTAssertThrowsError(try service.localReviewAudioURL(itemId: fixture.items[0].id))
     }
 
     func testSuspendedUploadDoesNotBlockDeletionAndConcurrentExecutorDoesNotDuplicateIt() async throws {
@@ -181,7 +181,7 @@ final class RecordingDeletionPurgeAcceptanceTests: XCTestCase {
         await deleteGate.release()
         try await deletion.value
         XCTAssertEqual(try service.currentDeletionOperations().first?.phase, .accepted)
-        XCTAssertThrowsError(try service.localPlaybackURL(itemId: fixture.items[0].id))
+        XCTAssertThrowsError(try service.localReviewAudioURL(itemId: fixture.items[0].id))
         await uploadGate.release()
         _ = try await upload.value
         XCTAssertTrue(try XCTUnwrap(service.loadItems().first).lifecycleBlocksContent, "A late upload result cannot reopen the accepted deletion")

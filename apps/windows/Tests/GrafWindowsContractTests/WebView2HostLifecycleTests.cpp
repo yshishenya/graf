@@ -311,43 +311,20 @@ void testNotificationV2IsNotStoppedByRecordingV1HostGuard() {
 }
 
 void testProtectedPlaybackWindowCallbackWiring() {
-    // Source wiring only: actual WinUI callback/engine acceptance belongs to the native lane.
+    // Source wiring only: native WinUI file dialog execution belongs to the Windows runner.
     const auto root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
     std::ifstream input(root / "RecApp/AppMain.cpp"); assert(input.is_open());
     const std::string text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-    const auto begin = text.find("void showLocalPlayback(");
-    const auto end = text.find("void pollLocalPlayback()", begin);
-    assert(begin != std::string::npos && end != std::string::npos);
-    const auto window = text.substr(begin, end - begin);
-    for (const auto callback : {"playbackButton_.Click([this, generation]", "playbackSeek_.ValueChanged([this, generation]", "playbackWindow_.Closed([this, generation]", "playbackPanel_.KeyDown([this, generation]"}) {
-        const auto at = window.find(callback); assert(at != std::string::npos);
-        const auto guard = window.find("generation != playbackWindowGeneration_", at);
-        assert(guard != std::string::npos && guard - at < 160);
-    }
-    assert(window.find("playbackStatus_.TextWrapping(TextWrapping::Wrap)") != std::string::npos);
-    assert(window.find("TextTrimming::CharacterEllipsis") == std::string::npos);
-    assert(window.find("SetLiveSetting(playbackStatus_") != std::string::npos);
-    assert(window.find("scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Auto)") != std::string::npos);
-    assert(window.find("scroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled)") != std::string::npos);
-    assert(window.find("scroll.BringIntoViewOnFocusChange(true)") != std::string::npos);
-    assert(window.find("scroll.Content(playbackPanel_)") != std::string::npos);
-    assert(window.find("playbackWindow_.Content(scroll)") != std::string::npos);
-    assert(window.find("VirtualKey::Escape") != std::string::npos);
-    const auto retryClick = window.find("if (state.terminal && FAILED(state.media.error))");
-    assert(retryClick != std::string::npos && "protected_playback_retry_must_wait_for_actual_terminal");
-    assert(window.find("pendingPlayback_ = *playbackRequest_", retryClick) != std::string::npos);
-    const auto poll = text.substr(end, text.find("void handleLocalRecording(", end) - end);
-    assert(poll.find("const bool retry = !pendingPlayback_ && state.terminal && FAILED(state.media.error)") != std::string::npos);
-    assert(poll.find("playbackButton_.IsEnabled(usable || retry)") != std::string::npos);
-    assert(poll.find("L\"Повторить\"") != std::string::npos);
-    assert(poll.find("L\"Повторить открытие локальной записи\"") != std::string::npos);
-    const auto dismiss = text.find("void dismissPlaybackWindow()");
-    const auto invalidate = text.find("++playbackWindowGeneration_", dismiss);
-    const auto close = text.find("closing.Close()", dismiss);
-    assert(dismiss != std::string::npos && invalidate < close && close != std::string::npos);
+    assert(text.find("playbackWindow_") == std::string::npos);
+    assert(text.find("showLocalPlayback") == std::string::npos);
+    assert(text.find("pollLocalPlayback") == std::string::npos);
     const auto handler = text.find("void handleLocalRecording(");
-    assert(handler != std::string::npos && text.find("if (action == \"open\")", handler) < text.find("!capture_->localQueueComplete()", handler));
-    assert(text.find("meeting-review.m4a") == std::string::npos); // No external plaintext player fallback.
+    assert(handler != std::string::npos);
+    const auto saveBranch = text.find("if (action == \"save\")", handler);
+    assert(saveBranch != std::string::npos);
+    assert(text.find("ExportSavePanel::open(", saveBranch) != std::string::npos);
+    assert(text.find("requestProtectedAudioExport(", saveBranch) != std::string::npos);
+    assert(text.find("pollLocalAudioExport()") != std::string::npos);
 }
 
 void testAccountStorageNativeWiring() {
@@ -560,7 +537,7 @@ void testPublicDocumentLifecycleWithoutNativeAuthority() {
             // actions. No private state, nonce or browser events are fabricated.
             WebViewLocalRecordingRow row;
             row.id = "generated-local-recording";
-            row.canOpen = row.canSend = row.canDelete = true;
+            row.canSave = row.canSend = row.canDelete = true;
             host.setLocalRecordings({row});
             const auto first = host.beginDocumentNavigation(target, 1, false, 0, "GET");
             assert(first.decision == RouteDecision::allow && first.kind == RouteKind::publicReader);
@@ -593,7 +570,7 @@ void testPublicDocumentLifecycleWithoutNativeAuthority() {
             assert(host.currentUrl() == target && host.failureDetail().empty());
             assert(!host.routePolicy().allowsNativeBridge(target));
             assert(!host.genericHostObjectsAllowed());
-            for (const auto action : {"open", "send", "delete"})
+            for (const auto action : {"save", "send", "delete"})
                 assert(!host.localRecordingActionAllowed(action, row.id));
             assert(!host.localPlaybackDocumentCurrent(host.documentGeneration(), "old-document-nonce"));
             assert(!host.canGoBack() && !host.canGoForward()); // No new SafeHistory permission.
@@ -1266,8 +1243,8 @@ int main() {
     {
         WebView2Host host;
         WebViewLocalRecordingRow openable;
-        openable.id = "row-open";
-        openable.canOpen = true;
+        openable.id = "row-save";
+        openable.canSave = true;
         openable.uploadComplete = false;
         WebViewLocalRecordingRow sendable;
         sendable.id = "row-send";
@@ -1275,19 +1252,20 @@ int main() {
         host.setLocalRecordings({openable, sendable});
 
         // Nothing is allowed while the runtime is not ready.
-        assert(!host.localRecordingActionAllowed("open", "row-open"));
+        assert(!host.localRecordingActionAllowed("save", "row-save"));
         host.setRuntimeState(WebRuntimeState::ready);
-        assert(host.localRecordingActionAllowed("open", "row-open"));
+        assert(host.localRecordingActionAllowed("save", "row-save"));
+        assert(!host.localRecordingActionAllowed("open", "row-save"));
         assert(host.localRecordingActionAllowed("send", "row-send"));
-        assert(!host.localRecordingActionAllowed("send", "row-open"));
-        assert(!host.localRecordingActionAllowed("delete", "row-open"));
-        assert(!host.localRecordingActionAllowed("open", "row-missing"));
-        assert(!host.localRecordingActionAllowed("open", ""));
-        assert(!host.localRecordingActionAllowed("open", std::string(301, 'x')));
+        assert(!host.localRecordingActionAllowed("send", "row-save"));
+        assert(!host.localRecordingActionAllowed("delete", "row-save"));
+        assert(!host.localRecordingActionAllowed("save", "row-missing"));
+        assert(!host.localRecordingActionAllowed("save", ""));
+        assert(!host.localRecordingActionAllowed("save", std::string(301, 'x')));
 
         // Leaving ready revokes the gate again.
         host.setRuntimeState(WebRuntimeState::unavailable);
-        assert(!host.localRecordingActionAllowed("open", "row-open"));
+        assert(!host.localRecordingActionAllowed("save", "row-save"));
         assert(!host.localRecordingActionAllowed("send", "row-send"));
     }
 
@@ -1305,7 +1283,7 @@ int main() {
         WebViewLocalRecordingRow unmeasured;
         assert(!std::optional<std::uint64_t>(unmeasured.durationSeconds).has_value() &&
             "unknown_duration_is_not_measured_zero");
-        unmeasured.canOpen = true;
+        unmeasured.canSave = true;
         WebView2Host::applyLocalPackageTiming(unmeasured, 0, 0, true);
         assert(!std::optional<std::uint64_t>(unmeasured.sessionDurationSeconds).has_value());
         assert(!unmeasured.showsPartialDuration && unmeasured.startedAt.empty());
@@ -1322,7 +1300,7 @@ int main() {
 
         WebViewLocalRecordingRow row;
         row.durationSeconds = 90;
-        row.canOpen = true;
+        row.canSave = true;
         WebView2Host::applyLocalPackageTiming(row, 1'789722300000ULL, 1'789722363000ULL, false);
         assert(row.startedAt == "2026-09-18T09:05:00Z");
         assert(row.generatedTitlePrefix == "Запись ");
@@ -1334,12 +1312,12 @@ int main() {
         // part can be reported as a part. Rounding up never reports 0 seconds.
         WebViewLocalRecordingRow partial;
         partial.durationSeconds = 10;
-        partial.canOpen = true;
+        partial.canSave = true;
         WebView2Host::applyLocalPackageTiming(partial, 1'789722300000ULL, 1'789722363000ULL, true);
         assert(partial.durationSeconds == 10 && partial.sessionDurationSeconds == 63);
         assert(partial.showsPartialDuration);
 
-        // The same fault without a playable prefix is not offered as playable,
+        // The same fault without a playable prefix is not offered as saveable,
         // and a package with no readable bounds keeps the plain title.
         WebViewLocalRecordingRow unplayable;
         unplayable.durationSeconds = 10;
@@ -1347,7 +1325,7 @@ int main() {
         assert(!unplayable.showsPartialDuration && unplayable.sessionDurationSeconds == 63);
         WebViewLocalRecordingRow unknown;
         unknown.durationSeconds = 10;
-        unknown.canOpen = true;
+        unknown.canSave = true;
         WebView2Host::applyLocalPackageTiming(unknown, 0, 0, true);
         assert(unknown.startedAt.empty() && unknown.generatedTitlePrefix.empty());
         assert(unknown.sessionDurationSeconds == 10 && !unknown.showsPartialDuration);

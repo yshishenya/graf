@@ -71,8 +71,9 @@ struct WebViewLocalRecordingRow {
     // only the confirmed prefix of an interrupted recording survived.
     std::optional<std::uint64_t> sessionDurationSeconds;
     bool showsPartialDuration = false;
-    bool canOpen = false;
+    bool canSave = false;
     bool canSend = false;
+    std::string fileStem;
     bool canDelete = false;
     bool uploadComplete = false;
     // Server meeting id once the server owns this recording. The cabinet uses it
@@ -383,8 +384,9 @@ private:
     bool protectedLocalPublicationPending_ = false;
     std::chrono::steady_clock::time_point protectedLocalRetryAt_{};
     [[nodiscard]] CustodyString protectedLocalRecordingsMessage() const;
-    [[nodiscard]] bool protectedLocalOpenAllowed(const ProtectedUploadQueueValue::Item&) const noexcept;
+    [[nodiscard]] bool protectedLocalSaveAllowed(const ProtectedUploadQueueValue::Item&) const noexcept;
     [[nodiscard]] bool protectedLocalClaimAllowed(std::size_t index) const noexcept;
+    [[nodiscard]] bool protectedLocalPreparedSendAllowed(std::size_t index) const noexcept;
     void failProtectedLocalPublication() noexcept;
     std::string userTimeZone_, userTimeSession_, userTimeCookieToken_;
     std::uint64_t userTimeRevision_ = 0, userTimeCookieGeneration_ = 0;

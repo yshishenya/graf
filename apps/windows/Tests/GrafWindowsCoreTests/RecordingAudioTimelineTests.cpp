@@ -496,6 +496,60 @@ void canonicalMixMatchesMacAndRejectsInvalidAecOutput() {
         assert(timeline.takeFrames().empty());
     }
 }
+
+void resilientRouteRebaseAndGapBridging() {
+    using namespace graf::windows;
+    TimelineLimits limits;
+    limits.allowRouteRebase = true;
+    // 1. Symmetric 1.5s gap bridging on BOTH mic and systemRender.
+    {
+        FakeAec aec;
+        RecordingAudioTimeline timeline(aec, limits);
+        assert(timeline.push(batch(AudioSource::systemRender, 0, 480, 0.2F)));
+        assert(timeline.push(batch(AudioSource::microphone, 0, 480, 0.4F)));
+        assert(timeline.push(AudioBatch{AudioSource::systemRender, 48'000, 1, 480 + 72'000, 1, 1, false, std::vector<float>(480, 0.2F), 480}));
+        assert(timeline.push(AudioBatch{AudioSource::microphone, 48'000, 1, 480 + 72'000, 1, 1, false, std::vector<float>(480, 0.4F), 480}));
+        // Exact 2.0s (96,000) boundary on mic.
+        assert(timeline.push(AudioBatch{AudioSource::systemRender, 48'000, 1, 960 + 72'000 + 96'000, 1, 1, false, std::vector<float>(480, 0.2F), 960}));
+        assert(timeline.push(AudioBatch{AudioSource::microphone, 48'000, 1, 960 + 72'000 + 96'000, 1, 1, false, std::vector<float>(480, 0.4F), 960}));
+        assert(timeline.close());
+        const auto frames = timeline.takeFrames();
+        assert(frames.size() == (960 + 72'000 + 96'000 + 480) / 480);
+    }
+    // 2. Gap > 2.0s (96,001) still fails clockDiscontinuity even with rebase enabled.
+    {
+        FakeAec aec;
+        RecordingAudioTimeline timeline(aec, limits);
+        assert(timeline.push(batch(AudioSource::systemRender, 0, 480, 0.2F)));
+        assert(timeline.push(batch(AudioSource::microphone, 0, 480, 0.4F)));
+        assert(!timeline.push(AudioBatch{AudioSource::microphone, 48'000, 1, 480 + 96'001, 1, 1, false, std::vector<float>(480, 0.4F), 480}));
+        assert(timeline.fault() == TimelineFault::clockDiscontinuity);
+    }
+    // 3. Route change (routeGeneration++, discontinuity=true, channel change, offset reset) rebases cleanly.
+    {
+        FakeAec aec;
+        RecordingAudioTimeline timeline(aec, limits);
+        assert(timeline.push(batch(AudioSource::systemRender, 0, 480, 0.2F)));
+        assert(timeline.push(batch(AudioSource::microphone, 0, 480, 0.4F)));
+        AudioBatch switchedSystem{AudioSource::systemRender, 48'000, 2, 480, 1, 2, true, std::vector<float>(960, 0.1F), 0};
+        AudioBatch switchedMic{AudioSource::microphone, 48'000, 1, 480, 1, 2, true, std::vector<float>(480, 0.3F), 0};
+        assert(timeline.push(std::move(switchedSystem)));
+        assert(timeline.push(std::move(switchedMic)));
+        assert(timeline.close());
+        const auto frames = timeline.takeFrames();
+        assert(frames.size() == 2);
+    }
+    // 4. Selected mic loss before common alignment still lets systemRender continue cleanly.
+    {
+        FakeAec aec;
+        RecordingAudioTimeline timeline(aec, limits);
+        assert(timeline.push(batch(AudioSource::systemRender, 960, 960, 0.3F)));
+        assert(timeline.endMicrophone());
+        assert(timeline.close());
+        const auto frames = timeline.takeFrames();
+        assert(frames.size() == 2 && frames[0].ptsFrames == 960 && frames[0].microphone[0] == 0.0F);
+    }
+}
 } // namespace
 
 int main() {
@@ -509,6 +563,7 @@ int main() {
     closesWithoutPadding();
     privacyPauseNeverRestoresPending();
     admissionSuppressionKeepsValidationAndClockGaps();
+    resilientRouteRebaseAndGapBridging();
     FakeAec aec;
     RecordingAudioTimeline timeline(aec);
     AudioBatch system{AudioSource::systemRender, 48'000, 1, 0, 1, 1, false, std::vector<float>(480, 0.25F)};

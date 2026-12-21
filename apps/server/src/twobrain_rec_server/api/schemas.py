@@ -987,6 +987,7 @@ class CreateMeetingRequest(BaseModel):
     media_scribe_source_mode: Literal["single_wav_v1"] = "single_wav_v1"
     title: Annotated[SafeClientText, Field(max_length=500)] | None = None
     title_source: DesktopMeetingTitleSource | None = None
+    file_stem: Annotated[SafeClientText, Field(min_length=1, max_length=200)] | None = None
     calendar_match_attempt_id: UUID | None = None
     started_at: datetime | None = None
     ended_at: datetime | None = None
