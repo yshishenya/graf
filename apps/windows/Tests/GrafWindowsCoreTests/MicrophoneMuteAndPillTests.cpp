@@ -24,6 +24,8 @@ public:
     std::map<std::string, float> volumes{{"win-mic-1", 0.75F}};
     std::map<std::string, bool> supportsVolume{{"win-mic-1", true}, {"win-mic-2", true}};
     bool lockExternalMute = false;
+    bool failSetMuted = false;
+    bool failSetVolume = false;
     std::vector<std::pair<std::string, bool>> setMutedCalls;
     std::vector<std::pair<std::string, float>> setVolumeCalls;
     int stopObservingCalls = 0;
@@ -41,7 +43,7 @@ public:
 
     bool setMuted(bool value, const std::string& deviceId) override {
         setMutedCalls.emplace_back(deviceId, value);
-        if (!supportsMute[deviceId]) return false;
+        if (!supportsMute[deviceId] || failSetMuted) return false;
         if (!value && lockExternalMute) return true;
         muted[deviceId] = value;
         return true;
@@ -55,7 +57,7 @@ public:
 
     bool setVolume(float volume, const std::string& deviceId) override {
         setVolumeCalls.emplace_back(deviceId, volume);
-        if (!supportsVolume[deviceId]) return false;
+        if (!supportsVolume[deviceId] || failSetVolume) return false;
         volumes[deviceId] = volume;
         return true;
     }
@@ -303,6 +305,71 @@ void testFloatingPillLayout() {
     assert(!FloatingPillLayout::shouldShow(SessionState::finalizing, false));
 }
 
+void testReviewRegressions() {
+    // 1. При ошибке возврата снимок владения и журнал восстановления сохраняются.
+    {
+        FakeMuteBackend backend;
+        InMemoryRecoveryStore store;
+        SystemMicrophoneMuteController controller(backend, store);
+        controller.beginMonitoring("win-mic-1");
+        const auto applied = controller.applyMute("win-mic-1", MicrophoneMuteOrigin::userControl);
+        assert(applied.outcome == SystemMicrophoneMuteApplyOutcome::mutedSystemAndRecording);
+
+        backend.failSetMuted = true;
+        assert(!controller.restoreForResume("win-mic-1", MicrophoneMuteOrigin::userControl));
+        assert(controller.ownedSnapshot().has_value());
+        assert(store.saved.has_value());
+
+        controller.restoreIfOwned();
+        assert(controller.ownedSnapshot().has_value());
+        assert(store.saved.has_value());
+
+        assert(!controller.recoverIfNeeded());
+        assert(controller.ownedSnapshot().has_value());
+        assert(store.saved.has_value());
+
+        backend.failSetMuted = false;
+        assert(controller.recoverIfNeeded());
+        assert(!controller.ownedSnapshot().has_value());
+        assert(!store.saved.has_value());
+    }
+
+    // 2. Отказ при повторном обнулении громкости сразу сообщает о конфликте.
+    {
+        FakeMuteBackend backend;
+        backend.supportsMute["win-mic-1"] = false;
+        backend.volumes["win-mic-1"] = 0.75F;
+        InMemoryRecoveryStore store;
+        SystemMicrophoneMuteController controller(backend, store);
+        int conflicts = 0;
+        controller.onExternalUnmuteConflict = [&] { ++conflicts; };
+
+        controller.beginMonitoring("win-mic-1");
+        const auto applied = controller.applyMute("win-mic-1", MicrophoneMuteOrigin::userControl);
+        assert(applied.method == SystemMicrophoneMuteMethod::volumeFallback);
+
+        backend.failSetVolume = true;
+        controller.handleExternalEvent({SystemMicrophoneExternalEventKind::volumeRaisedWhileMuted, 0.8F, {}});
+        assert(conflicts == 1);
+        assert(controller.activeScope() == MicrophoneMuteScope::externalUnmuteConflict);
+    }
+
+    // 3. Внешне обнулённая громкость без поддержки Mute не даёт ложноположительного resume.
+    {
+        FakeMuteBackend backend;
+        backend.supportsMute["win-mic-1"] = false;
+        backend.volumes["win-mic-1"] = 0.0F;
+        InMemoryRecoveryStore store;
+        SystemMicrophoneMuteController controller(backend, store);
+
+        controller.beginMonitoring("win-mic-1");
+        const auto applied = controller.applyMute("win-mic-1", MicrophoneMuteOrigin::userControl);
+        assert(applied.outcome == SystemMicrophoneMuteApplyOutcome::alreadyMutedExternally);
+        assert(!controller.ownedSnapshot().has_value());
+        assert(!controller.restoreForResume("win-mic-1", MicrophoneMuteOrigin::userControl));
+    }
+}
+
 } // namespace
 
 int main() {
@@ -311,5 +378,6 @@ int main() {
     testOwnershipAndRecoveryAndFailClosed();
     testGlobalHotkey();
     testFloatingPillLayout();
+    testReviewRegressions();
     return 0;
 }

@@ -354,6 +354,8 @@ struct FloatingRecordingPill::Impl {
                 WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
                 stopRect.left, stopRect.top, stopRect.right - stopRect.left, stopRect.bottom - stopRect.top,
                 window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kCtrlStopButton)), instance, nullptr);
+            wireButton(micButton);
+            wireButton(stopButton);
             setupTooltip();
         }
         if (!calloutWindow) {
@@ -898,6 +900,60 @@ struct FloatingRecordingPill::Impl {
         }
         if (self && message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
         return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+
+    static constexpr wchar_t kPillButtonProcProp[] = L"GrafPillButtonProc";
+
+    static void wireButton(HWND child) noexcept {
+        if (!child) return;
+        const auto old = GetWindowLongPtrW(child, GWLP_WNDPROC);
+        if (!SetPropW(child, kPillButtonProcProp, reinterpret_cast<HANDLE>(old))) return;
+        SetLastError(ERROR_SUCCESS);
+        (void)SetWindowLongPtrW(child, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&Impl::buttonProc));
+    }
+
+    static LRESULT CALLBACK buttonProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+        const auto old = reinterpret_cast<WNDPROC>(GetPropW(hwnd, kPillButtonProcProp));
+        if (message == WM_GETDLGCODE) return DLGC_WANTALLKEYS;
+        const auto parent = GetParent(hwnd);
+        auto* self = parent ? reinterpret_cast<Impl*>(GetWindowLongPtrW(parent, GWLP_USERDATA)) : nullptr;
+        if (message == WM_KEYDOWN) {
+            if (wParam == VK_TAB && parent) {
+                const bool previous = GetKeyState(VK_SHIFT) < 0;
+                if (HWND next = GetNextDlgTabItem(parent, hwnd, previous ? TRUE : FALSE)) {
+                    SetFocus(next);
+                }
+                return 0;
+            }
+            if (wParam == VK_RETURN || wParam == VK_SPACE) {
+                SendMessageW(hwnd, BM_CLICK, 0, 0);
+                return 0;
+            }
+            if (wParam == VK_ESCAPE && parent) {
+                if (self) self->focusedButton = 0;
+                SetFocus(parent);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                InvalidateRect(parent, nullptr, FALSE);
+                return 0;
+            }
+        }
+        if (message == WM_KEYUP && (wParam == VK_RETURN || wParam == VK_SPACE)) return 0;
+        if (message == WM_SETFOCUS && self) {
+            const int id = GetDlgCtrlID(hwnd);
+            self->focusedButton = id == kCtrlMicButton ? 1 : (id == kCtrlStopButton ? 2 : 0);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        if (message == WM_KILLFOCUS && self) {
+            const auto next = reinterpret_cast<HWND>(wParam);
+            if (next != self->micButton && next != self->stopButton) {
+                self->focusedButton = 0;
+            }
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        if (message == WM_NCDESTROY) {
+            RemovePropW(hwnd, kPillButtonProcProp);
+        }
+        return old ? CallWindowProcW(old, hwnd, message, wParam, lParam) : DefWindowProcW(hwnd, message, wParam, lParam);
     }
 
     static LRESULT CALLBACK pillWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {

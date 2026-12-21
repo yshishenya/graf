@@ -6,11 +6,15 @@ import TwoBrainRecShared
 private final class FakeMuteBackend: SystemMicrophoneMuteBackend, @unchecked Sendable {
     var defaultUID: String? = "mic-1"
     var mutedByDevice: [String: Bool] = [:]
+    var channelMutedByDevice: [String: [UInt32: Bool]] = [:]
     var supportsMuteByDevice: [String: Bool] = ["mic-1": true, "mic-2": true]
     var volumesByDevice: [String: [UInt32: Float]] = ["mic-1": [1: 0.72, 2: 0.48]]
     var supportsVolumeByDevice: [String: Bool] = ["mic-1": true, "mic-2": true]
     var muteElementsToReturn: [UInt32] = [0]
     var lockExternalMute = false
+    var failSetMuted = false
+    var failSetChannelMuted = false
+    var failSetUniformVolume = false
     var setMutedCalls: [(device: String, muted: Bool)] = []
     var setChannelVolumesCalls: [(device: String, volumes: [UInt32: Float])] = []
     var setUniformVolumeCalls: [(device: String, volume: Float)] = []
@@ -21,14 +25,33 @@ private final class FakeMuteBackend: SystemMicrophoneMuteBackend, @unchecked Sen
 
     func readMuted(deviceUID: String) -> Bool? {
         guard supportsMuteByDevice[deviceUID] == true else { return nil }
+        if let channels = channelMutedByDevice[deviceUID], !channels.isEmpty {
+            return channels.values.allSatisfy { $0 }
+        }
         return mutedByDevice[deviceUID] ?? false
+    }
+
+    func readChannelMuted(deviceUID: String) -> [UInt32: Bool] {
+        guard supportsMuteByDevice[deviceUID] == true else { return [:] }
+        return channelMutedByDevice[deviceUID] ?? [:]
+    }
+
+    func setChannelMuted(_ mutedByElement: [UInt32: Bool], deviceUID: String) -> Bool {
+        guard supportsMuteByDevice[deviceUID] == true, !failSetChannelMuted else { return false }
+        channelMutedByDevice[deviceUID] = mutedByElement
+        mutedByDevice[deviceUID] = mutedByElement.values.allSatisfy { $0 }
+        return true
     }
 
     func setMuted(_ muted: Bool, deviceUID: String, elements: [UInt32]?) -> [UInt32]? {
         setMutedCalls.append((deviceUID, muted))
-        guard supportsMuteByDevice[deviceUID] == true else { return nil }
+        guard supportsMuteByDevice[deviceUID] == true, !failSetMuted else { return nil }
         if !muted && lockExternalMute {
             return muteElementsToReturn
+        }
+        if var channels = channelMutedByDevice[deviceUID], !channels.isEmpty {
+            for key in channels.keys { channels[key] = muted }
+            channelMutedByDevice[deviceUID] = channels
         }
         mutedByDevice[deviceUID] = muted
         return elements ?? muteElementsToReturn
@@ -48,7 +71,7 @@ private final class FakeMuteBackend: SystemMicrophoneMuteBackend, @unchecked Sen
 
     func setUniformVolume(_ volume: Float, deviceUID: String, preferredElements: [UInt32]?) -> [UInt32]? {
         setUniformVolumeCalls.append((deviceUID, volume))
-        guard supportsVolumeByDevice[deviceUID] == true else { return nil }
+        guard supportsVolumeByDevice[deviceUID] == true, !failSetUniformVolume else { return nil }
         let elems = preferredElements ?? Array((volumesByDevice[deviceUID] ?? [:]).keys.sorted())
         guard !elems.isEmpty else { return nil }
         var updated = volumesByDevice[deviceUID] ?? [:]
@@ -415,5 +438,86 @@ struct SystemMicrophoneMuteAndPillTests {
         #expect(!FloatingRecordingPillLayout.shouldShowPill(sessionState: .stopping, hiddenForSession: false))
         #expect(!FloatingRecordingPillLayout.shouldShowPill(sessionState: .finalized, hiddenForSession: false))
         #expect(!FloatingRecordingPillLayout.shouldShowPill(sessionState: nil, hiddenForSession: false))
+    }
+
+    @Test func perChannelMutePreservesOriginallyMutedChannelsAndLegacySnapshotDecodes() throws {
+        let backend = FakeMuteBackend()
+        backend.channelMutedByDevice["mic-1"] = [1: true, 2: false]
+        backend.muteElementsToReturn = [1, 2]
+        let store = InMemoryRecoveryStore()
+        let controller = SystemMicrophoneMuteController(backend: backend, recoveryStore: store)
+
+        controller.beginMonitoring(selectedDeviceUID: "mic-1")
+        let result = controller.applyMute(selectedDeviceUID: "mic-1", origin: .userControl)
+        #expect(result == .mutedSystemAndRecording(method: .muteProperty))
+        #expect(backend.channelMutedByDevice["mic-1"] == [1: true, 2: true])
+        #expect(store.saved?.previousChannelMuted == [1: true, 2: false])
+
+        #expect(controller.restoreForResume(selectedDeviceUID: "mic-1", origin: .userControl))
+        #expect(backend.channelMutedByDevice["mic-1"] == [1: true, 2: false])
+
+        // Старый журнал без previousChannelMuted продолжает декодироваться (Swift кодирует [UInt32: Float] как массив).
+        let legacyJSON = #"{"deviceUID":"mic-1","method":"muteProperty","previousMuted":false,"previousChannelVolumes":[],"channelElements":[0],"appliedAt":0}"#
+        let decoded = try JSONDecoder().decode(SystemMicrophoneMuteSnapshot.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.previousChannelMuted.isEmpty)
+    }
+
+    @Test func retainsSnapshotAndRecoveryWhenRestoreFails() {
+        let backend = FakeMuteBackend()
+        let store = InMemoryRecoveryStore()
+        let controller = SystemMicrophoneMuteController(backend: backend, recoveryStore: store)
+
+        controller.beginMonitoring(selectedDeviceUID: "mic-1")
+        _ = controller.applyMute(selectedDeviceUID: "mic-1", origin: .userControl)
+        backend.failSetMuted = true
+
+        #expect(!controller.restoreForResume(selectedDeviceUID: "mic-1", origin: .userControl))
+        #expect(controller.ownedSnapshot != nil)
+        #expect(store.saved != nil)
+
+        controller.restoreIfOwned(reason: "stop")
+        #expect(controller.ownedSnapshot != nil)
+        #expect(store.saved != nil)
+
+        #expect(!controller.recoverIfNeeded())
+        #expect(controller.ownedSnapshot != nil)
+        #expect(store.saved != nil)
+
+        backend.failSetMuted = false
+        #expect(controller.recoverIfNeeded())
+        #expect(controller.ownedSnapshot == nil)
+        #expect(store.saved == nil)
+    }
+
+    @Test func volumeReassertionFailureImmediatelyReportsConflict() {
+        let backend = FakeMuteBackend()
+        backend.supportsMuteByDevice["mic-1"] = false
+        backend.volumesByDevice["mic-1"] = [1: 0.7]
+        let store = InMemoryRecoveryStore()
+        let controller = SystemMicrophoneMuteController(backend: backend, recoveryStore: store)
+        var conflicts = 0
+        controller.onExternalUnmuteConflict = { conflicts += 1 }
+
+        controller.beginMonitoring(selectedDeviceUID: "mic-1")
+        let result = controller.applyMute(selectedDeviceUID: "mic-1", origin: .userControl)
+        #expect(result == .mutedSystemAndRecording(method: .volumeFallback))
+
+        backend.failSetUniformVolume = true
+        controller.handleExternalEvent(.volumeRaisedWhileMuted(volume: 0.75))
+        #expect(conflicts == 1)
+        #expect(controller.activeScope == .externalUnmuteConflict)
+    }
+
+    @Test func resumeWithExternallyZeroedVolumeReturnsFalse() {
+        let backend = FakeMuteBackend()
+        backend.supportsMuteByDevice["mic-1"] = false
+        backend.volumesByDevice["mic-1"] = [1: 0.0]
+        let store = InMemoryRecoveryStore()
+        let controller = SystemMicrophoneMuteController(backend: backend, recoveryStore: store)
+
+        controller.beginMonitoring(selectedDeviceUID: "mic-1")
+        #expect(controller.applyMute(selectedDeviceUID: "mic-1", origin: .userControl) == .alreadyMutedExternally)
+        #expect(controller.ownedSnapshot == nil)
+        #expect(!controller.restoreForResume(selectedDeviceUID: "mic-1", origin: .userControl))
     }
 }

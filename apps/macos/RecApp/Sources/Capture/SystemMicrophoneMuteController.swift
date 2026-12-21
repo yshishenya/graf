@@ -37,15 +37,28 @@ public struct SystemMicrophoneMuteSnapshot: Codable, Equatable, Sendable {
     public let deviceUID: String
     public let method: SystemMicrophoneMuteMethod
     public let previousMuted: Bool
+    /// Исходное состояние флага Mute по каналам (например `[1: true, 2: false]`).
+    public let previousChannelMuted: [UInt32: Bool]
     /// Исходная громкость по каналам (например `element -> 0.85`). Сохраняет баланс каналов при возврате.
     public let previousChannelVolumes: [UInt32: Float]
     public let channelElements: [UInt32]
     public let appliedAt: Date
 
+    private enum CodingKeys: String, CodingKey {
+        case deviceUID
+        case method
+        case previousMuted
+        case previousChannelMuted
+        case previousChannelVolumes
+        case channelElements
+        case appliedAt
+    }
+
     public init(
         deviceUID: String,
         method: SystemMicrophoneMuteMethod,
         previousMuted: Bool,
+        previousChannelMuted: [UInt32: Bool] = [:],
         previousChannelVolumes: [UInt32: Float] = [:],
         channelElements: [UInt32],
         appliedAt: Date = Date()
@@ -53,9 +66,21 @@ public struct SystemMicrophoneMuteSnapshot: Codable, Equatable, Sendable {
         self.deviceUID = deviceUID
         self.method = method
         self.previousMuted = previousMuted
+        self.previousChannelMuted = previousChannelMuted
         self.previousChannelVolumes = previousChannelVolumes
         self.channelElements = channelElements
         self.appliedAt = appliedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        deviceUID = try container.decode(String.self, forKey: .deviceUID)
+        method = try container.decode(SystemMicrophoneMuteMethod.self, forKey: .method)
+        previousMuted = try container.decode(Bool.self, forKey: .previousMuted)
+        previousChannelMuted = try container.decodeIfPresent([UInt32: Bool].self, forKey: .previousChannelMuted) ?? [:]
+        previousChannelVolumes = try container.decodeIfPresent([UInt32: Float].self, forKey: .previousChannelVolumes) ?? [:]
+        channelElements = try container.decode([UInt32].self, forKey: .channelElements)
+        appliedAt = try container.decode(Date.self, forKey: .appliedAt)
     }
 }
 
@@ -114,6 +139,10 @@ public protocol SystemMicrophoneMuteBackend: AnyObject, Sendable {
     func defaultInputDeviceUID() -> String?
     /// Текущее состояние флага mute на входном устройстве (`nil`, если устройство его не поддерживает).
     func readMuted(deviceUID: String) -> Bool?
+    /// Исходное состояние флага mute по каждому поддерживаемому каналу.
+    func readChannelMuted(deviceUID: String) -> [UInt32: Bool]
+    /// Восстанавливает индивидуальные флаги mute по каналам.
+    func setChannelMuted(_ mutedByElement: [UInt32: Bool], deviceUID: String) -> Bool
     /// Устанавливает флаг mute на входном устройстве. Возвращает список изменённых элементов (`0` или `1...N`) либо `nil` при отказе.
     func setMuted(_ muted: Bool, deviceUID: String, elements: [UInt32]?) -> [UInt32]?
     /// Текущая громкость по каналам (`[element: scalar]`), либо пустой словарь, если свойство недоступно.
@@ -131,6 +160,11 @@ public protocol SystemMicrophoneMuteBackend: AnyObject, Sendable {
     func stopObserving()
 }
 
+public extension SystemMicrophoneMuteBackend {
+    func readChannelMuted(deviceUID: String) -> [UInt32: Bool] { [:] }
+    func setChannelMuted(_ mutedByElement: [UInt32: Bool], deviceUID: String) -> Bool { false }
+}
+
 #if canImport(CoreAudio)
 public final class CoreAudioMicrophoneMuteBackend: SystemMicrophoneMuteBackend, @unchecked Sendable {
     private let lock = NSLock()
@@ -139,8 +173,11 @@ public final class CoreAudioMicrophoneMuteBackend: SystemMicrophoneMuteBackend, 
     private var observedDeviceUID: String?
     private var observedFollowsDefault = false
     private var observedVolume = false
-    private var observedAddresses: [AudioObjectPropertyAddress] = []
-    private var deviceListenerBlock: AudioObjectPropertyListenerBlock?
+    private var lastObservedMuted: Bool?
+    private var observedMuteAddresses: [AudioObjectPropertyAddress] = []
+    private var observedVolumeAddresses: [AudioObjectPropertyAddress] = []
+    private var muteListenerBlock: AudioObjectPropertyListenerBlock?
+    private var volumeListenerBlock: AudioObjectPropertyListenerBlock?
     private var defaultListenerBlock: AudioObjectPropertyListenerBlock?
     private var handler: (@Sendable (SystemMicrophoneExternalEvent) -> Void)?
 
@@ -177,6 +214,55 @@ public final class CoreAudioMicrophoneMuteBackend: SystemMicrophoneMuteBackend, 
         return anyRead ? allMuted : nil
     }
 
+    public func readChannelMuted(deviceUID: String) -> [UInt32: Bool] {
+        guard let deviceID = deviceID(forUID: deviceUID) else { return [:] }
+        var result: [UInt32: Bool] = [:]
+        for element in readableMuteElements(for: deviceID) {
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyMute,
+                mScope: kAudioObjectPropertyScopeInput,
+                mElement: element
+            )
+            var value: UInt32 = 0
+            var size = UInt32(MemoryLayout<UInt32>.size)
+            if AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &value) == noErr {
+                result[element] = value != 0
+            }
+        }
+        return result
+    }
+
+    public func setChannelMuted(_ mutedByElement: [UInt32: Bool], deviceUID: String) -> Bool {
+        guard let deviceID = deviceID(forUID: deviceUID), !mutedByElement.isEmpty else { return false }
+        var allSucceeded = true
+        for (element, isMuted) in mutedByElement {
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyMute,
+                mScope: kAudioObjectPropertyScopeInput,
+                mElement: element
+            )
+            var settable: DarwinBoolean = false
+            guard AudioObjectHasProperty(deviceID, &address),
+                  AudioObjectIsPropertySettable(deviceID, &address, &settable) == noErr,
+                  settable.boolValue else {
+                allSucceeded = false
+                continue
+            }
+            var flag: UInt32 = isMuted ? 1 : 0
+            if AudioObjectSetPropertyData(
+                deviceID,
+                &address,
+                0,
+                nil,
+                UInt32(MemoryLayout<UInt32>.size),
+                &flag
+            ) != noErr {
+                allSucceeded = false
+            }
+        }
+        return allSucceeded
+    }
+
     public func setMuted(_ muted: Bool, deviceUID: String, elements: [UInt32]?) -> [UInt32]? {
         guard let deviceID = deviceID(forUID: deviceUID) else { return nil }
         let targets: [UInt32]
@@ -187,6 +273,7 @@ public final class CoreAudioMicrophoneMuteBackend: SystemMicrophoneMuteBackend, 
             targets = resolved
         }
         guard !targets.isEmpty else { return nil }
+        let previousValues = readChannelMuted(deviceUID: deviceUID)
         var flag: UInt32 = muted ? 1 : 0
         var updated: [UInt32] = []
         for element in targets {
@@ -199,7 +286,7 @@ public final class CoreAudioMicrophoneMuteBackend: SystemMicrophoneMuteBackend, 
             guard AudioObjectHasProperty(deviceID, &address),
                   AudioObjectIsPropertySettable(deviceID, &address, &settable) == noErr,
                   settable.boolValue else {
-                revertMutedElements(updated, to: !muted, on: deviceID)
+                revertMutedElements(updated, previous: previousValues, fallback: !muted, on: deviceID)
                 return nil
             }
             let status = AudioObjectSetPropertyData(
@@ -213,16 +300,16 @@ public final class CoreAudioMicrophoneMuteBackend: SystemMicrophoneMuteBackend, 
             if status == noErr {
                 updated.append(element)
             } else {
-                revertMutedElements(updated, to: !muted, on: deviceID)
+                revertMutedElements(updated, previous: previousValues, fallback: !muted, on: deviceID)
                 return nil
             }
         }
         return updated.count == targets.count ? updated : nil
     }
 
-    private func revertMutedElements(_ elements: [UInt32], to muted: Bool, on deviceID: AudioObjectID) {
-        var flag: UInt32 = muted ? 1 : 0
+    private func revertMutedElements(_ elements: [UInt32], previous: [UInt32: Bool], fallback: Bool, on deviceID: AudioObjectID) {
         for element in elements {
+            var flag: UInt32 = (previous[element] ?? fallback) ? 1 : 0
             var address = AudioObjectPropertyAddress(
                 mSelector: kAudioDevicePropertyMute,
                 mScope: kAudioObjectPropertyScopeInput,
@@ -358,33 +445,42 @@ public final class CoreAudioMicrophoneMuteBackend: SystemMicrophoneMuteBackend, 
         self.observedDeviceUID = deviceUID
         self.observedFollowsDefault = followDefaultInput
         self.observedVolume = observeVolume
+        self.lastObservedMuted = readMuted(deviceUID: deviceUID)
 
         if let deviceID = deviceID(forUID: deviceUID) {
             observedDeviceID = deviceID
-            var addresses: [AudioObjectPropertyAddress] = []
-            for element in readableMuteElements(for: deviceID) {
-                addresses.append(AudioObjectPropertyAddress(
+            let muteAddresses = readableMuteElements(for: deviceID).map { element in
+                AudioObjectPropertyAddress(
                     mSelector: kAudioDevicePropertyMute,
                     mScope: kAudioObjectPropertyScopeInput,
                     mElement: element
-                ))
+                )
+            }
+            let muteBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                self?.handleMutePropertyChanged()
+            }
+            muteListenerBlock = muteBlock
+            for var address in muteAddresses {
+                if AudioObjectAddPropertyListenerBlock(deviceID, &address, listenerQueue, muteBlock) == noErr {
+                    observedMuteAddresses.append(address)
+                }
             }
             if observeVolume {
-                for element in settableVolumeElements(for: deviceID) {
-                    addresses.append(AudioObjectPropertyAddress(
+                let volumeAddresses = settableVolumeElements(for: deviceID).map { element in
+                    AudioObjectPropertyAddress(
                         mSelector: kAudioDevicePropertyVolumeScalar,
                         mScope: kAudioObjectPropertyScopeInput,
                         mElement: element
-                    ))
+                    )
                 }
-            }
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                self?.handleDevicePropertyChanged()
-            }
-            deviceListenerBlock = block
-            for var address in addresses {
-                if AudioObjectAddPropertyListenerBlock(deviceID, &address, listenerQueue, block) == noErr {
-                    observedAddresses.append(address)
+                let volumeBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                    self?.handleVolumePropertyChanged()
+                }
+                volumeListenerBlock = volumeBlock
+                for var address in volumeAddresses {
+                    if AudioObjectAddPropertyListenerBlock(deviceID, &address, listenerQueue, volumeBlock) == noErr {
+                        observedVolumeAddresses.append(address)
+                    }
                 }
             }
         }
@@ -412,23 +508,33 @@ public final class CoreAudioMicrophoneMuteBackend: SystemMicrophoneMuteBackend, 
     public func stopObserving() {
         lock.lock()
         let deviceID = observedDeviceID
-        let addresses = observedAddresses
-        let devBlock = deviceListenerBlock
+        let muteAddresses = observedMuteAddresses
+        let volumeAddresses = observedVolumeAddresses
+        let muteBlock = muteListenerBlock
+        let volumeBlock = volumeListenerBlock
         let defBlock = defaultListenerBlock
         let hadDefault = observedFollowsDefault
         observedDeviceID = kAudioObjectUnknown
         observedDeviceUID = nil
-        observedAddresses = []
+        observedMuteAddresses = []
+        observedVolumeAddresses = []
         observedFollowsDefault = false
         observedVolume = false
-        deviceListenerBlock = nil
+        lastObservedMuted = nil
+        muteListenerBlock = nil
+        volumeListenerBlock = nil
         defaultListenerBlock = nil
         handler = nil
         lock.unlock()
 
-        if deviceID != kAudioObjectUnknown, let devBlock {
-            for var address in addresses {
-                _ = AudioObjectRemovePropertyListenerBlock(deviceID, &address, listenerQueue, devBlock)
+        if deviceID != kAudioObjectUnknown, let muteBlock {
+            for var address in muteAddresses {
+                _ = AudioObjectRemovePropertyListenerBlock(deviceID, &address, listenerQueue, muteBlock)
+            }
+        }
+        if deviceID != kAudioObjectUnknown, let volumeBlock {
+            for var address in volumeAddresses {
+                _ = AudioObjectRemovePropertyListenerBlock(deviceID, &address, listenerQueue, volumeBlock)
             }
         }
         if hadDefault, let defBlock {
@@ -446,21 +552,32 @@ public final class CoreAudioMicrophoneMuteBackend: SystemMicrophoneMuteBackend, 
         }
     }
 
-    private func handleDevicePropertyChanged() {
+    private func handleMutePropertyChanged() {
+        lock.lock()
+        let uid = observedDeviceUID
+        let callback = handler
+        lock.unlock()
+        guard let uid, let callback, let isMuted = readMuted(deviceUID: uid) else { return }
+        lock.lock()
+        if lastObservedMuted == isMuted {
+            lock.unlock()
+            return
+        }
+        lastObservedMuted = isMuted
+        lock.unlock()
+        callback(isMuted ? .muted : .unmuted)
+    }
+
+    private func handleVolumePropertyChanged() {
         lock.lock()
         let uid = observedDeviceUID
         let shouldCheckVolume = observedVolume
         let callback = handler
         lock.unlock()
-        guard let uid, let callback else { return }
-        if let isMuted = readMuted(deviceUID: uid) {
-            callback(isMuted ? .muted : .unmuted)
-        }
-        if shouldCheckVolume {
-            let volumes = readChannelVolumes(deviceUID: uid)
-            if let maxVolume = volumes.values.max(), maxVolume > 0.01 {
-                callback(.volumeRaisedWhileMuted(volume: maxVolume))
-            }
+        guard let uid, let callback, shouldCheckVolume else { return }
+        let volumes = readChannelVolumes(deviceUID: uid)
+        if let maxVolume = volumes.values.max(), maxVolume > 0.01 {
+            callback(.volumeRaisedWhileMuted(volume: maxVolume))
         }
     }
 
@@ -710,9 +827,11 @@ public final class SystemMicrophoneMuteController {
     public func recoverIfNeeded() -> Bool {
         guard let snapshot = recoveryStore.loadSnapshot() else { return false }
         let restored = restoreSnapshot(snapshot, onlyIfStillMuted: true)
-        recoveryStore.clearSnapshot()
-        if ownedSnapshot == snapshot {
-            ownedSnapshot = nil
+        if restored {
+            recoveryStore.clearSnapshot()
+            if ownedSnapshot == snapshot {
+                ownedSnapshot = nil
+            }
         }
         onLog?("mic_os_mute.crash_recovered", "method=\(snapshot.method.rawValue) restored=\(restored)")
         return restored
@@ -776,7 +895,9 @@ public final class SystemMicrophoneMuteController {
 
         // Если микрофон уже выключен пользователем в системе — не забираем владение,
         // чтобы на выходе из записи не включить чужой аппаратный Mute.
-        if backend.readMuted(deviceUID: targetUID) == true {
+        let previousChannelMuted = backend.readChannelMuted(deviceUID: targetUID)
+        if backend.readMuted(deviceUID: targetUID) == true ||
+           (!previousChannelMuted.isEmpty && previousChannelMuted.values.allSatisfy({ $0 })) {
             ownedSnapshot = nil
             activeScope = .externalSystem
             onLog?("mic_os_mute.already_muted_externally", "method=mute_property")
@@ -788,6 +909,7 @@ public final class SystemMicrophoneMuteController {
             deviceUID: targetUID,
             method: .muteProperty,
             previousMuted: false,
+            previousChannelMuted: previousChannelMuted,
             channelElements: [],
             appliedAt: now()
         )
@@ -799,6 +921,7 @@ public final class SystemMicrophoneMuteController {
                 deviceUID: targetUID,
                 method: .muteProperty,
                 previousMuted: false,
+                previousChannelMuted: previousChannelMuted,
                 channelElements: updatedElements,
                 appliedAt: now()
             )
@@ -879,10 +1002,12 @@ public final class SystemMicrophoneMuteController {
         if let snapshot = ownedSnapshot {
             let method = snapshot.method
             let restored = restoreSnapshot(snapshot, onlyIfStillMuted: false)
-            ownedSnapshot = nil
-            recoveryStore.clearSnapshot()
-            if recordingSessionActive, method == .volumeFallback, let uid = monitoringDeviceUID {
-                startBackendObservation(deviceUID: uid, followDefaultInput: monitoringFollowsDefault, observeVolume: false)
+            if restored {
+                ownedSnapshot = nil
+                recoveryStore.clearSnapshot()
+                if recordingSessionActive, method == .volumeFallback, let uid = monitoringDeviceUID {
+                    startBackendObservation(deviceUID: uid, followDefaultInput: monitoringFollowsDefault, observeVolume: false)
+                }
             }
             onLog?("mic_os_mute.restored", "reason=resume restored=\(restored)")
             return restored
@@ -898,6 +1023,11 @@ public final class SystemMicrophoneMuteController {
                 onLog?("mic_os_mute.external_unmute_attempt", "unmuted=\(unmuted)")
                 return unmuted
             }
+            let volumes = backend.readChannelVolumes(deviceUID: targetUID)
+            if !volumes.isEmpty && volumes.values.allSatisfy({ $0 <= 0.001 }) {
+                onLog?("mic_os_mute.external_zero_volume_on_resume", "unmuted=false")
+                return false
+            }
         }
         return true
     }
@@ -906,8 +1036,10 @@ public final class SystemMicrophoneMuteController {
     public func restoreIfOwned(reason: String) {
         guard let snapshot = ownedSnapshot else { return }
         let restored = restoreSnapshot(snapshot, onlyIfStillMuted: false)
-        ownedSnapshot = nil
-        recoveryStore.clearSnapshot()
+        if restored {
+            ownedSnapshot = nil
+            recoveryStore.clearSnapshot()
+        }
         onLog?("mic_os_mute.restored", "reason=\(reason) restored=\(restored)")
     }
 
@@ -964,8 +1096,14 @@ public final class SystemMicrophoneMuteController {
             if agcReassertTimestamps.count < Self.maxAgcReassertionsPerWindow {
                 agcReassertTimestamps.append(currentTime)
                 markSelfMutation(.volumeZero)
-                _ = backend.setUniformVolume(0.0, deviceUID: snapshot.deviceUID, preferredElements: snapshot.channelElements)
-                onLog?("mic_os_mute.agc_reasserted", "count=\(agcReassertTimestamps.count)")
+                let updated = backend.setUniformVolume(0.0, deviceUID: snapshot.deviceUID, preferredElements: snapshot.channelElements)
+                if updated == nil {
+                    activeScope = .externalUnmuteConflict
+                    onLog?("mic_os_mute.external_unmute_conflict", "method=volume_fallback_reassert_failed")
+                    onExternalUnmuteConflict?()
+                } else {
+                    onLog?("mic_os_mute.agc_reasserted", "count=\(agcReassertTimestamps.count)")
+                }
             } else {
                 activeScope = .externalUnmuteConflict
                 onLog?("mic_os_mute.external_unmute_conflict", "method=volume_fallback")
@@ -986,6 +1124,9 @@ public final class SystemMicrophoneMuteController {
         case .muteProperty:
             if onlyIfStillMuted, backend.readMuted(deviceUID: snapshot.deviceUID) != true {
                 return true
+            }
+            if !snapshot.previousChannelMuted.isEmpty {
+                return backend.setChannelMuted(snapshot.previousChannelMuted, deviceUID: snapshot.deviceUID)
             }
             let elements = snapshot.channelElements.isEmpty ? nil : snapshot.channelElements
             return backend.setMuted(snapshot.previousMuted, deviceUID: snapshot.deviceUID, elements: elements) != nil

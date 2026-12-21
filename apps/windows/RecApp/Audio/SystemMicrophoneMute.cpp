@@ -37,9 +37,11 @@ bool SystemMicrophoneMuteController::recoverIfNeeded() {
     const auto snapshot = recoveryStore_.load();
     if (!snapshot) return false;
     const bool restored = restoreSnapshot(*snapshot, true);
-    recoveryStore_.clear();
-    if (ownedSnapshot_ && *ownedSnapshot_ == *snapshot) {
-        ownedSnapshot_.reset();
+    if (restored) {
+        recoveryStore_.clear();
+        if (ownedSnapshot_ && *ownedSnapshot_ == *snapshot) {
+            ownedSnapshot_.reset();
+        }
     }
     return restored;
 }
@@ -179,8 +181,10 @@ bool SystemMicrophoneMuteController::restoreForResume(
     if (ownedSnapshot_) {
         const auto snapshot = *ownedSnapshot_;
         const bool restored = restoreSnapshot(snapshot, false);
-        ownedSnapshot_.reset();
-        recoveryStore_.clear();
+        if (restored) {
+            ownedSnapshot_.reset();
+            recoveryStore_.clear();
+        }
         return restored;
     }
 
@@ -193,6 +197,10 @@ bool SystemMicrophoneMuteController::restoreForResume(
                 const auto after = backend_.readMuted(targetId);
                 return !after.has_value() || !*after;
             }
+            const auto volume = backend_.readVolume(targetId);
+            if (volume.has_value() && std::isfinite(*volume) && *volume <= 0.001F) {
+                return false;
+            }
         }
     }
     return true;
@@ -201,9 +209,10 @@ bool SystemMicrophoneMuteController::restoreForResume(
 void SystemMicrophoneMuteController::restoreIfOwned() {
     if (!ownedSnapshot_) return;
     const auto snapshot = *ownedSnapshot_;
-    (void)restoreSnapshot(snapshot, false);
-    ownedSnapshot_.reset();
-    recoveryStore_.clear();
+    if (restoreSnapshot(snapshot, false)) {
+        ownedSnapshot_.reset();
+        recoveryStore_.clear();
+    }
 }
 
 void SystemMicrophoneMuteController::handleExternalEvent(const SystemMicrophoneExternalEvent& event) {
@@ -253,7 +262,10 @@ void SystemMicrophoneMuteController::handleExternalEvent(const SystemMicrophoneE
             agcReassertTimes_.end());
         if (agcReassertTimes_.size() < kMaxAgcReassertions) {
             agcReassertTimes_.push_back(now);
-            (void)backend_.setVolume(0.0F, ownedSnapshot_->deviceId);
+            if (!backend_.setVolume(0.0F, ownedSnapshot_->deviceId)) {
+                activeScope_ = MicrophoneMuteScope::externalUnmuteConflict;
+                if (onExternalUnmuteConflict) onExternalUnmuteConflict();
+            }
         } else {
             activeScope_ = MicrophoneMuteScope::externalUnmuteConflict;
             if (onExternalUnmuteConflict) onExternalUnmuteConflict();
@@ -480,13 +492,14 @@ public:
 
     HRESULT STDMETHODCALLTYPE OnNotify(PAUDIO_VOLUME_NOTIFICATION_DATA data) override {
         if (!data) return E_POINTER;
+        std::lock_guard<std::mutex> lock(mutex_);
+        const bool currentMuted = data->bMuted != FALSE;
         if (IsEqualGUID(data->guidEventContext, kGrafMuteEventContextGuid)) {
+            lastMuted_ = currentMuted;
             return S_OK;
         }
-        std::lock_guard<std::mutex> lock(mutex_);
         if (!callback_) return S_OK;
         try {
-            const bool currentMuted = data->bMuted != FALSE;
             if (currentMuted != lastMuted_) {
                 lastMuted_ = currentMuted;
                 callback_({lastMuted_ ? SystemMicrophoneExternalEventKind::muted
@@ -531,8 +544,8 @@ public:
             if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                            IID_PPV_ARGS(&enumerator)))) {
                 Microsoft::WRL::ComPtr<IMMDevice> device;
-                if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eCapture, eCommunications, &device)) ||
-                    SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, &device))) {
+                if (SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, &device)) ||
+                    SUCCEEDED(enumerator->GetDefaultAudioEndpoint(eCapture, eCommunications, &device))) {
                     LPWSTR rawId = nullptr;
                     if (SUCCEEDED(device->GetId(&rawId)) && rawId) {
                         effectiveId = wideToUtf8(rawId);
@@ -540,7 +553,7 @@ public:
                     }
                 }
             }
-            if (effectiveId.empty() && role == eCommunications) {
+            if (effectiveId.empty() && role == eConsole) {
                 effectiveId = wideToUtf8(id);
             }
         }
@@ -575,8 +588,8 @@ public:
             return std::nullopt;
         }
         Microsoft::WRL::ComPtr<IMMDevice> device;
-        if (FAILED(enumerator->GetDefaultAudioEndpoint(eCapture, eCommunications, &device)) &&
-            FAILED(enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, &device))) {
+        if (FAILED(enumerator->GetDefaultAudioEndpoint(eCapture, eConsole, &device)) &&
+            FAILED(enumerator->GetDefaultAudioEndpoint(eCapture, eCommunications, &device))) {
             return std::nullopt;
         }
         LPWSTR rawId = nullptr;
