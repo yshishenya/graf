@@ -300,11 +300,23 @@ class Settings(BaseSettings):
     google_calendar_client_id: str | None = None
     google_calendar_client_secret_file: Path | None = None
     google_calendar_redirect_uri: str | None = None
+    # --- Уведомления владельцу о новых сервисах ВКС и права глобального модератора ---
+    # Путь к файлу с токеном отдельного Telegram-бота (сам токен в .env и git не кладём).
+    # Если не задан — уведомления в Telegram просто отключены.
     meeting_detection_alert_telegram_bot_token_file: Path | None = None
+    # ID чата или личный Telegram ID владельца, куда слать сообщения о новых кандидатах ВКС.
+    # Например, личный ID пользователя или ID рабочей группы вида -100...
     meeting_detection_alert_telegram_chat_id: str | None = None
+    # С какого числа разных установок GRAF слать уведомление о новом домене или программе.
     meeting_detection_alert_min_installations: int = 2
+    # С какой оценки «похожести на звонок» слать уведомление сразу (даже если установок мало).
     meeting_detection_alert_min_score: int = 6
+    # Публичный https://-адрес сервера (например https://rec.2brain.pro).
+    # К нему автоматически добавляется /admin/meeting-detection для кнопки-ссылки в уведомлении.
     meeting_detection_admin_base_url: str | None = None
+    # Список UUID пользователей (внутренних ID аккаунта в таблице user_identities) через запятую.
+    # Только эти аккаунты могут добавлять/выключать сервисы ВКС сразу для ВСЕХ клиентов GRAF.
+    # Если пусто — глобальная модерация выключена (обычные админы компаний её не видят).
     meeting_detection_global_operator_user_ids: str = ""
 
     redact_headers: tuple[str, ...] = (

@@ -12,7 +12,9 @@ from twobrain_rec_server.meeting_detection.redaction import forbidden_content_fi
 
 logger = logging.getLogger(__name__)
 
+# Как долго не слать повторное уведомление об одном и том же кандидате (24 часа).
 ALERT_COOLDOWN = timedelta(hours=24)
+# Максимум уведомлений за один входящий пакет телеметрии, чтобы не заспамить Telegram.
 MAX_ALERTS_PER_BATCH = 3
 
 _KIND_LABELS = {

@@ -6,6 +6,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <objbase.h>
+#include <oleauto.h>
 #include <uiautomation.h>
 #include <wrl/client.h>
 #endif
