@@ -203,6 +203,9 @@
           Condition="'$(DesignTimeBuild)' != 'true' and '$(GrafBridgeHostIncluded)' != 'true'">
     <MSBuild Projects="..\BrowserBridgeHost\GrafBrowserBridgeHost.vcxproj"
              Targets="Build"
+             Properties="Configuration=$(Configuration);Platform=$(Platform)" />
+    <MSBuild Projects="..\BrowserBridgeHost\GrafBrowserBridgeHost.vcxproj"
+             Targets="GetTargetPath"
              Properties="Configuration=$(Configuration);Platform=$(Platform)">
       <Output TaskParameter="TargetOutputs" PropertyName="GrafBridgeHostBinary" />
     </MSBuild>
