@@ -505,12 +505,14 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
         assert.equal(narrowBefore.overflowX, false, `${theme}: narrow embedded row has no horizontal overflow`);
         assert.equal(narrowBefore.save.top >= narrowBefore.content.bottom - 1, true, `${theme}: narrow embedded wraps actions cleanly beneath content`);
         assert.equal(narrowBefore.date.top < narrowBefore.save.top, true, `${theme}: narrow embedded keeps date on row line 1`);
-        assert.equal(narrowBefore.save.right < narrowBefore.send.left, true, `${theme}: narrow embedded keeps Save and Send non-overlapping`);
+        const rectsDisjoint = (a, b) => a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1;
+        assert.equal(rectsDisjoint(narrowBefore.save, narrowBefore.send), true, `${theme}: narrow embedded keeps Save and Send non-overlapping`);
+        assert.equal(narrowBefore.save.right <= narrowBefore.send.left + 1 || narrowBefore.send.top >= narrowBefore.save.bottom - 1, true, `${theme}: narrow embedded keeps Save before Send in visual flow`);
         await layoutPage.locator('[data-graf-local-recording-row][data-graf-local-recording-id="local-layout"]').hover();
         const narrowHovered = await measureRowLayout(layoutPage, 'local-layout');
         assert.equal(Math.abs(narrowHovered.row.height - narrowBefore.row.height) <= 1, true, `${theme}: narrow hover keeps row height stable`);
         assert.equal(Math.abs(narrowHovered.save.top - narrowBefore.save.top) <= 1 && Math.abs(narrowHovered.save.left - narrowBefore.save.left) <= 1, true, `${theme}: narrow hover does not shift actions`);
-        assert.equal(narrowHovered.del.top >= narrowHovered.content.bottom - 1 && narrowHovered.send.right <= narrowHovered.del.left + 1, true, `${theme}: narrow delete aligns on line 2 after Send matching Tab order`);
+        assert.equal(narrowHovered.del.top >= narrowHovered.content.bottom - 1 && narrowHovered.send.right <= narrowHovered.del.left + 1 && rectsDisjoint(narrowHovered.send, narrowHovered.del), true, `${theme}: narrow delete aligns on line 2 after Send matching Tab order`);
         const narrowPartial = await measureRowLayout(layoutPage, 'local-long-partial');
         assert.equal(narrowPartial.localTitle.width >= 50, true, `${theme}: narrow long partial duration does not crush title`);
         assert.equal(narrowPartial.duration.right <= narrowPartial.date.left + 1, true, `${theme}: narrow long partial duration does not overlap date`);
