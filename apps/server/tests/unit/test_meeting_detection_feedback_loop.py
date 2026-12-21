@@ -10,7 +10,10 @@ from pydantic import ValidationError
 from twobrain_rec_server.admin.queries import AdminWorkspaceContext
 from twobrain_rec_server.api.schemas import MeetingDetectionTelemetryRequest
 from twobrain_rec_server.meeting_detection.alerts import (
+    OwnerAlertConfig,
     build_global_candidate_alert_text,
+    load_owner_alert_config,
+    send_telegram_owner_alert,
     should_alert_candidate,
 )
 from twobrain_rec_server.meeting_detection.candidates import (
@@ -283,3 +286,67 @@ def test_global_operator_gate_and_browser_target_compatibility() -> None:
     )
     assert entry["mode"] == "manual_or_browser_only"
     assert entry["requiredSignals"] == ["browser_metadata", "calendar_or_join_intent"]
+
+
+@pytest.mark.asyncio
+async def test_telegram_alert_proxy_config_and_client(tmp_path, monkeypatch) -> None:
+    token_file = tmp_path / "bot_token"
+    token_file.write_text("123:test-token\n", encoding="utf-8")
+
+    direct_cfg = load_owner_alert_config(
+        SimpleNamespace(
+            meeting_detection_alert_telegram_bot_token_file=token_file,
+            meeting_detection_alert_telegram_chat_id="42",
+            meeting_detection_alert_telegram_proxy_url="   ",
+        )
+    )
+    assert direct_cfg is not None
+    assert direct_cfg.proxy_url is None
+
+    proxy_cfg = load_owner_alert_config(
+        SimpleNamespace(
+            meeting_detection_alert_telegram_bot_token_file=token_file,
+            meeting_detection_alert_telegram_chat_id="42",
+            meeting_detection_alert_telegram_proxy_url="http://172.17.0.1:18081",
+        )
+    )
+    assert proxy_cfg is not None
+    assert proxy_cfg.proxy_url == "http://172.17.0.1:18081"
+
+    invalid_cfg = load_owner_alert_config(
+        SimpleNamespace(
+            meeting_detection_alert_telegram_bot_token_file=token_file,
+            meeting_detection_alert_telegram_chat_id="42",
+            meeting_detection_alert_telegram_proxy_url="socks5://127.0.0.1:1080",
+        )
+    )
+    assert invalid_cfg is None
+
+    captured: list[dict] = []
+
+    class FakeResponse:
+        status_code = 200
+
+    class FakeAsyncClient:
+        def __init__(self, **kwargs):
+            captured.append(kwargs)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def post(self, _url, json):
+            assert json["chat_id"] == "42"
+            return FakeResponse()
+
+    import twobrain_rec_server.meeting_detection.alerts as alerts_mod
+
+    monkeypatch.setattr(alerts_mod.httpx, "AsyncClient", FakeAsyncClient)
+    assert await send_telegram_owner_alert(proxy_cfg, "test") is True
+    assert await send_telegram_owner_alert(
+        OwnerAlertConfig(bot_token="123:t", chat_id="42"), "test"
+    ) is True
+    assert captured[0] == {"timeout": 5.0, "proxy": "http://172.17.0.1:18081"}
+    assert captured[1] == {"timeout": 5.0}

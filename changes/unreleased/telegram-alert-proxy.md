@@ -1,0 +1,1 @@
+- Добавлена необязательная настройка `TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_PROXY_URL` для отправки уведомлений Telegram только через локальный HTTP/HTTPS-прокси (не затрагивая YooKassa, Postal, MediaScribe, LiteLLM и остальные интеграции).
