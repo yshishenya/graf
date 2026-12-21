@@ -1043,25 +1043,37 @@ public final class SystemMicrophoneMuteController {
         onLog?("mic_os_mute.restored", "reason=\(reason) restored=\(restored)")
     }
 
+    /// Переключает наблюдение после принудительного ребинда захвата (например, при отключении
+    /// явно выбранной Bluetooth-гарнитуры) без проверки `monitoringFollowsDefault`.
+    public func handleActiveInputRebound(to newUID: String?, followDefault: Bool) {
+        guard recordingSessionActive else { return }
+        applyInputSwitch(to: newUID, followDefault: followDefault)
+    }
+
+    private func applyInputSwitch(to newUID: String?, followDefault: Bool) {
+        let hadOwnedMute = ownedSnapshot != nil && ownedSnapshot?.deviceUID != newUID
+        if hadOwnedMute {
+            restoreIfOwned(reason: "default_input_changed")
+            activeScope = .recordingOnly
+        }
+        monitoringFollowsDefault = followDefault
+        monitoringDeviceUID = newUID
+        if let newUID {
+            startBackendObservation(deviceUID: newUID, followDefaultInput: followDefault, observeVolume: false)
+        }
+        if hadOwnedMute {
+            onLog?("mic_os_mute.default_input_changed_while_muted", "scope=recording_only")
+            onDefaultInputChangedWhileMuted?(newUID)
+        }
+    }
+
     /// Внутренняя обработка события внешнего изменения (публична для модульных тестов).
     public func handleExternalEvent(_ event: SystemMicrophoneExternalEvent) {
         guard recordingSessionActive else { return }
         switch event {
         case .defaultInputChanged(let newUID):
             guard monitoringFollowsDefault else { return }
-            let hadOwnedMute = ownedSnapshot != nil && ownedSnapshot?.deviceUID != newUID
-            if hadOwnedMute {
-                restoreIfOwned(reason: "default_input_changed")
-                activeScope = .recordingOnly
-            }
-            monitoringDeviceUID = newUID
-            if let newUID {
-                startBackendObservation(deviceUID: newUID, followDefaultInput: true, observeVolume: false)
-            }
-            if hadOwnedMute {
-                onLog?("mic_os_mute.default_input_changed_while_muted", "scope=recording_only")
-                onDefaultInputChangedWhileMuted?(newUID)
-            }
+            applyInputSwitch(to: newUID, followDefault: true)
         case .muted:
             if shouldSuppressSelfEvent(kind: .muted) { return }
             if ownedSnapshot != nil { return }

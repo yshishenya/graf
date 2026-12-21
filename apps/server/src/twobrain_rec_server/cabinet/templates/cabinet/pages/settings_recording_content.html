@@ -33,6 +33,34 @@
       <p class="muted" role="status" aria-live="polite" data-recording-settings-status><span data-platform-copy="Загрузка настроек этого компьютера…">Загрузка настроек этого Mac…</span></p>
       <button type="button" class="button quiet" data-recording-settings-retry hidden>Повторить загрузку</button>
     </section>
+    <section class="settings-section hotkey-settings-section" aria-labelledby="hotkey-settings-title" data-hotkey-settings hidden>
+      <div class="settings-section__heading">
+        <div class="recording-rules-intro">
+          <h2 id="hotkey-settings-title">Горячие клавиши</h2>
+          <p class="muted recording-rules-subtitle">Работают поверх всех окон, даже когда открыто другое приложение.</p>
+        </div>
+      </div>
+      <div class="hotkey-settings-card">
+        <div class="settings-control-row hotkey-settings-row">
+          <span class="settings-control-row__copy">
+            <span class="settings-control-row__title">Выключение микрофона</span>
+            <span class="settings-control-row__description">Мгновенно глушит микрофон и во встрече, и в записи GRAF</span>
+          </span>
+          <div class="hotkey-controls">
+            <button type="button" class="hotkey-recorder" data-hotkey-record aria-label="Изменить сочетание клавиш выключения микрофона" aria-describedby="hotkey-feedback-message">
+              <span class="hotkey-recorder__caps" data-hotkey-caps></span>
+              <span class="hotkey-recorder__hint" data-hotkey-hint hidden>Нажмите клавиши…</span>
+            </button>
+            <button type="button" class="button quiet hotkey-action" data-hotkey-reset hidden>Сбросить</button>
+            <button type="button" class="button quiet hotkey-action" data-hotkey-toggle>Выключить</button>
+          </div>
+        </div>
+        <div class="hotkey-feedback" data-hotkey-feedback data-tone="ok" role="status" aria-live="polite">
+          <span class="hotkey-feedback__icon" aria-hidden="true"></span>
+          <span class="hotkey-feedback__text" id="hotkey-feedback-message" data-hotkey-message></span>
+        </div>
+      </div>
+    </section>
     {% else %}
     <section class="settings-section settings-action-row" aria-labelledby="recording-handoff-title" data-recording-handoff>
       <div class="settings-action-row__copy">

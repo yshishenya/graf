@@ -32,8 +32,15 @@ public enum FloatingRecordingPillLayout {
     public static let defaultEdgeMargin: CGFloat = 16
     public static let snapThreshold: CGFloat = 48
     public static let calloutGap: CGFloat = 10
-    public static let calloutWidth: CGFloat = 248
+    public static let calloutMinWidth: CGFloat = 220
+    public static let calloutMaxWidth: CGFloat = 328
+    public static let calloutMinHeight: CGFloat = 58
+    public static let calloutWidth: CGFloat = 264
     public static let calloutHeight: CGFloat = 58
+    public static let calloutHorizontalPadding: CGFloat = 14
+    public static let calloutVerticalPadding: CGFloat = 10
+    public static let calloutDotLeadingSpace: CGFloat = 18
+    public static let calloutTextSpacing: CGFloat = 3
 
     public static func defaultFrame(in visibleFrame: NSRect) -> NSRect {
         let x = visibleFrame.maxX - pillWidth - defaultEdgeMargin
@@ -61,15 +68,52 @@ public enum FloatingRecordingPillLayout {
         return clampedOrigin(rect.origin, in: visibleFrame)
     }
 
-    public static func calloutFrame(nextTo pillFrame: NSRect, in visibleFrame: NSRect) -> NSRect {
+    public static func calloutSize(
+        title: String,
+        subtitle: String,
+        maxWidth: CGFloat = calloutMaxWidth
+    ) -> NSSize {
+        let chromeWidth = calloutHorizontalPadding + calloutDotLeadingSpace + calloutHorizontalPadding
+        // Оставляем запас под внутренний отступ NSTextFieldCell (~2 pt с каждой стороны).
+        let textCellInset: CGFloat = 4
+        let maxTextWidth = max(120, maxWidth - chromeWidth - textCellInset)
+        let titleFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        let subtitleFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+
+        let titleRect = (title as NSString).boundingRect(
+            with: NSSize(width: maxTextWidth, height: 1_000),
+            options: options,
+            attributes: [.font: titleFont]
+        )
+        let subtitleRect = subtitle.isEmpty ? .zero : (subtitle as NSString).boundingRect(
+            with: NSSize(width: maxTextWidth, height: 1_000),
+            options: options,
+            attributes: [.font: subtitleFont]
+        )
+
+        let widestLine = max(ceil(titleRect.width), ceil(subtitleRect.width))
+        let width = min(maxWidth, max(calloutMinWidth, widestLine + chromeWidth + textCellInset))
+        let textHeight = ceil(titleRect.height) + (subtitle.isEmpty ? 0 : calloutTextSpacing + ceil(subtitleRect.height))
+        let height = max(calloutMinHeight, textHeight + calloutVerticalPadding * 2)
+        return NSSize(width: ceil(width), height: ceil(height))
+    }
+
+    public static func calloutFrame(
+        nextTo pillFrame: NSRect,
+        in visibleFrame: NSRect,
+        size: NSSize = NSSize(width: calloutWidth, height: calloutHeight)
+    ) -> NSRect {
+        let width = min(size.width, max(160, visibleFrame.width - 16))
+        let height = min(size.height, max(44, visibleFrame.height - 16))
         let placeOnLeft = pillFrame.midX >= visibleFrame.midX
         var x = placeOnLeft
-            ? pillFrame.minX - calloutGap - calloutWidth
+            ? pillFrame.minX - calloutGap - width
             : pillFrame.maxX + calloutGap
-        x = min(max(x, visibleFrame.minX + 8), max(visibleFrame.minX + 8, visibleFrame.maxX - calloutWidth - 8))
-        var y = pillFrame.midY - calloutHeight / 2
-        y = min(max(y, visibleFrame.minY + 8), max(visibleFrame.minY + 8, visibleFrame.maxY - calloutHeight - 8))
-        return NSRect(x: round(x), y: round(y), width: calloutWidth, height: calloutHeight)
+        x = min(max(x, visibleFrame.minX + 8), max(visibleFrame.minX + 8, visibleFrame.maxX - width - 8))
+        var y = pillFrame.midY - height / 2
+        y = min(max(y, visibleFrame.minY + 8), max(visibleFrame.minY + 8, visibleFrame.maxY - height - 8))
+        return NSRect(x: round(x), y: round(y), width: round(width), height: round(height))
     }
 
     public static func shouldShowPill(
@@ -109,6 +153,10 @@ public final class FloatingRecordingPillController: NSObject {
     private var hiddenForCurrentSession = false
     private var lastSessionID: String?
     private var lastNoticeSequence: UInt64 = 0
+    private var lastCalloutSize = NSSize(
+        width: FloatingRecordingPillLayout.calloutWidth,
+        height: FloatingRecordingPillLayout.calloutHeight
+    )
     private var canHideForSession = true
 
     public var isVisible: Bool { panel?.isVisible == true }
@@ -324,7 +372,21 @@ public final class FloatingRecordingPillController: NSObject {
 
     private func showCallout(_ notice: FloatingPillNotice) {
         guard let panel, panel.isVisible, let screen = targetScreen(for: panel.frame.origin) else { return }
-        let targetFrame = FloatingRecordingPillLayout.calloutFrame(nextTo: panel.frame, in: screen.visibleFrame)
+        let maxAvailableWidth = max(
+            FloatingRecordingPillLayout.calloutMinWidth,
+            min(FloatingRecordingPillLayout.calloutMaxWidth, screen.visibleFrame.width - 32)
+        )
+        let size = FloatingRecordingPillLayout.calloutSize(
+            title: notice.title,
+            subtitle: notice.subtitle,
+            maxWidth: maxAvailableWidth
+        )
+        lastCalloutSize = size
+        let targetFrame = FloatingRecordingPillLayout.calloutFrame(
+            nextTo: panel.frame,
+            in: screen.visibleFrame,
+            size: size
+        )
         if calloutPanel == nil {
             let popup = FloatingPillPanel(
                 contentRect: targetFrame,
@@ -346,8 +408,10 @@ public final class FloatingRecordingPillController: NSObject {
             calloutPanel = popup
             calloutView = view
         }
+        calloutPanel?.setFrame(targetFrame, display: false)
+        calloutView?.frame = NSRect(origin: .zero, size: targetFrame.size)
         calloutView?.update(notice: notice)
-        calloutPanel?.setFrame(targetFrame, display: true)
+        calloutPanel?.displayIfNeeded()
         calloutPanel?.alphaValue = reduceMotion ? 1 : 0
         calloutPanel?.orderFrontRegardless()
         if !reduceMotion {
@@ -378,7 +442,25 @@ public final class FloatingRecordingPillController: NSObject {
     private func repositionCalloutIfVisible() {
         guard let panel, let calloutPanel, calloutPanel.isVisible,
               let screen = targetScreen(for: panel.frame.origin) else { return }
-        calloutPanel.setFrame(FloatingRecordingPillLayout.calloutFrame(nextTo: panel.frame, in: screen.visibleFrame), display: true)
+        if let notice = currentSnapshot.pillNotice {
+            let maxWidth = min(
+                FloatingRecordingPillLayout.calloutMaxWidth,
+                max(160, screen.visibleFrame.width - 16)
+            )
+            lastCalloutSize = FloatingRecordingPillLayout.calloutSize(
+                title: notice.title,
+                subtitle: notice.subtitle,
+                maxWidth: maxWidth
+            )
+        }
+        calloutPanel.setFrame(
+            FloatingRecordingPillLayout.calloutFrame(
+                nextTo: panel.frame,
+                in: screen.visibleFrame,
+                size: lastCalloutSize
+            ),
+            display: true
+        )
     }
 
     private func makeContextMenu() -> NSMenu {
@@ -486,7 +568,7 @@ private final class FloatingPillPanel: NSPanel {
 @MainActor
 private final class FloatingPillContentView: NSView {
     private let gripView = FloatingGripView()
-    private let statusDot = NSView()
+    private let logoView = GrafPillLogoView()
     private let micButton = PillRoundButton(size: 36)
     private let stopButton = PillRoundButton(size: 30)
     private var trackingArea: NSTrackingArea?
@@ -520,18 +602,17 @@ private final class FloatingPillContentView: NSView {
         layer?.borderWidth = 1
         layer?.masksToBounds = true
 
-        gripView.frame = NSRect(x: 0, y: frame.height - 20, width: frame.width, height: 14)
+        gripView.frame = NSRect(x: 0, y: frame.height - 18, width: frame.width, height: 14)
         gripView.alphaValue = 0.0
         addSubview(gripView)
 
-        statusDot.wantsLayer = true
-        statusDot.layer?.cornerRadius = 4.5
-        statusDot.frame = NSRect(x: (frame.width - 9) / 2, y: frame.height - 34, width: 9, height: 9)
-        statusDot.setAccessibilityElement(true)
-        statusDot.setAccessibilityRole(.staticText)
-        addSubview(statusDot)
+        logoView.wantsLayer = true
+        logoView.frame = NSRect(x: (frame.width - 22) / 2, y: 104, width: 22, height: 22)
+        logoView.setAccessibilityElement(true)
+        logoView.setAccessibilityRole(.image)
+        addSubview(logoView)
 
-        micButton.frame = NSRect(x: (frame.width - 36) / 2, y: 54, width: 36, height: 36)
+        micButton.frame = NSRect(x: (frame.width - 36) / 2, y: 56, width: 36, height: 36)
         micButton.target = self
         micButton.action = #selector(micTapped)
         micButton.setAccessibilityIdentifier("graf.floating-pill.mic-button")
@@ -619,27 +700,27 @@ private final class FloatingPillContentView: NSView {
         } else {
             dotColor = NSColor(srgbRed: 0.922, green: 0.227, blue: 0.255, alpha: 1) // #EB3A41
         }
-        statusDot.layer?.backgroundColor = dotColor.cgColor
+        logoView.tintColor = dotColor
         let statusDescription = isPaused
-            ? "Идет запись · микрофон выключен · \(elapsedText)"
-            : (isDegraded ? "Запись с ограничением · \(elapsedText)" : (isStarting ? "Начинаем запись…" : "Идет запись · \(elapsedText)"))
-        statusDot.toolTip = statusDescription
-        statusDot.setAccessibilityLabel(statusDescription)
+            ? "GRAF · запись, микрофон выключен · \(elapsedText)"
+            : (isDegraded ? "GRAF · запись с ограничением · \(elapsedText)" : (isStarting ? "GRAF · запуск записи…" : "GRAF · идет запись · \(elapsedText)"))
+        logoView.toolTip = statusDescription
+        logoView.setAccessibilityLabel(statusDescription)
         self.toolTip = "\(statusDescription). Правая кнопка — меню."
 
         let shouldPulse = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && (state == .active || isPaused || isDegraded)
         if shouldPulse && !pulseInstalled {
             let pulse = CABasicAnimation(keyPath: "opacity")
             pulse.fromValue = 1.0
-            pulse.toValue = 0.45
+            pulse.toValue = 0.36
             pulse.duration = 0.9
             pulse.autoreverses = true
             pulse.repeatCount = .infinity
             pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            statusDot.layer?.add(pulse, forKey: "grafPillPulse")
+            logoView.layer?.add(pulse, forKey: "grafPillPulse")
             pulseInstalled = true
         } else if !shouldPulse && pulseInstalled {
-            statusDot.layer?.removeAnimation(forKey: "grafPillPulse")
+            logoView.layer?.removeAnimation(forKey: "grafPillPulse")
             pulseInstalled = false
         }
 
@@ -657,10 +738,10 @@ private final class FloatingPillContentView: NSView {
                 borderColor: isConflict ? .white : nil
             )
             let micTooltip = isConflict
-                ? "Микрофон включён вне GRAF, но в записи всё ещё пауза. Нажмите, чтобы включить запись микрофона\(hotkeyHint)."
+                ? "Включён вне GRAF · нажмите для записи\(hotkeyHint)"
                 : isPartial
-                    ? "Микрофон выключен только в записи GRAF. Выключите его во встрече вручную\(hotkeyHint)."
-                    : "Микрофон выключен везде: и во встрече, и в записи. Нажмите, чтобы включить\(hotkeyHint)."
+                    ? "Выключен только в записи\(hotkeyHint)"
+                    : "Включить микрофон\(hotkeyHint)"
             micButton.toolTip = micTooltip
             micButton.setAccessibilityLabel(SystemAudioStatusLabels.resumeButtonTitle)
             micButton.setAccessibilityHelp(micTooltip)
@@ -680,7 +761,7 @@ private final class FloatingPillContentView: NSView {
                 iconColor: isDark ? .white : NSColor(srgbRed: 0.110, green: 0.122, blue: 0.125, alpha: 1),
                 borderColor: nil
             )
-            let micTooltip = "Выключить микрофон везде: и во встрече, и в записи\(hotkeyHint)"
+            let micTooltip = "Выключить микрофон везде\(hotkeyHint)"
             micButton.toolTip = micTooltip
             micButton.setAccessibilityLabel(SystemAudioStatusLabels.pauseButtonTitle)
             micButton.setAccessibilityHelp(micTooltip)
@@ -724,6 +805,40 @@ private final class FloatingPillContentView: NSView {
 
     @objc private func micTapped() { onToggleMicrophone() }
     @objc private func stopTapped() { onStopRecording() }
+}
+
+/// Узнаваемый логотип GRAF (phi-кольцо из строки состояния `CalendarTrayController.statusIcon`)
+/// с точкой записи внутри — сразу отличает плавающую кнопку GRAF от других программ.
+private final class GrafPillLogoView: NSView {
+    var tintColor: NSColor = NSColor(srgbRed: 0.922, green: 0.227, blue: 0.255, alpha: 1) {
+        didSet { needsDisplay = true }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let scaleX = bounds.width / 22.0
+        let scaleY = bounds.height / 22.0
+        let context = NSGraphicsContext.current?.cgContext
+        context?.saveGState()
+        context?.scaleBy(x: scaleX, y: scaleY)
+
+        tintColor.setFill()
+        tintColor.setStroke()
+
+        let ring = NSBezierPath(ovalIn: NSRect(x: 3, y: 3, width: 16, height: 16))
+        ring.lineWidth = 1.9
+        ring.stroke()
+
+        for rect in [NSRect(x: 10, y: 0.5, width: 2, height: 3.5),
+                     NSRect(x: 10, y: 18, width: 2, height: 3.5)] {
+            NSBezierPath(roundedRect: rect, xRadius: 0.7, yRadius: 0.7).fill()
+        }
+
+        NSBezierPath(ovalIn: NSRect(x: 8, y: 8, width: 6, height: 6)).fill()
+        context?.restoreGState()
+    }
 }
 
 private final class FloatingGripView: NSView {
@@ -791,13 +906,17 @@ private final class FloatingPillCalloutView: NSView {
         addSubview(dotView)
 
         titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.frame = NSRect(x: 30, y: 29, width: frame.width - 42, height: 18)
+        titleLabel.lineBreakMode = .byWordWrapping
+        titleLabel.maximumNumberOfLines = 0
+        titleLabel.usesSingleLineMode = false
+        titleLabel.cell?.wraps = true
         addSubview(titleLabel)
 
-        subtitleLabel.font = .systemFont(ofSize: 11, weight: .regular)
-        subtitleLabel.lineBreakMode = .byTruncatingTail
-        subtitleLabel.frame = NSRect(x: 30, y: 11, width: frame.width - 42, height: 16)
+        subtitleLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
+        subtitleLabel.lineBreakMode = .byWordWrapping
+        subtitleLabel.maximumNumberOfLines = 0
+        subtitleLabel.usesSingleLineMode = false
+        subtitleLabel.cell?.wraps = true
         addSubview(subtitleLabel)
 
         applyTheme()
@@ -811,6 +930,47 @@ private final class FloatingPillCalloutView: NSView {
         applyTheme()
     }
 
+    override func layout() {
+        super.layout()
+        let padX = FloatingRecordingPillLayout.calloutHorizontalPadding
+        let padY = FloatingRecordingPillLayout.calloutVerticalPadding
+        let textX = padX + FloatingRecordingPillLayout.calloutDotLeadingSpace
+        let textWidth = max(60, bounds.width - textX - padX)
+        let measureWidth = max(40, textWidth - 4)
+        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+
+        let titleHeight = ceil((titleLabel.stringValue as NSString).boundingRect(
+            with: NSSize(width: measureWidth, height: 1_000),
+            options: options,
+            attributes: [.font: titleLabel.font ?? NSFont.systemFont(ofSize: 13, weight: .semibold)]
+        ).height)
+        let hasSubtitle = !subtitleLabel.stringValue.isEmpty
+        let subtitleHeight = hasSubtitle ? ceil((subtitleLabel.stringValue as NSString).boundingRect(
+            with: NSSize(width: measureWidth, height: 1_000),
+            options: options,
+            attributes: [.font: subtitleLabel.font ?? NSFont.systemFont(ofSize: 11.5, weight: .regular)]
+        ).height) : 0
+
+        let spacing = hasSubtitle ? FloatingRecordingPillLayout.calloutTextSpacing : 0
+        let totalTextHeight = titleHeight + spacing + subtitleHeight
+        let startY = max(padY, (bounds.height - totalTextHeight) / 2)
+
+        subtitleLabel.isHidden = !hasSubtitle
+        subtitleLabel.frame = NSRect(x: textX, y: startY, width: textWidth, height: subtitleHeight)
+        titleLabel.frame = NSRect(
+            x: textX,
+            y: startY + subtitleHeight + spacing,
+            width: textWidth,
+            height: titleHeight
+        )
+        dotView.frame = NSRect(
+            x: padX,
+            y: titleLabel.frame.maxY - 12.5,
+            width: 9,
+            height: 9
+        )
+    }
+
     func update(notice: FloatingPillNotice) {
         titleLabel.stringValue = notice.title
         subtitleLabel.stringValue = notice.subtitle
@@ -822,6 +982,8 @@ private final class FloatingPillCalloutView: NSView {
         case .unmuted:
             dotView.layer?.backgroundColor = NSColor(srgbRed: 0.184, green: 0.788, blue: 0.651, alpha: 1).cgColor
         }
+        needsLayout = true
+        layoutSubtreeIfNeeded()
         applyTheme()
     }
 
