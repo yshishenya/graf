@@ -7102,6 +7102,14 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
   white-space: nowrap;
   padding-right: 2px;
 }
+.local-recording-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 @media (hover: hover) and (pointer: fine) {
   .meeting-row .row-delete-form {
     display: none;
@@ -7114,6 +7122,29 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
   .meeting-row:has(.row-delete):focus-within .row-delete-form {
     display: grid;
     width: 28px;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  /* Keep local actions anchored in flow when hover reveals the delete button over the date slot. */
+  .meeting-row.cabinet-row.is-local-recording .row-delete-form {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: grid;
+    width: 32px;
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .meeting-row.cabinet-row.is-local-recording:has(.row-delete):hover .meeting-date,
+  .meeting-row.cabinet-row.is-local-recording:has(.row-delete):focus-within .meeting-date {
+    display: block;
+    visibility: hidden;
+  }
+  .meeting-row.cabinet-row.is-local-recording:has(.row-delete):hover .row-delete-form,
+  .meeting-row.cabinet-row.is-local-recording:has(.row-delete):focus-within .row-delete-form {
+    visibility: visible;
     opacity: 1;
     pointer-events: auto;
   }
@@ -7133,6 +7164,19 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
     grid-area: auto;
     opacity: 1;
   }
+  .meeting-row.cabinet-row.is-local-recording:not(:has(.row-check)) > .row-leading {
+    width: 24px;
+    flex-basis: 24px;
+    grid-template-columns: 24px;
+  }
+  .meeting-row.cabinet-row.is-local-recording:not(:has(.row-check)) > .row-leading > .row-select-hit {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .meeting-row.cabinet-row.is-local-recording .upload-activity-action {
+    min-height: 36px;
+  }
 }
 @media (max-width: 720px) {
   .meeting-row.cabinet-row {
@@ -7141,12 +7185,107 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
     min-height: 48px;
     padding: 10px 6px;
   }
+  .meeting-row.cabinet-row.is-local-recording {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    column-gap: 10px;
+    row-gap: 8px;
+  }
+  .meeting-row.cabinet-row.is-local-recording > .row-leading {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
+  }
+  .meeting-row.cabinet-row.is-local-recording > .meeting-content {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .meeting-row.cabinet-row.is-local-recording .meeting-heading {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .meeting-row.cabinet-row.is-local-recording .meeting-title {
+    flex: 0 1 auto;
+    min-width: min(100%, 80px);
+    max-width: 100%;
+  }
+  .meeting-row.cabinet-row.is-local-recording .meeting-duration {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .meeting-row.cabinet-row.is-local-recording > .meeting-date {
+    grid-column: 3;
+    grid-row: 1;
+    align-self: center;
+    padding: 0 2px 0 0;
+    text-align: right;
+  }
+  .meeting-row.cabinet-row.is-local-recording > .local-recording-actions {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    justify-content: flex-start;
+  }
+  .meeting-row.cabinet-row.is-local-recording:has(.row-delete):has(.local-recording-actions) > .local-recording-actions {
+    padding-right: 40px;
+  }
+  .meeting-row.cabinet-row.is-local-recording > .row-delete-form {
+    grid-column: 3;
+    grid-row: 2;
+    justify-self: end;
+    align-self: center;
+    position: static;
+    transform: none;
+    width: 32px;
+  }
+  .meeting-row.cabinet-row.is-local-recording:not(:has(.local-recording-actions)) > .row-delete-form {
+    grid-row: 1;
+  }
   .calendar-home-upcoming__row {
     grid-template-columns: 36px minmax(0, 1fr);
   }
   .calendar-home-upcoming__actions,
   .calendar-home-upcoming .calendar-series {
     grid-column: 2 / -1;
+  }
+}
+@media (max-width: 720px) and (hover: hover) and (pointer: fine) {
+  .meeting-row.cabinet-row.is-local-recording .row-delete-form {
+    display: grid;
+    width: 32px;
+    position: static;
+    transform: none;
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .meeting-row.cabinet-row.is-local-recording:has(.local-recording-actions):has(.row-delete):hover .meeting-date,
+  .meeting-row.cabinet-row.is-local-recording:has(.local-recording-actions):has(.row-delete):focus-within .meeting-date {
+    display: block;
+    visibility: visible;
+  }
+  .meeting-row.cabinet-row.is-local-recording:not(:has(.local-recording-actions)):has(.row-delete):hover .meeting-date,
+  .meeting-row.cabinet-row.is-local-recording:not(:has(.local-recording-actions)):has(.row-delete):focus-within .meeting-date {
+    display: block;
+    visibility: hidden;
+  }
+  .meeting-row.cabinet-row.is-local-recording:has(.row-delete):hover .row-delete-form,
+  .meeting-row.cabinet-row.is-local-recording:has(.row-delete):focus-within .row-delete-form {
+    visibility: visible;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@media (max-width: 720px) and (hover: none), (max-width: 720px) and (pointer: coarse) {
+  .meeting-row.cabinet-row.is-local-recording:not(:has(.local-recording-actions)):has(.row-delete) > .meeting-date {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    justify-self: start;
+    text-align: left;
+    padding-left: 0;
   }
 }
 

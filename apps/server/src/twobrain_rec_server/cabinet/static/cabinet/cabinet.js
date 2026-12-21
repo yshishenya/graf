@@ -383,10 +383,13 @@
       const savedDuration = localRecordingDurationLabel(item.durationSeconds);
       row.dataset.sortDuration = savedDuration ? String(item.durationSeconds) : "";
 
+      const leading = document.createElement("span");
+      leading.className = "row-leading";
       const selection = document.createElement("label");
       selection.className = "row-select-hit";
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
+      if (item.canDelete) checkbox.className = "row-check";
       checkbox.dataset.meetingSelect = "";
       checkbox.disabled = !item.canDelete;
       checkbox.checked = selectedMeetingIds.has(`local:${item.id}`);
@@ -397,6 +400,7 @@
       icon.dataset.mediaKind = "recording";
       icon.setAttribute("aria-hidden", "true");
       icon.innerHTML = '<svg class="ui-icon" data-icon="audio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"></path><path d="M16 9a5 5 0 0 1 0 6"></path><path d="M19.364 18.364a9 9 0 0 0 0-12.728"></path></svg>';
+      leading.append(selection, icon);
       const content = document.createElement("div");
       content.className = "meeting-content";
       const heading = document.createElement("span");
@@ -418,7 +422,7 @@
       const duration = document.createElement("span");
       duration.className = "meeting-duration muted";
       const sessionDuration = localRecordingDurationLabel(item.sessionDurationSeconds);
-      duration.textContent = item.showsPartialDuration && savedDuration && sessionDuration
+      duration.textContent = item.showsPartialDuration && savedDuration && sessionDuration && savedDuration !== sessionDuration
         ? `Сохранено ${savedDuration} из ${sessionDuration}`
         : savedDuration || "Длительность неизвестна";
       heading.append(title, duration);
@@ -426,8 +430,8 @@
       meta.className = "row-meta";
       meta.textContent = item.status;
       content.append(heading, meta);
-      const actions = document.createElement("span");
-      actions.className = "row-delete-form upload-activity-actions";
+      const actions = document.createElement("div");
+      actions.className = "local-recording-actions";
       if (supportsSave) {
         const save = document.createElement("button");
         save.className = "button quiet upload-activity-action";
@@ -448,7 +452,10 @@
         send.dataset.grafLocalRecordingId = item.id;
         actions.append(send);
       }
+      let deleteSlot = null;
       if (item.canDelete) {
+        deleteSlot = document.createElement("span");
+        deleteSlot.className = "row-delete-form";
         const remove = document.createElement("button");
         remove.className = "row-delete icon-button";
         remove.type = "button";
@@ -456,19 +463,23 @@
         remove.setAttribute("aria-label", `Удалить локальную запись ${displayTitle}`);
         remove.dataset.rowDelete = "";
         remove.dataset.grafLocalRecordingId = item.id;
-        actions.append(remove);
+        deleteSlot.append(remove);
       }
       const time = document.createElement("time");
       time.className = "meeting-date";
       time.id = `graf-local-time-${item.id}`;
-      const primaryActionControl = supportsLegacyOpen ? title : actions.querySelector('[data-graf-local-recording-action="save"]');
+      const primaryActionControl = supportsLegacyOpen ? title : actions.querySelector('[data-graf-local-recording-action="save"], [data-graf-local-recording-action="send"]');
       if (primaryActionControl) primaryActionControl.setAttribute("aria-describedby", time.id);
       const timeValue = meetingListSort().startsWith("updated") ? item.updatedAt : item.startedAt;
       if (timeValue && Number.isFinite(Date.parse(timeValue))) time.dateTime = timeValue;
       time.textContent = timeValue && Number.isFinite(Date.parse(timeValue))
         ? `${meetingListSort().startsWith("updated") ? "Обновлено " : ""}${localRecordingDateLabel(timeValue)}`
         : localRecordingDateLabel(timeValue);
-      row.append(selection, icon, content, actions, time);
+      const rowChildren = [leading, content];
+      if (actions.childElementCount) rowChildren.push(actions);
+      if (deleteSlot) rowChildren.push(deleteSlot);
+      rowChildren.push(time);
+      row.append(...rowChildren);
       // Compare the complete rendered output, including localized dates and sort
       // context, while ignoring transient selection/focus mutations on the live row.
       const markup = row.outerHTML;
