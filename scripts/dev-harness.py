@@ -1851,8 +1851,6 @@ class GrafLocalAdapter:
             return "fail"
 
     def build(self, manifest: Dict[str, Any], *, allow_schema_recovery: bool = False) -> Dict[str, str]:
-        self._assert_supported()
-        self._assert_source_matches_checkout(manifest)
         recovery_journal = None
         if allow_schema_recovery:
             recovery_journal = _read_schema_transition(self.state)
@@ -1865,6 +1863,8 @@ class GrafLocalAdapter:
             )
         else:
             _assert_no_ordinary_operation(self.state)
+        self._assert_supported()
+        self._assert_source_matches_checkout(manifest)
         env = self._env(manifest, pin_images=False)
         self._compose_config(env)
         _run_command(
@@ -3685,7 +3685,12 @@ def operation_build(args: argparse.Namespace) -> Dict[str, Any]:
             }
         adapter_info: Dict[str, str] = {"mode": "metadata-only"}
         if getattr(args, "live", False) and not args.dry_run:
-            adapter_info = GrafLocalAdapter(_repo_root(), root).build(manifest, allow_schema_recovery=for_schema_recovery)
+            adapter = GrafLocalAdapter(_repo_root(), root)
+            adapter_info = (
+                adapter.build(manifest, allow_schema_recovery=True)
+                if for_schema_recovery
+                else adapter.build(manifest)
+            )
             _validate_manifest(manifest)
             if recovery_journal is not None:
                 _assert_schema_recovery_target(root, recovery_journal, manifest, require_stateful_digests=True, require_distinct_manifest=True)
