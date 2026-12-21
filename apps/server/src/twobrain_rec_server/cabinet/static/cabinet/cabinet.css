@@ -11307,6 +11307,10 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 .hotkey-settings-section {
   display: grid;
   gap: 12px;
+  margin-bottom: 12px;
+}
+.hotkey-settings-section[hidden] {
+  display: none;
 }
 .hotkey-settings-card {
   display: grid;
