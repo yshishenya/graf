@@ -492,3 +492,254 @@ def test_live_publication_failure_requires_recovery(monkeypatch, tmp_path):
 def test_live_rollback_rejects_isolated_state_directory(tmp_path):
     with pytest.raises(dev_harness.HarnessError, match="repository-global"):
         run("rollback", tmp_path, manifest_id=None, dry_run=False, live=True)
+
+
+def _write_schema_transition_fixture(tmp_path: Path, *, phase: str = "writers_may_have_started"):
+    prev = build(tmp_path, "1" * 40)
+    prev["migration_head"] = "0118_old"
+    target = build(tmp_path, "2" * 40)
+    target["migration_head"] = "0119_new"
+    hex_chars = {"database": "a", "storage": "b", "temporal": "c"}
+    for item in (prev, target):
+        for comp, ch in hex_chars.items():
+            item["components"][comp]["digest"] = f"sha256:{ch * 64}"
+    journal = {
+        "schema_version": "dev-schema-transition.v1",
+        "operation_id": "upgrade-100",
+        "phase": phase,
+        "previous": prev,
+        "target": target,
+        "previous_checkout": str(tmp_path / "prev"),
+        "target_checkout": str(tmp_path / "target"),
+        "previous_runtime": {},
+        "volumes": {"graf-dev-postgres-data": {}, "graf-dev-minio-data": {}},
+        "migration_path": ["0119_new"],
+        "app_was_running": False,
+        "controller_pid": 1,
+        "controller_start": "token",
+        "snapshots": {},
+    }
+    journal_path = tmp_path / "schema-transition.json"
+    journal_path.write_text(json.dumps(journal), encoding="utf-8")
+    os.chmod(journal_path, 0o600)
+    (tmp_path / "rollback-required.json").write_text(
+        json.dumps({
+            "schema_version": "dev-rollback-required.v1",
+            "status": "rollback_required",
+            "manifest_id": target["manifest_id"],
+            "source_sha": target["source_sha"],
+            "checked_at": "2026-12-21T00:00:00Z",
+        }),
+        encoding="utf-8",
+    )
+    return prev, target, journal_path
+
+
+def test_build_for_schema_recovery_allows_same_head_only_in_forward_phase(tmp_path, monkeypatch):
+    prev, target, journal_path = _write_schema_transition_fixture(tmp_path, phase="writers_may_have_started")
+    active = dict(prev, status="active")
+    (tmp_path / "manifests" / f"{prev['manifest_id']}.json").write_text(json.dumps(active), encoding="utf-8")
+    (tmp_path / "active-manifest.json").write_text(
+        json.dumps({"schema_version": "dev-active-pointer.v1", "manifest_id": prev["manifest_id"], "runtime_mode": "live", "updated_at": "2026-12-21T00:00:00Z"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(dev_harness, "_resolve_migration_head", lambda _root: "0119_new")
+    replacement_sha = "3" * 40
+    # Regular build stays blocked during an unfinished schema transition.
+    with pytest.raises(dev_harness.HarnessError, match="unfinished schema transition"):
+        run("build", tmp_path, sha=replacement_sha, feature_id="216", operator="test",
+            migration_head="0119_new", dry_run=True)
+    # Explicit --migration-head mismatch with checkout Alembic head is rejected.
+    with pytest.raises(dev_harness.HarnessError, match="checkout Alembic head"):
+        run("build", tmp_path, sha=replacement_sha, feature_id="216", operator="test",
+            migration_head="0120_other", dry_run=True, for_schema_recovery=True)
+    # Different migration head from transition target is rejected even if checkout matches.
+    monkeypatch.setattr(dev_harness, "_resolve_migration_head", lambda _root: "0120_other")
+    with pytest.raises(dev_harness.HarnessError, match="same migration_head"):
+        run("build", tmp_path, sha=replacement_sha, feature_id="216", operator="test",
+            migration_head="0120_other", dry_run=True, for_schema_recovery=True)
+    monkeypatch.setattr(dev_harness, "_resolve_migration_head", lambda _root: "0119_new")
+    # Same SHA as the broken target is rejected.
+    with pytest.raises(dev_harness.HarnessError, match="must differ"):
+        run("build", tmp_path, sha=target["source_sha"], feature_id="216", operator="test",
+            migration_head="0119_new", dry_run=True, for_schema_recovery=True)
+    # Same head with a new SHA succeeds in dry-run.
+    ok = run("build", tmp_path, sha=replacement_sha, feature_id="216", operator="test",
+             migration_head="0119_new", dry_run=True, for_schema_recovery=True)
+    assert ok["manifest"]["migration_head"] == "0119_new"
+    assert ok["manifest"]["parent_manifest_id"] == prev["manifest_id"]
+    # Non-forward phases stay blocked.
+    journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    journal["phase"] = "migrating"
+    journal_path.write_text(json.dumps(journal), encoding="utf-8")
+    with pytest.raises(dev_harness.HarnessError, match="writers_may_have_started"):
+        run("build", tmp_path, sha=replacement_sha, feature_id="216", operator="test",
+            migration_head="0119_new", dry_run=True, for_schema_recovery=True)
+
+
+def test_build_for_schema_recovery_rejects_stateful_image_change_same_second_bypass_and_receipt(tmp_path, monkeypatch):
+    prev, _, _ = _write_schema_transition_fixture(tmp_path, phase="writers_may_have_started")
+    (tmp_path / "manifests" / f"{prev['manifest_id']}.json").write_text(json.dumps(prev), encoding="utf-8")
+    (tmp_path / "active-manifest.json").write_text(
+        json.dumps({"schema_version": "dev-active-pointer.v1", "manifest_id": prev["manifest_id"], "runtime_mode": "live", "updated_at": "2026-12-21T00:00:00Z"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(dev_harness, "_resolve_migration_head", lambda _root: "0119_new")
+    monkeypatch.setattr(dev_harness, "now", lambda: "2026-12-21T00:00:00Z")
+    replacement_sha = "4" * 40
+    # Metadata-only non-dry-run build followed in the same second by --live must NOT bypass live build.
+    run("build", tmp_path, sha=replacement_sha, feature_id="216", operator="test",
+        migration_head="0119_new", dry_run=False, live=False, for_schema_recovery=True)
+    build_calls = []
+    class StatefulDriftAdapter:
+        def __init__(self, _root, _state):
+            pass
+        def build(self, manifest, *, allow_schema_recovery=False):
+            build_calls.append(allow_schema_recovery)
+            assert allow_schema_recovery is True
+            manifest["components"]["database"]["digest"] = "sha256:" + "9" * 64
+            return {"mode": "live"}
+    monkeypatch.setattr(dev_harness, "GrafLocalAdapter", StatefulDriftAdapter)
+    monkeypatch.setattr(dev_harness, "state_dir", lambda **_: tmp_path)
+    with pytest.raises(dev_harness.HarnessError, match="stateful image: database"):
+        run("build", tmp_path, sha=replacement_sha, feature_id="216", operator="test",
+            migration_head="0119_new", dry_run=False, live=True, for_schema_recovery=True)
+    assert build_calls == [True]
+    # Invalid receipt schema_version or ordinary operation receipt blocks recovery build.
+    receipt_path = tmp_path / "rollback-required.json"
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt_path.write_text(json.dumps({**receipt, "status": "wrong"}), encoding="utf-8")
+    with pytest.raises(dev_harness.HarnessError, match="receipt is invalid"):
+        run("build", tmp_path, sha=replacement_sha, feature_id="216", operator="test",
+            migration_head="0119_new", dry_run=True, for_schema_recovery=True)
+    receipt["operation"] = {"id": "op-1"}
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    with pytest.raises(dev_harness.HarnessError, match="ordinary operation"):
+        run("build", tmp_path, sha=replacement_sha, feature_id="216", operator="test",
+            migration_head="0119_new", dry_run=True, for_schema_recovery=True)
+
+
+def test_recover_schema_target_manifest_records_superseded_target_and_validates_invariants(tmp_path, monkeypatch):
+    replacement_b = build(tmp_path, "5" * 40)
+    replacement_c = build(tmp_path, "6" * 40)
+    prev, old_target, journal_path = _write_schema_transition_fixture(tmp_path, phase="writers_may_have_started")
+    for rep in (replacement_b, replacement_c):
+        rep["migration_head"] = "0119_new"
+        rep["parent_manifest_id"] = prev["manifest_id"]
+        for comp in ("database", "storage", "temporal"):
+            rep["components"][comp]["digest"] = old_target["components"][comp]["digest"]
+    path_b = tmp_path / "manifests" / f"{replacement_b['manifest_id']}.json"
+    path_c = tmp_path / "manifests" / f"{replacement_c['manifest_id']}.json"
+    path_b.write_text(json.dumps(replacement_b), encoding="utf-8")
+    path_c.write_text(json.dumps(replacement_c), encoding="utf-8")
+
+    # Spoofed manifest_id, wrong parent_manifest_id, and mismatched actual Alembic head are rejected.
+    spoofed = dict(replacement_b, manifest_id="dev-ffffffffffff")
+    spoofed_path = tmp_path / "spoofed.json"
+    spoofed_path.write_text(json.dumps(spoofed), encoding="utf-8")
+    wrong_parent = dict(replacement_b, parent_manifest_id=old_target["manifest_id"])
+    wrong_parent_path = tmp_path / "wrong-parent.json"
+    wrong_parent_path.write_text(json.dumps(wrong_parent), encoding="utf-8")
+
+    events = []
+    alembic_heads = ["0119_new"]
+    class FakeAdapter:
+        def __init__(self, root, _state):
+            self.root = root
+        def _assert_supported(self):
+            pass
+        def _checkout_adapter(self, checkout, manifest, record=None):
+            events.append(("checkout", manifest["manifest_id"]))
+            return FakeAdapter(checkout, tmp_path)
+        def _assert_manifest_images(self, manifest, _env):
+            events.append(("images", manifest["manifest_id"]))
+        def _env(self, _manifest):
+            return {}
+        def _checked_app_bundle(self, manifest):
+            events.append(("bundle", manifest["manifest_id"]))
+        def _compose_config(self, _env):
+            events.append(("compose",))
+        def _schema_heads(self, manifest):
+            events.append(("heads", manifest["manifest_id"]))
+            return list(alembic_heads)
+        def _schema_stop(self, manifest):
+            events.append(("stop", manifest["manifest_id"]))
+        def _schema_check_volumes(self, journal):
+            events.append(("volumes", journal["target"]["manifest_id"]))
+        def _process_start_token(self, _pid):
+            return "tok"
+        def _schema_phase(self, journal, phase):
+            events.append(("phase", journal["target"]["manifest_id"], phase))
+            journal["phase"] = phase
+            journal_path.write_text(json.dumps(journal), encoding="utf-8")
+        def _schema_resume(self, journal, *, previous_adapter):
+            events.append(("resume", journal["target"]["manifest_id"]))
+            return {"mode": "live", "manifest": journal["target"]}
+        def _mark_rollback_required(self, manifest):
+            events.append(("mark_rollback", manifest["manifest_id"]))
+            (tmp_path / "rollback-required.json").write_text(
+                json.dumps({
+                    "schema_version": "dev-rollback-required.v1",
+                    "status": "rollback_required",
+                    "manifest_id": manifest["manifest_id"],
+                    "source_sha": manifest["source_sha"],
+                    "checked_at": "2026-12-21T00:00:00Z",
+                }),
+                encoding="utf-8",
+            )
+
+    monkeypatch.setattr(dev_harness, "GrafLocalAdapter", FakeAdapter)
+    monkeypatch.setattr(dev_harness, "state_dir", lambda **_: tmp_path)
+    monkeypatch.setattr(dev_harness, "_assert_dev_environment", lambda: None)
+
+    with pytest.raises(dev_harness.HarnessError, match="manifest_id does not match"):
+        run("recover_schema", tmp_path, target_manifest=str(spoofed_path))
+    with pytest.raises(dev_harness.HarnessError, match="parent_manifest_id"):
+        run("recover_schema", tmp_path, target_manifest=str(wrong_parent_path))
+    alembic_heads[:] = ["0120_drift"]
+    with pytest.raises(dev_harness.HarnessError, match="Alembic head"):
+        run("recover_schema", tmp_path, target_manifest=str(path_b))
+    alembic_heads[:] = ["0119_new"]
+    assert not any(ev[0] == "stop" for ev in events)
+
+    # First replacement: A -> B; rollback-required.json is updated right away.
+    result = run("recover_schema", tmp_path, target_manifest=str(path_b))
+    assert result["status"] == "active"
+    assert ("stop", old_target["manifest_id"]) in events
+    assert ("mark_rollback", replacement_b["manifest_id"]) in events
+    assert ("resume", replacement_b["manifest_id"]) in events
+    saved = json.loads(journal_path.read_text(encoding="utf-8"))
+    assert saved["target"]["manifest_id"] == replacement_b["manifest_id"]
+    assert [item["manifest_id"] for item in saved["superseded_targets"]] == [old_target["manifest_id"]]
+
+    # Oscillation B -> A is blocked.
+    old_path = tmp_path / "old-target.json"
+    old_path.write_text(json.dumps(dict(old_target, parent_manifest_id=prev["manifest_id"])), encoding="utf-8")
+    with pytest.raises(dev_harness.HarnessError, match="superseded"):
+        run("recover_schema", tmp_path, target_manifest=str(old_path))
+
+    # Chained replacement B -> C works even when receipt lagged on A (crash-window resilience).
+    (tmp_path / "rollback-required.json").write_text(
+        json.dumps({
+            "schema_version": "dev-rollback-required.v1",
+            "status": "rollback_required",
+            "manifest_id": old_target["manifest_id"],
+            "source_sha": old_target["source_sha"],
+            "checked_at": "2026-12-21T00:00:00Z",
+        }),
+        encoding="utf-8",
+    )
+    result_c = run("recover_schema", tmp_path, target_manifest=str(path_c))
+    assert result_c["status"] == "active"
+    saved_c = dev_harness._read_schema_transition(tmp_path)
+    assert saved_c["target"]["manifest_id"] == replacement_c["manifest_id"]
+    assert [item["manifest_id"] for item in saved_c["superseded_targets"]] == [old_target["manifest_id"], replacement_b["manifest_id"]]
+
+    # Malformed superseded_targets entry (stateful drift) is rejected by _read_schema_transition.
+    bad_journal = dict(saved_c)
+    drifted = json.loads(json.dumps(old_target))
+    drifted["components"]["database"]["digest"] = "sha256:" + "f" * 64
+    bad_journal["superseded_targets"] = [drifted]
+    journal_path.write_text(json.dumps(bad_journal), encoding="utf-8")
+    with pytest.raises(dev_harness.HarnessError, match="stateful image mismatch"):
+        dev_harness._read_schema_transition(tmp_path)
