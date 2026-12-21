@@ -6,6 +6,7 @@ public final class InterfacePreferencesStore {
     public static let windowFrameKey = "pro.2brain.graf.windowFrame"
     public static let inspectorExpandedKey = "pro.2brain.graf.inspectorExpanded"
     public static let selectedMicrophoneKey = "pro.2brain.graf.selectedMicrophoneDeviceID"
+    public static let floatingPillOriginKey = "pro.2brain.graf.floatingPillOrigin"
 
     private let defaults: UserDefaults
 
@@ -66,6 +67,21 @@ public final class InterfacePreferencesStore {
             defaults.set(value, forKey: Self.selectedMicrophoneKey)
         } else {
             defaults.removeObject(forKey: Self.selectedMicrophoneKey)
+        }
+    }
+
+    public var floatingPillOrigin: NSPoint? {
+        guard let value = defaults.string(forKey: Self.floatingPillOriginKey) else { return nil }
+        let point = NSPointFromString(value)
+        guard point.x.isFinite, point.y.isFinite else { return nil }
+        return point
+    }
+
+    public func saveFloatingPillOrigin(_ value: NSPoint?) {
+        if let value, value.x.isFinite, value.y.isFinite {
+            defaults.set(NSStringFromPoint(value), forKey: Self.floatingPillOriginKey)
+        } else {
+            defaults.removeObject(forKey: Self.floatingPillOriginKey)
         }
     }
 }

@@ -119,6 +119,8 @@
     <ClCompile Include="Audio\ClockMapper.cpp" />
     <ClCompile Include="Audio\AudioNormalizer.cpp" />
     <ClCompile Include="Audio\RecordingAudioTimeline.cpp" />
+    <ClCompile Include="Audio\SystemMicrophoneMute.cpp" />
+    <ClInclude Include="Audio\SystemMicrophoneMute.h" />
     <ClCompile Include="Audio\WasapiCaptureWorker.cpp" />
     <ClCompile Include="Audio\WasapiEndpointEnumerator.cpp" />
     <ClCompile Include="Capture\CaptureReasonMapping.cpp" />
@@ -132,6 +134,10 @@
     <ClCompile Include="Recording\FfmpegApi.cpp" />
     <ClCompile Include="Shell\AutomaticRecordingPrompt.cpp" />
     <ClCompile Include="Shell\CabinetWindow.cpp" />
+    <ClCompile Include="Shell\FloatingRecordingPill.cpp" />
+    <ClInclude Include="Shell\FloatingRecordingPill.h" />
+    <ClCompile Include="Shell\GlobalMicrophoneHotkey.cpp" />
+    <ClInclude Include="Shell\GlobalMicrophoneHotkey.h" />
     <ClCompile Include="Shell\RecordingIndicator.cpp" />
     <ClCompile Include="Shell\ShellPalette.cpp" />
     <ClCompile Include="Shell\MainWindowPlacement.cpp" />
