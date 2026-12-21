@@ -743,3 +743,33 @@ def test_recover_schema_target_manifest_records_superseded_target_and_validates_
     journal_path.write_text(json.dumps(bad_journal), encoding="utf-8")
     with pytest.raises(dev_harness.HarnessError, match="stateful image mismatch"):
         dev_harness._read_schema_transition(tmp_path)
+
+
+def test_build_for_schema_recovery_uses_journal_previous_when_active_points_to_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    prev = dev_harness.build_manifest("1" * 40, "296", "test", "0118_old", tmp_path)
+    target = dev_harness.build_manifest("2" * 40, "296", "test", "0119_new", tmp_path)
+    target["parent_manifest_id"] = prev["manifest_id"]
+    target["components"]["database"]["digest"] = "sha256:" + "a" * 64
+    target["components"]["storage"]["digest"] = "sha256:" + "b" * 64
+    target["components"]["temporal"]["digest"] = "sha256:" + "c" * 64
+    journal = {
+        "schema_version": "dev-schema-transition.v1",
+        "operation_id": "upgrade-123456",
+        "phase": "writers_may_have_started",
+        "previous": prev,
+        "target": target,
+        "previous_checkout": str(tmp_path / "prev"),
+        "target_checkout": str(tmp_path / "target"),
+        "previous_runtime": {},
+        "volumes": {"graf-dev-postgres-data": "v1", "graf-dev-minio-data": "v2"},
+    }
+    dev_harness._write_json(tmp_path / "schema-transition.json", journal)
+    # Simulate a crash after _publish_active() updated active.json to target
+    # before schema-transition.json was finalized to complete.
+    dev_harness._write_json(tmp_path / "active.json", target)
+    monkeypatch.setattr(dev_harness, "state_dir", lambda **_: tmp_path)
+    monkeypatch.setattr(dev_harness, "_assert_dev_environment", lambda: None)
+    monkeypatch.setattr(dev_harness, "_resolve_migration_head", lambda _root: "0119_new")
+
+    result = run("build", tmp_path, sha="3" * 40, feature_id="296", operator="test", for_schema_recovery=True, migration_head="unknown", dry_run=True)
+    assert result["manifest"]["parent_manifest_id"] == prev["manifest_id"]

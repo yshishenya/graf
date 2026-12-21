@@ -3576,7 +3576,7 @@ def _validate_manifest(manifest: Dict[str, Any]) -> None:
         if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", str(component.get("digest", ""))):
             raise HarnessError(f"component {name} has invalid digest")
 
-def build_manifest(sha: str, feature_id: str, operator: str = "local", migration_head: str = "unknown", root: Optional[Path] = None, *, allow_schema_recovery: bool = False) -> Dict[str, Any]:
+def build_manifest(sha: str, feature_id: str, operator: str = "local", migration_head: str = "unknown", root: Optional[Path] = None, *, allow_schema_recovery: bool = False, parent_manifest_id: Optional[str] = None) -> Dict[str, Any]:
     _assert_dev_environment()
     source_sha = _sha(sha)
     feature_id = _safe_id(feature_id, "feature_id")
@@ -3614,7 +3614,7 @@ def build_manifest(sha: str, feature_id: str, operator: str = "local", migration
         "operator": operator,
         "created_at": now(),
         "promoted_at": None,
-        "parent_manifest_id": active.get("manifest_id") if active else None,
+        "parent_manifest_id": parent_manifest_id if parent_manifest_id is not None else (active.get("manifest_id") if active else None),
         "status": "ready",
         "health": {"result": "unknown", "checked_at": now(), "checks": {}},
         "dev_boundary": {
@@ -3648,7 +3648,15 @@ def operation_build(args: argparse.Namespace) -> Dict[str, Any]:
             resolved_head = _resolve_migration_head(_repo_root())
             if migration_head != resolved_head:
                 raise HarnessError("replacement target migration_head does not match checkout Alembic head")
-        manifest = build_manifest(args.sha, feature_id, args.operator, migration_head, root, allow_schema_recovery=for_schema_recovery)
+        manifest = build_manifest(
+            args.sha,
+            feature_id,
+            args.operator,
+            migration_head,
+            root,
+            allow_schema_recovery=for_schema_recovery,
+            parent_manifest_id=(recovery_journal["previous"]["manifest_id"] if recovery_journal is not None else None),
+        )
         if recovery_journal is not None:
             _assert_schema_recovery_target(root, recovery_journal, manifest, require_stateful_digests=False, require_distinct_manifest=True)
         active = _load_active(root)
