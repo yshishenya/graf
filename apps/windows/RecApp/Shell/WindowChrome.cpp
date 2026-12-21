@@ -71,7 +71,7 @@ void applyWindowChrome(HWND window, bool isDark) noexcept {
         (void)DwmSetWindowAttribute(window, 19, &dark, sizeof(dark));
     }
     const auto caption = highContrast ? DWMWA_COLOR_DEFAULT :
-        paletteColorRef(L"GrafPanelBrush", isDark, isDark ? RGB(29, 31, 35) : RGB(255, 255, 255));
+        paletteColorRef(L"GrafBackgroundBrush", isDark, isDark ? RGB(23, 24, 27) : RGB(245, 246, 248));
     const auto text = highContrast ? DWMWA_COLOR_DEFAULT :
         paletteColorRef(L"GrafTextBrush", isDark, isDark ? RGB(240, 241, 244) : RGB(29, 34, 43));
     const auto border = highContrast ? DWMWA_COLOR_DEFAULT :

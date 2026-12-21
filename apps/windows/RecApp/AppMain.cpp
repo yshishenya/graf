@@ -607,9 +607,9 @@ private:
 
     void buildTitleBar() {
         titleBar_ = Grid();
-        titleBar_.Height(42);
-        titleBar_.Background(themeBrush(L"GrafPanelBrush"));
-        titleBar_.Padding(Thickness{12, 4, 8, 4});
+        titleBar_.Height(38);
+        titleBar_.Background(themeBrush(L"GrafBackgroundBrush"));
+        titleBar_.Padding(Thickness{10, 4, 8, 4});
         for (int col = 0; col < 4; ++col) {
             auto definition = ColumnDefinition();
             if (col == 2) definition.Width(GridLengthHelper::FromValueAndType(1.0, GridUnitType::Star));
@@ -624,84 +624,127 @@ private:
 
         auto brand = TextBlock();
         brand.Text(L"GRAF");
-        styleText(brand, 12, FontWeights::SemiBold());
+        styleText(brand, 11.5, FontWeights::SemiBold(), true);
         brand.VerticalAlignment(VerticalAlignment::Center);
-        brand.Margin(Thickness{4, 0, 12, 0});
+        brand.Margin(Thickness{4, 0, 10, 0});
         titleBar_.Children().Append(brand);
 
         auto controls = StackPanel();
         controls.Orientation(Orientation::Horizontal);
-        controls.Spacing(4);
+        controls.Spacing(0);
         controls.VerticalAlignment(VerticalAlignment::Center);
 
-        const auto compactIcon = [](Symbol symbol, std::wstring label) {
+        const auto styleQuietTitleBarButton = [](Button const& button) {
+            if (graf::windows::shellHighContrast()) return;
+            button.CornerRadius(CornerRadius{6, 6, 6, 6});
+            button.BorderThickness(Thickness{0, 0, 0, 0});
+            auto resources = button.Resources();
+            auto transparent = SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent());
+            resources.Insert(box_value(L"ButtonBackground"), transparent);
+            resources.Insert(box_value(L"ButtonBackgroundPointerOver"), themeBrush(L"GrafSurface2Brush"));
+            resources.Insert(box_value(L"ButtonBackgroundPressed"), themeBrush(L"GrafSurface3Brush"));
+            resources.Insert(box_value(L"ButtonBackgroundDisabled"), transparent);
+            resources.Insert(box_value(L"ButtonForeground"), themeBrush(L"GrafMutedTextBrush"));
+            resources.Insert(box_value(L"ButtonForegroundPointerOver"), themeBrush(L"GrafTextBrush"));
+            resources.Insert(box_value(L"ButtonForegroundPressed"), themeBrush(L"GrafTextBrush"));
+            resources.Insert(box_value(L"ButtonForegroundDisabled"), themeBrush(L"GrafLineSoftBrush"));
+            resources.Insert(box_value(L"ButtonBorderBrush"), transparent);
+            resources.Insert(box_value(L"ButtonBorderBrushPointerOver"), transparent);
+            resources.Insert(box_value(L"ButtonBorderBrushPressed"), transparent);
+            resources.Insert(box_value(L"ButtonBorderBrushDisabled"), transparent);
+        };
+        const auto compactIcon = [&styleQuietTitleBarButton](Symbol symbol, std::wstring label, std::wstring tooltip = {}) {
             auto button = iconButton(symbol, std::move(label));
-            button.MinHeight(32);
-            button.Width(32);
-            button.Height(32);
+            styleQuietTitleBarButton(button);
+            button.MinWidth(30);
+            button.MinHeight(28);
+            button.Width(30);
+            button.Height(28);
+            button.Padding(Thickness{0, 0, 0, 0});
+            if (!tooltip.empty()) {
+                ToolTipService::SetToolTip(button, box_value(std::move(tooltip)));
+            }
             return button;
         };
-        const auto compactText = [](std::wstring text, std::wstring accName, std::wstring help = {}) {
+        const auto compactText = [&styleQuietTitleBarButton](std::wstring text, std::wstring accName, std::wstring help = {}) {
             auto button = styledButton(std::move(text));
-            button.MinHeight(32);
-            button.Padding(Thickness{10, 0, 10, 0});
+            styleQuietTitleBarButton(button);
+            button.FontSize(12);
+            button.MinHeight(28);
+            button.Height(28);
+            button.Padding(Thickness{8, 0, 8, 0});
             setAccessible(button, std::move(accName), std::move(help));
             return button;
         };
+        const auto makeDivider = []() {
+            auto sep = Border();
+            sep.Width(1);
+            sep.Height(14);
+            sep.Margin(Thickness{6, 0, 6, 0});
+            sep.Background(themeBrush(L"GrafLineSoftBrush"));
+            sep.VerticalAlignment(VerticalAlignment::Center);
+            return sep;
+        };
+        const auto makeGroup = []() {
+            auto group = StackPanel();
+            group.Orientation(Orientation::Horizontal);
+            group.Spacing(2);
+            group.VerticalAlignment(VerticalAlignment::Center);
+            return group;
+        };
 
-        backButton_ = compactIcon(Symbol::Back, L"Назад в кабинете");
+        auto historyGroup = makeGroup();
+        backButton_ = compactIcon(Symbol::Back, L"Назад в кабинете", L"Назад (Alt+←)");
         backButton_.Click([this](auto const&, auto const&) {
             cancelPendingSharedActivation();
             if (cabinet_) cabinet_->webView().back();
         });
-        forwardButton_ = compactIcon(Symbol::Forward, L"Вперед в кабинете");
+        forwardButton_ = compactIcon(Symbol::Forward, L"Вперед в кабинете", L"Вперед (Alt+→)");
         forwardButton_.Click([this](auto const&, auto const&) {
             cancelPendingSharedActivation();
             if (cabinet_) cabinet_->webView().forward();
         });
-        auto reload = compactIcon(Symbol::Refresh, L"Обновить кабинет");
+        historyGroup.Children().Append(backButton_);
+        historyGroup.Children().Append(forwardButton_);
+
+        auto pageGroup = makeGroup();
+        auto reload = compactIcon(Symbol::Refresh, L"Обновить кабинет", L"Обновить (Ctrl+R)");
         reload.Click([this](auto const&, auto const&) {
             cancelPendingSharedActivation();
             if (cabinet_) cabinet_->webView().reload();
         });
-        auto meetings = compactText(L"Встречи", L"Встречи");
+        auto meetings = compactIcon(Symbol::Home, L"Домой — открыть список встреч", L"Домой — список встреч");
         meetings.Click([this](auto const&, auto const&) {
             cancelPendingSharedActivation();
             if (cabinet_) (void)cabinet_->openCabinet();
         });
+        pageGroup.Children().Append(reload);
+        pageGroup.Children().Append(meetings);
 
-        auto divider = Border();
-        divider.Width(1);
-        divider.Height(18);
-        divider.Margin(Thickness{6, 0, 6, 0});
-        divider.Background(themeBrush(L"GrafLineSoftBrush"));
-        divider.VerticalAlignment(VerticalAlignment::Center);
-
-        zoomOutButton_ = compactIcon(Symbol::Remove, L"Уменьшить масштаб кабинета");
-        ToolTipService::SetToolTip(zoomOutButton_, box_value(L"Уменьшить масштаб кабинета (Ctrl+-)"));
+        auto zoomGroup = makeGroup();
+        zoomOutButton_ = compactIcon(Symbol::Remove, L"Уменьшить масштаб кабинета", L"Уменьшить масштаб кабинета (Ctrl+-)");
         zoomOutButton_.Click([this](auto const&, auto const&) {
             applyWorkspaceZoom(graf::windows::WorkspaceZoomCommand::decrease);
         });
         zoomResetButton_ = compactText(L"100%", L"Сбросить масштаб кабинета", L"Ctrl+0");
-        zoomResetButton_.MinWidth(52);
+        zoomResetButton_.MinWidth(44);
         ToolTipService::SetToolTip(zoomResetButton_, box_value(L"Сбросить масштаб кабинета (Ctrl+0)"));
         zoomResetButton_.Click([this](auto const&, auto const&) {
             applyWorkspaceZoom(graf::windows::WorkspaceZoomCommand::reset);
         });
-        zoomInButton_ = compactIcon(Symbol::Add, L"Увеличить масштаб кабинета");
-        ToolTipService::SetToolTip(zoomInButton_, box_value(L"Увеличить масштаб кабинета (Ctrl+=)"));
+        zoomInButton_ = compactIcon(Symbol::Add, L"Увеличить масштаб кабинета", L"Увеличить масштаб кабинета (Ctrl+=)");
         zoomInButton_.Click([this](auto const&, auto const&) {
             applyWorkspaceZoom(graf::windows::WorkspaceZoomCommand::increase);
         });
+        zoomGroup.Children().Append(zoomOutButton_);
+        zoomGroup.Children().Append(zoomResetButton_);
+        zoomGroup.Children().Append(zoomInButton_);
 
-        controls.Children().Append(backButton_);
-        controls.Children().Append(forwardButton_);
-        controls.Children().Append(reload);
-        controls.Children().Append(meetings);
-        controls.Children().Append(divider);
-        controls.Children().Append(zoomOutButton_);
-        controls.Children().Append(zoomResetButton_);
-        controls.Children().Append(zoomInButton_);
+        controls.Children().Append(historyGroup);
+        controls.Children().Append(makeDivider());
+        controls.Children().Append(pageGroup);
+        controls.Children().Append(makeDivider());
+        controls.Children().Append(zoomGroup);
         Grid::SetColumn(controls, 1);
         titleBar_.Children().Append(controls);
 

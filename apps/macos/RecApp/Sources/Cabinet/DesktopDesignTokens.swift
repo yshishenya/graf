@@ -26,7 +26,8 @@ public enum DesktopDesignTokens {
         public static let display: CGFloat = 28
     }
 
-    public static let background = color(dark: 0x17181B, light: 0xF5F6F8)
+    public static let backgroundNSColor = nsColor(dark: 0x17181B, light: 0xF5F6F8, darkAlpha: 1, lightAlpha: 1)
+    public static let background = Color(nsColor: backgroundNSColor)
     public static let panel = color(dark: 0x1D1F23, light: 0xFFFFFF)
     public static let surface = color(dark: 0x22252A, light: 0xFFFFFF)
     public static let surface2 = color(dark: 0x272A30, light: 0xF0F2F5)
