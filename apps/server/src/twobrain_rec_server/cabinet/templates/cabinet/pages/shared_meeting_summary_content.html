@@ -24,25 +24,28 @@
     </aside>
     {% endif %}
     {% if email_mismatch %}
-    <aside class="cabinet-banner" role="status" data-email-mismatch-banner>
-      <p>Письмо отправлено на <strong>{{ save_email_hint or 'другую почту' }}</strong>, а вы вошли как <strong>{{ current_email or 'другой аккаунт' }}</strong>.</p>
-      <div class="action-row">
-        {% if save_email_hint %}
-        <form method="post" action="/settings/account/email-link/start" class="inline-action-form">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token or '' }}">
-          <input type="hidden" name="email" value="{{ save_email_hint }}">
-          <input type="hidden" name="next" value="{{ current_share_path or '' }}">
-          <button type="submit" class="button primary">Привязать {{ save_email_hint }} к аккаунту</button>
-        </form>
-        {% elif link_email_href %}
-        <a class="button primary" href="{{ link_email_href }}">Привязать почту к аккаунту</a>
-        {% endif %}
-        {% if request_access_action and current_email %}
-        <button type="button" class="button quiet" data-share-request-access="{{ request_access_action }}">Запросить доступ для {{ current_email }}</button>
-        {% endif %}
-        {% if switch_account_href %}<a class="button quiet" href="{{ switch_account_href }}">Войти в другой аккаунт</a>{% endif %}
+    <aside class="email-mismatch-bar" role="status" data-email-mismatch-banner>
+      <span class="email-mismatch-bar__icon" aria-hidden="true">i</span>
+      <div class="email-mismatch-bar__body">
+        <p class="email-mismatch-bar__text">Вы вошли как <strong>{{ current_email or 'другой аккаунт' }}</strong>, а письмо пришло на <strong>{{ save_email_hint or 'другую почту' }}</strong>.</p>
+        <div class="email-mismatch-bar__actions">
+          {% if save_email_hint %}
+          <form method="post" action="/settings/account/email-link/start" class="inline-action-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token or '' }}">
+            <input type="hidden" name="email" value="{{ save_email_hint }}">
+            <input type="hidden" name="next" value="{{ current_share_path or '' }}">
+            <button type="submit" class="email-mismatch-bar__primary" title="Привязать {{ save_email_hint }} к аккаунту" aria-label="Привязать {{ save_email_hint }} к аккаунту">Привязать почту</button>
+          </form>
+          {% elif link_email_href %}
+          <a class="email-mismatch-bar__primary" href="{{ link_email_href }}">Привязать почту</a>
+          {% endif %}
+          {% if request_access_action and current_email %}
+          <button type="button" class="email-mismatch-bar__link" data-share-request-access="{{ request_access_action }}" title="Запросить доступ для {{ current_email }}" aria-label="Запросить доступ для {{ current_email }}">Запросить доступ</button>
+          {% endif %}
+          {% if switch_account_href %}<a class="email-mismatch-bar__link" href="{{ switch_account_href }}">Сменить аккаунт</a>{% endif %}
+        </div>
+        <p class="muted email-mismatch-bar__status" data-share-request-access-status role="status" aria-live="polite" hidden></p>
       </div>
-      <p class="muted" data-share-request-access-status role="status" aria-live="polite" hidden></p>
     </aside>
     {% endif %}
 

@@ -416,6 +416,9 @@ async def test_all_brand_emails_work_without_images_or_html() -> None:
         assert html.startswith("<!doctype html>")
         assert "<img" not in html.lower() and "<svg" not in html.lower()
         assert "#140d1c" in html and "#cde568" in html and "#6b25b5" in html
+        assert "prefers-color-scheme:dark" in html
+        assert 'class="em-body" bgcolor="#ffffff"' in html
+        assert "[data-ogsb]" in html
         assert len(html) < 12000
         assert "GRAF — продукт 2BRAIN" in plain
         assert "<div" not in plain and "<a " not in plain

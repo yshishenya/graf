@@ -4,10 +4,12 @@ Design principles (derived from https://2brain.pro/):
 - Pure HTML/CSS table layout (`role="presentation"`) with inline styles — zero
   external images or SVGs so messages render identically when images are blocked.
 - Complete, scannable plain-text twin for every email when HTML is disabled.
-- Signature 2BRAIN palette: deep plum obsidian header (#140d1c), acid-lime top
-  stripe (#cde568), royal purple accent/CTA (#6b25b5), calm light card (#ffffff)
-  on soft neutral backdrop (#f4f1f8), dark plum ink (#21162f).
-- Bulletproof CTA buttons plus explicit fallback URLs for stripped clients.
+- Explicit `bgcolor` + inline `background-color` on EVERY cell so no client can
+  half-invert one surface to dark while leaving nested cards bright white.
+- Full `@media (prefers-color-scheme: dark)` stylesheet (plus `[data-ogsb]` /
+  `[data-ogsc]` for Outlook.com) so Apple Mail, iOS Mail, Outlook, and
+  Thunderbird render an intentional 2BRAIN dark plum theme instead of dark-on-dark
+  text.
 - Compact HTML output (well below the 12 KB billing notification ceiling).
 """
 
@@ -22,6 +24,7 @@ BRAND_CARD_BORDER = "#e3dceb"
 BRAND_HEADER_BG = "#140d1c"
 BRAND_ACID = "#cde568"
 BRAND_PURPLE = "#6b25b5"
+BRAND_PURPLE_DARK_MODE = "#7c3aed"
 BRAND_LAVENDER = "#b68af3"
 BRAND_INK = "#21162f"
 BRAND_BODY = "#3b3048"
@@ -30,8 +33,48 @@ BRAND_PANEL_BG = "#f8f5fb"
 BRAND_PANEL_BORDER = "#e6dfec"
 BRAND_FOOTER_BG = "#faf8fc"
 
+DARK_OUTER = "#0e0914"
+DARK_CARD = "#1a1224"
+DARK_BORDER = "#352844"
+DARK_PANEL = "#241933"
+DARK_PANEL_BORDER = "#3c2f48"
+DARK_FOOTER = "#150f1d"
+DARK_INK = "#f8f5fa"
+DARK_BODY = "#d9d1e3"
+DARK_MUTED = "#aba0b9"
+DARK_LINK = "#c9a8ff"
+
 FONT_STACK = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"
 PLAIN_DIVIDER = "────────────────────────────"
+
+_DARK_MODE_CSS = (
+    ":root{color-scheme:light dark;supported-color-schemes:light dark;}"
+    "@media (prefers-color-scheme:dark){"
+    f"body,.em-outer{{background-color:{DARK_OUTER}!important;color:{DARK_INK}!important;}}"
+    f".em-card{{background-color:{DARK_CARD}!important;border-color:{DARK_BORDER}!important;}}"
+    f".em-body{{background-color:{DARK_CARD}!important;color:{DARK_INK}!important;}}"
+    f".em-eyebrow{{color:{DARK_LINK}!important;}}"
+    f".em-heading,.em-panel-title,.em-brand-ink{{color:{DARK_INK}!important;}}"
+    f".em-text,.em-panel-quote,.em-footer-note{{color:{DARK_BODY}!important;}}"
+    f".em-muted,.em-panel-row,.em-footer{{color:{DARK_MUTED}!important;}}"
+    f".em-panel,.em-notice{{background-color:{DARK_PANEL}!important;border-color:{DARK_PANEL_BORDER}!important;border-left-color:#9b6bf2!important;color:{DARK_BODY}!important;}}"
+    f".em-panel-quote{{border-top-color:{DARK_PANEL_BORDER}!important;}}"
+    f".em-code{{background-color:{DARK_PANEL}!important;border-color:#4b3a5f!important;color:{DARK_INK}!important;}}"
+    f".em-footer{{background-color:{DARK_FOOTER}!important;border-top-color:{DARK_PANEL_BORDER}!important;}}"
+    f".em-btn-cell{{background-color:{BRAND_PURPLE_DARK_MODE}!important;}}"
+    f".em-btn-link{{color:#ffffff!important;}}"
+    f".em-link{{color:{DARK_LINK}!important;}}"
+    f".em-footer-link{{color:{DARK_MUTED}!important;}}"
+    "}"
+    f"[data-ogsb] .em-outer{{background-color:{DARK_OUTER}!important;}}"
+    f"[data-ogsb] .em-card,[data-ogsb] .em-body{{background-color:{DARK_CARD}!important;border-color:{DARK_BORDER}!important;}}"
+    f"[data-ogsb] .em-panel,[data-ogsb] .em-notice,[data-ogsb] .em-code{{background-color:{DARK_PANEL}!important;border-color:{DARK_PANEL_BORDER}!important;}}"
+    f"[data-ogsb] .em-footer{{background-color:{DARK_FOOTER}!important;border-top-color:{DARK_PANEL_BORDER}!important;}}"
+    f"[data-ogsc] .em-heading,[data-ogsc] .em-panel-title,[data-ogsc] .em-brand-ink,[data-ogsc] .em-code{{color:{DARK_INK}!important;}}"
+    f"[data-ogsc] .em-text,[data-ogsc] .em-panel-quote,[data-ogsc] .em-footer-note{{color:{DARK_BODY}!important;}}"
+    f"[data-ogsc] .em-muted,[data-ogsc] .em-panel-row,[data-ogsc] .em-footer{{color:{DARK_MUTED}!important;}}"
+    f"[data-ogsc] .em-eyebrow,[data-ogsc] .em-link{{color:{DARK_LINK}!important;}}"
+)
 
 
 def render_brand_email(
@@ -50,17 +93,18 @@ def render_brand_email(
     footer_link_label: str | None = None,
     footer_link_url: str | None = None,
 ) -> str:
-    """Render a compact, image-free, table-based HTML email in 2BRAIN × GRAF style."""
+    """Render a compact, image-free, dark-mode-safe HTML email in 2BRAIN × GRAF style."""
     preview_text = escape(" ".join((preheader or heading).split())[:160])
     eyebrow_block = (
-        f'<div style="margin:0 0 10px;font-size:11px;line-height:1.2;font-weight:700;'
-        f'letter-spacing:0.08em;text-transform:uppercase;color:{BRAND_PURPLE};">'
+        f'<div class="em-eyebrow" style="margin:0 0 10px;font-size:11px;line-height:1.2;'
+        f'font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:{BRAND_PURPLE};">'
         f"{escape(eyebrow)}</div>"
         if eyebrow
         else ""
     )
     intro_markup = "".join(
-        f'<p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:{BRAND_BODY};">{chunk}</p>'
+        f'<p class="em-text" style="margin:0 0 14px;font-size:15px;line-height:1.6;'
+        f'color:{BRAND_BODY};">{chunk}</p>'
         for chunk in intro_html
     )
     blocks_markup = "".join(blocks_html)
@@ -73,7 +117,7 @@ def render_brand_email(
         if secondary_label and secondary_url:
             secondary_markup = (
                 f'<tr><td style="padding:12px 0 0;font-size:14px;line-height:1.5;">'
-                f'<a href="{escape(secondary_url, quote=True)}" '
+                f'<a class="em-link" href="{escape(secondary_url, quote=True)}" '
                 f'style="color:{BRAND_PURPLE};font-weight:600;text-decoration:underline;">'
                 f"{escape(secondary_label)}</a></td></tr>"
             )
@@ -81,44 +125,52 @@ def render_brand_email(
             '<table role="presentation" cellspacing="0" cellpadding="0" border="0" '
             'style="margin:22px 0 18px;">'
             "<tr>"
-            f'<td align="center" bgcolor="{BRAND_PURPLE}" style="border-radius:8px;background-color:{BRAND_PURPLE};">'
-            f'<a href="{safe_url}" target="_blank" style="display:inline-block;padding:13px 26px;'
-            f'font-family:{FONT_STACK};font-size:15px;line-height:1.2;font-weight:700;'
-            f'color:#ffffff;text-decoration:none;border-radius:8px;">{safe_label}</a>'
+            f'<td class="em-btn-cell" align="center" bgcolor="{BRAND_PURPLE}" '
+            f'style="border-radius:8px;background-color:{BRAND_PURPLE};">'
+            f'<a class="em-btn-link" href="{safe_url}" target="_blank" '
+            f'style="display:inline-block;padding:13px 26px;font-family:{FONT_STACK};'
+            'font-size:15px;line-height:1.2;font-weight:700;color:#ffffff;'
+            f'text-decoration:none;border-radius:8px;">{safe_label}</a>'
             "</td>"
             "</tr>"
             f"{secondary_markup}"
             "</table>"
-            f'<p style="margin:0 0 16px;font-size:12px;line-height:1.5;color:{BRAND_MUTED};">'
-            f'Если кнопка не открывается, перейдите по ссылке:<br>'
-            f'<a href="{safe_url}" style="color:{BRAND_PURPLE};text-decoration:underline;word-break:break-all;">{safe_url}</a></p>'
+            f'<p class="em-muted" style="margin:0 0 16px;font-size:12px;line-height:1.5;'
+            f'color:{BRAND_MUTED};">'
+            "Если кнопка не открывается, перейдите по ссылке:<br>"
+            f'<a class="em-link" href="{safe_url}" style="color:{BRAND_PURPLE};'
+            f'text-decoration:underline;word-break:break-all;">{safe_url}</a></p>'
         )
     elif secondary_label and secondary_url:
         cta_markup = (
             f'<p style="margin:18px 0 16px;font-size:14px;line-height:1.5;">'
-            f'<a href="{escape(secondary_url, quote=True)}" '
+            f'<a class="em-link" href="{escape(secondary_url, quote=True)}" '
             f'style="color:{BRAND_PURPLE};font-weight:600;text-decoration:underline;">'
             f"{escape(secondary_label)}</a></p>"
         )
 
     footnote_markup = (
-        f'<p style="margin:16px 0 0;font-size:13px;line-height:1.55;color:{BRAND_MUTED};">'
-        f"{footnote_html}</p>"
+        f'<p class="em-muted" style="margin:16px 0 0;font-size:13px;line-height:1.55;'
+        f'color:{BRAND_MUTED};">{footnote_html}</p>'
         if footnote_html
         else ""
     )
 
     footer_extra = ""
     if footer_note:
+        normalized_note = footer_note.replace(
+            "<a ", '<a class="em-link" '
+        )
         footer_extra += (
-            f'<div style="margin:0 0 8px;font-size:12px;line-height:1.5;color:{BRAND_BODY};">'
-            f"{footer_note}</div>"
+            f'<div class="em-footer-note" style="margin:0 0 8px;font-size:12px;'
+            f'line-height:1.5;color:{BRAND_BODY};">{normalized_note}</div>'
         )
     if footer_link_label and footer_link_url:
         footer_extra += (
             f'<div style="margin:0 0 14px;font-size:12px;line-height:1.5;">'
-            f'<a href="{escape(footer_link_url, quote=True)}" '
-            f'style="color:{BRAND_MUTED};text-decoration:underline;">{escape(footer_link_label)}</a></div>'
+            f'<a class="em-footer-link" href="{escape(footer_link_url, quote=True)}" '
+            f'style="color:{BRAND_MUTED};text-decoration:underline;">'
+            f"{escape(footer_link_label)}</a></div>"
         )
 
     return (
@@ -130,20 +182,25 @@ def render_brand_email(
         '<meta name="color-scheme" content="light dark">'
         '<meta name="supported-color-schemes" content="light dark">'
         f"<title>{escape(heading)}</title>"
+        f"<style>{_DARK_MODE_CSS}</style>"
         "</head>"
-        f'<body style="margin:0;padding:0;background-color:{BRAND_BG_OUTER};'
-        f'font-family:{FONT_STACK};color:{BRAND_INK};-webkit-font-smoothing:antialiased;">'
+        f'<body class="em-outer" bgcolor="{BRAND_BG_OUTER}" style="margin:0;padding:0;'
+        f'background-color:{BRAND_BG_OUTER};font-family:{FONT_STACK};'
+        f'color:{BRAND_INK};-webkit-font-smoothing:antialiased;">'
         '<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;opacity:0;'
         f'font-size:1px;line-height:1px;color:{BRAND_BG_OUTER};">{preview_text}'
         "&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;</div>"
-        f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" '
-        f'bgcolor="{BRAND_BG_OUTER}" style="background-color:{BRAND_BG_OUTER};">'
+        f'<table class="em-outer" role="presentation" width="100%" cellspacing="0" '
+        f'cellpadding="0" border="0" bgcolor="{BRAND_BG_OUTER}" '
+        f'style="background-color:{BRAND_BG_OUTER};">'
         "<tr>"
         '<td align="center" style="padding:28px 14px;">'
-        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" '
-        f'style="max-width:580px;background-color:{BRAND_CARD_BG};border:1px solid {BRAND_CARD_BORDER};'
-        'border-radius:12px;border-collapse:separate;overflow:hidden;">'
-        # Deep obsidian plum wordmark header + straight acid-lime 2brain.pro divider (no corner clipping)
+        f'<table class="em-card" role="presentation" width="100%" cellspacing="0" '
+        f'cellpadding="0" border="0" bgcolor="{BRAND_CARD_BG}" '
+        f'style="max-width:580px;background-color:{BRAND_CARD_BG};'
+        f'border:1px solid {BRAND_CARD_BORDER};border-radius:12px;'
+        'border-collapse:separate;overflow:hidden;">'
+        # Deep obsidian plum wordmark header + straight acid-lime 2brain.pro divider
         f'<tr><td bgcolor="{BRAND_HEADER_BG}" style="background-color:{BRAND_HEADER_BG};'
         'border-radius:11px 11px 0 0;padding:18px 28px;">'
         '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">'
@@ -159,23 +216,26 @@ def render_brand_email(
         "</td></tr>"
         f'<tr><td height="3" bgcolor="{BRAND_ACID}" style="height:3px;line-height:3px;'
         f'font-size:3px;background-color:{BRAND_ACID};">&nbsp;</td></tr>'
-        # Body
-        '<tr><td style="padding:28px 28px 24px;">'
+        # Body — explicit bgcolor + background-color so clients never half-invert
+        f'<tr><td class="em-body" bgcolor="{BRAND_CARD_BG}" '
+        f'style="background-color:{BRAND_CARD_BG};padding:28px 28px 24px;">'
         f"{eyebrow_block}"
-        f'<h1 style="margin:0 0 16px;font-size:22px;line-height:1.28;font-weight:700;'
-        f'letter-spacing:-0.015em;color:{BRAND_INK};">{escape(heading)}</h1>'
+        f'<h1 class="em-heading" style="margin:0 0 16px;font-size:22px;line-height:1.28;'
+        f'font-weight:700;letter-spacing:-0.015em;color:{BRAND_INK};">{escape(heading)}</h1>'
         f"{intro_markup}"
         f"{blocks_markup}"
         f"{cta_markup}"
         f"{footnote_markup}"
         "</td></tr>"
         # Footer
-        f'<tr><td bgcolor="{BRAND_FOOTER_BG}" style="background-color:{BRAND_FOOTER_BG};'
-        f'border-top:1px solid {BRAND_PANEL_BORDER};padding:18px 28px;'
-        f'font-size:12px;line-height:1.5;color:{BRAND_MUTED};">'
+        f'<tr><td class="em-footer" bgcolor="{BRAND_FOOTER_BG}" '
+        f'style="background-color:{BRAND_FOOTER_BG};border-top:1px solid {BRAND_PANEL_BORDER};'
+        'border-radius:0 0 11px 11px;padding:18px 28px;font-size:12px;line-height:1.5;'
+        f'color:{BRAND_MUTED};">'
         f"{footer_extra}"
-        f'<div style="font-weight:700;color:{BRAND_INK};">GRAF &middot; продукт '
-        f'<a href="https://2brain.pro" style="color:{BRAND_PURPLE};text-decoration:none;">2BRAIN</a></div>'
+        f'<div class="em-brand-ink" style="font-weight:700;color:{BRAND_INK};">'
+        f'GRAF &middot; продукт <a class="em-link" href="https://2brain.pro" '
+        f'style="color:{BRAND_PURPLE};text-decoration:none;">2BRAIN</a></div>'
         "<div>Запись, расшифровка и итоги встреч без ботов в звонке</div>"
         "</td></tr>"
         "</table>"
@@ -192,23 +252,24 @@ def render_meta_card(
 ) -> str:
     """Render a soft plum-bordered summary/meeting detail card."""
     rows_html = "".join(
-        f'<div style="margin:4px 0 0;font-size:13px;line-height:1.5;color:{BRAND_MUTED};">'
-        f"{escape(row)}</div>"
+        f'<div class="em-panel-row" style="margin:4px 0 0;font-size:13px;line-height:1.5;'
+        f'color:{BRAND_MUTED};">{escape(row)}</div>'
         for row in rows
         if row
     )
     quote_html = (
-        f'<div style="margin:12px 0 0;padding:10px 0 0;border-top:1px solid {BRAND_PANEL_BORDER};'
-        f'font-size:15px;line-height:1.58;color:{BRAND_BODY};">{escape(quote)}</div>'
+        f'<div class="em-panel-quote" style="margin:12px 0 0;padding:10px 0 0;'
+        f'border-top:1px solid {BRAND_PANEL_BORDER};font-size:15px;line-height:1.58;'
+        f'color:{BRAND_BODY};">{escape(quote)}</div>'
         if quote
         else ""
     )
     return (
-        f'<div style="margin:16px 0 18px;padding:16px 18px;background-color:{BRAND_PANEL_BG};'
-        f'border:1px solid {BRAND_PANEL_BORDER};border-left:3px solid {BRAND_PURPLE};'
-        'border-radius:8px;">'
-        f'<div style="font-size:16px;line-height:1.38;font-weight:700;color:{BRAND_INK};">'
-        f"{escape(title)}</div>"
+        f'<div class="em-panel" style="margin:16px 0 18px;padding:16px 18px;'
+        f'background-color:{BRAND_PANEL_BG};border:1px solid {BRAND_PANEL_BORDER};'
+        f'border-left:3px solid {BRAND_PURPLE};border-radius:8px;">'
+        f'<div class="em-panel-title" style="font-size:16px;line-height:1.38;'
+        f'font-weight:700;color:{BRAND_INK};">{escape(title)}</div>'
         f"{rows_html}"
         f"{quote_html}"
         "</div>"
@@ -218,7 +279,7 @@ def render_meta_card(
 def render_code_box(code: str) -> str:
     """Render a crisp, high-contrast one-time login code box."""
     return (
-        '<div style="margin:18px 0 22px;padding:18px 24px;text-align:center;'
+        '<div class="em-code" style="margin:18px 0 22px;padding:18px 24px;text-align:center;'
         f'background:#f0f0f2;border:1px solid {BRAND_CARD_BORDER};border-radius:8px;'
         f'font-size:30px;line-height:1;font-weight:700;letter-spacing:6px;color:{BRAND_INK};">'
         f"{escape(code)}</div>"
@@ -228,10 +289,11 @@ def render_code_box(code: str) -> str:
 def render_notice_box(title: str, body: str) -> str:
     """Render a compact subtle highlight card without bold borders."""
     return (
-        f'<div style="margin:16px 0;padding:14px 16px;background-color:{BRAND_PANEL_BG};'
-        f'border:1px solid {BRAND_PANEL_BORDER};border-radius:8px;'
-        f'font-size:14px;line-height:1.55;color:{BRAND_BODY};">'
-        f'<strong style="color:{BRAND_INK};">{escape(title)}</strong><br>{escape(body)}</div>'
+        f'<div class="em-notice" style="margin:16px 0;padding:14px 16px;'
+        f'background-color:{BRAND_PANEL_BG};border:1px solid {BRAND_PANEL_BORDER};'
+        f'border-radius:8px;font-size:14px;line-height:1.55;color:{BRAND_BODY};">'
+        f'<strong class="em-panel-title" style="color:{BRAND_INK};">{escape(title)}</strong>'
+        f"<br>{escape(body)}</div>"
     )
 
 

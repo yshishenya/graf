@@ -15,25 +15,28 @@
     <p class="muted">Откроются только итоги. Запись и расшифровка останутся закрыты.</p>
     {% endif %}
     {% if email_mismatch %}
-    <aside class="cabinet-banner" role="status" data-email-mismatch-banner>
-      <p>Приглашение отправлено на <strong>{{ invited_email or 'другую почту' }}</strong>, а вы вошли как <strong>{{ current_email or 'другой аккаунт' }}</strong>.</p>
-      <div class="action-row">
-        {% if invited_email %}
-        <form method="post" action="/settings/account/email-link/start" class="inline-action-form">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token or '' }}">
-          <input type="hidden" name="email" value="{{ invited_email }}">
-          <input type="hidden" name="next" value="{{ current_share_path or '' }}">
-          <button type="submit" class="button primary">Привязать {{ invited_email }} к аккаунту</button>
-        </form>
-        {% else %}
-        <a class="button primary" href="{{ link_email_href }}">Привязать почту к аккаунту</a>
-        {% endif %}
-        {% if request_access_action and current_email %}
-        <button type="button" class="button quiet" data-share-request-access="{{ request_access_action }}">Запросить доступ для {{ current_email }}</button>
-        {% endif %}
-        <a class="button quiet" href="{{ login_href }}">Войти в другой аккаунт</a>
+    <aside class="email-mismatch-bar" role="status" data-email-mismatch-banner>
+      <span class="email-mismatch-bar__icon" aria-hidden="true">i</span>
+      <div class="email-mismatch-bar__body">
+        <p class="email-mismatch-bar__text">Вы вошли как <strong>{{ current_email or 'другой аккаунт' }}</strong>, а приглашение отправлено на <strong>{{ invited_email or 'другую почту' }}</strong>.</p>
+        <div class="email-mismatch-bar__actions">
+          {% if invited_email %}
+          <form method="post" action="/settings/account/email-link/start" class="inline-action-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token or '' }}">
+            <input type="hidden" name="email" value="{{ invited_email }}">
+            <input type="hidden" name="next" value="{{ current_share_path or '' }}">
+            <button type="submit" class="email-mismatch-bar__primary" title="Привязать {{ invited_email }} к аккаунту" aria-label="Привязать {{ invited_email }} к аккаунту">Привязать почту</button>
+          </form>
+          {% else %}
+          <a class="email-mismatch-bar__primary" href="{{ link_email_href }}">Привязать почту</a>
+          {% endif %}
+          {% if request_access_action and current_email %}
+          <button type="button" class="email-mismatch-bar__link" data-share-request-access="{{ request_access_action }}" title="Запросить доступ для {{ current_email }}" aria-label="Запросить доступ для {{ current_email }}">Запросить доступ</button>
+          {% endif %}
+          <a class="email-mismatch-bar__link" href="{{ login_href }}">Сменить аккаунт</a>
+        </div>
+        <p class="muted email-mismatch-bar__status" data-share-request-access-status role="status" aria-live="polite" hidden></p>
       </div>
-      <p class="muted" data-share-request-access-status role="status" aria-live="polite" hidden></p>
     </aside>
     {% elif authenticated %}
     <form method="post" action="{{ accept_action }}">
