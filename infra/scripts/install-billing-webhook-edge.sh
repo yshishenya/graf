@@ -109,7 +109,7 @@ fi
 health_status="$(curl -fsS -o /dev/null -w '%{http_code}' https://rec.2brain.pro/api/v1/health/live || true)"
 direct_status="$(curl -sS -o /dev/null -w '%{http_code}' \
   -H 'Content-Type: application/json' -d '{}' \
-  http://127.0.0.1:18081/api/v1/billing/providers/yookassa/webhook/production || true)"
+  http://127.0.0.1:${TWOBRAIN_API_HOST_PORT:-18081}/api/v1/billing/providers/yookassa/webhook/production || true)"
 edge_status="$(curl -ksS -o /dev/null -w '%{http_code}' \
   -H 'Content-Type: application/json' -d '{}' \
   https://rec.2brain.pro:8443/api/v1/billing/providers/yookassa/webhook/production || true)"
@@ -129,7 +129,7 @@ chmod 0600 "$stage_dir/probe.curl"
 probe_secret() {
   curl -sS -K "$stage_dir/probe.curl" -o /dev/null -w '%{http_code}' \
     -H 'Content-Type: application/json' -d "$probe_body" \
-    "http://127.0.0.1:18081/api/v1/billing/providers/yookassa/webhook/$1" || true
+    "http://127.0.0.1:${TWOBRAIN_API_HOST_PORT:-18081}/api/v1/billing/providers/yookassa/webhook/$1" || true
 }
 secret_probe_production="$(probe_secret production)"
 secret_probe_test="$(probe_secret test)"

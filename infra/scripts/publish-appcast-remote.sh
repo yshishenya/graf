@@ -13,7 +13,7 @@ ARCHIVE=""
 APPCAST=""
 PKG=""
 DELTAS=()
-REMOTE_HOST="${TWOBRAIN_DEPLOY_HOST:-${GRAF_UPDATE_DEPLOY_HOST:-2brain.dev}}"
+REMOTE_HOST="${TWOBRAIN_DEPLOY_HOST:-${GRAF_UPDATE_DEPLOY_HOST:-ru-gpu}}"
 REMOTE_ROOT="${TWOBRAIN_DEPLOY_PATH:-/opt/projects/2brain-rec}"
 REMOTE_PUBLIC_DIR="${REMOTE_ROOT%/}/infra/runtime/public-downloads"
 REMOTE_PATH="${GRAF_UPDATE_DEPLOY_PATH:-$REMOTE_PUBLIC_DIR}"
@@ -34,7 +34,7 @@ back.
 
   --delta PATH            Optional signed Sparkle binary delta (repeatable)
   --pkg PATH              Optional signed GRAF-YYYY.MM.DD.N.pkg to publish as graf.pkg
-  --host HOST             SSH host (default: TWOBRAIN_DEPLOY_HOST/2brain.dev)
+  --host HOST             SSH host (default: TWOBRAIN_DEPLOY_HOST/ru-gpu)
   --remote-path PATH      Public directory on the host (default: TWOBRAIN_DEPLOY_PATH/infra/runtime/public-downloads)
   --feed-url URL          Expected public Sparkle feed URL
   --source-sha SHA        Required exact source SHA bound to the signed assets

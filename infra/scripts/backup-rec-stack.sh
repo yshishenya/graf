@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-host="${TWOBRAIN_DEPLOY_HOST:-2brain.dev}"
+host="${TWOBRAIN_DEPLOY_HOST:-ru-gpu}"
 path="${TWOBRAIN_DEPLOY_PATH:-/opt/projects/2brain-rec}"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 backup_dir="${TWOBRAIN_BACKUP_DIR:-/opt/projects/2brain-rec/backups/$timestamp}"
