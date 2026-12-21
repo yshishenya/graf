@@ -24,7 +24,7 @@ from twobrain_rec_server.auth.dependencies import (
     auth_session_cookie_secure,
     is_web_cookie_session,
 )
-from twobrain_rec_server.auth.redirects import safe_billing_return_path
+from twobrain_rec_server.auth.redirects import safe_account_link_return_path
 from twobrain_rec_server.auth.session_epoch import rotate_browser_session_epoch
 from twobrain_rec_server.billing.refund_email import build_support_mailto, normalize_support_email
 from twobrain_rec_server.cabinet.rendering import (
@@ -83,7 +83,7 @@ def _account_settings_path(*, embedded: bool, result: str, next_path: str | None
     }
     outcome = result if result in safe_result else "provider_link_unavailable"
     query = {"provider_link": outcome}
-    if billing_return := safe_billing_return_path(next_path):
+    if billing_return := safe_account_link_return_path(next_path):
         query["next"] = billing_return
     return f"{'/desktop' if embedded else ''}/settings/account?{urlencode(query)}"
 
@@ -418,7 +418,7 @@ async def _confirm(
     embedded: bool,
 ) -> RedirectResponse:
     billing_return = (
-        safe_billing_return_path(request.query_params.get("next"))
+        safe_account_link_return_path(request.query_params.get("next"))
         if len(request.query_params.getlist("next")) == 1 else None
     )
     if not principal.auth_via_session or not is_web_cookie_session(request):

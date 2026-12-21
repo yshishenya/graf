@@ -496,6 +496,120 @@ async def change_link(
     return await link_view(db, grant=None if operation == "revoke" else grant, settings=settings)
 
 
+async def calendar_attendees_for_meeting(
+    db, *, meeting, owner_user_id, mode="all_attendees", settings=None
+):
+    """Return filtered calendar attendees and metadata for 1-click send-all and viral auto-send."""
+    from twobrain_rec_server.cabinet.access import ACTIVE_CALENDAR_CONTEXT_STATES
+    from twobrain_rec_server.cabinet.viral_sharing import (
+        filter_calendar_roster_for_sharing,
+        resolve_workspace_verified_emails,
+    )
+    from twobrain_rec_server.calendar.owner_content import (
+        owner_content_key_from_settings,
+        owner_event_content,
+    )
+    from twobrain_rec_server.config import get_settings
+    from twobrain_rec_server.db.models import (
+        CalendarEventSnapshot,
+        CalendarParticipant,
+        CalendarSource,
+        ExternalCalendar,
+        RecordingCalendarContextLink,
+    )
+
+    row = (
+        await db.execute(
+            select(CalendarEventSnapshot, CalendarSource, ExternalCalendar)
+            .join(
+                RecordingCalendarContextLink,
+                RecordingCalendarContextLink.calendar_event_snapshot_id == CalendarEventSnapshot.id,
+            )
+            .outerjoin(
+                CalendarSource, CalendarSource.id == CalendarEventSnapshot.calendar_source_id
+            )
+            .outerjoin(
+                ExternalCalendar,
+                ExternalCalendar.id == CalendarEventSnapshot.external_calendar_id,
+            )
+            .where(
+                RecordingCalendarContextLink.workspace_id == meeting.workspace_id,
+                RecordingCalendarContextLink.meeting_id == meeting.id,
+                RecordingCalendarContextLink.context_state.in_(ACTIVE_CALENDAR_CONTEXT_STATES),
+                CalendarEventSnapshot.workspace_id == meeting.workspace_id,
+            )
+            .limit(1)
+        )
+    ).first()
+    if row is None:
+        return {"attendees": [], "calendar_linked": False}
+    event, source, ext_cal = row
+    if source is not None and (
+        source.connection_state != "active" or source.disconnected_at is not None
+    ):
+        return {"attendees": [], "calendar_linked": False}
+    if ext_cal is not None and (not ext_cal.selected or ext_cal.visibility != "available"):
+        return {"attendees": [], "calendar_linked": False}
+    if event.source_deleted_at is not None or event.source_status == "cancelled":
+        return {"attendees": [], "calendar_linked": False}
+
+    effective_settings = settings or get_settings()
+    participants: list[dict] = []
+    try:
+        content = owner_event_content(
+            event, owner_content_key_from_settings(effective_settings)
+        )
+        raw_participants = content.get("participants") if isinstance(content, dict) else None
+        if isinstance(raw_participants, list) and raw_participants:
+            participants = [p for p in raw_participants if isinstance(p, dict)]
+    except Exception:
+        participants = []
+
+    if not participants:
+        rows = list(
+            await db.scalars(
+                select(CalendarParticipant).where(
+                    CalendarParticipant.workspace_id == meeting.workspace_id,
+                    CalendarParticipant.calendar_event_snapshot_id == event.id,
+                )
+            )
+        )
+        participants = [
+            {
+                "email": r.email,
+                "display_name": r.display_name,
+                "participant_kind": r.participant_kind,
+                "response_status": r.response_status,
+            }
+            for r in rows
+        ]
+
+    owner_emails, member_emails = await resolve_workspace_verified_emails(
+        db,
+        workspace_id=meeting.workspace_id,
+        owner_user_id=owner_user_id,
+    )
+    is_organizer = bool((event.provider_extras_json or {}).get("google_organizer_self")) or any(
+        str(p.get("participant_kind") or "").lower() == "organizer"
+        and isinstance(p.get("email"), str)
+        and p["email"].strip().lower() in owner_emails
+        for p in participants
+    )
+    filtered = filter_calendar_roster_for_sharing(
+        participants,
+        owner_emails=owner_emails,
+        mode=mode,
+        workspace_member_emails=member_emails,
+    )
+    return {
+        "attendees": filtered,
+        "raw_participants": participants,
+        "event": event,
+        "is_organizer": is_organizer,
+        "calendar_linked": True,
+    }
+
+
 async def create_batch(
     db,
     *,
@@ -510,6 +624,8 @@ async def create_batch(
     automatic_authority=None,
     scheduled_at=None,
     deadline_at=None,
+    dedup_key=None,
+    is_global_auto=False,
 ):
     addresses = sorted({normalize_invitation_address(v) for v in recipients})
     if not 1 <= len(addresses) <= 50 or not 1 <= len(idempotency_key) <= 128:
@@ -537,7 +653,7 @@ async def create_batch(
             fail("summary_operation_conflict")
         return existing
     now = datetime.now(UTC)
-    if automatic_authority is not None:
+    if automatic_authority is not None and not is_global_auto:
         from twobrain_rec_server.cabinet.summary_autosend import validate_auto_authority
 
         guard = await validate_auto_authority(
@@ -565,7 +681,7 @@ async def create_batch(
             )
         ):
             fail("summary_auto_occurrence_already_sent")
-    else:
+    elif not is_global_auto:
         if device_id is None:
             fail("summary_device_required", 403)
         await enforce_share_rate_limit(
@@ -583,6 +699,43 @@ async def create_batch(
         owner_user_id=actor_user_id,
     )
     authority = automatic_authority or {}
+    if automatic_authority is not None and dedup_key is None:
+        from twobrain_rec_server.cabinet.access import ACTIVE_CALENDAR_CONTEXT_STATES
+        from twobrain_rec_server.cabinet.viral_sharing import compute_meeting_dedup_key
+        from twobrain_rec_server.db.models import (
+            CalendarEventSnapshot,
+            ConferenceLinkCandidate,
+            RecordingCalendarContextLink,
+        )
+
+        cal_event = await db.scalar(
+            select(CalendarEventSnapshot)
+            .join(
+                RecordingCalendarContextLink,
+                RecordingCalendarContextLink.calendar_event_snapshot_id == CalendarEventSnapshot.id,
+            )
+            .where(
+                RecordingCalendarContextLink.workspace_id == workspace_id,
+                RecordingCalendarContextLink.meeting_id == meeting_id,
+                RecordingCalendarContextLink.context_state.in_(ACTIVE_CALENDAR_CONTEXT_STATES),
+            )
+            .limit(1)
+        )
+        conf_hashes: list[str] = []
+        if cal_event is not None:
+            conf_hashes = list(
+                await db.scalars(
+                    select(ConferenceLinkCandidate.url_hash).where(
+                        ConferenceLinkCandidate.calendar_event_snapshot_id == cal_event.id,
+                        ConferenceLinkCandidate.workspace_id == workspace_id,
+                    )
+                )
+            )
+        dedup_key = compute_meeting_dedup_key(
+            event=cal_event,
+            conference_url_hashes=conf_hashes,
+            started_at=meeting.started_at,
+        )
     batch = SummaryDeliveryBatch(
         id=uuid4(),
         workspace_id=workspace_id,
@@ -602,6 +755,7 @@ async def create_batch(
         else None,
         scheduled_at=scheduled_at or now,
         deadline_at=deadline_at or now + timedelta(hours=24),
+        dedup_key=dedup_key,
     )
     db.add(batch)
     await db.flush()

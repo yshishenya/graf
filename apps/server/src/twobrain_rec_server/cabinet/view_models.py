@@ -1660,6 +1660,12 @@ class SharedWithMeMeetingItem:
     status_label: str
     access_label: str
     href: str
+    grant_id: str = ""
+    workspace_id: str = ""
+    sender_label: str = ""
+    sender_user_id: str = ""
+    parallel_meeting_href: str | None = None
+    parallel_meeting_duration_label: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

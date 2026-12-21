@@ -96,6 +96,9 @@ class SummaryDeliveryBatch(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     failure_code: Mapped[str | None] = mapped_column(String(120))
+    dedup_key: Mapped[str | None] = mapped_column(String(128))
+    suppressed_by_batch_id: Mapped[UUID | None] = mapped_column()
+    suppressed_by_sender_name: Mapped[str | None] = mapped_column(String(160))
 
 
 class SummaryRecipientDelivery(Base):
@@ -129,6 +132,9 @@ class SummaryRecipientDelivery(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     failure_code: Mapped[str | None] = mapped_column(String(120))
     provider_message_id: Mapped[str | None] = mapped_column(String(240))
+    suppressed_own_recording: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
 
 
 class SummaryEmailSuppression(Base):

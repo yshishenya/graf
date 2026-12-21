@@ -11,13 +11,18 @@
     {% if items %}
     <section class="meeting-list" aria-label="Встречи, которыми поделились со мной">
       {% for item in items %}
-      <article class="cabinet-card shared-with-me-card">
+      <article class="cabinet-card shared-with-me-card" data-shared-grant-card="{{ item.grant_id }}">
         <div>
           <h2><a class="meeting-title" href="{{ item.href }}">{{ item.title }}</a></h2>
-          <p>{{ item.time_label }} · {{ item.duration_label }}</p>
+          <p>{% if item.sender_label %}От: {{ item.sender_label }} · {% endif %}{{ item.time_label }} · {{ item.duration_label }}</p>
           <p class="muted">{{ item.status_label }} · {{ item.access_label }}</p>
+          {% if item.parallel_meeting_href %}<p class="muted">У вас есть своя запись этой встречи ({{ item.parallel_meeting_duration_label }}) · <a href="{{ item.parallel_meeting_href }}">Открыть мою</a></p>{% endif %}
         </div>
-        <a class="quiet" href="{{ item.href }}" aria-label="Открыть встречу {{ item.title }}">Открыть</a>
+        <div class="action-row">
+          <a class="quiet" href="{{ item.href }}" aria-label="Открыть встречу {{ item.title }}">Открыть</a>
+          {% if item.sender_user_id and item.workspace_id %}<button type="button" class="button quiet" data-shared-opt-out-sender="{{ item.sender_user_id }}" data-shared-opt-out-workspace="{{ item.workspace_id }}" title="Отключить автоматические письма с итогами от этого отправителя">Не получать авто-письма</button>{% endif %}
+          {% if item.grant_id %}<button type="button" class="button quiet" data-shared-hide-grant="{{ item.grant_id }}" data-shared-hide-workspace="{{ item.workspace_id }}">Скрыть</button>{% endif %}
+        </div>
       </article>
       {% endfor %}
     </section>

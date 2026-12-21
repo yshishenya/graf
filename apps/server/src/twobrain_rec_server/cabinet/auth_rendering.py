@@ -3,7 +3,11 @@ from __future__ import annotations
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from uuid import UUID
 
-from twobrain_rec_server.auth.redirects import safe_billing_return_path, safe_first_party_path
+from twobrain_rec_server.auth.redirects import (
+    safe_account_link_return_path,
+    safe_billing_return_path,
+    safe_first_party_path,
+)
 from twobrain_rec_server.cabinet.templates import render_template, trusted_component_html
 from twobrain_rec_server.cabinet.view_models import PROVIDER_LINK_LABELS
 
@@ -243,9 +247,10 @@ def render_email_code_page(
     link_flow = flow in {"link", "desktop_link"}
     link_base_path = "/desktop/settings/account" if flow == "desktop_link" else "/settings/account"
     if link_flow:
-        safe_next = safe_billing_return_path(safe_next) or link_base_path
+        safe_next = safe_account_link_return_path(safe_next) or link_base_path
     billing_return_path = _billing_return_for_auth(safe_next)
-    link_query = "?" + urlencode({"next": billing_return_path}) if billing_return_path else ""
+    account_return_path = billing_return_path or safe_account_link_return_path(safe_next)
+    link_query = "?" + urlencode({"next": account_return_path}) if account_return_path else ""
     verify_path = (
         f"{link_base_path}/email-link/verify{link_query}"
         if link_flow

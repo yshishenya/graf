@@ -175,7 +175,25 @@
     }));
     function showSelected() {
       input.disabled=!!sendKey&&!!frozenPayload;find('[data-summary-share-add]').disabled=input.disabled;
-      recipients.replaceChildren();for(const email of selected){const row=node('li');row.append(node('span',email));const remove=node('button',null,'icon-button');remove.type='button';remove.innerHTML=xIcon;remove.setAttribute('aria-label',`Убрать ${email}`);remove.disabled=!!sendKey&&(!retryUnconfirmed||!!frozenPayload);remove.addEventListener('click',()=>{selected=selected.filter(value=>value!==email);showSelected();input.focus();});row.append(remove);recipients.append(row);}
+      recipients.replaceChildren();for(const email of selected){const row=node('li');row.append(node('span',email));const remove=node('button',null,'icon-button');remove.type='button';remove.innerHTML=xIcon;remove.setAttribute('aria-label',`Убрать ${email}`);remove.disabled=!!sendKey&&(!retryUnconfirmed||!!frozenPayload);remove.addEventListener('click',()=>{selected=selected.filter(value=>value!==email);showSelected();renderCalendarChips();input.focus();});row.append(remove);recipients.append(row);}
+    }
+    let calendarAttendees=[];
+    function renderCalendarChips(){
+      const wrap=find('[data-summary-share-calendar-chips]');if(!wrap)return;
+      const available=calendarAttendees.filter(a=>a.email&&!selected.includes(a.email.toLowerCase()));
+      wrap.replaceChildren();
+      if(!available.length){wrap.hidden=true;return;}
+      wrap.append(node('small','Из календаря:','muted'));
+      for(const person of available.slice(0,8)){
+        const chip=node('button',`+ ${person.display_name||person.email}`,'button quiet share-calendar-chip');
+        chip.type='button';
+        chip.addEventListener('click',()=>{add(person.email);renderCalendarChips();});
+        wrap.append(chip);
+      }
+      wrap.hidden=false;
+    }
+    async function loadCalendarChips(){
+      try{const data=await api('/attendees');calendarAttendees=data.attendees||[];renderCalendarChips();}catch(_){}
     }
     function add(email) {
       if(sendKey&&(!retryUnconfirmed||frozenPayload)){setStatus('Сначала проверьте текущую отправку.',true);return;}
@@ -379,7 +397,7 @@
     dialog.addEventListener('close',()=>placement.disconnect(),{once:true});
     eventSignal.addEventListener('abort',()=>placement.disconnect(),{once:true});
     async function open(mode='link') {
-      closed=false;find('[data-sharing-access-details]').open=false;accessSummary.textContent='Загрузка…';sendBlock.open=mode==='email';setStatus('');syncExportLink();setBusy(true);if(!dialog.open)dialog.show();place();title.focus({preventScroll:true});try{await loadGeneral();await loadAccess();}catch(error){if(accessSummary.textContent==='Загрузка…')accessSummary.textContent='Не удалось загрузить';setStatus(errorText(error),true);}finally{setBusy(false);}await loadAuto();place();
+      closed=false;find('[data-sharing-access-details]').open=false;accessSummary.textContent='Загрузка…';sendBlock.open=mode==='email';setStatus('');syncExportLink();setBusy(true);if(!dialog.open)dialog.show();place();title.focus({preventScroll:true});try{await loadGeneral();await loadAccess();}catch(error){if(accessSummary.textContent==='Загрузка…')accessSummary.textContent='Не удалось загрузить';setStatus(errorText(error),true);}finally{setBusy(false);}await Promise.all([loadAuto(),loadCalendarChips()]);place();
       if(sendKey)try{await checkBatch();}catch(error){setStatus(errorText(error),true);}
     }
     const requestedMode=opener?.dataset.summaryShareMode||'link';
@@ -388,30 +406,43 @@
   }
   async function initSettings(section) {
     if(section.dataset.summaryReady==='true')return;section.dataset.summaryReady='true';
-    const ask=section.querySelector('[data-summary-pref-ask]'),pause=section.querySelector('[data-summary-pref-pause]'),status=section.querySelector('[data-summary-pref-status]');
+    const ask=section.querySelector('[data-summary-pref-ask]'),pause=section.querySelector('[data-summary-pref-pause]'),autoMode=section.querySelector('[data-summary-pref-auto-mode]'),viralFooter=section.querySelector('[data-summary-pref-viral-footer]'),status=section.querySelector('[data-summary-pref-status]');
     let confirmed=null,busy=false;
-    function render(data){confirmed=data;ask.checked=data.ask_enabled;pause.checked=data.paused;ask.disabled=false;pause.disabled=false;
+    function render(data){confirmed=data;
+      if(ask){ask.checked=data.ask_enabled;ask.disabled=false;}
+      if(pause){pause.checked=data.paused;pause.disabled=false;}
+      if(autoMode){autoMode.value=data.auto_share_mode||'manual';autoMode.disabled=false;}
+      if(viralFooter){viralFooter.checked=data.viral_copy_footer_enabled!==false;viralFooter.disabled=false;}
       const rules=section.querySelector('[data-summary-pref-rules]');
       const rulesHeading=section.querySelector('[data-summary-pref-rules-heading]');
-      const enabledRules=(data.rules||[]).filter(rule=>rule.enabled);
-      rules.replaceChildren();for(const rule of enabledRules){const row=node('li');row.append(node('span',rule.label||(rule.scope==='series'?'Серия встреч':'Встреча')));const disable=node('button','Выключить');disable.type='button';disable.addEventListener('click',()=>updateRule(rule));row.append(disable);rules.append(row);}
-      if(rulesHeading)rulesHeading.hidden=!enabledRules.length;
-      rules.hidden=!enabledRules.length;
+      if(rules){
+        const enabledRules=(data.rules||[]).filter(rule=>rule.enabled);
+        rules.replaceChildren();for(const rule of enabledRules){const row=node('li');row.append(node('span',rule.label||(rule.scope==='series'?'Серия встреч':'Встреча')));const disable=node('button','Выключить');disable.type='button';disable.addEventListener('click',()=>updateRule(rule));row.append(disable);rules.append(row);}
+        if(rulesHeading)rulesHeading.hidden=!enabledRules.length;
+        rules.hidden=!enabledRules.length;
+      }
       const queue=section.querySelector('[data-summary-pref-queue]');
       const queueHeading=section.querySelector('[data-summary-pref-queue-heading]');
-      const queuedItems=data.queue||[];
-      queue.replaceChildren();for(const item of queuedItems){const row=node('li');row.append(node('span',`Отправка ${date(item.scheduled_at)}`));if(item.can_cancel){const cancel=node('button','Отменить');cancel.type='button';cancel.addEventListener('click',async()=>{try{await request(`/api/v1/cabinet/meetings/${item.meeting_id}/summary-sharing/batches/${item.batch_id}/cancel`,{method:'POST',body:{}});render(await request('/api/v1/cabinet/summary-sharing/preferences'));status.textContent='Отправка отменена';}catch(error){status.textContent=errorText(error);}});row.append(cancel);}queue.append(row);}
-      if(queueHeading)queueHeading.hidden=!queuedItems.length;
-      queue.hidden=!queuedItems.length;
+      if(queue){
+        const queuedItems=data.queue||[];
+        queue.replaceChildren();for(const item of queuedItems){const row=node('li');row.append(node('span',`Отправка ${date(item.scheduled_at)}`));if(item.can_cancel){const cancel=node('button','Отменить');cancel.type='button';cancel.addEventListener('click',async()=>{try{await request(`/api/v1/cabinet/meetings/${item.meeting_id}/summary-sharing/batches/${item.batch_id}/cancel`,{method:'POST',body:{}});render(await request('/api/v1/cabinet/summary-sharing/preferences'));if(status)status.textContent='Отправка отменена';}catch(error){if(status)status.textContent=errorText(error);}});row.append(cancel);}queue.append(row);}
+        if(queueHeading)queueHeading.hidden=!queuedItems.length;
+        queue.hidden=!queuedItems.length;
+      }
     }
-    async function updateRule(rule){try{await request(`/api/v1/cabinet/summary-sharing/preferences/rules/${rule.id}/disable`,{method:'POST',body:{expected_version:rule.version}});render(await request('/api/v1/cabinet/summary-sharing/preferences'));status.textContent='Автоотправка выключена';}catch(error){status.textContent=errorText(error);}}
-    async function save(){if(busy||!confirmed)return;const focus=document.activeElement;busy=true;ask.disabled=true;pause.disabled=true;status.textContent='Сохраняем…';
-      try{render(await request('/api/v1/cabinet/summary-sharing/preferences',{method:'PATCH',body:{ask_enabled:ask.checked,paused:pause.checked,expected_version:confirmed.version}}));status.textContent='Сохранено';}
-      catch(error){status.textContent=errorText(error);try{render(await request('/api/v1/cabinet/summary-sharing/preferences'));}catch(_){}}
-      finally{busy=false;ask.disabled=!confirmed;pause.disabled=!confirmed;if(focus===ask||focus===pause)focus.focus({preventScroll:true});}
+    async function updateRule(rule){try{await request(`/api/v1/cabinet/summary-sharing/preferences/rules/${rule.id}/disable`,{method:'POST',body:{expected_version:rule.version}});render(await request('/api/v1/cabinet/summary-sharing/preferences'));if(status)status.textContent='Автоотправка выключена';}catch(error){if(status)status.textContent=errorText(error);}}
+    async function save(){if(busy||!confirmed)return;const focus=document.activeElement;busy=true;if(ask)ask.disabled=true;if(pause)pause.disabled=true;if(autoMode)autoMode.disabled=true;if(viralFooter)viralFooter.disabled=true;if(status){status.hidden=false;status.textContent='Сохраняем…';}
+      const body={expected_version:confirmed.version};
+      if(ask)body.ask_enabled=ask.checked;
+      if(pause)body.paused=pause.checked;
+      if(autoMode)body.auto_share_mode=autoMode.value;
+      if(viralFooter)body.viral_copy_footer_enabled=viralFooter.checked;
+      try{render(await request('/api/v1/cabinet/summary-sharing/preferences',{method:'PATCH',body}));if(status){status.hidden=false;status.textContent='Сохранено';}}
+      catch(error){if(status){status.hidden=false;status.textContent=errorText(error);}try{render(await request('/api/v1/cabinet/summary-sharing/preferences'));}catch(_){}}
+      finally{busy=false;if(ask)ask.disabled=!confirmed;if(pause)pause.disabled=!confirmed;if(autoMode)autoMode.disabled=!confirmed;if(viralFooter)viralFooter.disabled=!confirmed;if([ask,pause,autoMode,viralFooter].includes(focus))focus?.focus({preventScroll:true});}
     }
-    ask.addEventListener('change',save);pause.addEventListener('change',save);
-    try{render(await request('/api/v1/cabinet/summary-sharing/preferences'));}catch(error){status.textContent=errorText(error);}
+    if(ask)ask.addEventListener('change',save);if(pause)pause.addEventListener('change',save);if(autoMode)autoMode.addEventListener('change',save);if(viralFooter)viralFooter.addEventListener('change',save);
+    try{render(await request('/api/v1/cabinet/summary-sharing/preferences'));}catch(error){if(status)status.textContent=errorText(error);}
   }
   async function initAsk(button) {
     if(button.dataset.summaryReady==='true')return;button.dataset.summaryReady='true';
@@ -421,6 +452,209 @@
     try{const data=await request('/api/v1/cabinet/summary-sharing/preferences');if(data.ask_enabled)button.hidden=false;}catch(_){return;}
     button.addEventListener('click',()=>{opener.dataset.summaryShareMode='email';opener.click();});
   }
-  function init(){document.querySelectorAll('[data-summary-share-ask]').forEach(initAsk);document.querySelectorAll('[data-summary-share-dialog]').forEach(initDialog);document.querySelectorAll('[data-summary-sharing-settings]').forEach(initSettings);}
+  async function initSendAllBanner(banner) {
+    if(banner.dataset.summaryReady==='true')return;banner.dataset.summaryReady='true';
+    const main=banner.closest('[data-meeting-id]');
+    if(!main)return;
+    const summaryReady=['ready','available'].includes(main.dataset.summaryRenderedState);
+    const meetingId=main.dataset.meetingId,workspace=currentWorkspace;
+    let countdownTimer=null;
+    try{
+      const data=await request(`/api/v1/cabinet/meetings/${meetingId}/summary-sharing/attendees`,{workspace});
+      if(main?.dataset)main.dataset.viralCopyFooter=String(data.viral_copy_footer_enabled!==false);
+      const attendees=data.attendees||[];
+      const label=banner.querySelector('[data-summary-send-all-label]');
+      const btn=banner.querySelector('[data-summary-send-all-btn]');
+      const suppressBtn=banner.querySelector('[data-summary-send-all-suppress]');
+      const toggle=banner.querySelector('[data-summary-send-all-toggle]');
+      const roster=banner.querySelector('[data-summary-send-all-roster]');
+      const dismiss=banner.querySelector('[data-summary-send-all-dismiss]');
+      dismiss.addEventListener('click',()=>{if(countdownTimer)clearInterval(countdownTimer);banner.hidden=true;});
+
+      // Processing state with active global auto-send: allow opt-out BEFORE summary finishes!
+      if(!summaryReady){
+        if(['colleagues_only','all_attendees'].includes(data.auto_share_mode)&&attendees.length&&!data.auto_suppressed&&!data.already_sent){
+          label.textContent=`После обработки итоги автоматически отправятся ${attendees.length} участникам`;
+          btn.hidden=true;toggle.hidden=true;
+          if(suppressBtn){
+            suppressBtn.hidden=false;suppressBtn.textContent='Не отправлять для этой встречи';
+            suppressBtn.addEventListener('click',async()=>{
+              suppressBtn.disabled=true;
+              try{
+                await request(`/api/v1/cabinet/meetings/${meetingId}/summary-sharing/suppress-auto`,{method:'POST',workspace,body:{}});
+                label.textContent='Автоотправка для этой встречи отключена';
+                suppressBtn.hidden=true;
+              }catch(err){suppressBtn.disabled=false;label.textContent=errorText(err);}
+            });
+          }
+          banner.hidden=false;
+        }
+        return;
+      }
+
+      if(data.already_sent&&!data.suppressed_by_sender_name)return;
+
+      // Non-calendar meeting fallback: 1-click email modal or safe summary_only link copy!
+      if(!attendees.length){
+        toggle.hidden=true;
+        if(suppressBtn)suppressBtn.hidden=true;
+        const opener=main.querySelector('[data-share-dialog-open]');
+        if(!data.public_links_enabled){
+          if(!opener||opener.disabled)return;
+          label.textContent='Поделитесь итогами встречи с участниками по почте без доступа к аудио и расшифровке';
+          btn.textContent='Отправить итоги по почте';
+          btn.addEventListener('click',()=>{opener.dataset.summaryShareMode='email';opener.click();});
+          banner.hidden=false;
+          return;
+        }
+        label.textContent='Поделитесь итогами встречи одной ссылкой без доступа к аудио и расшифровке';
+        btn.textContent='Скопировать ссылку на итоги';
+        btn.addEventListener('click',async()=>{
+          btn.disabled=true;
+          try{
+            const fc=document.querySelector('[data-summary-format-controls]');
+            const tk=fc?.dataset.currentTemplateKey||fc?.dataset.currentSummaryFormatKey||'graf-auto-v1';
+            let linkData=await request(`/api/v1/cabinet/meetings/${meetingId}/summary-sharing/link`,{workspace});
+            if(linkData?.grant_id&&linkData?.content_scope&&linkData.content_scope!=='summary_only'){
+              if(opener){opener.click();}
+              return;
+            }
+            if(!linkData||linkData.state==='absent'||linkData.state==='none'){
+              linkData=await request(`/api/v1/cabinet/meetings/${meetingId}/summary-sharing/link`,{method:'POST',workspace,body:{template_key:tk,content_scope:'summary_only',expires_in_days:30}});
+            }else if(linkData.state==='expired'&&linkData.grant_id){
+              linkData=await request(`/api/v1/cabinet/meetings/${meetingId}/summary-sharing/link/expiry`,{method:'POST',workspace,body:{grant_id:linkData.grant_id,expected_version:linkData.version,expires_in_days:30}});
+            }else if(linkData.state!=='active'){
+              if(opener){opener.click();}
+              return;
+            }
+            if(linkData?.share_url&&linkData.content_scope==='summary_only'&&navigator.clipboard?.writeText){
+              await navigator.clipboard.writeText(linkData.share_url);
+              label.textContent='✓ Ссылка на итоги скопирована в буфер обмена';
+              btn.textContent='Скопировать ещё раз';
+            }
+          }catch(err){label.textContent=errorText(err);}
+          finally{btn.disabled=false;}
+        });
+        banner.hidden=false;
+        return;
+      }
+
+      if(data.pending_auto_batch?.scheduled_at){
+        const dueMs=Date.parse(data.pending_auto_batch.scheduled_at);
+        const updateCountdown=()=>{
+          const remSec=Math.max(0,Math.ceil((dueMs-Date.now())/1000));
+          const mm=String(Math.floor(remSec/60)).padStart(1,'0');
+          const ss=String(remSec%60).padStart(2,'0');
+          label.textContent=remSec>0?`Автоотправка итогов ${attendees.length} участникам через ${mm}:${ss}`:`Отправляем итоги ${attendees.length} участникам…`;
+          if(remSec<=0&&countdownTimer){clearInterval(countdownTimer);countdownTimer=null;}
+        };
+        updateCountdown();
+        countdownTimer=setInterval(updateCountdown,1000);
+        btn.textContent='Отправить сейчас';
+        if(suppressBtn){
+          suppressBtn.hidden=false;suppressBtn.textContent='Не отправлять';
+          suppressBtn.addEventListener('click',async()=>{
+            suppressBtn.disabled=true;
+            try{
+              await request(`/api/v1/cabinet/meetings/${meetingId}/summary-sharing/suppress-auto`,{method:'POST',workspace,body:{}});
+              if(countdownTimer)clearInterval(countdownTimer);
+              label.textContent='Автоотправка отменена. Вы можете отправить итоги вручную.';
+              suppressBtn.hidden=true;
+              btn.textContent=`Отправить итоги всем (${attendees.length})`;
+            }catch(err){suppressBtn.disabled=false;label.textContent=errorText(err);}
+          });
+        }
+      }else if(data.suppressed_by_sender_name){
+        label.textContent=`Итоги участникам уже отправил(а) ${data.suppressed_by_sender_name}`;
+        btn.textContent=`Отправить и мою версию (${attendees.length})`;
+      }else{
+        label.textContent=`Участники из календаря: ${attendees.slice(0,2).map(a=>a.display_name||a.email).join(', ')}${attendees.length>2?` и ещё ${attendees.length-2}`:''}`;
+        btn.textContent=`Отправить итоги всем (${attendees.length})`;
+      }
+
+      roster.replaceChildren();
+      for(const person of attendees){
+        const row=node('label');const cb=node('input');cb.type='checkbox';cb.checked=true;cb.value=person.email;
+        row.append(cb,node('span',person.display_name&&person.display_name!==person.email?`${person.display_name} (${person.email})`:person.email));
+        if(person.is_external)row.append(node('small',' внешний','muted'));
+        roster.append(row);
+      }
+      toggle.hidden=attendees.length<=1;
+      toggle.addEventListener('click',()=>{roster.hidden=!roster.hidden;});
+      btn.addEventListener('click',async()=>{
+        const chosen=Array.from(roster.querySelectorAll('input:checked')).map(i=>i.value);
+        if(!chosen.length)return;
+        btn.disabled=true;
+        try{
+          const fc=document.querySelector('[data-summary-format-controls]');
+          const tk=fc?.dataset.currentTemplateKey||fc?.dataset.currentSummaryFormatKey||'graf-auto-v1';
+          await request(`/api/v1/cabinet/meetings/${meetingId}/summary-sharing/send-all`,{method:'POST',workspace,body:{template_key:tk,recipients:chosen,idempotency_key:crypto.randomUUID()}});
+          if(countdownTimer)clearInterval(countdownTimer);
+          label.textContent=`✓ Итоги отправляются ${chosen.length} участникам`;
+          btn.hidden=true;toggle.hidden=true;roster.hidden=true;
+          if(suppressBtn)suppressBtn.hidden=true;
+        }catch(err){btn.disabled=false;label.textContent=errorText(err);}
+      });
+      banner.hidden=false;
+    }catch(_){}
+  }
+  function initSharedWithMeHide(button){
+    if(button.dataset.summaryReady==='true')return;button.dataset.summaryReady='true';
+    button.addEventListener('click',async()=>{
+      const grantId=button.dataset.sharedHideGrant,ws=button.dataset.sharedHideWorkspace;
+      if(!grantId||!ws)return;
+      button.disabled=true;
+      try{
+        await request(`/api/v1/cabinet/shared-with-me/${grantId}/hide?workspace_id=${encodeURIComponent(ws)}`,{method:'POST',body:{}});
+        button.closest('[data-shared-grant-card]')?.remove();
+      }catch(_){button.disabled=false;}
+    });
+  }
+  function initSharedSenderOptOut(button){
+    if(button.dataset.summaryReady==='true')return;button.dataset.summaryReady='true';
+    button.addEventListener('click',async()=>{
+      const senderId=button.dataset.sharedOptOutSender,ws=button.dataset.sharedOptOutWorkspace;
+      if(!senderId||!ws)return;
+      button.disabled=true;
+      try{
+        await request(`/api/v1/cabinet/shared-with-me/opt-out-sender?sender_user_id=${encodeURIComponent(senderId)}&workspace_id=${encodeURIComponent(ws)}`,{method:'POST',body:{}});
+        button.textContent='Авто-письма отключены';
+      }catch(_){button.disabled=false;}
+    });
+  }
+  function initRequestAccess(button){
+    if(button.dataset.summaryReady==='true')return;button.dataset.summaryReady='true';
+    button.addEventListener('click',async()=>{
+      const endpoint=button.dataset.shareRequestAccess;
+      if(!endpoint)return;
+      button.disabled=true;
+      const statusEl=button.closest('[data-email-mismatch-banner]')?.querySelector('[data-share-request-access-status]');
+      try{
+        const res=await request(endpoint,{method:'POST',body:{}});
+        button.textContent='Запрос отправлен';
+        if(statusEl){
+          statusEl.hidden=false;
+          statusEl.textContent=res?.notified?'Отправили владельцу встречи письмо с запросом доступа для вашего аккаунта.':'Запрос доступа записан для владельца встречи.';
+        }
+      }catch(err){
+        button.disabled=false;
+        if(statusEl){statusEl.hidden=false;statusEl.textContent=errorText(err);}
+      }
+    });
+  }
+  function initSaveSummaryInvitation(button){
+    if(button.dataset.summaryReady==='true')return;button.dataset.summaryReady='true';
+    button.addEventListener('click',async()=>{
+      const endpoint=button.dataset.shareSaveSummary;
+      if(!endpoint)return;
+      button.disabled=true;
+      try{
+        const res=await request(endpoint,{method:'POST',body:{}});
+        if(res?.redirect_url){window.location.assign(res.redirect_url);return;}
+        button.textContent='Сохранено в «Поделились со мной»';
+      }catch(_){button.disabled=false;}
+    });
+  }
+  function init(){document.querySelectorAll('[data-summary-share-ask]').forEach(initAsk);document.querySelectorAll('[data-summary-send-all-banner]').forEach(initSendAllBanner);document.querySelectorAll('[data-shared-hide-grant]').forEach(initSharedWithMeHide);document.querySelectorAll('[data-shared-opt-out-sender]').forEach(initSharedSenderOptOut);document.querySelectorAll('[data-share-request-access]').forEach(initRequestAccess);document.querySelectorAll('[data-share-save-summary]').forEach(initSaveSummaryInvitation);document.querySelectorAll('[data-summary-share-dialog]').forEach(initDialog);document.querySelectorAll('[data-summary-sharing-settings]').forEach(initSettings);}
   init();document.addEventListener('htmx:afterSwap',init);
 })();

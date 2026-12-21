@@ -1,7 +1,7 @@
 {% import "cabinet/components/sections.html" as sections %}
 {% import "cabinet/components/icons.html" as icons %}
 
-<main data-hx-history="false" id="cabinet-main" class="main detail-page-main" data-share-media-version="{{ share_media_version|default('') }}" tabindex="-1" data-cabinet-embedded="{{ 'true' if embedded else 'false' }}" data-meeting-id="{{ meeting_id }}" data-media-revision-id="{{ media_revision_id }}" data-local-media-revision-id="{{ local_media_revision_id }}" data-processing-status-url="{% if media_revision_id %}/api/v1/meetings/{{ meeting_id }}/processing?summary_format={{ current_summary_format_key | urlencode }}{% endif %}" data-processing-check-url="{% if media_revision_id %}/api/v1/meetings/{{ meeting_id }}/processing/check{% endif %}" data-processing-attempt-url="{% if media_revision_id %}/api/v1/meetings/{{ meeting_id }}/processing/attempt{% endif %}" data-processing-reprocess-url="{% if reprocess_available %}/api/v1/meetings/{{ meeting_id }}/processing/reprocess{% endif %}" data-processing-workflow-id="{{ processing_workflow_id }}" data-processing-attempt-ordinal="{{ processing_attempt_ordinal }}" data-processing-reprocess-available="{{ 'true' if reprocess_available else 'false' }}" data-processing-replacement-active="{{ 'true' if replacement_active else 'false' }}" data-processing-published-attempt="{{ processing_published_attempt }}" data-playback-poll-url="{{ playback_poll_url }}" data-playback-poll-active="{{ playback_poll_active }}" data-processing-state="{{ processing_state }}" data-processing-reason-code="{{ processing_reason_code }}" data-summary-rendered-state="{{ summary_rendered_state }}" data-stored-outcomes-available="{{ 'true' if stored_outcomes_available else 'false' }}">
+<main data-hx-history="false" id="cabinet-main" class="main detail-page-main" data-viral-copy-footer="{{ 'true' if viral_copy_footer_enabled else 'false' }}" data-viral-referral-url="{{ viral_referral_url }}" data-share-media-version="{{ share_media_version|default('') }}" tabindex="-1" data-cabinet-embedded="{{ 'true' if embedded else 'false' }}" data-meeting-id="{{ meeting_id }}" data-media-revision-id="{{ media_revision_id }}" data-local-media-revision-id="{{ local_media_revision_id }}" data-processing-status-url="{% if media_revision_id %}/api/v1/meetings/{{ meeting_id }}/processing?summary_format={{ current_summary_format_key | urlencode }}{% endif %}" data-processing-check-url="{% if media_revision_id %}/api/v1/meetings/{{ meeting_id }}/processing/check{% endif %}" data-processing-attempt-url="{% if media_revision_id %}/api/v1/meetings/{{ meeting_id }}/processing/attempt{% endif %}" data-processing-reprocess-url="{% if reprocess_available %}/api/v1/meetings/{{ meeting_id }}/processing/reprocess{% endif %}" data-processing-workflow-id="{{ processing_workflow_id }}" data-processing-attempt-ordinal="{{ processing_attempt_ordinal }}" data-processing-reprocess-available="{{ 'true' if reprocess_available else 'false' }}" data-processing-replacement-active="{{ 'true' if replacement_active else 'false' }}" data-processing-published-attempt="{{ processing_published_attempt }}" data-playback-poll-url="{{ playback_poll_url }}" data-playback-poll-active="{{ playback_poll_active }}" data-processing-state="{{ processing_state }}" data-processing-reason-code="{{ processing_reason_code }}" data-summary-rendered-state="{{ summary_rendered_state }}" data-stored-outcomes-available="{{ 'true' if stored_outcomes_available else 'false' }}">
   <p class="sr-only" id="playback-live-status" data-playback-live-status role="status" aria-live="polite" aria-atomic="true">{{ playback_live_label }}</p>
   <div class="meeting-detail-header" data-meeting-detail-header>
     <div class="meeting-detail-actions">
@@ -41,6 +41,26 @@
         {% endif %}
       </div>
     </div>
+    {% for shared_alt in shared_parallel_meetings or [] %}
+    <aside class="cabinet-banner cabinet-banner--subtle" data-parallel-shared-banner>
+      <span>Доступна также запись от <strong>{{ shared_alt.sender_name }}</strong> ({{ shared_alt.duration_label }}, {{ shared_alt.scope_label }})</span>
+      <div class="action-row">
+        <a class="button quiet" href="{{ shared_alt.href }}">Открыть →</a>
+      </div>
+    </aside>
+    {% endfor %}
+    {% if is_meeting_owner %}
+    <div class="cabinet-banner" data-summary-send-all-banner hidden>
+      <span data-summary-send-all-label></span>
+      <div class="action-row">
+        <button type="button" class="button primary" data-summary-send-all-btn>Отправить итоги всем</button>
+        <button type="button" class="button quiet" data-summary-send-all-suppress hidden>Не отправлять</button>
+        <button type="button" class="button quiet" data-summary-send-all-toggle hidden>Выбрать участников</button>
+        <button type="button" class="icon-button" aria-label="Скрыть" data-summary-send-all-dismiss>{{ icons.icon("x") }}</button>
+      </div>
+      <div data-summary-send-all-roster hidden></div>
+    </div>
+    {% endif %}
     <button type="button" class="button quiet" data-summary-share-ask hidden>Отправить итоги</button>
     <div id="meeting-share-host" data-share-dialog-host></div>
     <div class="meeting-detail-navigation" data-meeting-detail-navigation>

@@ -85,6 +85,7 @@ class MeetingShareGrant(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    hidden_by_recipient_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class MeetingShareInvitation(Base):

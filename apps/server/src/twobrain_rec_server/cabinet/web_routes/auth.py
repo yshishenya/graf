@@ -103,6 +103,7 @@ _AUTH_PAGE_HEADERS = {
 LoginNextQuery = Query(default="/meetings", alias="next", max_length=512)
 LoginErrorQuery = Query(default=None, max_length=120)
 SignupModeQuery = Query(default=None, max_length=32, alias="mode")
+SignupEmailQuery = Query(default=None, max_length=254, alias="email")
 LoginAuthProviderQuery = Query(default=None, alias="auth_provider", max_length=32)
 LoginEmailForm = Form(..., max_length=240)
 LoginCodeForm = Form(..., max_length=32)
@@ -209,6 +210,7 @@ async def browser_signup_page(
     next_path: str = LoginNextQuery,
     error: str | None = LoginErrorQuery,
     mode: str | None = SignupModeQuery,
+    email: str | None = SignupEmailQuery,
     db: AsyncSession | None = LoginDbDependency,
 ) -> HTMLResponse:
     resolved_workspace_id, providers, safe_next, load_error = await _load_browser_auth_page_context(
@@ -217,6 +219,7 @@ async def browser_signup_page(
         error=error,
         db=db,
     )
+    prefilled_email = (_normalize_email(email) or "") if email else ""
     # FR-027: sign-up is a public page with a credential form, so it is measured
     # by consent through the first-party relay only.
     response = HTMLResponse(
@@ -226,6 +229,7 @@ async def browser_signup_page(
             next_path=safe_next,
             error=load_error,
             mode=mode,
+            email_value=prefilled_email,
             product_analytics_provider=build_request_browser_provider_context(
                 request, "login_signup"
             ),

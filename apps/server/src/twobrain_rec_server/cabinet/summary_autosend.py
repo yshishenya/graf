@@ -167,7 +167,14 @@ async def get_preferences(db, *, workspace_id: UUID, owner_user_id: UUID, for_up
                 .execution_options(populate_existing=True)
             )
     return row or SimpleNamespace(
-        ask_enabled=True, paused=False, version=0, auto_epoch=0, last_resumed_at=None
+        ask_enabled=True,
+        paused=False,
+        auto_share_mode="manual",
+        auto_share_enabled_at=None,
+        viral_copy_footer_enabled=True,
+        version=0,
+        auto_epoch=0,
+        last_resumed_at=None,
     )
 
 
@@ -179,6 +186,8 @@ async def update_preferences(
     expected_version: int,
     ask_enabled=None,
     paused=None,
+    auto_share_mode: str | None = None,
+    viral_copy_footer_enabled: bool | None = None,
     now=None,
 ):
     # This handler takes only the preference lock, never a meeting lock after it.
@@ -196,6 +205,26 @@ async def update_preferences(
         row.auto_epoch += 1
         if not paused:
             row.last_resumed_at = now or datetime.now(UTC)
+        changed = True
+    if auto_share_mode is not None:
+        if auto_share_mode not in {"manual", "colleagues_only", "all_attendees"}:
+            raise _problem("invalid_auto_share_mode", status=422)
+        if row.auto_share_mode != auto_share_mode:
+            prev_mode = row.auto_share_mode
+            row.auto_share_mode = auto_share_mode
+            if auto_share_mode == "manual":
+                row.auto_share_enabled_at = None
+            elif prev_mode == "manual" or row.auto_share_enabled_at is None:
+                row.auto_share_enabled_at = now or datetime.now(UTC)
+            changed = True
+        elif auto_share_mode != "manual" and row.auto_share_enabled_at is None:
+            row.auto_share_enabled_at = now or datetime.now(UTC)
+            changed = True
+    if (
+        viral_copy_footer_enabled is not None
+        and row.viral_copy_footer_enabled != viral_copy_footer_enabled
+    ):
+        row.viral_copy_footer_enabled = viral_copy_footer_enabled
         changed = True
     if changed:
         row.version += 1
@@ -804,16 +833,91 @@ async def guard_auto_batch(db, *, batch, recipient=None, now=None, phase="reserv
     meeting = await db.get(Meeting, batch.meeting_id)
     if meeting is None or meeting.workspace_id != batch.workspace_id:
         return AutoSendGuard(False, "meeting_unavailable")
-    authority = dict(batch.auto_authority_json or {}) | {
-        "rule_id": str(batch.auto_rule_id),
-        "rule_version": batch.auto_rule_version,
-    }
+    if meeting.deleted_at is not None or (meeting.deletion_state and meeting.deletion_state != "none"):
+        return AutoSendGuard(False, "meeting_unavailable")
+    raw_authority = dict(batch.auto_authority_json or {})
     preference = await get_preferences(
         db,
         workspace_id=batch.workspace_id,
         owner_user_id=meeting.created_by_user_id,
         for_update=True,
     )
+    if batch.auto_rule_id is None and raw_authority.get("global_auto") is True:
+        from twobrain_rec_server.cabinet.access import invitation_address_hashes
+        from twobrain_rec_server.cabinet.summary_sharing import calendar_attendees_for_meeting
+        from twobrain_rec_server.cabinet.viral_sharing import (
+            evaluate_viral_autosend_guards,
+            extract_summary_teaser,
+        )
+
+        if preference.paused:
+            return AutoSendGuard(False, "auto_paused")
+        pref_mode = getattr(preference, "auto_share_mode", "manual")
+        if pref_mode not in ("colleagues_only", "all_attendees"):
+            return AutoSendGuard(False, "auto_disabled")
+        enabled_at = getattr(preference, "auto_share_enabled_at", None)
+        if await _exception(db, meeting):
+            return AutoSendGuard(False, "auto_suppressed")
+        if batch.deadline_at is None or now > _utc(batch.deadline_at):
+            return AutoSendGuard(False, "auto_expired")
+        if phase == "reserve" and (batch.scheduled_at is None or now < _utc(batch.scheduled_at)):
+            return AutoSendGuard(False, "not_due")
+        publication = await db.get(PublishedMeetingSummary, batch.published_summary_id)
+        template_key = publication.template_key if publication is not None else "graf-auto-v1"
+        outcome = await _ready_outcome(db, meeting, template_key)
+        if outcome is None or publication is None or publication.source_outcome_id != outcome.id:
+            return AutoSendGuard(False, "summary_changed")
+        if enabled_at is not None and _utc(outcome.accepted_at) < _utc(enabled_at):
+            return AutoSendGuard(False, "auto_historical")
+        if preference.last_resumed_at is not None and _utc(outcome.accepted_at) <= _utc(
+            preference.last_resumed_at
+        ):
+            return AutoSendGuard(False, "auto_historical")
+        roster_info = await calendar_attendees_for_meeting(
+            db,
+            meeting=meeting,
+            owner_user_id=meeting.created_by_user_id,
+            mode=pref_mode,
+            settings=settings,
+        )
+        teaser = extract_summary_teaser(publication.projection_json or {})
+        live_ok, live_reason = evaluate_viral_autosend_guards(
+            event=roster_info.get("event"),
+            participants_count=len(roster_info.get("attendees") or []) + 1,
+            duration_seconds=meeting.duration_seconds,
+            teaser_text=str(teaser.get("teaser_text") or ""),
+            raw_participants=roster_info.get("raw_participants"),
+        )
+        if not live_ok:
+            return AutoSendGuard(False, live_reason or "calendar_changed")
+        allowed_hashes = {
+            digest
+            for person in (roster_info.get("attendees") or [])
+            for digest in invitation_address_hashes(person["email"])
+        }
+        db.info["global_auto_allowed_hashes"] = allowed_hashes
+        if recipient is not None:
+            if recipient.normalized_address_hash not in allowed_hashes:
+                return AutoSendGuard(False, "recipient_excluded_by_mode")
+            suppressed = await db.scalar(
+                select(SummaryEmailSuppression.id)
+                .where(
+                    SummaryEmailSuppression.workspace_id == batch.workspace_id,
+                    SummaryEmailSuppression.sender_user_id == batch.owner_user_id,
+                    SummaryEmailSuppression.normalized_address_hash
+                    == recipient.normalized_address_hash,
+                    SummaryEmailSuppression.opted_out_at.is_not(None),
+                )
+                .limit(1)
+            )
+            if suppressed:
+                return AutoSendGuard(False, "recipient_suppressed")
+        return AutoSendGuard(True)
+
+    authority = raw_authority | {
+        "rule_id": str(batch.auto_rule_id),
+        "rule_version": batch.auto_rule_version,
+    }
     rule = await db.scalar(
         select(SummaryAutoSendRule)
         .where(
@@ -872,18 +976,6 @@ async def reconcile_meeting_autosend(db, *, settings, workspace_id, meeting_id, 
 
     now = now or datetime.now(UTC)
     meeting = await lock_shareable_meeting(db, workspace_id=workspace_id, meeting_id=meeting_id)
-    # Most summary publications have no AUTO rule. Do not materialize defaults
-    # or hold a settings lock for those meetings.
-    if not await db.scalar(
-        select(SummaryAutoSendRule.id)
-        .where(
-            SummaryAutoSendRule.workspace_id == workspace_id,
-            SummaryAutoSendRule.owner_user_id == meeting.created_by_user_id,
-            SummaryAutoSendRule.enabled.is_(True),
-        )
-        .limit(1)
-    ):
-        return None
     preference = await get_preferences(
         db, workspace_id=workspace_id, owner_user_id=meeting.created_by_user_id, for_update=True
     )
@@ -891,7 +983,16 @@ async def reconcile_meeting_autosend(db, *, settings, workspace_id, meeting_id, 
     rules = await _rules(db, meeting, audience)
     rule = next((item for item in rules if item.scope == "meeting"), None)
     rule = rule or next((item for item in rules if item.scope == "series"), None)
-    if rule is None or not rule.enabled or preference.paused or await _exception(db, meeting):
+    if rule is None or not rule.enabled:
+        mode = getattr(preference, "auto_share_mode", "manual")
+        if mode not in ("colleagues_only", "all_attendees") or preference.paused:
+            return None
+        if await _exception(db, meeting):
+            return None
+        return await _reconcile_global_viral_autosend(
+            db, settings=settings, meeting=meeting, preference=preference, mode=mode, now=now
+        )
+    if preference.paused or await _exception(db, meeting):
         return None
     # Lock the exact rule before capturing its version/consent.
     rule = await db.scalar(
@@ -1091,7 +1192,97 @@ async def list_autosend_readiness_candidates(db, *, limit=25):
             )
         ).all()
     )
-    return [(workspace, meeting) for workspace, meeting in targets]
+    cap = max(0, min(limit, 100))
+    if cap == 0:
+        return []
+    global_targets = list(
+        (
+            await db.execute(
+                select(Meeting.workspace_id, Meeting.id)
+                .join(
+                    SummarySharingPreference,
+                    and_(
+                        SummarySharingPreference.workspace_id == Meeting.workspace_id,
+                        SummarySharingPreference.owner_user_id == Meeting.created_by_user_id,
+                    ),
+                )
+                .join(
+                    MeetingSummarySlot,
+                    and_(
+                        MeetingSummarySlot.workspace_id == Meeting.workspace_id,
+                        MeetingSummarySlot.meeting_id == Meeting.id,
+                        or_(
+                            MeetingSummarySlot.is_meeting_default.is_(True),
+                            MeetingSummarySlot.template_key == "graf-auto-v1",
+                        ),
+                    ),
+                )
+                .join(
+                    MeetingOutcomeSet,
+                    MeetingOutcomeSet.id == MeetingSummarySlot.current_outcome_set_id,
+                )
+                .join(
+                    RecordingCalendarContextLink,
+                    and_(
+                        RecordingCalendarContextLink.workspace_id == Meeting.workspace_id,
+                        RecordingCalendarContextLink.meeting_id == Meeting.id,
+                        RecordingCalendarContextLink.context_state.in_(
+                            ACTIVE_CALENDAR_CONTEXT_STATES
+                        ),
+                    ),
+                )
+                .join(
+                    CalendarEventSnapshot,
+                    CalendarEventSnapshot.id
+                    == RecordingCalendarContextLink.calendar_event_snapshot_id,
+                )
+                .where(
+                    SummarySharingPreference.paused.is_(False),
+                    SummarySharingPreference.auto_share_mode.in_(
+                        ("colleagues_only", "all_attendees")
+                    ),
+                    SummarySharingPreference.auto_share_enabled_at.is_not(None),
+                    MeetingOutcomeSet.accepted_at >= SummarySharingPreference.auto_share_enabled_at,
+                    Meeting.ended_at >= SummarySharingPreference.auto_share_enabled_at,
+                    or_(
+                        SummarySharingPreference.last_resumed_at.is_(None),
+                        MeetingOutcomeSet.accepted_at > SummarySharingPreference.last_resumed_at,
+                    ),
+                    Meeting.deleted_at.is_(None),
+                    Meeting.deletion_state == "none",
+                    Meeting.ended_at.is_not(None),
+                    MeetingOutcomeSet.accepted_at >= (datetime.now(UTC) - AUTO_LIFETIME),
+                    ~exists(
+                        select(SummaryDeliveryBatch.id).where(
+                            SummaryDeliveryBatch.workspace_id == Meeting.workspace_id,
+                            SummaryDeliveryBatch.meeting_id == Meeting.id,
+                            SummaryDeliveryBatch.automatic.is_(True),
+                        )
+                    ),
+                    ~exists(
+                        select(SummaryAutoSendException.id).where(
+                            SummaryAutoSendException.workspace_id == Meeting.workspace_id,
+                            SummaryAutoSendException.meeting_id == Meeting.id,
+                            SummaryAutoSendException.owner_user_id == Meeting.created_by_user_id,
+                        )
+                    ),
+                )
+                .group_by(Meeting.workspace_id, Meeting.id, Meeting.updated_at)
+                .order_by(Meeting.updated_at.desc(), Meeting.id)
+                .limit(cap)
+            )
+        ).all()
+    )
+    seen: set[tuple[UUID, UUID]] = set()
+    combined: list[tuple[UUID, UUID]] = []
+    for ws, mid in [*targets, *global_targets]:
+        key = (ws, mid)
+        if key not in seen:
+            seen.add(key)
+            combined.append(key)
+            if len(combined) >= cap:
+                break
+    return combined
 
 
 def _rule_json(rule):
@@ -1234,6 +1425,8 @@ async def preferences_view(db, *, workspace_id, owner_user_id):
     return {
         "ask_enabled": preference.ask_enabled,
         "paused": preference.paused,
+        "auto_share_mode": getattr(preference, "auto_share_mode", "manual"),
+        "viral_copy_footer_enabled": getattr(preference, "viral_copy_footer_enabled", True),
         "version": preference.version,
         "auto_epoch": preference.auto_epoch,
         "rules": [
@@ -1278,3 +1471,126 @@ async def disable_rule(db, *, workspace_id, owner_user_id, rule_id, expected_ver
         rule.version += 1
     await db.flush()
     return _rule_json(rule)
+
+
+async def _reconcile_global_viral_autosend(
+    db, *, settings, meeting, preference, mode: str, now: datetime
+):
+    from twobrain_rec_server.cabinet.summary_sharing import (
+        calendar_attendees_for_meeting,
+        create_batch,
+        preview_summary,
+    )
+    from twobrain_rec_server.cabinet.viral_sharing import (
+        compute_meeting_dedup_key,
+        evaluate_viral_autosend_guards,
+        extract_summary_teaser,
+    )
+    from twobrain_rec_server.db.models import ConferenceLinkCandidate
+    from twobrain_rec_server.db.models.summary_sharing import SummaryDeliveryBatch
+    from twobrain_rec_server.outcomes.service import load_meeting_default_slot
+
+    enabled_at = getattr(preference, "auto_share_enabled_at", None)
+    if enabled_at is None:
+        return None
+    if meeting.ended_at is not None and _utc(meeting.ended_at) < _utc(enabled_at):
+        return None
+
+    roster_info = await calendar_attendees_for_meeting(
+        db,
+        meeting=meeting,
+        owner_user_id=meeting.created_by_user_id,
+        mode=mode,
+        settings=settings,
+    )
+    event = roster_info.get("event")
+    attendees = roster_info.get("attendees") or []
+    if not attendees:
+        return None
+
+    default_slot = await load_meeting_default_slot(
+        db, workspace_id=meeting.workspace_id, meeting_id=meeting.id
+    )
+    template_key = default_slot.template_key if default_slot is not None else "graf-auto-v1"
+    outcome = await _ready_outcome(db, meeting, template_key)
+    if outcome is None:
+        return None
+    ready_at = _utc(outcome.accepted_at)
+    if ready_at < _utc(enabled_at):
+        return None
+    if now > ready_at + AUTO_LIFETIME:
+        return None
+    if preference.last_resumed_at is not None and ready_at <= _utc(preference.last_resumed_at):
+        return None
+    if (
+        preference.budget_window_started_at is None
+        or now - _utc(preference.budget_window_started_at) >= AUTO_LIFETIME
+    ):
+        preference.budget_window_started_at, preference.budget_batches = now, 0
+    if preference.budget_batches >= AUTO_DAILY_BATCH_LIMIT:
+        return None
+
+    _out, projection = await preview_summary(db, meeting=meeting, template_key=template_key)
+    teaser = extract_summary_teaser(projection)
+    allowed, _reason = evaluate_viral_autosend_guards(
+        event=event,
+        participants_count=len(attendees) + 1,
+        duration_seconds=meeting.duration_seconds,
+        teaser_text=str(teaser.get("teaser_text") or ""),
+        raw_participants=roster_info.get("raw_participants"),
+    )
+    if not allowed:
+        return None
+
+    conf_hashes: list[str] = []
+    if event is not None:
+        conf_hashes = list(
+            await db.scalars(
+                select(ConferenceLinkCandidate.url_hash).where(
+                    ConferenceLinkCandidate.calendar_event_snapshot_id == event.id,
+                    ConferenceLinkCandidate.workspace_id == meeting.workspace_id,
+                )
+            )
+        )
+    dedup_key = compute_meeting_dedup_key(
+        event=event,
+        conference_url_hashes=conf_hashes,
+        started_at=meeting.started_at,
+    )
+    idempotency_key = f"global-auto:{meeting.id}:{outcome.id}"
+    existing = await db.scalar(
+        select(SummaryDeliveryBatch).where(
+            SummaryDeliveryBatch.workspace_id == meeting.workspace_id,
+            SummaryDeliveryBatch.owner_user_id == meeting.created_by_user_id,
+            SummaryDeliveryBatch.idempotency_key == idempotency_key,
+        )
+    )
+    if existing is not None:
+        return existing
+
+    is_organizer = bool(roster_info.get("is_organizer"))
+    scheduled_at = max(now, ready_at) + AUTO_DELAY
+    deadline_at = max(ready_at + AUTO_LIFETIME, scheduled_at + timedelta(hours=1))
+    batch = await create_batch(
+        db,
+        settings=settings,
+        workspace_id=meeting.workspace_id,
+        meeting_id=meeting.id,
+        actor_user_id=meeting.created_by_user_id,
+        template_key=template_key,
+        recipients=[row["email"] for row in attendees],
+        idempotency_key=idempotency_key,
+        scheduled_at=scheduled_at,
+        deadline_at=deadline_at,
+        dedup_key=dedup_key,
+        automatic_authority={
+            "global_auto": True,
+            "is_organizer": is_organizer,
+            "mode": mode,
+            "ready_at": ready_at.isoformat(),
+        },
+        is_global_auto=True,
+    )
+    preference.budget_batches += 1
+    await db.flush()
+    return batch

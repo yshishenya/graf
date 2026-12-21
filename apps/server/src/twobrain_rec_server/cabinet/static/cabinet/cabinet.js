@@ -9754,7 +9754,29 @@
       try {
         const response = await requestExport("txt", selectedScope);
         if (!response) return;
-        const text = await response.text();
+        let text = await response.text();
+        if (selectedScope === "summary" && main?.dataset?.viralCopyFooter !== "false") {
+          let footerUrl = main?.dataset?.viralReferralUrl?.trim() || "";
+          if (!footerUrl.includes("/r/")) {
+            try {
+              const csrfMeta = document.querySelector('meta[name="csrf-token"]')?.content || "";
+              const refResp = await fetch("/api/v1/cabinet/summary-sharing/referral-url", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: csrfMeta ? { "X-CSRF-Token": csrfMeta } : {},
+              });
+              if (refResp.ok) {
+                const refJson = await refResp.json();
+                if (refJson?.referral_url) {
+                  footerUrl = String(refJson.referral_url).trim();
+                  if (main?.dataset) main.dataset.viralReferralUrl = footerUrl;
+                }
+              }
+            } catch (_) {}
+          }
+          if (!footerUrl) footerUrl = `${window.location.origin}/`;
+          text = `${text.trimEnd()}\n\n— Итоги подготовлены в GRAF: ${footerUrl}`;
+        }
         if (!trigger.isConnected || !available(selectedScope, "txt")) throw new Error("export_unavailable");
         await (typeof writeClipboardText === "function"
           ? writeClipboardText(text)

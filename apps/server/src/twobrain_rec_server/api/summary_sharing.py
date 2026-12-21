@@ -735,3 +735,550 @@ async def set_general_access(request: Request, meeting_id: UUID, payload: Genera
               **owner_args(scope, meeting_id), device_id=scope.device_id, **payload.model_dump())
     await db.commit()
     return private_response(view)
+
+
+class SendAllRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    template_key: str = Field(default="graf-auto-v1", min_length=1, max_length=64)
+    recipients: list[str] | None = Field(default=None, max_length=50)
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
+@router.get("/meetings/{meeting_id}/summary-sharing/attendees")
+async def meeting_attendees(
+    request: Request,
+    meeting_id: UUID,
+    scope: TenantScope = Tenant,
+    db: AsyncSession | None = Db,
+):
+    from twobrain_rec_server.cabinet.summary_autosend import get_preferences
+    from twobrain_rec_server.db.models.summary_autosend import SummaryAutoSendException
+    from twobrain_rec_server.db.models.summary_sharing import SummaryDeliveryBatch
+
+    db = db_required(db)
+    now = datetime.now(UTC)
+    meeting = await sharing.owner_meeting(db, **owner_args(scope, meeting_id))
+    pref = await get_preferences(db, workspace_id=scope.workspace_id, owner_user_id=scope.user_id)
+    roster = await sharing.calendar_attendees_for_meeting(
+        db,
+        meeting=meeting,
+        owner_user_id=scope.user_id,
+        mode="all_attendees",
+        settings=request.app.state.settings,
+    )
+    latest_batch = await db.scalar(
+        select(SummaryDeliveryBatch)
+        .where(
+            SummaryDeliveryBatch.workspace_id == scope.workspace_id,
+            SummaryDeliveryBatch.meeting_id == meeting_id,
+            SummaryDeliveryBatch.owner_user_id == scope.user_id,
+        )
+        .order_by(SummaryDeliveryBatch.created_at.desc())
+        .limit(1)
+    )
+    auto_suppressed = (
+        await db.scalar(
+            select(SummaryAutoSendException.id).where(
+                SummaryAutoSendException.workspace_id == scope.workspace_id,
+                SummaryAutoSendException.meeting_id == meeting_id,
+                SummaryAutoSendException.owner_user_id == scope.user_id,
+            )
+        )
+        is not None
+    )
+    pending_auto_batch = None
+    if (
+        latest_batch is not None
+        and latest_batch.automatic
+        and latest_batch.state == "pending"
+        and latest_batch.scheduled_at is not None
+        and latest_batch.scheduled_at > now
+    ):
+        pending_auto_batch = {
+            "batch_id": str(latest_batch.id),
+            "scheduled_at": latest_batch.scheduled_at.isoformat(),
+        }
+    settings = request.app.state.settings
+    return private_response(
+        {
+            "attendees": roster["attendees"],
+            "calendar_linked": roster["calendar_linked"],
+            "public_links_enabled": bool(
+                settings.share_public_links_enabled
+                and settings.share_public_links_abuse_gate_approved
+            ),
+            "auto_share_mode": getattr(pref, "auto_share_mode", "manual"),
+            "viral_copy_footer_enabled": getattr(pref, "viral_copy_footer_enabled", True),
+            "auto_suppressed": auto_suppressed,
+            "pending_auto_batch": pending_auto_batch,
+            "already_sent": bool(
+                latest_batch is not None
+                and pending_auto_batch is None
+                and latest_batch.state in ("pending", "sending", "completed")
+            ),
+            "suppressed_by_sender_name": (
+                latest_batch.suppressed_by_sender_name if latest_batch else None
+            ),
+        }
+    )
+
+
+@router.post("/meetings/{meeting_id}/summary-sharing/send-all", dependencies=[Csrf])
+async def send_all_attendees(
+    request: Request,
+    meeting_id: UUID,
+    payload: SendAllRequest,
+    scope: TenantScope = Tenant,
+    db: AsyncSession | None = Db,
+):
+    from twobrain_rec_server.db.models.summary_sharing import SummaryDeliveryBatch
+
+    db = db_required(db)
+    meeting = await sharing.owner_meeting(db, **owner_args(scope, meeting_id))
+    pending_auto = await db.scalar(
+        select(SummaryDeliveryBatch)
+        .where(
+            SummaryDeliveryBatch.workspace_id == scope.workspace_id,
+            SummaryDeliveryBatch.meeting_id == meeting_id,
+            SummaryDeliveryBatch.owner_user_id == scope.user_id,
+            SummaryDeliveryBatch.automatic.is_(True),
+            SummaryDeliveryBatch.state == "pending",
+        )
+        .with_for_update()
+        .limit(1)
+    )
+    if pending_auto is not None:
+        await sharing.cancel_batch(db, batch=pending_auto)
+    recipients = payload.recipients
+    if not recipients:
+        roster = await sharing.calendar_attendees_for_meeting(
+            db,
+            meeting=meeting,
+            owner_user_id=scope.user_id,
+            mode="all_attendees",
+            settings=request.app.state.settings,
+        )
+        recipients = [row["email"] for row in roster["attendees"]]
+    if not recipients:
+        sharing.fail("no_calendar_attendees", 422)
+    batch = await sharing.create_batch(
+        db,
+        settings=request.app.state.settings,
+        **owner_args(scope, meeting_id),
+        device_id=scope.device_id,
+        template_key=payload.template_key,
+        recipients=recipients,
+        idempotency_key=payload.idempotency_key,
+    )
+    view = await sharing.batch_view(db, batch, settings=request.app.state.settings)
+    await db.commit()
+    return private_response(view)
+
+
+@router.post("/meetings/{meeting_id}/summary-sharing/suppress-auto", dependencies=[Csrf])
+async def suppress_meeting_autosend(
+    request: Request,
+    meeting_id: UUID,
+    scope: TenantScope = Tenant,
+    db: AsyncSession | None = Db,
+):
+    from twobrain_rec_server.db.models.summary_autosend import SummaryAutoSendException
+    from twobrain_rec_server.db.models.summary_sharing import SummaryDeliveryBatch
+
+    db = db_required(db)
+    await sharing.owner_meeting(db, **owner_args(scope, meeting_id))
+    pending_batches = (
+        await db.scalars(
+            select(SummaryDeliveryBatch)
+            .where(
+                SummaryDeliveryBatch.workspace_id == scope.workspace_id,
+                SummaryDeliveryBatch.meeting_id == meeting_id,
+                SummaryDeliveryBatch.owner_user_id == scope.user_id,
+                SummaryDeliveryBatch.automatic.is_(True),
+                SummaryDeliveryBatch.state == "pending",
+            )
+            .with_for_update()
+        )
+    ).all()
+    for batch in pending_batches:
+        await sharing.cancel_batch(db, batch=batch)
+    existing = await db.scalar(
+        select(SummaryAutoSendException).where(
+            SummaryAutoSendException.workspace_id == scope.workspace_id,
+            SummaryAutoSendException.meeting_id == meeting_id,
+            SummaryAutoSendException.owner_user_id == scope.user_id,
+        )
+    )
+    if existing is None:
+        db.add(
+            SummaryAutoSendException(
+                id=uuid4(),
+                workspace_id=scope.workspace_id,
+                meeting_id=meeting_id,
+                owner_user_id=scope.user_id,
+                state="suppressed",
+                reason_code="owner_suppressed",
+            )
+        )
+    await db.commit()
+    return private_response({"suppressed": True, "meeting_id": str(meeting_id)})
+
+
+@router.post("/shared-with-me/{grant_id}/hide", dependencies=[Csrf])
+async def hide_shared_with_me(
+    request: Request,
+    grant_id: UUID,
+    workspace_id: UUID,
+    scope: TenantScope = Tenant,
+    db: AsyncSession | None = Db,
+):
+    from twobrain_rec_server.cabinet.viral_sharing import hide_shared_grant_for_recipient
+
+    db = db_required(db)
+    hidden = await hide_shared_grant_for_recipient(
+        db,
+        workspace_id=workspace_id,
+        grant_id=grant_id,
+        user_id=scope.user_id,
+    )
+    if not hidden:
+        sharing.fail("share_not_found", 404)
+    await db.commit()
+    return private_response({"hidden": True, "grant_id": str(grant_id)})
+
+
+@router.post("/shared-with-me/opt-out-sender", dependencies=[Csrf])
+async def opt_out_sender_autosend(
+    request: Request,
+    sender_user_id: UUID,
+    workspace_id: UUID,
+    scope: TenantScope = Tenant,
+    db: AsyncSession | None = Db,
+):
+    import secrets
+
+    from twobrain_rec_server.cabinet.access import (
+        hash_invitation_address,
+        normalize_invitation_address,
+    )
+    from twobrain_rec_server.db.models import ExternalIdentity, MeetingShareGrant
+    from twobrain_rec_server.db.tenant_context import (
+        SharedWithMeLookupContext,
+        TenantDatabaseContext,
+        apply_tenant_context,
+    )
+
+    db = db_required(db)
+    verified_emails = [
+        em
+        for em in await db.scalars(
+            select(ExternalIdentity.email).where(
+                ExternalIdentity.user_id == scope.user_id,
+                ExternalIdentity.is_active.is_(True),
+                ExternalIdentity.is_verified.is_(True),
+                ExternalIdentity.email.is_not(None),
+            )
+        )
+        if em
+    ]
+    hashes = sorted(
+        {hash_invitation_address(normalize_invitation_address(em)) for em in verified_emails}
+    )
+    if not hashes:
+        sharing.fail("share_not_found", 404)
+
+    # Prove the caller actually received a share grant from this sender in this workspace
+    await apply_tenant_context(db, SharedWithMeLookupContext(user_id=scope.user_id))
+    has_grant = await db.scalar(
+        select(MeetingShareGrant.id)
+        .where(
+            MeetingShareGrant.workspace_id == workspace_id,
+            MeetingShareGrant.grantee_user_id == scope.user_id,
+            MeetingShareGrant.created_by_user_id == sender_user_id,
+            MeetingShareGrant.audience_type == "user",
+        )
+        .limit(1)
+    )
+    if has_grant is None:
+        sharing.fail("share_not_found", 404)
+
+    key = sharing.encryption_key(request.app.state.settings)
+    now = datetime.now(UTC)
+    await apply_tenant_context(
+        db,
+        TenantDatabaseContext(
+            organization_id=UUID(int=0),
+            workspace_id=workspace_id,
+            user_id=scope.user_id,
+            context_kind="request",
+        ),
+    )
+    for addr_hash in hashes:
+        existing = await db.scalar(
+            select(SummaryEmailSuppression)
+            .where(
+                SummaryEmailSuppression.workspace_id == workspace_id,
+                SummaryEmailSuppression.sender_user_id == sender_user_id,
+                SummaryEmailSuppression.normalized_address_hash == addr_hash,
+            )
+            .with_for_update()
+        )
+        if existing is None:
+            tok = secrets.token_urlsafe(32)
+            db.add(
+                SummaryEmailSuppression(
+                    id=uuid4(),
+                    workspace_id=workspace_id,
+                    sender_user_id=sender_user_id,
+                    normalized_address_hash=addr_hash,
+                    token_hash=hash_share_token(tok),
+                    token_ciphertext=sharing.seal(tok, key),
+                    opted_out_at=now,
+                )
+            )
+        elif existing.opted_out_at is None:
+            existing.opted_out_at = now
+    await db.commit()
+    return private_response({"opted_out": True, "sender_user_id": str(sender_user_id)})
+
+
+@router.post("/share-invitations/{share_token}/request-access", dependencies=[Csrf])
+async def request_access_for_mismatched_account(
+    request: Request,
+    share_token: str,
+    workspace_id: UUID,
+    scope: TenantScope = Tenant,
+    db: AsyncSession | None = Db,
+):
+    from datetime import timedelta
+
+    from twobrain_rec_server.auth.email_delivery import PostalEmailLoginClient
+    from twobrain_rec_server.cabinet.access import (
+        hash_invitation_address,
+        normalize_invitation_address,
+    )
+    from twobrain_rec_server.cabinet.egress import record_egress_audit_event
+    from twobrain_rec_server.cabinet.viral_sharing import resolve_workspace_verified_emails
+    from twobrain_rec_server.db.models import (
+        ExternalIdentity,
+        Meeting,
+        MeetingEgressAuditEvent,
+        MeetingShareInvitation,
+    )
+    from twobrain_rec_server.db.tenant_context import TenantDatabaseContext, apply_tenant_context
+
+    db = db_required(db)
+    current_email = await db.scalar(
+        select(ExternalIdentity.email)
+        .where(
+            ExternalIdentity.user_id == scope.user_id,
+            ExternalIdentity.is_active.is_(True),
+            ExternalIdentity.is_verified.is_(True),
+            ExternalIdentity.email.is_not(None),
+        )
+        .limit(1)
+    )
+    requester_hash = (
+        hash_invitation_address(normalize_invitation_address(current_email))
+        if current_email
+        else None
+    )
+    now = datetime.now(UTC)
+    await apply_tenant_context(
+        db,
+        TenantDatabaseContext(
+            organization_id=UUID(int=0),
+            workspace_id=workspace_id,
+            user_id=scope.user_id,
+            context_kind="request",
+        ),
+    )
+    inv = await db.scalar(
+        select(MeetingShareInvitation).where(
+            MeetingShareInvitation.workspace_id == workspace_id,
+            MeetingShareInvitation.token_hash == hash_share_token(share_token),
+        )
+    )
+    if (
+        inv is None
+        or inv.status not in ("pending", "sending", "sent", "accepted")
+        or (inv.read_expires_at or inv.expires_at) <= now
+    ):
+        sharing.fail("share_not_found", 404)
+    meeting = await db.get(Meeting, inv.meeting_id)
+    if meeting is None or meeting.deleted_at is not None or meeting.deletion_state not in (None, "none"):
+        sharing.fail("share_not_found", 404)
+
+    # Rate-limit / deduplicate per (workspace, meeting, requester) over 24 hours
+    recent_request = await db.scalar(
+        select(MeetingEgressAuditEvent.id)
+        .where(
+            MeetingEgressAuditEvent.workspace_id == workspace_id,
+            MeetingEgressAuditEvent.meeting_id == inv.meeting_id,
+            MeetingEgressAuditEvent.actor_user_id == scope.user_id,
+            MeetingEgressAuditEvent.event_type == "share_access_requested",
+            MeetingEgressAuditEvent.created_at >= now - timedelta(hours=24),
+        )
+        .limit(1)
+    )
+    if recent_request is not None:
+        return private_response(
+            {"requested": True, "notified": False, "already_requested": True, "meeting_id": str(inv.meeting_id)}
+        )
+
+    owner_emails, _ = await resolve_workspace_verified_emails(
+        db,
+        workspace_id=workspace_id,
+        owner_user_id=inv.invited_by_user_id,
+    )
+    await record_egress_audit_event(
+        db,
+        workspace_id=workspace_id,
+        meeting_id=inv.meeting_id,
+        actor_user_id=scope.user_id,
+        device_id=scope.device_id,
+        event_type="share_access_requested",
+        outcome="allowed",
+        policy_reason="recipient_access_request",
+        metadata={
+            "invitation_id": str(inv.id),
+            "requester_user_id": str(scope.user_id),
+            "requester_email_hash": requester_hash,
+        },
+    )
+    await db.commit()
+
+    notified = False
+    settings = request.app.state.settings
+    owner_email = sorted(owner_emails)[0] if owner_emails else None
+    if owner_email and current_email and settings.email_login_delivery_enabled:
+        try:
+            base_url = str(settings.public_base_url).rstrip("/")
+            client = PostalEmailLoginClient.from_settings(settings)
+            await client.send_share_access_request_notification(
+                owner_email=owner_email,
+                requester_email=current_email,
+                meeting_title=meeting.title or "Встреча",
+                meeting_url=f"{base_url}/meetings/{inv.meeting_id}",
+            )
+            notified = True
+        except Exception:
+            notified = False
+    return private_response(
+        {"requested": True, "notified": notified, "meeting_id": str(inv.meeting_id)}
+    )
+
+
+@router.post("/share-invitations/{share_token}/save-summary", dependencies=[Csrf])
+async def save_summary_invitation_to_shared_with_me(
+    request: Request,
+    share_token: str,
+    workspace_id: UUID,
+    scope: TenantScope = Tenant,
+    db: AsyncSession | None = Db,
+):
+    from twobrain_rec_server.cabinet.access import (
+        invitation_address_hashes,
+        normalize_invitation_address,
+    )
+    from twobrain_rec_server.cabinet.viral_sharing import claim_pending_invitations_for_user
+    from twobrain_rec_server.db.models import ExternalIdentity, MeetingShareInvitation
+    from twobrain_rec_server.db.tenant_context import TenantDatabaseContext, apply_tenant_context
+
+    db = db_required(db)
+    verified_emails = [
+        em
+        for em in await db.scalars(
+            select(ExternalIdentity.email).where(
+                ExternalIdentity.user_id == scope.user_id,
+                ExternalIdentity.is_active.is_(True),
+                ExternalIdentity.is_verified.is_(True),
+                ExternalIdentity.email.is_not(None),
+            )
+        )
+        if em
+    ]
+    await apply_tenant_context(
+        db,
+        TenantDatabaseContext(
+            organization_id=UUID(int=0),
+            workspace_id=workspace_id,
+            user_id=scope.user_id,
+            context_kind="request",
+        ),
+    )
+    inv = await db.scalar(
+        select(MeetingShareInvitation).where(
+            MeetingShareInvitation.workspace_id == workspace_id,
+            MeetingShareInvitation.token_hash == hash_share_token(share_token),
+        )
+    )
+    if inv is None or inv.content_scope != "summary_only":
+        sharing.fail("share_not_found", 404)
+    matching_email = next(
+        (
+            em
+            for em in verified_emails
+            if inv.normalized_address_hash
+            in invitation_address_hashes(normalize_invitation_address(em))
+        ),
+        None,
+    )
+    if matching_email is None:
+        sharing.fail("share_recipient_mismatch", 403)
+    await apply_tenant_context(
+        db,
+        TenantDatabaseContext(
+            organization_id=scope.organization_id,
+            workspace_id=scope.workspace_id,
+            user_id=scope.user_id,
+            context_kind="request",
+        ),
+    )
+    await claim_pending_invitations_for_user(
+        db, user_id=scope.user_id, verified_email=matching_email
+    )
+    await db.commit()
+    return private_response(
+        {
+            "saved": True,
+            "redirect_url": f"/shared-meetings/{inv.meeting_id}?workspace_id={workspace_id}",
+        }
+    )
+
+
+@router.post("/summary-sharing/referral-url", dependencies=[Csrf])
+async def ensure_summary_copy_referral_url(
+    request: Request,
+    scope: TenantScope = Tenant,
+    db: AsyncSession | None = Db,
+):
+    from twobrain_rec_server.cabinet.viral_sharing import resolve_active_referral_token
+    from twobrain_rec_server.db.models import Workspace
+    from twobrain_rec_server.db.tenant_context import WorkspaceAuthContext, apply_tenant_context
+
+    db = db_required(db)
+    settings = request.app.state.settings
+    base_url = str(settings.public_base_url).rstrip("/")
+    personal_ws = await db.scalar(
+        select(Workspace).where(
+            Workspace.organization_id == scope.organization_id,
+            Workspace.owner_user_id == scope.user_id,
+            Workspace.kind == "personal",
+        )
+    )
+    if personal_ws is None:
+        return private_response({"referral_url": f"{base_url}/"})
+    await apply_tenant_context(
+        db,
+        WorkspaceAuthContext(workspace_id=personal_ws.id, user_id=scope.user_id),
+    )
+    tok = await resolve_active_referral_token(
+        db,
+        settings=settings,
+        inviter_user_id=scope.user_id,
+        workspace_id=personal_ws.id,
+        ensure_active=True,
+    )
+    await db.commit()
+    return private_response({"referral_url": f"{base_url}/r/{tok}" if tok else f"{base_url}/"})
