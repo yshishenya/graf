@@ -540,6 +540,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       assert.equal(touchPartial.localTitle.width >= 40, true, 'touch embedded keeps title legible beside На этом компьютере');
       assert.equal(touchPartial.duration.right <= touchPartial.date.left + 1, true, 'touch embedded keeps partial duration clear of date');
       assert.equal(touchPartial.save.right <= touchPartial.del.left + 1 && touchPartial.del.top >= touchPartial.content.bottom - 1, true, 'touch embedded separates Save and visible delete on line 2');
+      assert.equal(touchPartial.selectHit.opacity, '1', 'touch embedded keeps local checkbox visible when canDelete is true');
       const touchSendOnly = await measureRowLayout(touchPage, 'local-send-only');
       assert.equal(touchSendOnly.leading.width <= 26 && touchSendOnly.selectHit.display === 'none', true, 'touch embedded hides disabled checkbox when canDelete is false');
     } finally {

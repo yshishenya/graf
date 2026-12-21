@@ -7160,6 +7160,8 @@ select:focus, .settings-page select:focus, .calendar-settings select:focus {
     grid-area: auto;
     opacity: 1;
   }
+  .meeting-row.cabinet-row:not(:hover):not(:focus-within):not(.is-selected) .row-leading > .row-select-hit,
+  .meeting-row.cabinet-row .row-leading > .row-select-hit,
   .row-leading > .row-select-hit {
     grid-area: auto;
     opacity: 1;
