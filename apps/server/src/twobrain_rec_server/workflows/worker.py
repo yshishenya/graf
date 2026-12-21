@@ -820,20 +820,22 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                             if base_url and isinstance(action_path, str)
                             else None
                         )
-                        plain = (
-                            body
-                            if action_url is None
-                            else f"{body}\n\nОткрыть кабинет: {action_url}"
+                        from twobrain_rec_server.auth.email_templates import (
+                            render_brand_email,
+                            render_plain_email,
                         )
-                        html = (
-                            f"<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;"
-                            f'max-width:560px;line-height:1.5"><h1>{escape(title)}</h1><p>{escape(body)}</p>'
-                            + (
-                                f'<p><a href="{escape(action_url, quote=True)}">Открыть кабинет</a></p>'
-                                if action_url
-                                else ""
-                            )
-                            + "</div>"
+
+                        plain = render_plain_email(
+                            heading=title,
+                            lines=[body] if action_url is None else [body, "", f"Открыть кабинет: {action_url}"],
+                        )
+                        html = render_brand_email(
+                            heading=title,
+                            preheader=body[:140],
+                            eyebrow="Уведомление GRAF",
+                            intro_html=(escape(body),),
+                            cta_label="Открыть кабинет" if action_url else None,
+                            cta_url=action_url,
                         )
                         # Persist an uncertain result before POST: a crash must not
                         # replay mail that Postal may already have accepted.
