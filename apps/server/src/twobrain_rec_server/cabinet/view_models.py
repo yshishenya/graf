@@ -2514,6 +2514,9 @@ def calendar_context_summary(
     accepted_title_sources = {
         "user_confirmed",
         "calendar",
+        "browser_tab",
+        "window_title",
+        "ai_generated",
         "app_context",
         "generic",
         "upload_provided",

@@ -128,6 +128,12 @@
     <ClCompile Include="MeetingDetection\AutomaticRecordingPolicy.cpp" />
     <ClCompile Include="MeetingDetection\VerifiedTargetRegistry.cpp" />
     <ClCompile Include="MeetingDetection\WindowsTargetDetector.cpp" />
+    <ClInclude Include="MeetingDetection\WindowsWindowMetadataProvider.h" />
+    <ClCompile Include="MeetingDetection\WindowsWindowMetadataProvider.cpp" />
+    <ClInclude Include="MeetingDetection\MeetingTargetRegistrySync.h" />
+    <ClCompile Include="MeetingDetection\MeetingTargetRegistrySync.cpp" />
+    <ClInclude Include="MeetingDetection\MeetingDetectionTelemetrySync.h" />
+    <ClCompile Include="MeetingDetection\MeetingDetectionTelemetrySync.cpp" />
     <ClCompile Include="Recording\LocalRecordingPackage.cpp" />
     <ClCompile Include="Recording\ProtectedLocalRecordingPlayback.cpp" />
     <ClCompile Include="Recording\V5LocalRecordingWriter.cpp" />

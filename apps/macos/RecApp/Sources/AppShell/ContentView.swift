@@ -70,6 +70,15 @@ struct ContentView: View {
     @State private var meetingDetectionRegistryRefreshInProgress = false
     @State private var meetingDetectionRegistryRefreshFollowUpRequested = false
     @State private var meetingDetectionDetector = MacOSMeetingActivityDetector()
+    @State private var meetingDetectionSignalFusion = MacOSMeetingSignalFusion()
+    @State private var meetingDetectionExtensionBridge = MacOSBrowserExtensionBridge()
+    @State private var activeMeetingDetectionProviderFamily: String?
+    @State private var activeMeetingDetectionTitle: ExtractedMeetingTitle?
+    @State private var activeMeetingDetectionFusedBundles: Set<String> = []
+    @State private var dismissedFusedCandidateKeys: Set<String> = []
+    @State private var reportedHeuristicCandidateKeys: Set<String> = []
+    @State private var fusionEvaluationInProgress = false
+    @State private var activeRecordingDirectoryID: String?
     @State private var meetingDetectionRollupStore = MeetingDetectionTelemetryRollupStore()
     @State private var meetingDetectionTelemetryUploader: MeetingDetectionTelemetryUploader?
     @State private var meetingDetectionLogStream: MacOSAudioOwnershipLogStream?
@@ -1153,6 +1162,7 @@ struct ContentView: View {
 
         let logStream = MacOSAudioOwnershipLogStream()
         meetingDetectionLogStream = logStream
+        _ = meetingDetectionExtensionBridge.startListening()
         meetingDetectionTask = Task { @MainActor in
             for await observation in logStream.observations() {
                 switch observation {
@@ -1180,6 +1190,7 @@ struct ContentView: View {
                         detail: "generation=\(generation) activeCount=\(events.count) complete=\(isComplete)"
                     )
                     await advanceMeetingDetection(reason: "snapshot_reconciled")
+                    await evaluateFusedBrowserAndHeuristicCandidates(observedAt: observedAt)
                 case .lifecycle(let phase, let generation):
                     AppLog.writeRaw(
                         event: "meeting_detection.observer_lifecycle",
@@ -1216,7 +1227,11 @@ struct ContentView: View {
         meetingDetectionTask = nil
         meetingDetectionLogStream?.stop()
         meetingDetectionLogStream = nil
+        meetingDetectionExtensionBridge.stopListening()
         meetingDetectionDetector.reset()
+        activeMeetingDetectionFusedBundles.removeAll()
+        activeMeetingDetectionProviderFamily = nil
+        activeMeetingDetectionTitle = nil
         AppLog.writeRaw(event: "meeting_detection.stopped", detail: "reason=deliberate_stop")
     }
 
@@ -2005,11 +2020,15 @@ struct ContentView: View {
             },
             onExpire: { [self] in
                 guard isCurrentMeetingDetectionPrompt(prompt, token: token) else { return }
-                self.acceptMeetingDetectionPrompt(
-                    prompt,
-                    autoRecordOptIn: false,
-                    reason: .promptTimeout
-                )
+                if prompt.allowTimeoutAutoStart {
+                    self.acceptMeetingDetectionPrompt(
+                        prompt,
+                        autoRecordOptIn: false,
+                        reason: .promptTimeout
+                    )
+                } else {
+                    self.dismissMeetingDetectionPrompt(prompt, rememberChoice: false, reason: .userSkipped)
+                }
             },
             onSkip: { [self] rememberChoice in
                 guard isCurrentMeetingDetectionPrompt(prompt, token: token) else { return }
@@ -2070,7 +2089,13 @@ struct ContentView: View {
         let shouldPersistChoice = rememberChoice && reason == .userSkipped
         let decision = MeetingDetectionPromptDecision(action: .skip, rememberChoice: shouldPersistChoice)
         if let rule = decision.persistedRule {
-            if !saveMeetingDetectionRule(rule, targetID: prompt.targetID) {
+            let saved: Bool
+            if prompt.isHeuristic {
+                saved = saveCustomMeetingDetectionRule(rule, targetID: prompt.targetID, displayName: prompt.displayName)
+            } else {
+                saved = saveMeetingDetectionRule(rule, targetID: prompt.targetID)
+            }
+            if !saved {
                 meetingDetectionStatus = .notSaved
             }
         }
@@ -2078,6 +2103,7 @@ struct ContentView: View {
             bundleID: prompt.bundleID,
             outcome: .terminal(reason: reason.rawValue)
         )
+        dismissedFusedCandidateKeys.insert("\(prompt.targetID):\(prompt.bundleID)")
         dismissMeetingDetectionPrompt()
     }
 
@@ -2096,7 +2122,13 @@ struct ContentView: View {
             rememberChoice: autoRecordOptIn
         )
         if let rule = decision.persistedRule {
-            if !saveMeetingDetectionRule(rule, targetID: prompt.targetID) {
+            let saved: Bool
+            if prompt.isHeuristic {
+                saved = saveCustomMeetingDetectionRule(rule, targetID: prompt.targetID, displayName: prompt.displayName)
+            } else {
+                saved = saveMeetingDetectionRule(rule, targetID: prompt.targetID)
+            }
+            if !saved {
                 meetingDetectionStatus = .notSaved
             }
         }
@@ -2152,12 +2184,22 @@ struct ContentView: View {
         guard DesktopNotificationPresenter.shared.isPresentationAvailable,
               !permissionSetupBlocksRecording,
               meetingDetectionSettings.allowsDetectorAssistedStart(reason: reason, targetID: targetID),
-              meetingDetectionDetector.isActive(bundleID: bundleID),
-              let registry = meetingDetectionRegistry,
-              let target = registry.target(forBundleID: bundleID),
-              target.id == targetID,
-              target.mode == .promptEnabled
+              meetingDetectionDetector.isActive(bundleID: bundleID) || activeMeetingDetectionFusedBundles.contains(bundleID),
+              let registry = meetingDetectionRegistry
         else {
+            return nil
+        }
+        let isVerifiedNative: Bool = {
+            guard let target = registry.target(forBundleID: bundleID) else { return false }
+            return target.id == targetID && target.mode == .promptEnabled
+        }()
+        let isKnownBrowser: Bool = (MeetingServiceCatalog.isBrowserBundleID(bundleID) || MeetingServiceCatalog.isPWABundleID(bundleID)) &&
+            registry.targets.contains { $0.id == targetID && $0.isBrowserPromptTarget }
+        let isRememberedOrHeuristic = meetingDetectionSettings.customTargetRules[targetID] != nil ||
+            targetID.hasPrefix("heuristic_") ||
+            targetID.hasPrefix("web_") ||
+            targetID.hasPrefix("calendar_assisted_")
+        guard isVerifiedNative || isKnownBrowser || isRememberedOrHeuristic else {
             return nil
         }
         return MeetingDetectionRecordingTarget(
@@ -2233,6 +2275,10 @@ struct ContentView: View {
         activeCalendarContextEventId = calendarContextEventId
         activeCalendarMatchAttemptId = nil
         activeCalendarMatchLocalRecordingId = nil
+        if meetingDetectionTarget == nil {
+            activeMeetingDetectionTitle = nil
+            activeMeetingDetectionProviderFamily = nil
+        }
         let detectorBundleID = meetingDetectionTarget?.bundleID
         if let detectorBundleID {
             activeMeetingDetectionBundleID = detectorBundleID
@@ -2465,6 +2511,16 @@ struct ContentView: View {
                     )
                 }
             }
+            if let probeBundleID = meetingDetectionTarget?.bundleID {
+                activeRecordingDirectoryID = directory.directoryId
+                scheduleDelayedTitleReprobe(
+                    directoryID: directory.directoryId,
+                    bundleID: probeBundleID,
+                    serviceName: meetingDetectionTarget?.displayName
+                )
+            } else {
+                activeRecordingDirectoryID = directory.directoryId
+            }
             recordingEvidenceEvents.append(
                 RecordingEvidenceService().event(
                     for: active,
@@ -2549,6 +2605,275 @@ struct ContentView: View {
     }
 
     @MainActor
+    @discardableResult
+    private func saveCustomMeetingDetectionRule(_ rule: AutomaticRecordingRule, targetID: String, displayName: String) -> Bool {
+        do {
+            meetingDetectionSettings = try meetingDetectionSettingsStore.update {
+                $0.rememberCustomTarget(id: targetID, displayName: displayName, rule: rule)
+            }
+            NotificationCenter.default.post(name: .twoBrainRecMeetingDetectionSettingsDidChange, object: nil)
+            if rule == .always,
+               let registry = meetingDetectionRegistry,
+               meetingDetectionSettings.uploadMode == .automaticCandidateUpload,
+               meetingDetectionSettings.unknownIdentityUploadAllowed,
+               !registry.targets.contains(where: { $0.id == targetID }) {
+                if targetID.hasPrefix("web_") {
+                    let excluded = registry.nonTargetRules.contains {
+                        $0.platform == .browser &&
+                            $0.ruleKind == .displayNameToken &&
+                            (displayName.lowercased() == $0.ruleValue.lowercased() ||
+                             displayName.lowercased().hasSuffix("." + $0.ruleValue.lowercased()))
+                    }
+                    if !excluded {
+                        _ = try? meetingDetectionRollupStore.recordBrowserDomainObservation(
+                            rawDomain: displayName,
+                            candidateScore: 8,
+                            reasons: [.stableMicDuration, .manualRecordNearby],
+                            manualRecordNearbyCount: 1,
+                            userRememberedCount: 1,
+                            registryVersion: registry.registryVersion,
+                            settings: meetingDetectionSettings
+                        )
+                    }
+                } else if let prompt = meetingDetectionPrompt, prompt.targetID == targetID {
+                    let obs = MeetingDetectionAppObservation(
+                        bundleID: prompt.bundleID,
+                        displayName: displayName,
+                        signingTeamID: nil,
+                        version: nil,
+                        stableObservationCount: 2,
+                        activeDurationSeconds: 60,
+                        manualRecordNearbyCount: 1,
+                        calendarOrJoinHintCount: 0
+                    )
+                    let decision = MeetingDetectionCandidateFilter().evaluate(
+                        observation: obs,
+                        registry: registry,
+                        uploadMode: meetingDetectionSettings.uploadMode
+                    )
+                    if decision.shouldUploadCandidateIdentity {
+                        _ = try? meetingDetectionRollupStore.recordObservation(
+                            obs,
+                            decision: decision,
+                            registryVersion: registry.registryVersion,
+                            settings: meetingDetectionSettings,
+                            userRememberedCount: 1
+                        )
+                    }
+                }
+            }
+            return true
+        } catch {
+            AppLog.writeRaw(event: "meeting_detection.settings_save_failed", detail: "error=settings_unavailable")
+            return false
+        }
+    }
+
+    @MainActor
+    private func evaluateFusedBrowserAndHeuristicCandidates(observedAt: Date) async {
+        guard !fusionEvaluationInProgress, let registry = meetingDetectionRegistry else {
+            return
+        }
+        fusionEvaluationInProgress = true
+        defer { fusionEvaluationInProgress = false }
+
+        let axEnabled = meetingDetectionSettings.browserAccessibilityEnabled
+        let scriptEnabled = meetingDetectionSettings.browserScriptingEnabled
+        let extEvents = meetingDetectionExtensionBridge.currentEvents(now: observedAt)
+
+        // P1 #2: Run ALL synchronous CoreAudio, CGWindowList, SecStaticCode, AX and AppleScript IPC off @MainActor.
+        let snapshot = await Task.detached(priority: .utility) { () -> (
+            activity: MacOSAudioInputActivitySnapshot.ActivitySnapshot?,
+            windows: [MacOSWindowSnapshot],
+            tabs: [MacOSBrowserTabObservation]
+        ) in
+            guard let activity = MacOSAudioInputActivitySnapshot.activeAudioProcesses() else {
+                return (nil, [], [])
+            }
+            let windows = MacOSWindowMetadataProvider.visibleWindows()
+            var tabs: [MacOSBrowserTabObservation] = []
+            if axEnabled && MacOSBrowserAccessibilityProvider.isTrusted() {
+                for proc in activity.processes where MeetingServiceCatalog.isBrowserBundleID(proc.bundleID) {
+                    if let pid = proc.pid {
+                        tabs.append(contentsOf: MacOSBrowserAccessibilityProvider.observeTabs(
+                            pid: pid,
+                            bundleID: proc.bundleID,
+                            enabled: true
+                        ))
+                    }
+                }
+            }
+            if scriptEnabled {
+                for proc in activity.processes where MeetingServiceCatalog.isBrowserBundleID(proc.bundleID) {
+                    if proc.hasInput || proc.hasOutput {
+                        tabs.append(contentsOf: MacOSBrowserScriptingProvider.observeAllTabs(
+                            bundleID: proc.bundleID,
+                            enabled: true
+                        ))
+                    }
+                }
+            }
+            return (activity, windows, tabs)
+        }.value
+
+        guard let activity = snapshot.activity else {
+            activeMeetingDetectionFusedBundles.removeAll()
+            dismissedFusedCandidateKeys.removeAll()
+            return
+        }
+        let candidates = meetingDetectionSignalFusion.evaluate(
+            processes: activity.processes,
+            windowSnapshots: snapshot.windows,
+            tabObservations: snapshot.tabs,
+            extensionEvents: extEvents,
+            registry: registry,
+            settings: meetingDetectionSettings,
+            prerequisites: meetingDetectionPrerequisites(),
+            now: observedAt
+        )
+        activeMeetingDetectionFusedBundles = Set(candidates.map(\.bundleID))
+        let activeCandidateKeys = Set(candidates.map { "\($0.targetID):\($0.bundleID)" })
+        dismissedFusedCandidateKeys.formIntersection(activeCandidateKeys)
+        for candidate in candidates {
+            if let existingTarget = registry.target(forBundleID: candidate.bundleID),
+               existingTarget.isVerifiedNativePromptTarget {
+                // Only update active title/family when no conflicting prompt/start is in flight
+                // or when this candidate matches the currently active recording/prompt bundle.
+                let ownsActiveContext = activeMeetingDetectionBundleID == candidate.bundleID ||
+                    meetingDetectionPrompt?.bundleID == candidate.bundleID ||
+                    (!localRecordingActive && meetingDetectionPrompt == nil && !meetingDetectionTriggerInProgress)
+                if ownsActiveContext {
+                    if let extracted = candidate.extractedTitle {
+                        activeMeetingDetectionTitle = extracted
+                    }
+                    if let family = candidate.serviceFamily {
+                        activeMeetingDetectionProviderFamily = family
+                    }
+                }
+                continue
+            }
+            if candidate.coalescedFromBundleID != nil && calendarPromptRecordingIsActive {
+                continue
+            }
+            if candidate.isHeuristic,
+               meetingDetectionSettings.uploadMode == .automaticCandidateUpload,
+               meetingDetectionSettings.unknownIdentityUploadAllowed,
+               !registry.targets.contains(where: { $0.id == candidate.targetID }) {
+                let dayKey = ISO8601DateFormatter.string(from: observedAt, timeZone: TimeZone(secondsFromGMT: 0) ?? .gmt, formatOptions: [.withFullDate])
+                let reportKey = "\(dayKey):\(candidate.targetID):\(candidate.bundleID)"
+                if reportedHeuristicCandidateKeys.insert(reportKey).inserted {
+                    if candidate.targetID.hasPrefix("web_") {
+                        _ = try? meetingDetectionRollupStore.recordBrowserDomainObservation(
+                            rawDomain: candidate.displayName,
+                            candidateScore: 4,
+                            reasons: [.stableMicDuration],
+                            calendarOrJoinHintCount: candidate.serviceFamily != nil ? 1 : 0,
+                            registryVersion: registry.registryVersion,
+                            settings: meetingDetectionSettings,
+                            now: observedAt
+                        )
+                    } else if !MeetingServiceCatalog.isBrowserBundleID(candidate.bundleID) {
+                        let obs = MeetingDetectionAppObservation(
+                            bundleID: candidate.bundleID,
+                            displayName: candidate.displayName,
+                            signingTeamID: nil,
+                            version: nil,
+                            stableObservationCount: 1,
+                            activeDurationSeconds: 10,
+                            manualRecordNearbyCount: 0,
+                            calendarOrJoinHintCount: candidate.targetID.hasPrefix("calendar_assisted_") ? 1 : 0
+                        )
+                        let decision = MeetingDetectionCandidateFilter().evaluate(
+                            observation: obs,
+                            registry: registry,
+                            uploadMode: meetingDetectionSettings.uploadMode
+                        )
+                        if decision.shouldUploadCandidateIdentity {
+                            _ = try? meetingDetectionRollupStore.recordObservation(
+                                obs,
+                                decision: decision,
+                                registryVersion: registry.registryVersion,
+                                settings: meetingDetectionSettings,
+                                now: observedAt
+                            )
+                        }
+                    }
+                }
+            }
+            let candidateKey = "\(candidate.targetID):\(candidate.bundleID)"
+            guard !dismissedFusedCandidateKeys.contains(candidateKey),
+                  manuallyStoppedMeetingDetectionBundleID != candidate.bundleID,
+                  !permissionSetupBlocksRecording,
+                  meetingDetectionPrompt == nil,
+                  !meetingDetectionTriggerInProgress,
+                  !calendarPromptRecordingIsActive else {
+                continue
+            }
+            let rule = meetingDetectionSettings.customTargetRules[candidate.targetID]
+                ?? meetingDetectionSettings.automaticRecordingRules[candidate.targetID]
+                ?? (candidate.isHeuristic ? meetingDetectionSettings.unknownTargetRule : .ask)
+            guard rule != .never else { continue }
+            if rule == .always && (!candidate.isHeuristic || meetingDetectionSettings.customTargetRules[candidate.targetID] == .always) {
+                activeMeetingDetectionTitle = candidate.extractedTitle
+                activeMeetingDetectionProviderFamily = candidate.serviceFamily
+                meetingDetectionTriggerInProgress = true
+                Task { @MainActor in
+                    defer { meetingDetectionTriggerInProgress = false }
+                    guard let decision = currentMeetingDetectionStartDecision(
+                        targetID: candidate.targetID,
+                        bundleID: candidate.bundleID,
+                        displayName: candidate.displayName,
+                        reason: .savedTargetPolicy
+                    ) else { return }
+                    _ = await startManualRecording(meetingDetectionTarget: decision)
+                }
+            } else if DesktopNotificationPresenter.shared.isPresentationAvailable {
+                activeMeetingDetectionTitle = candidate.extractedTitle
+                activeMeetingDetectionProviderFamily = candidate.serviceFamily
+                let prompt = MeetingDetectionPrompt(
+                    targetID: candidate.targetID,
+                    bundleID: candidate.bundleID,
+                    displayName: candidate.displayName,
+                    isHeuristic: candidate.isHeuristic,
+                    allowTimeoutAutoStart: candidate.allowTimeoutAutoStart
+                )
+                meetingDetectionPrompt = prompt
+                presentMeetingDetectionPrompt(prompt)
+            }
+        }
+    }
+
+    @MainActor
+    private func scheduleDelayedTitleReprobe(
+        directoryID: String,
+        bundleID: String,
+        serviceName: String?
+    ) {
+        for delaySeconds in [5, 10] {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(delaySeconds))
+                guard localRecordingActive, activeRecordingDirectoryID == directoryID else { return }
+                let extEvents = meetingDetectionExtensionBridge.currentEvents()
+                let windows = await Task.detached(priority: .utility) {
+                    MacOSWindowMetadataProvider.visibleWindows()
+                }.value
+                guard localRecordingActive, activeRecordingDirectoryID == directoryID else { return }
+                let isBrowser = MeetingServiceCatalog.isBrowserBundleID(bundleID) || MeetingServiceCatalog.isPWABundleID(bundleID)
+                let source: RecordingTitleSource = isBrowser ? .browserTab : .windowTitle
+                guard let extracted = meetingDetectionSignalFusion.probeTitle(
+                    forBundleID: bundleID,
+                    serviceName: serviceName,
+                    source: source,
+                    windows: windows,
+                    extensionEvents: extEvents
+                ) else { return }
+                // Update in-memory state only; enqueueLocalRecordingForUpload persists cleanly without racing writer.
+                activeMeetingDetectionTitle = extracted
+            }
+        }
+    }
+
+    @MainActor
     private func resolveCalendarContextAfterCaptureStarted(
         localRecordingId: String,
         recordingStartedAt: Date,
@@ -2580,7 +2905,8 @@ struct ContentView: View {
                 request: DesktopCalendarContextResolveRequest(
                     recordingStartedAt: recordingStartedAt,
                     decisionIntent: decisionIntent,
-                    eventId: eventId
+                    eventId: eventId,
+                    detectedProviderFamily: activeMeetingDetectionProviderFamily
                 )
             )
             let attemptId = response.attemptId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3259,9 +3585,39 @@ struct ContentView: View {
         calendarMatchAttemptId: String? = nil
     ) {
         guard let directoryURL else { return }
+        var enrichedManifest = manifest
+        if enrichedManifest.directoryId == activeRecordingDirectoryID {
+            if let extracted = activeMeetingDetectionTitle {
+                if let existing = enrichedManifest.recordingMetadata,
+                   existing.titleSource == .appContext || existing.titleSource == .generic {
+                    enrichedManifest.recordingMetadata = RecordingMetadataResolver().resolve(
+                        startedAt: enrichedManifest.startedAt,
+                        stoppedAt: enrichedManifest.stoppedAt,
+                        directoryId: enrichedManifest.directoryId,
+                        sessionId: enrichedManifest.sessionId,
+                        approvedAppName: enrichedManifest.scopeApproval?.sourceDisplayName,
+                        detectedMeetingTitle: extracted.title,
+                        detectedTitleSource: extracted.source
+                    )
+                } else if enrichedManifest.recordingMetadata == nil {
+                    enrichedManifest.recordingMetadata = RecordingMetadataResolver().resolve(
+                        startedAt: enrichedManifest.startedAt,
+                        stoppedAt: enrichedManifest.stoppedAt,
+                        directoryId: enrichedManifest.directoryId,
+                        sessionId: enrichedManifest.sessionId,
+                        approvedAppName: enrichedManifest.scopeApproval?.sourceDisplayName,
+                        detectedMeetingTitle: extracted.title,
+                        detectedTitleSource: extracted.source
+                    )
+                }
+            }
+            activeMeetingDetectionTitle = nil
+            activeMeetingDetectionProviderFamily = nil
+            activeRecordingDirectoryID = nil
+        }
         do {
             let item = try desktopUploadQueueService.enqueue(
-                manifest: manifest,
+                manifest: enrichedManifest,
                 directoryURL: directoryURL,
                 reason: reason,
                 calendarContextEventId: calendarContextEventId,
@@ -3672,14 +4028,20 @@ private struct MeetingDetectionPrompt: Identifiable, Equatable {
     let targetID: String
     let bundleID: String
     let displayName: String
+    let isHeuristic: Bool
+    let allowTimeoutAutoStart: Bool
     init(
         targetID: String,
         bundleID: String,
-        displayName: String
+        displayName: String,
+        isHeuristic: Bool = false,
+        allowTimeoutAutoStart: Bool = true
     ) {
         self.targetID = targetID
         self.bundleID = bundleID
         self.displayName = displayName
+        self.isHeuristic = isHeuristic
+        self.allowTimeoutAutoStart = allowTimeoutAutoStart
         id = "\(targetID):\(bundleID)"
     }
 }

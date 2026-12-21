@@ -29,17 +29,46 @@ PROVIDER_HOSTS = (
     ("mts-link.ru", "mts_link"),
     ("webinar.ru", "mts_link"),
     ("talk.kontur.ru", "kontur_talk"),
+    ("ktalk.ru", "kontur_talk"),
     ("trueconf.ru", "trueconf"),
     ("trueconf.com", "trueconf"),
+    ("trueconf.online", "trueconf"),
+    ("jazz.sber.ru", "salutejazz"),
+    ("jazz.sberbank.ru", "salutejazz"),
+    ("salutejazz.ru", "salutejazz"),
     ("calls.vk.com", "vk_calls"),
+    ("sferum.ru", "sferum"),
+    ("dion.vc", "dion"),
+    ("iva.ru", "iva_connect"),
+    ("ivcs.su", "iva_connect"),
+    ("vkurse.ru", "vkurse"),
+    ("vinteo.com", "vinteo"),
+    ("vinteo.ru", "vinteo"),
+    ("videomost.com", "videomost"),
+    ("videomost.ru", "videomost"),
+    ("express.ms", "express"),
+    ("pachca.com", "pachca"),
+    ("pruffme.com", "pruffme"),
     ("zoom.us", "zoom"),
     ("zoom.com", "zoom"),
     ("webex.com", "webex"),
+    ("meet.jit.si", "jitsi_meet"),
+    ("8x8.vc", "jitsi_meet"),
+    ("whereby.com", "whereby"),
+    ("daily.co", "daily"),
+    ("meet.livekit.io", "livekit"),
+    ("gather.town", "gather"),
+    ("call.element.io", "element_call"),
+    ("bitrix24.ru", "bitrix24"),
+    ("bitrix24.com", "bitrix24"),
+    ("bitrix24.net", "bitrix24"),
 )
 
 
 def classify_conference_link(url: str) -> ClassifiedConferenceLink:
-    host = (urlparse(url).hostname or "").lower().rstrip(".")
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    path = (parsed.path or "").lower()
     provider = next(
         (
             family
@@ -48,6 +77,11 @@ def classify_conference_link(url: str) -> ClassifiedConferenceLink:
         ),
         "generic",
     )
+    # General-purpose workspace domains must include a call/meeting path segment.
+    if provider in {"bitrix24", "pachca"} and not any(
+        token in path for token in ("/video/", "/call/", "/calls/", "/meet/", "/room/")
+    ):
+        provider = "generic"
     return ClassifiedConferenceLink(
         provider_family=provider,
         url_hash=f"sha256:{sha256(url.encode('utf-8')).hexdigest()}",

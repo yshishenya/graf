@@ -737,3 +737,43 @@ def test_sc017_one_hundred_warmed_resolves_are_within_200ms_p95() -> None:
     assert len(events) == 50
     assert len(samples_ns) == 100
     assert p95_ms <= 200
+
+
+def test_back_to_back_same_provider_events_stay_ambiguous_with_provider_hint() -> None:
+    from datetime import timedelta
+
+    from twobrain_rec_server.calendar.matching import evaluate_calendar_match
+
+    source = calendar_auto_match_source_fixture()
+    recording_start = FIXTURE_RECORDING_STARTED_AT
+    prev_event = calendar_auto_match_event_fixture(
+        source=source,
+        provider_event_id="zoom-prev",
+        title="Synthetic Previous Zoom",
+        conference_link_hash="sha256:zoom-prev",
+    )
+    prev_event["id"] = UUID("00000000-0000-0000-0002-000000000001")
+    prev_event["provider_family"] = "zoom"
+    prev_event["starts_at"] = recording_start - timedelta(minutes=32)
+    prev_event["ends_at"] = recording_start - timedelta(minutes=2)
+
+    next_event = calendar_auto_match_event_fixture(
+        source=source,
+        provider_event_id="zoom-next",
+        title="Synthetic Next Zoom",
+        conference_link_hash="sha256:zoom-next",
+    )
+    next_event["id"] = UUID("00000000-0000-0000-0002-000000000002")
+    next_event["provider_family"] = "zoom"
+    next_event["starts_at"] = recording_start - timedelta(minutes=2)
+    next_event["ends_at"] = recording_start + timedelta(minutes=28)
+
+    decision = evaluate_calendar_match(
+        recording_started_at=recording_start,
+        evaluated_at=FIXTURE_EVALUATED_AT,
+        sources=[source],
+        events=[prev_event, next_event],
+        detected_provider_family="zoom",
+    )
+    assert decision.attempt_state == "ambiguous"
+    assert decision.safe_reason_code == "back_to_back_boundary"

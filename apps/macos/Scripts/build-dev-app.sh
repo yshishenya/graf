@@ -184,6 +184,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
   <string>GRAF Dev использует доступ к системному звуку, чтобы сохранить входящий звук встречи локально.</string>
   <key>NSScreenCaptureUsageDescription</key>
   <string>GRAF Dev использует доступ к записи экрана и системного звука, чтобы сохранить входящий звук встречи локально.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>GRAF Dev запрашивает доступ к вкладкам браузера только по вашему выбору в настройках, чтобы точнее определять встречу и ее название.</string>
 </dict>
 </plist>
 EOF
