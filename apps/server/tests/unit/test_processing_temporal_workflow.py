@@ -594,6 +594,23 @@ def test_processing_workflow_has_no_asyncio_sleep_and_worker_bounds_heartbeat_lo
     assert "PROCESSING_ACTIVITY_HEARTBEAT_INTERVAL_SECONDS = 15" in worker_source
 
 
+def test_single_step_normal_polling_keeps_polling_state_without_retry_inflation() -> None:
+    worker_source = (SERVER_SRC / "twobrain_rec_server/workflows/worker.py").read_text(
+        encoding="utf-8"
+    )
+    branch_start = worker_source.index("if import_result.status == ProcessingStatus.POLLING:")
+    branch_end = worker_source.index("schedule = schedule_retry_with_settings(", branch_start)
+    polling_branch = worker_source[branch_start:branch_end]
+
+    assert 'workflow.retry_class = "none"' in polling_branch
+    assert "ProcessingStatus.POLLING" in polling_branch
+    assert "ProcessingStatus.WAITING_RETRY" not in polling_branch
+    assert "workflow.retry_count" not in polling_branch
+    assert "deadline_at" in polling_branch
+    assert "processing_retry_deadline_exceeded" in polling_branch
+    assert "settings.processing_poll_interval_seconds" in polling_branch
+
+
 @pytest.mark.asyncio
 async def test_long_processing_operation_heartbeats_and_honors_cancellation() -> None:
     processing_worker = pytest.importorskip("twobrain_rec_server.workflows.worker")

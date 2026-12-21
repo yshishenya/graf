@@ -249,6 +249,16 @@ def test_processing_recovery_projection_keeps_artifacts_independent_and_refresh_
     assert 'data-playback-transcript{% if media_revision_id and not transcript_available %} hidden aria-hidden="true"{% endif %}' in detail
     assert 'data-processing-summary-status role="status" aria-live="off"' in detail
     assert 'data-processing-list-announcer role="status" aria-live="polite"' in meeting_list
+    assert "data-processing-stepper" in detail
+    assert 'data-processing-step="upload"' in detail
+    assert 'data-processing-step="transcript"' in detail
+    assert 'data-processing-step="summary"' in detail
+    assert "data-processing-skeleton" in detail
+    assert "updateProcessingStepper" in script
+    assert "processingLiveState" in script
+    assert '.processing-recovery[data-state="active"] { border-color: var(--line); background: var(--surface); }' in styles
+    assert ".processing-stepper li.is-active .processing-stepper__dot" in styles
+    assert "prefers-reduced-motion: reduce" in styles
 
     for marker in (
         "processingArtifactVisible",

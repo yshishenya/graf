@@ -134,6 +134,16 @@
         </div>
         <p class="processing-recovery-countdown" data-processing-countdown aria-live="off" hidden></p>
       </div>
+      <ol class="processing-stepper" data-processing-stepper aria-label="Ход обработки">
+        <li data-processing-step="upload" class="is-ready"><span class="processing-stepper__dot" aria-hidden="true"></span><span>Загружено</span></li>
+        <li data-processing-step="transcript" class="{% if transcript_available %}is-ready{% elif processing_state in ['failed', 'blocked', 'unavailable'] %}is-unavailable{% else %}is-active{% endif %}"><span class="processing-stepper__dot" aria-hidden="true"></span><span>Расшифровка</span></li>
+        <li data-processing-step="summary" class="{% if processing_state == 'ready' %}is-ready{% elif transcript_available %}is-active{% else %}is-pending{% endif %}"><span class="processing-stepper__dot" aria-hidden="true"></span><span>Итоги</span></li>
+      </ol>
+      <div class="processing-skeleton" data-processing-skeleton aria-hidden="true"{% if processing_state in ['ready', 'failed', 'blocked', 'unavailable'] or transcript_available %} hidden{% endif %}>
+        <span style="width: 100%"></span>
+        <span style="width: 86%"></span>
+        <span style="width: 60%"></span>
+      </div>
       <details class="processing-stage-details">
         <summary>Этапы обработки</summary>
         <ol class="processing-stage-list" aria-label="Этапы обработки записи" data-processing-stage-list>
