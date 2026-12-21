@@ -3940,11 +3940,16 @@ form[data-state="invalid"] .settings-form-status { color: var(--muted); }
 }
 .shared-with-me-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2);
+  gap: 12px 16px;
+  padding: 16px 18px;
   margin-bottom: var(--space-1);
+}
+.shared-with-me-card > div:first-child {
+  flex: 1 1 280px;
+  min-width: 0;
 }
 .shared-with-me-card h2,
 .shared-with-me-card p {
@@ -11243,9 +11248,14 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 [data-email-mismatch-banner] {
   flex-direction: column;
   align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
 }
 [data-email-mismatch-banner] > p {
   margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 [data-summary-send-all-banner] > [data-summary-send-all-label],
@@ -11261,7 +11271,17 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-start;
+  gap: 8px 10px;
+}
+[data-email-mismatch-banner] > .action-row {
+  width: 100%;
+}
+[data-email-mismatch-banner] :is(.button, .inline-action-form .button) {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 13.5px;
+  border-radius: 8px;
 }
 [data-summary-send-all-roster]:not([hidden]) {
   flex: 1 1 100%;

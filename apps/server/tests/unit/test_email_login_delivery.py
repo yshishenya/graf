@@ -359,3 +359,63 @@ async def test_send_meeting_invitation_fails_closed_when_delivery_disabled() -> 
             acceptance_url="https://graf.example.test/meetings/synthetic-meeting",
             delivery_key="synthetic-delivery-key",
         )
+
+
+@pytest.mark.anyio
+async def test_all_brand_emails_work_without_images_or_html() -> None:
+    captured: list[dict[str, object]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.content))
+        return httpx.Response(200, json={"status": "success", "data": {"messages": {"a": {"id": "1"}}}})
+
+    client = PostalEmailLoginClient(
+        api_url="http://postal-web:5000",
+        api_key="postal-test-key",
+        from_address="no-reply@rec.2brain.pro",
+        transport=httpx.MockTransport(handler),
+    )
+    await client.send_login_code(recipient_email="u@example.test", code="654321", ttl_seconds=600)
+    await client.send_workspace_invitation_review_notice(recipient_email="u@example.test")
+    await client.send_meeting_invitation(
+        recipient_email="u@example.test",
+        acceptance_url="https://rec.2brain.pro/share-invitations/tok",
+        delivery_key="k1",
+        meeting_title="Встреча",
+    )
+    await client.send_account_created_email(
+        recipient_email="u@example.test",
+        meeting_title="Встреча",
+        graf_url="https://rec.2brain.pro/meetings",
+        settings_url="https://rec.2brain.pro/settings",
+        delivery_key="k2",
+    )
+    await client.send_summary_delivery(
+        recipient_email="u@example.test",
+        read_url="https://rec.2brain.pro/share-invitations/tok",
+        delivery_key="k3",
+        meeting_title="Синк",
+        sender_name="Ян",
+        teaser_text="Краткий итог",
+        decisions_count=2,
+        actions_count=1,
+        duration_label="30 мин",
+        automatic=True,
+        opt_out_url="https://rec.2brain.pro/opt-out/tok",
+    )
+    await client.send_share_access_request_notification(
+        owner_email="owner@example.test",
+        requester_email="u@example.test",
+        meeting_title="Синк",
+        meeting_url="https://rec.2brain.pro/meetings/1",
+    )
+    assert len(captured) == 6
+    for payload in captured:
+        html = str(payload["html_body"])
+        plain = str(payload["plain_body"])
+        assert html.startswith("<!doctype html>")
+        assert "<img" not in html.lower() and "<svg" not in html.lower()
+        assert "#140d1c" in html and "#cde568" in html and "#6b25b5" in html
+        assert len(html) < 12000
+        assert "GRAF — продукт 2BRAIN" in plain
+        assert "<div" not in plain and "<a " not in plain
