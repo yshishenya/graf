@@ -5,6 +5,7 @@ CABINET_ROOT = REPO_ROOT / "apps/server/src/twobrain_rec_server/cabinet"
 MEETING_DETAIL = CABINET_ROOT / "templates/cabinet/pages/meeting_detail_content.html"
 MEETING_LIST = CABINET_ROOT / "templates/cabinet/pages/meeting_list_content.html"
 SHARE_DIALOG = CABINET_ROOT / "templates/cabinet/fragments/meeting_share.html"
+SEND_DIALOG = CABINET_ROOT / "templates/cabinet/fragments/meeting_send_summary.html"
 GOVERNANCE_DIALOG = CABINET_ROOT / "templates/cabinet/fragments/meeting_governance.html"
 RENDERING = CABINET_ROOT / "rendering.py"
 POLICY_RENDERING = CABINET_ROOT / "review_policy_rendering.py"
@@ -83,6 +84,7 @@ def test_meeting_review_continuity_exposes_named_segments_resize_separator_and_s
 
 def test_sharing_panel_and_modal_dialogs_are_named_and_restore_focus() -> None:
     share = _source(SHARE_DIALOG)
+    send = _source(SEND_DIALOG)
     governance = _source(GOVERNANCE_DIALOG)
     policy = _source(POLICY_RENDERING)
     rendering = _source(RENDERING)
@@ -90,18 +92,22 @@ def test_sharing_panel_and_modal_dialogs_are_named_and_restore_focus() -> None:
 
     assert 'aria-labelledby="share-dialog-title"' in share
     assert 'aria-modal="false"' in share
-    assert 'data-share-recipient-input' in share
-    assert 'data-share-recipient-results' in share
-    assert 'aria-label="Получатели"' in share
-    assert 'data-summary-share-send' in share
-    assert 'aria-label="Найденные люди"' in share
     assert 'role="combobox"' in share
     assert 'role="listbox"' in share
+    assert 'aria-labelledby="send-dialog-title-{{ meeting_id }}"' in send
+    assert 'data-share-recipient-input' in send
+    assert 'data-share-recipient-results' in send
+    assert 'aria-label="Получатели"' in send
+    assert 'data-summary-share-send' in send
+    assert 'aria-label="Найденные люди"' in send
+    assert 'role="combobox"' in send
+    assert 'role="listbox"' in send
     summary_script = _source(CABINET_ROOT / "static/cabinet/summary-sharing.js")
     assert "options[0].focus()" in summary_script
-    assert "option.setAttribute('role','option')" in summary_script
+    assert "option.setAttribute('role', 'option')" in summary_script
     assert "opener?.focus({preventScroll:true})" in summary_script
     assert "dialog.show()" in summary_script
+    assert "dialog.showModal()" in summary_script
     assert 'aria-labelledby="meeting-details-title"' in governance
     assert 'aria-modal="true"' in governance
     assert 'aria-haspopup="menu"' in rendering
@@ -111,7 +117,7 @@ def test_sharing_panel_and_modal_dialogs_are_named_and_restore_focus() -> None:
     assert 'role="menuitem"' in governance
     assert 'aria-labelledby="meeting-delete-title"' in policy
     assert 'tabindex="-1" data-meeting-delete-dialog-title' in policy
-    assert 'tabindex="1"' not in "".join((share, governance, policy))
+    assert 'tabindex="1"' not in "".join((share, send, governance, policy))
     assert "const modalFocusTargets" in script
     assert "const trapModalFocus" in script
     assert 'event.key !== "Tab"' in script
@@ -207,11 +213,12 @@ def test_format_selector_exposes_one_labelled_listbox_with_bounded_quick_choices
 def test_async_status_is_polite_and_normal_states_have_at_most_one_primary_action() -> None:
     page = _source(MEETING_DETAIL)
     share = _source(SHARE_DIALOG)
+    send = _source(SEND_DIALOG)
     rendering = _source(RENDERING)
 
     assert 'role="status"' in page
     assert 'aria-live="polite"' in page
-    assert share.count('aria-live="polite"') >= 2
+    assert (share + send).count('aria-live="polite"') >= 2
     assert rendering.count("class=\"primary\"") <= 1
     assert share.count('class="primary"') <= 1
 
