@@ -11227,8 +11227,7 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 }
 .shared-summary__top-bar:not([hidden]),
 [data-summary-send-all-banner]:not([hidden]),
-[data-parallel-shared-banner]:not([hidden]),
-[data-email-mismatch-banner]:not([hidden]) {
+[data-parallel-shared-banner]:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -11245,18 +11244,97 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   background: var(--surface);
   font-size: 13.5px;
 }
-[data-email-mismatch-banner] {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 12px;
+/* Спокойная компактная строка при несовпадении почты (в стиле Linear / Notion / Google Docs) */
+.email-mismatch-bar:not([hidden]) {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 11px;
+  padding: 12px 15px;
+  margin-block: 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid color-mix(in srgb, var(--accent) 62%, var(--line-soft));
+  min-width: 0;
 }
-[data-email-mismatch-banner] > p {
+.email-mismatch-bar__icon {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 999px;
+  border: 1.5px solid var(--muted);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.email-mismatch-bar__body {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.email-mismatch-bar__text {
   margin: 0;
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text);
   overflow-wrap: anywhere;
+}
+.email-mismatch-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.email-mismatch-bar__primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line-soft));
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-2));
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background .14s ease, border-color .14s ease;
+}
+.email-mismatch-bar__primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 24%, var(--surface-2));
+  border-color: var(--accent);
+}
+.email-mismatch-bar__link {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.25;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color .14s ease;
+}
+.email-mismatch-bar__link:hover:not(:disabled) {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.email-mismatch-bar :is(.email-mismatch-bar__primary, .email-mismatch-bar__link):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.email-mismatch-bar__status {
+  margin: 0;
+  font-size: 12.5px;
 }
 [data-summary-send-all-banner] > [data-summary-send-all-label],
 .shared-summary__top-bar > span {
@@ -11266,22 +11344,12 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   overflow-wrap: anywhere;
 }
 [data-summary-send-all-banner] > .action-row,
-[data-email-mismatch-banner] > .action-row,
 .shared-with-me-card > .action-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
   gap: 8px 10px;
-}
-[data-email-mismatch-banner] > .action-row {
-  width: 100%;
-}
-[data-email-mismatch-banner] :is(.button, .inline-action-form .button) {
-  min-height: 36px;
-  padding: 0 14px;
-  font-size: 13.5px;
-  border-radius: 8px;
 }
 [data-summary-send-all-roster]:not([hidden]) {
   flex: 1 1 100%;
@@ -11315,10 +11383,11 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
 }
 @media (max-width: 560px) {
   .shared-summary__top-bar .button,
-  [data-summary-send-all-banner] .button.primary,
-  [data-email-mismatch-banner] .inline-action-form,
-  [data-email-mismatch-banner] .inline-action-form .button {
+  [data-summary-send-all-banner] .button.primary {
     width: 100%;
     justify-content: center;
+  }
+  .email-mismatch-bar__actions {
+    gap: 10px 14px;
   }
 }
