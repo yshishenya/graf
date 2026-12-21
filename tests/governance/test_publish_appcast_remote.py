@@ -559,3 +559,199 @@ def test_stale_transaction_recovery_restores_previous_pkg_before_publishing(tmp_
     assert (public_dir / "graf.pkg").read_bytes() == pkg.read_bytes()
     new_backups = list(public_dir.glob(f"graf.pkg.pre-v{VERSION}-*"))
     assert len(new_backups) == 1 and new_backups[0].read_bytes() == original_pkg
+
+
+def _write_delta_fixture(
+    artifacts: Path,
+    *,
+    prev_version: str = "2026.09.19.1",
+) -> tuple[Path, Path, Path, Path]:
+    artifacts.mkdir(parents=True, exist_ok=True)
+    archive = artifacts / f"GRAF-{VERSION}.zip"
+    archive.write_bytes(b"signed archive")
+    delta_name = f"GRAF{VERSION}-{prev_version}.delta"
+    delta = artifacts / delta_name
+    delta.write_bytes(b"signed-delta-payload")
+    appcast = artifacts / "graf-appcast.xml"
+    appcast.write_text(
+        f"""<?xml version="1.0"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel><item>
+    <title>{VERSION}</title>
+    <sparkle:version>{VERSION}</sparkle:version>
+    <enclosure sparkle:edSignature="fixture-signature" url="https://rec.2brain.pro/static/public/downloads/GRAF-{VERSION}.zip" length="14" />
+    <sparkle:deltas>
+      <enclosure url="https://rec.2brain.pro/static/public/downloads/{delta_name}" sparkle:deltaFrom="{prev_version}" length="{len(delta.read_bytes())}" sparkle:edSignature="delta-sig" />
+    </sparkle:deltas>
+  </item></channel>
+</rss>
+""",
+        encoding="utf-8",
+    )
+    (artifacts / f"GRAF-{VERSION}.sha256").write_text(
+        "{}  {}\n{}  {}\n{}  {}\n".format(
+            hashlib.sha256(archive.read_bytes()).hexdigest(),
+            archive.name,
+            hashlib.sha256(appcast.read_bytes()).hexdigest(),
+            appcast.name,
+            hashlib.sha256(delta.read_bytes()).hexdigest(),
+            delta.name,
+        ),
+        encoding="utf-8",
+    )
+    (artifacts / f"GRAF-{VERSION}-signing-attestation.json").write_text(
+        json.dumps({"releaseRef": f"v{VERSION}", "commit": "a" * 40}),
+        encoding="utf-8",
+    )
+    return archive, delta, appcast, artifacts / f"GRAF-{VERSION}.sha256"
+
+
+def test_dry_run_validates_delta_and_rejects_mismatch(tmp_path: Path) -> None:
+    archive, delta, appcast, _ = _write_delta_fixture(tmp_path / "ok")
+    ok = subprocess.run(
+        [
+            "bash", str(SCRIPT),
+            "--version", VERSION,
+            "--archive", str(archive),
+            "--appcast", str(appcast),
+            "--delta", str(delta),
+            "--source-sha", "a" * 40,
+            "--dry-run",
+        ],
+        cwd=ROOT, text=True, capture_output=True, check=False,
+    )
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "deltas=1" in ok.stdout
+
+    missing_delta = subprocess.run(
+        [
+            "bash", str(SCRIPT),
+            "--version", VERSION,
+            "--archive", str(archive),
+            "--appcast", str(appcast),
+            "--source-sha", "a" * 40,
+            "--dry-run",
+        ],
+        cwd=ROOT, text=True, capture_output=True, check=False,
+    )
+    assert missing_delta.returncode != 0
+    assert "appcast delta files mismatch" in missing_delta.stderr
+
+    # Semicolon URL params must be rejected (canonical URL check).
+    bad_dir = tmp_path / "semicolon"
+    bad_archive, bad_delta, bad_appcast, bad_sha = _write_delta_fixture(bad_dir)
+    bad_appcast.write_text(
+        bad_appcast.read_text(encoding="utf-8").replace(
+            f"{bad_delta.name}\"", f"{bad_delta.name};v=1\""
+        ),
+        encoding="utf-8",
+    )
+    bad_sha.write_text(
+        "{}  {}\n{}  {}\n{}  {}\n".format(
+            hashlib.sha256(bad_archive.read_bytes()).hexdigest(),
+            bad_archive.name,
+            hashlib.sha256(bad_appcast.read_bytes()).hexdigest(),
+            bad_appcast.name,
+            hashlib.sha256(bad_delta.read_bytes()).hexdigest(),
+            bad_delta.name,
+        ),
+        encoding="utf-8",
+    )
+    semicolon = subprocess.run(
+        [
+            "bash", str(SCRIPT),
+            "--version", VERSION,
+            "--archive", str(bad_archive),
+            "--appcast", str(bad_appcast),
+            "--delta", str(bad_delta),
+            "--source-sha", "a" * 40,
+            "--dry-run",
+        ],
+        cwd=ROOT, text=True, capture_output=True, check=False,
+    )
+    assert semicolon.returncode != 0
+    assert "canonical" in semicolon.stderr
+
+
+def test_atomic_publish_and_rollback_handle_deltas(tmp_path: Path) -> None:
+    (tmp_path / "ok").mkdir()
+    archive, appcast, pkg, public_dir, env = _setup_mock_remote_env(tmp_path / "ok")
+    archive, delta, appcast, _ = _write_delta_fixture(archive.parent)
+
+    ok = subprocess.run(
+        [
+            "bash", str(SCRIPT),
+            "--version", VERSION,
+            "--archive", str(archive),
+            "--appcast", str(appcast),
+            "--delta", str(delta),
+            "--pkg", str(pkg),
+            "--source-sha", "a" * 40,
+        ],
+        cwd=ROOT, env=env, text=True, capture_output=True, check=False,
+    )
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert f"appcast_delta=installed name={delta.name}" in ok.stdout
+    assert f"public_deltas=pass version={VERSION} count=1" in ok.stdout
+    assert (public_dir / delta.name).read_bytes() == delta.read_bytes()
+    assert stat.S_IMODE((public_dir / delta.name).stat().st_mode) == 0o644
+
+    # Rollback on failed verification must also remove newly installed delta files.
+    (tmp_path / "rollback").mkdir()
+    archive2, appcast2, pkg2, public_dir2, env2 = _setup_mock_remote_env(
+        tmp_path / "rollback", download_version="2026.09.19.1"
+    )
+    archive2, delta2, appcast2, _ = _write_delta_fixture(archive2.parent)
+    old_appcast2 = (public_dir2 / "graf-appcast.xml").read_bytes()
+    old_pkg2 = (public_dir2 / "graf.pkg").read_bytes()
+    fail_res = subprocess.run(
+        [
+            "bash", str(SCRIPT),
+            "--version", VERSION,
+            "--archive", str(archive2),
+            "--appcast", str(appcast2),
+            "--delta", str(delta2),
+            "--pkg", str(pkg2),
+            "--source-sha", "a" * 40,
+        ],
+        cwd=ROOT, env=env2, text=True, capture_output=True, check=False,
+    )
+    assert fail_res.returncode != 0
+    assert "appcast_publish=rolled_back" in fail_res.stderr
+    assert not (public_dir2 / delta2.name).exists()
+    assert not (public_dir2 / f"GRAF-{VERSION}.zip").exists()
+    assert (public_dir2 / "graf.pkg").read_bytes() == old_pkg2
+    assert (public_dir2 / "graf-appcast.xml").read_bytes() == old_appcast2
+
+
+def test_stale_transaction_recovery_removes_installed_deltas(tmp_path: Path) -> None:
+    archive, appcast, pkg, public_dir, env = _setup_mock_remote_env(tmp_path)
+    stale_delta = public_dir / "GRAF2026.09.19.9-2026.09.19.8.delta"
+    stale_delta.write_bytes(b"stale-delta")
+    (public_dir / "GRAF-2026.09.19.9.zip").write_bytes(b"stale-zip")
+    (public_dir / ".graf-appcast-transaction-stale-delta").write_text(
+        "version=2026.09.19.9\n"
+        "archive_name=GRAF-2026.09.19.9.zip\n"
+        "archive_installed=1\n"
+        f"deltas_installed={stale_delta.name}\n"
+        "pkg_updated=0\n"
+        "pkg_backup=none\n"
+        "appcast_updated=0\n"
+        "appcast_backup=none\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [
+            "bash", str(SCRIPT),
+            "--version", VERSION,
+            "--archive", str(archive),
+            "--appcast", str(appcast),
+            "--pkg", str(pkg),
+            "--source-sha", "a" * 40,
+        ],
+        cwd=ROOT, env=env, text=True, capture_output=True, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not stale_delta.exists()
+    assert not (public_dir / "GRAF-2026.09.19.9.zip").exists()
