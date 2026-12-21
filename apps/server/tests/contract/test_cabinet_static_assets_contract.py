@@ -744,8 +744,8 @@ global.rows = rows;
   if (fetches.length !== 1 || !fetches[0].endsWith("/processing/processing")) {
     throw new Error(`projection fetched non-active rows: ${fetches.join(",")}`);
   }
-  if (timers.length !== 1 || timers[0].delay !== 15000) {
-    throw new Error("active processing projection did not schedule one 15-second tick");
+  if (timers.length !== 1 || timers[0].delay !== 5000) {
+    throw new Error("active processing projection did not schedule one 5-second tick");
   }
   if (failedAbove.nodes.has("[data-processing-list-status]") || failedBelow.nodes.has("[data-processing-list-status]")) {
     throw new Error("failed neighbor received a processing status node");
@@ -757,8 +757,8 @@ global.rows = rows;
   if (replacement.querySelector(".meeting-content-readiness").textContent !== "Обработка временно приостановлена") {
     throw new Error("progress swap reset the last processing projection");
   }
-  if (fetches.length !== 1) throw new Error("projection snapshot bypassed the 15-second throttle");
-  now += 15000;
+  if (fetches.length !== 1) throw new Error("projection snapshot bypassed the 5-second throttle");
+  now += 5000;
   timers.shift().callback();
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
@@ -1524,6 +1524,7 @@ const processingTerminalFailure = projection => projection.state === "failed_ter
 const exportStates = [];
 const updateProcessingExportVisibility = () => exportStates.push(detail.dataset.processingReplacementActive);
 const updateProcessingStage = () => {};
+const updateProcessingStepper = () => {};
 const processingArtifactVisible = () => false;
 const processingSummaryState = () => "unavailable";
 const processingSummaryCopy = () => null;
