@@ -134,6 +134,9 @@ services:
       TWOBRAIN_LANGFUSE_SECRET_KEY_FILE: /run/secrets/twobrain_langfuse_secret_key
       TWOBRAIN_LANGFUSE_ENVIRONMENT: production
       TWOBRAIN_LANGFUSE_RELEASE: ${TWOBRAIN_LANGFUSE_RELEASE:-}
+      # Путь внутри контейнера к файлу с токеном Telegram-бота для уведомлений о новых сервисах ВКС.
+      # Если пусто — уведомления в Telegram отключены.
+      TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_BOT_TOKEN_FILE: ${TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_BOT_TOKEN_FILE:-}
     secrets:
       - source: twobrain_postgres_app_password
         target: twobrain_postgres_password
@@ -194,6 +197,11 @@ services:
         mode: 0440
       - source: twobrain_langfuse_secret_key
         target: twobrain_langfuse_secret_key
+        uid: "100"
+        gid: "101"
+        mode: 0440
+      - source: twobrain_meeting_detection_telegram_bot_token
+        target: twobrain_meeting_detection_telegram_bot_token
         uid: "100"
         gid: "101"
         mode: 0440
@@ -1092,3 +1100,5 @@ secrets:
     file: ${TWOBRAIN_LANGFUSE_PUBLIC_KEY_SECRET_FILE:-./secrets/twobrain_langfuse_public_key}
   twobrain_langfuse_secret_key:
     file: ${TWOBRAIN_LANGFUSE_SECRET_KEY_SECRET_FILE:-./secrets/twobrain_langfuse_secret_key}
+  twobrain_meeting_detection_telegram_bot_token:
+    file: ${TWOBRAIN_MEETING_DETECTION_TELEGRAM_BOT_TOKEN_SECRET_FILE:-./secret-placeholders/disabled_optional_provider_secret}
