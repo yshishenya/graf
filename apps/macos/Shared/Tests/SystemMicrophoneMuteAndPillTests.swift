@@ -276,6 +276,26 @@ struct SystemMicrophoneMuteAndPillTests {
         #expect(controller.recoverIfNeeded())
         #expect(backend.setMutedCalls.isEmpty)
         #expect(store.saved == nil)
+
+        // Недоступное устройство (readMuted/readChannelVolumes == nil/[]) сохраняет журнал до переподключения.
+        backend.supportsMuteByDevice["usb-offline"] = false
+        store.saved = SystemMicrophoneMuteSnapshot(
+            deviceUID: "usb-offline",
+            method: .muteProperty,
+            previousMuted: false,
+            channelElements: [0]
+        )
+        #expect(!controller.recoverIfNeeded())
+        #expect(store.saved != nil)
+        store.saved = SystemMicrophoneMuteSnapshot(
+            deviceUID: "usb-offline",
+            method: .volumeFallback,
+            previousMuted: false,
+            previousChannelVolumes: [1: 0.7],
+            channelElements: [1]
+        )
+        #expect(!controller.recoverIfNeeded())
+        #expect(store.saved != nil)
     }
 
     @Test func externalMuteAndUnmuteEventsFollowFailClosedPrivacy() {
@@ -343,11 +363,16 @@ struct SystemMicrophoneMuteAndPillTests {
         #expect(conflicts == 1)
         #expect(controller.activeScope == .externalUnmuteConflict)
 
-        // В пределах 0.6 с после Unmute: реальный .muted от пользователя обязан запустить паузу!
+        // В пределах 0.6 с после Unmute: внешний .muted снимает подавление,
+        // поэтому последующий внешний .unmuted обязан снова включить запись.
+        var unmuteRequests = 0
+        controller.onExternalUnmuteRequested = { _ in unmuteRequests += 1 }
         _ = controller.restoreForResume(selectedDeviceUID: "mic-1", origin: .userControl)
         clock.current = clock.current.addingTimeInterval(0.1)
         controller.handleExternalEvent(.muted)
         #expect(muteRequests == 1)
+        controller.handleExternalEvent(.unmuted)
+        #expect(unmuteRequests == 1)
     }
 
     @Test func userDefaultsRecoveryStoreRoundTripsSnapshot() throws {

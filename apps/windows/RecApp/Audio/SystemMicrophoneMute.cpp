@@ -287,13 +287,15 @@ bool SystemMicrophoneMuteController::restoreSnapshot(
     if (snapshot.method == SystemMicrophoneMuteMethod::muteProperty) {
         if (onlyIfStillMuted) {
             const auto current = backend_.readMuted(snapshot.deviceId);
-            if (!current.has_value() || !*current) return true;
+            if (!current.has_value()) return false;
+            if (!*current) return true;
         }
         return backend_.setMuted(snapshot.previousMuted, snapshot.deviceId);
     }
     if (onlyIfStillMuted) {
         const auto current = backend_.readVolume(snapshot.deviceId);
-        if (!current.has_value() || *current > 0.02F) return true;
+        if (!current.has_value()) return false;
+        if (*current > 0.02F) return true;
     }
     return backend_.setVolume(snapshot.previousVolume, snapshot.deviceId);
 }

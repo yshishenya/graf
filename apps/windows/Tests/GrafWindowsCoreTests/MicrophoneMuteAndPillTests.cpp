@@ -332,6 +332,16 @@ void testReviewRegressions() {
         assert(controller.recoverIfNeeded());
         assert(!controller.ownedSnapshot().has_value());
         assert(!store.saved.has_value());
+
+        // Недоступное устройство сохраняет журнал восстановления (и muteProperty, и volumeFallback).
+        store.saved = SystemMicrophoneMuteSnapshot{
+            "offline-mic", SystemMicrophoneMuteMethod::muteProperty, false, 1.0F, 1};
+        assert(!controller.recoverIfNeeded());
+        assert(store.saved.has_value());
+        store.saved = SystemMicrophoneMuteSnapshot{
+            "offline-mic", SystemMicrophoneMuteMethod::volumeFallback, false, 0.7F, 1};
+        assert(!controller.recoverIfNeeded());
+        assert(store.saved.has_value());
     }
 
     // 2. Отказ при повторном обнулении громкости сразу сообщает о конфликте.

@@ -1122,8 +1122,13 @@ public final class SystemMicrophoneMuteController {
         markSelfMutation(.unmuted)
         switch snapshot.method {
         case .muteProperty:
-            if onlyIfStillMuted, backend.readMuted(deviceUID: snapshot.deviceUID) != true {
-                return true
+            if onlyIfStillMuted {
+                guard let current = backend.readMuted(deviceUID: snapshot.deviceUID) else {
+                    return false
+                }
+                if !current {
+                    return true
+                }
             }
             if !snapshot.previousChannelMuted.isEmpty {
                 return backend.setChannelMuted(snapshot.previousChannelMuted, deviceUID: snapshot.deviceUID)
@@ -1133,7 +1138,10 @@ public final class SystemMicrophoneMuteController {
         case .volumeFallback:
             if onlyIfStillMuted {
                 let current = backend.readChannelVolumes(deviceUID: snapshot.deviceUID)
-                if let maxVol = current.values.max(), maxVol > 0.02 {
+                guard let maxVol = current.values.max() else {
+                    return false
+                }
+                if maxVol > 0.02 {
                     return true
                 }
             }
@@ -1159,8 +1167,8 @@ public final class SystemMicrophoneMuteController {
 
     private func shouldSuppressSelfEvent(kind: SelfMutationKind) -> Bool {
         guard let guardEntry = suppressedSelfMutation else { return false }
+        suppressedSelfMutation = nil
         if now() > guardEntry.until {
-            suppressedSelfMutation = nil
             return false
         }
         return guardEntry.kind == kind
