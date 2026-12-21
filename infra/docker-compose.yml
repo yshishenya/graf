@@ -134,9 +134,21 @@ services:
       TWOBRAIN_LANGFUSE_SECRET_KEY_FILE: /run/secrets/twobrain_langfuse_secret_key
       TWOBRAIN_LANGFUSE_ENVIRONMENT: production
       TWOBRAIN_LANGFUSE_RELEASE: ${TWOBRAIN_LANGFUSE_RELEASE:-}
-      # Путь внутри контейнера к файлу с токеном Telegram-бота для уведомлений о новых сервисах ВКС.
-      # Если пусто — уведомления в Telegram отключены.
+      # Настройки уведомлений в Telegram и доступа владельца к глобальному разбору кандидатов ВКС.
+      # Контейнер использует env_file=rec.production.env.example, поэтому значения из .env хоста
+      # нужно явно пробрасывать здесь.
+      # Путь внутри контейнера к файлу с токеном Telegram-бота; если пусто — уведомления отключены.
       TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_BOT_TOKEN_FILE: ${TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_BOT_TOKEN_FILE:-}
+      # Идентификатор чата Telegram, куда отправлять уведомления о новых кандидатах ВКС.
+      TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_CHAT_ID: ${TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_CHAT_ID:-}
+      # Минимум разных установок GRAF для отправки уведомления о кандидате.
+      TWOBRAIN_MEETING_DETECTION_ALERT_MIN_INSTALLATIONS: ${TWOBRAIN_MEETING_DETECTION_ALERT_MIN_INSTALLATIONS:-2}
+      # Минимальная оценка похожести сигнала на встречу для отправки уведомления.
+      TWOBRAIN_MEETING_DETECTION_ALERT_MIN_SCORE: ${TWOBRAIN_MEETING_DETECTION_ALERT_MIN_SCORE:-6}
+      # Базовый HTTPS-адрес сайта GRAF для ссылки на админку в сообщении бота.
+      TWOBRAIN_MEETING_DETECTION_ADMIN_BASE_URL: ${TWOBRAIN_MEETING_DETECTION_ADMIN_BASE_URL:-}
+      # Список UUID владельцев (через запятую), которым открыт глобальный разбор кандидатов ВКС.
+      TWOBRAIN_MEETING_DETECTION_GLOBAL_OPERATOR_USER_IDS: ${TWOBRAIN_MEETING_DETECTION_GLOBAL_OPERATOR_USER_IDS:-}
     secrets:
       - source: twobrain_postgres_app_password
         target: twobrain_postgres_password
