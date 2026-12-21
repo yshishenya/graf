@@ -29,7 +29,7 @@ operator_db = operator_fixtures.operator_db
 operator_case = operator_fixtures.operator_case
 operator_migrations = operator_fixtures.operator_migrations
 MIGRATION = import_module("twobrain_rec_server.db.migrations.versions.0117_storage_cancel_history")
-HEAD_REVISION = "0119_viral_summary_sharing"
+HEAD_REVISION = "0121_meeting_detection_feedback"
 PREVIOUS_REVISION = "0116_retention_scan_maintenance"
 CANCEL = "storage_selection_cancel"
 REFUSED = "storage selection cancel history is immutable"
@@ -319,6 +319,9 @@ def test_there_is_a_single_migration_head_and_it_is_the_cancel_history_guard() -
     )
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == [HEAD_REVISION]
-    assert scripts.get_revision(HEAD_REVISION).down_revision == MIGRATION.revision
+    assert any(
+        revision.revision == MIGRATION.revision
+        for revision in scripts.walk_revisions(head=HEAD_REVISION)
+    )
     assert MIGRATION.down_revision == PREVIOUS_REVISION
     assert scripts.get_revision(MIGRATION.revision).down_revision == PREVIOUS_REVISION

@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap">
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap desktop6 rescap">
   <Identity Name="com.graf.desktop" Publisher="CN=GRAF" Version="0.1.0.17" />
   <Properties>
     <DisplayName>GRAF</DisplayName>
     <PublisherDisplayName>GRAF</PublisherDisplayName>
     <Description>GRAF meeting capture desktop application</Description>
     <Logo>Assets\StoreLogo.png</Logo>
+    <!-- Отключаем виртуализацию записи HKCU и файлов, чтобы обычные браузеры
+         (Chrome, Edge, Яндекс, Brave, Vivaldi, Opera, Firefox) видели реальные
+         ключи NativeMessagingHosts\pro.2brain.graf.bridge и файл моста. -->
+    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
+    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
   </Properties>
   <Dependencies>
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19045.0" MaxVersionTested="10.0.26100.0" />
@@ -20,6 +25,7 @@
   <Capabilities>
     <Capability Name="internetClient" />
     <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
     <DeviceCapability Name="microphone" />
   </Capabilities>
   <Applications>

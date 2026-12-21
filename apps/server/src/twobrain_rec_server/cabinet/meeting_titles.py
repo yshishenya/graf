@@ -83,3 +83,35 @@ async def save_meeting_title(
     meeting.title_updated_at = max(now, previous + timedelta(microseconds=1)) if previous else now
     await db.flush()
     return meeting
+
+
+async def apply_ai_generated_title_if_replaceable(
+    db: AsyncSession,
+    *,
+    workspace_id: UUID,
+    meeting_id: UUID,
+    candidate_title: str,
+) -> bool:
+    """Apply an AI-suggested title only when no user/calendar/window/tab title exists."""
+    clean = candidate_title.strip()
+    if (
+        not clean
+        or len(clean) > 500
+        or contains_forbidden_metadata_text(clean)
+        or re.search(r"[\x80-\x9f\u2028\u2029]", clean)
+        or clean.startswith(("/", "\\"))
+        or re.match(r"^[A-Za-z]:[/\\]", clean)
+    ):
+        return False
+    meeting = await lock_meeting_fence(db, workspace_id=workspace_id, meeting_id=meeting_id)
+    if meeting is None or meeting.deleted_at is not None or meeting_is_deleted_or_deleting(meeting):
+        return False
+    if meeting.title_source not in {"app_context", "generic"}:
+        return False
+    previous = normalize_db_timestamp(meeting.title_updated_at)
+    now = datetime.now(UTC)
+    meeting.title = clean
+    meeting.title_source = "ai_generated"
+    meeting.title_updated_at = max(now, previous + timedelta(microseconds=1)) if previous else now
+    await db.flush()
+    return True

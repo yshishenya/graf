@@ -24,6 +24,7 @@ public struct MeetingDetectionSettingsView: View {
 
     private let store: MeetingDetectionSettingsStore
     private let registryStore: MeetingTargetRegistryStore
+    private let bridgeInstaller: BrowserExtensionBridgeInstaller
     private let notificationCenter: NotificationCenter
 
     @State private var settings: MeetingDetectionSettings
@@ -32,6 +33,7 @@ public struct MeetingDetectionSettingsView: View {
     @State private var pendingRules: [String: AutomaticRecordingRule] = [:]
     @State private var search = ""
     @State private var settingsAvailable: Bool
+    @State private var bridgeStatus: BrowserExtensionBridgeStatus
 
     public init(
         store: MeetingDetectionSettingsStore = MeetingDetectionSettingsStore(),
@@ -39,15 +41,18 @@ public struct MeetingDetectionSettingsView: View {
             cacheURL: MeetingDetectionAppModule.targetRegistryCacheURL(),
             bundledRegistryURL: MeetingDetectionAppModule.bundledTargetRegistryURL
         ),
+        bridgeInstaller: BrowserExtensionBridgeInstaller = BrowserExtensionBridgeInstaller(),
         notificationCenter: NotificationCenter = .default
     ) {
         self.store = store
         self.registryStore = registryStore
+        self.bridgeInstaller = bridgeInstaller
         self.notificationCenter = notificationCenter
         let loaded = try? store.load()
         _settings = State(initialValue: loaded ?? MeetingDetectionSettings())
         _settingsAvailable = State(initialValue: loaded != nil)
         _promptCapableTargets = State(initialValue: Self.loadPromptCapableTargets(from: registryStore))
+        _bridgeStatus = State(initialValue: bridgeInstaller.currentStatus())
     }
 
     public var body: some View {
@@ -58,6 +63,7 @@ public struct MeetingDetectionSettingsView: View {
         .onAppear {
             reloadSettings()
             reloadRegistryTargets()
+            bridgeStatus = bridgeInstaller.currentStatus()
         }
         .onReceive(notificationCenter.publisher(for: .twoBrainRecMeetingDetectionSettingsDidChange)) { _ in
             reloadSettings()
@@ -165,10 +171,17 @@ public struct MeetingDetectionSettingsView: View {
                         VStack(spacing: 0) {
                             ForEach(filteredTargets, id: \.id) { target in
                                 HStack(spacing: 12) {
-                                    Text(target.displayName)
-                                        .fontWeight(.medium)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(target.displayName)
+                                            .fontWeight(.medium)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        if target.isBrowserPromptTarget {
+                                            Text("В браузере")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     AutomaticRecordingRulePicker(
                                         title: target.displayName,
                                         selection: ruleBinding(for: target.id),
@@ -182,6 +195,132 @@ public struct MeetingDetectionSettingsView: View {
                             }
                         }
                     }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Незнакомые приложения и сайты")
+                        .font(.headline)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Если звонок идет в новом приложении или на сайте")
+                                .fontWeight(.medium)
+                            Text("По умолчанию GRAF спрашивает без автозапуска по таймеру.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        AutomaticRecordingRulePicker(
+                            title: "Незнакомые приложения и сайты",
+                            selection: unknownTargetRuleBinding,
+                            isDisabled: !settingsAvailable
+                        )
+                    }
+
+                    if !settings.customTargetRules.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Запомненные приложения и сайты")
+                                .font(.subheadline.weight(.medium))
+                            ForEach(settings.customTargetRules.keys.sorted(), id: \.self) { id in
+                                HStack(spacing: 12) {
+                                    Text(settings.customTargetDisplayNames[id] ?? id)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    AutomaticRecordingRulePicker(
+                                        title: settings.customTargetDisplayNames[id] ?? id,
+                                        selection: ruleBinding(for: id),
+                                        isDisabled: !settingsAvailable
+                                    )
+                                    Button("Удалить") {
+                                        removeCustomTarget(id: id)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(.secondary)
+                                }
+                                .frame(minHeight: 36)
+                            }
+                        }
+                    }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Точное чтение вкладок браузеров")
+                        .font(.headline)
+                    Text("Обычное распознавание заголовков окон работает сразу. Включите дополнительные каналы, если нужно точнее определять фоновые вкладки в любом браузере.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Toggle("Универсальный доступ macOS (для всех браузеров, включая Firefox, Arc, Zen)", isOn: browserAccessibilityBinding)
+                        .disabled(!settingsAvailable)
+                    if settings.browserAccessibilityEnabled && !MacOSBrowserAccessibilityProvider.isTrusted() {
+                        HStack(spacing: 12) {
+                            Text("Нужно выдать разрешение в Системных настройках.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button("Выдать доступ") {
+                                MacOSBrowserAccessibilityProvider.requestPermission()
+                            }
+                        }
+                    }
+                    Toggle("Чтение фоновых вкладок через AppleScript (Safari, Chrome, Edge, Яндекс Браузер, Brave, Arc)", isOn: browserScriptingBinding)
+                        .disabled(!settingsAvailable)
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Расширение для браузера")
+                        .font(.headline)
+                    Text("GRAF автоматически регистрирует локальный мост Native Messaging во всех установленных браузерах при запуске и после каждого обновления. Само расширение включается в браузере в один клик.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(bridgeStatus.summaryText)
+                        .font(.callout)
+                    if !bridgeStatus.detectedBrowsers.isEmpty {
+                        Text("Найдены: " + bridgeStatus.detectedBrowsers.map(\.displayName).joined(separator: ", "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 12) {
+                        Button("Обновить подключение") {
+                            let installer = bridgeInstaller
+                            Task.detached(priority: .utility) {
+                                let updated = installer.provisionIfNeeded(force: true)
+                                await MainActor.run {
+                                    bridgeStatus = updated
+                                }
+                            }
+                        }
+                        if let storeURL = bridgeStatus.detectedBrowsers.compactMap({ bridgeInstaller.storeURL(for: $0) }).first {
+                            Button("Установить расширение") {
+                                NSWorkspace.shared.open(storeURL)
+                            }
+                        }
+                        if let privacyURL = URL(string: bridgeInstaller.currentConfig.privacyPolicyUrl),
+                           privacyURL.scheme == "https" {
+                            Button("Политика данных расширения") {
+                                NSWorkspace.shared.open(privacyURL)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Статистика распознавания встреч")
+                        .font(.headline)
+                    Toggle("Отправлять обезличенные сигналы о новых сервисах встреч", isOn: telemetryUploadBinding)
+                        .disabled(!settingsAvailable)
+                    Text("Включено по умолчанию. Отправляются только технические метаданные: домен сервиса без пути и параметров, имя и подпись программы, счётчики. Без звука, расшифровок и названий встреч.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(24)
@@ -211,6 +350,66 @@ public struct MeetingDetectionSettingsView: View {
                 updateRules([targetID: rule])
             }
         )
+    }
+
+    private var unknownTargetRuleBinding: Binding<AutomaticRecordingRule> {
+        Binding(
+            get: { settings.unknownTargetRule },
+            set: { rule in
+                updateSettings { $0.unknownTargetRule = rule }
+            }
+        )
+    }
+
+    private var browserAccessibilityBinding: Binding<Bool> {
+        Binding(
+            get: { settings.browserAccessibilityEnabled },
+            set: { enabled in
+                updateSettings { $0.browserAccessibilityEnabled = enabled }
+                if enabled && !MacOSBrowserAccessibilityProvider.isTrusted() {
+                    MacOSBrowserAccessibilityProvider.requestPermission()
+                }
+            }
+        )
+    }
+
+    private var browserScriptingBinding: Binding<Bool> {
+        Binding(
+            get: { settings.browserScriptingEnabled },
+            set: { enabled in
+                updateSettings { $0.browserScriptingEnabled = enabled }
+            }
+        )
+    }
+
+    private var telemetryUploadBinding: Binding<Bool> {
+        Binding(
+            get: {
+                settings.uploadMode == .automaticCandidateUpload &&
+                    settings.unknownIdentityUploadAllowed
+            },
+            set: { enabled in
+                updateSettings { draft in
+                    draft.unknownIdentityUploadAllowed = enabled
+                    draft.uploadMode = enabled ? .automaticCandidateUpload : .localOnly
+                }
+            }
+        )
+    }
+
+    private func removeCustomTarget(id: String) {
+        updateSettings { $0.removeCustomTarget(id: id) }
+    }
+
+    private func updateSettings(_ transform: (inout MeetingDetectionSettings) -> Void) {
+        do {
+            settings = try store.update(transform)
+            settingsAvailable = true
+            saveError = nil
+            notificationCenter.post(name: .twoBrainRecMeetingDetectionSettingsDidChange, object: nil)
+        } catch {
+            saveError = "Не сохранено. Повторите попытку."
+        }
     }
 
     private func updateRules(_ changes: [String: AutomaticRecordingRule]) {
@@ -261,7 +460,7 @@ public struct MeetingDetectionSettingsView: View {
         in registry: MeetingTargetRegistryDocument
     ) -> [MeetingTargetRegistryTarget] {
         return registry.targets
-            .filter(\.isVerifiedNativePromptTarget)
+            .filter(\.isConfigurablePromptTarget)
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
     }
 }

@@ -1232,9 +1232,62 @@ def _read_schema_transition(root):
         if not isinstance(journal.get(key), dict):
             raise HarnessError("schema journal manifest is missing")
         _validate_manifest(journal[key])
+    superseded = journal.get("superseded_targets")
+    if superseded is not None:
+        if not isinstance(superseded, list) or not all(isinstance(item, dict) for item in superseded):
+            raise HarnessError("invalid superseded schema target list")
+        seen_ids = {journal["previous"]["manifest_id"], journal["target"]["manifest_id"]}
+        for item in superseded:
+            _validate_manifest(item)
+            if item["manifest_id"] in seen_ids:
+                raise HarnessError("duplicate or active entry in superseded schema targets")
+            seen_ids.add(item["manifest_id"])
+            if item["migration_head"] != journal["target"]["migration_head"]:
+                raise HarnessError("superseded schema target migration_head mismatch")
+            for component in ("database", "storage", "temporal"):
+                if item["components"][component]["digest"] != journal["target"]["components"][component]["digest"]:
+                    raise HarnessError(f"superseded schema target stateful image mismatch: {component}")
     if set(journal.get("volumes", {})) != {"graf-dev-postgres-data", "graf-dev-minio-data"}:
         raise HarnessError("invalid schema transition volume pair")
     return journal
+
+
+def _assert_schema_recovery_target(root: Path, journal: Optional[Dict[str, Any]], candidate: Dict[str, Any], *, require_stateful_digests: bool = True, require_distinct_manifest: bool = False) -> None:
+    if not journal or journal["phase"] != "writers_may_have_started":
+        raise HarnessError("schema recovery target replacement requires phase writers_may_have_started")
+    previous = journal["previous"]
+    target = journal["target"]
+    expected_manifest_id = f"dev-{candidate['source_sha'][:12]}"
+    if candidate["manifest_id"] != expected_manifest_id:
+        raise HarnessError("replacement target manifest_id does not match its source_sha")
+    if require_distinct_manifest:
+        if candidate["manifest_id"] == target["manifest_id"] or candidate["source_sha"] == target["source_sha"]:
+            raise HarnessError("replacement target manifest must differ from the current transition target")
+        superseded_ids = {item["manifest_id"] for item in journal.get("superseded_targets", [])}
+        if candidate["manifest_id"] == previous["manifest_id"] or candidate["manifest_id"] in superseded_ids:
+            raise HarnessError("replacement target manifest cannot reuse previous or superseded targets")
+    if candidate.get("parent_manifest_id") != previous["manifest_id"]:
+        raise HarnessError("replacement target parent_manifest_id must match the transition previous manifest")
+    if candidate["migration_head"] != target["migration_head"]:
+        raise HarnessError("replacement target manifest must keep the exact same migration_head")
+    if require_stateful_digests:
+        for component in ("database", "storage", "temporal"):
+            if candidate["components"][component]["digest"] != target["components"][component]["digest"]:
+                raise HarnessError(f"replacement target cannot change stateful image: {component}")
+    receipt_path = root / "rollback-required.json"
+    if receipt_path.exists() or receipt_path.is_symlink():
+        _checked_state_path(receipt_path, file=True)
+        receipt = _read_json(receipt_path)
+        if "operation" in receipt:
+            raise HarnessError("unfinished ordinary operation blocks schema recovery target replacement")
+        if receipt.get("schema_version") != "dev-rollback-required.v1" or receipt.get("status") != "rollback_required":
+            raise HarnessError("rollback-required receipt is invalid")
+        allowed_targets = (target, *journal.get("superseded_targets", []))
+        if not any(
+            receipt.get("manifest_id") == item["manifest_id"] and receipt.get("source_sha") == item["source_sha"]
+            for item in allowed_targets
+        ):
+            raise HarnessError("rollback-required receipt does not match the active schema transition target")
 
 
 def _assert_no_schema_transition(root):
@@ -1797,8 +1850,19 @@ class GrafLocalAdapter:
         except OSError:
             return "fail"
 
-    def build(self, manifest: Dict[str, Any]) -> Dict[str, str]:
-        _assert_no_ordinary_operation(self.state)
+    def build(self, manifest: Dict[str, Any], *, allow_schema_recovery: bool = False) -> Dict[str, str]:
+        recovery_journal = None
+        if allow_schema_recovery:
+            recovery_journal = _read_schema_transition(self.state)
+            _assert_schema_recovery_target(
+                self.state,
+                recovery_journal,
+                manifest,
+                require_stateful_digests=False,
+                require_distinct_manifest=True,
+            )
+        else:
+            _assert_no_ordinary_operation(self.state)
         self._assert_supported()
         self._assert_source_matches_checkout(manifest)
         env = self._env(manifest, pin_images=False)
@@ -1833,6 +1897,7 @@ class GrafLocalAdapter:
             cwd=self.root,
             env=env,
         )
+        resolved_digests: Dict[str, str] = {}
         for service, (component_name, _variable, image_ref, _source_bound) in COMPOSE_IMAGE_COMPONENTS.items():
             digest = _run_command(
                 ["docker", "image", "inspect", "--format", "{{.Id}}", image_ref],
@@ -1841,6 +1906,13 @@ class GrafLocalAdapter:
             ).strip()
             if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
                 raise HarnessError(f"Dev image digest is invalid for {service}")
+            resolved_digests[component_name] = digest
+        if recovery_journal is not None:
+            for component_name in ("database", "storage", "temporal"):
+                if resolved_digests[component_name] != recovery_journal["target"]["components"][component_name]["digest"]:
+                    raise HarnessError(f"replacement target cannot change stateful image: {component_name}")
+        for service, (component_name, _variable, _image_ref, _source_bound) in COMPOSE_IMAGE_COMPONENTS.items():
+            digest = resolved_digests[component_name]
             manifest["components"][component_name]["digest"] = digest
             _run_command(
                 [
@@ -1885,7 +1957,7 @@ class GrafLocalAdapter:
         # Without a proven rollback target, retention cannot tell recovery
         # material from stale material, so nothing is removed while a rollback
         # is still required.
-        if blocked is None:
+        if not allow_schema_recovery and blocked is None:
             self._apply_retention(active, target, keep_extra=(str(manifest["manifest_id"]),))
         return {"mode": "live", "app_bundle_digest": manifest["components"]["macos_app"]["digest"]}
 
@@ -2753,6 +2825,18 @@ class GrafLocalAdapter:
             raise HarnessError("schema transition requires all previous stateful images observed")
         return identities
 
+    def _schema_heads(self, manifest):
+        code = '''import json
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+s = ScriptDirectory.from_config(Config("alembic.ini"))
+print(json.dumps({"heads": s.get_heads()}))'''
+        payload = json.loads(_run_command(["docker", "run", "--rm", "--network", "none", "--entrypoint", "python", manifest["components"]["migration"]["digest"], "-c", code], cwd=self.root, env=self._env(manifest)))
+        heads = payload.get("heads")
+        if not isinstance(heads, list):
+            raise HarnessError("invalid migration heads output")
+        return heads
+
     def _schema_graph(self, previous, target):
         code = '''import json
 from alembic.config import Config
@@ -2806,7 +2890,7 @@ print(json.dumps({"heads": s.get_heads(), "parents": {r.revision: list(r._normal
                     backup = str(self.state / "schema-transactions" / journal["operation_id"])
                     if info.get("Image") != expected_image or volume not in journal["volumes"] or info.get("HostConfig", {}).get("NetworkMode") != "none" or not any(m.get("Destination") == "/backup" and m.get("Source") == backup for m in mounts):
                         raise HarnessError("unverified schema tool container; recovery blocked")
-                elif service not in COMPOSE_IMAGE_COMPONENTS or info.get("Image") not in {j["components"][COMPOSE_IMAGE_COMPONENTS[service][0]]["digest"] for j in (journal["previous"], journal["target"])}:
+                elif service not in COMPOSE_IMAGE_COMPONENTS or info.get("Image") not in {j["components"][COMPOSE_IMAGE_COMPONENTS[service][0]]["digest"] for j in (journal["previous"], journal["target"], *journal.get("superseded_targets", []))}:
                     raise HarnessError("unverified Dev container; recovery blocked")
                 _run_command(["docker", "stop", "--time", "60", cid], cwd=self.root)
         self._schema_inventory(manifest, cold=True)
@@ -3492,14 +3576,15 @@ def _validate_manifest(manifest: Dict[str, Any]) -> None:
         if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", str(component.get("digest", ""))):
             raise HarnessError(f"component {name} has invalid digest")
 
-def build_manifest(sha: str, feature_id: str, operator: str = "local", migration_head: str = "unknown", root: Optional[Path] = None) -> Dict[str, Any]:
+def build_manifest(sha: str, feature_id: str, operator: str = "local", migration_head: str = "unknown", root: Optional[Path] = None, *, allow_schema_recovery: bool = False, parent_manifest_id: Optional[str] = None) -> Dict[str, Any]:
     _assert_dev_environment()
     source_sha = _sha(sha)
     feature_id = _safe_id(feature_id, "feature_id")
     operator = operator.strip() or "local"
     root = root or state_dir()
     _state_ownership(root)
-    _assert_no_ordinary_operation(root)
+    if not allow_schema_recovery:
+        _assert_no_ordinary_operation(root)
     active = _load_active(root)
     manifest_id = f"dev-{source_sha[:12]}"
     components = {
@@ -3529,7 +3614,7 @@ def build_manifest(sha: str, feature_id: str, operator: str = "local", migration
         "operator": operator,
         "created_at": now(),
         "promoted_at": None,
-        "parent_manifest_id": active.get("manifest_id") if active else None,
+        "parent_manifest_id": parent_manifest_id if parent_manifest_id is not None else (active.get("manifest_id") if active else None),
         "status": "ready",
         "health": {"result": "unknown", "checked_at": now(), "checks": {}},
         "dev_boundary": {
@@ -3545,14 +3630,35 @@ def build_manifest(sha: str, feature_id: str, operator: str = "local", migration
 
 def operation_build(args: argparse.Namespace) -> Dict[str, Any]:
     root = state_dir(live=bool(getattr(args, "live", False)))
+    for_schema_recovery = bool(getattr(args, "for_schema_recovery", False))
     with state_lock(root):
-        _assert_no_schema_transition(root)
-        _assert_no_ordinary_operation(root)
+        recovery_journal = None
+        if for_schema_recovery:
+            recovery_journal = _read_schema_transition(root)
+            if not recovery_journal or recovery_journal["phase"] != "writers_may_have_started":
+                raise HarnessError("--for-schema-recovery requires phase writers_may_have_started")
+        else:
+            _assert_no_schema_transition(root)
+            _assert_no_ordinary_operation(root)
         feature_id = args.feature_id or os.environ.get("GRAF_FEATURE_ID") or _active_feature_id()
         migration_head = args.migration_head
         if migration_head in {None, "", "unknown"}:
             migration_head = _resolve_migration_head(_repo_root())
-        manifest = build_manifest(args.sha, feature_id, args.operator, migration_head, root)
+        elif recovery_journal is not None:
+            resolved_head = _resolve_migration_head(_repo_root())
+            if migration_head != resolved_head:
+                raise HarnessError("replacement target migration_head does not match checkout Alembic head")
+        manifest = build_manifest(
+            args.sha,
+            feature_id,
+            args.operator,
+            migration_head,
+            root,
+            allow_schema_recovery=for_schema_recovery,
+            parent_manifest_id=(recovery_journal["previous"]["manifest_id"] if recovery_journal is not None else None),
+        )
+        if recovery_journal is not None:
+            _assert_schema_recovery_target(root, recovery_journal, manifest, require_stateful_digests=False, require_distinct_manifest=True)
         active = _load_active(root)
         # A manifest ID is derived from the source SHA. Rebuilding the active SHA
         # must not silently replace its active record (or detach runtime metadata).
@@ -3566,12 +3672,16 @@ def operation_build(args: argparse.Namespace) -> Dict[str, Any]:
                 "idempotent": True,
             }
         existing_path = _manifest_path(root, manifest["manifest_id"])
-        if existing_path.exists():
+        is_live_build = bool(getattr(args, "live", False) and not args.dry_run)
+        if existing_path.exists() or existing_path.is_symlink():
+            _checked_state_path(existing_path, file=True)
             existing = _read_json(existing_path)
-            if existing == manifest:
+            if existing == manifest and not is_live_build and recovery_journal is None:
                 return {"operation": "build", "dry_run": bool(args.dry_run), "status": existing.get("status", "built"), "adapter": {"mode": "existing"}, "manifest": existing, "idempotent": True}
             if not _same_manifest_identity(existing, manifest):
                 raise HarnessError("manifest identity already exists with different metadata")
+            if recovery_journal is not None and existing.get("parent_manifest_id") != recovery_journal["previous"]["manifest_id"]:
+                raise HarnessError("replacement target parent_manifest_id must match the transition previous manifest")
             # The documented deeper-rollback path rebuilds a previously seen
             # SHA after retention removed its artifacts but kept its record.
             # The rebuild keeps the recorded lineage, so it cannot silently
@@ -3583,8 +3693,15 @@ def operation_build(args: argparse.Namespace) -> Dict[str, Any]:
             }
         adapter_info: Dict[str, str] = {"mode": "metadata-only"}
         if getattr(args, "live", False) and not args.dry_run:
-            adapter_info = GrafLocalAdapter(_repo_root(), root).build(manifest)
+            adapter = GrafLocalAdapter(_repo_root(), root)
+            adapter_info = (
+                adapter.build(manifest, allow_schema_recovery=True)
+                if for_schema_recovery
+                else adapter.build(manifest)
+            )
             _validate_manifest(manifest)
+            if recovery_journal is not None:
+                _assert_schema_recovery_target(root, recovery_journal, manifest, require_stateful_digests=True, require_distinct_manifest=True)
         elif getattr(args, "live", False):
             adapter_info = {"mode": "live-dry-run"}
         if not args.dry_run:
@@ -3715,20 +3832,47 @@ def operation_promote(args: argparse.Namespace) -> Dict[str, Any]:
 def operation_recover_schema(args):
     _assert_dev_environment()
     root = state_dir(live=True)
+    target_manifest_arg = getattr(args, "target_manifest", None)
     with state_lock(root):
         journal = _read_schema_transition(root)
         if not journal or journal["phase"] in {"complete", "recovered"}:
             raise HarnessError("no unfinished schema transition")
         adapter = GrafLocalAdapter(_repo_root(), root)
         adapter._assert_supported()
-        adapter._checkout_adapter(adapter.root, journal["target"])
-        previous = adapter._checkout_adapter(Path(journal["previous_checkout"]), journal["previous"], journal["previous_runtime"])
-        for controller, manifest in ((adapter, journal["target"]), (previous, journal["previous"])):
-            controller._assert_manifest_images(manifest, controller._env(manifest))
+        if target_manifest_arg:
+            replacement_path = Path(target_manifest_arg).resolve()
+            _checked_state_path(replacement_path, file=True)
+            replacement = _read_json(replacement_path)
+            _validate_manifest(replacement)
+            _assert_schema_recovery_target(root, journal, replacement, require_stateful_digests=True, require_distinct_manifest=True)
+            adapter._checkout_adapter(adapter.root, replacement)
+            previous = adapter._checkout_adapter(Path(journal["previous_checkout"]), journal["previous"], journal["previous_runtime"])
+            for controller, manifest in ((adapter, replacement), (previous, journal["previous"])):
+                controller._assert_manifest_images(manifest, controller._env(manifest))
+            adapter._checked_app_bundle(replacement)
+            adapter._compose_config(adapter._env(replacement))
+            actual_heads = adapter._schema_heads(replacement)
+            if actual_heads != [replacement["migration_head"]]:
+                raise HarnessError("replacement migration image Alembic head does not match manifest migration_head")
+            # Stop any surviving containers from the superseded target before updating the journal.
+            adapter._schema_stop(journal["target"])
+            adapter._schema_check_volumes(journal)
+            superseded = list(journal.get("superseded_targets", []))
+            superseded.append(journal["target"])
+            journal["superseded_targets"] = superseded
+            journal["target"] = replacement
+            journal["target_checkout"] = str(adapter.root)
+        else:
+            adapter._checkout_adapter(adapter.root, journal["target"])
+            previous = adapter._checkout_adapter(Path(journal["previous_checkout"]), journal["previous"], journal["previous_runtime"])
+            for controller, manifest in ((adapter, journal["target"]), (previous, journal["previous"])):
+                controller._assert_manifest_images(manifest, controller._env(manifest))
         journal["controller_pid"] = os.getpid()
         journal["controller_start"] = adapter._process_start_token(os.getpid())
-        adapter._schema_phase(journal, journal["phase"])
         try:
+            adapter._schema_phase(journal, journal["phase"])
+            if target_manifest_arg:
+                adapter._mark_rollback_required(journal["target"])
             result = adapter._schema_resume(journal, previous_adapter=previous)
         except BaseException:
             with contextlib.suppress(Exception):
@@ -4119,6 +4263,7 @@ def parser() -> argparse.ArgumentParser:
     build.add_argument("--migration-head", default="unknown")
     build.add_argument("--dry-run", action="store_true")
     build.add_argument("--live", action="store_true", help="explicitly run the GRAF local build adapter")
+    build.add_argument("--for-schema-recovery", action="store_true", help="build a same-head replacement manifest while a schema transition is in writers_may_have_started")
     promote = sub.add_parser("promote")
     promote.add_argument("--manifest", required=True)
     promote.add_argument("--dry-run", action="store_true")
@@ -4144,7 +4289,8 @@ def parser() -> argparse.ArgumentParser:
     prune = sub.add_parser("prune")
     prune.add_argument("--dry-run", action="store_true")
     prune.add_argument("--json", action="store_true")
-    sub.add_parser("recover-schema")
+    recover = sub.add_parser("recover-schema")
+    recover.add_argument("--target-manifest", help="verified same-head replacement manifest for forward recovery from writers_may_have_started")
     guard = sub.add_parser("schema-start-guard")
     guard.add_argument("--state-root", type=Path, required=True)
     guard.add_argument("--sha", required=True)

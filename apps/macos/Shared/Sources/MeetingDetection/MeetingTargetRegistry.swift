@@ -145,12 +145,33 @@ public enum MeetingTargetRegistryValidator {
         }
         if target.targetFamily == .browserMeeting {
             let requiredSignals = Set(target.requiredSignals)
+            // Keep schemaVersion 1 strictly compatible with already-shipped clients whose
+            // MeetingDetectionSignal decoder only recognizes legacy signal values.
+            let corroborating: Set<MeetingDetectionSignal> = [.calendarOrJoinIntent]
             guard requiredSignals.contains(.browserMetadata),
-                  requiredSignals.contains(.calendarOrJoinIntent),
-                  !requiredSignals.contains(.macOSAudioHALAssertion),
+                  !requiredSignals.isDisjoint(with: corroborating),
+                  requiredSignals.isSubset(of: [.browserMetadata, .calendarOrJoinIntent]),
                   !target.browserServicePatterns.isEmpty
             else {
                 throw MeetingTargetRegistryError.unsafeBrowserTarget(target.id)
+            }
+        }
+        for host in target.hostDomains {
+            guard !host.contains("://"), !host.contains("/"), !host.contains(" "),
+                  !host.contains(".."),
+                  host.range(of: #"^[A-Za-z0-9][A-Za-z0-9.\-]{1,200}$"#, options: .regularExpression) != nil
+            else {
+                throw MeetingTargetRegistryError.invalidTarget(target.id)
+            }
+        }
+        for path in target.roomPathPatterns + target.excludePathPatterns {
+            guard path.hasPrefix("/"), !path.contains("?"), !path.contains(".."), path.count <= 160 else {
+                throw MeetingTargetRegistryError.invalidTarget(target.id)
+            }
+        }
+        for suffix in target.titleCleanupSuffixes {
+            guard suffix.count >= 2, suffix.count <= 120, !suffix.contains("://") else {
+                throw MeetingTargetRegistryError.invalidTarget(target.id)
             }
         }
     }

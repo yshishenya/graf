@@ -10,16 +10,22 @@
 #endif
 
 #include "Audio/RecordingAudioTimeline.h"
+#include "Audio/SystemMicrophoneMute.h"
 #include "Audio/WasapiEndpointEnumerator.h"
 #include "Capture/WindowsCaptureSessionController.h"
 #include "Diagnostics/MetadataSafeDiagnostics.h"
 #include "MeetingDetection/AutomaticRecordingPolicy.h"
+#include "MeetingDetection/MeetingTargetRegistrySync.h"
+#include "MeetingDetection/MeetingDetectionTelemetrySync.h"
+#include "MeetingDetection/WindowsBrowserExtensionBridge.h"
 #include "Permissions/WindowsReadinessGate.h"
 #include "Recording/V5LocalRecordingWriter.h"
 #include "Recording/NativeCapture.h"
 #include "Recording/LocalRecordingPackage.h"
 #include "Storage/AtomicFileStore.h"
 #include "Shell/CabinetWindow.h"
+#include "Shell/FloatingRecordingPill.h"
+#include "Shell/GlobalMicrophoneHotkey.h"
 #include "Shell/WindowChrome.h"
 #include "Shell/WindowsTray.h"
 #include "Shell/WindowsAppUpdateController.h"
@@ -288,6 +294,9 @@ public:
             appUpdate_.close();
             if (updateWindow_) updateWindow_.Close();
             if (stateTimer_) stateTimer_.Stop();
+            if (micHotkey_) micHotkey_->deactivate();
+            if (floatingPill_) floatingPill_->hide();
+            micMute_.endMonitoringAndRestore();
             if (capture_) capture_->shutdown();
             // Closed clears the member synchronously. Keep the window alive
             // until its Close call returns, including during app teardown.
@@ -346,6 +355,58 @@ public:
             inspectorExpanded_ = true;
             window_.Activate();
         }
+        try {
+            (void)micMute_.recoverIfNeeded();
+            micMute_.onExternalMuteRequested = [this](graf::windows::MicrophoneMuteOrigin origin) {
+                if (!capture_ || shuttingDown_ || exitRequested_) return;
+                if (capture_->privacyPending()) {
+                    pendingExternalMicEvent_ = PendingExternalMicEvent{true, origin};
+                    return;
+                }
+                if (capture_->indicator().state == graf::windows::SessionState::recording) {
+                    pauseResumeCaptureWithOrigin(origin);
+                }
+            };
+            micMute_.onExternalUnmuteRequested = [this](graf::windows::MicrophoneMuteOrigin origin) {
+                if (!capture_ || shuttingDown_ || exitRequested_) return;
+                if (capture_->privacyPending()) {
+                    pendingExternalMicEvent_ = PendingExternalMicEvent{false, origin};
+                    return;
+                }
+                if (capture_->indicator().state == graf::windows::SessionState::paused) {
+                    pauseResumeCaptureWithOrigin(origin);
+                }
+            };
+            micMute_.onExternalUnmuteConflict = [this] {
+                if (!capture_ || shuttingDown_ || exitRequested_) return;
+                emitPillNotice(
+                    L"Микрофон включён вне GRAF",
+                    L"В записи всё ещё пауза. Нажмите, чтобы продолжить.",
+                    graf::windows::FloatingPillNoticeTone::warning);
+            };
+            micMute_.onDefaultInputChangedWhileMuted = [this](const std::string&) {
+                if (!capture_ || shuttingDown_ || exitRequested_) return;
+                emitPillNotice(
+                    L"Микрофон переключился",
+                    L"В записи пауза. Проверьте микрофон во встрече.",
+                    graf::windows::FloatingPillNoticeTone::warning);
+            };
+            floatingPill_ = std::make_unique<graf::windows::FloatingRecordingPill>();
+            floatingPill_->setDarkTheme(shellIsDark_);
+            floatingPill_->onToggleMicrophone = [this] {
+                pauseResumeCaptureWithOrigin(graf::windows::MicrophoneMuteOrigin::userControl);
+            };
+            floatingPill_->onStopRecording = [this] { stopCapture(); };
+            floatingPill_->onOpenMainWindow = [this] { openMainWindow(); };
+            micHotkey_ = std::make_unique<graf::windows::NativeGlobalMicrophoneHotkey>();
+            micHotkey_->onToggle = [this] {
+                if (!capture_ || shuttingDown_ || exitRequested_ || capture_->privacyPending()) return;
+                const auto state = capture_->indicator().state;
+                if (state == graf::windows::SessionState::recording || state == graf::windows::SessionState::paused) {
+                    pauseResumeCaptureWithOrigin(graf::windows::MicrophoneMuteOrigin::userControl);
+                }
+            };
+        } catch (...) {}
         refreshNativeState();
         // Permission recovery stays inline; open the dialog only on request.
     }
@@ -509,6 +570,10 @@ private:
             capture_->notificationCard().focus();
             return true;
         }
+        if (floatingPill_ && floatingPill_->visible()) {
+            floatingPill_->focus();
+            return true;
+        }
         if (capture_ && capture_->indicator().visible && recordingIndicatorAvailable()) {
             indicatorWindow_.Activate();
             if (capture_->indicator().stopAvailable && indicatorStop_.IsEnabled())
@@ -530,7 +595,10 @@ private:
             if (handle && IsWindowVisible(handle) && !IsIconic(handle) && GetWindowRect(handle, &rect))
                 frames.push_back({rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top});
         };
-        // Protect the complete compact indicator, which always contains Stop.
+        // Protect the complete compact indicator (floating pill or legacy window), which always contains Stop.
+        if (floatingPill_) {
+            if (const auto frame = floatingPill_->screenFrame()) frames.push_back(*frame);
+        }
         if (indicatorWindow_) protectWindow(nativeWindowHandle(indicatorWindow_));
         if (mainWindowHandle_ && IsWindowVisible(mainWindowHandle_) && !IsIconic(mainWindowHandle_)) {
             try {
@@ -1025,7 +1093,7 @@ private:
         styleText(microphoneSourceText_, 12);
         captureCard.Children().Append(microphoneSourceText_);
         privacyNotice_ = TextBlock();
-        privacyNotice_.Text(L"GRAF не видит статус микрофона во встрече. Используйте «Выключить микрофон» или «Остановить».");
+        privacyNotice_.Text(L"Нажмите «Выключить микрофон», чтобы выключить его сразу в системе (для встречи) и в записи GRAF. Кнопка внутри Zoom/Meet не передаёт статус в GRAF.");
         styleText(privacyNotice_, 12);
         captureCard.Children().Append(privacyNotice_);
         auto meters = StackPanel();
@@ -1341,6 +1409,7 @@ private:
         shellHighContrast_ = highContrast;
         refreshShellPalette(isDark, true);
         if (capture_) capture_->notificationCard().setDarkTheme(isDark);
+        if (floatingPill_) floatingPill_->setDarkTheme(isDark);
         // Страница узнаёт системную тему из `prefers-color-scheme`: без этого
         // кабинет с оформлением «системная» рисуется тёмным на светлом окне.
         if (cabinet_) cabinet_->webView().setPreferredColorScheme(isDark);
@@ -1832,6 +1901,59 @@ private:
         styleText(automaticSettingsError_, 12);
         body.Children().Append(automaticSettingsError_);
         refreshAutomaticSettings();
+        auto telemetryTitle = TextBlock();
+        telemetryTitle.Text(L"Статистика распознавания встреч");
+        styleText(telemetryTitle, 16, FontWeights::SemiBold());
+        body.Children().Append(telemetryTitle);
+        telemetryUploadToggle_ = CheckBox();
+        telemetryUploadToggle_.Content(box_value(L"Отправлять обезличенные сигналы о новых сервисах встреч"));
+        setAccessible(telemetryUploadToggle_, L"Отправлять обезличенные сигналы о новых сервисах встреч");
+        updatingTelemetryPreference_ = true;
+        telemetryUploadToggle_.IsChecked(meetingTelemetryUploadAllowed_);
+        updatingTelemetryPreference_ = false;
+        const auto onTelemetryChanged = [this](auto const& sender, auto const&) {
+            if (updatingTelemetryPreference_) return;
+            const auto checked = sender.template as<CheckBox>().IsChecked();
+            const bool enabled = checked && checked.Value();
+            const bool saved = telemetryPrefStore_.write ? telemetryPrefStore_.write(enabled) : false;
+            meetingTelemetryUploadAllowed_ = enabled;
+            if (!enabled) {
+                telemetrySync_.clearPendingSignals();
+            }
+            if (telemetrySettingsError_) {
+                telemetrySettingsError_.Text(saved ? L"" : L"Не удалось сохранить настройку. Она действует до перезапуска.");
+                telemetrySettingsError_.Visibility(saved ? Visibility::Collapsed : Visibility::Visible);
+            }
+        };
+        telemetryUploadToggle_.Checked(onTelemetryChanged);
+        telemetryUploadToggle_.Unchecked(onTelemetryChanged);
+        body.Children().Append(telemetryUploadToggle_);
+        auto telemetryDetail = TextBlock();
+        telemetryDetail.Text(L"Включено по умолчанию. Отправляются только технические метаданные: домен сервиса без пути и параметров, имя/подпись программы и счётчики. Без звука, расшифровок и названий встреч.");
+        styleText(telemetryDetail, 12);
+        body.Children().Append(telemetryDetail);
+        telemetrySettingsError_ = TextBlock();
+        styleText(telemetrySettingsError_, 12);
+        telemetrySettingsError_.Visibility(Visibility::Collapsed);
+        body.Children().Append(telemetrySettingsError_);
+        auto browserBridgeTitle = TextBlock();
+        browserBridgeTitle.Text(L"Расширение для браузера");
+        styleText(browserBridgeTitle, 16, FontWeights::SemiBold());
+        body.Children().Append(browserBridgeTitle);
+        auto browserBridgeDesc = TextBlock();
+        browserBridgeDesc.Text(L"GRAF автоматически обновляет локальный мост Native Messaging во всех найденных браузерах при запуске и обновлении. Расширение включается в браузере в один клик.");
+        styleText(browserBridgeDesc, 12);
+        body.Children().Append(browserBridgeDesc);
+        browserBridgeStatusText_ = TextBlock();
+        styleText(browserBridgeStatusText_, 12);
+        browserBridgeStatusText_.Text(winrt::to_hstring(browserBridgeStatus_.summaryUtf8()));
+        body.Children().Append(browserBridgeStatusText_);
+        auto refreshBridgeButton = Button();
+        refreshBridgeButton.Content(box_value(L"Обновить подключение"));
+        refreshBridgeButton.Click([this](auto const&, auto const&) {
+            provisionBrowserBridgeIfNeeded(true);
+        });
+        body.Children().Append(refreshBridgeButton);
         auto notificationTitle = TextBlock();
         notificationTitle.Text(L"Уведомления на этом компьютере");
         styleText(notificationTitle, 16, FontWeights::SemiBold());
@@ -1943,6 +2065,8 @@ private:
             bulkAutomaticPreference_ = nullptr;
             automaticPreferencePickers_.clear();
             automaticSettingsError_ = nullptr;
+            telemetryUploadToggle_ = nullptr;
+            telemetrySettingsError_ = nullptr;
             localNotificationToggles_.clear();
             localNotificationOffset_ = nullptr;
             localNotificationTest_ = nullptr;
@@ -2223,10 +2347,177 @@ private:
         if (detectionFuture_.valid() && detectionFuture_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             try {
                 auto snapshot = detectionFuture_.get();
+                for (const auto& sig : snapshot.unknownPublisherSignals) {
+                    telemetrySync_.recordWindowsPublisher(sig, meetingTelemetryUploadAllowed_);
+                }
+                for (const auto& dom : snapshot.unknownBrowserDomainSignals) {
+                    telemetrySync_.recordBrowserDomain(dom, meetingTelemetryUploadAllowed_);
+                }
                 detectionSnapshot_ = snapshot.observedAt >= detectionNotBefore_ ? std::move(snapshot) :
                     graf::windows::TargetDetectionSnapshot{};
             }
             catch (...) { detectionSnapshot_ = {}; }
+        }
+    }
+
+    void provisionBrowserBridgeIfNeeded(bool force = false) {
+        if (browserBridgeProvisioned_ && !force) return;
+        browserBridgeProvisioned_ = true;
+        (void)browserBridgeServer_.start();
+        wchar_t exeBuf[MAX_PATH]{};
+        std::string bundledHelper;
+        const DWORD exeLen = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
+        if (exeLen > 0) {
+            std::filesystem::path exePath(std::wstring(exeBuf, exeLen));
+            bundledHelper = (exePath.parent_path() / L"graf-browser-bridge-host.exe").u8string();
+        }
+        std::string appVersion = "dev";
+        try {
+            const auto v = winrt::Windows::ApplicationModel::Package::Current().Id().Version();
+            appVersion = std::to_string(v.Major) + "." + std::to_string(v.Minor) + "." +
+                std::to_string(v.Build) + "." + std::to_string(v.Revision);
+        } catch (...) {
+            // Unpackaged development run has no MSIX identity.
+        }
+        browserBridgeStatus_ = browserBridgeInstaller_.provisionIfNeeded(
+            bundledHelper,
+            appVersion,
+            force,
+            graf::windows::WindowsBrowserExtensionBridgeInstaller::extraChromiumIdsFromEnvironment()
+        );
+        if (browserBridgeStatusText_) {
+            browserBridgeStatusText_.Text(winrt::to_hstring(browserBridgeStatus_.summaryUtf8()));
+        }
+    }
+
+    void refreshMeetingTargetRegistry(bool wakeOrActivate) {
+        if (!capture_ || shuttingDown_ || exitRequested_ || capture_->updateAdmissionBlocked()) return;
+        provisionBrowserBridgeIfNeeded(false);
+        (void)browserBridgeServer_.currentEvents();
+        const auto now = std::chrono::steady_clock::now();
+        if (!registryCacheLoaded_) {
+            registryCacheLoaded_ = true;
+            const auto cachePath = graf::windows::MeetingTargetRegistrySync::defaultCachePath();
+            if (auto cached = graf::windows::MeetingTargetRegistrySync::loadCache(cachePath)) {
+                (void)graf::windows::MeetingTargetRegistrySync::decodeAndApply(
+                    cached->body, cached->etag, verifiedTargets_);
+            }
+        }
+        const auto account = capture_->currentAccount();
+        const auto generation = capture_->authGeneration();
+        if (!account) {
+            registrySyncScheduler_.resetForAuthChange();
+            telemetrySync_.resetForAuthChange();
+            registryAuthGeneration_.reset();
+            registryFutureGeneration_.reset();
+            telemetryFutureGeneration_.reset();
+            return;
+        }
+        if (registryAuthGeneration_ != generation) {
+            registryAuthGeneration_ = generation;
+            registryFutureGeneration_.reset();
+            telemetryFutureGeneration_.reset();
+            registrySyncScheduler_.resetForAuthChange();
+            telemetrySync_.resetForAuthChange();
+        }
+        if (registryFuture_.valid() && registryFuture_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const auto futureGeneration = registryFutureGeneration_;
+            registryFutureGeneration_.reset();
+            try {
+                const auto response = registryFuture_.get();
+                if (futureGeneration == generation) {
+                    if (response.notModified || response.status == 304) {
+                        registrySyncScheduler_.markSuccess(now);
+                    } else if (response.status == 200 && !response.body.empty()) {
+                        if (graf::windows::MeetingTargetRegistrySync::decodeAndApply(
+                                response.body, response.etag, verifiedTargets_)) {
+                            (void)graf::windows::MeetingTargetRegistrySync::saveCache(
+                                graf::windows::MeetingTargetRegistrySync::defaultCachePath(),
+                                response.etag, response.body);
+                            registrySyncScheduler_.markSuccess(now);
+                        } else {
+                            registrySyncScheduler_.markFailure(now, 422);
+                        }
+                    } else {
+                        registrySyncScheduler_.markFailure(now, response.status);
+                    }
+                }
+            } catch (...) {
+                if (futureGeneration == generation) {
+                    registrySyncScheduler_.markFailure(now, 0);
+                }
+            }
+        }
+        if (!registryFuture_.valid() && registrySyncScheduler_.shouldFetch(now, wakeOrActivate)) {
+            registrySyncScheduler_.markInFlight(now);
+            graf::windows::DesktopHttpConfig config;
+            config.sessionToken = capture_->authSessionToken();
+            config.workspaceId = account->workspaceId;
+            const std::string etag = verifiedTargets_.catalogEtag();
+            std::packaged_task<graf::windows::RegistryFetchResponse()> task(
+                [config = std::move(config), etag] {
+                    return graf::windows::MeetingTargetRegistrySync::fetchRemote(config, etag);
+                });
+            try {
+                auto future = task.get_future();
+                std::thread(std::move(task)).detach();
+                registryFuture_ = std::move(future);
+                registryFutureGeneration_ = generation;
+            } catch (...) {
+                registryFutureGeneration_.reset();
+                registrySyncScheduler_.markFailure(now, 0);
+            }
+        }
+    }
+
+    void refreshMeetingDetectionTelemetryUpload() {
+        if (!capture_ || shuttingDown_ || exitRequested_ || capture_->updateAdmissionBlocked()) return;
+        const auto generation = capture_->authGeneration();
+        const auto now = std::chrono::steady_clock::now();
+        if (telemetryFuture_.valid() && telemetryFuture_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const auto futureGeneration = telemetryFutureGeneration_;
+            telemetryFutureGeneration_.reset();
+            try {
+                const auto response = telemetryFuture_.get();
+                if (futureGeneration == generation) {
+                    telemetrySync_.markResult(response.status, now);
+                }
+            } catch (...) {
+                if (futureGeneration == generation) {
+                    telemetrySync_.markResult(0, now);
+                }
+            }
+        }
+        const auto account = capture_->currentAccount();
+        if (!account || telemetryFuture_.valid() || !telemetrySync_.shouldUpload(now, meetingTelemetryUploadAllowed_)) {
+            return;
+        }
+        telemetrySync_.markInFlight();
+        const auto sysNow = std::chrono::system_clock::now();
+        const auto nowMs = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(sysNow.time_since_epoch()).count());
+        const auto dayStartMs = (nowMs / 86'400'000ULL) * 86'400'000ULL;
+        const std::string startIso = graf::windows::DesktopApiClient::formatUtcInstant(dayStartMs);
+        const std::string endIso = graf::windows::DesktopApiClient::formatUtcInstant(nowMs);
+        const std::string dayKey = startIso.size() >= 10 ? startIso.substr(0, 10) : std::string{"today"};
+        std::string body = telemetrySync_.buildPayloadJson(
+            "windows", "11", verifiedTargets_.catalogVersion(), startIso, endIso);
+        std::string idem = graf::windows::MeetingDetectionTelemetrySync::buildIdempotencyKey(dayKey, body);
+        graf::windows::DesktopHttpConfig config;
+        config.sessionToken = capture_->authSessionToken();
+        config.workspaceId = account->workspaceId;
+        std::packaged_task<graf::windows::TelemetryUploadResponse()> task(
+            [config = std::move(config), idem = std::move(idem), body = std::move(body)] {
+                return graf::windows::MeetingDetectionTelemetrySync::postTelemetry(config, idem, body);
+            });
+        try {
+            auto future = task.get_future();
+            std::thread(std::move(task)).detach();
+            telemetryFuture_ = std::move(future);
+            telemetryFutureGeneration_ = generation;
+        } catch (...) {
+            telemetryFutureGeneration_.reset();
+            telemetrySync_.markResult(0, now);
         }
     }
 
@@ -2555,7 +2846,15 @@ private:
     void stopCapture() {
         if (!capture_) return;
         automaticPolicy_.cancel();
-        (void)capture_->stop();
+        const auto result = capture_->stop();
+        if (result.accepted() || !capture_->indicator().visible) {
+            if (micHotkey_) micHotkey_->deactivate();
+            if (floatingPill_) floatingPill_->hide();
+            micMute_.endMonitoringAndRestore();
+            pendingPrivacyPause_ = false;
+            pendingPrivacyResume_ = false;
+            activePillNotice_.reset();
+        }
         refreshNativeState();
     }
 
@@ -2578,6 +2877,11 @@ private:
         (void)closeAutomaticPrompt(automaticPromptGeneration_);
         appUpdate_.close();
         syncUpdateAdmission();
+        if (micHotkey_) micHotkey_->deactivate();
+        if (floatingPill_) floatingPill_->hide();
+        micMute_.endMonitoringAndRestore();
+        pendingPrivacyPause_ = false;
+        pendingPrivacyResume_ = false;
         if (capture_) {
             capture_->requestShutdown(); // Stop/cancel now; already accepted deletion replies still drain.
             if (shellExitJobsDrained()) capture_->shutdown();
@@ -2661,6 +2965,7 @@ private:
     }
 
     bool recordingIndicatorAvailable() const {
+        if (floatingPill_ && floatingPill_->visible()) return true;
         if (!indicatorWindow_ || !indicatorStop_ || !indicatorWindow_.AppWindow().IsVisible()) return false;
         const auto handle = nativeWindowHandle(indicatorWindow_);
         return handle && IsWindowVisible(handle) && !IsIconic(handle) &&
@@ -2707,6 +3012,19 @@ private:
             indicatorStop_.IsEnabled(!capture_ || !capture_->indicator().visible || capture_->indicator().stopAvailable);
             // Prepared once, without displaying a false recording indicator.
             if (!show) return indicatorText_ && indicatorStop_ && indicatorStop_.Visibility() == Visibility::Visible;
+            if (floatingPill_) {
+                graf::windows::FloatingPillState pillState;
+                pillState.state = graf::windows::SessionState::starting;
+                pillState.stopAvailable = true;
+                pillState.hotkeyLabel = micHotkey_ ? micHotkey_->activeLabel() : L"";
+                pillState.canHideForSession = tray_ && tray_->available();
+                pillState.sessionId = "__starting__";
+                floatingPill_->update(pillState);
+                if (floatingPill_->visible()) {
+                    if (indicatorWindow_ && indicatorWindow_.AppWindow().IsVisible()) indicatorWindow_.AppWindow().Hide();
+                    return true;
+                }
+            }
             indicatorText_.Text(L"Запуск записи…");
             indicatorWindow_.AppWindow().Show(false);
             if (!recordingIndicatorAvailable()) throw winrt::hresult_error(E_FAIL);
@@ -2722,9 +3040,47 @@ private:
     }
 
     void pauseResumeCapture() {
-        if (!capture_) return;
-        if (capture_->indicator().state == graf::windows::SessionState::paused) (void)capture_->resume();
-        else (void)capture_->pause();
+        pauseResumeCaptureWithOrigin(graf::windows::MicrophoneMuteOrigin::userControl);
+    }
+
+    void emitPillNotice(std::wstring title, std::wstring subtitle, graf::windows::FloatingPillNoticeTone tone) {
+        ++pillNoticeSequence_;
+        activePillNotice_ = graf::windows::FloatingPillNotice{
+            std::move(title), std::move(subtitle), tone, pillNoticeSequence_};
+    }
+
+    void pauseResumeCaptureWithOrigin(graf::windows::MicrophoneMuteOrigin origin) {
+        if (!capture_ || capture_->privacyPending()) return;
+        const auto currentState = capture_->indicator().state;
+        const auto selectedMic = capture_->selectedMicrophone();
+        if (currentState == graf::windows::SessionState::paused) {
+            pendingPrivacyResume_ = true;
+            pendingPrivacyPause_ = false;
+            pendingPrivacyOrigin_ = origin;
+            const auto result = capture_->resume();
+            if (result.status == graf::windows::TransitionStatus::rejected) {
+                pendingPrivacyResume_ = false;
+                emitPillNotice(
+                    L"Не удалось включить микрофон",
+                    L"Повторите попытку или проверьте состояние записи.",
+                    graf::windows::FloatingPillNoticeTone::warning);
+            }
+        } else if (currentState == graf::windows::SessionState::recording) {
+            const auto apply = micMute_.applyMute(selectedMic, origin);
+            pendingPauseOutcome_ = apply.outcome;
+            const auto result = capture_->pause();
+            if (result.status == graf::windows::TransitionStatus::rejected) {
+                micMute_.rollbackAfterFailedPause();
+                emitPillNotice(
+                    L"Не удалось выключить микрофон",
+                    L"Состояние записи изменилось. Повторите попытку.",
+                    graf::windows::FloatingPillNoticeTone::warning);
+            } else {
+                pendingPrivacyPause_ = true;
+                pendingPrivacyResume_ = false;
+                pendingPrivacyOrigin_ = origin;
+            }
+        }
         refreshNativeState();
     }
 
@@ -3705,6 +4061,12 @@ private:
         if (!capture_ || shuttingDown_) return;
         refreshUpdateWindow();
         if (exitRequested_) {
+            if (!exitMuteCleanedUp_) {
+                exitMuteCleanedUp_ = true;
+                if (micHotkey_) micHotkey_->deactivate();
+                if (floatingPill_) floatingPill_->hide();
+                micMute_.endMonitoringAndRestore();
+            }
             capture_->pollHealth();
             if (shellExitJobsDrained()) capture_->shutdown();
             capture_->pollUploads(); // Drain ACK/cancelled work even though new actions are closed.
@@ -3732,6 +4094,76 @@ private:
         }
         capture_->pollHealth();
         capture_->tickNotice();
+        micMute_.drainPendingEvents();
+        {
+            const auto currentState = capture_->indicator().state;
+            const bool pendingPrivacy = capture_->privacyPending();
+            if (pendingPrivacyResume_ && currentState == graf::windows::SessionState::recording) {
+                const bool restored = micMute_.restoreForResume(capture_->selectedMicrophone(), pendingPrivacyOrigin_);
+                pendingPrivacyResume_ = false;
+                if (restored) {
+                    emitPillNotice(
+                        L"Микрофон включён",
+                        L"Слышно и во встрече, и в записи GRAF.",
+                        graf::windows::FloatingPillNoticeTone::unmuted);
+                } else {
+                    emitPillNotice(
+                        L"Микрофон ещё выключен системой",
+                        L"Запись идёт. Проверьте переключатель на гарнитуре.",
+                        graf::windows::FloatingPillNoticeTone::warning);
+                }
+            } else if (pendingPrivacyPause_ && !pendingPrivacy) {
+                pendingPrivacyPause_ = false;
+                if (currentState == graf::windows::SessionState::paused) {
+                    const auto liveScope = micMute_.activeScope();
+                    if (liveScope == graf::windows::MicrophoneMuteScope::externalUnmuteConflict) {
+                        // Не затираем предупреждение о внешнем включении микрофона.
+                    } else if (pendingPauseOutcome_ == graf::windows::SystemMicrophoneMuteApplyOutcome::mutedSystemAndRecording &&
+                               liveScope == graf::windows::MicrophoneMuteScope::systemAndRecording) {
+                        emitPillNotice(
+                            L"Микрофон выключен везде",
+                            L"Не слышно ни во встрече, ни в записи.",
+                            graf::windows::FloatingPillNoticeTone::mutedSystem);
+                    } else if (pendingPauseOutcome_ == graf::windows::SystemMicrophoneMuteApplyOutcome::alreadyMutedExternally ||
+                               liveScope == graf::windows::MicrophoneMuteScope::externalSystem) {
+                        emitPillNotice(
+                            L"Микрофон выключен",
+                            L"Синхронизировано с системой или гарнитурой.",
+                            graf::windows::FloatingPillNoticeTone::mutedSystem);
+                    } else {
+                        emitPillNotice(
+                            L"Микрофон выключен только в записи",
+                            L"Встречу нужно выключить вручную.",
+                            graf::windows::FloatingPillNoticeTone::mutedRecordingOnly);
+                    }
+                } else {
+                    micMute_.rollbackAfterFailedPause();
+                    emitPillNotice(
+                        L"Не удалось выключить микрофон",
+                        L"Не удалось поставить паузу в записи.",
+                        graf::windows::FloatingPillNoticeTone::warning);
+                }
+            } else if ((pendingPrivacyPause_ || pendingPrivacyResume_) && !pendingPrivacy &&
+                       currentState != graf::windows::SessionState::recording &&
+                       currentState != graf::windows::SessionState::paused) {
+                if (pendingPrivacyPause_) micMute_.rollbackAfterFailedPause();
+                pendingPrivacyPause_ = false;
+                pendingPrivacyResume_ = false;
+            }
+            if (!pendingPrivacy && !pendingPrivacyPause_ && !pendingPrivacyResume_ && pendingExternalMicEvent_) {
+                const auto queued = *pendingExternalMicEvent_;
+                pendingExternalMicEvent_.reset();
+                const auto st = capture_->indicator().state;
+                if (queued.shouldMute && st == graf::windows::SessionState::recording) {
+                    pauseResumeCaptureWithOrigin(queued.origin);
+                    return;
+                }
+                if (!queued.shouldMute && st == graf::windows::SessionState::paused) {
+                    pauseResumeCaptureWithOrigin(queued.origin);
+                    return;
+                }
+            }
+        }
         if (capture_->indicator().state == graf::windows::SessionState::recording && recordingStartedAt_ == 0) {
             recordingStartedAt_ = GetTickCount64();
         }
@@ -3742,7 +4174,8 @@ private:
         }
         updateTitleBarInsets();
         const auto now = GetTickCount64();
-        if (lastStateTick_ && now - lastStateTick_ > 5000) capture_->recover(graf::windows::RecoveryTrigger::wake);
+        const bool wokeFromSleep = lastStateTick_ && now - lastStateTick_ > 5000;
+        if (wokeFromSleep) capture_->recover(graf::windows::RecoveryTrigger::wake);
         lastStateTick_ = now;
         // The ordinary cadence, held back while the server is asking for a pause:
         // a 429 answered with Retry-After must not be followed by a retry the
@@ -3771,6 +4204,8 @@ private:
         }
         capture_->refreshPermission();
         refreshAutomaticRecording();
+        refreshMeetingTargetRegistry(wokeFromSleep);
+        refreshMeetingDetectionTelemetryUpload();
         bindNotificationContext();
         reconcileRecordingNotices();
         refreshSelectedRecording();
@@ -3841,7 +4276,44 @@ private:
         permissionButton_.Visibility(!active && permissionMissing ? Visibility::Visible : Visibility::Collapsed);
         custodyStatus_.Text(capture_->custodySummary());
         recordingStrip_.Visibility(active ? Visibility::Visible : Visibility::Collapsed);
-        if (active && !recordingIndicatorAvailable() && !ensureRecordingIndicator()) {
+        if (active && !wasCaptureActive_) {
+            wasCaptureActive_ = true;
+            activePillNotice_.reset();
+            micMute_.beginMonitoring(capture_->selectedMicrophone());
+        } else if (!active && wasCaptureActive_) {
+            wasCaptureActive_ = false;
+            pendingPrivacyPause_ = false;
+            pendingPrivacyResume_ = false;
+            activePillNotice_.reset();
+            if (micHotkey_) micHotkey_->deactivate();
+            micMute_.endMonitoringAndRestore();
+        }
+        if (micHotkey_) {
+            const bool allowHotkey = active &&
+                snapshot.state != graf::windows::SessionState::stopping &&
+                snapshot.state != graf::windows::SessionState::finalizing;
+            micHotkey_->setRecordingActive(allowHotkey);
+        }
+        if (floatingPill_) {
+            graf::windows::FloatingPillState pillState;
+            pillState.state = snapshot.state;
+            pillState.stopAvailable = snapshot.stopAvailable;
+            pillState.privacyPending = capture_->privacyPending();
+            pillState.elapsedSeconds = (active && recordingStartedAt_ != 0)
+                ? (GetTickCount64() - recordingStartedAt_) / 1000 : 0;
+            pillState.muteScope = micMute_.activeScope();
+            pillState.hotkeyLabel = micHotkey_ ? micHotkey_->activeLabel() : L"";
+            pillState.notice = activePillNotice_;
+            pillState.canHideForSession = tray_ && tray_->available();
+            pillState.sessionId = capture_->sessionId();
+            floatingPill_->update(pillState);
+        }
+        const bool pillShowing = floatingPill_ && floatingPill_->visible();
+        const bool pillHiddenWithTray = floatingPill_ && floatingPill_->hiddenForSession() && tray_ && tray_->available();
+        const bool pillStopping = floatingPill_ &&
+            (snapshot.state == graf::windows::SessionState::stopping ||
+             snapshot.state == graf::windows::SessionState::finalizing);
+        if (active && !pillShowing && !pillHiddenWithTray && !pillStopping && !recordingIndicatorAvailable() && !ensureRecordingIndicator()) {
             // A failed background surface must not hide the remaining native
             // Stop. Do not stop capture or activate the meeting's foreground.
             window_.AppWindow().Show(false);
@@ -3849,8 +4321,8 @@ private:
         }
         publishCaptureState();
         if (indicatorWindow_) {
-            if (active && !indicatorWindow_.AppWindow().IsVisible()) indicatorWindow_.AppWindow().Show(false);
-            else if (!active && indicatorWindow_.AppWindow().IsVisible()) indicatorWindow_.AppWindow().Hide();
+            if (active && !pillShowing && !pillHiddenWithTray && !pillStopping && !indicatorWindow_.AppWindow().IsVisible()) indicatorWindow_.AppWindow().Show(false);
+            else if ((!active || pillShowing || pillHiddenWithTray || pillStopping) && indicatorWindow_.AppWindow().IsVisible()) indicatorWindow_.AppWindow().Hide();
         }
         if (tray_) {
             tray_->setTheme(shellIsDark_);
@@ -4007,6 +4479,22 @@ private:
     graf::windows::MainWindowPlacementEvents placementEvents_;
     bool placementSubscribed_ = false;
     std::unique_ptr<graf::windows::WindowsTray> tray_;
+    graf::windows::NativeSystemMicrophoneMuteService micMute_;
+    std::unique_ptr<graf::windows::NativeGlobalMicrophoneHotkey> micHotkey_;
+    std::unique_ptr<graf::windows::FloatingRecordingPill> floatingPill_;
+    bool wasCaptureActive_ = false;
+    bool exitMuteCleanedUp_ = false;
+    bool pendingPrivacyPause_ = false;
+    bool pendingPrivacyResume_ = false;
+    struct PendingExternalMicEvent {
+        bool shouldMute = false;
+        graf::windows::MicrophoneMuteOrigin origin = graf::windows::MicrophoneMuteOrigin::externalSystemMute;
+    };
+    std::optional<PendingExternalMicEvent> pendingExternalMicEvent_;
+    graf::windows::MicrophoneMuteOrigin pendingPrivacyOrigin_ = graf::windows::MicrophoneMuteOrigin::userControl;
+    graf::windows::SystemMicrophoneMuteApplyOutcome pendingPauseOutcome_ = graf::windows::SystemMicrophoneMuteApplyOutcome::recordingOnly;
+    std::uint64_t pillNoticeSequence_ = 0;
+    std::optional<graf::windows::FloatingPillNotice> activePillNotice_;
     HWND mainWindowHandle_ = nullptr;
     std::shared_ptr<std::atomic_bool> permissionDialogOpen_ = std::make_shared<std::atomic_bool>(false);
     std::shared_ptr<std::atomic_bool> quitDialogOpen_ = std::make_shared<std::atomic_bool>(false);
@@ -4144,6 +4632,26 @@ private:
     graf::windows::DetectionClock::time_point detectionNotBefore_{};
     std::string automaticPromptTargetKey_;
     std::uint64_t automaticPromptGeneration_ = 0;
+    bool registryCacheLoaded_ = false;
+    graf::windows::MeetingDetectionTelemetryPreferenceStore telemetryPrefStore_ =
+        graf::windows::MeetingDetectionTelemetryPreferenceStore::native();
+    // Enabled by default per owner decision; persists in HKCU and sends metadata-only rollups.
+    bool meetingTelemetryUploadAllowed_ = telemetryPrefStore_.read ? telemetryPrefStore_.read() : true;
+    bool updatingTelemetryPreference_ = false;
+    CheckBox telemetryUploadToggle_{nullptr};
+    TextBlock telemetrySettingsError_{nullptr};
+    std::optional<std::uint64_t> registryAuthGeneration_;
+    std::optional<std::uint64_t> registryFutureGeneration_;
+    graf::windows::RegistrySyncScheduler registrySyncScheduler_;
+    std::future<graf::windows::RegistryFetchResponse> registryFuture_;
+    graf::windows::MeetingDetectionTelemetrySync telemetrySync_;
+    std::optional<std::uint64_t> telemetryFutureGeneration_;
+    std::future<graf::windows::TelemetryUploadResponse> telemetryFuture_;
+    graf::windows::WindowsBrowserExtensionBridgeInstaller browserBridgeInstaller_;
+    graf::windows::WindowsBrowserExtensionBridgeServer browserBridgeServer_{graf::windows::WindowsBrowserExtensionBridgeInstaller::defaultPipeName("GRAF")};
+    graf::windows::WindowsBrowserBridgeStatus browserBridgeStatus_;
+    bool browserBridgeProvisioned_ = false;
+    TextBlock browserBridgeStatusText_{nullptr};
 };
 
 namespace {

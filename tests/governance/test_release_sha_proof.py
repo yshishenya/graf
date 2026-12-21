@@ -683,7 +683,11 @@ def test_ship_with_macos_runs_full_unified_publish_sequence(monkeypatch, tmp_pat
                 assert f'release-notes-v{bare}.md' in state['assets']
                 updates_dir.mkdir(parents=True, exist_ok=True)
                 (updates_dir / f'GRAF-{bare}.zip').write_bytes(b'sparkle-zip')
-                (updates_dir / 'graf-appcast.xml').write_text('<rss/>', encoding='utf-8')
+                (updates_dir / 'graf-appcast.xml').write_text(
+                    f'<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">'
+                    f'<channel><item><sparkle:version>{bare}</sparkle:version></item></channel></rss>',
+                    encoding='utf-8',
+                )
             return subprocess.CompletedProcess(command, 0, '', '')
         if command[:2] == ['bash', SHIP.PUBLISH_APPCAST_SCRIPT]:
             assert state['release'] == 'published'

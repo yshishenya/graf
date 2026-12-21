@@ -32,34 +32,66 @@ public enum RecordingMicrophoneSampleSourceError: Error {
 
 public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSampleSource, @unchecked Sendable {
     public let inputDeviceId: String?
+    public let followsSystemDefault: Bool
+    public var onMicrophoneRouteChanged: (@Sendable (_ deviceName: String?) -> Void)?
+    public var onMicrophoneUnavailable: (@Sendable () -> Void)?
 
+    private static let captureQueueKey = DispatchSpecificKey<UInt8>()
+    private static let maxRebindAttempts = 6
+    private static let rebindRetryDelayMs = 250
     private let bufferedSource: BufferedLocalRecordingSampleSource
     private let stateLock = NSLock()
-    private let routeGeneration = RecordingAudioRouteGeneration.next()
+    private var routeGeneration = RecordingAudioRouteGeneration.next()
     private var lastPresentationTime: RecordingAudioPresentationTimestamp?
+    private var lastFormat: RecordingAudioFormat?
     private var terminalFailurePublished = false
+    private var stoppedByOwner = false
+    private var fallbackToDefaultActive = false
+    private var activeDeviceUID: String?
+    private var rebindGeneration: UInt64 = 0
     #if canImport(AVFoundation) && canImport(CoreMedia) && canImport(AudioToolbox)
     private let captureQueue = DispatchQueue(label: "com.2brain.rec.microphone-sample-source")
     private var session: AVCaptureSession?
     private var audioOutput: AVCaptureAudioDataOutput?
     private var captureDelegate: AppOwnedMicrophoneCaptureDelegate?
     private var notificationObservers: [NSObjectProtocol] = []
+    private var defaultInputRouteListener: AudioObjectPropertyListenerBlock?
+    private var lastRouteChangeHostTime: TimeInterval?
     #endif
 
     public init(
         bufferCapacity: Int = 48_000 * 30,
-        inputDeviceId: String? = nil
+        inputDeviceId: String? = nil,
+        followsSystemDefault: Bool = false
     ) {
         let normalizedInputDeviceId = inputDeviceId?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.inputDeviceId = normalizedInputDeviceId?.isEmpty == true ? nil : normalizedInputDeviceId
+        self.followsSystemDefault = followsSystemDefault || (normalizedInputDeviceId?.isEmpty ?? true)
         self.bufferedSource = BufferedLocalRecordingSampleSource(
             capacity: bufferCapacity,
             channelCount: 1
         )
+        #if canImport(AVFoundation) && canImport(CoreMedia) && canImport(AudioToolbox)
+        captureQueue.setSpecific(key: Self.captureQueueKey, value: 1)
+        #endif
     }
 
     deinit {
         stop()
+    }
+
+    public var effectiveDeviceUIDForMute: String? {
+        stateLock.lock()
+        let follows = followsSystemDefault || fallbackToDefaultActive
+        stateLock.unlock()
+        return follows ? nil : inputDeviceId
+    }
+
+    public var activeInputDeviceUID: String? {
+        stateLock.lock()
+        let uid = activeDeviceUID
+        stateLock.unlock()
+        return uid
     }
 
     public var channelCount: Int {
@@ -69,7 +101,12 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
     public func start() throws {
         #if canImport(AVFoundation) && canImport(CoreMedia) && canImport(AudioToolbox)
         try captureQueue.sync {
-            try startCaptureSession()
+            stateLock.lock()
+            stoppedByOwner = false
+            fallbackToDefaultActive = followsSystemDefault
+            rebindGeneration &+= 1
+            stateLock.unlock()
+            try startCaptureSession(preferredDeviceId: followsSystemDefault ? nil : inputDeviceId)
         }
         #else
         throw RecordingMicrophoneSampleSourceError.runtimeUnavailable
@@ -78,8 +115,19 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
 
     public func stop() {
         #if canImport(AVFoundation) && canImport(CoreMedia) && canImport(AudioToolbox)
-        captureQueue.sync {
+        let stopBlock = { [self] in
+            stateLock.lock()
+            stoppedByOwner = true
+            rebindGeneration &+= 1
+            stateLock.unlock()
+            onMicrophoneRouteChanged = nil
+            onMicrophoneUnavailable = nil
             stopCaptureSession()
+        }
+        if DispatchQueue.getSpecific(key: Self.captureQueueKey) != nil {
+            stopBlock()
+        } else {
+            captureQueue.sync(execute: stopBlock)
         }
         #endif
     }
@@ -119,27 +167,30 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
         }
         terminalFailurePublished = true
         let presentationTime = lastPresentationTime
+        let generation = routeGeneration
+        let format = lastFormat ?? RecordingAudioFormat(sampleRate: 48_000, channelCount: 1)
         stateLock.unlock()
         bufferedSource.append(RecordingAudioBatch(
             samples: [],
-            format: RecordingAudioFormat(sampleRate: 48_000, channelCount: 1),
+            format: format,
             presentationTime: presentationTime ?? RecordingAudioPresentationTimestamp(
                 seconds: ProcessInfo.processInfo.systemUptime,
                 clockDomain: .hostTime
             ),
             discontinuity: discontinuity,
-            routeGeneration: routeGeneration
+            routeGeneration: generation
         ))
     }
 
     #if canImport(AVFoundation) && canImport(CoreMedia) && canImport(AudioToolbox)
-    private func startCaptureSession() throws {
+    private func startCaptureSession(preferredDeviceId: String?) throws {
         stateLock.lock()
         let isAlreadyRunning = session != nil
         stateLock.unlock()
         guard !isAlreadyRunning else { return }
 
-        guard let captureDevice = Self.captureDevice(id: inputDeviceId) else {
+        guard let captureDevice = Self.captureDevice(id: preferredDeviceId)
+            ?? (fallbackToDefaultActive ? Self.resolveFallbackCaptureDevice() : nil) else {
             throw RecordingMicrophoneSampleSourceError.runtimeUnavailable
         }
 
@@ -188,31 +239,185 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
         self.session = session
         self.audioOutput = output
         self.captureDelegate = captureDelegate
+        self.activeDeviceUID = captureDevice.uniqueID
         stateLock.unlock()
 
+        final class WeakServiceBox: @unchecked Sendable {
+            weak var service: AppOwnedMicrophoneSampleSource?
+            init(_ service: AppOwnedMicrophoneSampleSource) { self.service = service }
+        }
+        let queue = captureQueue
+        let serviceBox = WeakServiceBox(self)
         notificationObservers = [
             NotificationCenter.default.addObserver(
                 forName: NSNotification.Name.AVCaptureSessionRuntimeError,
                 object: session,
                 queue: nil
-            ) { [weak self] _ in
-                self?.recordRuntimeFailure(.sourceStopped)
+            ) { _ in
+                queue.async {
+                    serviceBox.service?.handleSessionInterruptionOrDisconnect(forceFallbackToDefault: false)
+                }
             },
             NotificationCenter.default.addObserver(
                 forName: NSNotification.Name.AVCaptureDeviceWasDisconnected,
                 object: captureDevice,
                 queue: nil
-            ) { [weak self] _ in
-                // A disconnected microphone is a real source stop, not a
-                // recoverable output-route change. Treat it fail-closed so the
-                // writer preserves an honest prefix instead of continuing as if
-                // the microphone still existed.
-                self?.recordRuntimeFailure(.sourceStopped)
+            ) { _ in
+                // При отключении Bluetooth-наушников (или USB-гарнитуры) автоматически
+                // переключаемся на системный/встроенный микрофон, не останавливая запись.
+                queue.async {
+                    serviceBox.service?.handleSessionInterruptionOrDisconnect(forceFallbackToDefault: true)
+                }
             }
         ]
+        if followsSystemDefault || fallbackToDefaultActive {
+            installDefaultInputRouteListener()
+        }
+    }
+
+    private func installDefaultInputRouteListener() {
+        guard defaultInputRouteListener == nil else { return }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            self?.handleDefaultInputRouteChange()
+        }
+        if AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            captureQueue,
+            listener
+        ) == noErr {
+            stateLock.lock()
+            defaultInputRouteListener = listener
+            lastRouteChangeHostTime = nil
+            stateLock.unlock()
+        }
+    }
+
+    private func removeDefaultInputRouteListener() {
+        stateLock.lock()
+        let listener = defaultInputRouteListener
+        defaultInputRouteListener = nil
+        stateLock.unlock()
+        guard let listener else { return }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        AudioObjectRemovePropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            captureQueue,
+            listener
+        )
+    }
+
+    private func handleDefaultInputRouteChange() {
+        dispatchPrecondition(condition: .onQueue(captureQueue))
+        stateLock.lock()
+        let isActive = session != nil && !stoppedByOwner && !terminalFailurePublished
+        let follows = followsSystemDefault || fallbackToDefaultActive
+        let currentUID = activeDeviceUID
+        let now = ProcessInfo.processInfo.systemUptime
+        if let lastRouteChangeHostTime, now - lastRouteChangeHostTime < 0.35 {
+            stateLock.unlock()
+            return
+        }
+        stateLock.unlock()
+        guard isActive, follows else { return }
+        if let candidate = Self.resolveFallbackCaptureDevice(), candidate.uniqueID == currentUID {
+            return
+        }
+        stateLock.lock()
+        lastRouteChangeHostTime = now
+        stateLock.unlock()
+        beginRebindSequence(attempt: 0)
+    }
+
+    private func handleSessionInterruptionOrDisconnect(forceFallbackToDefault: Bool) {
+        dispatchPrecondition(condition: .onQueue(captureQueue))
+        stateLock.lock()
+        let isActive = !stoppedByOwner && !terminalFailurePublished
+        if forceFallbackToDefault {
+            fallbackToDefaultActive = true
+        }
+        stateLock.unlock()
+        guard isActive else { return }
+        beginRebindSequence(attempt: 0)
+    }
+
+    private func beginRebindSequence(attempt: Int) {
+        dispatchPrecondition(condition: .onQueue(captureQueue))
+        stateLock.lock()
+        if stoppedByOwner || terminalFailurePublished {
+            stateLock.unlock()
+            return
+        }
+        if attempt == 0 {
+            rebindGeneration &+= 1
+        }
+        let expectedGeneration = rebindGeneration
+        stateLock.unlock()
+
+        stopCaptureSession()
+
+        guard let replacement = Self.resolveFallbackCaptureDevice() else {
+            scheduleRebindRetryOrFail(attempt: attempt, generation: expectedGeneration)
+            return
+        }
+        do {
+            try startCaptureSession(preferredDeviceId: replacement.uniqueID)
+            stateLock.lock()
+            if replacement.uniqueID != inputDeviceId {
+                fallbackToDefaultActive = true
+            }
+            let shouldFollowDefault = followsSystemDefault || fallbackToDefaultActive
+            routeGeneration = RecordingAudioRouteGeneration.next()
+            let generation = routeGeneration
+            let presentationTime = lastPresentationTime
+            let format = lastFormat ?? RecordingAudioFormat(sampleRate: 48_000, channelCount: 1)
+            stateLock.unlock()
+            if shouldFollowDefault {
+                installDefaultInputRouteListener()
+            }
+            if let presentationTime {
+                bufferedSource.append(RecordingAudioBatch(
+                    samples: [],
+                    format: format,
+                    presentationTime: presentationTime,
+                    discontinuity: .routeChanged,
+                    routeGeneration: generation
+                ))
+            }
+            onMicrophoneRouteChanged?(replacement.localizedName)
+        } catch {
+            scheduleRebindRetryOrFail(attempt: attempt, generation: expectedGeneration)
+        }
+    }
+
+    private func scheduleRebindRetryOrFail(attempt: Int, generation: UInt64) {
+        if attempt + 1 < Self.maxRebindAttempts {
+            captureQueue.asyncAfter(deadline: .now() + .milliseconds(Self.rebindRetryDelayMs)) { [weak self] in
+                guard let self else { return }
+                self.stateLock.lock()
+                let stillCurrent = !self.stoppedByOwner && !self.terminalFailurePublished && self.rebindGeneration == generation
+                self.stateLock.unlock()
+                guard stillCurrent else { return }
+                self.beginRebindSequence(attempt: attempt + 1)
+            }
+            return
+        }
+        recordRuntimeFailure(.sourceStopped)
+        onMicrophoneUnavailable?()
     }
 
     private func stopCaptureSession() {
+        removeDefaultInputRouteListener()
         stateLock.lock()
         let session = self.session
         let output = self.audioOutput
@@ -220,6 +425,7 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
         self.session = nil
         self.audioOutput = nil
         self.captureDelegate = nil
+        self.activeDeviceUID = nil
         notificationObservers = []
         stateLock.unlock()
 
@@ -230,17 +436,39 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
 
     private func append(_ sampleBuffer: CMSampleBuffer) {
         guard let batch = SystemAudioSampleExtractor.extractRecordingAudioBatch(from: sampleBuffer) else { return }
+        stateLock.lock()
+        let generation = routeGeneration
+        lastPresentationTime = batch.presentationTime
+        lastFormat = batch.format
+        stateLock.unlock()
         let routedBatch = RecordingAudioBatch(
             samples: batch.samples,
             format: batch.format,
             presentationTime: batch.presentationTime,
             discontinuity: batch.discontinuity,
-            routeGeneration: routeGeneration
+            routeGeneration: generation
         )
-        stateLock.lock()
-        lastPresentationTime = routedBatch.presentationTime
-        stateLock.unlock()
         appendCapturedBatch(routedBatch)
+    }
+
+    private static func isAllowedFallbackDevice(_ device: AVCaptureDevice) -> Bool {
+        guard device.isConnected else { return false }
+        let name = device.localizedName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let uid = device.uniqueID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let blocked = ["virtual", "blackhole", "soundflower", "aggregate", "multi-output", "multi output"]
+        return !blocked.contains(where: { name.contains($0) || uid.contains($0) })
+    }
+
+    private static func resolveFallbackCaptureDevice() -> AVCaptureDevice? {
+        if let defaultDevice = AVCaptureDevice.default(for: .audio), isAllowedFallbackDevice(defaultDevice) {
+            return defaultDevice
+        }
+        let discovery = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.microphone, .external],
+            mediaType: .audio,
+            position: .unspecified
+        ).devices
+        return discovery.first(where: isAllowedFallbackDevice)
     }
 
     private static func captureDevice(id: String?) -> AVCaptureDevice? {
@@ -604,7 +832,10 @@ public final class MicrophoneCaptureService: @unchecked Sendable {
         guard selection.isAccepted else {
             throw RecordingMicrophoneSampleSourceError.selectionNotAccepted
         }
-        return AppOwnedMicrophoneSampleSource(inputDeviceId: selection.inputDeviceId)
+        return AppOwnedMicrophoneSampleSource(
+            inputDeviceId: selection.inputDeviceId,
+            followsSystemDefault: selection.mode == .macOSDefaultFallback
+        )
     }
 
     public func startAppOwnedMicrophoneSampleSource(

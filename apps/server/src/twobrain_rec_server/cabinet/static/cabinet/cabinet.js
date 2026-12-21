@@ -7497,6 +7497,113 @@
   };
   window.GRAFRecordingSettings={connect(nonce){recordingSettingsNonce=nonce;initRecordingSettings();this.refresh();},refresh(){document.querySelector('[data-recording-settings]')?.dispatchEvent(new Event('graf:recording-settings-refresh'));}};
 
+  let hotkeySettingsNonce = null;
+  const initHotkeySettings = () => {
+    const root=document.querySelector('[data-hotkey-settings]');if(!root||root.dataset.ready==='true')return;
+    root.dataset.ready='true';
+    const recordBtn=root.querySelector('[data-hotkey-record]');
+    const capsEl=root.querySelector('[data-hotkey-caps]');
+    const hintEl=root.querySelector('[data-hotkey-hint]');
+    const resetBtn=root.querySelector('[data-hotkey-reset]');
+    const toggleBtn=root.querySelector('[data-hotkey-toggle]');
+    const feedback=root.querySelector('[data-hotkey-feedback]');
+    const messageEl=root.querySelector('[data-hotkey-message]');
+    let capturing=false;let current=null;let busy=false;
+    const isModifierCode=code=>/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(code)||code==='CapsLock';
+    const post=async(action='read',extra={})=>{
+      const handler=window.webkit?.messageHandlers?.grafHotkeySettings;
+      if(!handler||!hotkeySettingsNonce)throw new Error('unavailable');
+      return await handler.postMessage({version:1,nonce:hotkeySettingsNonce,action,...extra});
+    };
+    const renderCaps=(list,disabled=false)=>{
+      capsEl.replaceChildren();
+      if(disabled||!Array.isArray(list)||!list.length){
+        const span=document.createElement('span');span.className='hotkey-recorder__empty';span.textContent='Не назначено';capsEl.append(span);return;
+      }
+      for(const cap of list){const kbd=document.createElement('kbd');kbd.className='hotkey-cap';kbd.textContent=cap;capsEl.append(kbd);}
+    };
+    const render=(snapshot,{persist=true}={})=>{
+      if(!snapshot||snapshot.version!==1)return;
+      if(persist&&!snapshot.rejected)current=snapshot;
+      root.hidden=false;
+      const isDisabled=snapshot.mode==='disabled';
+      renderCaps(snapshot.keyCaps,isDisabled);
+      capsEl.hidden=capturing;hintEl.hidden=!capturing;
+      recordBtn.classList.toggle('is-capturing',capturing);
+      recordBtn.classList.toggle('has-conflict',snapshot.conflict===true&&!capturing);
+      recordBtn.setAttribute('aria-pressed',capturing?'true':'false');
+      resetBtn.hidden=snapshot.mode==='default';
+      toggleBtn.textContent=isDisabled?'Включить':'Выключить';
+      const tone=['ok','info','warning','error','muted'].includes(snapshot.tone)?snapshot.tone:'ok';
+      const isAlert=tone==='error'||tone==='warning';
+      feedback.dataset.tone=tone;
+      feedback.setAttribute('role',isAlert?'alert':'status');
+      feedback.setAttribute('aria-live',isAlert?'assertive':'polite');
+      messageEl.textContent=snapshot.message||'';
+      feedback.hidden=!snapshot.message;
+    };
+    const showActionError=msg=>{
+      if(current)render({...current,tone:'error',conflict:true,message:msg},{persist:false});
+    };
+    const setCapturing=async next=>{
+      if(capturing===next)return;
+      capturing=next;
+      if(current)render(current,{persist:false});
+      try{await post('suspend',{active:next});}catch(_){}
+      if(next)recordBtn.focus();
+    };
+    const load=async()=>{
+      try{const snapshot=await post('read');render(snapshot);}catch(_){root.hidden=true;}
+    };
+    recordBtn.addEventListener('click',()=>{if(!busy)void setCapturing(!capturing);});
+    recordBtn.addEventListener('blur',()=>{if(capturing)void setCapturing(false);});
+    recordBtn.addEventListener('keydown',async event=>{
+      if(!capturing){
+        if(event.key==='Enter'||event.key===' '){event.preventDefault();await setCapturing(true);}
+        return;
+      }
+      event.preventDefault();event.stopPropagation();
+      if(event.code==='Escape'){await setCapturing(false);return;}
+      if(isModifierCode(event.code))return;
+      busy=true;
+      let snapshot=null;
+      try{
+        snapshot=await post('set',{code:event.code,ctrl:event.ctrlKey,alt:event.altKey,shift:event.shiftKey,meta:event.metaKey});
+        capturing=false;
+        let resumed=null;
+        try{resumed=await post('suspend',{active:false});}catch(_){}
+        render(snapshot.rejected?snapshot:(resumed||snapshot),{persist:!snapshot.rejected});
+      }catch(_){
+        capturing=false;
+        try{await post('suspend',{active:false});}catch(_){}
+        showActionError('Не удалось сохранить сочетание. Повторите попытку.');
+      }finally{busy=false;}
+    });
+    resetBtn.addEventListener('click',async()=>{
+      if(busy)return;busy=true;
+      try{
+        capturing=false;
+        try{await post('suspend',{active:false});}catch(_){}
+        render(await post('reset'));
+      }catch(_){
+        showActionError('Не удалось сбросить сочетание. Повторите попытку.');
+      }finally{busy=false;}
+    });
+    toggleBtn.addEventListener('click',async()=>{
+      if(busy||!current)return;busy=true;
+      try{
+        capturing=false;
+        try{await post('suspend',{active:false});}catch(_){}
+        render(await post(current.mode==='disabled'?'reset':'disable'));
+      }catch(_){
+        showActionError('Не удалось изменить состояние клавиши. Повторите попытку.');
+      }finally{busy=false;}
+    });
+    root.addEventListener('graf:hotkey-settings-refresh',load);
+    load();
+  };
+  window.GRAFHotkeySettings={connect(nonce){hotkeySettingsNonce=nonce;initHotkeySettings();this.refresh();},refresh(){document.querySelector('[data-hotkey-settings]')?.dispatchEvent(new Event('graf:hotkey-settings-refresh'));}};
+
   let notificationSettingsNonce = null;
   const initLocalNotificationSettings = () => {
     const root=document.querySelector('[data-local-notification-settings]');if(!root||root.dataset.ready==='true')return;

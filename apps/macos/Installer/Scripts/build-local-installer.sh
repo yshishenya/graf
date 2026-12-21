@@ -278,6 +278,14 @@ build_architecture() {
     --product TwoBrainRecApp >&2; then
     return 1
   fi
+  if ! swift build \
+    --package-path "$MACOS_DIR" \
+    --scratch-path "$scratch_path" \
+    --triple "$triple" \
+    -c release \
+    --product GrafBrowserBridgeHost >&2; then
+    return 1
+  fi
   bin_dir="$(swift build \
     --package-path "$MACOS_DIR" \
     --scratch-path "$scratch_path" \
@@ -288,6 +296,10 @@ build_architecture() {
     echo "Missing $architecture executable at $bin_dir/TwoBrainRecApp" >&2
     return 1
   fi
+  if [ ! -x "$bin_dir/GrafBrowserBridgeHost" ]; then
+    echo "Missing $architecture bridge host at $bin_dir/GrafBrowserBridgeHost" >&2
+    return 1
+  fi
   printf '%s\n' "$bin_dir"
 }
 
@@ -295,11 +307,13 @@ ARM_BIN_DIR=$(build_architecture arm64 arm64-apple-macosx14.5)
 INTEL_BIN_DIR=$(build_architecture x86_64 x86_64-apple-macosx14.5)
 ARM_APP_EXECUTABLE="$ARM_BIN_DIR/TwoBrainRecApp"
 INTEL_APP_EXECUTABLE="$INTEL_BIN_DIR/TwoBrainRecApp"
+ARM_BRIDGE_HOST_EXECUTABLE="$ARM_BIN_DIR/GrafBrowserBridgeHost"
+INTEL_BRIDGE_HOST_EXECUTABLE="$INTEL_BIN_DIR/GrafBrowserBridgeHost"
 APP_CORE_RESOURCE_BUNDLE="$ARM_BIN_DIR/$APP_CORE_RESOURCE_BUNDLE_NAME"
 SPARKLE_FRAMEWORK_SOURCE="$SWIFT_CACHE/swift-arm64/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
 SPARKLE_LICENSE_SOURCE="$SWIFT_CACHE/swift-arm64/checkouts/Sparkle/LICENSE"
 
-for executable in "$ARM_APP_EXECUTABLE" "$INTEL_APP_EXECUTABLE"; do
+for executable in "$ARM_APP_EXECUTABLE" "$INTEL_APP_EXECUTABLE" "$ARM_BRIDGE_HOST_EXECUTABLE" "$INTEL_BRIDGE_HOST_EXECUTABLE"; do
   if [ ! -x "$executable" ]; then
     echo "Missing app executable at $executable" >&2
     exit 1
@@ -312,6 +326,14 @@ if [ "$(lipo -archs "$ARM_APP_EXECUTABLE")" != "arm64" ]; then
 fi
 if [ "$(lipo -archs "$INTEL_APP_EXECUTABLE")" != "x86_64" ]; then
   echo "Intel build is not x86_64-only: $(lipo -archs "$INTEL_APP_EXECUTABLE")" >&2
+  exit 1
+fi
+if [ "$(lipo -archs "$ARM_BRIDGE_HOST_EXECUTABLE")" != "arm64" ]; then
+  echo "ARM bridge host is not arm64-only: $(lipo -archs "$ARM_BRIDGE_HOST_EXECUTABLE")" >&2
+  exit 1
+fi
+if [ "$(lipo -archs "$INTEL_BRIDGE_HOST_EXECUTABLE")" != "x86_64" ]; then
+  echo "Intel bridge host is not x86_64-only: $(lipo -archs "$INTEL_BRIDGE_HOST_EXECUTABLE")" >&2
   exit 1
 fi
 if [ ! -f "$APP_ICON" ]; then
@@ -347,6 +369,7 @@ done
 
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS"
+mkdir -p "$APP_BUNDLE/Contents/Helpers"
 mkdir -p "$APP_BUNDLE/Contents/Resources"
 mkdir -p "$APP_BUNDLE/Contents/Frameworks"
 lipo -create \
@@ -355,6 +378,15 @@ lipo -create \
   -output "$APP_BUNDLE/Contents/MacOS/GRAF"
 if [ "$(lipo -archs "$APP_BUNDLE/Contents/MacOS/GRAF" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')" != "arm64 x86_64" ]; then
   echo "Final app executable is not universal: $(lipo -archs "$APP_BUNDLE/Contents/MacOS/GRAF")" >&2
+  exit 1
+fi
+lipo -create \
+  "$ARM_BRIDGE_HOST_EXECUTABLE" \
+  "$INTEL_BRIDGE_HOST_EXECUTABLE" \
+  -output "$APP_BUNDLE/Contents/Helpers/graf-browser-bridge-host"
+chmod 755 "$APP_BUNDLE/Contents/Helpers/graf-browser-bridge-host"
+if [ "$(lipo -archs "$APP_BUNDLE/Contents/Helpers/graf-browser-bridge-host" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')" != "arm64 x86_64" ]; then
+  echo "Final bridge host executable is not universal: $(lipo -archs "$APP_BUNDLE/Contents/Helpers/graf-browser-bridge-host")" >&2
   exit 1
 fi
 ditto "$SPARKLE_FRAMEWORK_SOURCE" "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
@@ -429,6 +461,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
   <string>GRAF использует доступ к системному звуку, чтобы сохранить входящий звук встречи локально.</string>
   <key>NSScreenCaptureUsageDescription</key>
   <string>GRAF использует доступ к записи экрана и системного звука, чтобы сохранить входящий звук встречи локально.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>GRAF запрашивает доступ к вкладкам браузера только по вашему выбору в настройках, чтобы точнее определять встречу и ее название.</string>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
 </dict>
@@ -532,6 +566,24 @@ sign_app_bundle() {
   codesign "$@" "$target" >/dev/null
 }
 
+if [ -n "$APP_SIGN_IDENTITY" ]; then
+  case "$APP_SIGN_IDENTITY" in
+    "Developer ID Application:"*)
+      codesign --force --options runtime --timestamp \
+        --identifier pro.2brain.graf.browser-bridge-host \
+        --sign "$APP_SIGN_IDENTITY" "$APP_BUNDLE/Contents/Helpers/graf-browser-bridge-host" >/dev/null
+      ;;
+    *)
+      codesign --force --options runtime --timestamp=none \
+        --identifier pro.2brain.graf.browser-bridge-host \
+        --sign "$APP_SIGN_IDENTITY" "$APP_BUNDLE/Contents/Helpers/graf-browser-bridge-host" >/dev/null
+      ;;
+  esac
+else
+  codesign --force --options runtime --timestamp=none \
+    --identifier pro.2brain.graf.browser-bridge-host \
+    --sign - "$APP_BUNDLE/Contents/Helpers/graf-browser-bridge-host" >/dev/null
+fi
 SPARKLE_FRAMEWORK="$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
 SPARKLE_FRAMEWORK_VERSION="$SPARKLE_FRAMEWORK/Versions/B"
 sign_nested_code "$SPARKLE_FRAMEWORK_VERSION/XPCServices/Downloader.xpc"

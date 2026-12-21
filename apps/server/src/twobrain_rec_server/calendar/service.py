@@ -145,6 +145,9 @@ VALID_CONTEXT_REASON_CODES = {
 VALID_MEETING_TITLE_SOURCES = {
     "user_confirmed",
     "calendar",
+    "browser_tab",
+    "window_title",
+    "ai_generated",
     "app_context",
     "generic",
     "upload_provided",
@@ -829,7 +832,14 @@ async def link_meeting_calendar_context(
     link.context_reasons_json = [context_reason]
     safe_title = safe_calendar_event_title(event)
     original_title_source = meeting.title_source
-    title_replaceable = original_title_source in {"app_context", "generic", "calendar"}
+    title_replaceable = original_title_source in {
+        "app_context",
+        "generic",
+        "browser_tab",
+        "window_title",
+        "ai_generated",
+        "calendar",
+    }
     title_applied = bool(safe_title and title_replaceable)
     if title_applied:
         meeting.title = safe_title

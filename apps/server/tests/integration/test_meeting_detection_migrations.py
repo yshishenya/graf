@@ -193,8 +193,8 @@ def test_clean_postgres_database_migrates_meeting_detection_tables(
     assert "meeting_detection_telemetry_rate_limit_buckets" in tables
     assert "uq_meeting_detection_candidates_workspace_bundle" in candidate_indexes
     assert "uq_meeting_detection_non_target_rules_workspace_rule" in non_target_indexes
-    assert registry_row == ("2026.07.21.1", "published", "migration")
-    assert entry_count == 116
+    assert registry_row == ("2026.12.21.1", "published", "migration")
+    assert entry_count == 230  # 116 archived from 2026.07.21.1 + 114 published in 2026.12.21.1
 
 
 def test_publish_registry_migration_downgrade_restores_previous_published_registry(

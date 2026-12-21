@@ -4,6 +4,34 @@
     <div class="settings-page__content">
     {{ ui.settings_header("Запись встреч") }}
     {% if embedded %}
+    <section class="settings-section hotkey-settings-section" aria-labelledby="hotkey-settings-title" data-hotkey-settings hidden>
+      <div class="settings-section__heading">
+        <div class="recording-rules-intro">
+          <div class="settings-heading-label"><h2 id="hotkey-settings-title">Горячие клавиши</h2>{{ ui.tooltip("hotkey-settings-help", "Сочетание работает поверх всех окон, пока идёт запись. По умолчанию используется ⌃⌥M; если оно занято другой программой, GRAF сам переключится на запасное ⌃⌥⇧M. Нажмите на клавиши справа, чтобы задать своё сочетание.", "Как работают горячие клавиши", windows_copy="Сочетание работает поверх всех окон, пока идёт запись. По умолчанию используется Ctrl+Alt+M; если оно занято другой программой, GRAF сам переключится на запасное Ctrl+Alt+Shift+M. Нажмите на клавиши справа, чтобы задать своё сочетание.") }}</div>
+          <p class="muted recording-rules-subtitle">Работают поверх всех окон во время записи. Нажмите на сочетание, чтобы изменить его.</p>
+        </div>
+      </div>
+      <div class="hotkey-settings-card">
+        <div class="settings-control-row hotkey-settings-row">
+          <span class="settings-control-row__copy">
+            <span class="settings-control-row__title">Выключение микрофона</span>
+            <span class="settings-control-row__description">Мгновенно глушит микрофон и во встрече, и в записи GRAF</span>
+          </span>
+          <div class="hotkey-controls">
+            <button type="button" class="hotkey-recorder" data-hotkey-record aria-label="Изменить сочетание клавиш выключения микрофона" aria-describedby="hotkey-feedback-message">
+              <span class="hotkey-recorder__caps" data-hotkey-caps></span>
+              <span class="hotkey-recorder__hint" data-hotkey-hint hidden>Нажмите клавиши…</span>
+            </button>
+            <button type="button" class="button quiet hotkey-action" data-hotkey-reset hidden>Сбросить</button>
+            <button type="button" class="button quiet hotkey-action" data-hotkey-toggle>Выключить</button>
+          </div>
+        </div>
+        <div class="hotkey-feedback" data-hotkey-feedback data-tone="ok" role="status" aria-live="polite">
+          <span class="hotkey-feedback__icon" aria-hidden="true"></span>
+          <span class="hotkey-feedback__text" id="hotkey-feedback-message" data-hotkey-message></span>
+        </div>
+      </div>
+    </section>
     <section class="settings-section recording-rules-section" aria-labelledby="recording-rules-title" data-recording-settings>
       <div class="settings-section__heading">
         <div class="recording-rules-intro">

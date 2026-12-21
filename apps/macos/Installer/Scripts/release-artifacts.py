@@ -14,7 +14,9 @@ import stat
 import subprocess
 import tempfile
 import time
+from urllib.parse import urlparse
 from uuid import UUID
+from xml.etree import ElementTree
 
 SCRIPTS = Path(__file__).resolve().parent
 MACOS = SCRIPTS.parents[1]
@@ -886,6 +888,80 @@ def adopt_pkg(args):
     print(f'adopted_pkg={target}')
 
 
+def appcast_delta_files(appcast_path, version, directory, expected_feed_url=None):
+    """Return validated Sparkle binary delta files referenced by `version` in `appcast_path`."""
+    raw = Path(appcast_path).read_bytes()
+    upper = raw.upper()
+    if b'\x00' in raw or b'<!DOCTYPE' in upper or b'<!ENTITY' in upper:
+        raise ValueError(f'appcast {appcast_path} contains a forbidden XML construct')
+    root = ElementTree.fromstring(raw)
+
+    def local(tag):
+        return tag.rsplit('}', 1)[-1]
+
+    items = []
+    for node in root.iter():
+        if local(node.tag) != 'item':
+            continue
+        ver = next(((c.text or '').strip() for c in node if local(c.tag) == 'version'), '')
+        if ver == version:
+            items.append(node)
+    if len(items) != 1:
+        raise ValueError(f'appcast must contain exactly one item for {version}, found {len(items)}')
+    deltas_nodes = [c for c in items[0] if local(c.tag) == 'deltas']
+    if len(deltas_nodes) > 1:
+        raise ValueError(f'appcast item for {version} contains multiple sparkle:deltas blocks')
+    if not deltas_nodes:
+        return []
+
+    current_tuple = tuple(map(int, calver(version).split('.')))
+    feed = urlparse(expected_feed_url) if expected_feed_url else None
+    feed_dir = feed.path.rsplit('/', 1)[0] if feed else None
+    name_re = re.compile(rf'GRAF-?{re.escape(version)}-([0-9]{{4}}\.[0-9]{{2}}\.[0-9]{{2}}\.[1-9][0-9]*)\.delta')
+    seen_names = set()
+    seen_from = set()
+    result = []
+    for enc in [c for c in deltas_nodes[0] if local(c.tag) == 'enclosure']:
+        url = enc.attrib.get('url', '')
+        if any(ch in url for ch in '@?#;') or any(ch.isspace() for ch in url):
+            raise ValueError(f'delta URL must be canonical and credential-free: {url}')
+        parsed = urlparse(url)
+        if parsed.scheme != 'https' or parsed.params:
+            raise ValueError(f'delta URL must use canonical HTTPS: {url}')
+        if feed is not None:
+            if parsed.netloc != feed.netloc or not parsed.path.startswith(feed_dir + '/'):
+                raise ValueError(f'delta URL is outside the configured feed directory: {url}')
+            name = parsed.path[len(feed_dir) + 1:]
+            if url != f'https://{feed.netloc}{feed_dir}/{name}':
+                raise ValueError(f'delta URL is not canonical: {url}')
+        else:
+            name = parsed.path.rsplit('/', 1)[-1]
+        match = name_re.fullmatch(name)
+        if not match or '/' in name:
+            raise ValueError(f'unexpected delta filename in appcast: {name}')
+        delta_from = next((v for k, v in enc.attrib.items() if local(k) == 'deltaFrom'), '')
+        if not delta_from or delta_from != match.group(1):
+            raise ValueError(f'deltaFrom mismatch for {name}')
+        if tuple(map(int, calver(delta_from).split('.'))) >= current_tuple:
+            raise ValueError(f'deltaFrom {delta_from} must be older than {version}')
+        if name in seen_names or delta_from in seen_from:
+            raise ValueError(f'duplicate delta entry in appcast: {name}')
+        seen_names.add(name)
+        seen_from.add(delta_from)
+        sig = next((v for k, v in enc.attrib.items() if local(k) == 'edSignature'), '')
+        if not sig:
+            raise ValueError(f'missing Sparkle edSignature for delta {name}')
+        length = enc.attrib.get('length', '')
+        if not length.isascii() or not length.isdigit() or int(length) <= 0:
+            raise ValueError(f'invalid delta length for {name}: {length!r}')
+        path = Path(directory) / name
+        info = regular(path)
+        if info['size'] != int(length):
+            raise ValueError(f'delta {name} size differs from appcast: disk={info["size"]} xml={length}')
+        result.append(path)
+    return sorted(result)
+
+
 def upload_prepared(args):
     context = read_json(args.context)
     release = context['releases']['candidate']
@@ -938,8 +1014,11 @@ def upload_prepared(args):
                 raise ValueError(f'the packaged app did not start cleanly for {architecture}: {error}; '
                                  'the prepared update is not publishable') from None
         check_stage(directory, stage_identity(identity_args))
+        delta_files = appcast_delta_files(directory / 'graf-appcast.xml', version, directory,
+                                          expected_feed_url=info['SUFeedURL'])
+        upload_list = [*args.files, *delta_files] if delta_files else args.files
         clean_source(release['source'])
-        upload_missing(context, args.files)
+        upload_missing(context, upload_list)
 
 
 def main():
