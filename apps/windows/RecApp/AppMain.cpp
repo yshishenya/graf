@@ -1472,11 +1472,11 @@ private:
         switch (obs.status) {
         case graf::windows::NativeCapture::AudioExportStatus::saved:
             localActionNotice_ = savedName.empty()
-                ? L"Аудиофайл сохранён."
-                : L"Аудиофайл сохранён: " + savedName;
+                ? L"Аудиофайл сохранен."
+                : L"Аудиофайл сохранен: " + savedName;
             break;
         case graf::windows::NativeCapture::AudioExportStatus::invalidPackage:
-            localActionNotice_ = L"Локальный аудиофайл повреждён или не может быть извлечён.";
+            localActionNotice_ = L"Локальный аудиофайл поврежден или не может быть извлечен.";
             break;
         case graf::windows::NativeCapture::AudioExportStatus::nameConflict:
             localActionNotice_ = L"Файл с таким именем уже существует. Выберите другое имя или папку.";
@@ -1487,7 +1487,7 @@ private:
         case graf::windows::NativeCapture::AudioExportStatus::cancelled:
             break;
         default:
-            localActionNotice_ = L"Не удалось сохранить аудиофайл. Попробуйте ещё раз.";
+            localActionNotice_ = L"Не удалось сохранить аудиофайл. Попробуйте еще раз.";
             break;
         }
     }
