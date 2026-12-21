@@ -31,6 +31,7 @@ class OwnerAlertConfig:
     min_installations: int = 2
     min_score: int = 6
     admin_url: str | None = None
+    proxy_url: str | None = None
 
 
 def load_owner_alert_config(settings: Any) -> OwnerAlertConfig | None:
@@ -48,6 +49,13 @@ def load_owner_alert_config(settings: Any) -> OwnerAlertConfig | None:
         return None
     if not token:
         return None
+    raw_proxy = (getattr(settings, "meeting_detection_alert_telegram_proxy_url", None) or "").strip()
+    proxy_url: str | None = None
+    if raw_proxy:
+        if not raw_proxy.startswith(("http://", "https://")):
+            logger.warning("meeting_detection.owner_alert_invalid_proxy_scheme")
+            return None
+        proxy_url = raw_proxy
     admin_base = (getattr(settings, "meeting_detection_admin_base_url", None) or "").strip()
     admin_url = (
         f"{admin_base.rstrip('/')}/admin/meeting-detection"
@@ -60,6 +68,7 @@ def load_owner_alert_config(settings: Any) -> OwnerAlertConfig | None:
         min_installations=max(1, int(getattr(settings, "meeting_detection_alert_min_installations", 2))),
         min_score=max(1, int(getattr(settings, "meeting_detection_alert_min_score", 6))),
         admin_url=admin_url,
+        proxy_url=proxy_url,
     )
 
 
@@ -114,7 +123,10 @@ def build_global_candidate_alert_text(candidate: Any, *, admin_url: str | None =
 async def send_telegram_owner_alert(config: OwnerAlertConfig, text: str) -> bool:
     endpoint = f"https://api.telegram.org/bot{config.bot_token}/sendMessage"
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        client_kwargs: dict[str, Any] = {"timeout": 5.0}
+        if config.proxy_url:
+            client_kwargs["proxy"] = config.proxy_url
+        async with httpx.AsyncClient(**client_kwargs) as client:
             response = await client.post(
                 endpoint,
                 json={

@@ -141,6 +141,8 @@ services:
       TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_BOT_TOKEN_FILE: ${TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_BOT_TOKEN_FILE:-}
       # Идентификатор чата Telegram, куда отправлять уведомления о новых кандидатах ВКС.
       TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_CHAT_ID: ${TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_CHAT_ID:-}
+      # Необязательный HTTP/HTTPS-прокси только для запросов к api.telegram.org (не затрагивает остальные интеграции).
+      TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_PROXY_URL: ${TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_PROXY_URL:-}
       # Минимум разных установок GRAF для отправки уведомления о кандидате.
       TWOBRAIN_MEETING_DETECTION_ALERT_MIN_INSTALLATIONS: ${TWOBRAIN_MEETING_DETECTION_ALERT_MIN_INSTALLATIONS:-2}
       # Минимальная оценка похожести сигнала на встречу для отправки уведомления.

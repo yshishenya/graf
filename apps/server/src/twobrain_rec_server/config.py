@@ -307,6 +307,8 @@ class Settings(BaseSettings):
     # ID чата или личный Telegram ID владельца, куда слать сообщения о новых кандидатах ВКС.
     # Например, личный ID пользователя или ID рабочей группы вида -100...
     meeting_detection_alert_telegram_chat_id: str | None = None
+    # Необязательный HTTP/HTTPS-прокси только для запросов к api.telegram.org.
+    meeting_detection_alert_telegram_proxy_url: str | None = None
     # С какого числа разных установок GRAF слать уведомление о новом домене или программе.
     meeting_detection_alert_min_installations: int = 2
     # С какой оценки «похожести на звонок» слать уведомление сразу (даже если установок мало).
@@ -353,6 +355,7 @@ class Settings(BaseSettings):
         "product_analytics_posthog_project_key_file",
         "product_analytics_yandex_counter_id",
         "product_analytics_yandex_oauth_token_file",
+        "meeting_detection_alert_telegram_proxy_url",
         mode="before",
     )
     @classmethod
