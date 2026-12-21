@@ -1146,6 +1146,14 @@ struct ContentView: View {
         let logStream = MacOSAudioOwnershipLogStream()
         meetingDetectionLogStream = logStream
         _ = meetingDetectionExtensionBridge.startListening()
+        let bridgeInstaller = BrowserExtensionBridgeInstaller()
+        Task.detached(priority: .utility) {
+            let status = bridgeInstaller.provisionIfNeeded()
+            AppLog.writeRaw(
+                event: "meeting_detection.browser_bridge_provisioned",
+                detail: "detected=\(status.detectedBrowsers.count) registered=\(status.registeredBrowsers.count) waitingForStoreIDs=\(status.waitingForStoreIDs) error=\(status.error ?? "none")"
+            )
+        }
         meetingDetectionTask = Task { @MainActor in
             for await observation in logStream.observations() {
                 switch observation {

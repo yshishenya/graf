@@ -341,6 +341,19 @@ async def public_privacy_page(
     )
 
 
+@router.get("/privacy/extension", response_class=HTMLResponse, include_in_schema=False)
+async def public_extension_privacy_page(
+    request: Request,
+    db: AsyncSession | None = PublicWebDbDependency,
+) -> HTMLResponse:
+    return await public_page_response(
+        request,
+        "public/privacy_extension.html",
+        db=db,
+        page_title="Политика конфиденциальности GRAF Meeting Bridge",
+    )
+
+
 @router.get("/cookies", response_class=HTMLResponse, include_in_schema=False)
 async def public_cookies_page(
     request: Request,
