@@ -79,6 +79,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
     public func start(
         sessionId: String,
         startedAt: Date,
+        fileStem: String? = nil,
         scopeApproval: CaptureScopeApproval? = nil,
         permissions: SystemAudioPermissionSnapshot? = nil,
         microphoneSelection: RecordingMicrophoneSelection? = nil,
@@ -91,6 +92,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
             try startOnQueue(
                 sessionId: sessionId,
                 startedAt: startedAt,
+                fileStem: fileStem,
                 scopeApproval: scopeApproval,
                 permissions: permissions,
                 microphoneSelection: microphoneSelection,
@@ -105,6 +107,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
     public func startAsync(
         sessionId: String,
         startedAt: Date,
+        fileStem: String? = nil,
         scopeApproval: CaptureScopeApproval? = nil,
         permissions: SystemAudioPermissionSnapshot? = nil,
         microphoneSelection: RecordingMicrophoneSelection? = nil,
@@ -119,6 +122,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
                     continuation.resume(returning: try self.startOnQueue(
                         sessionId: sessionId,
                         startedAt: startedAt,
+                        fileStem: fileStem,
                         scopeApproval: scopeApproval,
                         permissions: permissions,
                         microphoneSelection: microphoneSelection,
@@ -222,6 +226,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
     private func startOnQueue(
         sessionId: String,
         startedAt: Date,
+        fileStem: String?,
         scopeApproval: CaptureScopeApproval?,
         permissions: SystemAudioPermissionSnapshot?,
         microphoneSelection: RecordingMicrophoneSelection?,
@@ -233,9 +238,16 @@ public final class LocalRecordingWriter: @unchecked Sendable {
         guard active == nil else { throw LocalRecordingWriterError.alreadyRecording }
         lastFinalizedManifest = nil
         interruptionLock.withLock { interruptionRequested = false }
+        let rawContextLabel = scopeApproval?.sourceDisplayName
+        let resolvedContextLabel = rawContextLabel == "Current display/system audio" ? nil : rawContextLabel
         let directory: LocalRecordingDirectory
         do {
-            directory = try store.createDirectory(sessionId: sessionId)
+            directory = try store.createDirectory(
+                sessionId: sessionId,
+                fileStem: fileStem,
+                startedAt: startedAt,
+                contextLabel: resolvedContextLabel
+            )
         } catch {
             throw LocalRecordingWriterError.directoryUnavailable
         }
@@ -260,6 +272,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
             var initialManifest = manifestService.activeV5Manifest(
                     sessionId: sessionId,
                     directoryId: directory.directoryId,
+                    fileStem: directory.fileStem,
                     startedAt: startedAt,
                     scopeApproval: requiresStartAcceptance ? nil : scopeApproval,
                     permissions: permissions,
@@ -345,6 +358,11 @@ public final class LocalRecordingWriter: @unchecked Sendable {
             do {
                 try active.timeline.finish()
                 artifact = try active.canonicalWriter.finish()
+                if active.timeline.metrics.microphoneStoppedDuringCapture {
+                    active.recordFailure(.timelineMisaligned, code: "microphone_disconnected_continued_system_audio")
+                } else if active.timeline.metrics.microphoneGapDegraded {
+                    active.recordFailure(.timelineMisaligned, code: "microphone_gap_bridged_degraded")
+                }
             } catch {
                 // The timeline may have already emitted a valid prefix before
                 // a bad source boundary. Keep that prefix and describe the
@@ -414,6 +432,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
         var manifest = manifestService.v5Manifest(
             sessionId: active.sessionId,
             directoryId: active.directory.directoryId,
+            fileStem: active.directory.fileStem,
             startedAt: active.startedAt,
             stoppedAt: stoppedAt,
             tracks: tracks,
@@ -636,7 +655,10 @@ public final class LocalRecordingWriter: @unchecked Sendable {
             ? .captureFailed
             : failureReason
         guard let artifact else {
-            return missingTracks(failureReason: persistedFailureReason == .none ? .noFrames : persistedFailureReason)
+            return missingTracks(
+                directory: active.directory,
+                failureReason: persistedFailureReason == .none ? .noFrames : persistedFailureReason
+            )
         }
         guard let mediaBytes = try? byteCount(of: artifact.transcriptionAudioURL),
               let playbackBytes = try? byteCount(of: artifact.reviewAudioURL),
@@ -645,6 +667,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
               let playbackHash = try? Self.sha256(of: artifact.reviewAudioURL)
         else {
             return missingTracks(
+                directory: active.directory,
                 failureReason: persistedFailureReason == .none ? .finalizationFailed : persistedFailureReason
             )
         }
@@ -658,7 +681,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
             sourceKind: .canonicalMix,
             mediaScribeField: .mediaFile,
             status: trackStatus,
-            fileName: "meeting-transcription.wav",
+            fileName: artifact.transcriptionAudioURL.lastPathComponent,
             format: "wav-pcm-s16le",
             sampleRate: CanonicalRecordingWriter.transcriptionSampleRate,
             channelCount: 1,
@@ -677,7 +700,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
             sourceKind: .canonicalMix,
             mediaScribeField: .playbackFile,
             status: trackStatus,
-            fileName: "meeting-review.m4a",
+            fileName: artifact.reviewAudioURL.lastPathComponent,
             format: "m4a-aac-lc",
             sampleRate: playbackFile.fileFormat.sampleRate,
             channelCount: Int(playbackFile.fileFormat.channelCount),
@@ -694,7 +717,10 @@ public final class LocalRecordingWriter: @unchecked Sendable {
         return [media, playback]
     }
 
-    private func missingTracks(failureReason: LocalRecordingFailureReason) -> [LocalRecordingTrack] {
+    private func missingTracks(
+        directory: LocalRecordingDirectory,
+        failureReason: LocalRecordingFailureReason
+    ) -> [LocalRecordingTrack] {
         let status: LocalRecordingTrackStatus = switch failureReason {
         case .writeFailed, .finalizationFailed, .captureFailed, .deviceUnavailable, .appClosed:
             .failed
@@ -710,7 +736,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
                 sourceKind: .canonicalMix,
                 mediaScribeField: .mediaFile,
                 status: status,
-                fileName: "meeting-transcription.wav",
+                fileName: directory.transcriptionAudioURL.lastPathComponent,
                 format: "wav-pcm-s16le",
                 sampleRate: CanonicalRecordingWriter.transcriptionSampleRate,
                 channelCount: 1,
@@ -728,7 +754,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
                 sourceKind: .canonicalMix,
                 mediaScribeField: .playbackFile,
                 status: status,
-                fileName: "meeting-review.m4a",
+                fileName: directory.reviewAudioURL.lastPathComponent,
                 format: "m4a-aac-lc",
                 sampleRate: CanonicalRecordingWriter.canonicalSampleRate,
                 channelCount: 1,
@@ -763,7 +789,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
             droppedFrameCount: 0,
             silentFrameCount: 0,
             clippedFrameCount: 0,
-            routeChangeCount: 0,
+            routeChangeCount: active.timeline.metrics.continuityRouteChangeCount,
             lastFrameAt: active.lastMicrophoneFrameAt,
             failureReason: failure
         )
@@ -812,7 +838,7 @@ public final class LocalRecordingWriter: @unchecked Sendable {
              RecordingAudioTimelineError.echoProcessingOutputInvalid:
             .captureFailed
         case RecordingAudioTimelineError.missingRequiredSource:
-            .noFrames
+            hasOutput ? .timelineMisaligned : .noFrames
         case RecordingAudioTimelineError.sourceOverflow:
             .writeFailed
         case CanonicalRecordingWriterError.noFrames:
@@ -939,8 +965,10 @@ public final class LocalRecordingWriter: @unchecked Sendable {
             return .formatChanged
         case "uncomparable_presentation_times":
             return .timebaseChanged
-        case "gap_exceeds_bound", "late_batch":
+        case "gap_exceeds_bound", "late_batch", "microphone_gap_bridged_degraded":
             return .ptsDiscontinuity
+        case "microphone_disconnected_continued_system_audio":
+            return .sourceStopped
         case "source_overflow", "stop_drain_limit_exceeded":
             return .sourceOverflow
         case "invalid_samples", "aec_invalid_frame", "aec_output_invalid":

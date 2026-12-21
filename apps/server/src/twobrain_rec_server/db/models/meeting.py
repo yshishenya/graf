@@ -27,6 +27,7 @@ class Meeting(Base):
     )
     device_id: Mapped[UUID] = mapped_column(ForeignKey("registered_devices.id"), nullable=False)
     local_recording_id: Mapped[str] = mapped_column(String(240), nullable=False)
+    canonical_file_stem: Mapped[str | None] = mapped_column(String(240))
     title: Mapped[str | None] = mapped_column(String(500))
     title_source: Mapped[str] = mapped_column(String(64), nullable=False, default="legacy_unknown")
     title_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

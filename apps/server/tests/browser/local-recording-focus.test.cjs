@@ -20,14 +20,14 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       </ol></section></div>`);
     await page.addScriptTag({path:path.join(assets,'user-time.js')});
     await page.addScriptTag({path:path.join(assets,'cabinet.js')});
-    const local = {id:'local-a', title:'Local A', generatedTitlePrefix:'Запись — ', startedAt:'2026-09-05T21:30:00Z', updatedAt:'2026-09-06T00:30:00Z', durationSeconds:60, status:'Ожидает отправки', canOpen:true, canSend:true, canDelete:true};
+    const local = {id:'local-a', title:'Local A', generatedTitlePrefix:'Запись — ', startedAt:'2026-09-05T21:30:00Z', updatedAt:'2026-09-06T00:30:00Z', durationSeconds:60, status:'Ожидает отправки', canSave:true, canSend:true, canDelete:true};
     const publish = (items = [local]) => page.evaluate(items => window.GRAFLocalRecordings.update(items), items);
     await publish();
     await page.evaluate(() => {
       window.GRAFRecordingDeletionBridgeVersion = 1;
-      window.localKeyboardOpenClicks = 0;
+      window.localKeyboardSaveClicks = 0;
       document.addEventListener('click', event => {
-        if (event.target.closest('[data-graf-local-recording-action="open"]')) window.localKeyboardOpenClicks++;
+        if (event.target.closest('[data-graf-local-recording-action="save"]')) window.localKeyboardSaveClicks++;
       });
       window.webkit = {messageHandlers:{grafLocalRecording:{postMessage() {}}}};
       document.body.insertAdjacentHTML('beforeend', '<dialog data-delete-dialog data-title-one="Удаление" data-title-many="Удаление"><h2 data-delete-title></h2><p data-delete-count></p><p data-delete-error hidden></p><button data-delete-cancel>Отмена</button><button data-delete-confirm>Удалить</button></dialog>');
@@ -37,9 +37,9 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
     await page.keyboard.press('Space');
     assert.equal(await keyboardCheckbox.isChecked(), true, 'Space selects the local recording');
     await page.keyboard.press('Tab');
-    assert.equal(await page.locator('[data-graf-local-recording-action="open"]').evaluate(node => node === document.activeElement), true);
+    assert.equal(await page.locator('[data-graf-local-recording-action="save"]').evaluate(node => node === document.activeElement), true);
     await page.keyboard.press('Enter');
-    assert.equal(await page.evaluate(() => window.localKeyboardOpenClicks), 1, 'Enter activates the local open control');
+    assert.equal(await page.evaluate(() => window.localKeyboardSaveClicks), 1, 'Enter activates the local save control');
     await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
     assert.equal(await page.locator('[data-graf-local-recording-row] [data-row-delete]').evaluate(node => node === document.activeElement), true);
@@ -56,7 +56,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       window.localListObserver = new MutationObserver(records => { window.localListMoves += records.length; });
       window.localListObserver.observe(document.querySelector('ol.meeting-list'), {childList:true});
     });
-    for (const selector of ['[data-meeting-select]', '[data-graf-local-recording-action="open"]', '[data-graf-local-recording-action="send"]', '[data-row-delete]']) {
+    for (const selector of ['[data-meeting-select]', '[data-graf-local-recording-action="save"]', '[data-graf-local-recording-action="send"]', '[data-row-delete]']) {
       const control = page.locator(`[data-graf-local-recording-row] ${selector}`);
       await control.focus();
       await page.evaluate(() => {
@@ -78,29 +78,29 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
     assert.equal(await page.locator('[data-graf-local-recording-row] .row-meta').textContent(),'Повторная отправка');
     await page.locator('[data-graf-local-recording-action="send"]').focus();
     await publish([{...local, canSend:false}]);
-    assert.equal(await page.locator('[data-graf-local-recording-action="open"]').evaluate(node => node === document.activeElement),true,'removed action falls back to an available action');
+    assert.equal(await page.locator('[data-graf-local-recording-action="save"]').evaluate(node => node === document.activeElement),true,'removed action falls back to an available action');
     await page.locator('[data-graf-local-recording-row] [data-meeting-select]').focus();
     await publish([{...local, meetingId:'server-a'}]);
     assert.equal(await page.locator('[data-meeting-id="server-a"] [data-meeting-select]').evaluate(node => node === document.activeElement),true,'server handoff preserves checkbox intent');
     assert.equal(await page.locator('[data-meeting-id="server-a"] [data-meeting-select]').isChecked(),true);
     await publish();
-    await page.locator('[data-graf-local-recording-action="open"]').focus();
+    await page.locator('[data-graf-local-recording-action="save"]').focus();
     const oldDate = await page.locator('[data-graf-local-recording-row] time').textContent();
     await page.selectOption('#meeting-sort','updated_desc');
     await publish();
     assert.notEqual(await page.locator('[data-graf-local-recording-row] time').textContent(),oldDate,'sort context must update rendered time');
     await page.locator('[data-graf-local-recording-row] [data-meeting-select]').check();
-    await page.locator('[data-graf-local-recording-action="open"]').focus();
+    await page.locator('[data-graf-local-recording-action="save"]').focus();
     await page.evaluate(() => window.GRAFTime.setTimezone('Asia/Yekaterinburg'));
     await publish();
     assert.match(await page.locator('[data-graf-local-recording-row] time').textContent(),/05:30/,'timezone changes invalidate the rendered row');
     assert.match(await page.locator('[data-graf-local-recording-row] .meeting-title').textContent(),/02:30/,'generated title follows timezone too');
-    assert.equal(await page.locator('[data-graf-local-recording-action="open"]').evaluate(node => node === document.activeElement),true,'timezone refresh restores focus to the corresponding control');
+    assert.equal(await page.locator('[data-graf-local-recording-action="save"]').evaluate(node => node === document.activeElement),true,'timezone refresh restores focus to the corresponding control');
     assert.equal(await page.locator('[data-graf-local-recording-row] [data-meeting-select]').isChecked(),true,'timezone refresh retains selection');
     await page.evaluate(() => { window.timezoneFocusedControl = document.activeElement; });
     for (let iteration = 0; iteration < 20; iteration++) await publish();
     assert.equal(await page.evaluate(() => window.timezoneFocusedControl === document.activeElement),true,'identical publications after a timezone refresh retain the focused node');
-    await page.locator('[data-graf-local-recording-action="open"]').focus();
+    await page.locator('[data-graf-local-recording-action="save"]').focus();
     await page.evaluate(() => { document.querySelector('#meeting-search').value = 'no-matching-local-recording'; });
     await publish();
     assert.equal(await page.locator('[data-graf-local-recording-row]').count(),0);

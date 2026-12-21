@@ -127,9 +127,9 @@ public struct LocalCacheEligibilityDecision: Equatable, Sendable {
     }
 }
 
-/// A pure fail-closed predicate. It performs no IO and never consults a player
-/// or `localPlaybackURL`; the caller supplies freshly fetched proof and a
-/// read-only local file projection.
+/// A pure fail-closed predicate. It performs no IO and never consults local audio
+/// export URLs; the caller supplies freshly fetched proof and a read-only local
+/// file projection.
 public enum LocalCacheEligibility {
     /// Tolerated positive clock skew for server timestamps.
     public static let maximumClockSkew: TimeInterval = 60

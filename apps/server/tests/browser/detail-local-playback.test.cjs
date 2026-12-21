@@ -12,45 +12,50 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       page.on('pageerror', error => errors.push(error.message));
       await page.route('https://graf.test/**', route => route.fulfill({ contentType: 'text/html', body: '<body></body>' }));
       await page.goto('https://graf.test/desktop/meetings/meeting');
-      await page.setContent('<main data-meeting-id="meeting"></main><section class="detail-playback" data-playback-state="ready"></section>');
+      await page.setContent(`
+        <main data-meeting-id="meeting">
+          <div id="meeting-list-region"><section data-meeting-list><ol class="meeting-list"></ol></section></div>
+        </main>
+        <section class="detail-playback" data-playback-state="ready"></section>
+      `);
       await page.evaluate(platform => { window.GRAFDesktopPlatform = platform; }, platform);
       await page.addScriptTag({ path: path.join(assets, 'user-time.js') });
       await page.addScriptTag({ path: path.join(assets, 'cabinet.js') });
-      const button = page.getByRole('button', { name: platform === 'windows'
-        ? 'Слушать запись с этого компьютера' : 'Слушать запись с этого Mac', exact: true });
-      const row = { id: 'local-meeting', meetingId: 'MEETING', canOpen: true };
+      const obsoleteLabel = platform === 'windows'
+        ? 'Слушать запись с этого компьютера' : 'Слушать запись с этого Mac';
+      const row = { id: 'local-meeting', meetingId: 'MEETING', title: 'Локальная встреча', canSave: true, canSend: false, canDelete: true };
       const publish = rows => page.evaluate(rows => window.GRAFLocalRecordings.update(rows), rows);
-      assert.equal(await button.count(), 0, 'no native inventory means no local action');
       await publish([row]);
-      assert.equal(await button.count(), 1, 'matching native capability exposes one local action');
-      assert.equal(await button.getAttribute('data-graf-local-recording-action'), 'open');
-      assert.equal(await button.getAttribute('data-graf-local-recording-id'), row.id);
-      await button.focus();
-      await publish([row]);
-      assert.equal(await button.count(), 1, 'repeated inventory does not duplicate the action');
-      assert.equal(await button.evaluate(node => node === document.activeElement), true, 'unchanged action retains keyboard focus');
-      await publish([{ ...row, canOpen: false }]);
-      assert.equal(await button.count(), 0, 'revoked capability removes the action');
-      await publish([{ ...row, meetingId: 'other' }]);
-      assert.equal(await button.count(), 0, 'another meeting cannot supply local playback');
-      for (const state of ['deleting', 'deleted']) {
-        await page.locator('.detail-playback').evaluate((node, state) => { node.dataset.playbackState = state; }, state);
-        await publish([row]);
-        assert.equal(await button.count(), 0, `${state} blocks the action`);
-      }
-      await page.locator('.detail-playback').evaluate(node => { node.dataset.playbackState = 'ready'; node.dataset.playbackReason = 'access_denied'; });
-      await publish([row]);
-      assert.equal(await button.count(), 0, 'denied access blocks the action');
-      await page.locator('.detail-playback').evaluate(node => { delete node.dataset.playbackReason; });
-      await publish([row]);
-      await page.evaluate(() => {
-        const playback = document.querySelector('.detail-playback');
-        playback.replaceWith(playback.cloneNode(false));
-        document.body.dispatchEvent(new CustomEvent('htmx:afterSwap', { detail: { target: document.querySelector('.detail-playback') } }));
-      });
-      assert.equal(await button.count(), 1, 'HTMX replacement restores the local action');
+      assert.equal(await page.getByRole('button', { name: obsoleteLabel, exact: true }).count(), 0, 'obsolete local playback button must never appear');
+      assert.equal(await page.locator('[data-detail-local-playback]').count(), 0, 'detail area never injects local playback button');
+
+      const listRow = { id: 'local-only', title: 'Встреча без сети', startedAt: '2026-12-21T14:30:00Z', durationSeconds: 95, status: 'Ожидает отправки', canSave: true, canSend: true, canDelete: true };
+      await publish([listRow]);
+      const saveButton = page.locator('[data-graf-local-recording-action="save"]');
+      const sendButton = page.locator('[data-graf-local-recording-action="send"]');
+      assert.equal(await page.locator('[data-graf-local-recording-action="open"]').count(), 0, 'open action is removed');
+      assert.equal(await page.locator('[data-graf-local-recording-row] strong.meeting-title').textContent(), 'Встреча без сети');
+      assert.equal(await saveButton.count(), 1);
+      assert.equal(await saveButton.textContent(), 'Сохранить аудио');
+      assert.equal(await sendButton.count(), 1);
+      await saveButton.focus();
+      await publish([listRow]);
+      assert.equal(await saveButton.evaluate(node => node === document.activeElement), true, 'unchanged save action retains focus');
+      await publish([{ ...listRow, canSend: false }]);
+      assert.equal(await saveButton.count(), 1, 'save stays available even when send is disabled (offline/quota)');
+      assert.equal(await sendButton.count(), 0);
+      await publish([{ ...listRow, canSave: false, canSend: false }]);
+      assert.equal(await saveButton.count(), 0, 'revoked canSave hides Save button');
+
+      // Backward compatibility for pre-upgrade desktop clients that only expose canOpen.
+      const legacyMeetingRow = { id: 'legacy-meeting', meetingId: 'MEETING', title: 'Старая сборка', canOpen: true, canSend: false, canDelete: true };
+      await publish([legacyMeetingRow]);
+      assert.equal(await page.locator('[data-detail-local-playback][data-graf-local-recording-action="open"]').count(), 1, 'legacy client keeps detail fallback');
+      const legacyListRow = { id: 'legacy-only', title: 'Старая локальная', canOpen: true, canSend: false, canDelete: true };
+      await publish([legacyListRow]);
+      assert.equal(await page.locator('[data-graf-local-recording-row] button[data-graf-local-recording-action="open"]').count(), 1, 'legacy client keeps row open button');
+      assert.equal(await saveButton.count(), 0);
       await publish([]);
-      assert.equal(await button.count(), 0, 'removed native row revokes the action');
       assert.deepEqual(errors, []);
       await page.close();
     }

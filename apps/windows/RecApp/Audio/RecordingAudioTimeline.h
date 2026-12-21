@@ -23,6 +23,8 @@ enum class TimelineFault {
 struct TimelineLimits {
     std::size_t maxBufferedFrames = 960'000;
     std::size_t clockRecoveryFrames = 48;
+    std::size_t continuityBridgeFrames = 96'000;
+    bool allowRouteRebase = false;
 };
 
 struct CanonicalAudioFrame {

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from hashlib import sha256
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +29,7 @@ from twobrain_rec_server.ingest.store import MeetingRecord, UploadSessionRecord
 from twobrain_rec_server.normalization.pickup import (
     dispatch_normalization_after_accepted_commit,
 )
+from twobrain_rec_server.storage.file_naming import build_canonical_file_stem
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +174,12 @@ async def accept_manual_media_upload(
                 duration_seconds=duration_seconds,
                 title=display_title,
                 title_source=display_title_source,
+                canonical_file_stem_default=build_canonical_file_stem(
+                    started_at=datetime.now(UTC),
+                    timezone_offset_minutes=0,
+                    context_label=display_title,
+                    unique_seed=recording_id,
+                ),
                 media_revision_source_kind=MediaRevisionSourceKind.MANUAL_UPLOAD,
             )
             calendar_context = (

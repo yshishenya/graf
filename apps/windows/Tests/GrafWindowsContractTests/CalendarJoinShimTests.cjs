@@ -48,7 +48,7 @@ const row = id => `<article><a href="#" data-calendar-join="${id}">Подклю�
       // T088: execute the shared publisher, not a duplicate hint implementation.
       // Only its lexical inputs (the adopted rows and frame latch) are synthetic.
       await boot();
-      await mutation('<main><section data-meeting-list><article data-meeting-row data-graf-local-recording-id="visible-local" style="height:40px">generated</article><article data-meeting-row data-graf-local-recording-id="offscreen-local" style="margin-top:3000px;height:40px">generated</article></section><button data-graf-local-recording-action="open" data-graf-local-recording-id="visible-local">Open</button></main>');
+      await mutation('<main><section data-meeting-list><article data-meeting-row data-graf-local-recording-id="visible-local" style="height:40px">generated</article><article data-meeting-row data-graf-local-recording-id="offscreen-local" style="margin-top:3000px;height:40px">generated</article></section><button data-graf-local-recording-action="save" data-graf-local-recording-id="visible-local">Сохранить аудио</button></main>');
       const cabinetSource = fs.readFileSync(path.resolve(__dirname, '../../../server/src/twobrain_rec_server/cabinet/static/cabinet/cabinet.js'), 'utf8');
       const deletionSource = fs.readFileSync(path.resolve(__dirname, '../../RecApp/Web/RecordingDeletionBridge.cpp'), 'utf8');
       const deletionScript = deletionSource.match(/constexpr std::string_view kDocumentScript = R"JS\(([\s\S]*?)\)JS";/)[1];
@@ -88,9 +88,9 @@ const row = id => `<article><a href="#" data-calendar-join="${id}">Подклю�
       assert.equal(firstHint.nonce, 'nonce-1'); assert(Number.isSafeInteger(firstHint.message_id) && firstHint.message_id > 0);
       assert(Number.isSafeInteger(firstHint.sent_at_monotonic_ms) && firstHint.sent_at_monotonic_ms >= 0);
       assert.deepEqual(firstHint.payload, {action:'visibleRecordings',version:1,ids:['visible-local']});
-      await page.locator('[data-graf-local-recording-action="open"]').click();
+      await page.locator('[data-graf-local-recording-action="save"]').click();
       const localAction = await page.evaluate(() => window.messages.find(item => item.command === 'local_recording'));
-      assert.deepEqual(localAction.payload, {action:'open',id:'visible-local'});
+      assert.deepEqual(localAction.payload, {action:'save',id:'visible-local'});
       assert(localAction.message_id > firstHint.message_id, 'hint and local_recording share private monotonic send');
       const invalidHints = await page.evaluate(() => {
         const before = window.messages.length;

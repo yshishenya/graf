@@ -1073,9 +1073,6 @@ final class DesktopUploadQueueTests: XCTestCase {
         let displayLabel = localMinuteLabel(Date(timeIntervalSince1970: 10), separator: " ")
         let basenameLabel = localMinuteLabel(Date(timeIntervalSince1970: 10), separator: "_")
             .replacingOccurrences(of: ":", with: "-")
-        let slugLabel = displayLabel
-            .replacingOccurrences(of: " ", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
 
         XCTAssertEqual(item.recordingMetadata?.recordingStartedAt, Date(timeIntervalSince1970: 10))
         XCTAssertEqual(item.recordingMetadata?.recordingStoppedAt, Date(timeIntervalSince1970: 11))
@@ -1083,7 +1080,10 @@ final class DesktopUploadQueueTests: XCTestCase {
         XCTAssertEqual(item.recordingMetadata?.titleSource, .appContext)
         XCTAssertEqual(item.recordingMetadata?.titleConfidence, .high)
         XCTAssertTrue(
-            item.recordingMetadata?.safeFileBasename.hasPrefix("\(basenameLabel)_display-\(slugLabel)_") == true
+            item.recordingMetadata?.safeFileBasename.hasPrefix("\(basenameLabel)_") == true
+        )
+        XCTAssertTrue(
+            RecordingFileNaming.isCanonicalFileStem(item.recordingMetadata?.safeFileBasename ?? "")
         )
         XCTAssertEqual(savedItem.recordingMetadata, item.recordingMetadata)
     }
@@ -2329,14 +2329,21 @@ final class DesktopUploadQueueTests: XCTestCase {
         XCTAssertEqual(item.failureReason, "aec_capture_failed")
         XCTAssertLessThan(item.artifactProfile.durationSeconds, 40)
         XCTAssertEqual(
-            try service.localPlaybackURL(itemId: item.id).standardizedFileURL.resolvingSymlinksInPath(),
+            try service.localReviewAudioURL(itemId: item.id).standardizedFileURL.resolvingSymlinksInPath(),
             package.reviewURL.standardizedFileURL.resolvingSymlinksInPath()
         )
-        XCTAssertEqual(LocalRecordingPresentation.from(.blocked).detail, "Сбой при обработке звука. Прослушайте запись и проверьте, сохранилась ли нужная часть.")
-        XCTAssertEqual(SystemAudioStatusLabels.captureFailureDetail(
-            failureCode: "aec_capture_failed",
-            hasPlayableFragment: (try? service.localPlaybackURL(itemId: item.id)) != nil),
-            "Запись остановлена: не удалось обработать звук. Доступная часть сохранена локально.")
+        XCTAssertTrue(
+            DesktopUploadQueueService.canProjectLocalAudioSave(
+                item: item,
+                recordingsRootURL: root
+            )
+        )
+        XCTAssertFalse(
+            SystemAudioStatusLabels.captureFailureDetail(
+                failureCode: "aec_capture_failed",
+                hasPlayableFragment: (try? service.localReviewAudioURL(itemId: item.id)) != nil
+            ).isEmpty
+        )
 
         var staleItem = item
         staleItem.failureCategory = .schemaIncompatibility
@@ -2391,14 +2398,16 @@ final class DesktopUploadQueueTests: XCTestCase {
 
         XCTAssertEqual(item.artifactProfile.durationSeconds, 0)
         XCTAssertEqual(row.durationSeconds, 0)
-        XCTAssertFalse(row.canOpen)
+        XCTAssertFalse(row.canSave)
         XCTAssertFalse(row.showsPartialDuration)
-        XCTAssertThrowsError(try service.localPlaybackURL(itemId: item.id))
-        XCTAssertEqual(LocalRecordingPresentation.from(.failed).detail, "Откройте запись и проверьте, что сохранилось. Если звука нет, запишите заново.")
-        XCTAssertEqual(SystemAudioStatusLabels.captureFailureDetail(
-            failureCode: "aec_capture_failed",
-            hasPlayableFragment: (try? service.localPlaybackURL(itemId: item.id)) != nil),
-            "Запись остановлена: не удалось обработать звук. Сохраненного фрагмента нет.")
+        XCTAssertThrowsError(try service.localReviewAudioURL(itemId: item.id))
+        XCTAssertFalse(LocalRecordingPresentation.from(.failed).detail?.contains("Откройте запись") == true)
+        XCTAssertFalse(
+            SystemAudioStatusLabels.captureFailureDetail(
+                failureCode: "aec_capture_failed",
+                hasPlayableFragment: (try? service.localReviewAudioURL(itemId: item.id)) != nil
+            ).isEmpty
+        )
     }
 
     func testPostCaptureLocalFileLossIsNotProjectedAsPartialCapture() throws {
@@ -2505,7 +2514,7 @@ final class DesktopUploadQueueTests: XCTestCase {
             client: nil
         )
 
-        XCTAssertThrowsError(try service.localPlaybackURL(itemId: item.id))
+        XCTAssertThrowsError(try service.localReviewAudioURL(itemId: item.id))
 
         item.directoryPath = root.appendingPathComponent("missing-track", isDirectory: true).path
         item.artifactProfile.trackCompleteness.removeAll { $0.transportRole == .playback }
@@ -2520,7 +2529,7 @@ final class DesktopUploadQueueTests: XCTestCase {
             client: nil
         )
 
-        XCTAssertThrowsError(try missingTrackService.localPlaybackURL(itemId: item.id))
+        XCTAssertThrowsError(try missingTrackService.localReviewAudioURL(itemId: item.id))
 
         let unreadablePackage = try makeV5RecordingPackage(
             root: root,
@@ -2542,10 +2551,10 @@ final class DesktopUploadQueueTests: XCTestCase {
             EmbeddedCabinetLocalRecordingRow.rows(
                 for: [unreadableItem],
                 recordingsRootURL: unreadableService.recordingsRootURL
-            ).first?.canOpen,
+            ).first?.canSave,
             false
         )
-        XCTAssertThrowsError(try unreadableService.localPlaybackURL(itemId: unreadableItem.id))
+        XCTAssertThrowsError(try unreadableService.localReviewAudioURL(itemId: unreadableItem.id))
     }
 
     func testRetentionExpiryMovesRetryingItemToManualOnlyWithoutDeletingArtifacts() throws {

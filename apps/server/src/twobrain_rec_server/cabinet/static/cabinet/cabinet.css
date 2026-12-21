@@ -4047,15 +4047,6 @@ form[data-state="invalid"] .settings-form-status { color: var(--muted); }
 .meeting-title:focus-visible {
   outline-offset: 2px;
 }
-.local-recording-open {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
 .row-title {
   line-height: 18px;
 }

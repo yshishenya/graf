@@ -44,6 +44,7 @@
 #include "Shell/MeetingReminderPresenter.h"
 #include "Shell/CalendarNativeLauncher.h"
 #include "Shell/CalendarMeetingOpener.h"
+#include "Web/ExportSavePanel.h"
 #include "Web/NativeSettingsBridge.h"
 #include "Web/WorkspaceZoom.h"
 #include "App/GrafAppActivation.h"
@@ -276,7 +277,7 @@ public:
         window_.Closed([this](auto const&, auto const&) {
             closeMainWindowPlacement();
             cancelPendingSharedActivation(true);
-            cancelLocalPlayback();
+            cancelLocalAudioExport();
             cancelCalendarJoin();
             // Teardown is not drain. A resolver owns only copied config/result,
             // but its std::thread still must be reaped before member destruction.
@@ -1374,7 +1375,7 @@ private:
         const bool lostNetwork = observedNetworkAccount_ && !network;
         observedAuthGeneration_ = generation; observedNetworkAccount_ = network;
         if (!changed && !lostNetwork) return;
-        if (changed) cancelLocalPlayback();
+        if (changed) cancelLocalAudioExport();
         if (cabinet_) cabinet_->webView().bindUserTimeAccount({}, {}, {}, {}, generation);
         cancelCalendarJoin();
         if (reminderCancellation_) reminderCancellation_->store(true);
@@ -1422,10 +1423,6 @@ private:
             }
         }
         if (settingsWindow_) applyWindowChrome(nativeWindowHandle(settingsWindow_), isDark);
-        if (playbackWindow_) {
-            playbackPanel_.RequestedTheme(requested);
-            applyWindowChrome(nativeWindowHandle(playbackWindow_), isDark);
-        }
         if (updateWindow_) {
             updateContent_.RequestedTheme(requested);
             applyWindowChrome(nativeWindowHandle(updateWindow_), isDark);
@@ -1444,165 +1441,115 @@ private:
             cabinet_->webView().localPlaybackDocumentCurrent(request.documentGeneration, request.nonce);
     }
 
-    void dismissPlaybackWindow() {
-        auto closing = playbackWindow_; playbackWindow_ = nullptr;
-        ++playbackWindowGeneration_; // Invalidate callbacks BEFORE Close can reenter the UI owner.
-        playbackPanel_ = nullptr; playbackStatus_ = nullptr; playbackButton_ = nullptr;
-        playbackTime_ = nullptr; playbackSeek_ = nullptr;
-        if (closing) closing.Close();
+    void cancelLocalAudioExport() noexcept {
+        audioExportDialogCompleted_ = false;
+        if (audioExportPanel_) {
+            try { audioExportPanel_->close(); } catch (...) {}
+            audioExportPanel_.reset();
+        }
+        pendingAudioExportName_.clear();
+        if (pendingAudioExportId_ && capture_) {
+            try { capture_->cancelAudioExport(*pendingAudioExportId_); } catch (...) {}
+            try { capture_->clearAudioExportObservation(*pendingAudioExportId_); } catch (...) {}
+        }
+        pendingAudioExportId_.reset();
     }
 
-    void cancelLocalPlayback() {
-        pendingPlayback_.reset(); playbackRequest_.reset(); playbackAuthorized_ = false;
-        if (capture_) capture_->closeLocalPlayback(); // Cancellation never proves worker/native drain.
-        dismissPlaybackWindow();
-    }
-
-    void showLocalPlayback(std::uint64_t generation) {
-        playbackWindow_ = Window();
-        playbackWindow_.Title(L"Локальная запись");
-        applyWindowIcon(playbackWindow_);
-        playbackPanel_ = StackPanel();
-        playbackPanel_.Padding(Thickness{16, 8, 16, 8}); playbackPanel_.Spacing(4);
-        playbackPanel_.Background(themeBrush(L"GrafBackgroundBrush"));
-        playbackPanel_.RequestedTheme(shellIsDark_ ? ElementTheme::Dark : ElementTheme::Light);
-        playbackStatus_ = TextBlock(); styleText(playbackStatus_, 12);
-        playbackStatus_.TextWrapping(TextWrapping::Wrap);
-        winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetLiveSetting(playbackStatus_,
-            winrt::Microsoft::UI::Xaml::Automation::Peers::AutomationLiveSetting::Polite);
-        playbackStatus_.Text(L"Проверяем локальную запись…");
-        playbackPanel_.Children().Append(playbackStatus_);
-        auto transport = StackPanel(); transport.Orientation(Orientation::Horizontal); transport.Spacing(12);
-        playbackButton_ = styledButton(L"Воспроизвести"); playbackButton_.IsEnabled(false);
-        setAccessible(playbackButton_, L"Воспроизвести локальную запись");
-        playbackButton_.Click([this, generation](auto const&, auto const&) {
-            if (generation != playbackWindowGeneration_ || !playbackRequest_ || pendingPlayback_) return;
-            if (!playbackDocumentCurrent(playbackRequest_->request, playbackRequest_->epoch)) { cancelLocalPlayback(); return; }
-            const auto state = capture_->localPlaybackObservation();
-            if (!state.present || state.documentGeneration != playbackRequest_->request.documentGeneration) return;
-            if (state.terminal && FAILED(state.media.error)) {
-                pendingPlayback_ = *playbackRequest_;
-                pollLocalPlayback();
-                return;
-            }
-            if (state.terminal || !state.media.ready || FAILED(state.media.error)) return;
-            if (state.media.ended) (void)capture_->seekLocalPlayback(0);
-            (void)capture_->pauseLocalPlayback(state.media.ended ? false : !state.media.paused);
-        });
-        transport.Children().Append(playbackButton_);
-        playbackTime_ = TextBlock(); styleText(playbackTime_, 12);
-        playbackTime_.VerticalAlignment(VerticalAlignment::Center);
-        transport.Children().Append(playbackTime_); playbackPanel_.Children().Append(transport);
-        playbackSeek_ = Slider(); playbackSeek_.Minimum(0); playbackSeek_.Maximum(1); playbackSeek_.IsEnabled(false);
-        setAccessible(playbackSeek_, L"Позиция воспроизведения", L"Используйте клавиши со стрелками для перемотки.");
-        playbackSeek_.ValueChanged([this, generation](auto const&, auto const& args) {
-            if (generation != playbackWindowGeneration_ || updatingPlaybackSeek_ || !playbackRequest_ || pendingPlayback_) return;
-            if (!playbackDocumentCurrent(playbackRequest_->request, playbackRequest_->epoch)) { cancelLocalPlayback(); return; }
-            (void)capture_->seekLocalPlayback(args.NewValue());
-        });
-        playbackPanel_.Children().Append(playbackSeek_);
-        playbackPanel_.KeyDown([this, generation](auto const&, auto const& args) {
-            if (generation != playbackWindowGeneration_ || args.Key() != winrt::Windows::System::VirtualKey::Escape) return;
-            args.Handled(true);
-            cancelLocalPlayback();
-        });
-        auto scroll = ScrollViewer();
-        scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);
-        scroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled);
-        scroll.BringIntoViewOnFocusChange(true);
-        scroll.Content(playbackPanel_);
-        playbackWindow_.Content(scroll);
-        auto presenter = playbackWindow_.AppWindow().Presenter().try_as<winrt::Microsoft::UI::Windowing::OverlappedPresenter>();
-        if (presenter) { presenter.IsResizable(false); presenter.IsMaximizable(false); presenter.IsMinimizable(false); }
-        playbackWindow_.Closed([this, generation](auto const&, auto const&) {
-            if (generation != playbackWindowGeneration_) return;
-            playbackWindow_ = nullptr; // Already closed; do not call Close again from its own callback.
-            cancelLocalPlayback(); // Native work stays owned until its actual terminal observation.
-        });
-        const auto window = playbackWindow_;
-        window.Activate();
-        if (generation != playbackWindowGeneration_ || window != playbackWindow_) return;
-        applyWindowChrome(nativeWindowHandle(window), shellIsDark_);
-        // Mac's 540x120 is CONTENT, not outer chrome. Account for Windows' DPI-scaled frame.
-        const auto handle = nativeWindowHandle(window);
-        const auto dpi = GetDpiForWindow(handle);
-        if (!handle || !dpi) throw winrt::hresult_error(E_FAIL);
-        RECT frame{0, 0, MulDiv(540, static_cast<int>(dpi), 96), MulDiv(120, static_cast<int>(dpi), 96)};
-        if (!AdjustWindowRectExForDpi(&frame, static_cast<DWORD>(GetWindowLongPtrW(handle, GWL_STYLE)), FALSE,
-            static_cast<DWORD>(GetWindowLongPtrW(handle, GWL_EXSTYLE)), dpi)) throw winrt::hresult_error(HRESULT_FROM_WIN32(GetLastError()));
-        resizeWindowLogical(window, MulDiv(frame.right - frame.left, 96, static_cast<int>(dpi)),
-            MulDiv(frame.bottom - frame.top, 96, static_cast<int>(dpi)), true);
-    }
-
-    void pollLocalPlayback() {
-        if (!capture_) return;
-        if (pendingPlayback_ && !playbackDocumentCurrent(pendingPlayback_->request, pendingPlayback_->epoch)) {
-            cancelLocalPlayback(); return;
+    void pollLocalAudioExport() {
+        if (audioExportDialogCompleted_) {
+            audioExportDialogCompleted_ = false;
+            audioExportPanel_.reset();
         }
-        if (!pendingPlayback_ && playbackRequest_ && !playbackDocumentCurrent(playbackRequest_->request, playbackRequest_->epoch)) {
-            cancelLocalPlayback(); return;
+        if (!capture_ || !pendingAudioExportId_) return;
+        const auto obs = capture_->audioExportObservation();
+        if (obs.id != *pendingAudioExportId_ ||
+            obs.status == graf::windows::NativeCapture::AudioExportStatus::idle ||
+            obs.status == graf::windows::NativeCapture::AudioExportStatus::inProgress) return;
+        capture_->clearAudioExportObservation(obs.id);
+        pendingAudioExportId_.reset();
+        const auto savedName = std::move(pendingAudioExportName_);
+        pendingAudioExportName_.clear();
+        switch (obs.status) {
+        case graf::windows::NativeCapture::AudioExportStatus::saved:
+            localActionNotice_ = savedName.empty()
+                ? L"Аудиофайл сохранён."
+                : L"Аудиофайл сохранён: " + savedName;
+            break;
+        case graf::windows::NativeCapture::AudioExportStatus::invalidPackage:
+            localActionNotice_ = L"Локальный аудиофайл повреждён или не может быть извлечён.";
+            break;
+        case graf::windows::NativeCapture::AudioExportStatus::nameConflict:
+            localActionNotice_ = L"Файл с таким именем уже существует. Выберите другое имя или папку.";
+            break;
+        case graf::windows::NativeCapture::AudioExportStatus::unavailableLocation:
+            localActionNotice_ = L"Выбранная папка недоступна для записи. Выберите другую папку.";
+            break;
+        case graf::windows::NativeCapture::AudioExportStatus::cancelled:
+            break;
+        default:
+            localActionNotice_ = L"Не удалось сохранить аудиофайл. Попробуйте ещё раз.";
+            break;
         }
-        const auto state = capture_->localPlaybackObservation();
-        if (pendingPlayback_ && (!state.present || state.terminal)) {
-            dismissPlaybackWindow(); // Each new operation gets a fresh native-window callback generation.
-            auto next = std::move(*pendingPlayback_); pendingPlayback_.reset();
-            playbackRequest_.reset(); playbackAuthorized_ = false;
-            if (!capture_->openLocalPlayback(next.request.id, next.request.documentGeneration)) {
-                localActionNotice_ = L"Запись сейчас недоступна или занята отправкой. Повторите открытие позже.";
-                cancelLocalPlayback(); return; // No endless retry of a rejected request.
-            }
-            playbackRequest_ = std::move(next);
-            const auto generation = ++playbackWindowGeneration_;
-            try { showLocalPlayback(generation); } catch (...) {
-                if (generation == playbackWindowGeneration_) cancelLocalPlayback();
-            }
-            return; // The next poll checks the document again before authorizing playback.
-        }
-        if (!playbackRequest_) return;
-        if (!state.present || state.documentGeneration != playbackRequest_->request.documentGeneration) {
-            cancelLocalPlayback(); return;
-        }
-        if (!pendingPlayback_ && !state.terminal && SUCCEEDED(state.media.error) && state.media.ready && !playbackAuthorized_) {
-            playbackAuthorized_ = capture_->authorizeLocalPlayback(state.documentGeneration);
-            if (!playbackAuthorized_) { cancelLocalPlayback(); return; }
-        }
-        if (!playbackWindow_) return;
-        const bool usable = !pendingPlayback_ && !state.preparing && !state.terminal && SUCCEEDED(state.media.error) && state.media.ready;
-        const bool retry = !pendingPlayback_ && state.terminal && FAILED(state.media.error);
-        playbackStatus_.Text(pendingPlayback_ ? L"Закрываем предыдущую запись…" : FAILED(state.media.error) ?
-            (retry ? L"Запись недоступна или занята. Нажмите «Повторить», чтобы попробовать снова." :
-                L"Запись недоступна или занята. Завершаем воспроизведение…") : state.terminal ?
-            L"Воспроизведение завершено." : state.preparing || !state.media.ready ? L"Проверяем локальную запись…" :
-            state.media.ended ? L"Запись закончилась" : state.media.paused ? L"Пауза" : L"Воспроизведение");
-        setAccessible(playbackStatus_, std::wstring(playbackStatus_.Text().c_str()));
-        playbackButton_.IsEnabled(usable || retry);
-        const bool play = state.media.paused || state.media.ended;
-        playbackButton_.Content(box_value(retry ? L"Повторить" : play ? L"Воспроизвести" : L"Пауза"));
-        setAccessible(playbackButton_, retry ? L"Повторить открытие локальной записи" :
-            play ? L"Воспроизвести локальную запись" : L"Приостановить воспроизведение");
-        playbackSeek_.IsEnabled(usable);
-        const auto time = [](double seconds) {
-            const auto whole = static_cast<std::uint64_t>(std::max(0.0, seconds));
-            const auto minutes = whole / 60, remainder = whole % 60;
-            return std::to_wstring(minutes) + L":" + (remainder < 10 ? L"0" : L"") + std::to_wstring(remainder);
-        };
-        playbackTime_.Text(time(state.media.positionSeconds) + L" / " + time(state.media.durationSeconds));
-        updatingPlaybackSeek_ = true;
-        playbackSeek_.Maximum(std::max(1.0, state.media.durationSeconds));
-        playbackSeek_.Value(state.media.positionSeconds);
-        updatingPlaybackSeek_ = false;
     }
 
     void handleLocalRecording(const graf::windows::WebView2Host::LocalRecordingRequest& request) {
         const auto& action = request.action;
         const auto& id = request.id;
         if (!capture_ || shuttingDown_ || exitRequested_) return;
-        if (action == "open") {
+        if (action == "save") {
             const auto epoch = capture_->authGeneration();
-            if (!playbackDocumentCurrent(request, epoch) || !cabinet_->webView().localRecordingActionAllowed(action, id)) return;
-            pendingPlayback_ = PlaybackRequest{request, epoch}; // One bounded latest replacement, no native references.
-            capture_->closeLocalPlayback();
-            pollLocalPlayback();
+            if (!playbackDocumentCurrent(request, epoch) || pendingAudioExportId_ || audioExportPanel_ ||
+                !cabinet_->webView().localRecordingActionAllowed(action, id)) return;
+            const auto observation = capture_->localObservation();
+            if (!observation.complete || !observation.value) {
+                localActionNotice_ = capture_->custodySummary();
+                return;
+            }
+            const auto& rows = observation.value->items();
+            const auto row = std::find_if(rows.begin(), rows.end(),
+                [&](const auto& value) { return std::string_view(value.localRecordingId) == id; });
+            if (row == rows.end()) return;
+            const auto rowIndex = static_cast<std::size_t>(row - rows.begin());
+            std::string suggestedUtf8 = "meeting-review.m4a";
+            if (observation.timings && rowIndex < observation.timings->rows.size() &&
+                observation.timings->rows[rowIndex] && observation.timings->rows[rowIndex]->fileStemLength > 0) {
+                suggestedUtf8 = std::string(observation.timings->rows[rowIndex]->fileStemView()) + ".m4a";
+            }
+            const int wideLen = MultiByteToWideChar(CP_UTF8, 0, suggestedUtf8.data(),
+                static_cast<int>(suggestedUtf8.size()), nullptr, 0);
+            std::wstring suggestedWide = L"meeting-review.m4a";
+            if (wideLen > 0) {
+                suggestedWide.assign(static_cast<std::size_t>(wideLen), L'\0');
+                (void)MultiByteToWideChar(CP_UTF8, 0, suggestedUtf8.data(),
+                    static_cast<int>(suggestedUtf8.size()), suggestedWide.data(), wideLen);
+            }
+            const auto snapshot = observation.value;
+            const auto targetId = id;
+            audioExportPanel_ = graf::windows::ExportSavePanel::open(mainWindowHandle_, suggestedWide,
+                [this, request, epoch, snapshot, targetId](std::optional<std::wstring> pickedPath, bool cancelledByUser) {
+                    audioExportDialogCompleted_ = true;
+                    if (!pickedPath) {
+                        if (!cancelledByUser) localActionNotice_ = L"Не удалось выбрать путь для сохранения аудио.";
+                        return;
+                    }
+                    if (!playbackDocumentCurrent(request, epoch) || pendingAudioExportId_ ||
+                        !cabinet_->webView().localRecordingActionAllowed("save", targetId)) {
+                        localActionNotice_ = L"Состояние записи изменилось. Повторите сохранение.";
+                        return;
+                    }
+                    const std::filesystem::path dest(*pickedPath);
+                    pendingAudioExportName_ = dest.filename().wstring();
+                    pendingAudioExportId_ = capture_->requestProtectedAudioExport(snapshot, targetId, epoch, dest);
+                    if (pendingAudioExportId_) {
+                        localActionNotice_ = L"Сохраняем аудиофайл…";
+                    } else {
+                        pendingAudioExportName_.clear();
+                        localActionNotice_ = L"Запись недоступна или занята отправкой. Повторите позже.";
+                    }
+                });
+            if (!audioExportPanel_) {
+                localActionNotice_ = L"Не удалось открыть диалог сохранения файла.";
+            }
             return;
         }
         if (action == "send") {
@@ -1655,8 +1602,8 @@ private:
                 !cabinet_->webView().localRecordingActionAllowed(action, id)) return;
             const auto observation = capture_->localObservation();
             if (!observation.complete || !observation.value) { localActionNotice_ = capture_->custodySummary(); return; }
-            if (capture_->uploadsBusy() || capture_->indicator().visible) {
-                localActionNotice_ = L"Дождитесь завершения записи или отправки, затем удалите локальную копию.";
+            if (capture_->uploadsBusy() || capture_->indicator().visible || pendingAudioExportId_ || audioExportPanel_) {
+                localActionNotice_ = L"Дождитесь завершения записи, отправки или сохранения аудио, затем удалите локальную копию.";
                 return;
             }
             confirmLocalAction(L"Удалить локальную копию?",
@@ -2689,7 +2636,7 @@ private:
 
     void syncUpdateAdmission() noexcept {
         if (capture_) capture_->setUpdateAdmissionBlocked(appUpdate_.blocksNewWork());
-        if (appUpdate_.blocksNewWork()) { try { cancelLocalPlayback(); } catch (...) {} }
+        if (appUpdate_.blocksNewWork()) { try { cancelLocalAudioExport(); } catch (...) {} }
     }
 
     [[nodiscard]] bool readyForUpdate() const noexcept {
@@ -2870,7 +2817,7 @@ private:
         flushMainWindowPlacement();
         exitRequested_ = true;
         cancelPendingSharedActivation(true);
-        cancelLocalPlayback();
+        cancelLocalAudioExport();
         cancelCalendarJoin();
         resetSummarySync();
         automaticPolicy_.cancel();
@@ -3306,6 +3253,7 @@ private:
     [[nodiscard]] bool selectedLocalRemovalAllowed(const ProblemTarget& target, std::uint64_t revision,
         std::string_view localId, const std::shared_ptr<const graf::windows::ProtectedUploadQueueValue>& snapshot) const {
         if (!nativeLocalRemovalContextCurrent(target, revision) || !selectedRecording_ || pendingLocalRemoval_ ||
+            pendingAudioExportId_ || audioExportPanel_ ||
             selectedRecording_->sessionId != target.sessionId || selectedRecording_->incidentId != target.incidentId ||
             capture_->uploadsBusy() || capture_->indicator().visible || localId.empty() || !snapshot) return false;
         const auto observation = capture_->localObservation();
@@ -4197,7 +4145,7 @@ private:
         pollLocalRecordingRemoval();
         pollDeletionSelection();
         updateLocalRecordings();
-        pollLocalPlayback();
+        pollLocalAudioExport();
         if (now - lastReadinessCheck_ >= 2000) {
             capture_->refreshReadiness();
             lastReadinessCheck_ = now;
@@ -4453,11 +4401,6 @@ private:
     std::string selectedRecordingDisplayKey_;
     std::string selectedLocalRecordingId_;
     Window settingsWindow_{nullptr};
-    struct PlaybackRequest {
-        graf::windows::WebView2Host::LocalRecordingRequest request;
-        std::uint64_t epoch = 0;
-    };
-    std::optional<PlaybackRequest> pendingPlayback_, playbackRequest_;
     struct PendingLocalAction {
         std::variant<graf::windows::WebView2Host::LocalRecordingRequest, ProblemTarget> source;
         std::uint64_t epoch = 0, ticket = 0;
@@ -4465,13 +4408,10 @@ private:
     };
     static_assert(std::is_nothrow_move_constructible_v<PendingLocalAction> && std::is_nothrow_move_assignable_v<PendingLocalAction>);
     std::optional<PendingLocalAction> pendingManualSend_, pendingLocalRemoval_;
-    Window playbackWindow_{nullptr};
-    StackPanel playbackPanel_{nullptr};
-    TextBlock playbackStatus_{nullptr}, playbackTime_{nullptr};
-    Button playbackButton_{nullptr};
-    Slider playbackSeek_{nullptr};
-    std::uint64_t playbackWindowGeneration_ = 0;
-    bool playbackAuthorized_ = false, updatingPlaybackSeek_ = false;
+    std::unique_ptr<graf::windows::ExportSavePanel> audioExportPanel_;
+    std::optional<std::uint64_t> pendingAudioExportId_;
+    std::wstring pendingAudioExportName_;
+    bool audioExportDialogCompleted_ = false;
     DispatcherQueueTimer stateTimer_{nullptr};
     DispatcherQueueTimer placementTimer_{nullptr};
     winrt::Microsoft::UI::Windowing::AppWindow placementAppWindow_{nullptr};

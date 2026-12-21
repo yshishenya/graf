@@ -1102,13 +1102,15 @@ bool ProtectedUploadQueueValue::planLocalRemoval(std::size_t index, std::string_
 }
 
 bool ProtectedUploadQueueValue::canManualSend(std::size_t index, std::string_view user,
-    std::string_view workspace, bool confirmUnowned) const noexcept {
+    std::string_view workspace, bool confirmUnowned, bool allowPreparedPlayable) const noexcept {
     if (index >= items_.size() || !DesktopApiClient::accountId(user) || !DesktopApiClient::accountId(workspace)) return false;
     const auto& row = items_[index];
     if (deletionBlocks(row) || uploadAccessBlocks(row)) return false;
     const bool unowned = row.ownerUserId.empty() && row.ownerWorkspaceId.empty();
     return unowned ? (confirmUnowned && isPreparedUnownedRecording(row)) :
-        (retryableStatus(row) && std::string_view(row.ownerUserId) == user && std::string_view(row.ownerWorkspaceId) == workspace);
+        ((retryableStatus(row) || (allowPreparedPlayable && row.status == UploadQueueStatus::quarantined &&
+            row.safeReason == "capture_prepared" && isPreparedOwnedRecording(row))) &&
+         std::string_view(row.ownerUserId) == user && std::string_view(row.ownerWorkspaceId) == workspace);
 }
 
 bool ProtectedUploadQueueValue::canInspectLocalCache(std::size_t index, std::string_view user,
@@ -1122,10 +1124,11 @@ bool ProtectedUploadQueueValue::canInspectLocalCache(std::size_t index, std::str
 }
 
 bool ProtectedUploadQueueValue::prepareManualSend(std::size_t index, std::string_view user,
-    std::string_view workspace, bool confirmUnowned, std::uint64_t now, const std::atomic<bool>* cancellation) {
+    std::string_view workspace, bool confirmUnowned, std::uint64_t now, const std::atomic<bool>* cancellation,
+    bool allowPreparedPlayable) {
     if (!cancellation) return false;
     json_detail::checkCancellation(cancellation);
-    if (!canManualSend(index, user, workspace, confirmUnowned)) return false;
+    if (!canManualSend(index, user, workspace, confirmUnowned, allowPreparedPlayable)) return false;
     auto& row = items_[index];
     if (now < row.updatedAtMs || now < updatedAtMs_) return false;
     if (row.ownerUserId.empty()) { row.ownerUserId = user; row.ownerWorkspaceId = workspace; }

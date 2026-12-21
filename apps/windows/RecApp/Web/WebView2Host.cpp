@@ -2029,6 +2029,7 @@ CustodyString WebView2Host::protectedLocalRecordingsMessage() const {
         if (timings && timings->rows[index]) {
             const auto& timing = *timings->rows[index];
             playableDegraded = timing.playableDegraded;
+            if (timing.fileStemLength) field(",\"fileStem\":", timing.fileStemView());
             const auto startedAt = DesktopApiClient::formatUtcInstant<CustodyString>(timing.startedAtMs);
             if (!startedAt.empty()) {
                 field(",\"startedAt\":", startedAt);
@@ -2045,13 +2046,15 @@ CustodyString WebView2Host::protectedLocalRecordingsMessage() const {
             }
             if (sessionSeconds) number(",\"sessionDurationSeconds\":", *sessionSeconds);
         }
-        const bool canOpen = current && protectedLocalOpenAllowed(item);
-        const bool showsPartialDuration = playableDegraded && canOpen &&
+        const bool canSave = current && protectedLocalSaveAllowed(item);
+        const bool showsPartialDuration = playableDegraded && canSave &&
             durationSeconds.has_value() && sessionSeconds.has_value() &&
             *durationSeconds < *sessionSeconds;
-        append(",\"canOpen\":"); append(canOpen ? "true" : "false");
-        append(",\"canSend\":"); append(localNetworkAccountCurrent() && protectedLocalComplete_ &&
-            value->canManualSend(index, localAccount_.user, localAccount_.workspace, claimable) ? "true" : "false");
+        const bool canSend = localNetworkAccountCurrent() && protectedLocalComplete_ &&
+            (value->canManualSend(index, localAccount_.user, localAccount_.workspace, claimable) ||
+             protectedLocalPreparedSendAllowed(index));
+        append(",\"canSave\":"); append(canSave ? "true" : "false");
+        append(",\"canSend\":"); append(canSend ? "true" : "false");
         append(",\"canDelete\":"); append(protectedLocalComplete_ &&
             localNetworkAccountCurrent() && value->canLocalRemoval(index, localAccount_.user, localAccount_.workspace) ? "true" : "false");
         append(",\"showsPartialDuration\":"); append(showsPartialDuration ? "true" : "false");
@@ -2102,7 +2105,7 @@ void WebView2Host::applyLocalPackageTiming(WebViewLocalRecordingRow& row, std::u
     // "Saved X of Y" is a claim about a fault: it is true only for an
     // interrupted recording whose confirmed prefix survived, is playable, and is
     // shorter than the session it came from.
-    row.showsPartialDuration = captureInterrupted && row.canOpen &&
+    row.showsPartialDuration = captureInterrupted && row.canSave &&
         row.durationSeconds.has_value() && row.sessionDurationSeconds.has_value() &&
         *row.durationSeconds < *row.sessionDurationSeconds;
 }
@@ -2162,7 +2165,7 @@ bool WebView2Host::localPlaybackDocumentCurrent(std::uint64_t generation, std::s
         localAccount_.authGeneration == localDocumentAccount_.authGeneration;
 } catch (...) { return false; }
 
-bool WebView2Host::protectedLocalOpenAllowed(const ProtectedUploadQueueValue::Item& item) const noexcept {
+bool WebView2Host::protectedLocalSaveAllowed(const ProtectedUploadQueueValue::Item& item) const noexcept {
     if (!protectedLocalActiveSession_.empty() && item.sessionId == protectedLocalActiveSession_) return false;
     if (!protectedLocalComplete_ || !protectedLocalValue_ || item.localRecordingId.empty() ||
         item.localRecordingId.size() > 300 || !protectedLocalContentAllowed(*protectedLocalValue_, item,
@@ -2184,25 +2187,35 @@ bool WebView2Host::protectedLocalClaimAllowed(std::size_t index) const noexcept 
         protectedLocalValue_->canManualSend(index, localAccount_.user, localAccount_.workspace, true);
 }
 
+bool WebView2Host::protectedLocalPreparedSendAllowed(std::size_t index) const noexcept {
+    return protectedLocalComplete_ && protectedLocalValue_ && index < protectedLocalValue_->items().size() &&
+        isPreparedOwnedRecording(protectedLocalValue_->items()[index]) &&
+        !requiresCalendarMatch(protectedLocalValue_->items()[index]) &&
+        protectedLocalTimings_ && protectedLocalTimings_->playableSendableDegraded(protectedLocalValue_, index) &&
+        protectedLocalValue_->canManualSend(index, localAccount_.user, localAccount_.workspace, false, true);
+}
+
 bool WebView2Host::localRecordingActionAllowed(std::string_view action, std::string_view id) const noexcept {
     if (runtimeState_ != WebRuntimeState::ready || id.empty() || id.size() > 300) return false;
+    if (action == "save" && !currentUrl_.empty() && policy_.evaluate(currentUrl_).kind == RouteKind::meetingDetail) return false;
     if (protectedLocalMode_) {
         if (!protectedLocalValue_ || !localPlaybackDocumentCurrent(documentGeneration_, documentNonce_)) return false;
         const auto& rows = protectedLocalValue_->items();
         const auto row = std::find_if(rows.begin(), rows.end(), [id](const auto& item) { return std::string_view(item.localRecordingId) == id; });
         if (row != rows.end() && !protectedLocalActiveSession_.empty() && row->sessionId == protectedLocalActiveSession_) return false;
-        return row != rows.end() && ((action == "open" && protectedLocalOpenAllowed(*row)) ||
+        const auto rowIndex = static_cast<std::size_t>(row - rows.begin());
+        return row != rows.end() && ((action == "save" && protectedLocalSaveAllowed(*row)) ||
             (action == "delete" && localNetworkAccountCurrent() && protectedLocalComplete_ &&
-                protectedLocalValue_->canLocalRemoval(
-                static_cast<std::size_t>(row - rows.begin()), localAccount_.user, localAccount_.workspace)) ||
-            (action == "send" && localNetworkAccountCurrent() && protectedLocalComplete_ && protectedLocalValue_->canManualSend(
-                static_cast<std::size_t>(row - rows.begin()), localAccount_.user, localAccount_.workspace,
-                protectedLocalClaimAllowed(static_cast<std::size_t>(row - rows.begin())))));
+                protectedLocalValue_->canLocalRemoval(rowIndex, localAccount_.user, localAccount_.workspace)) ||
+            (action == "send" && localNetworkAccountCurrent() && protectedLocalComplete_ &&
+                (protectedLocalValue_->canManualSend(rowIndex, localAccount_.user, localAccount_.workspace,
+                    protectedLocalClaimAllowed(rowIndex)) ||
+                 protectedLocalPreparedSendAllowed(rowIndex))));
     }
     const auto row = std::find_if(localRecordings_.begin(), localRecordings_.end(),
         [id](const auto& item) { return item.id == id; });
     return row != localRecordings_.end() &&
-        ((action == "open" && row->canOpen) || (action == "send" && row->canSend) ||
+        ((action == "save" && row->canSave) || (action == "send" && row->canSend) ||
          (action == "delete" && row->canDelete));
 }
 
@@ -3510,6 +3523,7 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                         if (payload.Size() != 2) return;
                         const auto action = utf8(payload.GetNamedString(L"action"));
                         const auto id = utf8(payload.GetNamedString(L"id"));
+                        if (action == "save" && policy_.evaluate(sourceUrl).kind == RouteKind::meetingDetail) return;
                         if (localRecordingActionAllowed(action, id) && localRecordingHandler_)
                             localRecordingHandler_({action, id, documentGeneration_, documentNonce_});
                     } else if (message->command == "delete_selection") {
@@ -3684,7 +3698,9 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                             if (item.sessionDurationSeconds.has_value())
                                 row.Insert(L"sessionDurationSeconds", JsonValue::CreateNumberValue(static_cast<double>(*item.sessionDurationSeconds)));
                             row.Insert(L"showsPartialDuration", JsonValue::CreateBooleanValue(item.showsPartialDuration));
-                            row.Insert(L"canOpen", JsonValue::CreateBooleanValue(item.canOpen));
+                            row.Insert(L"canSave", JsonValue::CreateBooleanValue(item.canSave));
+                            if (!item.fileStem.empty())
+                                row.Insert(L"fileStem", JsonValue::CreateStringValue(winrt::to_hstring(item.fileStem)));
                             row.Insert(L"canSend", JsonValue::CreateBooleanValue(item.canSend));
                             row.Insert(L"canDelete", JsonValue::CreateBooleanValue(item.canDelete));
                             row.Insert(L"uploadComplete", JsonValue::CreateBooleanValue(item.uploadComplete));

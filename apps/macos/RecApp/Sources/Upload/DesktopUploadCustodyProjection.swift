@@ -819,7 +819,7 @@ public enum DesktopUploadCustodyCopy {
         case "custody.needs_admin":
             return "Проверьте доступ к рабочему пространству или обратитесь к администратору."
         case "custody.cannot_send":
-            return "Локальная копия сохранена на этом Mac. Проверьте подключение и попробуйте позже."
+            return "Автоматическая отправка остановлена. Если аудио сохранилось, используйте «Сохранить аудио» или отправьте вручную."
         case "custody.retention_warning":
             if let deadline {
                 return "Локальная копия сохранена до \(UserTime.format(deadline, showZone: true, timeZone: timeZone)) по политике хранения."

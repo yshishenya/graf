@@ -757,7 +757,7 @@ async def test_nonempty_downgrade_refuses_without_losing_protection(operator_cas
     assert await source_snapshot(c) == before
     await bootstrap._bootstrap()
     async with c.owner.connect() as conn:
-        assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == "0121_meeting_detection_feedback"
+        assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == "0122_canonical_file_stem"
         assert await conn.scalar(text("SELECT bool_and(tgenabled='A') FROM pg_trigger WHERE tgname IN ('fair_use_review_guard','fair_use_audit_append','fair_use_audit_guard')")) is True
 
 
@@ -1032,11 +1032,12 @@ async def restrict_history_transaction(case):
         "0119_viral_summary_sharing",
         "0120_universal_meeting_catalog",
         "0121_meeting_detection_feedback",
+        "0122_canonical_file_stem",
     ],
 )
 async def test_fair_use_bootstrap_marker_repeat_controls(operator_case, operator_migrations, marker):
     c = operator_case
-    head = "0121_meeting_detection_feedback"
+    head = "0122_canonical_file_stem"
     if marker != head:
         await operator_migrations("downgrade", marker)
     for _ in range(2):
@@ -1059,6 +1060,7 @@ async def test_fair_use_bootstrap_marker_repeat_controls(operator_case, operator
         "0119_viral_summary_sharing",
         "0120_universal_meeting_catalog",
         "0121_meeting_detection_feedback",
+        "0122_canonical_file_stem",
     ],
 )
 async def test_fair_use_bootstrap_rejects_all_missing_descendant_protection(
@@ -1078,7 +1080,7 @@ async def test_fair_use_bootstrap_rejects_all_missing_descendant_protection(
             await conn.execute(text(sql))
     damaged = await history_catalog(c)
     with pytest.raises(RuntimeError, match="fair-use history schema is incomplete"):
-        if marker in {"0115_f200_strict_upload_journal", "0116_retention_scan_maintenance", "0117_storage_cancel_history", "0118_drop_github_support_legacy", "0119_viral_summary_sharing", "0120_universal_meeting_catalog", "0121_meeting_detection_feedback"}:
+        if marker in {"0115_f200_strict_upload_journal", "0116_retention_scan_maintenance", "0117_storage_cancel_history", "0118_drop_github_support_legacy", "0119_viral_summary_sharing", "0120_universal_meeting_catalog", "0121_meeting_detection_feedback", "0122_canonical_file_stem"}:
             await bootstrap._bootstrap()
         else:
             await restrict_history_transaction(c)

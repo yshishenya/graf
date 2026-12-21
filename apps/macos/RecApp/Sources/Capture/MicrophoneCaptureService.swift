@@ -13,6 +13,11 @@ import AudioToolbox
 import CoreAudio
 #endif
 
+public extension Notification.Name {
+    static let twoBrainRecMicrophoneCaptureDegraded = Notification.Name("twoBrainRecMicrophoneCaptureDegraded")
+    static let twoBrainRecMicrophoneDefaultRouteRebound = Notification.Name("twoBrainRecMicrophoneDefaultRouteRebound")
+}
+
 public protocol MicrophonePermissionAuthorizing: Sendable {
     func currentPermissionState() -> CapturePermissionState
     func requestPermission() async -> CapturePermissionState
@@ -32,7 +37,10 @@ public enum RecordingMicrophoneSampleSourceError: Error {
 
 public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSampleSource, @unchecked Sendable {
     public let inputDeviceId: String?
+    public let selectionMode: RecordingMicrophoneSelectionMode
     public let followsSystemDefault: Bool
+    public var followsSystemDefaultInput: Bool { followsSystemDefault || fallbackToDefaultActive }
+    public var muteTargetDeviceId: String? { effectiveDeviceUIDForMute }
     public var onMicrophoneRouteChanged: (@Sendable (_ deviceName: String?) -> Void)?
     public var onMicrophoneUnavailable: (@Sendable () -> Void)?
 
@@ -40,6 +48,7 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
     private static let maxRebindAttempts = 6
     private static let rebindRetryDelayMs = 250
     private let bufferedSource: BufferedLocalRecordingSampleSource
+    private let onTerminalRuntimeFailure: (@Sendable () -> Void)?
     private let stateLock = NSLock()
     private var routeGeneration = RecordingAudioRouteGeneration.next()
     private var lastPresentationTime: RecordingAudioPresentationTimestamp?
@@ -62,11 +71,17 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
     public init(
         bufferCapacity: Int = 48_000 * 30,
         inputDeviceId: String? = nil,
-        followsSystemDefault: Bool = false
+        followsSystemDefault: Bool = false,
+        selectionMode: RecordingMicrophoneSelectionMode? = nil,
+        onTerminalRuntimeFailure: (@Sendable () -> Void)? = nil
     ) {
-        let normalizedInputDeviceId = inputDeviceId?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.inputDeviceId = normalizedInputDeviceId?.isEmpty == true ? nil : normalizedInputDeviceId
-        self.followsSystemDefault = followsSystemDefault || (normalizedInputDeviceId?.isEmpty ?? true)
+        let sanitizedInputDeviceId = Self.normalizeInputDeviceId(inputDeviceId)
+        self.inputDeviceId = sanitizedInputDeviceId
+        let resolvesDefault = followsSystemDefault || selectionMode == .macOSDefaultFallback || (sanitizedInputDeviceId == nil)
+        self.followsSystemDefault = resolvesDefault
+        self.selectionMode = selectionMode ?? (resolvesDefault ? .macOSDefaultFallback : .userSelected)
+        self.activeDeviceUID = sanitizedInputDeviceId
+        self.onTerminalRuntimeFailure = onTerminalRuntimeFailure
         self.bufferedSource = BufferedLocalRecordingSampleSource(
             capacity: bufferCapacity,
             channelCount: 1
@@ -74,6 +89,11 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
         #if canImport(AVFoundation) && canImport(CoreMedia) && canImport(AudioToolbox)
         captureQueue.setSpecific(key: Self.captureQueueKey, value: 1)
         #endif
+    }
+
+    private static func normalizeInputDeviceId(_ inputDeviceId: String?) -> String? {
+        let normalizedInputDeviceId = inputDeviceId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return normalizedInputDeviceId?.isEmpty == true ? nil : normalizedInputDeviceId
     }
 
     deinit {
@@ -180,6 +200,9 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
             discontinuity: discontinuity,
             routeGeneration: generation
         ))
+        if discontinuity == .sourceStopped {
+            onTerminalRuntimeFailure?()
+        }
     }
 
     #if canImport(AVFoundation) && canImport(CoreMedia) && canImport(AudioToolbox)
@@ -239,7 +262,7 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
         self.session = session
         self.audioOutput = output
         self.captureDelegate = captureDelegate
-        self.activeDeviceUID = captureDevice.uniqueID
+        self.activeDeviceUID = Self.normalizeInputDeviceId(captureDevice.uniqueID)
         stateLock.unlock()
 
         final class WeakServiceBox: @unchecked Sendable {
@@ -385,15 +408,16 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
             if shouldFollowDefault {
                 installDefaultInputRouteListener()
             }
-            if let presentationTime {
-                bufferedSource.append(RecordingAudioBatch(
-                    samples: [],
-                    format: format,
-                    presentationTime: presentationTime,
-                    discontinuity: .routeChanged,
-                    routeGeneration: generation
-                ))
-            }
+            bufferedSource.append(RecordingAudioBatch(
+                samples: [],
+                format: format,
+                presentationTime: presentationTime ?? RecordingAudioPresentationTimestamp(
+                    seconds: ProcessInfo.processInfo.systemUptime,
+                    clockDomain: .hostTime
+                ),
+                discontinuity: .routeChanged,
+                routeGeneration: generation
+            ))
             onMicrophoneRouteChanged?(replacement.localizedName)
         } catch {
             scheduleRebindRetryOrFail(attempt: attempt, generation: expectedGeneration)
@@ -414,6 +438,31 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
         }
         recordRuntimeFailure(.sourceStopped)
         onMicrophoneUnavailable?()
+    }
+
+    internal func completeDefaultRouteRebind(reboundDeviceId: String?, displayName: String? = nil) {
+        let normalizedId = Self.normalizeInputDeviceId(reboundDeviceId)
+        stateLock.lock()
+        activeDeviceUID = normalizedId
+        if let normalizedId, normalizedId != inputDeviceId {
+            fallbackToDefaultActive = true
+        }
+        routeGeneration = RecordingAudioRouteGeneration.next()
+        let generation = routeGeneration
+        let presentationTime = lastPresentationTime
+        let format = lastFormat ?? RecordingAudioFormat(sampleRate: 48_000, channelCount: 1)
+        stateLock.unlock()
+        bufferedSource.append(RecordingAudioBatch(
+            samples: [],
+            format: format,
+            presentationTime: presentationTime ?? RecordingAudioPresentationTimestamp(
+                seconds: ProcessInfo.processInfo.systemUptime,
+                clockDomain: .hostTime
+            ),
+            discontinuity: .routeChanged,
+            routeGeneration: generation
+        ))
+        onMicrophoneRouteChanged?(displayName ?? normalizedId)
     }
 
     private func stopCaptureSession() {
@@ -827,21 +876,28 @@ public final class MicrophoneCaptureService: @unchecked Sendable {
     }
 
     public func makeAppOwnedMicrophoneSampleSource(
-        for selection: RecordingMicrophoneSelection
+        for selection: RecordingMicrophoneSelection,
+        onTerminalRuntimeFailure: (@Sendable () -> Void)? = nil
     ) throws -> AppOwnedMicrophoneSampleSource {
         guard selection.isAccepted else {
             throw RecordingMicrophoneSampleSourceError.selectionNotAccepted
         }
         return AppOwnedMicrophoneSampleSource(
             inputDeviceId: selection.inputDeviceId,
-            followsSystemDefault: selection.mode == .macOSDefaultFallback
+            followsSystemDefault: selection.mode == .macOSDefaultFallback,
+            selectionMode: selection.mode,
+            onTerminalRuntimeFailure: onTerminalRuntimeFailure
         )
     }
 
     public func startAppOwnedMicrophoneSampleSource(
-        for selection: RecordingMicrophoneSelection
+        for selection: RecordingMicrophoneSelection,
+        onTerminalRuntimeFailure: (@Sendable () -> Void)? = nil
     ) throws -> AppOwnedMicrophoneSampleSource {
-        let source = try makeAppOwnedMicrophoneSampleSource(for: selection)
+        let source = try makeAppOwnedMicrophoneSampleSource(
+            for: selection,
+            onTerminalRuntimeFailure: onTerminalRuntimeFailure
+        )
         try source.start()
         return source
     }

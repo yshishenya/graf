@@ -287,7 +287,7 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
         let meeting = "00000000-0000-0000-0000-000000000262"
         let rows = try JSONDecoder().decode([EmbeddedCabinetLocalRecordingRow].self, from: Data("""
         [{"id":"known","meetingId":"\(meeting)","title":"Synthetic","startedAt":0,"durationSeconds":1,
-          "sessionDurationSeconds":1,"status":"Synthetic","canOpen":true,"showsPartialDuration":false,
+          "sessionDurationSeconds":1,"status":"Synthetic","canSave":true,"showsPartialDuration":false,
           "canSend":false,"canDelete":true,"uploadComplete":true,"localDeletionPending":false,"deletionIsLocalOnly":false}]
         """.utf8))
         let policy = DesktopCabinetRoutePolicy(baseURL: URL(string: "https://graf.invalid")!)
@@ -403,10 +403,10 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
             transportRole: .playback, fileName: "meeting-review.m4a", present: true,
             byteCount: Int64(bytes.count), sha256: nil, durationSeconds: 1
         )]
-        XCTAssertTrue(DesktopUploadQueueService.canProjectLocalPlayback(item: item, recordingsRootURL: root))
+        XCTAssertTrue(DesktopUploadQueueService.canProjectLocalAudioSave(item: item, recordingsRootURL: root))
         item.serverTruth.deletionState = "deleting"
         item.syncConflictState = .serverExpectedMetadataMismatch
-        XCTAssertFalse(DesktopUploadQueueService.canProjectLocalPlayback(item: item, recordingsRootURL: root))
+        XCTAssertFalse(DesktopUploadQueueService.canProjectLocalAudioSave(item: item, recordingsRootURL: root))
         XCTAssertTrue(EmbeddedCabinetLocalRecordingRow.rows(for: [item], recordingsRootURL: root).isEmpty)
     }
 
@@ -562,7 +562,7 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
         let operations = try service.requestDeletion(itemIDs: [item.id])
         XCTAssertEqual(operations.count, 1)
         XCTAssertTrue(try XCTUnwrap(service.loadItems().first).lifecycleBlocksContent)
-        XCTAssertThrowsError(try service.localPlaybackURL(itemId: item.id))
+        XCTAssertThrowsError(try service.localReviewAudioURL(itemId: item.id))
         XCTAssertEqual(try service.retry(itemId: item.id).state, .queued)
         let restarted = DesktopUploadQueueService(queueURL: file, recordingsRootURL: root, client: nil)
         restarted.setDeletionScope(scope)
@@ -615,7 +615,7 @@ final class RecordingDeletionLifecycleTests: XCTestCase {
         let rows = EmbeddedCabinetLocalRecordingRow.rows(for: saved, recordingsRootURL: root)
         XCTAssertEqual(rows.count, 1)
         XCTAssertTrue(rows[0].localDeletionPending)
-        XCTAssertFalse(rows[0].canOpen)
+        XCTAssertFalse(rows[0].canSave)
     }
 
     func testLegacyOwnershipIsUnavailableAndFutureQueueIsPreserved() throws {

@@ -46,7 +46,6 @@
     initPlayback();
     initSpeakerTimelineResize();
     initMeetingDetailAuthorizationRecovery();
-    renderDetailLocalPlayback();
     initPlaybackRecoveryPolling();
     initSpeakerNameForms();
     initContentExport();
@@ -123,7 +122,6 @@
   });
 
   document.body.addEventListener("htmx:afterSwap", (event) => {
-    renderDetailLocalPlayback();
     const target = event.detail?.target;
     const copyRoot = event.detail?.elt || target;
     if (copyRoot instanceof Element) applyPlatformCopy(copyRoot);

@@ -162,8 +162,10 @@ final class LocalRecordingWriterTests: XCTestCase {
         XCTAssertEqual(artifact.reviewAudioURL, directory.reviewAudioURL)
         XCTAssertEqual(
             Set(try FileManager.default.contentsOfDirectory(atPath: directory.directoryURL.path)),
-            Set(["meeting-transcription.wav", "meeting-review.m4a"])
+            Set([directory.transcriptionAudioURL.lastPathComponent, directory.reviewAudioURL.lastPathComponent])
         )
+        XCTAssertTrue(RecordingFileNaming.isSafeLocalBasename(directory.transcriptionAudioURL.lastPathComponent, expectedExtension: "wav"))
+        XCTAssertTrue(RecordingFileNaming.isSafeLocalBasename(directory.reviewAudioURL.lastPathComponent, expectedExtension: "m4a"))
 
         let header = try V5WAVHeader(url: directory.transcriptionAudioURL)
         XCTAssertEqual(header.audioFormat, 1)

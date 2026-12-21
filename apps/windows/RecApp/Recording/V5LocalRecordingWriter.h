@@ -46,6 +46,7 @@ struct V5WriterResult {
     int displayTimezoneOffsetMinutes = 0;
     std::string wavSha256{std::size_t{0}, '\0'};
     std::string playbackSha256{std::size_t{0}, '\0'};
+    std::string fileStem{std::size_t{0}, '\0'};
     ReasonCode captureFailure = ReasonCode::none;
     bool trustedPrefixRetained = false;
     // Durable discard intent, NOT physical removal or permission for an early
@@ -72,7 +73,8 @@ public:
     }
     [[nodiscard]] static CustodyFileResult<std::shared_ptr<V5LocalRecordingWriter>> open(
         std::shared_ptr<ProtectedCustodyStoreOwner>, std::string_view session,
-        std::shared_ptr<const std::atomic<bool>> cancellation);
+        std::shared_ptr<const std::atomic<bool>> cancellation,
+        std::string_view contextLabel = {});
     // Terminal cold recovery, not capture admission or normal/upload authority.
     // Verified reusable WAV/started AAC may continue; invalid/orphan metadata
     // remains a retained refusal, never a factory repair.
@@ -128,6 +130,7 @@ private:
     [[nodiscard]] bool commitState(CustodyPackagePhase, ReasonCode, bool shortIntent = false);
     [[nodiscard]] bool retainPrefix(ReasonCode,bool playable = false);
     [[nodiscard]] CustodyBytes manifestJson(bool capacityCheck = false) const;
+    void ensureFileStem(std::uint64_t wallMs) noexcept;
     void fail(V5WriterError, CustodyFileError, std::uint32_t = 0) noexcept;
     [[nodiscard]] static std::int16_t toPcm16(float value) noexcept;
 

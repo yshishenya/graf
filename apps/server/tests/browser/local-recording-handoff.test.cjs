@@ -51,7 +51,7 @@ const serverRow = (id, title = id) => `
     const base = {
       id: 'local-handoff', title: 'Новая встреча', startedAt: '2026-09-15T10:00:00Z',
       updatedAt: '2026-09-15T10:00:00Z', durationSeconds: 60, status: 'Отправляется',
-      canOpen: true, canSend: false, canDelete: true, uploadComplete: false,
+      canSave: true, canSend: false, canDelete: true, uploadComplete: false,
     };
     const publish = rows => page.evaluate(rows => window.GRAFLocalRecordings.update(rows), rows);
     const refreshCount = () => page.evaluate(() => window.handoffRefreshes.length);

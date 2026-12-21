@@ -386,7 +386,7 @@ public struct DiagnosticBundleService: Sendable {
             "role": .string(track.role.rawValue),
             "mediaScribeField": .string(track.mediaScribeField.rawValue),
             "status": .string(track.status.rawValue),
-            "fileName": .string(track.fileName),
+            "fileName": .string(track.role == .mixedMeetingAudio ? "canonical-media.wav" : "canonical-review.m4a"),
             "format": .string(track.format),
             "sampleRate": .double(track.sampleRate),
             "channelCount": .int(track.channelCount),

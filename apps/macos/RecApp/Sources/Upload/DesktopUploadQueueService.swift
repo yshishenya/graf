@@ -8,7 +8,7 @@ public enum DesktopUploadQueueServiceError: Error, CustomStringConvertible, Send
     case manifestMissing(URL)
     case packageNotFound(String)
     case localArtifactOutsideRecordingsRoot(String)
-    case localPlaybackUnavailable(String)
+    case localReviewAudioUnavailable(String)
     case localDeletionUnavailable(String)
 
     public var description: String {
@@ -21,8 +21,8 @@ public enum DesktopUploadQueueServiceError: Error, CustomStringConvertible, Send
             return "package_not_found:\(id)"
         case .localArtifactOutsideRecordingsRoot(let path):
             return "local_artifact_outside_recordings_root:\(URL(fileURLWithPath: path).lastPathComponent)"
-        case .localPlaybackUnavailable(let itemId):
-            return "local_playback_unavailable:\(itemId)"
+        case .localReviewAudioUnavailable(let itemId):
+            return "local_review_audio_unavailable:\(itemId)"
         case .localDeletionUnavailable(let itemId):
             return "local_deletion_unavailable:\(itemId)"
         }
@@ -124,6 +124,45 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         "canceled"
     ]
 
+    private final class AudioExportOperation: @unchecked Sendable {
+        enum State {
+            case pending
+            case revoked
+            case committing
+        }
+
+        let id = UUID()
+        let itemId: String
+        let scope: RecordingDeletionScope?
+        let scopeGeneration: Int
+        let sourceURL: URL
+        private let lock = NSLock()
+        private var state: State = .pending
+
+        init(itemId: String, scope: RecordingDeletionScope?, scopeGeneration: Int, sourceURL: URL) {
+            self.itemId = itemId
+            self.scope = scope
+            self.scopeGeneration = scopeGeneration
+            self.sourceURL = sourceURL
+        }
+
+        func revoke() {
+            lock.lock()
+            if state == .pending {
+                state = .revoked
+            }
+            lock.unlock()
+        }
+
+        func beginCommit() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard state == .pending else { return false }
+            state = .committing
+            return true
+        }
+    }
+
     private let queueURL: URL
     public let recordingsRootURL: URL
     private let policy: LocalBufferPolicy
@@ -131,6 +170,9 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
     private let client: DesktopUploadClientProtocol?
     private let clock: Clock
     private let queue = DispatchQueue(label: "pro.2brain.graf.desktop-upload-queue", qos: .utility)
+    private let exportLock = NSLock()
+    private var activeAudioExports: [UUID: AudioExportOperation] = [:]
+    var beforeAudioExportCommit: (@Sendable (String) -> Void)?
     private var document: DesktopUploadQueueDocument?
     private var deletionExecutionInProgress = false
     private var localPurgeInProgress = false
@@ -208,6 +250,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
 
     /// Called with an authenticated native context, never a WebView supplied account.
     public func setDeletionScope(_ scope: RecordingDeletionScope?) {
+        revokeAudioExports { _ in true }
         let cancelled = queue.sync { () -> ([Task<Void, Error>], Task<Bool, Error>?) in
             activeDeletionScope = scope; allowsOfflineScopeRestore = false; deletionScopeGeneration += 1
             let cancelled = [lifecycleSyncTask?.task].compactMap { $0 }
@@ -901,26 +944,26 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         return deleted
     }
 
-    public func localPlaybackURL(itemId: String) throws -> URL {
+    public func localReviewAudioURL(itemId: String) throws -> URL {
         try queue.sync {
             let document = try loadDocumentOnQueue()
             guard let storedItem = document.items.first(where: { $0.id == itemId }) else {
                 throw DesktopUploadQueueServiceError.packageNotFound(itemId)
             }
             let item = projectLifecycle(storedItem, in: document)
-            guard Self.canOpenLocalPlayback(item: item, recordingsRootURL: recordingsRootURL)
+            guard Self.canExportLocalReviewAudio(item: item, recordingsRootURL: recordingsRootURL)
             else {
-                throw DesktopUploadQueueServiceError.localPlaybackUnavailable(itemId)
+                throw DesktopUploadQueueServiceError.localReviewAudioUnavailable(itemId)
             }
             return URL(fileURLWithPath: item.reviewAudioPath)
         }
     }
 
-    public static func canOpenLocalPlayback(
+    public static func canExportLocalReviewAudio(
         item: DesktopUploadQueueItem,
         recordingsRootURL: URL
     ) -> Bool {
-        guard canProjectLocalPlayback(item: item, recordingsRootURL: recordingsRootURL),
+        guard canProjectLocalAudioSave(item: item, recordingsRootURL: recordingsRootURL),
               let playbackTrack = playbackTrack(for: item),
               let artifact = reviewAudioArtifact(URL(fileURLWithPath: item.reviewAudioPath)),
               artifact.byteCount == playbackTrack.byteCount
@@ -930,9 +973,9 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         return playbackTrack.sha256 == nil || playbackTrack.sha256 == artifact.sha256
     }
 
-    /// Projects the inexpensive part of the playback contract for frequent UI refreshes.
-    /// Full audio parsing and hashing remain reserved for the native-open authorization path.
-    public static func canProjectLocalPlayback(
+    /// Projects the inexpensive part of the local audio save contract for frequent UI refreshes.
+    /// Full audio decoding and SHA-256 verification run before exporting to disk.
+    public static func canProjectLocalAudioSave(
         item: DesktopUploadQueueItem,
         recordingsRootURL: URL
     ) -> Bool {
@@ -1503,6 +1546,8 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
     }
 
     private func deleteLocalArtifacts(for items: [DesktopUploadQueueItem]) throws {
+        let itemIDs = Set(items.map(\.id))
+        revokeAudioExports { itemIDs.contains($0.itemId) }
         // Verify every target package before deleting any file (fail-closed).
         let plans = try items.map(verifiedLocalDeletionPlan)
         let files = FileManager.default
@@ -1985,12 +2030,14 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         if (try? manifestService.read(from: manifestURL))?.shortRecordingDiscarded == true {
             throw DesktopUploadQueueServiceError.shortRecordingDiscarded
         }
-        let transcriptionURL = directoryURL.appendingPathComponent("meeting-transcription.wav")
+        let transcriptionFileName = Self.resolvedMediaFileName(for: manifest)
+        let reviewFileName = Self.resolvedPlaybackFileName(for: manifest)
+        let transcriptionURL = directoryURL.appendingPathComponent(transcriptionFileName)
 
         var profile = Self.artifactProfile(
             manifest: manifest,
             manifestURL: manifestURL,
-            reviewAudioURL: directoryURL.appendingPathComponent("meeting-review.m4a"),
+            reviewAudioURL: directoryURL.appendingPathComponent(reviewFileName),
             transcriptionURL: transcriptionURL
         )
         do {
@@ -1999,11 +2046,14 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         } catch {
             profile.isUploadable = false
         }
-        let state: UploadItemState = profile.isUploadable ? .queued : .blocked
+        let isSalvaged = profile.isUploadable && manifest.captureFailureCode == "recording_salvaged_after_failure"
+        let state: UploadItemState = !profile.isUploadable
+            ? .blocked
+            : (isSalvaged ? .degraded : .queued)
         let failureCategory: UploadFailureCategory = profile.isUploadable
             ? .none
             : (manifest.isV5Package ? .localResource : .schemaIncompatibility)
-        let retryMode: UploadRetryMode = profile.isUploadable ? .automatic : .manualOnly
+        let retryMode: UploadRetryMode = (profile.isUploadable && !isSalvaged) ? .automatic : .manualOnly
         let retentionDeadline = Calendar.current.date(
             byAdding: .day,
             value: policy.retentionDays,
@@ -2075,16 +2125,19 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             merged.retryMode = existing.retryMode
             merged.nextRetryAt = existing.nextRetryAt
             merged.retentionDecision = existing.retentionDecision
-        } else if refreshed.artifactProfile.isUploadable && existing.state == .blocked {
-            merged.state = .queued
+        } else if refreshed.artifactProfile.isUploadable && existing.state == .blocked &&
+                    existing.failureReason != "recording_start_not_accepted" &&
+                    existing.failureCategory != .serverValidation {
+            let isSalvaged = refreshed.captureFailureCode == "recording_salvaged_after_failure"
+            merged.state = isSalvaged ? .degraded : .queued
             merged.failureCategory = .none
             merged.failureReason = nil
-            merged.retryMode = .automatic
-            merged.nextRetryAt = now
+            merged.retryMode = isSalvaged ? .manualOnly : .automatic
+            merged.nextRetryAt = isSalvaged ? nil : now
             merged.retentionDecision = RetentionDecision(
-                decision: .retain,
+                decision: isSalvaged ? .manualOnly : .retain,
                 decidedAt: now,
-                reason: "local_artifact_profile_refreshed",
+                reason: isSalvaged ? "local_artifact_salvaged" : "local_artifact_profile_refreshed",
                 localArtifactsRetained: true,
                 policyReference: "local_buffer.retention_days.\(policy.retentionDays)"
             )
@@ -2214,25 +2267,31 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
                 qualityWarningReason: nil
             )
         }
+        let resolvedMediaName = resolvedMediaFileName(for: manifest)
+        let resolvedPlaybackName = resolvedPlaybackFileName(for: manifest)
         let mediaURL = transcriptionURL ?? manifestURL
             .deletingLastPathComponent()
-            .appendingPathComponent("meeting-transcription.wav")
+            .appendingPathComponent(resolvedMediaName)
+        let resolvedReviewURL = reviewAudioURL ?? manifestURL
+            .deletingLastPathComponent()
+            .appendingPathComponent(resolvedPlaybackName)
         let mediaAudio = transcriptionAudioArtifact(mediaURL)
         let mediaTrack = UploadTrackCompleteness(
             transportRole: .media,
-            fileName: "meeting-transcription.wav",
+            fileName: mediaURL.lastPathComponent,
             present: mediaAudio != nil,
             byteCount: mediaAudio?.byteCount ?? fileSize(mediaURL),
             sha256: mediaAudio?.sha256,
             durationSeconds: mediaAudio?.durationSeconds ?? sessionDurationSeconds
         )
+        let resolvedReviewAudio = reviewAudio ?? reviewAudioArtifact(resolvedReviewURL)
         let playbackTrack = UploadTrackCompleteness(
             transportRole: .playback,
-            fileName: "meeting-review.m4a",
-            present: reviewAudio != nil,
-            byteCount: reviewAudio?.byteCount ?? (reviewAudioURL.map(fileSize) ?? 0),
-            sha256: reviewAudio?.sha256,
-            durationSeconds: mediaAudio?.durationSeconds ?? reviewAudio?.durationSeconds ?? sessionDurationSeconds
+            fileName: resolvedReviewURL.lastPathComponent,
+            present: resolvedReviewAudio != nil,
+            byteCount: resolvedReviewAudio?.byteCount ?? fileSize(resolvedReviewURL),
+            sha256: resolvedReviewAudio?.sha256,
+            durationSeconds: mediaAudio?.durationSeconds ?? resolvedReviewAudio?.durationSeconds ?? sessionDurationSeconds
         )
         let tracks = [manifestTrack, mediaTrack, playbackTrack]
         let manifestTracksByRole = Dictionary(
@@ -2247,7 +2306,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             (manifest.isComplete || manifest.partialContinuity == true) &&
             integrityMatches &&
             tracks.allSatisfy(\.uploadable)
-        let savedDurationSeconds = mediaAudio?.durationSeconds ?? reviewAudio?.durationSeconds ?? 0
+        let savedDurationSeconds = mediaAudio?.durationSeconds ?? resolvedReviewAudio?.durationSeconds ?? 0
         return ArtifactCompletenessProfile(
             schemaVersion: manifest.schemaVersion,
             manifestPresent: manifestTrack.present,
@@ -2258,6 +2317,28 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             isUploadable: uploadable,
             qualityWarningReason: uploadable ? Self.qualityWarningReason(for: manifest) : nil
         )
+    }
+
+    private static func resolvedMediaFileName(for manifest: LocalRecordingManifest) -> String {
+        if let declared = manifest.tracks.first(where: { $0.role == .mixedMeetingAudio })?.fileName,
+           RecordingFileNaming.isSafeLocalBasename(declared, expectedExtension: "wav") {
+            return declared
+        }
+        if let stem = RecordingFileNaming.sanitizeFileStem(manifest.fileStem) {
+            return "\(stem).wav"
+        }
+        return RecordingFileNaming.legacyTranscriptionFileName
+    }
+
+    private static func resolvedPlaybackFileName(for manifest: LocalRecordingManifest) -> String {
+        if let declared = manifest.tracks.first(where: { $0.role == .reviewPlayback })?.fileName,
+           RecordingFileNaming.isSafeLocalBasename(declared, expectedExtension: "m4a") {
+            return declared
+        }
+        if let stem = RecordingFileNaming.sanitizeFileStem(manifest.fileStem) {
+            return "\(stem).m4a"
+        }
+        return RecordingFileNaming.legacyReviewFileName
     }
 
     private static func qualityWarningReason(for manifest: LocalRecordingManifest) -> String? {
@@ -2322,6 +2403,37 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         let data = try JSONEncoder.uploadQueueEncoder.encode(document)
         try LocalCustodyFileProtection.write(data, to: queueURL)
         self.document = document
+        revokeBlockedAudioExports(in: document)
+    }
+
+    private func revokeAudioExports(matching predicate: (AudioExportOperation) -> Bool) {
+        exportLock.lock()
+        let snapshot = Array(activeAudioExports.values)
+        exportLock.unlock()
+        for operation in snapshot where predicate(operation) {
+            operation.revoke()
+        }
+    }
+
+    private func revokeBlockedAudioExports(in document: DesktopUploadQueueDocument) {
+        exportLock.lock()
+        let snapshot = Array(activeAudioExports.values)
+        exportLock.unlock()
+        guard !snapshot.isEmpty else { return }
+        for operation in snapshot {
+            guard operation.scope == activeDeletionScope,
+                  operation.scopeGeneration == deletionScopeGeneration,
+                  let storedItem = document.items.first(where: { $0.id == operation.itemId })
+            else {
+                operation.revoke()
+                continue
+            }
+            let projected = projectLifecycle(storedItem, in: document)
+            if projected.lifecycleBlocksContent ||
+                !Self.canProjectLocalAudioSave(item: projected, recordingsRootURL: recordingsRootURL) {
+                operation.revoke()
+            }
+        }
     }
 
     private func quarantineMalformedQueueDocument(data: Data, now: Date) throws {
@@ -2452,6 +2564,75 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         let delay = min(pow(2.0, Double(min(max(attemptCount, 1), 8))) * 5, 120)
         let candidate = now.addingTimeInterval(delay)
         return candidate < retentionDeadline ? candidate : nil
+    }
+
+    public func exportLocalReviewAudio(itemId: String, to destinationURL: URL) throws {
+        let exportOp: AudioExportOperation = try queue.sync {
+            let document = try loadDocumentOnQueue()
+            guard let storedItem = document.items.first(where: { $0.id == itemId }) else {
+                throw DesktopUploadQueueServiceError.packageNotFound(itemId)
+            }
+            let item = projectLifecycle(storedItem, in: document)
+            guard Self.canExportLocalReviewAudio(item: item, recordingsRootURL: recordingsRootURL) else {
+                throw DesktopUploadQueueServiceError.localReviewAudioUnavailable(itemId)
+            }
+            let operation = AudioExportOperation(
+                itemId: itemId,
+                scope: activeDeletionScope,
+                scopeGeneration: deletionScopeGeneration,
+                sourceURL: URL(fileURLWithPath: item.reviewAudioPath)
+            )
+            exportLock.lock()
+            activeAudioExports[operation.id] = operation
+            exportLock.unlock()
+            return operation
+        }
+        defer {
+            exportLock.lock()
+            activeAudioExports.removeValue(forKey: exportOp.id)
+            exportLock.unlock()
+        }
+
+        let fm = FileManager.default
+        let standardizedDest = destinationURL.standardizedFileURL
+        let parentDir = standardizedDest.deletingLastPathComponent()
+        let tempDir = fm.isWritableFile(atPath: parentDir.path) ? parentDir : fm.temporaryDirectory
+        let tempURL = tempDir.appendingPathComponent(".graf-export-\(UUID().uuidString).m4a.tmp")
+        defer { try? fm.removeItem(at: tempURL) }
+        try fm.copyItem(at: exportOp.sourceURL, to: tempURL)
+        try? fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: tempURL.path)
+
+        beforeAudioExportCommit?(itemId)
+
+        let allowedToPublish = try queue.sync { () -> Bool in
+            let document = try loadDocumentOnQueue()
+            guard activeDeletionScope == exportOp.scope,
+                  deletionScopeGeneration == exportOp.scopeGeneration,
+                  let storedItem = document.items.first(where: { $0.id == itemId })
+            else {
+                exportOp.revoke()
+                return false
+            }
+            let current = projectLifecycle(storedItem, in: document)
+            guard Self.canProjectLocalAudioSave(item: current, recordingsRootURL: recordingsRootURL),
+                  exportOp.beginCommit()
+            else {
+                exportOp.revoke()
+                return false
+            }
+            return true
+        }
+        guard allowedToPublish else {
+            throw DesktopUploadQueueServiceError.localReviewAudioUnavailable(itemId)
+        }
+
+        if fm.fileExists(atPath: standardizedDest.path) {
+            if (try? fm.replaceItemAt(standardizedDest, withItemAt: tempURL)) != nil {
+                return
+            }
+            try fm.removeItem(at: standardizedDest)
+        }
+        try fm.moveItem(at: tempURL, to: standardizedDest)
     }
 }
 

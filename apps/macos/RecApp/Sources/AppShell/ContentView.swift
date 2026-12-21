@@ -4,6 +4,7 @@ import Combine
 import Network
 import SwiftUI
 import TwoBrainRecShared
+import UniformTypeIdentifiers
 
 @MainActor
 struct ContentView: View {
@@ -665,7 +666,6 @@ struct ContentView: View {
         activeCalendarContextEventId = nil
         activeCalendarMatchAttemptId = nil
         activeCalendarMatchLocalRecordingId = nil
-        LocalRecordingPlayer.shared.close()
         DesktopControlModel.shared.showRecording(nil)
         cabinetReloadToken = UUID()
     }
@@ -1888,7 +1888,6 @@ struct ContentView: View {
         switch outcome {
         case .completed, .noop:
             uploadQueueItems = (try? desktopUploadQueueService.loadItems()) ?? uploadQueueItems
-            LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
             refreshLocalRecordingRows(for: uploadQueueItems)
         default:
             break
@@ -1947,7 +1946,6 @@ struct ContentView: View {
             return
         }
         uploadQueueItems = (try? desktopUploadQueueService.loadItems()) ?? uploadQueueItems
-        LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
         refreshLocalRecordingRows(for: uploadQueueItems)
         if let localFootprintProvider {
             await localFootprintProvider.invalidate()
@@ -2544,9 +2542,7 @@ struct ContentView: View {
             microphoneMuteScope = .none
             floatingPillNotice = nil
             SystemMicrophoneMuteController.shared.beginMonitoring(
-                selectedDeviceUID: resolvedMicrophoneSelection.mode == .macOSDefaultFallback
-                    ? nil
-                    : activeMicrophoneSampleSource?.inputDeviceId
+                selectedDeviceUID: activeMicrophoneSampleSource?.effectiveDeviceUIDForMute
             )
             detectorRecordingStarted = meetingDetectionTarget != nil
             if let command = DesktopCalendarResolvePolicy.commandAfterCaptureStarted(
@@ -3163,7 +3159,9 @@ struct ContentView: View {
             drainPendingExternalMuteRequest()
         }
 
-        let targetDeviceUID = activeMicrophoneSampleSource.map(\.effectiveDeviceUIDForMute) ?? selectedRecordingMicrophoneDeviceId
+        let targetDeviceUID = activeMicrophoneSampleSource != nil
+            ? activeMicrophoneSampleSource?.effectiveDeviceUIDForMute
+            : selectedRecordingMicrophoneDeviceId
         let muteResult = SystemMicrophoneMuteController.shared.applyMute(
             selectedDeviceUID: targetDeviceUID,
             origin: origin
@@ -3242,7 +3240,9 @@ struct ContentView: View {
             drainPendingExternalMuteRequest()
         }
 
-        let targetDeviceUID = activeMicrophoneSampleSource.map(\.effectiveDeviceUIDForMute) ?? selectedRecordingMicrophoneDeviceId
+        let targetDeviceUID = activeMicrophoneSampleSource != nil
+            ? activeMicrophoneSampleSource?.effectiveDeviceUIDForMute
+            : selectedRecordingMicrophoneDeviceId
         do {
             let resumedAt = Date()
             try await localRecordingWriter.resumePrivacyAsync(endedAt: resumedAt)
@@ -3513,7 +3513,10 @@ struct ContentView: View {
                 if !(await localRecordingWriter.isRecordingAsync()) {
                     let recoveryRoot = LocalRecordingStore().rootURL
                     _ = await Task.detached(priority: .utility) {
-                        CaptureRecoveryService().recoverIncompleteRecordings(in: recoveryRoot)
+                        let service = CaptureRecoveryService()
+                        let recovered = service.recoverIncompleteRecordings(in: recoveryRoot)
+                        let salvaged = service.salvageRecoverableRecordings(in: recoveryRoot)
+                        return recovered + salvaged
                     }.value
                 }
                 try? await service.refreshDeletionScope()
@@ -3528,9 +3531,7 @@ struct ContentView: View {
                 }
                 var shouldRetryLocalPurgeAcknowledgement = false
                 do {
-                    _ = try await service.acknowledgePendingLocalPurgeTasks { ids in
-                        await MainActor.run { LocalRecordingPlayer.shared.revoke(itemIDs: ids) }
-                    }
+                    _ = try await service.acknowledgePendingLocalPurgeTasks()
                     items = try await Task.detached(priority: .utility) { try service.loadItems() }.value
                 } catch {
                     shouldRetryLocalPurgeAcknowledgement = true
@@ -3546,7 +3547,6 @@ struct ContentView: View {
                 await MainActor.run {
                     uploadQueueItems = items
                     recordingDeletionOperations = deletionOperations
-                    LocalRecordingPlayer.shared.reconcile(items: items)
                     uploadQueueRefreshInProgress = false
                     let refreshAgain = uploadQueueRefreshRequested
                     uploadQueueRefreshRequested = false
@@ -3735,18 +3735,14 @@ struct ContentView: View {
         deletionSyncInProgress = true
         defer { deletionSyncInProgress = false }
         let service = desktopUploadQueueService
-        try? await service.synchronizeRecordingLifecycle(priorityItemIDs: [LocalRecordingPlayer.shared.itemID].compactMap { $0 })
+        try? await service.synchronizeRecordingLifecycle()
         uploadQueueItems = (try? service.loadItems()) ?? uploadQueueItems
         recordingDeletionOperations = (try? service.currentDeletionOperations()) ?? recordingDeletionOperations
-        LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
         try? await Task.detached(priority: .utility) { try service.finishLocalOnlyDeletions() }.value
         try? await executeRecordingDeletionRequests()
-        _ = try? await service.acknowledgePendingLocalPurgeTasks { ids in
-            await MainActor.run { LocalRecordingPlayer.shared.revoke(itemIDs: ids) }
-        }
+        _ = try? await service.acknowledgePendingLocalPurgeTasks()
         uploadQueueItems = (try? service.loadItems()) ?? uploadQueueItems
         recordingDeletionOperations = (try? service.currentDeletionOperations()) ?? recordingDeletionOperations
-        LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
     }
 
     @MainActor
@@ -3756,7 +3752,6 @@ struct ContentView: View {
             await MainActor.run {
                 uploadQueueItems = items
                 recordingDeletionOperations = (try? service.currentDeletionOperations()) ?? []
-                LocalRecordingPlayer.shared.reconcile(items: items)
             }
         }
     }
@@ -3780,7 +3775,6 @@ struct ContentView: View {
         } catch { return .failed }
         uploadQueueItems = (try? service.loadItems()) ?? uploadQueueItems
         recordingDeletionOperations = (try? service.currentDeletionOperations()) ?? recordingDeletionOperations
-        LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
         // The batch is already durable. Failure of one executor must not suppress the other.
         try? await Task.detached(priority: .utility) { try service.finishLocalOnlyDeletions() }.value
         try? await executeRecordingDeletionRequests()
@@ -3809,20 +3803,9 @@ struct ContentView: View {
     private func handleLocalRecordingAction(_ action: String, itemId: String) {
         do {
             switch action {
-            case EmbeddedCabinetLocalRecordingBridge.openAction:
+            case EmbeddedCabinetLocalRecordingBridge.saveAction:
                 Task { @MainActor in
-                    let service = desktopUploadQueueService
-                    do {
-                        guard let item = try service.loadItems().first(where: { $0.id == itemId }), !item.lifecycleBlocksContent else { return }
-                        if item.serverCreationAttempted == true || item.meetingId != nil {
-                            try await service.synchronizeRecordingLifecycle(priorityItemIDs: [itemId])
-                        }
-                        let url = try await Task.detached(priority: .utility) { try service.localPlaybackURL(itemId: itemId) }.value
-                        guard let current = try service.loadItems().first(where: { $0.id == itemId }), !current.lifecycleBlocksContent else { return }
-                        LocalRecordingPlayer.shared.open(url: url, itemID: itemId)
-                    } catch {
-                        uploadQueueItems = (try? service.loadItems()) ?? uploadQueueItems
-                    }
+                    await saveLocalRecordingAudio(itemId: itemId)
                 }
             case EmbeddedCabinetLocalRecordingBridge.sendAction:
                 _ = try desktopUploadQueueService.retry(itemId: itemId)
@@ -3832,7 +3815,6 @@ struct ContentView: View {
                 do {
                     _ = try desktopUploadQueueService.requestDeletion(itemIDs: [itemId], localOnlyItemIDs: [itemId])
                     uploadQueueItems = try desktopUploadQueueService.loadItems()
-                    LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
                     Task { await synchronizeRecordingDeletions() }
                 } catch RecordingDeletionError.scopeChanged {
                     uploadQueueItems = (try? desktopUploadQueueService.loadItems()) ?? uploadQueueItems
@@ -3857,10 +3839,91 @@ struct ContentView: View {
                 return
             }
         } catch {
+            let nsError = error as NSError
             AppLog.writeRaw(
                 event: AuditEventName.uploadFailed.rawValue,
-                detail: "reason=local_recording_action action=\(action) itemId=\(itemId) error=\(error)"
+                detail: "reason=local_recording_action action=\(action) itemId=\(itemId) domain=\(nsError.domain) code=\(nsError.code)"
             )
+        }
+    }
+
+    @MainActor
+    private func saveLocalRecordingAudio(itemId: String) async {
+        let service = desktopUploadQueueService
+        do {
+            guard let item = try service.loadItems().first(where: { $0.id == itemId }),
+                  !item.lifecycleBlocksContent else {
+                return
+            }
+            var lifecycleBlockedDeletion = false
+            if item.serverCreationAttempted == true || item.meetingId != nil {
+                do {
+                    try await service.synchronizeRecordingLifecycle(priorityItemIDs: [itemId])
+                } catch {
+                    // Offline or transient network failure must not block saving an
+                    // already verified local audio file unless deletion was confirmed.
+                    if let refreshed = try? service.loadItems().first(where: { $0.id == itemId }),
+                       refreshed.lifecycleBlocksContent {
+                        lifecycleBlockedDeletion = true
+                    }
+                }
+            }
+            if lifecycleBlockedDeletion {
+                return
+            }
+            _ = try await Task.detached(priority: .utility) {
+                try service.localReviewAudioURL(itemId: itemId)
+            }.value
+            guard let current = try service.loadItems().first(where: { $0.id == itemId }),
+                  !current.lifecycleBlocksContent else {
+                return
+            }
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.mpeg4Audio]
+            panel.allowsOtherFileTypes = false
+            panel.canCreateDirectories = true
+            panel.isExtensionHidden = false
+            panel.title = "Сохранить аудиозапись"
+            panel.message = "Выберите папку и имя файла."
+            panel.prompt = "Сохранить"
+            panel.nameFieldStringValue = EmbeddedCabinetWebView.safeDownloadFilename(
+                current.exportAudioFileName
+            )
+            let finish: @Sendable (NSApplication.ModalResponse) -> Void = { response in
+                Task { @MainActor in
+                    guard let destinationURL = EmbeddedCabinetWebView.nativeSaveDestination(
+                        response: response,
+                        selectedURL: panel.url
+                    ) else {
+                        return
+                    }
+                    Task.detached(priority: .userInitiated) {
+                        do {
+                            try service.exportLocalReviewAudio(itemId: itemId, to: destinationURL)
+                        } catch {
+                            await MainActor.run {
+                                self.uploadQueueItems = (try? service.loadItems()) ?? self.uploadQueueItems
+                                self.recordingBlocker = .init(
+                                    kind: .capture,
+                                    message: "Не удалось сохранить аудиофайл в выбранную папку."
+                                )
+                                let nsError = error as NSError
+                                AppLog.writeRaw(
+                                    event: "local_recording.export_failed",
+                                    detail: "itemId=\(itemId) domain=\(nsError.domain) code=\(nsError.code)"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+                panel.beginSheetModal(for: window, completionHandler: finish)
+            } else {
+                panel.begin(completionHandler: finish)
+            }
+        } catch {
+            uploadQueueItems = (try? service.loadItems()) ?? uploadQueueItems
         }
     }
 
@@ -3868,7 +3931,7 @@ struct ContentView: View {
         guard let sessionID,
               let items = try? desktopUploadQueueService.loadItems(),
               let item = items.first(where: { $0.sessionId == sessionID }),
-              (try? desktopUploadQueueService.localPlaybackURL(itemId: item.id)) != nil
+              (try? desktopUploadQueueService.localReviewAudioURL(itemId: item.id)) != nil
         else {
             return SystemAudioStatusLabels.captureFailureDetail(failureCode: failureCode, hasPlayableFragment: false)
         }

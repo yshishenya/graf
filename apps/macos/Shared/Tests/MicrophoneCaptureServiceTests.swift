@@ -133,7 +133,7 @@ final class MicrophoneCaptureServiceTests: XCTestCase {
         XCTAssertFalse(health.evidenceCodes.contains("raw_audio"))
     }
 
-    func testResolveRecordingMicrophoneUsesDefaultInputWhenNoSelectionExists() {
+    func testResolveRecordingMicrophoneUsesDefaultInputWhenNoSelectionExists() throws {
         let defaultInput = PhysicalAudioDevice(
             id: "default-input",
             displayName: "MacBook Pro Microphone",
@@ -155,6 +155,108 @@ final class MicrophoneCaptureServiceTests: XCTestCase {
         XCTAssertEqual(selection.selectionResult, .accepted)
         XCTAssertEqual(selection.workingDeviceKind, .physical)
         XCTAssertTrue(selection.isAccepted)
+
+        let defaultSampleSource = try service.makeAppOwnedMicrophoneSampleSource(for: selection)
+        XCTAssertEqual(defaultSampleSource.inputDeviceId, "default-input")
+        XCTAssertEqual(defaultSampleSource.selectionMode, .macOSDefaultFallback)
+        XCTAssertTrue(defaultSampleSource.followsSystemDefaultInput)
+    }
+
+    func testMakeAppOwnedMicrophoneSampleSourcePreservesUserSelectedModeAndTerminalFailureCallback() throws {
+        let selectedInput = PhysicalAudioDevice(
+            id: "usb-mic",
+            displayName: "USB Microphone",
+            direction: .input,
+            deviceClass: .usb,
+            availabilityState: .available
+        )
+        let service = MicrophoneCaptureService(
+            authorizer: FakeMicrophoneAuthorizer(current: .granted, requested: .granted),
+            inputProvider: FakeRecordingMicrophoneInputProvider(defaultInput: selectedInput, devices: [selectedInput]),
+            clock: { Date(timeIntervalSince1970: 200) }
+        )
+
+        let selection = service.resolveRecordingMicrophoneSelection(selectedInputDeviceId: "usb-mic")
+        let expectation = expectation(description: "terminal microphone failure fires once")
+        final class AtomicCallCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func increment() {
+                lock.lock()
+                value += 1
+                lock.unlock()
+            }
+            var count: Int {
+                lock.lock()
+                defer { lock.unlock() }
+                return value
+            }
+        }
+        let counter = AtomicCallCounter()
+        let sampleSource = try service.makeAppOwnedMicrophoneSampleSource(for: selection) {
+            counter.increment()
+            expectation.fulfill()
+        }
+
+        XCTAssertEqual(sampleSource.selectionMode, .userSelected)
+        XCTAssertFalse(sampleSource.followsSystemDefaultInput)
+        XCTAssertEqual(sampleSource.muteTargetDeviceId, "usb-mic")
+        sampleSource.recordRuntimeFailure(.sourceStopped)
+        sampleSource.recordRuntimeFailure(.sourceStopped)
+        wait(for: [expectation], timeout: 1.0)
+        XCTAssertEqual(counter.count, 1)
+    }
+
+    func testDefaultFallbackSampleSourceTracksReboundDeviceIdAndUsesDynamicMuteTarget() throws {
+        let builtIn = PhysicalAudioDevice(
+            id: "default-input",
+            displayName: "MacBook Pro Microphone",
+            direction: .input,
+            deviceClass: .builtIn,
+            availabilityState: .available
+        )
+        let service = MicrophoneCaptureService(
+            authorizer: FakeMicrophoneAuthorizer(current: .granted, requested: .granted),
+            inputProvider: FakeRecordingMicrophoneInputProvider(defaultInput: builtIn, devices: [builtIn]),
+            clock: { Date(timeIntervalSince1970: 205) }
+        )
+
+        let selection = service.resolveRecordingMicrophoneSelection(selectedInputDeviceId: nil)
+        final class CapturedRebind: @unchecked Sendable {
+            private let lock = NSLock()
+            private var deviceId: String?
+            func set(_ id: String?) {
+                lock.lock()
+                deviceId = id
+                lock.unlock()
+            }
+            var value: String? {
+                lock.lock()
+                defer { lock.unlock() }
+                return deviceId
+            }
+        }
+        let captured = CapturedRebind()
+        let reboundExpectation = expectation(description: "default route rebind notifies")
+        let sampleSource = try service.makeAppOwnedMicrophoneSampleSource(for: selection)
+        sampleSource.onMicrophoneRouteChanged = { reboundDeviceId in
+            captured.set(reboundDeviceId)
+            reboundExpectation.fulfill()
+        }
+
+        XCTAssertEqual(sampleSource.selectionMode, .macOSDefaultFallback)
+        XCTAssertTrue(sampleSource.followsSystemDefaultInput)
+        XCTAssertEqual(sampleSource.inputDeviceId, "default-input")
+        XCTAssertNil(sampleSource.muteTargetDeviceId)
+
+        sampleSource.completeDefaultRouteRebind(reboundDeviceId: "usb-headset-mic", displayName: "usb-headset-mic")
+        wait(for: [reboundExpectation], timeout: 1.0)
+
+        XCTAssertEqual(captured.value, "usb-headset-mic")
+        XCTAssertEqual(sampleSource.activeInputDeviceUID, "usb-headset-mic")
+        XCTAssertNil(sampleSource.muteTargetDeviceId)
+        let batch = sampleSource.readTimestampedBatch(maximumFrameCount: 480)
+        XCTAssertEqual(batch?.discontinuity, .routeChanged)
     }
 
     func testResolveRecordingMicrophoneUsesSelectedNativeInput() {

@@ -3,12 +3,14 @@
   "package": {
     "manifestSchemaVersion": "local-recording-manifest.v5",
     "manifestFileName": "manifest.json",
-    "requiredFiles": ["meeting-transcription.wav", "meeting-review.m4a"],
+    "requiredFiles": ["<fileStem>.wav", "<fileStem>.m4a"],
     "exactFinalMembers": [
       "manifest.json",
-      "meeting-transcription.wav",
-      "meeting-review.m4a"
+      "<fileStem>.wav",
+      "<fileStem>.m4a"
     ],
+    "legacyFallbackFiles": ["meeting-transcription.wav", "meeting-review.m4a"],
+    "fileStemFormat": "YYYY-MM-DD_HH-MM_<Context-NFC>_<6hex>",
     "mediaScribeSourceMode": "single_wav_v1",
     "serverSourceKind": "initial_mixed_recording",
     "transportRoles": ["manifest", "media", "playback"],
@@ -21,7 +23,8 @@
       "transportRole": "media",
       "sourceKind": "canonical_mix",
       "mediaScribeField": "media_file",
-      "fileName": "meeting-transcription.wav",
+      "fileName": "<fileStem>.wav",
+      "legacyFileName": "meeting-transcription.wav",
       "format": "wav-pcm-s16le",
       "sampleRate": 16000,
       "channelCount": 1,
@@ -35,7 +38,8 @@
       "transportRole": "playback",
       "sourceKind": "canonical_mix",
       "mediaScribeField": "playback_file",
-      "fileName": "meeting-review.m4a",
+      "fileName": "<fileStem>.m4a",
+      "legacyFileName": "meeting-review.m4a",
       "format": "m4a-aac-lc",
       "sampleRate": 48000,
       "channelCount": 1,

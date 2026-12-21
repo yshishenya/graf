@@ -49,7 +49,7 @@ async function mixedFrozenSelection(browser, hideSelected = false) {
   const page = await openPage(browser, row(1), state);
   try {
     await page.addScriptTag({path: script});
-    const local = {id: 'local-a', title: 'Synthetic local A', durationSeconds: 1, canOpen: true, canDelete: true};
+    const local = {id: 'local-a', title: 'Synthetic local A', durationSeconds: 1, canSave: true, canDelete: true};
     await page.evaluate(local => {
       window.GRAFRecordingDeletionBridgeVersion = 1;
       window.webkit = {messageHandlers: {grafLocalRecording: {postMessage(message) {
@@ -97,7 +97,7 @@ async function threeTypesOneConfirmation(browser) {
         window.GRAFLocalRecordings.deletionCompleted(message.requestId, {saved: true, accepted: 1, pending: 2, rejected: 0});
       }}}};
       window.GRAFLocalRecordings.update([
-        {id: 'local-only', title: 'Synthetic local', durationSeconds: 1, canOpen: true, canDelete: true, deletionIsLocalOnly: true},
+        {id: 'local-only', title: 'Synthetic local', durationSeconds: 1, canSave: true, canDelete: true, deletionIsLocalOnly: true},
         {id: 'uploaded-alias', meetingId: meetingID, title: 'Synthetic uploaded alias', durationSeconds: 1, canDelete: true, uploadComplete: true},
       ]);
     }, id(1));
@@ -119,7 +119,7 @@ async function threeTypesOneConfirmation(browser) {
     for (const provenLocal of [true, undefined]) {
       for (const checkbox of await page.locator('[data-meeting-select]').all()) await checkbox.uncheck();
       await page.evaluate(provenLocal => window.GRAFLocalRecordings.update([
-        {id: 'local-only', title: 'Synthetic local', durationSeconds: 1, canOpen: true, canDelete: true, deletionIsLocalOnly: provenLocal},
+        {id: 'local-only', title: 'Synthetic local', durationSeconds: 1, canSave: true, canDelete: true, deletionIsLocalOnly: provenLocal},
       ]), provenLocal);
       await page.locator('[data-graf-local-recording-row] [data-meeting-select]').check();
       await page.locator('[data-selection-delete]').click();
@@ -279,7 +279,7 @@ async function localOnlyScopeChangeAndVersionGuard(browser) {
         window.GRAFLocalRecordings.deletionCompleted(message.requestId, {saved: true, accepted: 1, pending: 0, rejected: 0});
       }}}};
       window.GRAFLocalRecordings.update([
-        {id: 'local-race', title: 'Synthetic local race', durationSeconds: 1, canOpen: true, canDelete: true, deletionIsLocalOnly: true},
+        {id: 'local-race', title: 'Synthetic local race', durationSeconds: 1, canSave: true, canDelete: true, deletionIsLocalOnly: true},
       ]);
     });
     // 1) Local-only row starts uploading and gets replaced by a server row during HTMX swap while dialog is open.
@@ -289,7 +289,7 @@ async function localOnlyScopeChangeAndVersionGuard(browser) {
     assert.match(await page.locator('[data-delete-count]').textContent(), /Только на этом Mac: 1/);
     await page.evaluate(({serverRowHtml, meetingID}) => {
       window.GRAFLocalRecordings.update([
-        {id: 'local-race', meetingId: meetingID, title: 'Synthetic local race', durationSeconds: 1, canOpen: true, canDelete: true, deletionIsLocalOnly: false},
+        {id: 'local-race', meetingId: meetingID, title: 'Synthetic local race', durationSeconds: 1, canSave: true, canDelete: true, deletionIsLocalOnly: false},
       ]);
       document.querySelector('ol.meeting-list').insertAdjacentHTML('beforeend', serverRowHtml);
       document.body.dispatchEvent(new CustomEvent('htmx:afterSwap', {detail: {target: document.querySelector('#meeting-list-region')}}));
@@ -302,7 +302,7 @@ async function localOnlyScopeChangeAndVersionGuard(browser) {
     await page.evaluate(() => {
       window.GRAFRecordingDeletionBridgeVersion = 1;
       window.GRAFLocalRecordings.update([
-        {id: 'local-v1', title: 'Synthetic v1 local', durationSeconds: 1, canOpen: true, canDelete: true, deletionIsLocalOnly: true},
+        {id: 'local-v1', title: 'Synthetic v1 local', durationSeconds: 1, canSave: true, canDelete: true, deletionIsLocalOnly: true},
       ]);
     });
     await page.locator('[data-graf-local-recording-id="local-v1"] [data-meeting-select]').check();

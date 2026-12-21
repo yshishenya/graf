@@ -820,7 +820,7 @@ def test_reconciliation_journal_actual_activity_commit_unknown_and_privileged_gu
     monkeypatch.setattr(observation, "get_settings", lambda: settings(database))
     calls = []
 
-    async def financial(payload):
+    async def financial(payload, *, sessionmaker=None):
         calls.append(payload)
         return {"processed": 3}
 
@@ -939,13 +939,24 @@ def legacy_fair_use_rows(isolated_database, monkeypatch):
         finally:
             command.upgrade(config, "head")
             get_settings.cache_clear()
-        assert asyncio.run(fingerprint(database)) == before
+        assert [
+            [
+                {k: v for k, v in row.items() if k != "canonical_file_stem"}
+                for row in json.loads(table_json)
+            ]
+            for table_json in asyncio.run(fingerprint(database))
+        ] == [json.loads(table_json) for table_json in before]
+        assert all(
+            row.get("canonical_file_stem") is None
+            for table_json in asyncio.run(fingerprint(database))
+            for row in json.loads(table_json)
+        )
 
         async def protected():
             engine = create_async_engine(database)
             try:
                 async with engine.connect() as conn:
-                    assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == "0121_meeting_detection_feedback"
+                    assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == "0122_canonical_file_stem"
                     assert (await conn.execute(text("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid='public.fair_use_reviews'::regclass"))).one() == (True, True)
                     assert (await conn.execute(text("SELECT tgname,tgenabled::text FROM pg_trigger WHERE tgrelid='public.fair_use_reviews'::regclass AND NOT tgisinternal ORDER BY tgname"))).all() == [
                         ("fair_use_audit_append", "A"), ("fair_use_review_guard", "A"), ("fair_use_review_truncate_guard", "A"),

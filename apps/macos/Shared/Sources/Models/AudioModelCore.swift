@@ -310,7 +310,7 @@ public struct LocalRecordingTrack: Codable, Equatable, Sendable {
         role == .mixedMeetingAudio &&
             sourceKind == .canonicalMix &&
             mediaScribeField == .mediaFile &&
-            fileName == "meeting-transcription.wav" &&
+            RecordingFileNaming.isCanonicalOrLegacyTrackFileName(fileName, expectedExtension: "wav") &&
             hasValidSHA256 &&
             isMediaScribeReady
     }
@@ -319,7 +319,7 @@ public struct LocalRecordingTrack: Codable, Equatable, Sendable {
         role == .reviewPlayback &&
             sourceKind == .canonicalMix &&
             mediaScribeField == .playbackFile &&
-            fileName == "meeting-review.m4a" &&
+            RecordingFileNaming.isCanonicalOrLegacyTrackFileName(fileName, expectedExtension: "m4a") &&
             hasValidSHA256 &&
             isComplete &&
             format == "m4a-aac-lc" &&
@@ -577,6 +577,7 @@ public struct LocalRecordingManifest: Codable, Equatable, Sendable {
     public var finalizedAt: Date?
     public var status: LocalRecordingSessionStatus
     public var directoryId: String
+    public var fileStem: String? = nil
     public var manifestFileName: String
     public var transcriptionReadiness: TranscriptionReadinessState
     public var mediaScribeSourceMode: String
@@ -615,6 +616,7 @@ public struct LocalRecordingManifest: Codable, Equatable, Sendable {
         finalizedAt: Date? = nil,
         status: LocalRecordingSessionStatus,
         directoryId: String,
+        fileStem: String? = nil,
         manifestFileName: String = "manifest.json",
         transcriptionReadiness: TranscriptionReadinessState = .degraded,
         mediaScribeSourceMode: String = "single_wav_v1",
@@ -651,6 +653,7 @@ public struct LocalRecordingManifest: Codable, Equatable, Sendable {
         self.finalizedAt = finalizedAt
         self.status = status
         self.directoryId = directoryId
+        self.fileStem = fileStem
         self.manifestFileName = manifestFileName
         self.transcriptionReadiness = transcriptionReadiness
         self.mediaScribeSourceMode = mediaScribeSourceMode
@@ -729,7 +732,12 @@ public struct LocalRecordingManifest: Codable, Equatable, Sendable {
         else {
             return false
         }
-        return media.isCanonicalTranscriptionArtifact && playback.isReviewPlaybackArtifact
+        return media.isCanonicalTranscriptionArtifact &&
+            playback.isReviewPlaybackArtifact &&
+            RecordingFileNaming.isValidCanonicalTrackPair(
+                transcriptionFileName: media.fileName,
+                reviewFileName: playback.fileName
+            )
     }
 
     public var isV5Package: Bool {
@@ -1003,13 +1011,8 @@ public struct ArtifactCompletenessProfile: Codable, Equatable, Sendable {
     }
 
     public var isV5Package: Bool {
-        let requiredFiles: [DesktopUploadTransportRole: String] = [
-            .manifest: "manifest.json",
-            .media: "meeting-transcription.wav",
-            .playback: "meeting-review.m4a"
-        ]
         guard schemaVersion == LocalRecordingManifest.schemaVersion,
-              trackCompleteness.count == requiredFiles.count
+              trackCompleteness.count == 3
         else {
             return false
         }
@@ -1018,9 +1021,16 @@ public struct ArtifactCompletenessProfile: Codable, Equatable, Sendable {
             guard tracksByRole[track.transportRole] == nil else { return false }
             tracksByRole[track.transportRole] = track
         }
-        return requiredFiles.allSatisfy { role, fileName in
-            tracksByRole[role]?.fileName == fileName
+        guard tracksByRole[.manifest]?.fileName == "manifest.json",
+              let media = tracksByRole[.media],
+              let playback = tracksByRole[.playback]
+        else {
+            return false
         }
+        return RecordingFileNaming.isValidCanonicalTrackPair(
+            transcriptionFileName: media.fileName,
+            reviewFileName: playback.fileName
+        )
     }
 }
 
@@ -1319,14 +1329,64 @@ public struct DesktopUploadQueueItem: Codable, Equatable, Identifiable, Sendable
     public var retryRecords: [RetryRecord]
     public var retentionDecision: RetentionDecision
 
+    /// Explicit canonical file stem persisted with the package, or nil for legacy
+    /// packages whose create retry payload must keep omitting `file_stem`.
+    public var explicitFileStem: String? {
+        if let playbackName = artifactProfile.trackCompleteness.first(where: { $0.transportRole == .playback })?.fileName,
+           RecordingFileNaming.isSafeLocalBasename(playbackName, expectedExtension: "m4a"),
+           playbackName != RecordingFileNaming.legacyReviewFileName {
+            return String(playbackName.dropLast(4))
+        }
+        if let stem = RecordingFileNaming.sanitizeFileStem(recordingMetadata?.safeFileBasename) {
+            return stem
+        }
+        return nil
+    }
+
+    public var canonicalFileStem: String? {
+        if let explicit = explicitFileStem {
+            return explicit
+        }
+        if !directoryId.isEmpty {
+            return RecordingFileNaming.buildCanonicalFileStem(
+                startedAt: displayStartedAt,
+                contextLabel: recordingMetadata?.title,
+                directoryId: directoryId,
+                sessionId: sessionId
+            )
+        }
+        return nil
+    }
+
+    public var exportAudioFileName: String {
+        if let stem = canonicalFileStem {
+            return "\(stem).m4a"
+        }
+        return URL(fileURLWithPath: reviewAudioPath).lastPathComponent
+    }
+
     public var reviewAudioPath: String {
         guard !directoryPath.isEmpty && directoryPath != "metadata-only" else { return "metadata-only" }
-        return URL(fileURLWithPath: directoryPath).appendingPathComponent("meeting-review.m4a").path
+        let fileName: String
+        if let trackName = artifactProfile.trackCompleteness.first(where: { $0.transportRole == .playback })?.fileName,
+           RecordingFileNaming.isSafeLocalBasename(trackName, expectedExtension: "m4a") {
+            fileName = trackName
+        } else {
+            fileName = RecordingFileNaming.legacyReviewFileName
+        }
+        return URL(fileURLWithPath: directoryPath).appendingPathComponent(fileName).path
     }
 
     public var transcriptionAudioPath: String {
         guard !directoryPath.isEmpty && directoryPath != "metadata-only" else { return "metadata-only" }
-        return URL(fileURLWithPath: directoryPath).appendingPathComponent("meeting-transcription.wav").path
+        let fileName: String
+        if let trackName = artifactProfile.trackCompleteness.first(where: { $0.transportRole == .media })?.fileName,
+           RecordingFileNaming.isSafeLocalBasename(trackName, expectedExtension: "wav") {
+            fileName = trackName
+        } else {
+            fileName = RecordingFileNaming.legacyTranscriptionFileName
+        }
+        return URL(fileURLWithPath: directoryPath).appendingPathComponent(fileName).path
     }
 
     public var isV5Package: Bool {

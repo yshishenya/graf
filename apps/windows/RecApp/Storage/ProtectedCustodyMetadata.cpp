@@ -1413,7 +1413,8 @@ CustodyFileResult<bool> ProtectedCustodyStoreOwner::finishRecordingReservation(P
 CustodyFileResult<bool> ProtectedCustodyStoreOwner::recoverRecordingReservation(ProtectedUploadQueueValue& candidate,
     const ProtectedUploadQueueValue& reservation, std::string_view name,
     std::shared_ptr<const ProtectedCustodyPackagePair> pair, std::uint64_t now,
-    std::shared_ptr<const std::atomic<bool>> cancellation, std::string_view claimUser, std::string_view claimWorkspace) try {
+    std::shared_ptr<const std::atomic<bool>> cancellation, std::string_view claimUser, std::string_view claimWorkspace,
+    bool allowDegradedPlayable) try {
     const bool claim = !claimUser.empty() || !claimWorkspace.empty();
     if (!cancellation || !DesktopApiClient::accountId(name) || !pair ||
         (claim && (!DesktopApiClient::accountId(claimUser) || !DesktopApiClient::accountId(claimWorkspace))))
@@ -1427,6 +1428,7 @@ CustodyFileResult<bool> ProtectedCustodyStoreOwner::recoverRecordingReservation(
         return {std::nullopt, CustodyFileError::conflict, 0};
 #ifndef _WIN32
     (void)reservation;
+    (void)allowDegradedPlayable;
     return {std::nullopt, CustodyFileError::unsupportedPlatform, 0};
 #else
     auto found = std::find_if(candidate.items_.begin(), candidate.items_.end(),
@@ -1434,20 +1436,41 @@ CustodyFileResult<bool> ProtectedCustodyStoreOwner::recoverRecordingReservation(
     const auto expected = std::find_if(reservation.items().begin(), reservation.items().end(),
         [&](const auto& row) { return std::string_view(row.localRecordingId) == name; });
     const auto path = rootPath() / std::filesystem::u8path(name.begin(), name.end());
+    const auto hasPlayableDegradedRefs = [](const CustodyPackageValue& package) noexcept {
+        bool hasManifest = false, hasMedia = false, hasPlayback = false;
+        for (std::size_t i = 0; i < package.refCount; ++i) {
+            const auto& ref = package.refs[i];
+            if (!ref.sealed || !ref.length || !*ref.length || !ref.sha256) continue;
+            if (ref.role == CustodyRole::manifest) hasManifest = true;
+            else if (ref.role == CustodyRole::media) hasMedia = true;
+            else if (ref.role == CustodyRole::playback) hasPlayback = true;
+        }
+        return hasManifest && hasMedia && hasPlayback;
+    };
     if (found == candidate.items_.end() || expected == reservation.items().end() ||
         !sameUploadIdentity(*found, *expected) || found->safeReason != expected->safeReason ||
         found->updatedAtMs != expected->updatedAtMs || hasUploadServerIdentity(*expected) ||
         (claim ? !isPreparedUnownedRecording(*found) : !isPreparedOwnedRecording(*found)) ||
         hasUploadServerIdentity(*found) || found->directoryId != found->localRecordingId ||
         found->sessionId != found->localRecordingId || std::string_view(found->packageDirectory) != path.u8string() ||
-        directory(pair->current()) != name || pair->current().phase != CustodyPackagePhase::sealedNormal ||
+        directory(pair->current()) != name ||
         recordingReservationConflict(candidate, path, &*found))
+        return {std::nullopt, CustodyFileError::conflict, 0};
+    const auto phase = pair->current().phase;
+    const bool normalReady = phase == CustodyPackagePhase::sealedNormal;
+    const bool degradedPlayableReady = allowDegradedPlayable && !claim && phase == CustodyPackagePhase::sealedDegraded &&
+        found->safeReason == "capture_prepared" && hasPlayableDegradedRefs(pair->current());
+    if (!normalReady && !degradedPlayableReady)
         return {std::nullopt, CustodyFileError::conflict, 0};
     auto checked = revalidatePackage(std::move(pair), cancellation);
     if (!checked.ok() || !*checked.value) return checked;
     if (cancellation->load()) return {std::nullopt, CustodyFileError::ioFailed, ERROR_OPERATION_ABORTED};
     if (claim) return {candidate.prepareManualSend(static_cast<std::size_t>(found - candidate.items_.begin()),
         claimUser, claimWorkspace, true, now, cancellation.get()), CustodyFileError::none, 0};
+    if (degradedPlayableReady) {
+        return {candidate.prepareManualSend(static_cast<std::size_t>(found - candidate.items_.begin()),
+            found->ownerUserId, found->ownerWorkspaceId, false, now, cancellation.get(), true), CustodyFileError::none, 0};
+    }
     if (found->safeReason == calendarCapturePrepared) found->safeReason = calendarMatchRequired;
     else { found->status = UploadQueueStatus::pending; found->safeReason.clear(); }
     found->updatedAtMs = candidate.updatedAtMs_ = now;
