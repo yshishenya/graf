@@ -15,6 +15,13 @@ secret_source="${TWOBRAIN_BILLING_YOOKASSA_WEBHOOK_SECRET_FILE:-$repo_root/secre
 site_target="/etc/nginx/sites-available/rec.2brain.pro.conf"
 limit_target="/etc/nginx/conf.d/graf-billing-webhook-limit.conf"
 secret_target="/etc/nginx/snippets/graf-billing-webhook-secret.conf"
+api_host_port="${TWOBRAIN_API_HOST_PORT:-18081}"
+
+[[ "$api_host_port" =~ ^[1-9][0-9]{0,4}$ ]] && (( api_host_port <= 65535 )) || {
+  echo "billing_webhook_edge_result=blocked"
+  echo "reason=invalid_api_host_port"
+  exit 1
+}
 
 [[ -f "$site_source" && -f "$limit_source" ]] || {
   echo "billing_webhook_edge_result=blocked"
@@ -39,6 +46,7 @@ billing_webhook_edge_result=dry_run
 site_target=$site_target
 limit_target=$limit_target
 secret_target=$secret_target
+api_host_port=$api_host_port
 secret_validation=pass
 planned_checks=backup,install,nginx_test,reload,negative_probe,secret_match_probe,health,automatic_rollback
 EOF
@@ -63,7 +71,17 @@ cp -a -- "$site_target" "$backup_dir/site.conf"
 [[ ! -e "$limit_target" ]] || cp -a -- "$limit_target" "$backup_dir/limit.conf"
 [[ ! -e "$secret_target" ]] || cp -a -- "$secret_target" "$backup_dir/secret.conf"
 
-install -m 0644 -- "$site_source" "$stage_dir/site.conf"
+python3 - "$site_source" "$stage_dir/site.conf" "$api_host_port" <<'PY'
+import sys
+from pathlib import Path
+src = Path(sys.argv[1]).read_text(encoding="utf-8")
+port = sys.argv[3]
+needle = "http://127.0.0.1:18081;"
+if src.count(needle) != 3:
+    raise SystemExit(f"unexpected_upstream_count:{src.count(needle)}")
+Path(sys.argv[2]).write_text(src.replace(needle, f"http://127.0.0.1:{port};"), encoding="utf-8")
+PY
+chmod 0644 "$stage_dir/site.conf"
 install -m 0644 -- "$limit_source" "$stage_dir/limit.conf"
 {
   printf 'proxy_set_header X-Billing-Webhook-Secret "'
