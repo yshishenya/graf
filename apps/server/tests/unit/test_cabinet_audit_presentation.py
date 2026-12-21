@@ -20,7 +20,7 @@ def test_account_locale_is_preserved_without_claiming_ui_translation() -> None:
     assert locale is not None
     assert 'name="locale" value="en-US"' in locale.group(0)
     assert '<select id="account-locale"' not in page
-    assert '<span>Русский</span>' in page
+    assert '<span class="account-static-pill">Русский</span>' in page
     assert "Другие языки пока недоступны" not in page
     summaries = render_settings_page(category="summaries")
     assert 'id="summary-personal-scope"' in summaries

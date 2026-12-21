@@ -18,10 +18,6 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
-def _is_postgresql() -> bool:
-    return op.get_bind().dialect.name == "postgresql"
-
-
 def _create_global_candidates_policy() -> None:
     rw_predicate = "(rec_context_kind() in ('request', 'worker') or rec_maintenance_allowed())"
     delete_predicate = "(rec_maintenance_allowed())"
@@ -138,9 +134,8 @@ def upgrade() -> None:
         ["candidate_id", "workspace_id"],
     )
 
-    if _is_postgresql():
-        _create_global_candidates_policy()
-        _create_reporters_policy()
+    _create_global_candidates_policy()
+    _create_reporters_policy()
     # Prevent duplicate global non-target rows under concurrent operator actions.
     op.create_index(
         "uq_meeting_detection_non_target_global_key",
@@ -148,7 +143,6 @@ def upgrade() -> None:
         ["platform", "rule_kind", "rule_value"],
         unique=True,
         postgresql_where=sa.text("workspace_id IS NULL"),
-        sqlite_where=sa.text("workspace_id IS NULL"),
     )
 
 
@@ -157,33 +151,32 @@ def downgrade() -> None:
         "uq_meeting_detection_non_target_global_key",
         table_name="meeting_detection_non_target_rules",
     )
-    if _is_postgresql():
-        op.execute(
-            'DROP POLICY IF EXISTS "global_meeting_detection_candidate_reporters_scope" '
-            'ON "global_meeting_detection_candidate_reporters"'
-        )
-        op.execute(
-            'ALTER TABLE "global_meeting_detection_candidate_reporters" DISABLE ROW LEVEL SECURITY'
-        )
-        op.execute(
-            'DROP POLICY IF EXISTS "global_meeting_detection_candidates_delete" '
-            'ON "global_meeting_detection_candidates"'
-        )
-        op.execute(
-            'DROP POLICY IF EXISTS "global_meeting_detection_candidates_update" '
-            'ON "global_meeting_detection_candidates"'
-        )
-        op.execute(
-            'DROP POLICY IF EXISTS "global_meeting_detection_candidates_insert" '
-            'ON "global_meeting_detection_candidates"'
-        )
-        op.execute(
-            'DROP POLICY IF EXISTS "global_meeting_detection_candidates_select" '
-            'ON "global_meeting_detection_candidates"'
-        )
-        op.execute(
-            'ALTER TABLE "global_meeting_detection_candidates" DISABLE ROW LEVEL SECURITY'
-        )
+    op.execute(
+        'DROP POLICY IF EXISTS "global_meeting_detection_candidate_reporters_scope" '
+        'ON "global_meeting_detection_candidate_reporters"'
+    )
+    op.execute(
+        'ALTER TABLE "global_meeting_detection_candidate_reporters" DISABLE ROW LEVEL SECURITY'
+    )
+    op.execute(
+        'DROP POLICY IF EXISTS "global_meeting_detection_candidates_delete" '
+        'ON "global_meeting_detection_candidates"'
+    )
+    op.execute(
+        'DROP POLICY IF EXISTS "global_meeting_detection_candidates_update" '
+        'ON "global_meeting_detection_candidates"'
+    )
+    op.execute(
+        'DROP POLICY IF EXISTS "global_meeting_detection_candidates_insert" '
+        'ON "global_meeting_detection_candidates"'
+    )
+    op.execute(
+        'DROP POLICY IF EXISTS "global_meeting_detection_candidates_select" '
+        'ON "global_meeting_detection_candidates"'
+    )
+    op.execute(
+        'ALTER TABLE "global_meeting_detection_candidates" DISABLE ROW LEVEL SECURITY'
+    )
     op.drop_index(
         "ix_global_meeting_detection_candidate_reporters_ws",
         table_name="global_meeting_detection_candidate_reporters",

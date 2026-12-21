@@ -47,6 +47,9 @@ packages = ["src/twobrain_rec_server"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# 600s exceeds the ~310s release-full proofs while aborting deadlocks well before job timeouts.
+faulthandler_timeout = "600"
+faulthandler_exit_on_timeout = true
 testpaths = ["tests"]
 markers = [
     "serial_performance: timing-sensitive PostgreSQL proof that must run without parallel worker load",

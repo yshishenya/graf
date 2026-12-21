@@ -380,8 +380,8 @@ public:
             micMute_.onExternalUnmuteConflict = [this] {
                 if (!capture_ || shuttingDown_ || exitRequested_) return;
                 emitPillNotice(
-                    L"Микрофон включён вне GRAF",
-                    L"В записи всё ещё пауза. Нажмите, чтобы продолжить.",
+                    L"Микрофон включен вне GRAF",
+                    L"В записи все еще пауза. Нажмите, чтобы продолжить.",
                     graf::windows::FloatingPillNoticeTone::warning);
             };
             micMute_.onDefaultInputChangedWhileMuted = [this](const std::string&) {
@@ -1050,7 +1050,7 @@ private:
         styleText(microphoneSourceText_, 12);
         captureCard.Children().Append(microphoneSourceText_);
         privacyNotice_ = TextBlock();
-        privacyNotice_.Text(L"Нажмите «Выключить микрофон», чтобы выключить его сразу в системе (для встречи) и в записи GRAF. Кнопка внутри Zoom/Meet не передаёт статус в GRAF.");
+        privacyNotice_.Text(L"Нажмите «Выключить микрофон», чтобы выключить его сразу в системе (для встречи) и в записи GRAF. Кнопка внутри Zoom/Meet не передает статус в GRAF.");
         styleText(privacyNotice_, 12);
         captureCard.Children().Append(privacyNotice_);
         auto meters = StackPanel();
@@ -1886,7 +1886,7 @@ private:
         telemetryUploadToggle_.Unchecked(onTelemetryChanged);
         body.Children().Append(telemetryUploadToggle_);
         auto telemetryDetail = TextBlock();
-        telemetryDetail.Text(L"Включено по умолчанию. Отправляются только технические метаданные: домен сервиса без пути и параметров, имя/подпись программы и счётчики. Без звука, расшифровок и названий встреч.");
+        telemetryDetail.Text(L"Включено по умолчанию. Отправляются только технические метаданные: домен сервиса без пути и параметров, имя/подпись программы и счетчики. Без звука, расшифровок и названий встреч.");
         styleText(telemetryDetail, 12);
         body.Children().Append(telemetryDetail);
         telemetrySettingsError_ = TextBlock();
@@ -4060,13 +4060,13 @@ private:
                 pendingPrivacyResume_ = false;
                 if (restored) {
                     emitPillNotice(
-                        L"Микрофон включён",
+                        L"Микрофон включен",
                         L"Слышно и во встрече, и в записи GRAF.",
                         graf::windows::FloatingPillNoticeTone::unmuted);
                 } else {
                     emitPillNotice(
-                        L"Микрофон ещё выключен системой",
-                        L"Запись идёт. Проверьте переключатель на гарнитуре.",
+                        L"Микрофон еще выключен системой",
+                        L"Запись идет. Проверьте переключатель на гарнитуре.",
                         graf::windows::FloatingPillNoticeTone::warning);
                 }
             } else if (pendingPrivacyPause_ && !pendingPrivacy) {

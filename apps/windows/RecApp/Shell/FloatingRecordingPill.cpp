@@ -455,7 +455,7 @@ struct FloatingRecordingPill::Impl {
             text = state.muteScope == MicrophoneMuteScope::recordingOnly
                 ? L"Микрофон выключен только в записи · " + elapsed + hotkey
                 : state.muteScope == MicrophoneMuteScope::externalUnmuteConflict
-                    ? L"Микрофон включён вне GRAF · в записи пауза · " + elapsed + hotkey
+                    ? L"Микрофон включен вне GRAF · в записи пауза · " + elapsed + hotkey
                     : state.muteScope == MicrophoneMuteScope::none
                         ? L"Микрофон на паузе в записи · системный звук записывается · " + elapsed + hotkey
                         : L"Микрофон выключен везде: встреча и запись · " + elapsed + hotkey;
@@ -926,7 +926,7 @@ struct FloatingRecordingPill::Impl {
             const std::wstring scopeLine = state.muteScope == MicrophoneMuteScope::recordingOnly
                 ? L"Только в записи GRAF"
                 : state.muteScope == MicrophoneMuteScope::externalUnmuteConflict
-                    ? L"Включён вне GRAF · в записи пауза"
+                    ? L"Включен вне GRAF · в записи пауза"
                     : state.muteScope == MicrophoneMuteScope::none
                         ? L"Системный звук записывается"
                         : L"Не слышно во встрече и в записи";

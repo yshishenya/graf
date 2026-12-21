@@ -2343,25 +2343,35 @@ def _render_home_upcoming(
     today = local_datetime(datetime.now(UTC)).date()
     today_badge = _render_calendar_date_badge(today, today)
 
+    def _upcoming_notice_row(
+        title: str, detail: str, action_label: str = "Настроить"
+    ) -> str:
+        return (
+            '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
+            f"{today_badge}"
+            f'<div class="calendar-home-upcoming__empty"><strong>{escape(title)}</strong>'
+            f"<p>{escape(detail)}</p></div>"
+            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">{escape(action_label)}</a>'
+            "</div>"
+        )
+
     if credential_issue and not preview:
         body = (
             '<div class="calendar-home-upcoming__list">'
-            '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
-            f"{today_badge}"
-            '<div class="calendar-home-upcoming__empty"><strong>Календарь нужно переподключить</strong>'
-            "<p>Откройте настройки и восстановите доступ. Ручная запись по-прежнему доступна.</p></div>"
-            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">Настроить</a>'
-            "</div></div>"
+            + _upcoming_notice_row(
+                "Нужно переподключить календарь",
+                "Откройте настройки и восстановите доступ. Ручная запись по-прежнему доступна.",
+            )
+            + "</div>"
         )
     elif provider_issue and not preview:
         body = (
             '<div class="calendar-home-upcoming__list">'
-            '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
-            f"{today_badge}"
-            '<div class="calendar-home-upcoming__empty"><strong>Календарный сервис недоступен</strong>'
-            "<p>Попробуйте позже. GRAF не показывает устаревшее событие как актуальное.</p></div>"
-            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">Настроить</a>'
-            "</div></div>"
+            + _upcoming_notice_row(
+                "Календарный сервис недоступен",
+                "Попробуйте позже. GRAF не показывает устаревшее событие как актуальное.",
+            )
+            + "</div>"
         )
     elif preview:
         def _upcoming_meta(item: cabinet_view_models.UpcomingPreviewItemView) -> str:
@@ -2395,13 +2405,21 @@ def _render_home_upcoming(
                 f'title="{escape(full_label)}" aria-label="{escape(full_label)}">{escape(label)}</time>'
             )
 
+        notice_row = (
+            _upcoming_notice_row(
+                "Нужно переподключить календарь",
+                "Откройте настройки и восстановите доступ. Ручная запись по-прежнему доступна.",
+            )
+            if credential_issue
+            else ""
+        )
         has_today = any(local_datetime(item.starts_at).date() == today for item in preview)
         today_empty_row = (
             '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--today-empty">'
             f"{today_badge}"
             '<div class="calendar-home-upcoming__today-copy"><span class="muted">На сегодня встреч нет</span></div>'
             "</div>"
-            if not has_today
+            if not has_today and not notice_row
             else ""
         )
         rows = "".join(
@@ -2424,7 +2442,7 @@ def _render_home_upcoming(
             """
             for item in preview
         )
-        body = f'<div class="calendar-home-upcoming__list">{today_empty_row}{rows}</div>'
+        body = f'<div class="calendar-home-upcoming__list">{notice_row}{today_empty_row}{rows}</div>'
     elif not calendar_surface.sources:
         body = (
             '<div class="calendar-home-upcoming__list">'
@@ -2438,12 +2456,12 @@ def _render_home_upcoming(
     elif calendar_surface.selected_calendar_count_total == 0:
         body = (
             '<div class="calendar-home-upcoming__list">'
-            '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
-            f"{today_badge}"
-            '<div class="calendar-home-upcoming__empty"><strong>Выберите календари внутри источника</strong>'
-            "<p>До выбора календарей встречи и подсказки не появляются.</p></div>"
-            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">Выбрать</a>'
-            "</div></div>"
+            + _upcoming_notice_row(
+                "Выберите календари внутри источника",
+                "До выбора календарей встречи и подсказки не появляются.",
+                "Выбрать",
+            )
+            + "</div>"
         )
     else:
         body = (
