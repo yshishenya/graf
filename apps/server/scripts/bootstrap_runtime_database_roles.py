@@ -52,6 +52,17 @@ MEDIA_LOCK_COLUMNS = (
     ("meetings", "updated_at"),
     ("media_revisions", "updated_at"),
 )
+VIRAL_SHARING_FUNCTIONS = (
+    "public.rec_viral_trusted_caller()",
+    "public.rec_resolve_verified_user_by_email(text)",
+    "public.rec_workspace_verified_emails(uuid, uuid)",
+    "public.rec_resolve_user_display_names(uuid[])",
+    "public.rec_count_pending_invitations_by_hashes(text[], timestamptz)",
+    "public.rec_claim_pending_invitations_for_user(uuid, text[], timestamptz)",
+    "public.rec_hide_shared_grant_for_recipient(uuid, uuid, uuid, timestamptz)",
+    "public.rec_coordinate_autosend_dedup(uuid, uuid)",
+    "public.rec_find_shared_parallel_grants(uuid, uuid, timestamptz, timestamptz, text, text[])",
+)
 
 
 def _table_list(table_names: tuple[str, ...]) -> str:
@@ -189,6 +200,27 @@ async def _verify_runtime_roles(
         or not media_cleanup_execute
     ):
         raise RuntimeError("runtime database function privileges are unsafe")
+
+    for viral_fn in VIRAL_SHARING_FUNCTIONS:
+        if not await connection.fetchval("select to_regprocedure($1)", viral_fn):
+            continue
+        app_viral_exec = await connection.fetchval(
+            "select has_function_privilege($1::name, $2::text, 'EXECUTE')",
+            APP_ROLE,
+            viral_fn,
+        )
+        maint_viral_exec = await connection.fetchval(
+            "select has_function_privilege($1::name, $2::text, 'EXECUTE')",
+            MAINTENANCE_ROLE,
+            viral_fn,
+        )
+        media_viral_exec = await connection.fetchval(
+            "select has_function_privilege($1::name, $2::text, 'EXECUTE')",
+            MEDIA_ROLE,
+            viral_fn,
+        )
+        if not app_viral_exec or not maint_viral_exec or media_viral_exec:
+            raise RuntimeError("runtime database function privileges are unsafe")
 
     for role_name in (APP_ROLE, MAINTENANCE_ROLE, MEDIA_ROLE):
         has_database = await connection.fetchval(
@@ -413,6 +445,7 @@ async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
         "0116_retention_scan_maintenance",
         "0117_storage_cancel_history",
         "0118_drop_github_support_legacy",
+        "0119_viral_summary_sharing",
     )
     if not installed:
         scripts = ScriptDirectory(str(Path(schema.__file__).resolve().parent.parent))
@@ -433,7 +466,8 @@ async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
                           where version_num in ('0113_fair_use_operator_history',
                                                '0116_retention_scan_maintenance',
                                                '0117_storage_cancel_history',
-                                               '0118_drop_github_support_legacy'))
+                                               '0118_drop_github_support_legacy',
+                                               '0119_viral_summary_sharing'))
         """)
         if installed or partial:
             raise RuntimeError("fair-use history schema is incomplete")
@@ -553,7 +587,11 @@ async def _verify_storage_cancel_history(connection: asyncpg.Connection) -> None
             and tgname=$1 and not tgisinternal
     """, schema.TRIGGER, f"public.{schema.FUNCTION}()")
     if trigger is None:
-        if versions[0]["version_num"] in (schema.revision, "0118_drop_github_support_legacy"):
+        if versions[0]["version_num"] in (
+            schema.revision,
+            "0118_drop_github_support_legacy",
+            "0119_viral_summary_sharing",
+        ):
             raise RuntimeError("storage cancel history guard is missing")
         return  # Bootstrap also runs before 0117 is installed.
     # tgtype 27 = ROW + BEFORE + DELETE + UPDATE.
@@ -656,6 +694,16 @@ async def _bootstrap() -> None:
                 f"public.rec_playback_normalization_cleanup_page(integer) to {MEDIA_ROLE}",
             ):
                 await connection.execute(statement)
+            for viral_fn in VIRAL_SHARING_FUNCTIONS:
+                if await connection.fetchval("select to_regprocedure($1)", viral_fn):
+                    await connection.execute(
+                        f"revoke all privileges on function {viral_fn} "
+                        f"from public, {APP_ROLE}, {MAINTENANCE_ROLE}, {MEDIA_ROLE}"
+                    )
+                    await connection.execute(
+                        f"grant execute on function {viral_fn} "
+                        f"to {APP_ROLE}, {MAINTENANCE_ROLE}"
+                    )
             for table in ("storage_notification_states", "storage_notification_scan"):
                 if await connection.fetchval("select to_regclass($1)", f"public.{table}"):
                     await connection.execute(
