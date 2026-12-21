@@ -883,7 +883,12 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
     @discardableResult
     public func retry(itemId: String) throws -> DesktopUploadQueueItem {
         try updateItem(itemId: itemId) { item, now in
-            guard !item.lifecycleBlocksContent else { return item }
+            guard !item.lifecycleBlocksContent,
+                  !item.state.isTerminal,
+                  item.state != .saving,
+                  item.state != .uploading else {
+                return item
+            }
             guard RecordingStartAcceptanceGate.allows(item) else {
                 return Self.refusingUnacceptedStart(item, now: now)
             }
@@ -904,6 +909,15 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
                     policyReference: "local_buffer.retention_days.\(self.policy.retentionDays)"
                 )
             )
+            // Extend an elapsed or nearly-elapsed retention window when the user explicitly
+            // requests a manual retry so post-retry expiry and initial backoff cannot block it.
+            let minimumManualRetryWindowSeconds: TimeInterval = 3_600
+            if item.isUploadEligible
+                && item.retentionDeadline.timeIntervalSince(now) < minimumManualRetryWindowSeconds {
+                let days = max(1, self.policy.retentionDays)
+                next.retentionDeadline = Calendar.current.date(byAdding: .day, value: days, to: now)
+                    ?? now.addingTimeInterval(TimeInterval(days) * 86_400)
+            }
             if item.isLocalUnbound == true, let scope = self.activeDeletionScope {
                 next.ownerScope = scope
                 next.isLocalUnbound = false
@@ -2084,7 +2098,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             ),
             captureFailureCode: manifest.captureFailureCode,
             retryMode: retryMode,
-            nextRetryAt: profile.isUploadable ? now : nil,
+            nextRetryAt: (profile.isUploadable && !isSalvaged) ? now : nil,
             retentionDeadline: retentionDeadline,
             createdAt: now,
             updatedAt: now,
@@ -2093,7 +2107,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             recordingMetadata: recordingMetadata,
             artifactProfile: profile,
             retentionDecision: RetentionDecision(
-                decision: .retain,
+                decision: isSalvaged ? .manualOnly : .retain,
                 decidedAt: now,
                 reason: reason,
                 localArtifactsRetained: true,
@@ -2125,24 +2139,73 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
             merged.retryMode = existing.retryMode
             merged.nextRetryAt = existing.nextRetryAt
             merged.retentionDecision = existing.retentionDecision
-        } else if refreshed.artifactProfile.isUploadable && existing.state == .blocked &&
-                    existing.failureReason != "recording_start_not_accepted" &&
-                    existing.failureCategory != .serverValidation {
-            let isSalvaged = refreshed.captureFailureCode == "recording_salvaged_after_failure"
-            merged.state = isSalvaged ? .degraded : .queued
-            merged.failureCategory = .none
-            merged.failureReason = nil
-            merged.retryMode = isSalvaged ? .manualOnly : .automatic
-            merged.nextRetryAt = isSalvaged ? nil : now
-            merged.retentionDecision = RetentionDecision(
-                decision: isSalvaged ? .manualOnly : .retain,
-                decidedAt: now,
-                reason: isSalvaged ? "local_artifact_salvaged" : "local_artifact_profile_refreshed",
-                localArtifactsRetained: true,
-                policyReference: "local_buffer.retention_days.\(policy.retentionDays)"
-            )
+        } else if refreshed.artifactProfile.isUploadable {
+            switch existing.state {
+            case .saving:
+                break
+            case .queued, .retrying, .degraded, .uploaded, .failed, .terminalDeleted:
+                // Keep manual retry/backoff/degraded decisions intact across periodic rescans so
+                // clicking "Отправить" on a salvaged recording is not reset to .degraded/.manualOnly.
+                Self.preservingQueueTransitionState(from: existing, onto: &merged)
+            case .uploading:
+                merged.state = .queued
+                merged.failureCategory = .none
+                merged.failureReason = nil
+                merged.retryMode = .automatic
+                merged.nextRetryAt = now
+                merged.retentionDecision = RetentionDecision(
+                    decision: .retain,
+                    decidedAt: now,
+                    reason: existing.retentionDecision.reason == "manual_retry_requested"
+                        ? "manual_retry_requested"
+                        : "local_artifact_profile_refreshed",
+                    localArtifactsRetained: true,
+                    policyReference: "local_buffer.retention_days.\(policy.retentionDays)"
+                )
+            case .blocked:
+                // Only recover a .blocked item on local rescan when the block itself came from
+                // local artifacts; preserve auth, quota, validation, cancelled, and retention blocks.
+                let isProtectedFailure = existing.failureReason == "recording_start_not_accepted"
+                    || [UploadFailureCategory.serverValidation, .cancelled, .authSession, .storageQuota]
+                        .contains(existing.failureCategory)
+                let hasOtherSyncConflict = existing.syncConflictState != .none
+                    && existing.syncConflictState != .localFilesMissing
+                let isLocalArtifactBlock = !existing.artifactProfile.isUploadable
+                    || existing.failureCategory == .localResource
+                    || existing.syncConflictState == .localFilesMissing
+                if isProtectedFailure || hasOtherSyncConflict || !isLocalArtifactBlock {
+                    Self.preservingQueueTransitionState(from: existing, onto: &merged)
+                } else {
+                    let isSalvaged = refreshed.captureFailureCode == "recording_salvaged_after_failure"
+                    merged.state = isSalvaged ? .degraded : .queued
+                    merged.failureCategory = .none
+                    merged.failureReason = nil
+                    merged.retryMode = isSalvaged ? .manualOnly : .automatic
+                    merged.nextRetryAt = isSalvaged ? nil : now
+                    merged.retentionDecision = RetentionDecision(
+                        decision: isSalvaged ? .manualOnly : .retain,
+                        decidedAt: now,
+                        reason: isSalvaged ? "local_artifact_salvaged" : "local_artifact_profile_refreshed",
+                        localArtifactsRetained: true,
+                        policyReference: "local_buffer.retention_days.\(policy.retentionDays)"
+                    )
+                }
+            }
         }
         return merged
+    }
+
+    private static func preservingQueueTransitionState(
+        from existing: DesktopUploadQueueItem,
+        onto target: inout DesktopUploadQueueItem
+    ) {
+        target.state = existing.state
+        target.failureCategory = existing.failureCategory
+        target.failureReason = existing.failureReason
+        target.retryMode = existing.retryMode
+        target.nextRetryAt = existing.nextRetryAt
+        target.retentionDecision = existing.retentionDecision
+        target.updatedAt = existing.updatedAt
     }
 
     private static func preservingQueueState(
@@ -2152,6 +2215,7 @@ public final class DesktopUploadQueueService: @unchecked Sendable {
         var merged = refreshed
         merged.ownerScope = existing.ownerScope
         merged.isLocalUnbound = existing.isLocalUnbound
+        merged.retentionDeadline = max(existing.retentionDeadline, refreshed.retentionDeadline)
         merged.serverCreationAttempted = existing.serverCreationAttempted
         merged.attemptCount = existing.attemptCount
         merged.meetingId = existing.meetingId
