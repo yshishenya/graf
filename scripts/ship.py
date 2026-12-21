@@ -42,6 +42,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import urlparse
+from xml.etree import ElementTree
 
 import yaml
 
@@ -487,6 +489,44 @@ def upload_release_asset(repository: str, version: str, source_path: Path, asset
     print(f"release_asset=uploaded asset={asset_name} sha256={local_sha}", flush=True)
 
 
+def appcast_delta_paths(appcast_file: Path, bare_version: str, updates_dir: Path) -> list[Path]:
+    """Return regular Sparkle delta files referenced by `bare_version` in `appcast_file`."""
+    raw = appcast_file.read_bytes()
+    upper = raw.upper()
+    if b"\x00" in raw or b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
+        raise ShipError(f"файл {appcast_file} содержит запрещённую конструкцию XML")
+    root = ElementTree.fromstring(raw)
+
+    def local(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1]
+
+    items = [
+        node for node in root.iter()
+        if local(node.tag) == "item"
+        and next(((c.text or "").strip() for c in node if local(c.tag) == "version"), "") == bare_version
+    ]
+    if len(items) != 1:
+        raise ShipError(f"в {appcast_file} должна быть ровно одна запись для версии {bare_version}")
+    deltas_nodes = [c for c in items[0] if local(c.tag) == "deltas"]
+    if len(deltas_nodes) > 1:
+        raise ShipError(f"в {appcast_file} несколько блоков sparkle:deltas для версии {bare_version}")
+    if not deltas_nodes:
+        return []
+    name_re = re.compile(rf"GRAF-?{re.escape(bare_version)}-[0-9]{{4}}\.[0-9]{{2}}\.[0-9]{{2}}\.[1-9][0-9]*\.delta")
+    paths: list[Path] = []
+    seen: set[str] = set()
+    for enc in [c for c in deltas_nodes[0] if local(c.tag) == "enclosure"]:
+        name = urlparse(enc.attrib.get("url", "")).path.rsplit("/", 1)[-1]
+        if not name_re.fullmatch(name) or name in seen:
+            raise ShipError(f"некорректное имя delta-файла в {appcast_file}: {name}")
+        seen.add(name)
+        candidate = updates_dir / name
+        if not candidate.is_file() or candidate.is_symlink():
+            raise ShipError(f"подпись Sparkle не создала delta-файл: {candidate}")
+        paths.append(candidate)
+    return sorted(paths)
+
+
 def publish_macos(repository: str, version: str, sha: str, notes: Path) -> None:
     """Build/reuse notarized macOS app, sign Sparkle, publish GitHub Release, graf.pkg and appcast."""
     bare_version = version.removeprefix("v")
@@ -530,20 +570,21 @@ def publish_macos(repository: str, version: str, sha: str, notes: Path) -> None:
         if not artifact.is_file() or artifact.is_symlink():
             raise ShipError(f"подпись Sparkle не создала {label}: {artifact}")
 
+    delta_paths = appcast_delta_paths(appcast_file, bare_version, updates_dir)
+    publish_cmd = [
+        "bash",
+        PUBLISH_APPCAST_SCRIPT,
+        "--version", bare_version,
+        "--archive", str(app_archive),
+        "--appcast", str(appcast_file),
+        "--pkg", str(final_pkg),
+        "--source-sha", sha,
+    ]
+    for delta_path in delta_paths:
+        publish_cmd.extend(["--delta", str(delta_path)])
+
     with step("macos:publish-public"):
-        subprocess.run(
-            [
-                "bash",
-                PUBLISH_APPCAST_SCRIPT,
-                "--version", bare_version,
-                "--archive", str(app_archive),
-                "--appcast", str(appcast_file),
-                "--pkg", str(final_pkg),
-                "--source-sha", sha,
-            ],
-            check=True,
-            cwd=ROOT,
-        )
+        subprocess.run(publish_cmd, check=True, cwd=ROOT)
         subprocess.run(
             [
                 "sh",

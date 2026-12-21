@@ -12,6 +12,7 @@ VERSION=""
 ARCHIVE=""
 APPCAST=""
 PKG=""
+DELTAS=()
 REMOTE_HOST="${TWOBRAIN_DEPLOY_HOST:-${GRAF_UPDATE_DEPLOY_HOST:-2brain.dev}}"
 REMOTE_ROOT="${TWOBRAIN_DEPLOY_PATH:-/opt/projects/2brain-rec}"
 REMOTE_PUBLIC_DIR="${REMOTE_ROOT%/}/infra/runtime/public-downloads"
@@ -23,13 +24,15 @@ DRY_RUN=0
 usage() {
   cat >&2 <<'EOF'
 usage: infra/scripts/publish-appcast-remote.sh --version YYYY.MM.DD.N \
-  --archive GRAF-YYYY.MM.DD.N.zip --appcast graf-appcast.xml [--pkg GRAF-YYYY.MM.DD.N.pkg] [options]
+  --archive GRAF-YYYY.MM.DD.N.zip --appcast graf-appcast.xml [--delta GRAFYYYY.MM.DD.N-PREV.delta ...] [--pkg GRAF-YYYY.MM.DD.N.pkg] [options]
 
-Publishes versioned Sparkle assets (and optionally the signed graf.pkg installer)
-to the public download host. The archive is installed first, graf.pkg second, and
-graf-appcast.xml last; previous graf.pkg and appcast copies are retained and every
-failed transaction is rolled back.
+Publishes versioned Sparkle assets (and optionally signed binary deltas and the
+signed graf.pkg installer) to the public download host. The archive is installed
+first, deltas second, graf.pkg third, and graf-appcast.xml last; previous
+graf.pkg and appcast copies are retained and every failed transaction is rolled
+back.
 
+  --delta PATH            Optional signed Sparkle binary delta (repeatable)
   --pkg PATH              Optional signed GRAF-YYYY.MM.DD.N.pkg to publish as graf.pkg
   --host HOST             SSH host (default: TWOBRAIN_DEPLOY_HOST/2brain.dev)
   --remote-path PATH      Public directory on the host (default: TWOBRAIN_DEPLOY_PATH/infra/runtime/public-downloads)
@@ -49,6 +52,7 @@ while [[ $# -gt 0 ]]; do
     --version) VERSION="${2:-}"; shift 2 ;;
     --archive) ARCHIVE="${2:-}"; shift 2 ;;
     --appcast) APPCAST="${2:-}"; shift 2 ;;
+    --delta) DELTAS+=("${2:-}"); shift 2 ;;
     --pkg) PKG="${2:-}"; shift 2 ;;
     --host) REMOTE_HOST="${2:-}"; shift 2 ;;
     --remote-path) REMOTE_PATH="${2:-}"; shift 2 ;;
@@ -221,51 +225,143 @@ ATTESTATION_FILE="$ARTIFACT_DIR/GRAF-${VERSION}-signing-attestation.json"
 [[ -f "$CHECKSUM_FILE" && ! -L "$CHECKSUM_FILE" ]] || fail "checksum_missing"
 [[ -f "$ATTESTATION_FILE" && ! -L "$ATTESTATION_FILE" ]] || fail "signing_attestation_missing"
 
-local_appcast_signature="$(python3 - "$APPCAST" "$VERSION" "$archive_bytes" "$FEED_URL" <<'PY'
+delta_names_csv=""
+delta_count=0
+delta_manifest_lines=""
+if [[ ${#DELTAS[@]} -gt 0 ]]; then
+  for delta_path in "${DELTAS[@]}"; do
+    [[ -n "$delta_path" && -f "$delta_path" && ! -L "$delta_path" ]] || fail "delta_missing"
+    delta_base="$(basename "$delta_path")"
+    [[ "$delta_base" =~ ^GRAF-?${VERSION//./\\.}-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*\.delta$ ]] ||
+      fail "delta_name_mismatch"
+    delta_size="$(archive_size "$delta_path")"
+    [[ "$delta_size" -gt 0 ]] || fail "delta_empty"
+    if [[ ",$delta_names_csv," == *",$delta_base,"* ]]; then
+      fail "delta_duplicate"
+    fi
+    delta_sha="$(shasum -a 256 "$delta_path" | awk '{print $1}')"
+    if [[ -n "$delta_names_csv" ]]; then
+      delta_names_csv="${delta_names_csv},${delta_base}"
+    else
+      delta_names_csv="$delta_base"
+    fi
+    delta_manifest_lines+="${delta_base}"$'\t'"${delta_size}"$'\t'"${delta_sha}"$'\n'
+    delta_count=$((delta_count + 1))
+  done
+fi
+
+local_appcast_signature="$(DELTA_MANIFEST="$delta_manifest_lines" python3 - "$APPCAST" "$VERSION" "$archive_bytes" "$FEED_URL" <<'PY'
 from __future__ import annotations
 
+import datetime
+import os
+import re
 import sys
 from urllib.parse import urlparse
 from xml.etree import ElementTree
 
 path, version, archive_bytes, feed_url = sys.argv[1:]
-root = ElementTree.parse(path).getroot()
-items = [node for node in root.iter() if node.tag.rsplit("}", 1)[-1] == "item"]
+raw = open(path, "rb").read()
+if b"\x00" in raw or b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+    raise SystemExit("appcast contains forbidden XML construct")
+root = ElementTree.fromstring(raw)
+
+def local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+def calver_tuple(value: str) -> tuple[int, int, int, int]:
+    if not re.fullmatch(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*", value):
+        raise SystemExit(f"invalid delta version: {value}")
+    y, m, d, n = map(int, value.split("."))
+    datetime.date(y, m, d)
+    return (y, m, d, n)
+
+items = [node for node in root.iter() if local(node.tag) == "item"]
 matching = []
 for item in items:
-    values = {
-        child.tag.rsplit("}", 1)[-1]: (child.text or "").strip()
-        for child in item
-    }
+    values = {local(child.tag): (child.text or "").strip() for child in item}
     if values.get("version") == version:
         matching.append((item, values))
 if len(matching) != 1:
     raise SystemExit(f"appcast must contain one item for {version}, found {len(matching)}")
 item, values = matching[0]
-enclosure = next((child for child in item if child.tag.rsplit("}", 1)[-1] == "enclosure"), None)
+enclosure = next((child for child in item if local(child.tag) == "enclosure"), None)
 if enclosure is None:
     raise SystemExit("appcast item has no enclosure")
-signature = next((value for key, value in enclosure.attrib.items() if key.rsplit("}", 1)[-1] == "edSignature"), "")
+signature = next((value for key, value in enclosure.attrib.items() if local(key) == "edSignature"), "")
 if not signature:
     raise SystemExit("appcast item has no Sparkle signature")
 url = enclosure.attrib.get("url", "")
 parsed = urlparse(url)
 feed = urlparse(feed_url)
+feed_dir = feed.path.rsplit("/", 1)[0]
 expected_name = f"GRAF-{version}.zip"
-expected_path = feed.path.rsplit("/", 1)[0] + f"/{expected_name}"
+expected_path = feed_dir + f"/{expected_name}"
 if parsed.scheme != "https" or parsed.netloc != feed.netloc or parsed.path != expected_path:
     raise SystemExit("appcast enclosure is not the expected HTTPS public archive")
 if enclosure.attrib.get("length") != archive_bytes:
     raise SystemExit("appcast enclosure length differs from the archive")
+
+supplied = {}
+for line in os.environ.get("DELTA_MANIFEST", "").splitlines():
+    if not line.strip():
+        continue
+    name, size, _sha = line.split("\t")
+    supplied[name] = size
+
+deltas_nodes = [child for child in item if local(child.tag) == "deltas"]
+if len(deltas_nodes) > 1:
+    raise SystemExit("appcast item has multiple sparkle:deltas elements")
+declared = {}
+current_tuple = calver_tuple(version)
+name_re = re.compile(rf"GRAF-?{re.escape(version)}-([0-9]{{4}}\.[0-9]{{2}}\.[0-9]{{2}}\.[1-9][0-9]*)\.delta")
+if deltas_nodes:
+    seen_from = set()
+    for denc in [child for child in deltas_nodes[0] if local(child.tag) == "enclosure"]:
+        durl = denc.attrib.get("url", "")
+        if any(ch in durl for ch in "@?#;") or any(ch.isspace() for ch in durl):
+            raise SystemExit("appcast delta URL must be canonical and credential-free")
+        dparsed = urlparse(durl)
+        if (
+            dparsed.scheme != "https"
+            or dparsed.netloc != feed.netloc
+            or dparsed.params
+            or not dparsed.path.startswith(feed_dir + "/")
+        ):
+            raise SystemExit(f"appcast delta URL is outside feed directory: {durl}")
+        dname = dparsed.path[len(feed_dir) + 1:]
+        match = name_re.fullmatch(dname)
+        if not match or "/" in dname or durl != f"https://{feed.netloc}{feed_dir}/{dname}":
+            raise SystemExit(f"appcast delta filename invalid: {dname}")
+        delta_from = next((v for k, v in denc.attrib.items() if local(k) == "deltaFrom"), "")
+        if not delta_from or delta_from != match.group(1) or calver_tuple(delta_from) >= current_tuple:
+            raise SystemExit(f"appcast deltaFrom invalid for {dname}")
+        if dname in declared or delta_from in seen_from:
+            raise SystemExit(f"duplicate appcast delta entry: {dname}")
+        seen_from.add(delta_from)
+        dsig = next((v for k, v in denc.attrib.items() if local(k) == "edSignature"), "")
+        dlen = denc.attrib.get("length", "")
+        if not dsig or not dlen.isascii() or not dlen.isdigit() or int(dlen) <= 0:
+            raise SystemExit(f"appcast delta metadata invalid for {dname}")
+        declared[dname] = dlen
+
+if set(declared) != set(supplied):
+    missing = ", ".join(sorted(set(declared) - set(supplied))) or "none"
+    extra = ", ".join(sorted(set(supplied) - set(declared))) or "none"
+    raise SystemExit(f"appcast delta files mismatch: missing={missing} unexpected={extra}")
+for dname, dlen in declared.items():
+    if supplied[dname] != dlen:
+        raise SystemExit(f"appcast delta length differs from file for {dname}")
 print(signature)
 PY
 )"
 
-python3 - "$ARCHIVE" "$APPCAST" "$CHECKSUM_FILE" "$ATTESTATION_FILE" "$VERSION" "$SOURCE_SHA" <<'PY'
+DELTA_MANIFEST="$delta_manifest_lines" python3 - "$ARCHIVE" "$APPCAST" "$CHECKSUM_FILE" "$ATTESTATION_FILE" "$VERSION" "$SOURCE_SHA" <<'PY'
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import pathlib
 import re
 import sys
@@ -277,6 +373,11 @@ expected = {
     archive_path.name: hashlib.sha256(archive_path.read_bytes()).hexdigest(),
     appcast_path.name: hashlib.sha256(appcast_path.read_bytes()).hexdigest(),
 }
+for line in os.environ.get("DELTA_MANIFEST", "").splitlines():
+    if not line.strip():
+        continue
+    name, _size, digest = line.split("\t")
+    expected[name] = digest
 observed = {}
 for line in checksum_path.read_text(encoding="utf-8").splitlines():
     if not line.strip():
@@ -303,8 +404,8 @@ if attestation.get("releaseRef") != f"v{version}":
 if attestation.get("commit") != source_sha:
     raise SystemExit("signing attestation commit does not match source SHA")
 PY
-printf 'appcast_local_validation=pass version=%s archive_bytes=%s signature=present\n' \
-  "$VERSION" "$archive_bytes"
+printf 'appcast_local_validation=pass version=%s archive_bytes=%s deltas=%s signature=present\n' \
+  "$VERSION" "$archive_bytes" "$delta_count"
 
 archive_sha="$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')"
 appcast_sha="$(shasum -a 256 "$APPCAST" | awk '{print $1}')"
@@ -312,11 +413,11 @@ printf 'appcast_artifact_binding=pass version=%s source_sha=%s\n' "$VERSION" "$S
 
 if [[ "$DRY_RUN" == "1" ]]; then
   if [[ -n "$PKG" ]]; then
-    printf 'appcast_publish=dry_run version=%s archive_bytes=%s archive_sha256=%s appcast_sha256=%s pkg_bytes=%s pkg_sha256=%s host=%s path=%s\n' \
-      "$VERSION" "$archive_bytes" "$archive_sha" "$appcast_sha" "$pkg_bytes" "$pkg_sha" "$REMOTE_HOST" "$REMOTE_PATH"
+    printf 'appcast_publish=dry_run version=%s archive_bytes=%s archive_sha256=%s appcast_sha256=%s deltas=%s pkg_bytes=%s pkg_sha256=%s host=%s path=%s\n' \
+      "$VERSION" "$archive_bytes" "$archive_sha" "$appcast_sha" "$delta_count" "$pkg_bytes" "$pkg_sha" "$REMOTE_HOST" "$REMOTE_PATH"
   else
-    printf 'appcast_publish=dry_run version=%s archive_bytes=%s archive_sha256=%s appcast_sha256=%s host=%s path=%s\n' \
-      "$VERSION" "$archive_bytes" "$archive_sha" "$appcast_sha" "$REMOTE_HOST" "$REMOTE_PATH"
+    printf 'appcast_publish=dry_run version=%s archive_bytes=%s archive_sha256=%s appcast_sha256=%s deltas=%s host=%s path=%s\n' \
+      "$VERSION" "$archive_bytes" "$archive_sha" "$appcast_sha" "$delta_count" "$REMOTE_HOST" "$REMOTE_PATH"
   fi
   exit 0
 fi
@@ -335,7 +436,10 @@ from urllib.parse import urlparse
 from xml.etree import ElementTree
 
 version, feed_url = sys.argv[1:]
-root = ElementTree.fromstring(os.environ["LIVE_APPCAST"])
+raw_live = os.environ["LIVE_APPCAST"].encode("utf-8")
+if b"\x00" in raw_live or b"<!DOCTYPE" in raw_live.upper() or b"<!ENTITY" in raw_live.upper():
+    raise SystemExit("public appcast contains forbidden XML construct")
+root = ElementTree.fromstring(raw_live)
 items = [node for node in root.iter() if node.tag.rsplit("}", 1)[-1] == "item"]
 matching = []
 for item in items:
@@ -389,6 +493,99 @@ PY
       "$archive_sha" "$live_archive_sha" >&2; return 1; }
   printf 'public_feed=pass version=%s archive_http=%s archive_bytes=%s archive_sha256=%s signature=match\n' \
     "$VERSION" "$archive_status" "$live_download_bytes" "$live_archive_sha"
+
+  local live_deltas_info live_delta_name live_delta_url live_delta_len live_delta_file delta_info delta_http delta_bytes delta_sha expected_delta_len expected_delta_sha
+  local live_feed_file
+  live_feed_file="$(mktemp "${TMPDIR:-/tmp}/graf-live-feed.XXXXXX")" \
+    || { printf 'appcast_publish=blocked reason=public_feed_tempfile_failed\n' >&2; return 1; }
+  printf '%s' "$live_feed" >"$live_feed_file"
+  live_deltas_info="$(python3 - "$VERSION" "$FEED_URL" "$APPCAST" "$live_feed_file" <<'PY'
+from __future__ import annotations
+
+import pathlib
+import sys
+from urllib.parse import urlparse
+from xml.etree import ElementTree
+
+version, feed_url, local_path, live_path = sys.argv[1:5]
+feed = urlparse(feed_url)
+feed_dir = feed.path.rsplit("/", 1)[0]
+
+def local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+def extract_deltas(xml_bytes: bytes) -> dict[str, tuple[str, str, str, str]]:
+    if b"\x00" in xml_bytes or b"<!DOCTYPE" in xml_bytes.upper() or b"<!ENTITY" in xml_bytes.upper():
+        raise SystemExit("forbidden XML construct in appcast")
+    root = ElementTree.fromstring(xml_bytes)
+    items = []
+    for node in root.iter():
+        if local(node.tag) != "item":
+            continue
+        ver = next(((c.text or "").strip() for c in node if local(c.tag) == "version"), "")
+        if ver == version:
+            items.append(node)
+    if len(items) != 1:
+        raise SystemExit(f"expected one item for {version}")
+    deltas_nodes = [c for c in items[0] if local(c.tag) == "deltas"]
+    if len(deltas_nodes) > 1:
+        raise SystemExit("multiple sparkle:deltas blocks")
+    out: dict[str, tuple[str, str, str, str]] = {}
+    seen_from: set[str] = set()
+    if not deltas_nodes:
+        return out
+    for enc in [c for c in deltas_nodes[0] if local(c.tag) == "enclosure"]:
+        url = enc.attrib.get("url", "")
+        if any(ch in url for ch in "@?#;") or any(ch.isspace() for ch in url):
+            raise SystemExit(f"public delta URL invalid: {url}")
+        parsed = urlparse(url)
+        if parsed.scheme != "https" or parsed.netloc != feed.netloc or parsed.params or not parsed.path.startswith(feed_dir + "/"):
+            raise SystemExit(f"public delta URL invalid: {url}")
+        name = parsed.path[len(feed_dir) + 1:]
+        if "/" in name or url != f"https://{feed.netloc}{feed_dir}/{name}":
+            raise SystemExit(f"public delta URL not canonical: {url}")
+        length = enc.attrib.get("length", "")
+        sig = next((v for k, v in enc.attrib.items() if local(k) == "edSignature"), "")
+        dfrom = next((v for k, v in enc.attrib.items() if local(k) == "deltaFrom"), "")
+        if name in out or dfrom in seen_from:
+            raise SystemExit(f"duplicate public delta entry: {name}")
+        seen_from.add(dfrom)
+        out[name] = (url, length, sig, dfrom)
+    return out
+
+local_map = extract_deltas(pathlib.Path(local_path).read_bytes())
+live_map = extract_deltas(pathlib.Path(live_path).read_bytes())
+if live_map != local_map:
+    raise SystemExit("public_deltas_mismatch")
+for name in sorted(live_map):
+    url, length, _sig, _dfrom = live_map[name]
+    print(f"{name}\t{url}\t{length}")
+PY
+  )" || { rm -f "$live_feed_file"; printf 'appcast_publish=blocked reason=public_deltas_invalid\n' >&2; return 1; }
+  rm -f "$live_feed_file"
+  if [[ -n "$live_deltas_info" ]]; then
+    while IFS=$'\t' read -r live_delta_name live_delta_url live_delta_len; do
+      [[ -n "$live_delta_name" ]] || continue
+      expected_delta_len="$(printf '%s' "$delta_manifest_lines" | awk -F '\t' -v n="$live_delta_name" '$1 == n { print $2 }')"
+      expected_delta_sha="$(printf '%s' "$delta_manifest_lines" | awk -F '\t' -v n="$live_delta_name" '$1 == n { print $3 }')"
+      [[ -n "$expected_delta_len" && "$live_delta_len" == "$expected_delta_len" ]] \
+        || { printf 'appcast_publish=blocked reason=public_delta_length_mismatch delta=%s\n' "$live_delta_name" >&2; return 1; }
+      live_delta_file="$(mktemp "${TMPDIR:-/tmp}/graf-live-delta.XXXXXX")" \
+        || { printf 'appcast_publish=blocked reason=public_delta_tempfile_failed\n' >&2; return 1; }
+      delta_info="$(curl -fsSL --connect-timeout 10 --max-time 180 --retry 3 --retry-delay 1 --retry-all-errors \
+        -o "$live_delta_file" -w '%{http_code} %{size_download}' "$live_delta_url")" \
+        || { rm -f "$live_delta_file"; printf 'appcast_publish=blocked reason=public_delta_unreachable delta=%s\n' "$live_delta_name" >&2; return 1; }
+      read -r delta_http delta_bytes <<<"$delta_info"
+      delta_sha="$(shasum -a 256 "$live_delta_file" | awk '{print $1}')"
+      rm -f "$live_delta_file"
+      [[ "$delta_http" == "200" && "$delta_bytes" == "$expected_delta_len" ]] \
+        || { printf 'appcast_publish=blocked reason=public_delta_length_mismatch delta=%s status=%s bytes=%s expected=%s\n' \
+          "$live_delta_name" "$delta_http" "$delta_bytes" "$expected_delta_len" >&2; return 1; }
+      [[ "$delta_sha" == "$expected_delta_sha" ]] \
+        || { printf 'appcast_publish=blocked reason=public_delta_sha256_mismatch delta=%s\n' "$live_delta_name" >&2; return 1; }
+    done <<<"$live_deltas_info"
+  fi
+  printf 'public_deltas=pass version=%s count=%s\n' "$VERSION" "$delta_count"
 
   if [[ -n "$PKG" ]]; then
     local base_url live_download_page live_pkg_path live_pkg_file pkg_info pkg_http live_pkg_bytes live_pkg_sha
@@ -474,10 +671,12 @@ esac
 transaction_file="$target_dir/.graf-appcast-transaction-$transaction_id"
 [[ -f "$transaction_file" ]] || { echo "appcast_rollback=not_needed"; exit 0; }
 archive_installed="$(sed -n 's/^archive_installed=//p' "$transaction_file")"
+deltas_installed="$(sed -n 's/^deltas_installed=//p' "$transaction_file")"
 pkg_updated="$(sed -n 's/^pkg_updated=//p' "$transaction_file")"
 pkg_backup="$(sed -n 's/^pkg_backup=//p' "$transaction_file")"
 appcast_updated="$(sed -n 's/^appcast_updated=//p' "$transaction_file")"
 appcast_backup="$(sed -n 's/^appcast_backup=//p' "$transaction_file")"
+deltas_installed="${deltas_installed:-}"
 pkg_updated="${pkg_updated:-0}"
 pkg_backup="${pkg_backup:-none}"
 [[ "$archive_installed" == 0 || "$archive_installed" == 1 ]] || { echo "rollback=blocked reason=invalid_transaction" >&2; exit 1; }
@@ -522,6 +721,17 @@ elif [[ "$pkg_backup" != none ]]; then
   }
   rm -f -- "$pkg_backup"
 fi
+if [[ -n "$deltas_installed" ]]; then
+  IFS=',' read -r -a rollback_deltas <<<"$deltas_installed"
+  for delta_name in "${rollback_deltas[@]}"; do
+    [[ -n "$delta_name" ]] || continue
+    [[ "$delta_name" =~ ^GRAF-?${version//./\\.}-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*\.delta$ ]] || {
+      echo "rollback=blocked reason=invalid_delta_name" >&2
+      exit 1
+    }
+    rm -f -- "$target_dir/$delta_name"
+  done
+fi
 if [[ "$archive_installed" == 1 ]]; then
   rm -f -- "$archive_target"
 fi
@@ -558,6 +768,12 @@ staging="$(ssh -o BatchMode=yes -o ConnectTimeout=20 "$REMOTE_HOST" \
 [[ "$staging" == /tmp/graf-appcast-release.* ]] || fail "invalid_remote_staging_path"
 scp -q -o BatchMode=yes -o ConnectTimeout=20 "$ARCHIVE" \
   "$REMOTE_HOST:$staging/GRAF-${VERSION}.zip"
+if [[ ${#DELTAS[@]} -gt 0 ]]; then
+  for delta_path in "${DELTAS[@]}"; do
+    scp -q -o BatchMode=yes -o ConnectTimeout=20 "$delta_path" \
+      "$REMOTE_HOST:$staging/$(basename "$delta_path")"
+  done
+fi
 scp -q -o BatchMode=yes -o ConnectTimeout=20 "$APPCAST" \
   "$REMOTE_HOST:$staging/graf-appcast.xml"
 if [[ -n "$PKG" ]]; then
@@ -566,7 +782,7 @@ if [[ -n "$PKG" ]]; then
 fi
 
 ssh -o BatchMode=yes -o ConnectTimeout=20 "$REMOTE_HOST" bash -s -- \
-  "$REMOTE_PATH" "$REMOTE_ROOT" "$VERSION" "GRAF-${VERSION}.zip" "$staging" "$transaction_id" "$pkg_name" <<'REMOTE'
+  "$REMOTE_PATH" "$REMOTE_ROOT" "$VERSION" "GRAF-${VERSION}.zip" "$staging" "$transaction_id" "$pkg_name" "$delta_names_csv" <<'REMOTE'
 set -euo pipefail
 trap 'exit 129' HUP
 trap 'exit 130' INT
@@ -579,6 +795,7 @@ archive_name="$4"
 staging="$5"
 transaction_id="$6"
 pkg_name="${7:-}"
+delta_names_csv="${8:-}"
 expected_dir="${remote_root%/}/infra/runtime/public-downloads"
 [[ "$target_dir" == "$expected_dir" ]] || {
   echo "appcast_publish=blocked reason=remote_path_not_allowed" >&2
@@ -637,19 +854,21 @@ pkg_target="$target_dir/graf.pkg"
 appcast_target="$target_dir/graf-appcast.xml"
 transaction_file="$target_dir/.graf-appcast-transaction-$transaction_id"
 archive_installed=0
+deltas_installed=""
 pkg_updated=0
 pkg_backup="none"
 appcast_updated=0
 appcast_backup="none"
 archive_temporary=""
+delta_temporary=""
 pkg_temporary=""
 appcast_temporary=""
 transaction_ok=0
 
 write_transaction() {
   transaction_temporary="$(mktemp "$target_dir/.graf-transaction-${transaction_id}.XXXXXX")"
-  printf 'version=%s\narchive_name=%s\narchive_installed=%s\npkg_updated=%s\npkg_backup=%s\nappcast_updated=%s\nappcast_backup=%s\n' \
-    "$version" "$archive_name" "$archive_installed" "$pkg_updated" "$pkg_backup" "$appcast_updated" "$appcast_backup" >"$transaction_temporary"
+  printf 'version=%s\narchive_name=%s\narchive_installed=%s\ndeltas_installed=%s\npkg_updated=%s\npkg_backup=%s\nappcast_updated=%s\nappcast_backup=%s\n' \
+    "$version" "$archive_name" "$archive_installed" "$deltas_installed" "$pkg_updated" "$pkg_backup" "$appcast_updated" "$appcast_backup" >"$transaction_temporary"
   mv -- "$transaction_temporary" "$transaction_file"
 }
 
@@ -662,10 +881,12 @@ rollback_transaction_file() {
   recorded_version="$(sed -n 's/^version=//p' "$stale_transaction")"
   recorded_archive_name="$(sed -n 's/^archive_name=//p' "$stale_transaction")"
   recorded_archive_installed="$(sed -n 's/^archive_installed=//p' "$stale_transaction")"
+  recorded_deltas_installed="$(sed -n 's/^deltas_installed=//p' "$stale_transaction")"
   recorded_pkg_updated="$(sed -n 's/^pkg_updated=//p' "$stale_transaction")"
   recorded_pkg_backup="$(sed -n 's/^pkg_backup=//p' "$stale_transaction")"
   recorded_appcast_updated="$(sed -n 's/^appcast_updated=//p' "$stale_transaction")"
   recorded_appcast_backup="$(sed -n 's/^appcast_backup=//p' "$stale_transaction")"
+  recorded_deltas_installed="${recorded_deltas_installed:-}"
   recorded_pkg_updated="${recorded_pkg_updated:-0}"
   recorded_pkg_backup="${recorded_pkg_backup:-none}"
   [[ "$recorded_version" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+$ ]] || {
@@ -731,6 +952,17 @@ rollback_transaction_file() {
     }
     rm -f -- "$recorded_pkg_backup"
   fi
+  if [[ -n "$recorded_deltas_installed" ]]; then
+    IFS=',' read -r -a stale_deltas <<<"$recorded_deltas_installed"
+    for stale_delta in "${stale_deltas[@]}"; do
+      [[ -n "$stale_delta" ]] || continue
+      [[ "$stale_delta" =~ ^GRAF-?${recorded_version//./\\.}-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*\.delta$ ]] || {
+        echo "rollback=blocked reason=invalid_delta_name" >&2
+        return 1
+      }
+      rm -f -- "$target_dir/$stale_delta"
+    done
+  fi
   if [[ "$recorded_archive_installed" == 1 ]]; then
     rm -f -- "$recorded_archive_target"
   fi
@@ -770,10 +1002,18 @@ rollback() {
     elif [[ "$pkg_backup" != none ]]; then
       rm -f -- "$pkg_backup"
     fi
+    if [[ -n "$deltas_installed" ]]; then
+      IFS=',' read -r -a cleanup_deltas <<<"$deltas_installed"
+      for cleanup_delta in "${cleanup_deltas[@]}"; do
+        [[ -n "$cleanup_delta" ]] || continue
+        rm -f -- "$target_dir/$cleanup_delta"
+      done
+    fi
     if [[ "$archive_installed" == 1 ]]; then
       rm -f -- "$archive_target"
     fi
     [[ -n "$archive_temporary" ]] && rm -f -- "$archive_temporary"
+    [[ -n "$delta_temporary" ]] && rm -f -- "$delta_temporary"
     [[ -n "$pkg_temporary" ]] && rm -f -- "$pkg_temporary"
     [[ -n "$appcast_temporary" ]] && rm -f -- "$appcast_temporary"
     rm -f -- "$transaction_file"
@@ -803,6 +1043,20 @@ if [[ -n "$pkg_source" ]]; then
   }
 fi
 
+if [[ -n "$delta_names_csv" ]]; then
+  IFS=',' read -r -a staged_deltas <<<"$delta_names_csv"
+  for delta_name in "${staged_deltas[@]}"; do
+    [[ "$delta_name" =~ ^GRAF-?${version//./\\.}-[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*\.delta$ ]] || {
+      echo "appcast_publish=blocked reason=staged_delta_invalid" >&2
+      exit 1
+    }
+    [[ -f "$staging/$delta_name" && ! -L "$staging/$delta_name" && -s "$staging/$delta_name" ]] || {
+      echo "appcast_publish=blocked reason=staged_delta_missing" >&2
+      exit 1
+    }
+  done
+fi
+
 recover_stale_transactions
 write_transaction
 
@@ -825,6 +1079,38 @@ else
   mv -- "$archive_temporary" "$archive_target"
   archive_temporary=""
   echo "appcast_archive=installed"
+fi
+
+if [[ -n "$delta_names_csv" ]]; then
+  IFS=',' read -r -a staged_deltas <<<"$delta_names_csv"
+  for delta_name in "${staged_deltas[@]}"; do
+    delta_source="$staging/$delta_name"
+    delta_target="$target_dir/$delta_name"
+    if [[ -e "$delta_target" ]]; then
+      [[ -f "$delta_target" && ! -L "$delta_target" ]] || {
+        echo "appcast_publish=blocked reason=remote_delta_invalid" >&2
+        exit 1
+      }
+      cmp -s "$delta_source" "$delta_target" || {
+        echo "appcast_publish=blocked reason=remote_delta_conflict" >&2
+        exit 1
+      }
+      echo "appcast_delta=already_present name=$delta_name"
+    else
+      delta_temporary="$(mktemp "$target_dir/.graf-delta-${version}.XXXXXX")"
+      install -m 0644 "$delta_source" "$delta_temporary"
+      cmp -s "$delta_source" "$delta_temporary"
+      if [[ -n "$deltas_installed" ]]; then
+        deltas_installed="${deltas_installed},${delta_name}"
+      else
+        deltas_installed="$delta_name"
+      fi
+      write_transaction
+      mv -- "$delta_temporary" "$delta_target"
+      delta_temporary=""
+      echo "appcast_delta=installed name=$delta_name"
+    fi
+  done
 fi
 
 if [[ -n "$pkg_source" ]]; then
@@ -915,9 +1201,9 @@ if ! finalize_remote_transaction; then
   exit 1
 fi
 if [[ -n "$PKG" ]]; then
-  printf 'appcast_publish=pass version=%s archive_bytes=%s archive_sha256=%s appcast_sha256=%s pkg_bytes=%s pkg_sha256=%s host=%s path=%s\n' \
-    "$VERSION" "$archive_bytes" "$archive_sha" "$appcast_sha" "$pkg_bytes" "$pkg_sha" "$REMOTE_HOST" "$REMOTE_PATH"
+  printf 'appcast_publish=pass version=%s archive_bytes=%s archive_sha256=%s appcast_sha256=%s deltas=%s pkg_bytes=%s pkg_sha256=%s host=%s path=%s\n' \
+    "$VERSION" "$archive_bytes" "$archive_sha" "$appcast_sha" "$delta_count" "$pkg_bytes" "$pkg_sha" "$REMOTE_HOST" "$REMOTE_PATH"
 else
-  printf 'appcast_publish=pass version=%s archive_bytes=%s archive_sha256=%s appcast_sha256=%s host=%s path=%s\n' \
-    "$VERSION" "$archive_bytes" "$archive_sha" "$appcast_sha" "$REMOTE_HOST" "$REMOTE_PATH"
+  printf 'appcast_publish=pass version=%s archive_bytes=%s archive_sha256=%s appcast_sha256=%s deltas=%s host=%s path=%s\n' \
+    "$VERSION" "$archive_bytes" "$archive_sha" "$appcast_sha" "$delta_count" "$REMOTE_HOST" "$REMOTE_PATH"
 fi

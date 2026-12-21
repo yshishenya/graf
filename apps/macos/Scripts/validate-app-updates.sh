@@ -400,6 +400,92 @@ if [ -n "$UPDATE_APPCAST" ]; then
   [ "$APPCAST_URL" = "$EXPECTED_APPCAST_URL" ] || fail "appcast enclosure URL differs from the configured feed directory"
   ARCHIVE_LENGTH=$(stat -f '%z' "$UPDATE_ARCHIVE")
   [ "$APPCAST_LENGTH" = "$ARCHIVE_LENGTH" ] || fail "appcast archive length differs"
+  UPDATE_DIR=$(dirname -- "$UPDATE_APPCAST")
+  python3 - "$UPDATE_APPCAST" "$VERSION" "$FEED_URL" "$UPDATE_DIR" <<'PY' || fail "appcast delta validation failed"
+import datetime
+import os
+import re
+import stat
+import sys
+from pathlib import Path
+from urllib.parse import urlparse
+from xml.etree import ElementTree
+
+appcast_path, version, feed_url, update_dir = sys.argv[1:5]
+raw = Path(appcast_path).read_bytes()
+if b"\x00" in raw or b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+    raise SystemExit("forbidden XML construct in appcast")
+root = ElementTree.fromstring(raw)
+
+def local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+def calver_tuple(value: str) -> tuple[int, int, int, int]:
+    if not re.fullmatch(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*", value):
+        raise SystemExit(f"invalid delta version: {value}")
+    y, m, d, n = map(int, value.split("."))
+    datetime.date(y, m, d)
+    return (y, m, d, n)
+
+current_tuple = calver_tuple(version)
+items = []
+for node in root.iter():
+    if local(node.tag) != "item":
+        continue
+    ver = next(((c.text or "").strip() for c in node if local(c.tag) == "version"), "")
+    if ver == version:
+        items.append(node)
+if len(items) != 1:
+    raise SystemExit(f"expected one item for {version}, got {len(items)}")
+deltas_nodes = [c for c in items[0] if local(c.tag) == "deltas"]
+if len(deltas_nodes) > 1:
+    raise SystemExit("appcast item contains multiple sparkle:deltas elements")
+if not deltas_nodes:
+    raise SystemExit(0)
+
+feed = urlparse(feed_url)
+feed_dir = feed.path.rsplit("/", 1)[0]
+name_re = re.compile(rf"GRAF-?{re.escape(version)}-([0-9]{{4}}\.[0-9]{{2}}\.[0-9]{{2}}\.[1-9][0-9]*)\.delta")
+seen_names: set[str] = set()
+seen_from: set[str] = set()
+for enc in [c for c in deltas_nodes[0] if local(c.tag) == "enclosure"]:
+    url = enc.attrib.get("url", "")
+    if any(ch in url for ch in "@?#;") or any(ch.isspace() for ch in url):
+        raise SystemExit("delta URL must be canonical and credential-free")
+    parsed = urlparse(url)
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc != feed.netloc
+        or parsed.params
+        or not parsed.path.startswith(feed_dir + "/")
+    ):
+        raise SystemExit(f"delta URL outside feed directory: {url}")
+    rel = parsed.path[len(feed_dir) + 1:]
+    match = name_re.fullmatch(rel)
+    if not match or "/" in rel or url != f"https://{feed.netloc}{feed_dir}/{rel}":
+        raise SystemExit(f"unexpected delta filename: {rel}")
+    delta_from = next((v for k, v in enc.attrib.items() if local(k) == "deltaFrom"), "")
+    if not delta_from or delta_from != match.group(1):
+        raise SystemExit(f"deltaFrom mismatch for {rel}")
+    if calver_tuple(delta_from) >= current_tuple:
+        raise SystemExit(f"deltaFrom {delta_from} must be older than {version}")
+    if rel in seen_names or delta_from in seen_from:
+        raise SystemExit(f"duplicate delta entry: {rel}")
+    seen_names.add(rel)
+    seen_from.add(delta_from)
+    sig = next((v for k, v in enc.attrib.items() if local(k) == "edSignature"), "")
+    if not sig:
+        raise SystemExit(f"missing edSignature for {rel}")
+    length = enc.attrib.get("length", "")
+    if not length.isascii() or not length.isdigit() or int(length) <= 0:
+        raise SystemExit(f"invalid length for {rel}")
+    delta_path = Path(update_dir) / rel
+    st = os.lstat(delta_path)
+    if not stat.S_ISREG(st.st_mode):
+        raise SystemExit(f"delta file is not a regular file: {rel}")
+    if st.st_size != int(length):
+        raise SystemExit(f"delta length mismatch for {rel}: disk={st.st_size} xml={length}")
+PY
 fi
 
 if [ "$MANUAL_DEVELOPER_ID_BOOTSTRAP" = "1" ]; then
