@@ -24,6 +24,7 @@
 #include "../Upload/DesktopUploadRecoveryScheduler.h"
 #include "../Upload/DesktopHttpTransport.h"
 #include "../Storage/Sha256.h"
+#include "../Web/ExportSaveCommit.h"
 #include "../Web/WebView2Host.h"
 #include "V5LocalRecordingWriter.h"
 #include "ProtectedLocalRecordingPlayback.h"
@@ -356,8 +357,13 @@ private:
         std::filesystem::path destination;
         std::shared_ptr<std::atomic<bool>> cancelled = std::allocate_shared<std::atomic<bool>>(
             CustodyAllocator<std::atomic<bool>>{}, false);
+        ExportCommitPermission permission{};
         AudioExportStatus status = AudioExportStatus::inProgress;
         bool started = false, terminal = false;
+        void cancel() noexcept {
+            cancelled->store(true);
+            permission.revoke();
+        }
     };
     struct StorageStartupWork {
         explicit StorageStartupWork(const std::filesystem::path& value) : root(value) {}
@@ -558,7 +564,7 @@ private:
         if (storageStartup_) {
             std::lock_guard<std::mutex> lock(storageStartup_->mutex);
             if (storageStartup_->display) storageStartup_->display->cancelled->store(true);
-            if (storageStartup_->audioExport) storageStartup_->audioExport->cancelled->store(true);
+            if (storageStartup_->audioExport) storageStartup_->audioExport->cancel();
             if (storageStartup_->deletion) storageStartup_->deletion->cancelled->store(true);
             if (storageStartup_->upload) storageStartup_->upload->cancelled->store(true);
             cancelUnstartedRecording(*storageStartup_);
@@ -1239,7 +1245,7 @@ public:
         if (!storageStartup_) return;
         std::lock_guard<std::mutex> lock(storageStartup_->mutex);
         if (storageStartup_->audioExport && storageStartup_->audioExport->id == id) {
-            storageStartup_->audioExport->cancelled->store(true);
+            storageStartup_->audioExport->cancel();
             storageStartup_->wake.notify_all();
         }
     }
@@ -1819,7 +1825,7 @@ private:
         if (kind == QueueMutationKind::deletionPurge) {
             if (work.display) work.display->cancelled->store(true);
             if (work.playback) work.playback->cancelled->store(true);
-            if (work.audioExport) work.audioExport->cancelled->store(true);
+            if (work.audioExport) work.audioExport->cancel();
             work.wake.notify_all();
             if (work.recoveryCancellation || (work.display && !work.display->done.load(std::memory_order_acquire)) ||
                 (work.playback && !work.playback->terminal) ||
@@ -2339,16 +2345,22 @@ private:
                                     if (FAILED(readHr) || got != chunk) { writeOk = false; status = AudioExportStatus::ioError; break; }
                                     DWORD written = 0;
                                     if (!WriteFile(fileHandle, buffer.data(), got, &written, nullptr) || written != got) {
-                                        writeOk = false; status = AudioExportStatus::ioError; break;
+                                        writeOk = false;
+                                        status = op->cancelled->load() ? AudioExportStatus::cancelled : AudioExportStatus::ioError;
+                                        break;
                                     }
                                     remaining -= got;
                                 }
                                 if (writeOk && !FlushFileBuffers(fileHandle)) {
-                                    writeOk = false; status = AudioExportStatus::ioError;
+                                    writeOk = false;
+                                    status = op->cancelled->load() ? AudioExportStatus::cancelled : AudioExportStatus::ioError;
                                 }
                                 CloseHandle(fileHandle);
                                 if (writeOk) {
-                                    if (MoveFileExW(tempPath.c_str(), op->destination.c_str(), 0)) {
+                                    // Fence destination publication against late invalidation/deletion after the last copy chunk.
+                                    if (!op->permission.beginCommit()) {
+                                        status = AudioExportStatus::cancelled;
+                                    } else if (MoveFileExW(tempPath.c_str(), op->destination.c_str(), 0)) {
                                         tempPath.clear();
                                         status = AudioExportStatus::saved;
                                     } else {
@@ -2955,7 +2967,7 @@ private:
                     work->playback->cancelled->store(true);
                 if (work->audioExport && (work->stop || work->queueFailed || !value ||
                     !playbackRowCurrent(*value, work->audioExport->snapshot->items()[work->audioExport->index])))
-                    work->audioExport->cancelled->store(true);
+                    work->audioExport->cancel();
                 if (work->display && (work->display->snapshot != value || work->stop || work->queueFailed)) work->display->cancelled->store(true);
                 work->wake.wait(lock, [&] {
                     return work->commandReady || spaceQueryReady() || (work->stop && !work->commandReconciliation && !work->recording && !work->upload &&
@@ -3970,7 +3982,7 @@ private:
         if (storageStartup_->upload) storageStartup_->upload->cancelled->store(true);
         if (storageStartup_->display) storageStartup_->display->cancelled->store(true);
         if (storageStartup_->playback) storageStartup_->playback->cancelled->store(true);
-        if (storageStartup_->audioExport) storageStartup_->audioExport->cancelled->store(true);
+        if (storageStartup_->audioExport) storageStartup_->audioExport->cancel();
         if (storageStartup_->deletion) storageStartup_->deletion->cancelled->store(true);
         if (storageStartup_->recoveryCancellation) storageStartup_->recoveryCancellation->store(true);
         storageStartup_->reconcileRequested = true;

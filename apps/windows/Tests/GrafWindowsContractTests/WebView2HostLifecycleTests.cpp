@@ -325,6 +325,16 @@ void testProtectedPlaybackWindowCallbackWiring() {
     assert(text.find("ExportSavePanel::open(", saveBranch) != std::string::npos);
     assert(text.find("requestProtectedAudioExport(", saveBranch) != std::string::npos);
     assert(text.find("pollLocalAudioExport()") != std::string::npos);
+    std::ifstream nativeCapture(root / "RecApp/Recording/NativeCapture.h"); assert(nativeCapture.is_open());
+    const std::string capture{std::istreambuf_iterator<char>(nativeCapture), std::istreambuf_iterator<char>()};
+    const auto exportWork = capture.find("static void runAudioExport(");
+    assert(exportWork != std::string::npos);
+    const auto commitPos = capture.find("op->permission.beginCommit()", exportWork);
+    const auto movePos = capture.find("MoveFileExW(tempPath.c_str(), op->destination.c_str(), 0)", exportWork);
+    assert(commitPos != std::string::npos && movePos != std::string::npos && commitPos < movePos);
+    assert(capture.find("void cancel() noexcept") != std::string::npos &&
+           capture.find("permission.revoke();") != std::string::npos);
+    assert(capture.find("audioExport->cancelled->store(true)") == std::string::npos);
 }
 
 void testAccountStorageNativeWiring() {

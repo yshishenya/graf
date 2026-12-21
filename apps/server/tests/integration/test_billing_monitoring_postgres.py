@@ -820,7 +820,7 @@ def test_reconciliation_journal_actual_activity_commit_unknown_and_privileged_gu
     monkeypatch.setattr(observation, "get_settings", lambda: settings(database))
     calls = []
 
-    async def financial(payload):
+    async def financial(payload, *, sessionmaker=None):
         calls.append(payload)
         return {"processed": 3}
 
