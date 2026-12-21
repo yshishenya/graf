@@ -192,9 +192,11 @@ bool WindowsTargetDetector::isPromptCandidate(const TargetObservation& observati
         registry.findByPublisherAndExecutable(observation.publisherSubject, observation.executableName) != nullptr) {
         return true;
     }
+    // Published catalog browser entries (including web_* IDs) have isHeuristic=false;
+    // title-only known services keep isHeuristic=true and ask without timeout auto-start.
     if (observation.isBrowserTarget && observation.signatureVerified &&
         !observation.identity.targetKey.empty() &&
-        observation.identity.targetKey.rfind("web_", 0) != 0) {
+        (!observation.isHeuristic || observation.identity.targetKey.rfind("web_", 0) != 0)) {
         return true;
     }
     return false;

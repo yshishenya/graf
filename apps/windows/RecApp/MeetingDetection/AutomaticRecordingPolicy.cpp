@@ -26,7 +26,12 @@ bool fresh(const TargetDetectionSnapshot& snapshot, DetectionClock::time_point n
 
 bool sameProcess(const TargetObservation& first, const TargetObservation& second) {
     return first.processId == second.processId && first.processCreatedAt == second.processCreatedAt &&
-        VerifiedTargetRegistry::identityKey(first.identity) == VerifiedTargetRegistry::identityKey(second.identity);
+        VerifiedTargetRegistry::identityKey(first.identity) == VerifiedTargetRegistry::identityKey(second.identity) &&
+        first.identity.targetKey == second.identity.targetKey;
+}
+
+std::string trackingKey(const VerifiedTargetIdentity& identity) {
+    return VerifiedTargetRegistry::identityKey(identity) + ":" + identity.targetKey;
 }
 } // namespace
 
@@ -202,7 +207,7 @@ bool AutomaticRecordingPolicy::confirmPromptPresented(DetectionClock::time_point
 
 AutomaticRecordingDecision AutomaticRecordingPolicy::start(AutomaticStartReason reason, bool rememberChoice) {
     const auto saved = rememberChoice && setPreference(target_.identity, AutomaticRecordingPreference::always);
-    auto& tracked = tracked_.at(VerifiedTargetRegistry::identityKey(target_.identity));
+    auto& tracked = tracked_.at(trackingKey(target_.identity));
     tracked.handled = true;
     state_ = AutomaticPromptState::started;
     pendingSessionId_.clear();
@@ -227,7 +232,7 @@ AutomaticRecordingDecision AutomaticRecordingPolicy::update(const TargetDetectio
     }
     for (const auto& item : snapshot.observations) {
         if (!WindowsTargetDetector::isPromptCandidate(item, registry_)) continue;
-        const auto key = VerifiedTargetRegistry::identityKey(item.identity);
+        const auto key = trackingKey(item.identity);
         auto [it, inserted] = tracked_.try_emplace(key, TrackedTarget{item, snapshot.observedAt, snapshot.observedAt, false});
         auto& tracked = it->second;
         if (!inserted && snapshot.observedAt < tracked.lastSeen) continue;
@@ -250,7 +255,7 @@ AutomaticRecordingDecision AutomaticRecordingPolicy::update(const TargetDetectio
         const auto value = preference(target_.identity);
         if (value == AutomaticRecordingPreference::never) state_ = AutomaticPromptState::suppressed;
         else if (value == AutomaticRecordingPreference::always) return start(AutomaticStartReason::savedPreference, false);
-        else if (secondsRemaining(now) == 0) return start(AutomaticStartReason::promptExpired, false);
+        else if (secondsRemaining(now) == 0 && !target_.isHeuristic) return start(AutomaticStartReason::promptExpired, false);
         return {state_};
     }
     state_ = AutomaticPromptState::idle;
@@ -298,7 +303,7 @@ AutomaticRecordingDecision AutomaticRecordingPolicy::refuse(bool rememberChoice,
 void AutomaticRecordingPolicy::captureAccepted() {
     if (state_ != AutomaticPromptState::started || recordingTarget_) return;
     recordingTarget_ = target_.identity;
-    lastCaptureEvidenceAt_ = tracked_.at(VerifiedTargetRegistry::identityKey(*recordingTarget_)).lastSeen;
+    lastCaptureEvidenceAt_ = tracked_.at(trackingKey(*recordingTarget_)).lastSeen;
     lastCaptureSnapshotAt_ = lastCaptureEvidenceAt_;
     captureAbsentSince_.reset();
     pendingSessionId_.clear();
@@ -352,9 +357,9 @@ bool AutomaticRecordingPolicy::shouldStopCapture(const TargetDetectionSnapshot& 
     } else if (snapshot.observedAt > lastCaptureSnapshotAt_) {
         if (snapshot.observedAt - lastCaptureSnapshotAt_ > 2s) captureAbsentSince_.reset();
         lastCaptureSnapshotAt_ = snapshot.observedAt;
-        const auto key = VerifiedTargetRegistry::identityKey(*recordingTarget_);
+        const auto key = trackingKey(*recordingTarget_);
         const bool present = std::any_of(snapshot.observations.begin(), snapshot.observations.end(), [&](const auto& item) {
-            return VerifiedTargetRegistry::identityKey(item.identity) == key &&
+            return trackingKey(item.identity) == key &&
                 WindowsTargetDetector::isPromptCandidate(item, registry_);
         });
         if (present) {

@@ -266,6 +266,7 @@ void MeetingDetectionTelemetrySync::clearPendingSignals() noexcept {
 }
 
 void MeetingDetectionTelemetrySync::resetForAuthChange() noexcept {
+    inFlight_ = false;
     authRejected_ = false;
     failureCount_ = 0;
     nextAttemptAt_ = {};

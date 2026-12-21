@@ -328,6 +328,11 @@ std::optional<BrowserClassification> WindowsWindowMetadataProvider::classifyBrow
                     dynRoom = true;
                 }
             }
+            if (!dynRoom && host == "meet.jit.si" && path.size() > 1 && path[0] == '/' &&
+                path.find('/', 1) == std::string::npos &&
+                !containsAny(path, {"/static", "/api", "/downloads", "/pricing", "/docs", "/blog", "/about"})) {
+                dynRoom = true;
+            }
         }
         return BrowserClassification{
             dyn.targetKey, dyn.serviceFamily, dyn.displayName,
@@ -349,6 +354,11 @@ std::optional<BrowserClassification> WindowsWindowMetadataProvider::classifyBrow
                 if (isLetters(path.substr(1, 3)) && isLetters(path.substr(5, 4)) && isLetters(path.substr(10, 3))) {
                     isRoom = true;
                 }
+            }
+            if (!excluded && !isRoom && host == "meet.jit.si" && path.size() > 1 && path[0] == '/' &&
+                path.find('/', 1) == std::string::npos &&
+                !containsAny(path, {"/static", "/api", "/downloads", "/pricing", "/docs", "/blog", "/about"})) {
+                isRoom = true;
             }
             return BrowserClassification{
                 std::string(rule.targetKey), std::string(rule.family), std::string(rule.displayName),

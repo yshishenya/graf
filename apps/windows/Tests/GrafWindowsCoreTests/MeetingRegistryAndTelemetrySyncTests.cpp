@@ -259,6 +259,16 @@ int main() {
     assert(titleOnly.has_value() && titleOnly->isMeetingRoom && titleOnly->isUnknownHost);
 
     assert(registry.isConfigurableTargetKey("zoom"));
+
+    // 8. Round-2 Codex regressions: telemetry resetForAuthChange clears inFlight_,
+    // and meet.jit.si/<room> is recognized as a meeting room.
+    telemetry.markInFlight();
+    telemetry.resetForAuthChange();
+    assert(telemetry.shouldUpload(t0, true));
+    const auto jitsi = WindowsWindowMetadataProvider::classifyBrowserUrl(
+        "https://meet.jit.si/sync", {});
+    assert(jitsi.has_value() && jitsi->isMeetingRoom);
+
     telemetry.clearPendingAfterUpload(t0);
     assert(!telemetry.hasPendingSignals());
 

@@ -47,6 +47,20 @@ public enum MacOSBrowserScriptingProvider {
     }
 
     private static func runScriptOffMainThread(_ source: String) -> String? {
+        final class OutputBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var data = Data()
+            func set(_ newData: Data) {
+                lock.lock()
+                data = newData
+                lock.unlock()
+            }
+            func get() -> Data {
+                lock.lock()
+                defer { lock.unlock() }
+                return data
+            }
+        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         process.arguments = ["-e", source]
@@ -54,21 +68,34 @@ public enum MacOSBrowserScriptingProvider {
         let errPipe = Pipe()
         process.standardOutput = outPipe
         process.standardError = errPipe
+        let outBox = OutputBox()
+        let readGroup = DispatchGroup()
+        let sema = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in sema.signal() }
         do {
             try process.run()
         } catch {
             return nil
         }
-        let sema = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in sema.signal() }
+        // Drain stdout and stderr concurrently so >64 KiB output cannot deadlock the child.
+        readGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            outBox.set(outPipe.fileHandleForReading.readDataToEndOfFile())
+            readGroup.leave()
+        }
+        readGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            _ = errPipe.fileHandleForReading.readDataToEndOfFile()
+            readGroup.leave()
+        }
         if sema.wait(timeout: .now() + .milliseconds(1500)) == .timedOut {
             process.terminate()
             _ = sema.wait(timeout: .now() + .milliseconds(250))
             return nil
         }
+        _ = readGroup.wait(timeout: .now() + .milliseconds(250))
         guard process.terminationStatus == 0 else { return nil }
-        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(data: outBox.get(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func parseTabLines(_ raw: String, bundleID: String) -> [MacOSBrowserTabObservation] {
