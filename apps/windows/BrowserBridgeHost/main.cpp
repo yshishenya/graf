@@ -1,8 +1,12 @@
 // Native Messaging stdio <-> user-scoped Windows Named Pipe forwarder for GRAF Desktop.
 // Built as graf-browser-bridge-host.exe and copied to %LOCALAPPDATA%\GRAF\BrowserBridge\
 // on app launch and every update so MSIX versioned paths never break browser registration.
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include <cstdint>
 #include <cstring>

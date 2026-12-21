@@ -23,6 +23,19 @@ final class BrowserExtensionBridgeInstallerTests: XCTestCase {
         return helper
     }
 
+    private func syntheticBrowsers() -> [BrowserBridgeDescriptor] {
+        BrowserBridgeDescriptor.macOSBrowsers.map { browser in
+            BrowserBridgeDescriptor(
+                kind: browser.kind,
+                appPaths: [],
+                appSupportRelativeDir: browser.appSupportRelativeDir,
+                nativeMessagingRelativeDir: browser.nativeMessagingRelativeDir,
+                externalExtensionsRelativeDir: browser.externalExtensionsRelativeDir,
+                externalUpdateURLKind: browser.externalUpdateURLKind
+            )
+        }
+    }
+
     func testProvisionsFirefoxAndChromiumWithStrictSeparateSchemas() throws {
         let appSupport = tempDir.appendingPathComponent("Application Support", isDirectory: true)
         let helper = try makeHelper()
@@ -51,6 +64,7 @@ final class BrowserExtensionBridgeInstallerTests: XCTestCase {
         var version = "2026.12.21.6"
         let installer = BrowserExtensionBridgeInstaller(
             userApplicationSupportURL: appSupport,
+            browsers: syntheticBrowsers(),
             config: config,
             helperExecutableURLProvider: { helper },
             appVersionProvider: { version },
@@ -139,6 +153,7 @@ final class BrowserExtensionBridgeInstallerTests: XCTestCase {
         )
         let prodInstaller = BrowserExtensionBridgeInstaller(
             userApplicationSupportURL: appSupport,
+            browsers: syntheticBrowsers(),
             config: cfg,
             channel: .production,
             helperExecutableURLProvider: { prodHelper },
@@ -149,6 +164,7 @@ final class BrowserExtensionBridgeInstallerTests: XCTestCase {
         _ = prodInstaller.provisionIfNeeded()
         let devInstaller = BrowserExtensionBridgeInstaller(
             userApplicationSupportURL: appSupport,
+            browsers: syntheticBrowsers(),
             config: cfg,
             channel: .installedDev,
             helperExecutableURLProvider: { devHelper },
@@ -181,6 +197,7 @@ final class BrowserExtensionBridgeInstallerTests: XCTestCase {
 
         let installerNoIDs = BrowserExtensionBridgeInstaller(
             userApplicationSupportURL: appSupport,
+            browsers: syntheticBrowsers(),
             config: .defaultConfig,
             helperExecutableURLProvider: { helper },
             appVersionProvider: { "2026.12.21.6" },
@@ -197,6 +214,7 @@ final class BrowserExtensionBridgeInstallerTests: XCTestCase {
         let devID = String(repeating: "c", count: 32)
         let installerWithDev = BrowserExtensionBridgeInstaller(
             userApplicationSupportURL: appSupport,
+            browsers: syntheticBrowsers(),
             config: .defaultConfig,
             helperExecutableURLProvider: { helper },
             appVersionProvider: { "2026.12.21.6" },
