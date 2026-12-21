@@ -592,7 +592,10 @@ public final class RecordingAudioTimeline: @unchecked Sendable {
             guard gapFrames <= maximumKnownGapFrames else {
                 throw RecordingAudioTimelineError.gapExceedsBound
             }
-            guard gapFrames <= maximumBridgedGapFrames else {
+            let routeBridgeLimitFrames = source == .microphone
+                ? min(maximumKnownGapFrames, Int64(3.0 * Self.canonicalSampleRate))
+                : maximumBridgedGapFrames
+            guard gapFrames <= routeBridgeLimitFrames else {
                 // A material gap after a device switch must stay visible. Keep
                 // the prefix and let the writer persist a truthful partial
                 // recording instead of shifting later audio earlier.

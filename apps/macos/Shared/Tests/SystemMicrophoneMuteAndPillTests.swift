@@ -545,4 +545,378 @@ struct SystemMicrophoneMuteAndPillTests {
         #expect(controller.ownedSnapshot == nil)
         #expect(!controller.restoreForResume(selectedDeviceUID: "mic-1", origin: .userControl))
     }
+
+    @Test func hotkeyValidationHandlesLayoutIndependentKeysAndReservedChords() throws {
+        // Русская и английская раскладки дают одинаковый физический `code: "KeyM"`.
+        let defaultLike = try GlobalHotkeyBinding.makeBinding(
+            code: "KeyM",
+            ctrl: true,
+            alt: true,
+            shift: false,
+            meta: false
+        ).get()
+        #expect(defaultLike == .primary)
+        #expect(defaultLike.displayLabel == "⌃⌥M")
+        #expect(defaultLike.keyCaps == ["⌃", "⌥", "M"])
+
+        let fnKey = try GlobalHotkeyBinding.makeBinding(
+            code: "F13",
+            ctrl: false,
+            alt: false,
+            shift: false,
+            meta: false
+        ).get()
+        #expect(fnKey.displayLabel == "F13")
+
+        #expect(GlobalHotkeyBinding.makeBinding(code: "KeyM", ctrl: false, alt: false, shift: true, meta: false) == .failure(.missingModifier))
+        #expect(GlobalHotkeyBinding.makeBinding(code: "KeyM", ctrl: false, alt: true, shift: false, meta: false) == .failure(.optionOnlyBreaksTyping))
+        #expect(GlobalHotkeyBinding.makeBinding(code: "KeyC", ctrl: false, alt: false, shift: false, meta: true) == .failure(.reservedSystemShortcut))
+        #expect(GlobalHotkeyBinding.makeBinding(code: "Space", ctrl: true, alt: false, shift: false, meta: false) == .failure(.reservedSystemShortcut))
+        #expect(GlobalHotkeyBinding.makeBinding(code: "Digit4", ctrl: false, alt: false, shift: true, meta: true) == .failure(.reservedSystemShortcut))
+        #expect(GlobalHotkeyBinding.makeBinding(code: "KeyQ", ctrl: false, alt: false, shift: true, meta: true) == .failure(.reservedSystemShortcut))
+        #expect(GlobalHotkeyBinding.makeBinding(code: "KeyQ", ctrl: true, alt: false, shift: false, meta: true) == .failure(.reservedSystemShortcut))
+        #expect(GlobalHotkeyBinding.makeBinding(code: "Escape", ctrl: true, alt: true, shift: false, meta: false) == .failure(.unsupportedKey))
+    }
+
+    @Test func hotkeyApplyPreferencePreservesPreviousOnConflictSupportsSuspendAndDisable() throws {
+        let registrar = FakeHotkeyRegistrar()
+        let controller = GlobalMicrophoneHotkeyController(registrar: registrar)
+        var labels: [String?] = []
+        controller.onStatusChanged = { labels.append($0) }
+
+        controller.setRecordingActive(true)
+        #expect(controller.activeBinding == .primary)
+
+        let occupiedCustom = try GlobalHotkeyBinding.makeBinding(
+            code: "KeyK",
+            ctrl: true,
+            alt: true,
+            shift: false,
+            meta: false
+        ).get()
+        registrar.occupiedLabels = [occupiedCustom.displayLabel]
+
+        let conflictStatus = controller.applyPreference(GlobalHotkeyPreference(mode: .custom, customBinding: occupiedCustom))
+        #expect(conflictStatus.conflict)
+        #expect(conflictStatus.tone == .error)
+        #expect(conflictStatus.conflictLabel == occupiedCustom.displayLabel)
+        #expect(controller.preference == .default)
+        #expect(controller.activeBinding == .primary)
+        #expect(registrar.registeredBinding == .primary)
+
+        let freeCustom = try GlobalHotkeyBinding.makeBinding(
+            code: "KeyD",
+            ctrl: true,
+            alt: true,
+            shift: false,
+            meta: false
+        ).get()
+        let okStatus = controller.applyPreference(GlobalHotkeyPreference(mode: .custom, customBinding: freeCustom))
+        #expect(!okStatus.conflict)
+        #expect(okStatus.tone == .ok)
+        #expect(controller.preference.customBinding == freeCustom)
+        #expect(controller.activeBinding == freeCustom)
+
+        controller.setSuspended(true)
+        #expect(controller.activeBinding == nil)
+        #expect(registrar.registeredBinding == nil)
+        #expect(labels.last == .some(nil))
+        controller.setSuspended(false)
+        #expect(controller.activeBinding == freeCustom)
+
+        // Вне режима default запасное сочетание не подставляется при конфликте.
+        registrar.occupiedLabels = [freeCustom.displayLabel]
+        controller.setRecordingActive(false)
+        controller.setRecordingActive(true)
+        #expect(controller.activeBinding == nil)
+        #expect(controller.currentStatus.conflict)
+        #expect(controller.currentStatus.tone == .error)
+
+        let disabled = controller.applyPreference(.disabled)
+        #expect(disabled.mode == .disabled)
+        #expect(disabled.tone == .muted)
+        #expect(controller.activeBinding == nil)
+        #expect(controller.activate() == nil)
+        #expect(labels.last == .some(nil))
+    }
+
+    @Test func hotkeyConflictWhenRestoreFailsReportsNilActiveBinding() throws {
+        let registrar = FakeHotkeyRegistrar()
+        let controller = GlobalMicrophoneHotkeyController(registrar: registrar)
+        controller.setRecordingActive(true)
+        #expect(controller.activeBinding == .primary)
+
+        let custom = try GlobalHotkeyBinding.makeBinding(
+            code: "KeyK",
+            ctrl: true,
+            alt: true,
+            shift: false,
+            meta: false
+        ).get()
+        // И ⌃⌥K, и прежнее ⌃⌥M заняты в момент возврата.
+        registrar.occupiedLabels = [custom.displayLabel, GlobalHotkeyBinding.primary.displayLabel]
+        let status = controller.applyPreference(GlobalHotkeyPreference(mode: .custom, customBinding: custom))
+        #expect(status.conflict)
+        #expect(status.activeBinding == nil)
+        #expect(controller.activeBinding == nil)
+    }
+
+    @Test func interfacePreferencesRoundTripsHotkeyPreferenceAndRejectsInvalidCustom() throws {
+        let suiteName = "pro.2brain.graf.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = InterfacePreferencesStore(defaults: defaults)
+        #expect(store.micMuteHotkeyPreference == .default)
+
+        let custom = try GlobalHotkeyBinding.makeBinding(code: "KeyD", ctrl: true, alt: true, shift: false, meta: false).get()
+        let pref = GlobalHotkeyPreference(mode: .custom, customBinding: custom)
+        store.saveMicMuteHotkeyPreference(pref)
+        #expect(store.micMuteHotkeyPreference == pref)
+
+        store.saveMicMuteHotkeyPreference(.disabled)
+        #expect(store.micMuteHotkeyPreference == .disabled)
+
+        let invalid = GlobalHotkeyBinding(keyCode: custom.keyCode, carbonModifiers: GlobalHotkeyBinding.optionMask, displayLabel: "⌥D")
+        store.saveMicMuteHotkeyPreference(GlobalHotkeyPreference(mode: .custom, customBinding: invalid))
+        #expect(store.micMuteHotkeyPreference == .default)
+
+        store.saveMicMuteHotkeyPreference(GlobalHotkeyPreference(mode: .custom, customBinding: nil))
+        #expect(store.micMuteHotkeyPreference == .default)
+    }
+
+    @Test func hotkeySettingsBridgeEnforcesRouteNonceMainFrameAndExactKeys() throws {
+        let policy = DesktopCabinetRoutePolicy(
+            baseURL: try #require(URL(string: "https://app.graf.test"))
+        )
+        let settingsURL = try #require(URL(string: "https://app.graf.test/desktop/settings/recording"))
+        let otherURL = try #require(URL(string: "https://app.graf.test/meetings"))
+        let nonce = "test-nonce-1"
+
+        #expect(EmbeddedCabinetHotkeySettingsBridge.allowedRequest(
+            ["version": 1, "nonce": nonce, "action": "read"],
+            sourceURL: settingsURL,
+            currentURL: settingsURL,
+            isMainFrame: true,
+            isLoading: false,
+            nonce: nonce,
+            routePolicy: policy
+        ) != nil)
+
+        #expect(EmbeddedCabinetHotkeySettingsBridge.allowedRequest(
+            ["version": 1, "nonce": nonce, "action": "set", "code": "KeyD", "ctrl": true, "alt": true, "shift": false, "meta": false],
+            sourceURL: settingsURL,
+            currentURL: settingsURL,
+            isMainFrame: true,
+            isLoading: false,
+            nonce: nonce,
+            routePolicy: policy
+        ) != nil)
+
+        // Лишнее поле, чужой маршрут, подфрейм, неверный nonce или неполный set отклоняются.
+        #expect(EmbeddedCabinetHotkeySettingsBridge.allowedRequest(
+            ["version": 1, "nonce": nonce, "action": "read", "extra": true],
+            sourceURL: settingsURL,
+            currentURL: settingsURL,
+            isMainFrame: true,
+            isLoading: false,
+            nonce: nonce,
+            routePolicy: policy
+        ) == nil)
+        #expect(EmbeddedCabinetHotkeySettingsBridge.allowedRequest(
+            ["version": 1, "nonce": nonce, "action": "read"],
+            sourceURL: otherURL,
+            currentURL: settingsURL,
+            isMainFrame: true,
+            isLoading: false,
+            nonce: nonce,
+            routePolicy: policy
+        ) == nil)
+        #expect(EmbeddedCabinetHotkeySettingsBridge.allowedRequest(
+            ["version": 1, "nonce": nonce, "action": "read"],
+            sourceURL: settingsURL,
+            currentURL: settingsURL,
+            isMainFrame: false,
+            isLoading: false,
+            nonce: nonce,
+            routePolicy: policy
+        ) == nil)
+        #expect(EmbeddedCabinetHotkeySettingsBridge.allowedRequest(
+            ["version": 1, "nonce": "wrong", "action": "read"],
+            sourceURL: settingsURL,
+            currentURL: settingsURL,
+            isMainFrame: true,
+            isLoading: false,
+            nonce: nonce,
+            routePolicy: policy
+        ) == nil)
+        #expect(EmbeddedCabinetHotkeySettingsBridge.allowedRequest(
+            ["version": 1, "nonce": nonce, "action": "set", "code": "KeyD"],
+            sourceURL: settingsURL,
+            currentURL: settingsURL,
+            isMainFrame: true,
+            isLoading: false,
+            nonce: nonce,
+            routePolicy: policy
+        ) == nil)
+    }
+
+    @Test func floatingPillCalloutGrowsForLongWrappedTextAndTracksDefaultMicMode() {
+        let shortSize = FloatingRecordingPillLayout.calloutSize(
+            title: "Микрофон выключен",
+            subtitle: "Запись на паузе"
+        )
+        let longSize = FloatingRecordingPillLayout.calloutSize(
+            title: "Микрофон переключён на встроенный",
+            subtitle: "Запись встречи продолжается без остановки: проверьте уровень сигнала в окне GRAF и при необходимости переключите устройство"
+        )
+        #expect(shortSize.width >= FloatingRecordingPillLayout.calloutMinWidth)
+        #expect(shortSize.width <= FloatingRecordingPillLayout.calloutMaxWidth)
+        #expect(longSize.width <= FloatingRecordingPillLayout.calloutMaxWidth)
+        #expect(longSize.height > shortSize.height)
+
+        let defaultSource = AppOwnedMicrophoneSampleSource(inputDeviceId: "bt-headset-1", followsSystemDefault: true)
+        #expect(defaultSource.followsSystemDefault)
+        let explicitSource = AppOwnedMicrophoneSampleSource(inputDeviceId: "usb-mic-1", followsSystemDefault: false)
+        #expect(!explicitSource.followsSystemDefault)
+        let nilSource = AppOwnedMicrophoneSampleSource(inputDeviceId: nil, followsSystemDefault: false)
+        #expect(nilSource.followsSystemDefault)
+        #expect(nilSource.effectiveDeviceUIDForMute == nil)
+        #expect(explicitSource.effectiveDeviceUIDForMute == "usb-mic-1")
+    }
+
+    @Test func hotkeySettingsBridgeResponsesHandleSetConflictResetDisableAndInvalidate() throws {
+        let suiteName = "pro.2brain.graf.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let registrar = FakeHotkeyRegistrar()
+        let controller = GlobalMicrophoneHotkeyController(registrar: registrar)
+        controller.setRecordingActive(true)
+        let coordinator = GlobalHotkeyCoordinator.shared
+        coordinator.attach(controller)
+        defer { coordinator.attach(GlobalMicrophoneHotkeyController(registrar: FakeHotkeyRegistrar())) }
+
+        let preferences = InterfacePreferencesStore(defaults: defaults)
+        let policy = DesktopCabinetRoutePolicy(baseURL: try #require(URL(string: "https://app.graf.test")))
+        let bridge = EmbeddedCabinetHotkeySettingsBridge(routePolicy: policy, preferences: preferences)
+
+        let invalidSet = EmbeddedCabinetHotkeySettingsBridge.Request(
+            version: 1, nonce: "n", action: "set", active: nil, code: "KeyM", ctrl: false, alt: true, shift: false, meta: false
+        )
+        let invalidReply = bridge.response(to: invalidSet)
+        #expect(invalidReply["rejected"] as? Bool == true)
+        #expect(invalidReply["conflict"] as? Bool == true)
+
+        registrar.occupiedLabels = ["⌃⌥K"]
+        let conflictSet = EmbeddedCabinetHotkeySettingsBridge.Request(
+            version: 1, nonce: "n", action: "set", active: nil, code: "KeyK", ctrl: true, alt: true, shift: false, meta: false
+        )
+        let conflictReply = bridge.response(to: conflictSet)
+        #expect(conflictReply["rejected"] as? Bool == true)
+        #expect(preferences.micMuteHotkeyPreference == .default)
+
+        let validSet = EmbeddedCabinetHotkeySettingsBridge.Request(
+            version: 1, nonce: "n", action: "set", active: nil, code: "KeyD", ctrl: true, alt: true, shift: false, meta: false
+        )
+        let validReply = bridge.response(to: validSet)
+        #expect(validReply["rejected"] == nil)
+        #expect(preferences.micMuteHotkeyPreference.customBinding?.displayLabel == "⌃⌥D")
+
+        let suspendOn = EmbeddedCabinetHotkeySettingsBridge.Request(
+            version: 1, nonce: "n", action: "suspend", active: true, code: nil, ctrl: nil, alt: nil, shift: nil, meta: nil
+        )
+        _ = bridge.response(to: suspendOn)
+        #expect(controller.activeBinding == nil)
+        bridge.invalidate()
+        #expect(controller.activeBinding?.displayLabel == "⌃⌥D")
+
+        let disableReq = EmbeddedCabinetHotkeySettingsBridge.Request(
+            version: 1, nonce: "n", action: "disable", active: nil, code: nil, ctrl: nil, alt: nil, shift: nil, meta: nil
+        )
+        let disableReply = bridge.response(to: disableReq)
+        #expect(disableReply["mode"] as? String == "disabled")
+        #expect(preferences.micMuteHotkeyPreference == .disabled)
+
+        let resetReq = EmbeddedCabinetHotkeySettingsBridge.Request(
+            version: 1, nonce: "n", action: "reset", active: nil, code: nil, ctrl: nil, alt: nil, shift: nil, meta: nil
+        )
+        let resetReply = bridge.response(to: resetReq)
+        #expect(resetReply["mode"] as? String == "default")
+        #expect(preferences.micMuteHotkeyPreference == .default)
+    }
+
+    @Test func timelineBridgesMicrophoneRouteSwitchGapUpToThreeSeconds() throws {
+        let timeline = RecordingAudioTimeline(
+            configuration: .init(reorderWindowFrames: 0, maximumKnownGapSeconds: 15, maximumBridgedGapSeconds: 0.5),
+            processEchoFrame: { _, microphone in microphone },
+            frameSink: { _ in }
+        )
+        let sysFormat = RecordingAudioFormat(sampleRate: 48_000, channelCount: 1)
+        let btFormat = RecordingAudioFormat(sampleRate: 16_000, channelCount: 1)
+        try timeline.append(
+            source: .systemAudio,
+            batch: RecordingAudioBatch(
+                samples: Array(repeating: 0.1, count: 96_000),
+                format: sysFormat,
+                presentationTime: RecordingAudioPresentationTimestamp(seconds: 0, clockDomain: .hostTime, observedHostTimeSeconds: 0),
+                discontinuity: .none,
+                routeGeneration: 1
+            )
+        )
+        try timeline.append(
+            source: .microphone,
+            batch: RecordingAudioBatch(
+                samples: Array(repeating: 0.3, count: 1_600),
+                format: btFormat,
+                presentationTime: RecordingAudioPresentationTimestamp(seconds: 0, clockDomain: .hostTime, observedHostTimeSeconds: 0),
+                discontinuity: .none,
+                routeGeneration: 1
+            )
+        )
+        try timeline.append(
+            source: .microphone,
+            batch: RecordingAudioBatch(
+                samples: [],
+                format: btFormat,
+                presentationTime: RecordingAudioPresentationTimestamp(seconds: 0.1, clockDomain: .hostTime, observedHostTimeSeconds: 0.1),
+                discontinuity: .routeChanged,
+                routeGeneration: 2
+            )
+        )
+        // Имитация переключения с Bluetooth (16 кГц) на встроенный микрофон (48 кГц) через 1.2 с.
+        try timeline.append(
+            source: .microphone,
+            batch: RecordingAudioBatch(
+                samples: Array(repeating: 0.25, count: 4_800),
+                format: sysFormat,
+                presentationTime: RecordingAudioPresentationTimestamp(seconds: 1.3, clockDomain: .hostTime, observedHostTimeSeconds: 1.3),
+                discontinuity: .none,
+                routeGeneration: 2
+            )
+        )
+        #expect(timeline.metrics.continuityRouteChangeCount == 1)
+        #expect(timeline.metrics.continuityGapBridgedFrames > 48_000)
+    }
+
+    @Test func explicitSelectedHeadsetReboundWhileMutedDowngradesScopeAndFollowsDefault() {
+        let backend = FakeMuteBackend()
+        let store = InMemoryRecoveryStore()
+        let controller = SystemMicrophoneMuteController(backend: backend, recoveryStore: store)
+        var switchedDevice: String?
+        controller.onDefaultInputChangedWhileMuted = { switchedDevice = $0 }
+
+        // Пользователь явно выбрал Bluetooth-гарнитуру mic-1 (не followDefault), замьютил её.
+        controller.beginMonitoring(selectedDeviceUID: "mic-1")
+        #expect(controller.applyMute(selectedDeviceUID: "mic-1", origin: .userControl) == .mutedSystemAndRecording(method: .muteProperty))
+        #expect(controller.activeScope == .systemAndRecording)
+
+        // Принудительное переключение на встроенный mic-2 должно сбросить scope в recordingOnly
+        // и включить наблюдение за системным микрофоном по умолчанию, даже если раньше followDefault == false.
+        controller.handleActiveInputRebound(to: "mic-2", followDefault: true)
+        #expect(controller.activeScope == .recordingOnly)
+        #expect(controller.monitoringDeviceUID == "mic-2")
+        #expect(backend.observeCalls.last?.followDefault == true)
+        #expect(switchedDevice == "mic-2")
+    }
 }

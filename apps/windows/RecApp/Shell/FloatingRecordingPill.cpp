@@ -62,11 +62,18 @@ NoticeRect FloatingPillLayout::snappedFrame(int x, int y, NoticeRect workArea, i
     return clampOrigin(rect.x, rect.y, workArea, dpi);
 }
 
-NoticeRect FloatingPillLayout::calloutFrame(NoticeRect pillFrame, NoticeRect workArea, int dpi) noexcept {
+NoticeRect FloatingPillLayout::calloutFrame(
+    NoticeRect pillFrame,
+    NoticeRect workArea,
+    int dpi,
+    int widthPx,
+    int heightPx) noexcept {
     const int gap = scale(kCalloutGapDip, dpi);
-    const int w = scale(kCalloutWidthDip, dpi);
-    const int h = scale(kCalloutHeightDip, dpi);
     const int pad = scale(8, dpi);
+    const int maxAvailW = (std::max)(1, workArea.width - pad * 2);
+    const int maxAvailH = (std::max)(1, workArea.height - pad * 2);
+    const int w = (std::min)(maxAvailW, widthPx > 0 ? widthPx : scale(kCalloutWidthDip, dpi));
+    const int h = (std::min)(maxAvailH, heightPx > 0 ? heightPx : scale(kCalloutHeightDip, dpi));
     const int pillMidX = pillFrame.x + pillFrame.width / 2;
     const int workMidX = workArea.x + workArea.width / 2;
     int x = pillMidX >= workMidX ? pillFrame.x - gap - w : pillFrame.x + pillFrame.width + gap;
@@ -267,6 +274,8 @@ struct FloatingRecordingPill::Impl {
     bool hiddenForSession = false;
     std::uint64_t lastNoticeSequence = 0;
     FloatingPillNotice activeNotice;
+    int lastCalloutWidth = 0;
+    int lastCalloutHeight = 0;
     std::wstring lastTooltipText;
 
     explicit Impl(FloatingRecordingPill& ownerRef) : owner(ownerRef) {}
@@ -285,7 +294,7 @@ struct FloatingRecordingPill::Impl {
         const int w = FloatingPillLayout::scale(FloatingPillLayout::kPillWidthDip, dpi);
         const int size = FloatingPillLayout::scale(36, dpi);
         const int left = (w - size) / 2;
-        const int top = FloatingPillLayout::scale(58, dpi);
+        const int top = FloatingPillLayout::scale(56, dpi);
         return {left, top, left + size, top + size};
     }
 
@@ -509,6 +518,58 @@ struct FloatingRecordingPill::Impl {
                            FloatingPillLayout::scale(24, currentDpi()));
     }
 
+    SIZE measureCalloutSize(const FloatingPillNotice& notice, int dpi) const noexcept {
+        const int padX = FloatingPillLayout::scale(14, dpi);
+        const int padY = FloatingPillLayout::scale(10, dpi);
+        const int dotSpace = FloatingPillLayout::scale(18, dpi);
+        const int minW = FloatingPillLayout::scale(FloatingPillLayout::kCalloutMinWidthDip, dpi);
+        const int maxW = FloatingPillLayout::scale(FloatingPillLayout::kCalloutMaxWidthDip, dpi);
+        const int maxTextW = (std::max)(120, maxW - padX * 2 - dotSpace);
+        const int minH = FloatingPillLayout::scale(FloatingPillLayout::kCalloutHeightDip, dpi);
+
+        HDC dc = GetDC(calloutWindow ? calloutWindow : window);
+        if (!dc) return {FloatingPillLayout::scale(FloatingPillLayout::kCalloutWidthDip, dpi), minH};
+
+        NONCLIENTMETRICSW metrics{};
+        metrics.cbSize = sizeof(metrics);
+        (void)SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, static_cast<UINT>(dpi));
+        metrics.lfMessageFont.lfHeight = -FloatingPillLayout::scale(13, dpi);
+        metrics.lfMessageFont.lfWeight = FW_SEMIBOLD;
+        const auto titleFont = CreateFontIndirectW(&metrics.lfMessageFont);
+        metrics.lfMessageFont.lfHeight = -FloatingPillLayout::scale(11, dpi);
+        metrics.lfMessageFont.lfWeight = FW_NORMAL;
+        const auto subFont = CreateFontIndirectW(&metrics.lfMessageFont);
+        if (!titleFont || !subFont) {
+            if (titleFont) DeleteObject(titleFont);
+            if (subFont) DeleteObject(subFont);
+            ReleaseDC(calloutWindow ? calloutWindow : window, dc);
+            return {FloatingPillLayout::scale(FloatingPillLayout::kCalloutWidthDip, dpi), minH};
+        }
+
+        const auto oldF = SelectObject(dc, titleFont);
+        RECT tr{0, 0, maxTextW, 0};
+        DrawTextW(dc, notice.title.c_str(), -1, &tr, DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+        int textW = tr.right - tr.left;
+        int totalH = tr.bottom - tr.top;
+
+        if (!notice.subtitle.empty()) {
+            SelectObject(dc, subFont);
+            RECT sr{0, 0, maxTextW, 0};
+            DrawTextW(dc, notice.subtitle.c_str(), -1, &sr, DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+            textW = (std::max)(textW, static_cast<int>(sr.right - sr.left));
+            totalH += FloatingPillLayout::scale(3, dpi) + (sr.bottom - sr.top);
+        }
+
+        SelectObject(dc, oldF);
+        DeleteObject(titleFont);
+        DeleteObject(subFont);
+        ReleaseDC(calloutWindow ? calloutWindow : window, dc);
+
+        const int width = (std::min)(maxW, (std::max)(minW, textW + padX * 2 + dotSpace));
+        const int height = (std::max)(minH, totalH + padY * 2);
+        return {width, height};
+    }
+
     void showCallout(const FloatingPillNotice& notice) {
         if (!window || !calloutWindow || !isVisible) return;
         activeNotice = notice;
@@ -517,7 +578,10 @@ struct FloatingRecordingPill::Impl {
         const NoticeRect pill{wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top};
         const auto work = workAreaForWindow(window);
         const int dpi = currentDpi();
-        const auto target = FloatingPillLayout::calloutFrame(pill, work, dpi);
+        const auto measured = measureCalloutSize(notice, dpi);
+        lastCalloutWidth = measured.cx;
+        lastCalloutHeight = measured.cy;
+        const auto target = FloatingPillLayout::calloutFrame(pill, work, dpi, measured.cx, measured.cy);
         SetWindowPos(calloutWindow, HWND_TOPMOST, target.x, target.y, target.width, target.height,
                      SWP_NOACTIVATE | SWP_SHOWWINDOW);
         applyRoundedRegion(calloutWindow, target.width, target.height, FloatingPillLayout::scale(12, dpi));
@@ -532,7 +596,7 @@ struct FloatingRecordingPill::Impl {
         const NoticeRect pill{wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top};
         const auto work = workAreaForWindow(window);
         const int dpi = currentDpi();
-        const auto target = FloatingPillLayout::calloutFrame(pill, work, dpi);
+        const auto target = FloatingPillLayout::calloutFrame(pill, work, dpi, lastCalloutWidth, lastCalloutHeight);
         SetWindowPos(calloutWindow, HWND_TOPMOST, target.x, target.y, target.width, target.height,
                      SWP_NOACTIVATE);
     }
@@ -578,27 +642,42 @@ struct FloatingRecordingPill::Impl {
             DeleteObject(gripBrush);
         }
 
-        // Индикатор активной записи.
+        // Индикатор активной записи в виде фирменного логотипа GRAF (phi-кольцо как в трее).
         const bool paused = state.state == SessionState::paused;
         const bool degraded = state.state == SessionState::degraded;
         const bool starting = state.state == SessionState::starting;
-        COLORREF dotColor = paused || degraded ? RGB(240, 167, 66)
+        COLORREF logoColor = paused || degraded ? RGB(240, 167, 66)
             : starting ? RGB(171, 153, 255) : RGB(235, 58, 65);
         if (!pulseHigh) {
-            dotColor = RGB(GetRValue(dotColor) / 2 + GetRValue(bg) / 2,
-                           GetGValue(dotColor) / 2 + GetGValue(bg) / 2,
-                           GetBValue(dotColor) / 2 + GetBValue(bg) / 2);
+            logoColor = RGB(GetRValue(logoColor) / 2 + GetRValue(bg) / 2,
+                            GetGValue(logoColor) / 2 + GetGValue(bg) / 2,
+                            GetBValue(logoColor) / 2 + GetBValue(bg) / 2);
         }
-        const int dotSize = FloatingPillLayout::scale(10, dpi);
-        const int dotX = (client.right - dotSize) / 2;
-        const int dotY = FloatingPillLayout::scale(32, dpi);
-        const auto dotBrush = CreateSolidBrush(dotColor);
-        const auto prevB = SelectObject(dc, dotBrush);
-        const auto prevP = SelectObject(dc, GetStockObject(NULL_PEN));
-        Ellipse(dc, dotX, dotY, dotX + dotSize, dotY + dotSize);
+        const int logoSize = FloatingPillLayout::scale(22, dpi);
+        const int logoX = (client.right - logoSize) / 2;
+        const int logoY = FloatingPillLayout::scale(22, dpi);
+        const int strokeW = (std::max)(2, FloatingPillLayout::scale(2, dpi));
+        const int inset = FloatingPillLayout::scale(3, dpi);
+        const auto logoPen = CreatePen(PS_SOLID, strokeW, logoColor);
+        const auto logoBrush = CreateSolidBrush(logoColor);
+        const auto prevB = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        const auto prevP = SelectObject(dc, logoPen);
+        Ellipse(dc, logoX + inset, logoY + inset, logoX + logoSize - inset, logoY + logoSize - inset);
+        SelectObject(dc, GetStockObject(NULL_PEN));
+        SelectObject(dc, logoBrush);
+        const int tickW = (std::max)(2, FloatingPillLayout::scale(2, dpi));
+        const int tickH = (std::max)(3, FloatingPillLayout::scale(3, dpi));
+        const int tickX = logoX + (logoSize - tickW) / 2;
+        RoundRect(dc, tickX, logoY, tickX + tickW, logoY + tickH + 1, tickW, tickW);
+        RoundRect(dc, tickX, logoY + logoSize - tickH - 1, tickX + tickW, logoY + logoSize, tickW, tickW);
+        const int centerDot = FloatingPillLayout::scale(6, dpi);
+        const int centerX = logoX + (logoSize - centerDot) / 2;
+        const int centerY = logoY + (logoSize - centerDot) / 2;
+        Ellipse(dc, centerX, centerY, centerX + centerDot, centerY + centerDot);
         SelectObject(dc, prevP);
         SelectObject(dc, prevB);
-        DeleteObject(dotBrush);
+        DeleteObject(logoBrush);
+        DeleteObject(logoPen);
 
         // Кнопки микрофона и остановки рисуются нативными дочерними окнами BUTTON (ODT_BUTTON)
         // для корректной работы UIA/MSAA, экранного диктора и Tab-фокуса.
@@ -731,16 +810,12 @@ struct FloatingRecordingPill::Impl {
         SelectObject(dc, oldP);
         DeleteObject(pen);
 
+        const int padX = FloatingPillLayout::scale(14, dpi);
+        const int padY = FloatingPillLayout::scale(10, dpi);
         const int dotSize = FloatingPillLayout::scale(9, dpi);
-        const int dotX = FloatingPillLayout::scale(12, dpi);
-        const int dotY = (client.bottom - dotSize) / 2;
-        const auto dBrush = CreateSolidBrush(dotColor);
-        const auto pB = SelectObject(dc, dBrush);
-        const auto pP = SelectObject(dc, GetStockObject(NULL_PEN));
-        Ellipse(dc, dotX, dotY, dotX + dotSize, dotY + dotSize);
-        SelectObject(dc, pP);
-        SelectObject(dc, pB);
-        DeleteObject(dBrush);
+        const int dotSpace = FloatingPillLayout::scale(18, dpi);
+        const int textX = padX + dotSpace;
+        const int textW = (std::max)(60, static_cast<int>(client.right) - textX - padX);
 
         NONCLIENTMETRICSW metrics{};
         metrics.cbSize = sizeof(metrics);
@@ -751,18 +826,46 @@ struct FloatingRecordingPill::Impl {
         metrics.lfMessageFont.lfHeight = -FloatingPillLayout::scale(11, dpi);
         metrics.lfMessageFont.lfWeight = FW_NORMAL;
         const auto subFont = CreateFontIndirectW(&metrics.lfMessageFont);
+        if (!titleFont || !subFont) {
+            if (titleFont) DeleteObject(titleFont);
+            if (subFont) DeleteObject(subFont);
+            return;
+        }
 
         SetBkMode(dc, TRANSPARENT);
-        RECT tr{FloatingPillLayout::scale(30, dpi), FloatingPillLayout::scale(10, dpi),
-                client.right - FloatingPillLayout::scale(10, dpi), FloatingPillLayout::scale(30, dpi)};
         const auto oldF = SelectObject(dc, titleFont);
+        RECT tMeasure{0, 0, textW, 0};
+        DrawTextW(dc, activeNotice.title.c_str(), -1, &tMeasure, DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+        const int titleH = tMeasure.bottom - tMeasure.top;
+        int subH = 0;
+        if (!activeNotice.subtitle.empty()) {
+            SelectObject(dc, subFont);
+            RECT sMeasure{0, 0, textW, 0};
+            DrawTextW(dc, activeNotice.subtitle.c_str(), -1, &sMeasure, DT_CALCRECT | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+            subH = sMeasure.bottom - sMeasure.top;
+        }
+        const int gapY = activeNotice.subtitle.empty() ? 0 : FloatingPillLayout::scale(3, dpi);
+        const int startY = (std::max)(padY, (static_cast<int>(client.bottom) - (titleH + gapY + subH)) / 2);
+
+        const int dotY = startY + FloatingPillLayout::scale(3, dpi);
+        const auto dBrush = CreateSolidBrush(dotColor);
+        const auto pB = SelectObject(dc, dBrush);
+        const auto pP = SelectObject(dc, GetStockObject(NULL_PEN));
+        Ellipse(dc, padX, dotY, padX + dotSize, dotY + dotSize);
+        SelectObject(dc, pP);
+        SelectObject(dc, pB);
+        DeleteObject(dBrush);
+
+        RECT tr{textX, startY, textX + textW, startY + titleH};
+        SelectObject(dc, titleFont);
         SetTextColor(dc, titleColor);
-        DrawTextW(dc, activeNotice.title.c_str(), -1, &tr, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-        RECT sr{FloatingPillLayout::scale(30, dpi), FloatingPillLayout::scale(30, dpi),
-                client.right - FloatingPillLayout::scale(10, dpi), client.bottom - FloatingPillLayout::scale(8, dpi)};
-        SelectObject(dc, subFont);
-        SetTextColor(dc, subColor);
-        DrawTextW(dc, activeNotice.subtitle.c_str(), -1, &sr, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        DrawTextW(dc, activeNotice.title.c_str(), -1, &tr, DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+        if (!activeNotice.subtitle.empty()) {
+            RECT sr{textX, startY + titleH + gapY, textX + textW, startY + titleH + gapY + subH};
+            SelectObject(dc, subFont);
+            SetTextColor(dc, subColor);
+            DrawTextW(dc, activeNotice.subtitle.c_str(), -1, &sr, DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX);
+        }
         SelectObject(dc, oldF);
         DeleteObject(titleFont);
         DeleteObject(subFont);
@@ -1137,7 +1240,17 @@ struct FloatingRecordingPill::Impl {
                 SetWindowPos(hwnd, HWND_TOPMOST, suggested->left, suggested->top, w, h, SWP_NOACTIVATE);
                 applyRoundedRegion(hwnd, w, h, FloatingPillLayout::scale(24, dpi));
                 self->layoutButtons();
-                self->repositionCallout();
+                if (self->calloutWindow && IsWindowVisible(self->calloutWindow)) {
+                    const auto measured = self->measureCalloutSize(self->activeNotice, dpi);
+                    self->lastCalloutWidth = measured.cx;
+                    self->lastCalloutHeight = measured.cy;
+                    const NoticeRect pill{suggested->left, suggested->top, w, h};
+                    const auto work = workAreaForWindow(hwnd);
+                    const auto target = FloatingPillLayout::calloutFrame(pill, work, dpi, measured.cx, measured.cy);
+                    SetWindowPos(self->calloutWindow, HWND_TOPMOST, target.x, target.y, target.width, target.height, SWP_NOACTIVATE);
+                    applyRoundedRegion(self->calloutWindow, target.width, target.height, FloatingPillLayout::scale(12, dpi));
+                    InvalidateRect(self->calloutWindow, nullptr, TRUE);
+                }
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;

@@ -571,36 +571,19 @@ struct ContentView: View {
 
     @MainActor
     private func handleRecordingMicrophoneDisconnect(_ device: AVCaptureDevice?) {
-        guard RecordingMicrophoneDisconnectPolicy.shouldMarkDegraded(
-            disconnectedDeviceID: device?.uniqueID,
-            selectedDeviceID: selectedRecordingMicrophoneDeviceId ?? recordingMicrophoneSelection?.inputDeviceId,
-            sessionState: captureSession?.state
-        ),
-        let degraded = try? captureController.markDegraded(
-            source: "microphone",
-            recoveryAction: RecordingMicrophoneDisconnectPolicy.recoveryAction
-        ) else {
+        // При отключении беспроводных или USB-наушников `AppOwnedMicrophoneSampleSource`
+        // сам переключает захват на системный/встроенный микрофон без остановки записи.
+        // Здесь только логируем событие — переход в degraded произойдёт, если
+        // ни одного доступного микрофона не останется после повторных попыток.
+        guard let disconnectedID = device?.uniqueID,
+              localRecordingActive,
+              !recordingStopInProgress else {
             return
         }
-        captureSession = degraded
         AppLog.writeRaw(
-            event: AuditEventName.localRecordingDegraded.rawValue,
-            detail: "reason=microphone_disconnected"
+            event: "recording.microphone_disconnected_rebind",
+            detail: "deviceIdPresent=\(!disconnectedID.isEmpty) followsDefault=\(selectedRecordingMicrophoneDeviceId == nil)"
         )
-        guard localRecordingActive, !recordingStopInProgress else { return }
-        Task { @MainActor in
-            let stopped = await stopManualRecording(
-                reason: .failed,
-                evidenceInitiator: .systemFailClosed,
-                enqueueReason: "microphone_disconnected"
-            )
-            if stopped {
-                recordingBlocker = .init(
-                    kind: .capture,
-                    message: RecordingMicrophoneDisconnectPolicy.recoveryAction
-                )
-            }
-        }
     }
 
     @MainActor
@@ -2458,9 +2441,71 @@ struct ContentView: View {
                 throw MeetingDetectionStartCancellation.staleDecision
             }
             let incomingSource = systemAudioCaptureService.incomingSampleSource
-            let microphoneSource = try microphoneCaptureService.startAppOwnedMicrophoneSampleSource(
+            let microphoneSource = try microphoneCaptureService.makeAppOwnedMicrophoneSampleSource(
                 for: resolvedMicrophoneSelection
             )
+            microphoneSource.onMicrophoneRouteChanged = { [weak microphoneSource] deviceName in
+                Task { @MainActor in
+                    guard let microphoneSource, localRecordingActive, !recordingStopInProgress else { return }
+                    let label = (deviceName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                        ?? "Встроенный микрофон"
+                    let muteController = SystemMicrophoneMuteController.shared
+                    let followDefault = microphoneSource.effectiveDeviceUIDForMute == nil
+                    if muteController.ownedSnapshot != nil {
+                        // Если пользователь был замьючен на старой (в том числе явно выбранной)
+                        // гарнитуре, честно переводим статус в recordingOnly и начинаем следить
+                        // за новым системным микрофоном, не считая его заглушённым в ОС.
+                        muteController.handleActiveInputRebound(
+                            to: microphoneSource.activeInputDeviceUID,
+                            followDefault: followDefault
+                        )
+                        microphoneMuteScope = muteController.activeScope
+                    } else {
+                        muteController.beginMonitoring(selectedDeviceUID: microphoneSource.effectiveDeviceUIDForMute)
+                    }
+                    AppLog.writeRaw(
+                        event: "recording.microphone_rebound",
+                        detail: "fallback=system_default"
+                    )
+                    emitPillNotice(
+                        title: "Микрофон переключён",
+                        subtitle: "Запись продолжается: \(label)",
+                        tone: .warning
+                    )
+                    syncControlPanel()
+                }
+            }
+            microphoneSource.onMicrophoneUnavailable = {
+                Task { @MainActor in
+                    guard localRecordingActive, !recordingStopInProgress else { return }
+                    let recoveryMessage = "Нет доступного микрофона. Запись остановлена, записанная часть сохранена."
+                    if let degraded = try? captureController.markDegraded(
+                        source: "microphone",
+                        recoveryAction: recoveryMessage
+                    ) {
+                        captureSession = degraded
+                    }
+                    AppLog.writeRaw(
+                        event: AuditEventName.localRecordingDegraded.rawValue,
+                        detail: "reason=microphone_unavailable_after_rebind"
+                    )
+                    emitPillNotice(
+                        title: "Микрофон недоступен",
+                        subtitle: "Запись остановлена — проверьте подключение",
+                        tone: .warning
+                    )
+                    let stopped = await stopManualRecording(
+                        reason: .failed,
+                        evidenceInitiator: .systemFailClosed,
+                        enqueueReason: "microphone_disconnected"
+                    )
+                    if stopped {
+                        recordingBlocker = .init(kind: .capture, message: recoveryMessage)
+                    }
+                    syncControlPanel()
+                }
+            }
+            try microphoneSource.start()
             activeMicrophoneSampleSource = microphoneSource
             localRecordingWriter = LocalRecordingWriter(
                 microphoneSampleSourceFactory: { microphoneSource },
@@ -2491,7 +2536,9 @@ struct ContentView: View {
             microphoneMuteScope = .none
             floatingPillNotice = nil
             SystemMicrophoneMuteController.shared.beginMonitoring(
-                selectedDeviceUID: activeMicrophoneSampleSource?.inputDeviceId
+                selectedDeviceUID: resolvedMicrophoneSelection.mode == .macOSDefaultFallback
+                    ? nil
+                    : activeMicrophoneSampleSource?.inputDeviceId
             )
             detectorRecordingStarted = meetingDetectionTarget != nil
             if let command = DesktopCalendarResolvePolicy.commandAfterCaptureStarted(
@@ -3108,7 +3155,7 @@ struct ContentView: View {
             drainPendingExternalMuteRequest()
         }
 
-        let targetDeviceUID = activeMicrophoneSampleSource?.inputDeviceId ?? selectedRecordingMicrophoneDeviceId
+        let targetDeviceUID = activeMicrophoneSampleSource.map(\.effectiveDeviceUIDForMute) ?? selectedRecordingMicrophoneDeviceId
         let muteResult = SystemMicrophoneMuteController.shared.applyMute(
             selectedDeviceUID: targetDeviceUID,
             origin: origin
@@ -3187,7 +3234,7 @@ struct ContentView: View {
             drainPendingExternalMuteRequest()
         }
 
-        let targetDeviceUID = activeMicrophoneSampleSource?.inputDeviceId ?? selectedRecordingMicrophoneDeviceId
+        let targetDeviceUID = activeMicrophoneSampleSource.map(\.effectiveDeviceUIDForMute) ?? selectedRecordingMicrophoneDeviceId
         do {
             let resumedAt = Date()
             try await localRecordingWriter.resumePrivacyAsync(endedAt: resumedAt)

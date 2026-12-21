@@ -7,6 +7,7 @@ public final class InterfacePreferencesStore {
     public static let inspectorExpandedKey = "pro.2brain.graf.inspectorExpanded"
     public static let selectedMicrophoneKey = "pro.2brain.graf.selectedMicrophoneDeviceID"
     public static let floatingPillOriginKey = "pro.2brain.graf.floatingPillOrigin"
+    public static let micMuteHotkeyPreferenceKey = "pro.2brain.graf.micMuteGlobalHotkey"
 
     private let defaults: UserDefaults
 
@@ -83,5 +84,24 @@ public final class InterfacePreferencesStore {
         } else {
             defaults.removeObject(forKey: Self.floatingPillOriginKey)
         }
+    }
+
+    public var micMuteHotkeyPreference: GlobalHotkeyPreference {
+        guard let data = defaults.data(forKey: Self.micMuteHotkeyPreferenceKey),
+              let decoded = try? JSONDecoder().decode(GlobalHotkeyPreference.self, from: data) else {
+            return .default
+        }
+        if decoded.mode == .custom {
+            guard let binding = decoded.customBinding,
+                  GlobalHotkeyBinding.validate(binding) == nil else {
+                return .default
+            }
+        }
+        return decoded
+    }
+
+    public func saveMicMuteHotkeyPreference(_ preference: GlobalHotkeyPreference) {
+        guard let data = try? JSONEncoder().encode(preference) else { return }
+        defaults.set(data, forKey: Self.micMuteHotkeyPreferenceKey)
     }
 }

@@ -46,14 +46,21 @@ struct FloatingPillLayout {
     static constexpr int kDefaultMarginDip = 16;
     static constexpr int kSnapThresholdDip = 48;
     static constexpr int kCalloutGapDip = 10;
-    static constexpr int kCalloutWidthDip = 252;
+    static constexpr int kCalloutMinWidthDip = 220;
+    static constexpr int kCalloutMaxWidthDip = 340;
+    static constexpr int kCalloutWidthDip = 264;
     static constexpr int kCalloutHeightDip = 58;
 
     [[nodiscard]] static int scale(int dip, int dpi) noexcept;
     [[nodiscard]] static NoticeRect defaultFrame(NoticeRect workArea, int dpi = 96) noexcept;
     [[nodiscard]] static NoticeRect clampOrigin(int x, int y, NoticeRect workArea, int dpi = 96) noexcept;
     [[nodiscard]] static NoticeRect snappedFrame(int x, int y, NoticeRect workArea, int dpi = 96) noexcept;
-    [[nodiscard]] static NoticeRect calloutFrame(NoticeRect pillFrame, NoticeRect workArea, int dpi = 96) noexcept;
+    [[nodiscard]] static NoticeRect calloutFrame(
+        NoticeRect pillFrame,
+        NoticeRect workArea,
+        int dpi = 96,
+        int widthPx = 0,
+        int heightPx = 0) noexcept;
     [[nodiscard]] static bool shouldShow(SessionState state, bool hiddenForSession) noexcept;
     [[nodiscard]] static std::wstring formatElapsed(std::uint64_t seconds);
 };

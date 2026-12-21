@@ -129,9 +129,7 @@ enum AppMenuBuilder {
             to: recordingMenu,
             title: RecordingMenuState.muteTitle,
             action: #selector(AppLifecycleDelegate.toggleMicrophoneFromMenu(_:)),
-            target: zoomTarget,
-            keyEquivalent: "m",
-            modifiers: [.command, .shift]
+            target: zoomTarget
         )
 
         let editMenuItem = NSMenuItem()

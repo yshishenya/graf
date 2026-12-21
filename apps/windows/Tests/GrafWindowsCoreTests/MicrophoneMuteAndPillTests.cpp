@@ -291,6 +291,17 @@ void testFloatingPillLayout() {
     const auto calloutRight = FloatingPillLayout::calloutFrame(leftSnap, work, 96);
     assert(calloutRight.x >= leftSnap.x + leftSnap.width);
 
+    const auto dynamicCallout = FloatingPillLayout::calloutFrame(rightSnap, work, 96, 340, 108);
+    assert(dynamicCallout.width == 340);
+    assert(dynamicCallout.height == 108);
+    assert(dynamicCallout.x + dynamicCallout.width <= rightSnap.x);
+    assert(dynamicCallout.y >= work.y + 8 && dynamicCallout.y + dynamicCallout.height <= work.y + work.height - 8);
+
+    const NoticeRect smallWork{0, 0, 260, 120};
+    const auto clampedCallout = FloatingPillLayout::calloutFrame(FloatingPillLayout::defaultFrame(smallWork, 96), smallWork, 96, 400, 200);
+    assert(clampedCallout.width == 260 - 16);
+    assert(clampedCallout.height == 120 - 16);
+
     assert(FloatingPillLayout::scale(48, 144) == 72);
     assert(FloatingPillLayout::formatElapsed(65) == L"1:05");
     assert(FloatingPillLayout::formatElapsed(3665) == L"1:01:05");
