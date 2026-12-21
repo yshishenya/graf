@@ -26,8 +26,9 @@ class Element {
 }
 const deferred = () => { let resolve; const promise = new Promise(r => {resolve = r;}); return {promise, resolve}; };
 const tick = () => new Promise(resolve => setImmediate(resolve));
-function setup({tab = 'outcomes', denied = false, missing = false, clipboard = true, error = null, recovered = false} = {}) {
+function setup({tab = 'outcomes', denied = false, missing = false, clipboard = true, error = null, recovered = false, viralFooter = false, referralOk = true, origin = undefined} = {}) {
   const main = new Element(), dialog = new Element(), form = new Element();
+  main.dataset.viralCopyFooter = viralFooter ? 'true' : 'false';
   const scope = new Element(), format = new Element(), copy = new Element(), direct = new Element(), submit = new Element(), status = new Element(), directStatus = new Element();
   const selectedTab = new Element(); selectedTab.dataset.detailTab = tab;
   main.nodes['[data-detail-tab][aria-selected="true"]'] = selectedTab;
@@ -44,10 +45,17 @@ function setup({tab = 'outcomes', denied = false, missing = false, clipboard = t
   const fetchGate = deferred(), textGate = deferred(); const writes = [], requests = [];
   const document = {querySelector: key => key === '[data-content-export-dialog]' ? dialog : main.nodes[key] || null, querySelectorAll: key => key === '[data-content-export-form]' ? [form] : [], createElement: () => new Element(), activeElement:null};
   const navigator = {clipboard: clipboard ? {writeText: async text => writes.push(text)} : undefined};
-  const fetch = async (url, options) => { requests.push({url, ...options}); await fetchGate.promise; return {ok:!error, json:async () => ({code:error}), text:() => textGate.promise}; };
+  const fetch = async (url, options) => {
+    if (url === '/api/v1/cabinet/summary-sharing/referral-url') {
+      return {ok: referralOk, json: async () => (referralOk ? {referral_url: 'https://synthetic.example/r/synthetic-code'} : {})};
+    }
+    requests.push({url, ...options});
+    await fetchGate.promise;
+    return {ok:!error, json:async () => ({code:error}), text:() => textGate.promise};
+  };
   const recoverMeetingDetailFromResponse = async () => recovered;
   const restoreMeetingActionFocus = () => {}, trapModalFocus = () => {}, closeOnBackdropClick = () => {}, csrfToken = '';
-  const window = {};
+  const window = origin === undefined ? {} : {location: {origin}};
   let project;
   eval(projection + '\nproject = updateProcessingExportVisibility;');
   eval(implementation + '\ninitContentExport();');
@@ -114,6 +122,18 @@ async function finish(env, pending) { env.fetchGate.resolve(); await tick(); env
   const env = setup(); const pending = env.copy.emit('click');
   assert.equal(JSON.parse(env.requests[0].body).content_scope, 'combined');
   await finish(env, pending); assert.deepEqual(env.writes, ['synthetic exported text']);
+  {
+    const viralEnv = setup({tab:'outcomes', viralFooter:true});
+    const viralPending = viralEnv.direct.emit('click');
+    await finish(viralEnv, viralPending);
+    assert.deepEqual(viralEnv.writes, ['synthetic exported text\n\n— Итоги подготовлены в GRAF: https://synthetic.example/r/synthetic-code']);
+  }
+  {
+    const opaqueEnv = setup({tab:'outcomes', viralFooter:true, referralOk:false, origin:'null'});
+    const opaquePending = opaqueEnv.direct.emit('click');
+    await finish(opaqueEnv, opaquePending);
+    assert.deepEqual(opaqueEnv.writes, ['synthetic exported text']);
+  }
   console.log('copy runtime PASS');
 })().catch(error => {console.error(error); process.exitCode = 1;});
 """

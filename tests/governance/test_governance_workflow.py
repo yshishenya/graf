@@ -33,11 +33,9 @@ def test_governance_workflow_contract() -> None:
     path = ROOT / ".github/workflows/governance-fast.yml"
     assert validator.validate(path) == []
     workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
-    # The bounded fast lane now includes the relocated runner contracts that
-    # spawn real bash/pytest subprocesses. On a slow hosted runner the complete
-    # set crossed the old hour limit and the job was cancelled; the checks stay
-    # the same, only the budget is larger.
-    assert workflow["jobs"]["governance-fast-lane"]["timeout-minutes"] == "90"
+    # Fast lane offloads governance tests to the 4-shard matrix and aborts hung
+    # tests via faulthandler_timeout=600, keeping a 45m budget (>31m hosted runs).
+    assert workflow["jobs"]["governance-fast-lane"]["timeout-minutes"] == "45"
     assert workflow["jobs"]["governance-tests"]["strategy"]["matrix"]["shard"] == ["0", "1", "2", "3"]
     assert workflow["jobs"]["governance-fast"]["timeout-minutes"] == "15"
 

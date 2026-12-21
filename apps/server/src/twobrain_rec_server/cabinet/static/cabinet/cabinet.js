@@ -9881,8 +9881,12 @@
               }
             } catch (_) {}
           }
-          if (!footerUrl) footerUrl = `${window.location.origin}/`;
-          text = `${text.trimEnd()}\n\n— Итоги подготовлены в GRAF: ${footerUrl}`;
+          const rawOrigin = window?.location?.origin || "";
+          const origin = rawOrigin && rawOrigin !== "null" ? rawOrigin : "";
+          if (!footerUrl && origin) footerUrl = `${origin}/`;
+          if (footerUrl) {
+            text = `${text.trimEnd()}\n\n— Итоги подготовлены в GRAF: ${footerUrl}`;
+          }
         }
         if (!trigger.isConnected || !available(selectedScope, "txt")) throw new Error("export_unavailable");
         await (typeof writeClipboardText === "function"
