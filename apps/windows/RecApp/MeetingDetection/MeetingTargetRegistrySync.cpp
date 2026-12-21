@@ -10,6 +10,7 @@
 #include <vector>
 
 #ifdef _WIN32
+#include "../Upload/DesktopHttpTransport.h"
 #include <windows.h>
 #include <winhttp.h>
 #include <memory>

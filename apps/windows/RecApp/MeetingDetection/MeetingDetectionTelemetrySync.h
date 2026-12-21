@@ -4,11 +4,19 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace graf::windows {
+
+struct MeetingDetectionTelemetryPreferenceStore {
+    // Returns true (enabled) when unset or unreadable on fresh installs.
+    std::function<bool()> read;
+    std::function<bool(bool)> write;
+    [[nodiscard]] static MeetingDetectionTelemetryPreferenceStore native();
+};
 
 struct UnknownWindowsPublisherSignal {
     std::string executableName;
@@ -60,6 +68,7 @@ public:
                                     bool uploadAllowed) const noexcept;
     void markInFlight() noexcept { inFlight_ = true; }
     void markResult(std::uint32_t httpStatus, std::chrono::steady_clock::time_point now) noexcept;
+    void clearPendingSignals() noexcept;
     void resetForAuthChange() noexcept;
     [[nodiscard]] bool authRejected() const noexcept { return authRejected_; }
 

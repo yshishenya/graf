@@ -5,6 +5,7 @@
 #include <sstream>
 
 #ifdef _WIN32
+#include "../Upload/DesktopHttpTransport.h"
 #include <windows.h>
 #include <winhttp.h>
 #include <memory>
@@ -216,6 +217,41 @@ void MeetingDetectionTelemetrySync::markResult(std::uint32_t httpStatus,
         delay = std::min(delay * 2, std::chrono::seconds(3600));
     }
     nextAttemptAt_ = now + delay;
+}
+
+MeetingDetectionTelemetryPreferenceStore MeetingDetectionTelemetryPreferenceStore::native() {
+#ifdef _WIN32
+    constexpr auto key = L"Software\\GRAF\\Windows\\MeetingDetection";
+    constexpr auto name = L"MeetingTelemetryUploadAllowed";
+    return {
+        [key, name]() -> bool {
+            DWORD value = 1;
+            DWORD bytes = sizeof(value);
+            if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, nullptr, &value, &bytes) != ERROR_SUCCESS) {
+                return true;
+            }
+            return value != 0;
+        },
+        [key, name](bool enabled) -> bool {
+            HKEY handle = nullptr;
+            if (RegCreateKeyExW(HKEY_CURRENT_USER, key, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &handle, nullptr) != ERROR_SUCCESS) {
+                return false;
+            }
+            DWORD value = enabled ? 1U : 0U;
+            const auto result = RegSetValueExW(
+                handle, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
+            RegCloseKey(handle);
+            return result == ERROR_SUCCESS;
+        }
+    };
+#else
+    return {[] { return true; }, [](bool) { return false; }};
+#endif
+}
+
+void MeetingDetectionTelemetrySync::clearPendingSignals() noexcept {
+    publisherSignals_.clear();
+    browserSignals_.clear();
 }
 
 void MeetingDetectionTelemetrySync::resetForAuthChange() noexcept {

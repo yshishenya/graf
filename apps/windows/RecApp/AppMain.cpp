@@ -1857,6 +1857,41 @@ private:
         styleText(automaticSettingsError_, 12);
         body.Children().Append(automaticSettingsError_);
         refreshAutomaticSettings();
+        auto telemetryTitle = TextBlock();
+        telemetryTitle.Text(L"Статистика распознавания встреч");
+        styleText(telemetryTitle, 16, FontWeights::SemiBold());
+        body.Children().Append(telemetryTitle);
+        telemetryUploadToggle_ = CheckBox();
+        telemetryUploadToggle_.Content(box_value(L"Отправлять обезличенные сигналы о новых сервисах встреч"));
+        setAccessible(telemetryUploadToggle_, L"Отправлять обезличенные сигналы о новых сервисах встреч");
+        updatingTelemetryPreference_ = true;
+        telemetryUploadToggle_.IsChecked(meetingTelemetryUploadAllowed_);
+        updatingTelemetryPreference_ = false;
+        const auto onTelemetryChanged = [this](auto const& sender, auto const&) {
+            if (updatingTelemetryPreference_) return;
+            const auto checked = sender.template as<CheckBox>().IsChecked();
+            const bool enabled = checked && checked.Value();
+            const bool saved = telemetryPrefStore_.write ? telemetryPrefStore_.write(enabled) : false;
+            meetingTelemetryUploadAllowed_ = enabled;
+            if (!enabled) {
+                telemetrySync_.clearPendingSignals();
+            }
+            if (telemetrySettingsError_) {
+                telemetrySettingsError_.Text(saved ? L"" : L"Не удалось сохранить настройку. Она действует до перезапуска.");
+                telemetrySettingsError_.Visibility(saved ? Visibility::Collapsed : Visibility::Visible);
+            }
+        };
+        telemetryUploadToggle_.Checked(onTelemetryChanged);
+        telemetryUploadToggle_.Unchecked(onTelemetryChanged);
+        body.Children().Append(telemetryUploadToggle_);
+        auto telemetryDetail = TextBlock();
+        telemetryDetail.Text(L"Включено по умолчанию. Отправляются только технические метаданные: домен сервиса без пути и параметров, имя/подпись программы и счётчики. Без звука, расшифровок и названий встреч.");
+        styleText(telemetryDetail, 12);
+        body.Children().Append(telemetryDetail);
+        telemetrySettingsError_ = TextBlock();
+        styleText(telemetrySettingsError_, 12);
+        telemetrySettingsError_.Visibility(Visibility::Collapsed);
+        body.Children().Append(telemetrySettingsError_);
         auto notificationTitle = TextBlock();
         notificationTitle.Text(L"Уведомления на этом компьютере");
         styleText(notificationTitle, 16, FontWeights::SemiBold());
@@ -1968,6 +2003,8 @@ private:
             bulkAutomaticPreference_ = nullptr;
             automaticPreferencePickers_.clear();
             automaticSettingsError_ = nullptr;
+            telemetryUploadToggle_ = nullptr;
+            telemetrySettingsError_ = nullptr;
             localNotificationToggles_.clear();
             localNotificationOffset_ = nullptr;
             localNotificationTest_ = nullptr;
@@ -4502,8 +4539,13 @@ private:
     std::string automaticPromptTargetKey_;
     std::uint64_t automaticPromptGeneration_ = 0;
     bool registryCacheLoaded_ = false;
-    // Explicit opt-in only: disabled by default until user enables telemetry sharing in Settings.
-    bool meetingTelemetryUploadAllowed_ = false;
+    graf::windows::MeetingDetectionTelemetryPreferenceStore telemetryPrefStore_ =
+        graf::windows::MeetingDetectionTelemetryPreferenceStore::native();
+    // Enabled by default per owner decision; persists in HKCU and sends metadata-only rollups.
+    bool meetingTelemetryUploadAllowed_ = telemetryPrefStore_.read ? telemetryPrefStore_.read() : true;
+    bool updatingTelemetryPreference_ = false;
+    CheckBox telemetryUploadToggle_{nullptr};
+    TextBlock telemetrySettingsError_{nullptr};
     std::optional<std::uint64_t> registryAuthGeneration_;
     std::optional<std::uint64_t> registryFutureGeneration_;
     graf::windows::RegistrySyncScheduler registrySyncScheduler_;

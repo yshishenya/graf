@@ -261,6 +261,19 @@ public struct MeetingDetectionSettingsView: View {
                     Toggle("Чтение фоновых вкладок через AppleScript (Safari, Chrome, Edge, Яндекс Браузер, Brave, Arc)", isOn: browserScriptingBinding)
                         .disabled(!settingsAvailable)
                 }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Статистика распознавания встреч")
+                        .font(.headline)
+                    Toggle("Отправлять обезличенные сигналы о новых сервисах встреч", isOn: telemetryUploadBinding)
+                        .disabled(!settingsAvailable)
+                    Text("Включено по умолчанию. Отправляются только технические метаданные: домен сервиса без пути и параметров, имя и подпись программы, счётчики. Без звука, расшифровок и названий встреч.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -317,6 +330,21 @@ public struct MeetingDetectionSettingsView: View {
             get: { settings.browserScriptingEnabled },
             set: { enabled in
                 updateSettings { $0.browserScriptingEnabled = enabled }
+            }
+        )
+    }
+
+    private var telemetryUploadBinding: Binding<Bool> {
+        Binding(
+            get: {
+                settings.uploadMode == .automaticCandidateUpload &&
+                    settings.unknownIdentityUploadAllowed
+            },
+            set: { enabled in
+                updateSettings { draft in
+                    draft.unknownIdentityUploadAllowed = enabled
+                    draft.uploadMode = enabled ? .automaticCandidateUpload : .localOnly
+                }
             }
         )
     }

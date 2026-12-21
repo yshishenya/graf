@@ -223,6 +223,15 @@ int main() {
     telemetry.markResult(422, t0 + 48h);
     assert(!telemetry.hasPendingSignals());
 
+    // 6. Telemetry preference store defaults to enabled and clearPendingSignals preserves auth state.
+    const auto defaultStore = MeetingDetectionTelemetryPreferenceStore::native();
+    assert(defaultStore.read());
+    telemetry.recordBrowserDomain({"fresh.vks.ru", 6, 1, 1, 0, 0}, true);
+    assert(telemetry.hasPendingSignals());
+    telemetry.clearPendingSignals();
+    assert(!telemetry.hasPendingSignals());
+    assert(!telemetry.authRejected());
+
     telemetry.clearPendingAfterUpload(t0);
     assert(!telemetry.hasPendingSignals());
 
