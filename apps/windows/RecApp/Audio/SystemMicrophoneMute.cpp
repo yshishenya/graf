@@ -486,8 +486,9 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if (!callback_) return S_OK;
         try {
-            if (data->bMuted != lastMuted_) {
-                lastMuted_ = data->bMuted != FALSE;
+            const bool currentMuted = data->bMuted != FALSE;
+            if (currentMuted != lastMuted_) {
+                lastMuted_ = currentMuted;
                 callback_({lastMuted_ ? SystemMicrophoneExternalEventKind::muted
                                       : SystemMicrophoneExternalEventKind::unmuted,
                            data->fMasterVolume, {}});
