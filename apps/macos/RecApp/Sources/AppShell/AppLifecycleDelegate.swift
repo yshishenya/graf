@@ -407,6 +407,9 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             defer: false
         )
         window.title = GrafAppChannel.current.displayName
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor = DesktopDesignTokens.backgroundNSColor
         window.minSize = NSSize(width: 1040, height: 680)
         window.isReleasedWhenClosed = false
         window.isRestorable = false

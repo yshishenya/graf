@@ -1676,12 +1676,12 @@ def test_cabinet_collapsed_rail_uses_one_centered_control_geometry() -> None:
         ".app-shell[data-cabinet-shell] .cabinet-rail-toggle {\n"
         "  position: relative;\n"
         "  display: grid;\n"
-        "  width: 40px;\n"
-        "  height: 40px;\n"
-        "  min-width: 40px;\n"
-        "  min-height: 40px;\n"
-        "  margin-inline: 2px auto;\n"
-        "  inset-block-start: -4px;"
+        "  width: 32px;\n"
+        "  height: 32px;\n"
+        "  min-width: 32px;\n"
+        "  min-height: 32px;\n"
+        "  flex: 0 0 auto;\n"
+        "  margin-inline: 0;"
     ) in css
     assert (
         ".sidebar {\n"
@@ -1701,9 +1701,11 @@ def test_cabinet_collapsed_rail_uses_one_centered_control_geometry() -> None:
     ) in css
     assert (
         ".app-shell.desktop-embedded.is-rail-pinned .cabinet-rail-toggle {\n"
-        "    margin-inline-start: 6px;\n"
+        "    margin-inline: 0;\n"
         "    inset-block-start: 0;"
     ) in css
+    assert ".app-shell[data-cabinet-shell].is-rail-pinned::after {" in css
+    assert "inset-inline-start: calc(var(--app-sidebar-width) + 6px);" in css
 
 
 def test_playback_listen_interval_union_rejects_invalid_and_does_not_repeat_overlap() -> None:
