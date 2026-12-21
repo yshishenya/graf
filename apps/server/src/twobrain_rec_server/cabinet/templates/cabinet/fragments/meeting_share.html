@@ -62,13 +62,14 @@
         <div class="summary-share-preview" data-summary-share-preview-content hidden tabindex="-1" aria-label="Итоги для получателя"></div>
         <form data-summary-share-email-form>
           <label for="share-recipient-{{ meeting_id }}">Кому отправить</label>
+          <div class="share-calendar-chips" data-summary-share-calendar-chips hidden></div>
           <div class="share-recipient-row">
             <input id="share-recipient-{{ meeting_id }}" name="recipient_query" type="text" placeholder="Имя или email…" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="share-recipient-results-{{ meeting_id }}" data-share-recipient-input>
             <button type="button" data-summary-share-add>Добавить</button>
           </div>
           <div id="share-recipient-results-{{ meeting_id }}" class="share-recipient-results" role="listbox" aria-label="Найденные люди" data-share-recipient-results hidden></div>
           <ul class="summary-share-recipients" aria-label="Получатели" data-summary-share-recipients></ul>
-          <p class="muted">Получатели увидят только выбранные итоги. Чтобы открыть их, нужно войти с указанной почтой.</p>
+          <p class="muted">Получатели увидят только выбранные итоги по ссылке и смогут сохранить их в свой кабинет GRAF.</p>
           <button type="submit" class="button primary summary-share-primary" data-summary-share-send>Отправить итоги</button>
         </form>
         <section class="summary-share-auto" data-summary-autosend-controls aria-labelledby="sharing-auto-title-{{ meeting_id }}" hidden>

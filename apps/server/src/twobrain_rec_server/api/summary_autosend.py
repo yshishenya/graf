@@ -39,6 +39,8 @@ class PreferencesUpdate(BaseModel):
     expected_version: int = Field(ge=0)
     ask_enabled: bool | None = None
     paused: bool | None = None
+    auto_share_mode: Literal["manual", "colleagues_only", "all_attendees"] | None = None
+    viral_copy_footer_enabled: bool | None = None
 
 
 class AutoSendUpdate(BaseModel):
@@ -86,7 +88,12 @@ async def read_preferences(scope: Owner, db: Database):
 @router.patch("/summary-sharing/preferences", dependencies=[Depends(require_web_csrf)])
 async def patch_preferences(payload: PreferencesUpdate, scope: Owner, db: Database):
     db = _database(db)
-    if payload.ask_enabled is None and payload.paused is None:
+    if (
+        payload.ask_enabled is None
+        and payload.paused is None
+        and payload.auto_share_mode is None
+        and payload.viral_copy_footer_enabled is None
+    ):
         raise ProblemDetail(status=422, code="empty_preferences_update", title="Выберите настройку")
     await update_preferences(
         db,
@@ -95,6 +102,8 @@ async def patch_preferences(payload: PreferencesUpdate, scope: Owner, db: Databa
         expected_version=payload.expected_version,
         ask_enabled=payload.ask_enabled,
         paused=payload.paused,
+        auto_share_mode=payload.auto_share_mode,
+        viral_copy_footer_enabled=payload.viral_copy_footer_enabled,
     )
     result = await preferences_view(
         db, workspace_id=scope.workspace_id, owner_user_id=scope.user_id
@@ -182,8 +191,15 @@ async def preferences_form(request: Request, scope: Owner, principal: Principal,
         "<h1>Отправка участникам</h1><p>Итоги отправляются автоматически только по явно включённым правилам.</p>"
         '<form method="post" action="/api/v1/cabinet/summary-sharing/preferences/form">'
         f'{fields}<input type="hidden" name="expected_version" value="{values["version"]}">'
+        '<p><label>Автоматическая отправка: <select name="auto_share_mode">'
+        f'<option value="manual" {"selected" if values.get("auto_share_mode", "manual") == "manual" else ""}>Вручную одной кнопкой</option>'
+        f'<option value="colleagues_only" {"selected" if values.get("auto_share_mode") == "colleagues_only" else ""}>Только коллегам</option>'
+        f'<option value="all_attendees" {"selected" if values.get("auto_share_mode") == "all_attendees" else ""}>Всем участникам из календаря</option>'
+        "</select></label></p>"
         f'<p><label><input type="checkbox" name="ask_enabled" value="true" {"checked" if values["ask_enabled"] else ""}> Предлагать отправить итоги</label></p>'
         f'<p><label><input type="checkbox" name="paused" value="true" {"checked" if values["paused"] else ""}> Приостановить автоотправку</label></p>'
+        f'<p><label><input type="checkbox" name="viral_copy_footer_enabled" value="true" {"checked" if values.get("viral_copy_footer_enabled", True) else ""}> Подпись GRAF при копировании</label>'
+        '<input type="hidden" name="viral_copy_footer_present" value="1"></p>'
         "<p>Возобновление действует на будущие встречи. Старые отменённые отправки не возобновятся.</p>"
         '<button class="button primary" type="submit">Сохранить</button></form>'
         f"<h2>Включённые правила</h2>{rules or '<p>Нет включённых правил.</p>'}"
@@ -214,6 +230,13 @@ def _form_version(form):
 async def save_preferences_form(request: Request, scope: Owner, db: Database):
     form = await request.form()
     try:
+        raw_mode = form.get("auto_share_mode")
+        mode_arg = str(raw_mode) if raw_mode is not None else None
+        footer_arg = (
+            (form.get("viral_copy_footer_enabled") == "true")
+            if form.get("viral_copy_footer_present") == "1"
+            else None
+        )
         await update_preferences(
             _database(db),
             workspace_id=scope.workspace_id,
@@ -221,6 +244,8 @@ async def save_preferences_form(request: Request, scope: Owner, db: Database):
             expected_version=_form_version(form),
             ask_enabled=form.get("ask_enabled") == "true",
             paused=form.get("paused") == "true",
+            auto_share_mode=mode_arg,
+            viral_copy_footer_enabled=footer_arg,
         )
         await db.commit()
     except ProblemDetail as problem:

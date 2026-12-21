@@ -14,6 +14,22 @@ def safe_billing_return_path(value: str | None) -> str | None:
     return None
 
 
+def safe_share_return_path(value: str | None) -> str | None:
+    """Allow safe first-party return to a shared meeting or invitation after linking an email."""
+    candidate = safe_first_party_path(value)
+    if candidate is not None and re.fullmatch(
+        r"/(?:desktop/)?(?:shared-with-me|shared-meetings/[0-9a-fA-F-]{36}\?workspace_id=[0-9a-fA-F-]{36}|share-invitations/[A-Za-z0-9_-]{16,128}\?workspace_id=[0-9a-fA-F-]{36})",
+        candidate,
+    ):
+        return candidate
+    return None
+
+
+def safe_account_link_return_path(value: str | None) -> str | None:
+    """Return a validated billing or shared-meeting path for account email linking."""
+    return safe_billing_return_path(value) or safe_share_return_path(value)
+
+
 def safe_first_party_path(value: str | None) -> str | None:
     """Return a browser-safe local path, never a network-path reference."""
     if value is None:

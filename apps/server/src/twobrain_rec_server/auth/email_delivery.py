@@ -182,18 +182,133 @@ class PostalEmailLoginClient:
         }
         await self._post_message(payload)
 
-    async def send_summary_delivery(self, *, recipient_email: str, read_url: str,
-                                    delivery_key: str, meeting_title: str,
-                                    automatic: bool = False, opt_out_url: str | None = None) -> str | None:
+    async def send_summary_delivery(
+        self,
+        *,
+        recipient_email: str,
+        read_url: str,
+        delivery_key: str,
+        meeting_title: str,
+        automatic: bool = False,
+        opt_out_url: str | None = None,
+        sender_name: str | None = None,
+        teaser_text: str | None = None,
+        decisions_count: int = 0,
+        actions_count: int = 0,
+        duration_label: str | None = None,
+        pending_count: int = 0,
+        referral_url: str | None = None,
+    ) -> str | None:
         title = _safe_email_label(meeting_title, fallback="Встреча")
-        plain = f"Итоги встречи «{title}» готовы.\n\nПрочитать итоги: {read_url}"
-        html = f'<h1>Итоги встречи готовы</h1><p>{escape(title)}</p><p><a href="{escape(read_url, quote=True)}">Прочитать итоги</a></p>'
+        safe_sender = _safe_email_label(sender_name, fallback="") if sender_name else ""
+        from_display = f"{safe_sender} (через GRAF)" if safe_sender else self.from_name
+        subject = f"Итоги встречи «{title}»"
+        heading = (
+            f"{safe_sender} поделился итогами встречи"
+            if safe_sender
+            else "Итоги встречи готовы"
+        )
+
+        stats_parts: list[str] = []
+        if duration_label:
+            stats_parts.append(duration_label)
+        if decisions_count > 0:
+            stats_parts.append(f"Решений: {decisions_count}")
+        if actions_count > 0:
+            stats_parts.append(f"Задач: {actions_count}")
+        stats_line = " · ".join(stats_parts)
+
+        safe_teaser = _safe_email_teaser(teaser_text) if teaser_text else ""
+
+        plain_lines = [heading, f"«{title}»"]
+        if stats_line:
+            plain_lines.append(stats_line)
+        if safe_teaser:
+            plain_lines.extend(["", safe_teaser])
+        plain_lines.extend(["", f"Открыть полные итоги: {read_url}"])
+        if pending_count > 1:
+            plain_lines.append(
+                f"С вами поделились уже {pending_count} встречами в GRAF — откройте, чтобы сохранить их в свой кабинет."
+            )
+        cta_target = referral_url or read_url
+        plain_lines.extend(
+            ["", f"Записано в GRAF — итоги встреч без ботов в звонке. Попробовать: {cta_target}"]
+        )
         if automatic and opt_out_url:
-            plain += f"\n\nОтключить автоматические письма от этого отправителя: {opt_out_url}"
-            html += f'<p><a href="{escape(opt_out_url, quote=True)}">Отключить автоматические письма</a></p>'
-        return await self._post_message({"to": [recipient_email], "from": formataddr((self.from_name, self.from_address)),
-            "subject": "Итоги встречи в GRAF", "plain_body": plain, "html_body": html,
-            "tag": "meeting-summary", "headers": {"X-2brain-Email-Purpose": "meeting-summary", "X-2brain-Delivery-Key": delivery_key}})
+            plain_lines.append(
+                f"Отключить автоматические письма от этого отправителя: {opt_out_url}"
+            )
+        plain = "\n".join(plain_lines)
+
+        html_parts = [f"<h1>{escape(heading)}</h1>", f"<p><strong>{escape(title)}</strong></p>"]
+        if stats_line:
+            html_parts.append(f"<p>{escape(stats_line)}</p>")
+        if safe_teaser:
+            html_parts.append(f"<blockquote>{escape(safe_teaser)}</blockquote>")
+        html_parts.append(
+            f'<p><a href="{escape(read_url, quote=True)}">Открыть полные итоги</a></p>'
+        )
+        if pending_count > 1:
+            html_parts.append(
+                f"<p>С вами поделились уже {pending_count} встречами в GRAF — откройте, чтобы сохранить их в свой кабинет.</p>"
+            )
+        html_parts.append(
+            f'<p>Записано в GRAF — итоги встреч без ботов в звонке. <a href="{escape(cta_target, quote=True)}">Попробовать бесплатно</a></p>'
+        )
+        if automatic and opt_out_url:
+            html_parts.append(
+                f'<p><a href="{escape(opt_out_url, quote=True)}">Отключить автоматические письма</a></p>'
+            )
+        html = "".join(html_parts)
+
+        return await self._post_message(
+            {
+                "to": [recipient_email],
+                "from": formataddr((from_display, self.from_address)),
+                "subject": subject,
+                "plain_body": plain,
+                "html_body": html,
+                "tag": "meeting-summary",
+                "headers": {
+                    "X-2brain-Email-Purpose": "meeting-summary",
+                    "X-2brain-Delivery-Key": delivery_key,
+                },
+            }
+        )
+
+    async def send_share_access_request_notification(
+        self,
+        *,
+        owner_email: str,
+        requester_email: str,
+        meeting_title: str,
+        meeting_url: str,
+    ) -> str | None:
+        title = _safe_email_label(meeting_title, fallback="Встреча")
+        masked_requester = _mask_email_address(requester_email)
+        subject = f"Запрос доступа к встрече «{title}» в GRAF"
+        plain = (
+            f"Пользователь {requester_email} запросил доступ к встрече «{title}».\n\n"
+            f"Приглашение было открыто под другим аккаунтом ({masked_requester}). "
+            f"Вы можете выдать доступ в окне «Поделиться встречей»:\n{meeting_url}"
+        )
+        html = (
+            f"<h1>Запрос доступа к встрече</h1>"
+            f"<p>Пользователь <strong>{escape(requester_email)}</strong> запросил доступ к встрече "
+            f"<strong>«{escape(title)}»</strong>.</p>"
+            f'<p><a href="{escape(meeting_url, quote=True)}">Открыть встречу и настроить доступ</a></p>'
+        )
+        return await self._post_message(
+            {
+                "to": [owner_email],
+                "from": formataddr((self.from_name, self.from_address)),
+                "subject": subject,
+                "plain_body": plain,
+                "html_body": html,
+                "tag": "share-access-request",
+                "headers": {"X-2brain-Email-Purpose": "share-access-request"},
+            }
+        )
 
     async def _post_message(self, payload: dict[str, Any]) -> str | None:
         timeout = httpx.Timeout(self.timeout_seconds)
@@ -313,6 +428,19 @@ def _meeting_invitation_bodies(
 def _safe_email_label(value: str | None, *, fallback: str) -> str:
     label = " ".join((value or fallback).split())[:160]
     return fallback if "@" in label else label or fallback
+
+
+def _safe_email_teaser(value: str | None, *, max_len: int = 260) -> str:
+    import re
+
+    cleaned = " ".join((value or "").split())
+    if not cleaned:
+        return ""
+    # Redact any embedded email addresses rather than dropping the whole teaser
+    cleaned = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[email]", cleaned)
+    if len(cleaned) > max_len:
+        cleaned = cleaned[: max_len - 1].rsplit(" ", 1)[0].rstrip(".,;:") + "…"
+    return cleaned
 
 
 def _meeting_invitation_datetime(value: datetime) -> str:

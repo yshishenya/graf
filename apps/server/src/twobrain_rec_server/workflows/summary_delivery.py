@@ -14,6 +14,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.auth.email_delivery import EmailLoginDeliveryError, PostalEmailLoginClient
 from twobrain_rec_server.cabinet.access import (
+    ACTIVE_CALENDAR_CONTEXT_STATES,
     decide_meeting_access,
     hash_share_token,
     lock_shareable_meeting,
@@ -25,12 +26,25 @@ from twobrain_rec_server.cabinet.summary_sharing import (
     open_sealed,
     seal,
 )
+from twobrain_rec_server.cabinet.viral_sharing import (
+    coordinate_autosend_dedup,
+    count_pending_invitations_for_address,
+    extract_summary_teaser,
+    find_parallel_user_meeting,
+    resolve_active_referral_token,
+    resolve_user_display_names,
+    resolve_verified_user_by_email,
+)
 from twobrain_rec_server.config import get_settings
 from twobrain_rec_server.db.models import (
+    CalendarEventSnapshot,
+    ConferenceLinkCandidate,
     DispatchIntent,
     ExternalIdentity,
     Meeting,
+    MeetingShareGrant,
     MeetingShareInvitation,
+    RecordingCalendarContextLink,
     Workspace,
     WorkspaceMembership,
 )
@@ -183,6 +197,13 @@ async def reserve_recipient(sessionmaker, *, settings, workspace_id, batch_id, r
         review = False
         if guard and not guard.allowed:
             reason, review = guard.reason_code, guard.requires_review
+        elif (
+            batch.automatic
+            and (batch.auto_authority_json or {}).get("global_auto") is True
+            and "global_auto_allowed_hashes" in db.info
+            and row.normalized_address_hash not in db.info["global_auto_allowed_hashes"]
+        ):
+            reason = "recipient_excluded_by_mode"
         if (
             not decision.can_share
             or meeting.created_by_user_id != batch.owner_user_id
@@ -290,6 +311,147 @@ async def reserve_recipient(sessionmaker, *, settings, workspace_id, batch_id, r
             finally:
                 await tenant(db, workspace_id, batch.owner_user_id)
         base = str(settings.public_base_url).rstrip("/")
+        display_names = await resolve_user_display_names(db, [batch.owner_user_id])
+        sender_name = display_names.get(batch.owner_user_id)
+        teaser = extract_summary_teaser(snapshot.projection_json)
+        ref_token = await resolve_active_referral_token(
+            db,
+            settings=settings,
+            inviter_user_id=batch.owner_user_id,
+            workspace_id=workspace_id,
+            ensure_active=True,
+            now=now,
+        )
+        referral_url = f"{base}/r/{ref_token}" if ref_token else None
+
+        # Check any verified active GRAF user (even in another personal organization) so
+        # meetings land immediately in "Поделились со мной".
+        matched_user_id: UUID | None = identity.user_id if identity else None
+        if matched_user_id is None:
+            matched_user_id = await resolve_verified_user_by_email(db, email)
+
+        if (
+            matched_user_id is not None
+            and matched_user_id != batch.owner_user_id
+            and (
+                (identity is not None and existing_access is not None and existing_access.can_view)
+                or settings.share_external_invitations_enabled
+            )
+        ):
+            row.user_id = matched_user_id
+            if existing_access is None or not existing_access.can_view:
+                grant_meta = {
+                    "source": "accepted_external_invitation",
+                    "recipient_address_hash": row.normalized_address_hash,
+                }
+                existing_grant = await db.scalar(
+                    select(MeetingShareGrant)
+                    .where(
+                        MeetingShareGrant.workspace_id == workspace_id,
+                        MeetingShareGrant.meeting_id == meeting.id,
+                        MeetingShareGrant.audience_type == "user",
+                        MeetingShareGrant.audience_id == matched_user_id,
+                        MeetingShareGrant.status == "active",
+                    )
+                    .with_for_update()
+                )
+                new_expiry = now + timedelta(days=30)
+                if existing_grant is None:
+                    existing_grant = MeetingShareGrant(
+                        id=uuid4(),
+                        workspace_id=workspace_id,
+                        meeting_id=meeting.id,
+                        grant_type="user",
+                        grantee_user_id=matched_user_id,
+                        audience_type="user",
+                        audience_id=matched_user_id,
+                        content_scope="summary_only",
+                        published_summary_id=snapshot.id,
+                        can_comment=False,
+                        can_edit=False,
+                        can_download=False,
+                        can_export=False,
+                        created_by_user_id=batch.owner_user_id,
+                        expires_at=new_expiry,
+                        status="active",
+                        metadata_json=grant_meta,
+                    )
+                    db.add(existing_grant)
+                    await db.flush()
+                else:
+                    existing_grant.hidden_by_recipient_at = None
+                    existing_grant.metadata_json = grant_meta
+                    if existing_grant.expires_at is not None:
+                        existing_grant.expires_at = max(existing_grant.expires_at, new_expiry)
+                    if existing_grant.content_scope == "summary_only":
+                        existing_grant.published_summary_id = snapshot.id
+                    await db.flush()
+                row.grant_id = existing_grant.id
+
+            # Suppress auto-email if the recipient already recorded this same meeting in GRAF,
+            # while keeping the shared meeting visible in "Поделились со мной".
+            if batch.automatic:
+                from twobrain_rec_server.cabinet.summary_sharing import (
+                    calendar_attendees_for_meeting,
+                )
+
+                source_event = await db.scalar(
+                    select(CalendarEventSnapshot)
+                    .join(
+                        RecordingCalendarContextLink,
+                        RecordingCalendarContextLink.calendar_event_snapshot_id
+                        == CalendarEventSnapshot.id,
+                    )
+                    .where(
+                        RecordingCalendarContextLink.workspace_id == workspace_id,
+                        RecordingCalendarContextLink.meeting_id == meeting.id,
+                        RecordingCalendarContextLink.context_state.in_(
+                            ACTIVE_CALENDAR_CONTEXT_STATES
+                        ),
+                    )
+                    .limit(1)
+                )
+                source_conf: set[str] = set()
+                if source_event is not None:
+                    source_conf = set(
+                        await db.scalars(
+                            select(ConferenceLinkCandidate.url_hash).where(
+                                ConferenceLinkCandidate.calendar_event_snapshot_id
+                                == source_event.id,
+                                ConferenceLinkCandidate.workspace_id == workspace_id,
+                            )
+                        )
+                    )
+                roster_check = await calendar_attendees_for_meeting(
+                    db,
+                    meeting=meeting,
+                    owner_user_id=batch.owner_user_id,
+                    mode="all_attendees",
+                    settings=settings,
+                )
+                recipient_accepted_rsvp = any(
+                    a["email"] == email.strip().lower() and a.get("response_status") == "accepted"
+                    for a in (roster_check.get("attendees") or [])
+                )
+                parallel = await find_parallel_user_meeting(
+                    db,
+                    viewer_user_id=matched_user_id,
+                    source_meeting=meeting,
+                    source_event=source_event,
+                    source_conference_hashes=source_conf,
+                )
+                await tenant(db, workspace_id, batch.owner_user_id)
+                if parallel is not None and (
+                    parallel.get("match_reason") in ("ical_uid", "conference_link")
+                    or recipient_accepted_rsvp
+                ):
+                    row.suppressed_own_recording = True
+                    row.state = "suppressed"
+                    row.failure_code = "recipient_own_recording"
+                    await refresh_batch_state(db, batch)
+                    await db.commit()
+                    return None
+
         if identity is not None and existing_access is not None and existing_access.can_view:
             row.user_id = identity.user_id
             # This notification references its own frozen document; no ACL mutation.
@@ -319,7 +481,9 @@ async def reserve_recipient(sessionmaker, *, settings, workspace_id, batch_id, r
                 can_export=False,
                 can_comment=False,
                 can_edit=False,
-                status="sent",
+                status="accepted" if matched_user_id is not None else "sent",
+                resolved_user_id=matched_user_id,
+                accepted_at=now if matched_user_id is not None else None,
                 published_summary_id=snapshot.id,
                 expires_at=now + timedelta(days=7),
                 read_expires_at=now + timedelta(days=30),
@@ -329,6 +493,7 @@ async def reserve_recipient(sessionmaker, *, settings, workspace_id, batch_id, r
             await db.flush()
             row.invitation_id = invitation.id
             read_url = f"{base}/share-invitations/{token}?workspace_id={workspace_id}"
+        pending_count = await count_pending_invitations_for_address(db, normalized_email=email, now=now)
         opt_out = (
             f"{base}/api/v1/cabinet/summary-sharing/opt-out/{open_sealed(suppression.token_ciphertext, key)}?workspace_id={workspace_id}"
             if suppression
@@ -345,15 +510,30 @@ async def reserve_recipient(sessionmaker, *, settings, workspace_id, batch_id, r
             "meeting_title": snapshot.projection_json["meeting_label"],
             "automatic": batch.automatic,
             "opt_out_url": opt_out,
+            "sender_name": sender_name,
+            "teaser_text": teaser["teaser_text"],
+            "decisions_count": teaser["decisions_count"],
+            "actions_count": teaser["actions_count"],
+            "duration_label": teaser["duration_label"],
+            "pending_count": pending_count,
+            "referral_url": referral_url,
         }
         await db.commit()
         return payload
+
+
+async def _coordinate_autosend_dedup(db, *, workspace_id: UUID, batch_id: UUID) -> bool:
+    """Return True if this automatic batch was superseded by a colleague's batch for the same call."""
+    await tenant(db, workspace_id, UUID(int=0))
+    return await coordinate_autosend_dedup(db, workspace_id=workspace_id, batch_id=batch_id)
 
 
 async def deliver_summary_batch(
     sessionmaker, *, settings, workspace_id, batch_id, mail_client=None
 ):
     async with sessionmaker() as db:
+        if await _coordinate_autosend_dedup(db, workspace_id=workspace_id, batch_id=batch_id):
+            return {"batch_id": str(batch_id), "state": "deduplicated"}
         await tenant(db, workspace_id, UUID(int=0))
         ids = list(
             await db.scalars(

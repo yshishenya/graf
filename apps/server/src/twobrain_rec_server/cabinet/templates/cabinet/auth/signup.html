@@ -14,19 +14,19 @@
     {% endif %}
     <div class="email-mode">
       {% if email_mode %}
-      <a class="email-mode-trigger" href="{{ signup_href }}">Продолжить другим способом</a>
-      {% if error_message and workspace_configured and active_providers %}
-      {{ providers_ui.active_list(active_providers) }}
-      <div class="auth-divider">или</div>
-      {% endif %}
       <form class="auth-form signup-email-form" action="/sign-up/email/start" method="post">
         <label>
           Рабочая почта
           <input name="email" type="email" value="{{ email_value }}" placeholder="name@company.ru" autocomplete="email" required>
         </label>
         <input type="hidden" name="next" value="{{ next_path }}">
-        <button class="primary" type="submit">Зарегистрироваться</button>
+        <button class="primary" type="submit">Получить код и продолжить</button>
       </form>
+      {% if workspace_configured and active_providers %}
+      <div class="auth-divider">или</div>
+      {{ providers_ui.active_list(active_providers) }}
+      {% endif %}
+      <a class="email-mode-trigger" href="{{ signup_href }}">Другие способы регистрации</a>
       {% else %}
       {% if not workspace_configured %}
       <div class="truth-copy">Регистрация временно недоступна. Попробуйте позже.</div>

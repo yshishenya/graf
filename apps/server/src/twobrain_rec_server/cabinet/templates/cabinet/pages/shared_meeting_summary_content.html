@@ -12,6 +12,39 @@
     <p class="meeting-participants"><span class="meeting-meta-label">Участники:</span> {{ protocol.participants | join(', ') or 'Не определено' }}</p>
     {% endif %}
     <p class="shared-summary__notice">Вам открыли только итоги этой встречи. Аудио, расшифровка и внутренние данные недоступны.</p>
+    {% if not authenticated %}
+    <aside class="shared-summary__top-bar" aria-label="Сохранить итоги в GRAF">
+      <span>{% if pending_shared_count and pending_shared_count > 1 %}С вами поделились уже {{ pending_shared_count }} встречами в GRAF.{% else %}Сохраните эти итоги в свой кабинет GRAF, чтобы не искать письмо в почте.{% endif %}</span>
+      <a class="button primary" href="{{ referral_signup_url or '/sign-up?next=%2Fshared-with-me' }}">{% if save_email_hint %}Сохранить как {{ save_email_hint }}{% else %}Сохранить в GRAF{% endif %}</a>
+    </aside>
+    {% elif save_summary_action %}
+    <aside class="shared-summary__top-bar" aria-label="Сохранить в Поделились со мной">
+      <span>Сохраните эти итоги в раздел «Поделились со мной» вашего кабинета GRAF.</span>
+      <button type="button" class="button primary" data-share-save-summary="{{ save_summary_action }}">Сохранить в «Поделились со мной»</button>
+    </aside>
+    {% endif %}
+    {% if email_mismatch %}
+    <aside class="cabinet-banner" role="status" data-email-mismatch-banner>
+      <p>Письмо отправлено на <strong>{{ save_email_hint or 'другую почту' }}</strong>, а вы вошли как <strong>{{ current_email or 'другой аккаунт' }}</strong>.</p>
+      <div class="action-row">
+        {% if save_email_hint %}
+        <form method="post" action="/settings/account/email-link/start" class="inline-action-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token or '' }}">
+          <input type="hidden" name="email" value="{{ save_email_hint }}">
+          <input type="hidden" name="next" value="{{ current_share_path or '' }}">
+          <button type="submit" class="button primary">Привязать {{ save_email_hint }} к аккаунту</button>
+        </form>
+        {% elif link_email_href %}
+        <a class="button primary" href="{{ link_email_href }}">Привязать почту к аккаунту</a>
+        {% endif %}
+        {% if request_access_action and current_email %}
+        <button type="button" class="button quiet" data-share-request-access="{{ request_access_action }}">Запросить доступ для {{ current_email }}</button>
+        {% endif %}
+        {% if switch_account_href %}<a class="button quiet" href="{{ switch_account_href }}">Войти в другой аккаунт</a>{% endif %}
+      </div>
+      <p class="muted" data-share-request-access-status role="status" aria-live="polite" hidden></p>
+    </aside>
+    {% endif %}
 
     {% if protocol_html %}
       {{ protocol_html | safe }}
@@ -39,9 +72,18 @@
     {% endif %}
 
     <aside class="shared-summary__cta" aria-label="Начать со своей встречи">
+      {% if not authenticated and pending_shared_count and pending_shared_count > 1 %}
+      <strong>С вами поделились уже {{ pending_shared_count }} встречами в GRAF</strong>
+      <p class="muted">Сохраните их все в свой личный кабинет за один клик и получайте итоги своих звонков без ботов.</p>
+      {% else %}
       <strong>Получайте такие итоги своих встреч</strong>
       <p class="muted">GRAF сохранит решения и задачи, чтобы к ним было легко вернуться.</p>
-      <a class="button" href="{{ meeting_list_href if authenticated else '/sign-up?next=%2Fmeetings' }}">Начать со своей встречи</a>
+      {% endif %}
+      {% if authenticated %}
+      <a class="button" href="{{ meeting_list_href }}">Начать со своей встречи</a>
+      {% else %}
+      <a class="button primary" href="{{ referral_signup_url or '/sign-up?next=%2Fmeetings' }}">{% if save_email_hint %}Сохранить как {{ save_email_hint }}{% else %}Начать со своей встречи{% endif %}</a>
+      {% endif %}
     </aside>
   </section>
 </main>

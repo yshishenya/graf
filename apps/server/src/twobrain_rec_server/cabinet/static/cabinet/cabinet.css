@@ -10996,3 +10996,91 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   border: 1px solid var(--line-soft);
   font-size: 12.5px;
 }
+
+/* Вирусная рассылка итогов, склейка почт и перекрёстные записи */
+.inline-action-form {
+  display: inline-flex;
+  margin: 0;
+}
+.shared-summary__top-bar:not([hidden]),
+[data-summary-send-all-banner]:not([hidden]),
+[data-parallel-shared-banner]:not([hidden]),
+[data-email-mismatch-banner]:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  margin-block: 10px;
+  border-radius: 10px;
+  background: var(--surface-2, var(--surface));
+  border: 1px solid var(--line-soft);
+  min-width: 0;
+}
+[data-parallel-shared-banner] {
+  background: var(--surface);
+  font-size: 13.5px;
+}
+[data-email-mismatch-banner] {
+  flex-direction: column;
+  align-items: flex-start;
+}
+[data-email-mismatch-banner] > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+[data-summary-send-all-banner] > [data-summary-send-all-label],
+.shared-summary__top-bar > span {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+[data-summary-send-all-banner] > .action-row,
+[data-email-mismatch-banner] > .action-row,
+.shared-with-me-card > .action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+[data-summary-send-all-roster]:not([hidden]) {
+  flex: 1 1 100%;
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+  max-height: 200px;
+  overflow-y: auto;
+}
+[data-summary-send-all-roster] > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.share-calendar-chips:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-block: 6px 8px;
+}
+.share-calendar-chip {
+  font-size: 12px;
+  min-height: 28px;
+  padding: 2px 10px;
+  border-radius: 999px;
+}
+@media (max-width: 560px) {
+  .shared-summary__top-bar .button,
+  [data-summary-send-all-banner] .button.primary,
+  [data-email-mismatch-banner] .inline-action-form,
+  [data-email-mismatch-banner] .inline-action-form .button {
+    width: 100%;
+    justify-content: center;
+  }
+}

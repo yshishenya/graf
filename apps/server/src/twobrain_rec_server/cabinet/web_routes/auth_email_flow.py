@@ -547,6 +547,11 @@ async def _consume_email_login_code(
         claims_fingerprint=fingerprint_identity(email, "email", workspace.id),
         now=now,
     )
+    from twobrain_rec_server.cabinet.viral_sharing import claim_pending_invitations_for_user
+
+    await claim_pending_invitations_for_user(
+        db, user_id=user.id, verified_email=email, now=now
+    )
     db.add(
         AuthSessionDeviceBinding(
             auth_session_id=issued.id,
@@ -842,6 +847,11 @@ async def consume_email_link_code(
             current_email_identity.is_active = True
             current_email_identity.is_verified = True
             current_email_identity.last_seen_at = now
+        from twobrain_rec_server.cabinet.viral_sharing import claim_pending_invitations_for_user
+
+        await claim_pending_invitations_for_user(
+            db, user_id=principal.user_id, verified_email=email, now=now
+        )
         await write_auth_audit_event(
             db,
             workspace_id=workspace_id,

@@ -29,7 +29,12 @@ from twobrain_rec_server.auth.provider_links import (
     recovery_safe_unlink_allowed,
 )
 from twobrain_rec_server.auth.rate_limit import enforce_auth_rate_limits
-from twobrain_rec_server.auth.redirects import safe_billing_return_path, safe_first_party_path
+from twobrain_rec_server.auth.redirects import (
+    safe_account_link_return_path,
+    safe_billing_return_path,
+    safe_first_party_path,
+    safe_share_return_path,
+)
 from twobrain_rec_server.auth.session_epoch import rotate_browser_session_epoch
 from twobrain_rec_server.auth.sessions import (
     fingerprint_identity,
@@ -317,8 +322,9 @@ async def _start_email_link(
 ) -> HTMLResponse | RedirectResponse:
     prefix = "/desktop" if embedded else ""
     billing_return = (
-        safe_billing_return_path(request.query_params.get("next"))
-        if len(request.query_params.getlist("next")) == 1 else None
+        safe_account_link_return_path(request.query_params.get("next"))
+        if len(request.query_params.getlist("next")) == 1
+        else None
     )
     return_query = "&" + urlencode({"next": billing_return}) if billing_return else ""
     if db is None:
@@ -335,7 +341,7 @@ async def _start_email_link(
     email = _normalize_email(str(form.get("email") or ""))
     if "next" in form:
         billing_return = (
-            safe_billing_return_path(str(form.get("next") or ""))
+            safe_account_link_return_path(str(form.get("next") or ""))
             if len(form.getlist("next")) == 1 and len(request.query_params.getlist("next")) <= 1
             else None
         )
@@ -497,8 +503,9 @@ async def _verify_email_link(
 ) -> HTMLResponse | RedirectResponse:
     prefix = "/desktop" if embedded else ""
     billing_return = (
-        safe_billing_return_path(request.query_params.get("next"))
-        if len(request.query_params.getlist("next")) == 1 else None
+        safe_account_link_return_path(request.query_params.get("next"))
+        if len(request.query_params.getlist("next")) == 1
+        else None
     )
     return_query = "&" + urlencode({"next": billing_return}) if billing_return else ""
     if db is None:
@@ -514,7 +521,7 @@ async def _verify_email_link(
     form = await request.form()
     if "next" in form:
         billing_return = (
-            safe_billing_return_path(str(form.get("next") or ""))
+            safe_account_link_return_path(str(form.get("next") or ""))
             if len(form.getlist("next")) == 1 and len(request.query_params.getlist("next")) <= 1
             else None
         )
@@ -566,9 +573,14 @@ async def _verify_email_link(
                 status_code=303,
             )
         else:
-            response = RedirectResponse(
-                f"{prefix}/settings/account?provider_link=confirmed{return_query}", status_code=303
-            )
+            share_return = safe_share_return_path(billing_return)
+            if share_return is not None:
+                response = RedirectResponse(share_return, status_code=303)
+            else:
+                response = RedirectResponse(
+                    f"{prefix}/settings/account?provider_link=confirmed{return_query}",
+                    status_code=303,
+                )
         await db.commit()
         return response
     except Exception:

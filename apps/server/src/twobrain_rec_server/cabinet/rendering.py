@@ -441,6 +441,11 @@ def render_share_invitation_accept_page(
     magic_state: str | None = None,
     magic_csrf_token: str | None = None,
     auto_accept: bool = False,
+    email_mismatch: bool = False,
+    invited_email: str | None = None,
+    current_email: str | None = None,
+    link_email_href: str = "/settings/account",
+    current_share_path: str | None = None,
 ) -> str:
     return _page_shell(
         "Приглашение на встречу",
@@ -450,6 +455,13 @@ def render_share_invitation_accept_page(
         accept_action=(
             f"/api/v1/cabinet/share-invitations/{share_token}/accept?workspace_id={workspace_id}"
         ),
+        request_access_action=(
+            f"/api/v1/cabinet/share-invitations/{share_token}/request-access?workspace_id={workspace_id}"
+        ),
+        share_token=share_token,
+        share_workspace_id=workspace_id,
+        current_share_path=current_share_path
+        or f"/share-invitations/{share_token}?workspace_id={workspace_id}",
         invitation_available=meeting_title is not None,
         meeting_list_href=_base_path(False),
         meeting_title=meeting_title,
@@ -464,6 +476,10 @@ def render_share_invitation_accept_page(
         magic_state=magic_state,
         magic_csrf_token=magic_csrf_token,
         auto_accept=auto_accept,
+        email_mismatch=email_mismatch,
+        invited_email=invited_email,
+        current_email=current_email,
+        link_email_href=link_email_href,
     )
 
 
@@ -492,10 +508,33 @@ def render_shared_meeting_summary_page(
     time_is_upload: bool = False,
     authenticated: bool = False,
     embedded: bool = False,
+    save_email_hint: str | None = None,
+    pending_shared_count: int = 0,
+    referral_signup_url: str | None = None,
+    email_mismatch: bool = False,
+    current_email: str | None = None,
+    link_email_href: str | None = None,
+    switch_account_href: str | None = None,
+    csrf_token: str | None = None,
+    current_share_path: str | None = None,
+    share_token: str | None = None,
+    share_workspace_id: str | None = None,
+    can_save_to_shared_with_me: bool = False,
 ) -> str:
+    request_access_action = (
+        f"/api/v1/cabinet/share-invitations/{share_token}/request-access?workspace_id={share_workspace_id}"
+        if share_token and share_workspace_id
+        else None
+    )
+    save_summary_action = (
+        f"/api/v1/cabinet/share-invitations/{share_token}/save-summary?workspace_id={share_workspace_id}"
+        if can_save_to_shared_with_me and share_token and share_workspace_id
+        else None
+    )
     return _page_shell(
         "Итоги встречи",
         embedded=embedded,
+        csrf_token=csrf_token,
         page_template="cabinet/pages/shell.html" if authenticated else "cabinet/pages/public_summary_shell.html",
         content_template="cabinet/pages/shared_meeting_summary_content.html",
         meeting_title=meeting_title,
@@ -510,6 +549,16 @@ def render_shared_meeting_summary_page(
         ) if protocol else None,
         authenticated=authenticated,
         meeting_list_href=_base_path(embedded),
+        save_email_hint=save_email_hint,
+        pending_shared_count=pending_shared_count,
+        referral_signup_url=referral_signup_url,
+        email_mismatch=email_mismatch,
+        current_email=current_email,
+        link_email_href=link_email_href,
+        switch_account_href=switch_account_href,
+        current_share_path=current_share_path,
+        request_access_action=request_access_action,
+        save_summary_action=save_summary_action,
     )
 
 
@@ -1201,6 +1250,9 @@ def render_meeting_detail_page(
     shared_workspace_id: UUID | None = None,
     title_edit: dict[str, str] | None = None,
     result_view_proofs: Mapping[str, str] | None = None,
+    viral_copy_footer_enabled: bool = True,
+    viral_referral_url: str = "",
+    shared_parallel_meetings: list[dict[str, object]] | None = None,
 ) -> str:
     content = _render_meeting_detail_content(
         review,
@@ -1210,6 +1262,9 @@ def render_meeting_detail_page(
         shared_workspace_id=shared_workspace_id,
         title_edit=title_edit,
         result_view_proofs=result_view_proofs,
+        viral_copy_footer_enabled=viral_copy_footer_enabled,
+        viral_referral_url=viral_referral_url,
+        shared_parallel_meetings=shared_parallel_meetings,
     )
     return _page_shell(
         review.meeting.title,
@@ -1231,6 +1286,9 @@ def render_meeting_detail_fragment(
     poll_url: str | None = None,
     shared_workspace_id: UUID | None = None,
     result_view_proofs: Mapping[str, str] | None = None,
+    viral_copy_footer_enabled: bool = True,
+    viral_referral_url: str = "",
+    shared_parallel_meetings: list[dict[str, object]] | None = None,
 ) -> str:
     return render_template(
         "cabinet/fragments/meeting_detail.html",
@@ -1243,6 +1301,9 @@ def render_meeting_detail_fragment(
                 poll_url=poll_url,
                 shared_workspace_id=shared_workspace_id,
                 result_view_proofs=result_view_proofs,
+                viral_copy_footer_enabled=viral_copy_footer_enabled,
+                viral_referral_url=viral_referral_url,
+                shared_parallel_meetings=shared_parallel_meetings,
             ),
             source="meeting_detail.content",
         ),
@@ -1259,6 +1320,9 @@ def _render_meeting_detail_content(
     shared_workspace_id: UUID | None = None,
     title_edit: dict[str, str] | None = None,
     result_view_proofs: Mapping[str, str] | None = None,
+    viral_copy_footer_enabled: bool = True,
+    viral_referral_url: str = "",
+    shared_parallel_meetings: list[dict[str, object]] | None = None,
 ) -> str:
     transcript_rows = rendered_transcript_rows(review)
     speaker_palette = _speaker_palette(review.speakers)
@@ -1355,6 +1419,14 @@ def _render_meeting_detail_content(
     )
     return render_template(
         "cabinet/pages/meeting_detail_content.html",
+        is_meeting_owner=bool(
+            shared_workspace_id is None
+            and review.access is not None
+            and review.access.can_share
+        ),
+        viral_copy_footer_enabled=viral_copy_footer_enabled,
+        viral_referral_url=viral_referral_url,
+        shared_parallel_meetings=shared_parallel_meetings or [],
         share_media_version=(sha256(f"{review.provenance.media_revision_id or 'absent'}:{next((turn.processing_result_id for turn in review.transcript.speaker_turns if turn.processing_result_id), None) or 'absent'}".encode()).hexdigest()[:24] if shared_workspace_id is not None else ""),
         embedded=embedded,
         base_path=_base_path(embedded),

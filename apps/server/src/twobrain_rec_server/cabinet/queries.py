@@ -872,9 +872,21 @@ async def list_shared_with_me_meetings(
     *,
     recipient_scope: TenantScope,
     limit: int = 50,
+    embedded: bool = False,
 ) -> tuple[SharedWithMeMeetingItem, ...]:
     """List only recipient grants that still pass the existing access decision."""
+    from datetime import timedelta
+
+    from twobrain_rec_server.cabinet.access import ACTIVE_CALENDAR_CONTEXT_STATES
+    from twobrain_rec_server.cabinet.viral_sharing import (
+        match_parallel_meeting_from_preloaded,
+        preload_viewer_own_meetings_for_parallel_match,
+        resolve_user_display_names,
+    )
+    from twobrain_rec_server.db.models import ConferenceLinkCandidate
+
     now = datetime.now(UTC)
+    own_prefix = "/desktop" if embedded else ""
     async with sessionmaker() as lookup_db:
         await apply_tenant_context(
             lookup_db,
@@ -887,11 +899,27 @@ async def list_shared_with_me_meetings(
                     MeetingShareGrant.grantee_user_id == recipient_scope.user_id,
                     MeetingShareGrant.audience_type == "user",
                     MeetingShareGrant.status == "active",
+                    MeetingShareGrant.hidden_by_recipient_at.is_(None),
                     MeetingShareGrant.expires_at.is_(None) | (MeetingShareGrant.expires_at > now),
                 )
                 .order_by(MeetingShareGrant.created_at.desc())
                 .limit(limit)
             )
+        )
+        sender_names = await resolve_user_display_names(
+            lookup_db,
+            [g.created_by_user_id for g in grants],
+        )
+        # Preload viewer's own meetings ONCE across all workspaces (O(1) queries)!
+        preloaded_own_meetings = (
+            await preload_viewer_own_meetings_for_parallel_match(
+                lookup_db,
+                viewer_user_id=recipient_scope.user_id,
+                min_started_at=now - timedelta(days=365),
+                max_started_at=now + timedelta(days=1),
+            )
+            if grants
+            else []
         )
     grants_by_workspace: dict[UUID, list[MeetingShareGrant]] = {}
     for grant in grants:
@@ -962,6 +990,57 @@ async def list_shared_with_me_meetings(
                         meeting_ids=meetings,
                         prefetch=prefetch,
                     )
+                missing_creator_ids = [
+                    m.created_by_user_id
+                    for m in meetings.values()
+                    if m.created_by_user_id not in sender_names
+                ]
+                if missing_creator_ids:
+                    sender_names.update(
+                        await resolve_user_display_names(source_db, missing_creator_ids)
+                    )
+                source_event_by_meeting: dict[UUID, CalendarEventSnapshot] = {}
+                source_conf_by_event: dict[UUID, set[str]] = {}
+                if preloaded_own_meetings and meetings:
+                    source_links = (
+                        await source_db.execute(
+                            select(
+                                RecordingCalendarContextLink.meeting_id,
+                                CalendarEventSnapshot,
+                            )
+                            .join(
+                                CalendarEventSnapshot,
+                                CalendarEventSnapshot.id
+                                == RecordingCalendarContextLink.calendar_event_snapshot_id,
+                            )
+                            .where(
+                                RecordingCalendarContextLink.workspace_id == workspace_id,
+                                RecordingCalendarContextLink.meeting_id.in_(list(meetings)),
+                                RecordingCalendarContextLink.context_state.in_(
+                                    ACTIVE_CALENDAR_CONTEXT_STATES
+                                ),
+                            )
+                        )
+                    ).all()
+                    for mid, ev in source_links:
+                        source_event_by_meeting.setdefault(mid, ev)
+                    source_event_ids = [ev.id for ev in source_event_by_meeting.values()]
+                    if source_event_ids:
+                        for eid, url_hash in (
+                            await source_db.execute(
+                                select(
+                                    ConferenceLinkCandidate.calendar_event_snapshot_id,
+                                    ConferenceLinkCandidate.url_hash,
+                                ).where(
+                                    ConferenceLinkCandidate.workspace_id == workspace_id,
+                                    ConferenceLinkCandidate.calendar_event_snapshot_id.in_(
+                                        source_event_ids
+                                    ),
+                                )
+                            )
+                        ).all():
+                            if url_hash:
+                                source_conf_by_event.setdefault(eid, set()).add(url_hash)
                 for grant in workspace_grants:
                     meeting = meetings.get(grant.meeting_id)
                     if meeting is None:
@@ -987,6 +1066,26 @@ async def list_shared_with_me_meetings(
                     occurred_at = meeting.started_at or (
                         meeting.created_at if source == "manual_upload" else None
                     )
+                    sender_label = sender_names.get(
+                        meeting.created_by_user_id,
+                        sender_names.get(grant.created_by_user_id, ""),
+                    )
+                    parallel_href = None
+                    parallel_duration_label = None
+                    if meeting.started_at is not None and preloaded_own_meetings:
+                        src_ev = source_event_by_meeting.get(meeting.id)
+                        src_conf = source_conf_by_event.get(src_ev.id, set()) if src_ev else set()
+                        parallel = match_parallel_meeting_from_preloaded(
+                            preloaded_own_meetings,
+                            source_meeting=meeting,
+                            source_event=src_ev,
+                            source_conference_hashes=src_conf,
+                        )
+                        if parallel is not None:
+                            parallel_href = f"{own_prefix}/meetings/{parallel['meeting_id']}"
+                            parallel_duration_label = format_duration(
+                                int(parallel.get("duration_seconds") or 0)
+                            )
                     card = SharedWithMeMeetingItem(
                         title=meeting_list_title(meeting, source=source),
                         time_label=meeting_list_time_label(
@@ -1009,6 +1108,12 @@ async def list_shared_with_me_meetings(
                             f"/shared-meetings/{meeting.id}?"
                             f"{urlencode({'workspace_id': str(workspace_id)})}"
                         ),
+                        grant_id=str(grant.id),
+                        workspace_id=str(workspace_id),
+                        sender_label=sender_label,
+                        sender_user_id=str(meeting.created_by_user_id),
+                        parallel_meeting_href=parallel_href,
+                        parallel_meeting_duration_label=parallel_duration_label,
                     )
                     previous = rows.get(meeting.id)
                     if previous is None or rank > previous[1]:

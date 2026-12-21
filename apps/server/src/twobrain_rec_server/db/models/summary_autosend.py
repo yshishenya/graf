@@ -27,6 +27,13 @@ class SummarySharingPreference(Base):
     paused: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    auto_share_mode: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="manual", server_default="manual"
+    )
+    auto_share_enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    viral_copy_footer_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     auto_epoch: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     last_resumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

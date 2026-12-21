@@ -14,7 +14,28 @@
     {% else %}
     <p class="muted">Откроются только итоги. Запись и расшифровка останутся закрыты.</p>
     {% endif %}
-    {% if authenticated %}
+    {% if email_mismatch %}
+    <aside class="cabinet-banner" role="status" data-email-mismatch-banner>
+      <p>Приглашение отправлено на <strong>{{ invited_email or 'другую почту' }}</strong>, а вы вошли как <strong>{{ current_email or 'другой аккаунт' }}</strong>.</p>
+      <div class="action-row">
+        {% if invited_email %}
+        <form method="post" action="/settings/account/email-link/start" class="inline-action-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token or '' }}">
+          <input type="hidden" name="email" value="{{ invited_email }}">
+          <input type="hidden" name="next" value="{{ current_share_path or '' }}">
+          <button type="submit" class="button primary">Привязать {{ invited_email }} к аккаунту</button>
+        </form>
+        {% else %}
+        <a class="button primary" href="{{ link_email_href }}">Привязать почту к аккаунту</a>
+        {% endif %}
+        {% if request_access_action and current_email %}
+        <button type="button" class="button quiet" data-share-request-access="{{ request_access_action }}">Запросить доступ для {{ current_email }}</button>
+        {% endif %}
+        <a class="button quiet" href="{{ login_href }}">Войти в другой аккаунт</a>
+      </div>
+      <p class="muted" data-share-request-access-status role="status" aria-live="polite" hidden></p>
+    </aside>
+    {% elif authenticated %}
     <form method="post" action="{{ accept_action }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token or '' }}">
       <button type="submit" class="button">{% if content_scope == "full_meeting" %}Открыть запись{% else %}Открыть итоги{% endif %}</button>

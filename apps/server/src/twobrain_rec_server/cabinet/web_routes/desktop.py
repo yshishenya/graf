@@ -182,6 +182,7 @@ async def embedded_shared_with_me_list_page(
     items = await list_shared_with_me_meetings(
         sessionmaker,
         recipient_scope=tenant_scope,
+        embedded=True,
     )
     async with sessionmaker() as profile_db:
         profile = await get_account_profile_view(profile_db, tenant_scope)
@@ -252,12 +253,58 @@ async def embedded_meeting_detail_page(
             ),
             status_code=302,
         )
+    from sqlalchemy import select
+
+    from twobrain_rec_server.cabinet.summary_autosend import get_preferences
+    from twobrain_rec_server.cabinet.viral_sharing import (
+        find_shared_parallel_meetings_for_owner_meeting,
+        resolve_active_referral_token,
+    )
     from twobrain_rec_server.cabinet.web_routes.result_views import optional_result_view_proofs
+    from twobrain_rec_server.db.models import Meeting, Workspace
 
     result_view_proofs = await optional_result_view_proofs(
         request, principal=principal, workspace_id=tenant_scope.workspace_id,
         meeting_id=parsed_meeting_id, review=response, selection=result_view_selection,
         embedded=True,
+    )
+    pref = await get_preferences(
+        db, workspace_id=tenant_scope.workspace_id, owner_user_id=principal.user_id
+    )
+    viral_copy_footer_enabled = bool(getattr(pref, "viral_copy_footer_enabled", True))
+    base_url = str(request.app.state.settings.public_base_url).rstrip("/")
+    personal_ws_id = (
+        await db.scalar(
+            select(Workspace.id).where(
+                Workspace.organization_id == tenant_scope.organization_id,
+                Workspace.owner_user_id == principal.user_id,
+                Workspace.kind == "personal",
+            )
+        )
+        or tenant_scope.workspace_id
+    )
+    ref_tok = await resolve_active_referral_token(
+        db,
+        settings=request.app.state.settings,
+        inviter_user_id=principal.user_id,
+        workspace_id=personal_ws_id,
+        ensure_active=False,
+    )
+    viral_referral_url = f"{base_url}/r/{ref_tok}" if ref_tok else f"{base_url}/"
+    owner_meeting_row = await db.scalar(
+        select(Meeting).where(
+            Meeting.workspace_id == tenant_scope.workspace_id,
+            Meeting.id == parsed_meeting_id,
+        )
+    )
+    shared_parallel_meetings = (
+        await find_shared_parallel_meetings_for_owner_meeting(
+            db,
+            viewer_user_id=principal.user_id,
+            owner_meeting=owner_meeting_row,
+        )
+        if owner_meeting_row is not None
+        else []
     )
     if _is_hx_request(request):
         return cabinet_html_response(
@@ -267,6 +314,9 @@ async def embedded_meeting_detail_page(
                 embedded=True,
                 csrf_token=_csrf_token_for_principal(request, principal),
                 poll_url=_request_path_with_query(request),
+                viral_copy_footer_enabled=viral_copy_footer_enabled,
+                viral_referral_url=viral_referral_url,
+                shared_parallel_meetings=shared_parallel_meetings,
             ),
             hx_request=True,
         )
@@ -278,6 +328,9 @@ async def embedded_meeting_detail_page(
             csrf_token=_csrf_token_for_principal(request, principal),
             poll_url=_request_path_with_query(request),
             profile=await get_account_profile_view(db, tenant_scope),
+            viral_copy_footer_enabled=viral_copy_footer_enabled,
+            viral_referral_url=viral_referral_url,
+            shared_parallel_meetings=shared_parallel_meetings,
             product_analytics_provider=build_request_browser_provider_context(
                 request,
                 "meeting_result_detail",

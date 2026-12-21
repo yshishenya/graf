@@ -723,6 +723,12 @@ async def resolve_callback_to_user(
             workspace.id,
         ),
     )
+    if identity.email and identity.is_verified:
+        from twobrain_rec_server.cabinet.viral_sharing import claim_pending_invitations_for_user
+
+        await claim_pending_invitations_for_user(
+            db, user_id=user.id, verified_email=identity.email, now=now
+        )
     if browser_device is not None:
         db.add(
             AuthSessionDeviceBinding(

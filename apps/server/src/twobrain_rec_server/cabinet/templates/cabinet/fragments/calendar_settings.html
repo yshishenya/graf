@@ -270,6 +270,27 @@
       </fieldset></form>
     </section>
 
+    <section class="settings-section calendar-settings-section summary-sharing-settings" data-summary-sharing-settings aria-labelledby="calendar-autosend-title">
+      <div class="calendar-section-head">
+        <div>
+          <h2 id="calendar-autosend-title">Рассылка итогов участникам</h2>
+          <p class="muted">Участники встречи из календаря получат только итоги без аудио и расшифровки. Перед отправкой действует окно отмены 5 минут.</p>
+        </div>
+      </div>
+      <div class="settings-control-row">
+        <span class="settings-control-row__copy">
+          <label for="calendar-summary-auto-share-mode"><strong>Автоматическая отправка</strong></label>
+          <span class="settings-control-row__description">Закрытые события и встречи более чем на 15 человек остаются в ручном режиме.</span>
+        </span>
+        <select id="calendar-summary-auto-share-mode" data-settings-combobox data-summary-pref-auto-mode disabled>
+          <option value="manual">Вручную одной кнопкой</option>
+          <option value="colleagues_only">Только коллегам</option>
+          <option value="all_attendees">Всем участникам из календаря</option>
+        </select>
+      </div>
+      <p class="settings-form-status" data-summary-pref-status role="status" aria-live="polite"></p>
+    </section>
+
     </div>
   </div>
 </main>
