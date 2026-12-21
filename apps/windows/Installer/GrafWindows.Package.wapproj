@@ -86,9 +86,6 @@
            as a packaged payload (no self-bootstrap), never as its own package. -->
       <AdditionalProperties>GrafWindowsPackageType=MSIX;GenerateAppxPackageOnBuild=false</AdditionalProperties>
     </ProjectReference>
-    <ProjectReference Include="..\BrowserBridgeHost\GrafBrowserBridgeHost.vcxproj">
-      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
-    </ProjectReference>
     <AppxManifest Include="Package.appxmanifest" />
     <Content Include="Assets\Graf.ico" />
     <Content Include="Assets\StoreLogo.png" />
@@ -202,13 +199,21 @@
     <Error Condition="'%(Content.GrafRequiredNotice)' == 'true' and !Exists('%(Content.FullPath)')"
            Text="Required third-party notice is missing: %(Content.Identity)" />
   </Target>
-  <Target Name="IncludeGrafBrowserBridgeHost" AfterTargets="ResolveProjectReferences"
-          Condition="'$(DesignTimeBuild)' != 'true'">
-    <PropertyGroup>
-      <GrafBridgeHostBinary>..\BrowserBridgeHost\$(Platform)\$(Configuration)\graf-browser-bridge-host.exe</GrafBridgeHostBinary>
-    </PropertyGroup>
-    <Error Condition="!Exists('$(GrafBridgeHostBinary)')"
+  <Target Name="IncludeGrafBrowserBridgeHost" BeforeTargets="AssignTargetPaths"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(GrafBridgeHostIncluded)' != 'true'">
+    <MSBuild Projects="..\BrowserBridgeHost\GrafBrowserBridgeHost.vcxproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);Platform=$(Platform)" />
+    <MSBuild Projects="..\BrowserBridgeHost\GrafBrowserBridgeHost.vcxproj"
+             Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration);Platform=$(Platform)">
+      <Output TaskParameter="TargetOutputs" PropertyName="GrafBridgeHostBinary" />
+    </MSBuild>
+    <Error Condition="'$(GrafBridgeHostBinary)' == '' or !Exists('$(GrafBridgeHostBinary)')"
            Text="Missing graf-browser-bridge-host.exe at $(GrafBridgeHostBinary)." />
+    <PropertyGroup>
+      <GrafBridgeHostIncluded>true</GrafBridgeHostIncluded>
+    </PropertyGroup>
     <ItemGroup>
       <Content Include="$(GrafBridgeHostBinary)">
         <Link>graf-browser-bridge-host.exe</Link>
