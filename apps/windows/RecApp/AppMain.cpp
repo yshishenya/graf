@@ -10,6 +10,7 @@
 #endif
 
 #include "Audio/RecordingAudioTimeline.h"
+#include "Audio/SystemMicrophoneMute.h"
 #include "Audio/WasapiEndpointEnumerator.h"
 #include "Capture/WindowsCaptureSessionController.h"
 #include "Diagnostics/MetadataSafeDiagnostics.h"
@@ -20,6 +21,8 @@
 #include "Recording/LocalRecordingPackage.h"
 #include "Storage/AtomicFileStore.h"
 #include "Shell/CabinetWindow.h"
+#include "Shell/FloatingRecordingPill.h"
+#include "Shell/GlobalMicrophoneHotkey.h"
 #include "Shell/WindowChrome.h"
 #include "Shell/WindowsTray.h"
 #include "Shell/WindowsAppUpdateController.h"
@@ -288,6 +291,9 @@ public:
             appUpdate_.close();
             if (updateWindow_) updateWindow_.Close();
             if (stateTimer_) stateTimer_.Stop();
+            if (micHotkey_) micHotkey_->deactivate();
+            if (floatingPill_) floatingPill_->hide();
+            micMute_.endMonitoringAndRestore();
             if (capture_) capture_->shutdown();
             // Closed clears the member synchronously. Keep the window alive
             // until its Close call returns, including during app teardown.
@@ -346,6 +352,58 @@ public:
             inspectorExpanded_ = true;
             window_.Activate();
         }
+        try {
+            (void)micMute_.recoverIfNeeded();
+            micMute_.onExternalMuteRequested = [this](graf::windows::MicrophoneMuteOrigin origin) {
+                if (!capture_ || shuttingDown_ || exitRequested_) return;
+                if (capture_->privacyPending()) {
+                    pendingExternalMicEvent_ = PendingExternalMicEvent{true, origin};
+                    return;
+                }
+                if (capture_->indicator().state == graf::windows::SessionState::recording) {
+                    pauseResumeCaptureWithOrigin(origin);
+                }
+            };
+            micMute_.onExternalUnmuteRequested = [this](graf::windows::MicrophoneMuteOrigin origin) {
+                if (!capture_ || shuttingDown_ || exitRequested_) return;
+                if (capture_->privacyPending()) {
+                    pendingExternalMicEvent_ = PendingExternalMicEvent{false, origin};
+                    return;
+                }
+                if (capture_->indicator().state == graf::windows::SessionState::paused) {
+                    pauseResumeCaptureWithOrigin(origin);
+                }
+            };
+            micMute_.onExternalUnmuteConflict = [this] {
+                if (!capture_ || shuttingDown_ || exitRequested_) return;
+                emitPillNotice(
+                    L"Микрофон включён вне GRAF",
+                    L"В записи всё ещё пауза. Нажмите, чтобы продолжить.",
+                    graf::windows::FloatingPillNoticeTone::warning);
+            };
+            micMute_.onDefaultInputChangedWhileMuted = [this](const std::string&) {
+                if (!capture_ || shuttingDown_ || exitRequested_) return;
+                emitPillNotice(
+                    L"Микрофон переключился",
+                    L"В записи пауза. Проверьте микрофон во встрече.",
+                    graf::windows::FloatingPillNoticeTone::warning);
+            };
+            floatingPill_ = std::make_unique<graf::windows::FloatingRecordingPill>();
+            floatingPill_->setDarkTheme(shellIsDark_);
+            floatingPill_->onToggleMicrophone = [this] {
+                pauseResumeCaptureWithOrigin(graf::windows::MicrophoneMuteOrigin::userControl);
+            };
+            floatingPill_->onStopRecording = [this] { stopCapture(); };
+            floatingPill_->onOpenMainWindow = [this] { openMainWindow(); };
+            micHotkey_ = std::make_unique<graf::windows::NativeGlobalMicrophoneHotkey>();
+            micHotkey_->onToggle = [this] {
+                if (!capture_ || shuttingDown_ || exitRequested_ || capture_->privacyPending()) return;
+                const auto state = capture_->indicator().state;
+                if (state == graf::windows::SessionState::recording || state == graf::windows::SessionState::paused) {
+                    pauseResumeCaptureWithOrigin(graf::windows::MicrophoneMuteOrigin::userControl);
+                }
+            };
+        } catch (...) {}
         refreshNativeState();
         // Permission recovery stays inline; open the dialog only on request.
     }
@@ -509,6 +567,10 @@ private:
             capture_->notificationCard().focus();
             return true;
         }
+        if (floatingPill_ && floatingPill_->visible()) {
+            floatingPill_->focus();
+            return true;
+        }
         if (capture_ && capture_->indicator().visible && recordingIndicatorAvailable()) {
             indicatorWindow_.Activate();
             if (capture_->indicator().stopAvailable && indicatorStop_.IsEnabled())
@@ -530,7 +592,10 @@ private:
             if (handle && IsWindowVisible(handle) && !IsIconic(handle) && GetWindowRect(handle, &rect))
                 frames.push_back({rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top});
         };
-        // Protect the complete compact indicator, which always contains Stop.
+        // Protect the complete compact indicator (floating pill or legacy window), which always contains Stop.
+        if (floatingPill_) {
+            if (const auto frame = floatingPill_->screenFrame()) frames.push_back(*frame);
+        }
         if (indicatorWindow_) protectWindow(nativeWindowHandle(indicatorWindow_));
         if (mainWindowHandle_ && IsWindowVisible(mainWindowHandle_) && !IsIconic(mainWindowHandle_)) {
             try {
@@ -982,7 +1047,7 @@ private:
         styleText(microphoneSourceText_, 12);
         captureCard.Children().Append(microphoneSourceText_);
         privacyNotice_ = TextBlock();
-        privacyNotice_.Text(L"GRAF не видит статус микрофона во встрече. Используйте «Выключить микрофон» или «Остановить».");
+        privacyNotice_.Text(L"Нажмите «Выключить микрофон», чтобы выключить его сразу в системе (для встречи) и в записи GRAF. Кнопка внутри Zoom/Meet не передаёт статус в GRAF.");
         styleText(privacyNotice_, 12);
         captureCard.Children().Append(privacyNotice_);
         auto meters = StackPanel();
@@ -1298,6 +1363,7 @@ private:
         shellHighContrast_ = highContrast;
         refreshShellPalette(isDark, true);
         if (capture_) capture_->notificationCard().setDarkTheme(isDark);
+        if (floatingPill_) floatingPill_->setDarkTheme(isDark);
         // Страница узнаёт системную тему из `prefers-color-scheme`: без этого
         // кабинет с оформлением «системная» рисуется тёмным на светлом окне.
         if (cabinet_) cabinet_->webView().setPreferredColorScheme(isDark);
@@ -2512,7 +2578,15 @@ private:
     void stopCapture() {
         if (!capture_) return;
         automaticPolicy_.cancel();
-        (void)capture_->stop();
+        const auto result = capture_->stop();
+        if (result.accepted() || !capture_->indicator().visible) {
+            if (micHotkey_) micHotkey_->deactivate();
+            if (floatingPill_) floatingPill_->hide();
+            micMute_.endMonitoringAndRestore();
+            pendingPrivacyPause_ = false;
+            pendingPrivacyResume_ = false;
+            activePillNotice_.reset();
+        }
         refreshNativeState();
     }
 
@@ -2535,6 +2609,11 @@ private:
         (void)closeAutomaticPrompt(automaticPromptGeneration_);
         appUpdate_.close();
         syncUpdateAdmission();
+        if (micHotkey_) micHotkey_->deactivate();
+        if (floatingPill_) floatingPill_->hide();
+        micMute_.endMonitoringAndRestore();
+        pendingPrivacyPause_ = false;
+        pendingPrivacyResume_ = false;
         if (capture_) {
             capture_->requestShutdown(); // Stop/cancel now; already accepted deletion replies still drain.
             if (shellExitJobsDrained()) capture_->shutdown();
@@ -2618,6 +2697,7 @@ private:
     }
 
     bool recordingIndicatorAvailable() const {
+        if (floatingPill_ && floatingPill_->visible()) return true;
         if (!indicatorWindow_ || !indicatorStop_ || !indicatorWindow_.AppWindow().IsVisible()) return false;
         const auto handle = nativeWindowHandle(indicatorWindow_);
         return handle && IsWindowVisible(handle) && !IsIconic(handle) &&
@@ -2664,6 +2744,19 @@ private:
             indicatorStop_.IsEnabled(!capture_ || !capture_->indicator().visible || capture_->indicator().stopAvailable);
             // Prepared once, without displaying a false recording indicator.
             if (!show) return indicatorText_ && indicatorStop_ && indicatorStop_.Visibility() == Visibility::Visible;
+            if (floatingPill_) {
+                graf::windows::FloatingPillState pillState;
+                pillState.state = graf::windows::SessionState::starting;
+                pillState.stopAvailable = true;
+                pillState.hotkeyLabel = micHotkey_ ? micHotkey_->activeLabel() : L"";
+                pillState.canHideForSession = tray_ && tray_->available();
+                pillState.sessionId = "__starting__";
+                floatingPill_->update(pillState);
+                if (floatingPill_->visible()) {
+                    if (indicatorWindow_ && indicatorWindow_.AppWindow().IsVisible()) indicatorWindow_.AppWindow().Hide();
+                    return true;
+                }
+            }
             indicatorText_.Text(L"Запуск записи…");
             indicatorWindow_.AppWindow().Show(false);
             if (!recordingIndicatorAvailable()) throw winrt::hresult_error(E_FAIL);
@@ -2679,9 +2772,47 @@ private:
     }
 
     void pauseResumeCapture() {
-        if (!capture_) return;
-        if (capture_->indicator().state == graf::windows::SessionState::paused) (void)capture_->resume();
-        else (void)capture_->pause();
+        pauseResumeCaptureWithOrigin(graf::windows::MicrophoneMuteOrigin::userControl);
+    }
+
+    void emitPillNotice(std::wstring title, std::wstring subtitle, graf::windows::FloatingPillNoticeTone tone) {
+        ++pillNoticeSequence_;
+        activePillNotice_ = graf::windows::FloatingPillNotice{
+            std::move(title), std::move(subtitle), tone, pillNoticeSequence_};
+    }
+
+    void pauseResumeCaptureWithOrigin(graf::windows::MicrophoneMuteOrigin origin) {
+        if (!capture_ || capture_->privacyPending()) return;
+        const auto currentState = capture_->indicator().state;
+        const auto selectedMic = capture_->selectedMicrophone();
+        if (currentState == graf::windows::SessionState::paused) {
+            pendingPrivacyResume_ = true;
+            pendingPrivacyPause_ = false;
+            pendingPrivacyOrigin_ = origin;
+            const auto result = capture_->resume();
+            if (result.status == graf::windows::TransitionStatus::rejected) {
+                pendingPrivacyResume_ = false;
+                emitPillNotice(
+                    L"Не удалось включить микрофон",
+                    L"Повторите попытку или проверьте состояние записи.",
+                    graf::windows::FloatingPillNoticeTone::warning);
+            }
+        } else if (currentState == graf::windows::SessionState::recording) {
+            const auto apply = micMute_.applyMute(selectedMic, origin);
+            pendingPauseOutcome_ = apply.outcome;
+            const auto result = capture_->pause();
+            if (result.status == graf::windows::TransitionStatus::rejected) {
+                micMute_.rollbackAfterFailedPause();
+                emitPillNotice(
+                    L"Не удалось выключить микрофон",
+                    L"Состояние записи изменилось. Повторите попытку.",
+                    graf::windows::FloatingPillNoticeTone::warning);
+            } else {
+                pendingPrivacyPause_ = true;
+                pendingPrivacyResume_ = false;
+                pendingPrivacyOrigin_ = origin;
+            }
+        }
         refreshNativeState();
     }
 
@@ -3662,6 +3793,12 @@ private:
         if (!capture_ || shuttingDown_) return;
         refreshUpdateWindow();
         if (exitRequested_) {
+            if (!exitMuteCleanedUp_) {
+                exitMuteCleanedUp_ = true;
+                if (micHotkey_) micHotkey_->deactivate();
+                if (floatingPill_) floatingPill_->hide();
+                micMute_.endMonitoringAndRestore();
+            }
             capture_->pollHealth();
             if (shellExitJobsDrained()) capture_->shutdown();
             capture_->pollUploads(); // Drain ACK/cancelled work even though new actions are closed.
@@ -3689,6 +3826,76 @@ private:
         }
         capture_->pollHealth();
         capture_->tickNotice();
+        micMute_.drainPendingEvents();
+        {
+            const auto currentState = capture_->indicator().state;
+            const bool pendingPrivacy = capture_->privacyPending();
+            if (pendingPrivacyResume_ && currentState == graf::windows::SessionState::recording) {
+                const bool restored = micMute_.restoreForResume(capture_->selectedMicrophone(), pendingPrivacyOrigin_);
+                pendingPrivacyResume_ = false;
+                if (restored) {
+                    emitPillNotice(
+                        L"Микрофон включён",
+                        L"Слышно и во встрече, и в записи GRAF.",
+                        graf::windows::FloatingPillNoticeTone::unmuted);
+                } else {
+                    emitPillNotice(
+                        L"Микрофон ещё выключен системой",
+                        L"Запись идёт. Проверьте переключатель на гарнитуре.",
+                        graf::windows::FloatingPillNoticeTone::warning);
+                }
+            } else if (pendingPrivacyPause_ && !pendingPrivacy) {
+                pendingPrivacyPause_ = false;
+                if (currentState == graf::windows::SessionState::paused) {
+                    const auto liveScope = micMute_.activeScope();
+                    if (liveScope == graf::windows::MicrophoneMuteScope::externalUnmuteConflict) {
+                        // Не затираем предупреждение о внешнем включении микрофона.
+                    } else if (pendingPauseOutcome_ == graf::windows::SystemMicrophoneMuteApplyOutcome::mutedSystemAndRecording &&
+                               liveScope == graf::windows::MicrophoneMuteScope::systemAndRecording) {
+                        emitPillNotice(
+                            L"Микрофон выключен везде",
+                            L"Не слышно ни во встрече, ни в записи.",
+                            graf::windows::FloatingPillNoticeTone::mutedSystem);
+                    } else if (pendingPauseOutcome_ == graf::windows::SystemMicrophoneMuteApplyOutcome::alreadyMutedExternally ||
+                               liveScope == graf::windows::MicrophoneMuteScope::externalSystem) {
+                        emitPillNotice(
+                            L"Микрофон выключен",
+                            L"Синхронизировано с системой или гарнитурой.",
+                            graf::windows::FloatingPillNoticeTone::mutedSystem);
+                    } else {
+                        emitPillNotice(
+                            L"Микрофон выключен только в записи",
+                            L"Встречу нужно выключить вручную.",
+                            graf::windows::FloatingPillNoticeTone::mutedRecordingOnly);
+                    }
+                } else {
+                    micMute_.rollbackAfterFailedPause();
+                    emitPillNotice(
+                        L"Не удалось выключить микрофон",
+                        L"Не удалось поставить паузу в записи.",
+                        graf::windows::FloatingPillNoticeTone::warning);
+                }
+            } else if ((pendingPrivacyPause_ || pendingPrivacyResume_) && !pendingPrivacy &&
+                       currentState != graf::windows::SessionState::recording &&
+                       currentState != graf::windows::SessionState::paused) {
+                if (pendingPrivacyPause_) micMute_.rollbackAfterFailedPause();
+                pendingPrivacyPause_ = false;
+                pendingPrivacyResume_ = false;
+            }
+            if (!pendingPrivacy && !pendingPrivacyPause_ && !pendingPrivacyResume_ && pendingExternalMicEvent_) {
+                const auto queued = *pendingExternalMicEvent_;
+                pendingExternalMicEvent_.reset();
+                const auto st = capture_->indicator().state;
+                if (queued.shouldMute && st == graf::windows::SessionState::recording) {
+                    pauseResumeCaptureWithOrigin(queued.origin);
+                    return;
+                }
+                if (!queued.shouldMute && st == graf::windows::SessionState::paused) {
+                    pauseResumeCaptureWithOrigin(queued.origin);
+                    return;
+                }
+            }
+        }
         if (capture_->indicator().state == graf::windows::SessionState::recording && recordingStartedAt_ == 0) {
             recordingStartedAt_ = GetTickCount64();
         }
@@ -3798,7 +4005,44 @@ private:
         permissionButton_.Visibility(!active && permissionMissing ? Visibility::Visible : Visibility::Collapsed);
         custodyStatus_.Text(capture_->custodySummary());
         recordingStrip_.Visibility(active ? Visibility::Visible : Visibility::Collapsed);
-        if (active && !recordingIndicatorAvailable() && !ensureRecordingIndicator()) {
+        if (active && !wasCaptureActive_) {
+            wasCaptureActive_ = true;
+            activePillNotice_.reset();
+            micMute_.beginMonitoring(capture_->selectedMicrophone());
+        } else if (!active && wasCaptureActive_) {
+            wasCaptureActive_ = false;
+            pendingPrivacyPause_ = false;
+            pendingPrivacyResume_ = false;
+            activePillNotice_.reset();
+            if (micHotkey_) micHotkey_->deactivate();
+            micMute_.endMonitoringAndRestore();
+        }
+        if (micHotkey_) {
+            const bool allowHotkey = active &&
+                snapshot.state != graf::windows::SessionState::stopping &&
+                snapshot.state != graf::windows::SessionState::finalizing;
+            micHotkey_->setRecordingActive(allowHotkey);
+        }
+        if (floatingPill_) {
+            graf::windows::FloatingPillState pillState;
+            pillState.state = snapshot.state;
+            pillState.stopAvailable = snapshot.stopAvailable;
+            pillState.privacyPending = capture_->privacyPending();
+            pillState.elapsedSeconds = (active && recordingStartedAt_ != 0)
+                ? (GetTickCount64() - recordingStartedAt_) / 1000 : 0;
+            pillState.muteScope = micMute_.activeScope();
+            pillState.hotkeyLabel = micHotkey_ ? micHotkey_->activeLabel() : L"";
+            pillState.notice = activePillNotice_;
+            pillState.canHideForSession = tray_ && tray_->available();
+            pillState.sessionId = capture_->sessionId();
+            floatingPill_->update(pillState);
+        }
+        const bool pillShowing = floatingPill_ && floatingPill_->visible();
+        const bool pillHiddenWithTray = floatingPill_ && floatingPill_->hiddenForSession() && tray_ && tray_->available();
+        const bool pillStopping = floatingPill_ &&
+            (snapshot.state == graf::windows::SessionState::stopping ||
+             snapshot.state == graf::windows::SessionState::finalizing);
+        if (active && !pillShowing && !pillHiddenWithTray && !pillStopping && !recordingIndicatorAvailable() && !ensureRecordingIndicator()) {
             // A failed background surface must not hide the remaining native
             // Stop. Do not stop capture or activate the meeting's foreground.
             window_.AppWindow().Show(false);
@@ -3806,8 +4050,8 @@ private:
         }
         publishCaptureState();
         if (indicatorWindow_) {
-            if (active && !indicatorWindow_.AppWindow().IsVisible()) indicatorWindow_.AppWindow().Show(false);
-            else if (!active && indicatorWindow_.AppWindow().IsVisible()) indicatorWindow_.AppWindow().Hide();
+            if (active && !pillShowing && !pillHiddenWithTray && !pillStopping && !indicatorWindow_.AppWindow().IsVisible()) indicatorWindow_.AppWindow().Show(false);
+            else if ((!active || pillShowing || pillHiddenWithTray || pillStopping) && indicatorWindow_.AppWindow().IsVisible()) indicatorWindow_.AppWindow().Hide();
         }
         if (tray_) {
             tray_->setTheme(shellIsDark_);
@@ -3964,6 +4208,22 @@ private:
     graf::windows::MainWindowPlacementEvents placementEvents_;
     bool placementSubscribed_ = false;
     std::unique_ptr<graf::windows::WindowsTray> tray_;
+    graf::windows::NativeSystemMicrophoneMuteService micMute_;
+    std::unique_ptr<graf::windows::NativeGlobalMicrophoneHotkey> micHotkey_;
+    std::unique_ptr<graf::windows::FloatingRecordingPill> floatingPill_;
+    bool wasCaptureActive_ = false;
+    bool exitMuteCleanedUp_ = false;
+    bool pendingPrivacyPause_ = false;
+    bool pendingPrivacyResume_ = false;
+    struct PendingExternalMicEvent {
+        bool shouldMute = false;
+        graf::windows::MicrophoneMuteOrigin origin = graf::windows::MicrophoneMuteOrigin::externalSystemMute;
+    };
+    std::optional<PendingExternalMicEvent> pendingExternalMicEvent_;
+    graf::windows::MicrophoneMuteOrigin pendingPrivacyOrigin_ = graf::windows::MicrophoneMuteOrigin::userControl;
+    graf::windows::SystemMicrophoneMuteApplyOutcome pendingPauseOutcome_ = graf::windows::SystemMicrophoneMuteApplyOutcome::recordingOnly;
+    std::uint64_t pillNoticeSequence_ = 0;
+    std::optional<graf::windows::FloatingPillNotice> activePillNotice_;
     HWND mainWindowHandle_ = nullptr;
     std::shared_ptr<std::atomic_bool> permissionDialogOpen_ = std::make_shared<std::atomic_bool>(false);
     std::shared_ptr<std::atomic_bool> quitDialogOpen_ = std::make_shared<std::atomic_bool>(false);

@@ -86,6 +86,11 @@ struct ContentView: View {
     }
     @State private var localRecordingActive = false
     @State private var levelsPollInProgress = false
+    @State private var microphonePrivacyTransitionInProgress = false
+    @State private var microphoneMuteScope: MicrophoneMuteScope = .none
+    @State private var pendingExternalMuteRequest: (shouldMute: Bool, origin: MicrophoneMuteOrigin)?
+    @State private var floatingPillNotice: FloatingPillNotice?
+    @State private var floatingPillNoticeSequence: UInt64 = 0
     @State private var uploadQueueRefreshInProgress = false
     @State private var uploadQueueRefreshRequested = false
     @State private var uploadQueueFollowUpScheduled = false
@@ -697,16 +702,42 @@ struct ContentView: View {
     private var controlPanelSnapshot: DesktopControlSnapshot {
         var value = DesktopControlSnapshot()
         value.session = captureSession
-        value.transitioning = recordingStartInProgress || recordingStopInProgress
+        value.transitioning = recordingStartInProgress || recordingStopInProgress || microphonePrivacyTransitionInProgress
         value.stopping = recordingStopInProgress
         let permissionBlocker = recordingBlocker == nil && !effectivePermissionOnboardingStatus.isReady
         value.blocker = recordingBlocker?.message ?? (permissionBlocker ? "Разрешите доступ к микрофону и звуку Mac, чтобы начать запись." : nil)
         value.storageWarning = storageWarning
         value.uploadItems = uploadQueueItems
+        value.microphoneMuteScope = microphoneMuteScope
+        value.pillNotice = floatingPillNotice
         return value
     }
 
     private func syncControlPanel() {
+        SystemMicrophoneMuteController.shared.onExternalMuteRequested = { origin in
+            Task { await pauseManualRecording(origin: origin) }
+        }
+        SystemMicrophoneMuteController.shared.onExternalUnmuteRequested = { origin in
+            Task { await resumeManualRecording(origin: origin) }
+        }
+        SystemMicrophoneMuteController.shared.onExternalUnmuteConflict = {
+            microphoneMuteScope = .externalUnmuteConflict
+            emitPillNotice(
+                title: "Микрофон включён вне GRAF",
+                subtitle: "В записи микрофона всё ещё пауза",
+                tone: .warning
+            )
+            syncControlPanel()
+        }
+        SystemMicrophoneMuteController.shared.onDefaultInputChangedWhileMuted = { _ in
+            microphoneMuteScope = .recordingOnly
+            emitPillNotice(
+                title: "Микрофон переключился",
+                subtitle: "В записи пауза. Проверьте микрофон во встрече.",
+                tone: .warning
+            )
+            syncControlPanel()
+        }
         DesktopControlModel.shared.onAction = { action in
             AppLog.writeRaw(event: "capture_control.action_received", detail: "action=\(action)")
             switch action {
@@ -2411,6 +2442,11 @@ struct ContentView: View {
             }
             localRecordingActive = true
             captureSession = active
+            microphoneMuteScope = .none
+            floatingPillNotice = nil
+            SystemMicrophoneMuteController.shared.beginMonitoring(
+                selectedDeviceUID: activeMicrophoneSampleSource?.inputDeviceId
+            )
             detectorRecordingStarted = meetingDetectionTarget != nil
             if let command = DesktopCalendarResolvePolicy.commandAfterCaptureStarted(
                 localRecordingActive: localRecordingActive,
@@ -2445,6 +2481,8 @@ struct ContentView: View {
         } catch {
             localRecordingActive = false
             liveRecordingLevels = .inactive
+            SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: "start_failed")
+            microphoneMuteScope = .none
             activeMicrophoneSampleSource?.stop()
             activeMicrophoneSampleSource = nil
             let releasedSystemAudioSession = try? await systemAudioCaptureService.stop()
@@ -2580,8 +2618,12 @@ struct ContentView: View {
         failureReason: LocalRecordingFailureReason = .none
     ) async {
         guard await localRecordingWriter.isRecordingAsync() else {
+            SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: reason)
+            microphoneMuteScope = .none
             return
         }
+        SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: reason)
+        microphoneMuteScope = .none
         activeMicrophoneSampleSource?.stop()
         activeMicrophoneSampleSource = nil
         let recordingDirectory = await localRecordingWriter.currentDirectoryURLAsync()
@@ -2714,22 +2756,87 @@ struct ContentView: View {
         return "нужна повторная попытка."
     }
 
-    @MainActor
-    private func pauseManualRecording() async {
-        guard !recordingStartInProgress, !recordingStopInProgress else { return }
-        guard captureSession?.state == .active else { return }
+    private func emitPillNotice(title: String, subtitle: String, tone: FloatingPillNotice.Tone) {
+        floatingPillNoticeSequence &+= 1
+        floatingPillNotice = FloatingPillNotice(
+            title: title,
+            subtitle: subtitle,
+            tone: tone,
+            sequence: floatingPillNoticeSequence
+        )
+    }
 
+    @MainActor
+    private func pauseManualRecording(origin: MicrophoneMuteOrigin = .userControl) async {
+        guard !recordingStartInProgress, !recordingStopInProgress else { return }
+        if microphonePrivacyTransitionInProgress {
+            if origin != .userControl {
+                pendingExternalMuteRequest = (shouldMute: true, origin: origin)
+            }
+            return
+        }
+        guard captureSession?.state == .active else { return }
+        microphonePrivacyTransitionInProgress = true
+        defer {
+            microphonePrivacyTransitionInProgress = false
+            drainPendingExternalMuteRequest()
+        }
+
+        let targetDeviceUID = activeMicrophoneSampleSource?.inputDeviceId ?? selectedRecordingMicrophoneDeviceId
+        let muteResult = SystemMicrophoneMuteController.shared.applyMute(
+            selectedDeviceUID: targetDeviceUID,
+            origin: origin
+        )
         do {
             let pausedAt = Date()
             try await localRecordingWriter.pausePrivacyAsync(startedAt: pausedAt)
+            guard !recordingStopInProgress, captureSession?.state == .active else {
+                SystemMicrophoneMuteController.shared.rollbackAfterFailedPause()
+                return
+            }
             let paused = try captureController.pause()
             captureSession = paused
             recordingBlocker = nil
+            let liveScope = SystemMicrophoneMuteController.shared.activeScope
+            if liveScope == .externalUnmuteConflict {
+                microphoneMuteScope = .externalUnmuteConflict
+            } else {
+                switch muteResult {
+                case .mutedSystemAndRecording:
+                    if liveScope == .systemAndRecording {
+                        microphoneMuteScope = .systemAndRecording
+                        emitPillNotice(
+                            title: origin == .airPodsGesture ? "Выключено с гарнитуры" : "Микрофон выключен везде",
+                            subtitle: "Вас не слышат во встрече и не пишут",
+                            tone: .mutedSystem
+                        )
+                    } else {
+                        microphoneMuteScope = liveScope == .none ? .recordingOnly : liveScope
+                    }
+                case .alreadyMutedExternally:
+                    microphoneMuteScope = .externalSystem
+                    emitPillNotice(
+                        title: origin == .externalSystemMute ? "Выключено на устройстве" : "Микрофон уже выключен",
+                        subtitle: "В записи микрофона пауза",
+                        tone: .mutedSystem
+                    )
+                case .recordingOnly:
+                    microphoneMuteScope = .recordingOnly
+                    emitPillNotice(
+                        title: "Выключен только в записи",
+                        subtitle: "Выключите микрофон во встрече вручную",
+                        tone: .mutedRecordingOnly
+                    )
+                }
+            }
             AppLog.writeRaw(
                 event: "recording.pause_requested",
-                detail: "sessionId=\(paused.id) localMicTreatment=silenced stopAvailable=\(paused.stopActionAvailable)"
+                detail: "sessionId=\(paused.id) localMicTreatment=silenced scope=\(microphoneMuteScope.rawValue) origin=\(origin.rawValue) stopAvailable=\(paused.stopActionAvailable)"
             )
         } catch {
+            guard !recordingStopInProgress else { return }
+            SystemMicrophoneMuteController.shared.rollbackAfterFailedPause()
+            microphoneMuteScope = .none
             recordingBlocker = .init(kind: .capture, message: "Не удалось выключить микрофон в записи. Попробуйте еще раз.")
             AppLog.writeRaw(
                 event: AuditEventName.recordingFailed.rawValue,
@@ -2739,19 +2846,55 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func resumeManualRecording() async {
+    private func resumeManualRecording(origin: MicrophoneMuteOrigin = .userControl) async {
         guard !recordingStartInProgress, !recordingStopInProgress else { return }
+        if microphonePrivacyTransitionInProgress {
+            if origin != .userControl {
+                pendingExternalMuteRequest = (shouldMute: false, origin: origin)
+            }
+            return
+        }
         guard captureSession?.state == .paused else { return }
+        microphonePrivacyTransitionInProgress = true
+        defer {
+            microphonePrivacyTransitionInProgress = false
+            drainPendingExternalMuteRequest()
+        }
 
+        let targetDeviceUID = activeMicrophoneSampleSource?.inputDeviceId ?? selectedRecordingMicrophoneDeviceId
         do {
             let resumedAt = Date()
             try await localRecordingWriter.resumePrivacyAsync(endedAt: resumedAt)
+            guard !recordingStopInProgress, captureSession?.state == .paused else {
+                return
+            }
             let active = try captureController.resume()
+            let externalMuteArrived = pendingExternalMuteRequest?.shouldMute == true
+            let osUnmuted = externalMuteArrived ? true : SystemMicrophoneMuteController.shared.restoreForResume(
+                selectedDeviceUID: targetDeviceUID,
+                origin: origin
+            )
             captureSession = active
+            microphoneMuteScope = externalMuteArrived ? .externalSystem : .none
             recordingBlocker = nil
+            if !externalMuteArrived {
+                if osUnmuted {
+                    emitPillNotice(
+                        title: "Микрофон включён",
+                        subtitle: "Во встрече и в записи",
+                        tone: .unmuted
+                    )
+                } else {
+                    emitPillNotice(
+                        title: "В записи включён, в системе — нет",
+                        subtitle: "Проверьте переключатель на устройстве",
+                        tone: .warning
+                    )
+                }
+            }
             AppLog.writeRaw(
                 event: "recording.resume_requested",
-                detail: "sessionId=\(active.id) localMicTreatment=capturing stopAvailable=\(active.stopActionAvailable)"
+                detail: "sessionId=\(active.id) localMicTreatment=capturing origin=\(origin.rawValue) osUnmuted=\(osUnmuted) stopAvailable=\(active.stopActionAvailable)"
             )
         } catch {
             recordingBlocker = .init(kind: .capture, message: "Не удалось включить микрофон в записи. Системный звук продолжает записываться; попробуйте еще раз или остановите запись.")
@@ -2759,6 +2902,18 @@ struct ContentView: View {
                 event: AuditEventName.recordingFailed.rawValue,
                 detail: "resume_failed error=\(error)"
             )
+        }
+    }
+
+    @MainActor
+    private func drainPendingExternalMuteRequest() {
+        guard !recordingStartInProgress, !recordingStopInProgress, !microphonePrivacyTransitionInProgress else { return }
+        guard let request = pendingExternalMuteRequest else { return }
+        pendingExternalMuteRequest = nil
+        if request.shouldMute, captureSession?.state == .active {
+            Task { await pauseManualRecording(origin: request.origin) }
+        } else if !request.shouldMute, captureSession?.state == .paused {
+            Task { await resumeManualRecording(origin: request.origin) }
         }
     }
 
@@ -2790,6 +2945,9 @@ struct ContentView: View {
         do {
             captureSession = try captureController.requestStop(reason: reason)
             enqueueLocalRecordingAsSaving(directoryURL: recordingDirectory)
+            SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: "recording_stopped")
+            microphoneMuteScope = .none
+            floatingPillNotice = nil
             let systemAudioSession = try await systemAudioCaptureService.stop()
             activeMicrophoneSampleSource?.stop()
             activeMicrophoneSampleSource = nil
@@ -2862,6 +3020,9 @@ struct ContentView: View {
             if let failed = try? captureController.fail(stopReason: .failed, failureCategory: failureCategory) {
                 captureSession = failed
             }
+            SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: "stop_failed")
+            microphoneMuteScope = .none
+            floatingPillNotice = nil
             let releasedSystemAudioSession = await systemAudioCaptureService.releaseForTermination()
             activeMicrophoneSampleSource?.stop()
             activeMicrophoneSampleSource = nil
@@ -2922,12 +3083,16 @@ struct ContentView: View {
         failureReason: LocalRecordingFailureReason = .none
     ) async {
         guard await localRecordingWriter.isRecordingAsync() else {
+            SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: "app_exit")
+            microphoneMuteScope = .none
             return
         }
         let recordingDirectory = await localRecordingWriter.currentDirectoryURLAsync()
         enqueueLocalRecordingAsSaving(directoryURL: recordingDirectory)
         localRecordingActive = false
         liveRecordingLevels = .inactive
+        SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: "app_exit")
+        microphoneMuteScope = .none
         activeMicrophoneSampleSource?.stop()
         activeMicrophoneSampleSource = nil
         do {

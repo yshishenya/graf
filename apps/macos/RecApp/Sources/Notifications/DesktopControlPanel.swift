@@ -25,6 +25,9 @@ public struct DesktopControlSnapshot: Equatable {
     public var blocker: String?
     public var storageWarning: String?
     public var uploadItems: [DesktopUploadQueueItem] = []
+    public var microphoneMuteScope: MicrophoneMuteScope = .none
+    public var globalHotkeyLabel: String?
+    public var pillNotice: FloatingPillNotice?
     public init() {}
     public var active: Bool { stopping || session.map { CaptureStatusItem.showsStopButton(for: $0) } == true }
 }

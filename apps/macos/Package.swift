@@ -51,6 +51,8 @@ let package = Package(
             ],
             linkerSettings: [
                 .linkedFramework("CoreFoundation"),
+                .linkedFramework("Carbon"),
+                .linkedFramework("AVFAudio"),
                 .linkedLibrary("c++")
             ]
         ),
