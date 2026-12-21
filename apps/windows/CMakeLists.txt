@@ -91,6 +91,7 @@ set(GRAF_WINDOWS_TESTS
     "Tests/GrafWindowsCoreTests/MicrophoneMuteAndPillTests.cpp"
     "Tests/GrafWindowsCoreTests/VerifiedTargetPolicyTests.cpp"
     "Tests/GrafWindowsCoreTests/MeetingRegistryAndTelemetrySyncTests.cpp"
+    "Tests/GrafWindowsCoreTests/BrowserExtensionBridgeInstallerTests.cpp"
     "Tests/GrafWindowsContractTests/NativeCaptureWebFailureTests.cpp"
     "Tests/GrafWindowsContractTests/WebViewRoutePolicyTests.cpp"
     "Tests/GrafWindowsContractTests/WebViewBridgeEnvelopeTests.cpp"
@@ -388,5 +389,8 @@ if(WIN32)
     add_test(NAME PublicAppInstallerTests COMMAND "${GRAF_WINDOWS_POWERSHELL}"
         -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File
         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GrafWindowsPackageTests/PublicAppInstallerTests.ps1")
+    add_executable(GrafBrowserBridgeHost "BrowserBridgeHost/main.cpp")
+    target_compile_options(GrafBrowserBridgeHost PRIVATE /W4 /WX /EHsc /utf-8)
+    set_target_properties(GrafBrowserBridgeHost PROPERTIES OUTPUT_NAME "graf-browser-bridge-host")
     set_tests_properties(PublicAppInstallerTests PROPERTIES TIMEOUT 180)
 endif()

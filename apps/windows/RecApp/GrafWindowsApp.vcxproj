@@ -134,6 +134,8 @@
     <ClCompile Include="MeetingDetection\MeetingTargetRegistrySync.cpp" />
     <ClInclude Include="MeetingDetection\MeetingDetectionTelemetrySync.h" />
     <ClCompile Include="MeetingDetection\MeetingDetectionTelemetrySync.cpp" />
+    <ClInclude Include="MeetingDetection\WindowsBrowserExtensionBridge.h" />
+    <ClCompile Include="MeetingDetection\WindowsBrowserExtensionBridge.cpp" />
     <ClCompile Include="Recording\LocalRecordingPackage.cpp" />
     <ClCompile Include="Recording\ProtectedLocalRecordingPlayback.cpp" />
     <ClCompile Include="Recording\V5LocalRecordingWriter.cpp" />

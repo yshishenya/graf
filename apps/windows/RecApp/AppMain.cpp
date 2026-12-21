@@ -17,6 +17,7 @@
 #include "MeetingDetection/AutomaticRecordingPolicy.h"
 #include "MeetingDetection/MeetingTargetRegistrySync.h"
 #include "MeetingDetection/MeetingDetectionTelemetrySync.h"
+#include "MeetingDetection/WindowsBrowserExtensionBridge.h"
 #include "Permissions/WindowsReadinessGate.h"
 #include "Recording/V5LocalRecordingWriter.h"
 #include "Recording/NativeCapture.h"
@@ -1892,6 +1893,24 @@ private:
         styleText(telemetrySettingsError_, 12);
         telemetrySettingsError_.Visibility(Visibility::Collapsed);
         body.Children().Append(telemetrySettingsError_);
+        auto browserBridgeTitle = TextBlock();
+        browserBridgeTitle.Text(L"Расширение для браузера");
+        styleText(browserBridgeTitle, 16, FontWeights::SemiBold());
+        body.Children().Append(browserBridgeTitle);
+        auto browserBridgeDesc = TextBlock();
+        browserBridgeDesc.Text(L"GRAF автоматически обновляет локальный мост Native Messaging во всех найденных браузерах при запуске и обновлении. Расширение включается в браузере в один клик.");
+        styleText(browserBridgeDesc, 12);
+        body.Children().Append(browserBridgeDesc);
+        browserBridgeStatusText_ = TextBlock();
+        styleText(browserBridgeStatusText_, 12);
+        browserBridgeStatusText_.Text(winrt::to_hstring(browserBridgeStatus_.summaryUtf8()));
+        body.Children().Append(browserBridgeStatusText_);
+        auto refreshBridgeButton = Button();
+        refreshBridgeButton.Content(box_value(L"Обновить подключение"));
+        refreshBridgeButton.Click([this](auto const&, auto const&) {
+            provisionBrowserBridgeIfNeeded(true);
+        });
+        body.Children().Append(refreshBridgeButton);
         auto notificationTitle = TextBlock();
         notificationTitle.Text(L"Уведомления на этом компьютере");
         styleText(notificationTitle, 16, FontWeights::SemiBold());
@@ -2298,8 +2317,40 @@ private:
         }
     }
 
+    void provisionBrowserBridgeIfNeeded(bool force = false) {
+        if (browserBridgeProvisioned_ && !force) return;
+        browserBridgeProvisioned_ = true;
+        (void)browserBridgeServer_.start();
+        wchar_t exeBuf[MAX_PATH]{};
+        std::string bundledHelper;
+        const DWORD exeLen = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
+        if (exeLen > 0) {
+            std::filesystem::path exePath(std::wstring(exeBuf, exeLen));
+            bundledHelper = (exePath.parent_path() / L"graf-browser-bridge-host.exe").u8string();
+        }
+        std::string appVersion = "dev";
+        try {
+            const auto v = winrt::Windows::ApplicationModel::Package::Current().Id().Version();
+            appVersion = std::to_string(v.Major) + "." + std::to_string(v.Minor) + "." +
+                std::to_string(v.Build) + "." + std::to_string(v.Revision);
+        } catch (...) {
+            // Unpackaged development run has no MSIX identity.
+        }
+        browserBridgeStatus_ = browserBridgeInstaller_.provisionIfNeeded(
+            bundledHelper,
+            appVersion,
+            force,
+            graf::windows::WindowsBrowserExtensionBridgeInstaller::extraChromiumIdsFromEnvironment()
+        );
+        if (browserBridgeStatusText_) {
+            browserBridgeStatusText_.Text(winrt::to_hstring(browserBridgeStatus_.summaryUtf8()));
+        }
+    }
+
     void refreshMeetingTargetRegistry(bool wakeOrActivate) {
         if (!capture_ || shuttingDown_ || exitRequested_ || capture_->updateAdmissionBlocked()) return;
+        provisionBrowserBridgeIfNeeded(false);
+        (void)browserBridgeServer_.currentEvents();
         const auto now = std::chrono::steady_clock::now();
         if (!registryCacheLoaded_) {
             registryCacheLoaded_ = true;
@@ -4553,6 +4604,11 @@ private:
     graf::windows::MeetingDetectionTelemetrySync telemetrySync_;
     std::optional<std::uint64_t> telemetryFutureGeneration_;
     std::future<graf::windows::TelemetryUploadResponse> telemetryFuture_;
+    graf::windows::WindowsBrowserExtensionBridgeInstaller browserBridgeInstaller_;
+    graf::windows::WindowsBrowserExtensionBridgeServer browserBridgeServer_{graf::windows::WindowsBrowserExtensionBridgeInstaller::defaultPipeName("GRAF")};
+    graf::windows::WindowsBrowserBridgeStatus browserBridgeStatus_;
+    bool browserBridgeProvisioned_ = false;
+    TextBlock browserBridgeStatusText_{nullptr};
 };
 
 namespace {

@@ -24,6 +24,7 @@ public struct MeetingDetectionSettingsView: View {
 
     private let store: MeetingDetectionSettingsStore
     private let registryStore: MeetingTargetRegistryStore
+    private let bridgeInstaller: BrowserExtensionBridgeInstaller
     private let notificationCenter: NotificationCenter
 
     @State private var settings: MeetingDetectionSettings
@@ -32,6 +33,7 @@ public struct MeetingDetectionSettingsView: View {
     @State private var pendingRules: [String: AutomaticRecordingRule] = [:]
     @State private var search = ""
     @State private var settingsAvailable: Bool
+    @State private var bridgeStatus: BrowserExtensionBridgeStatus
 
     public init(
         store: MeetingDetectionSettingsStore = MeetingDetectionSettingsStore(),
@@ -39,15 +41,18 @@ public struct MeetingDetectionSettingsView: View {
             cacheURL: MeetingDetectionAppModule.targetRegistryCacheURL(),
             bundledRegistryURL: MeetingDetectionAppModule.bundledTargetRegistryURL
         ),
+        bridgeInstaller: BrowserExtensionBridgeInstaller = BrowserExtensionBridgeInstaller(),
         notificationCenter: NotificationCenter = .default
     ) {
         self.store = store
         self.registryStore = registryStore
+        self.bridgeInstaller = bridgeInstaller
         self.notificationCenter = notificationCenter
         let loaded = try? store.load()
         _settings = State(initialValue: loaded ?? MeetingDetectionSettings())
         _settingsAvailable = State(initialValue: loaded != nil)
         _promptCapableTargets = State(initialValue: Self.loadPromptCapableTargets(from: registryStore))
+        _bridgeStatus = State(initialValue: bridgeInstaller.currentStatus())
     }
 
     public var body: some View {
@@ -58,6 +63,7 @@ public struct MeetingDetectionSettingsView: View {
         .onAppear {
             reloadSettings()
             reloadRegistryTargets()
+            bridgeStatus = bridgeInstaller.currentStatus()
         }
         .onReceive(notificationCenter.publisher(for: .twoBrainRecMeetingDetectionSettingsDidChange)) { _ in
             reloadSettings()
@@ -260,6 +266,48 @@ public struct MeetingDetectionSettingsView: View {
                     }
                     Toggle("Чтение фоновых вкладок через AppleScript (Safari, Chrome, Edge, Яндекс Браузер, Brave, Arc)", isOn: browserScriptingBinding)
                         .disabled(!settingsAvailable)
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Расширение для браузера")
+                        .font(.headline)
+                    Text("GRAF автоматически регистрирует локальный мост Native Messaging во всех установленных браузерах при запуске и после каждого обновления. Само расширение включается в браузере в один клик.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(bridgeStatus.summaryText)
+                        .font(.callout)
+                    if !bridgeStatus.detectedBrowsers.isEmpty {
+                        Text("Найдены: " + bridgeStatus.detectedBrowsers.map(\.displayName).joined(separator: ", "))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 12) {
+                        Button("Обновить подключение") {
+                            let installer = bridgeInstaller
+                            Task.detached(priority: .utility) {
+                                let updated = installer.provisionIfNeeded(force: true)
+                                await MainActor.run {
+                                    bridgeStatus = updated
+                                }
+                            }
+                        }
+                        if let storeURL = bridgeStatus.detectedBrowsers.compactMap({ bridgeInstaller.storeURL(for: $0) }).first {
+                            Button("Установить расширение") {
+                                NSWorkspace.shared.open(storeURL)
+                            }
+                        }
+                        if let privacyURL = URL(string: bridgeInstaller.currentConfig.privacyPolicyUrl),
+                           privacyURL.scheme == "https" {
+                            Button("Политика данных расширения") {
+                                NSWorkspace.shared.open(privacyURL)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
                 }
 
                 Divider()
