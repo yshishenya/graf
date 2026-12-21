@@ -7184,30 +7184,35 @@ html[data-cabinet-js="ready"] .app-shell.desktop-embedded[data-cabinet-shell]:ha
   height: 13.5px;
   flex: 0 0 auto;
 }
-/* Приватная встреча: контрастная светлая/акцентная капсула с замком как в Krisp */
+/* Приватная и общая встречи: спокойная капсула в стиле Krisp без слепящей белой заливки */
 .detail-page-main .detail-share-split[data-share-state="private"] :is(.detail-share-button, .detail-share-quick-link) {
-  background: var(--text);
-  color: var(--bg);
-  border: 1px solid transparent;
-}
-.detail-page-main .detail-share-split[data-share-state="private"] .detail-share-quick-link {
-  border-left-color: color-mix(in srgb, var(--bg) 22%, transparent);
-}
-.detail-page-main .detail-share-split[data-share-state="private"] :is(.detail-share-button, .detail-share-quick-link):hover:not(:disabled) {
-  background: color-mix(in srgb, var(--text) 88%, var(--bg));
-}
-/* Открытая коллегам или по ссылке встреча: спокойная поверхностная капсула с глобусом */
-.detail-page-main .detail-share-split[data-share-state="shared"] :is(.detail-share-button, .detail-share-quick-link) {
   background: var(--surface-2);
   color: var(--text);
   border: 1px solid var(--line-soft);
-  font-weight: 550;
+  font-weight: 600;
+}
+.detail-page-main .detail-share-split[data-share-state="private"] .detail-share-button {
+  border-right: 0;
+}
+.detail-page-main .detail-share-split[data-share-state="private"] .detail-share-button .ui-icon {
+  color: var(--muted);
+}
+.detail-page-main .detail-share-split[data-share-state="private"] :is(.detail-share-button, .detail-share-quick-link):hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--line);
+}
+/* Открытая коллегам или по ссылке встреча: спокойная поверхностная капсула с акцентным глобусом */
+.detail-page-main .detail-share-split[data-share-state="shared"] :is(.detail-share-button, .detail-share-quick-link) {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line-soft));
+  font-weight: 600;
 }
 .detail-page-main .detail-share-split[data-share-state="shared"] .detail-share-button {
   border-right: 0;
 }
 .detail-page-main .detail-share-split[data-share-state="shared"] .detail-share-button .ui-icon {
-  color: var(--muted);
+  color: var(--accent);
 }
 .detail-page-main .detail-share-split[data-share-state="shared"] :is(.detail-share-button, .detail-share-quick-link):hover:not(:disabled) {
   background: var(--surface-3);
@@ -7242,14 +7247,18 @@ html[data-cabinet-js="ready"] .app-shell.desktop-embedded[data-cabinet-shell]:ha
   color: var(--text);
 }
 
-/* 3. Центральная колонка документа 720px: заголовок, метаданные и навигация. */
+/* 3. Центральная колонка документа 720px: заголовок, метаданные, уведомления и навигация. */
 .detail-page-main .meeting-detail-identity,
+.detail-page-main .meeting-detail-banners,
 .detail-page-main .meeting-detail-navigation,
 .detail-page-main .detail-main {
   width: 100%;
   max-width: 720px;
   margin-inline: auto;
   padding-inline: 0;
+}
+.detail-page-main .meeting-detail-banners:not(:has(> :not([hidden]))) {
+  display: none;
 }
 .detail-page-main .detail-main {
   padding-top: 8px;
@@ -7371,26 +7380,7 @@ html[data-cabinet-js="ready"] .app-shell.desktop-embedded[data-cabinet-shell]:ha
   transition: background .14s ease, color .14s ease, box-shadow .14s ease;
 }
 .detail-page-main .meeting-detail-tabs .tab::before {
-  content: "";
-  width: 13px;
-  height: 13px;
-  flex: 0 0 13px;
-  background-color: currentColor;
-  opacity: .85;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  -webkit-mask-position: center;
-  mask-position: center;
-  -webkit-mask-size: contain;
-  mask-size: contain;
-}
-.detail-page-main #detail-tab-outcomes::before {
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z'/%3E%3C/svg%3E");
-}
-.detail-page-main #detail-tab-recording::before {
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.1' stroke-linecap='round'%3E%3Cpath d='M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.1' stroke-linecap='round'%3E%3Cpath d='M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4'/%3E%3C/svg%3E");
+  display: none;
 }
 .detail-page-main .meeting-detail-tabs .tab:hover {
   color: var(--text);
@@ -7514,6 +7504,18 @@ html[data-cabinet-js="ready"] .app-shell.desktop-embedded[data-cabinet-shell]:ha
   background: var(--surface-2);
   color: var(--text);
 }
+.detail-page-main .summary-refresh-button--icon {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  justify-content: center;
+}
+.detail-page-main .summary-refresh-button--icon .ui-icon {
+  width: 14px;
+  height: 14px;
+}
 .detail-page-main .summary-refresh-button--generate {
   min-height: 30px;
   height: 30px;
@@ -7608,6 +7610,35 @@ html[data-cabinet-js="ready"] .app-shell.desktop-embedded[data-cabinet-shell]:ha
   color: var(--green);
   background: var(--success-surface);
   border-color: var(--success-border);
+}
+.detail-page-main .meeting-detail-send {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background .14s ease, color .14s ease, border-color .14s ease;
+}
+.detail-page-main .meeting-detail-send .ui-icon {
+  width: 13.5px;
+  height: 13.5px;
+  color: var(--accent);
+}
+.detail-page-main .meeting-detail-send:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--line);
+}
+.detail-page-main .meeting-detail-send:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* 5. Чистая документальная типографика вкладки «Итоги» (14.5px / 16px заголовки). */
@@ -8108,15 +8139,16 @@ dialog:is(.content-export-dialog, .meeting-details-dialog, .manual-upload-dialog
   background: transparent;
 }
 
-/* Поповер «Поделиться встречей» — компактный одноэкранный дизайн без лишних абзацев */
+/* Поповер «Поделиться встречей» — 504px, 14px типографика, 1 экран без прокрутки по образцу Krisp */
 .summary-share-dialog {
-  width: min(432px, calc(100vw - 24px));
+  width: min(504px, calc(100vw - 24px));
+  border-radius: 16px;
   box-shadow: var(--shadow-popover);
 }
 .summary-share-dialog .share-dialog__surface {
   background: var(--surface);
-  padding: 14px 16px;
-  gap: 6px;
+  padding: 14px 18px 12px;
+  gap: 8px;
 }
 .summary-share-dialog .sharing-dialog-heading {
   background: var(--surface);
@@ -8124,14 +8156,14 @@ dialog:is(.content-export-dialog, .meeting-details-dialog, .manual-upload-dialog
   border-bottom: 1px solid var(--line-soft);
 }
 .summary-share-dialog .sharing-dialog-title {
-  padding-block: 3px;
+  padding-block: 2px;
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text);
 }
 .summary-share-dialog [data-summary-share-editor] {
-  gap: 4px;
+  gap: 6px;
 }
 .summary-share-dialog .sharing-block {
   border: 0;
@@ -8144,32 +8176,35 @@ dialog:is(.content-export-dialog, .meeting-details-dialog, .manual-upload-dialog
 .summary-share-dialog .sharing-block[data-sharing-block="access"] {
   padding-top: 2px;
 }
-.summary-share-dialog .sharing-block:last-of-type {
+.summary-share-dialog .sharing-block--link {
   border-bottom: 0;
   padding-bottom: 2px;
 }
 .summary-share-dialog .sharing-block__title {
-  font-size: 12.5px;
-  font-weight: 650;
-  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
 }
 .summary-share-dialog :is(input[type="text"], input[type="email"], input[type="url"], select) {
   border-radius: 8px;
   border: 1px solid var(--line-soft);
-  background: var(--surface-2);
+  background-color: var(--surface-2);
   color: var(--text);
-  font-size: 13px;
+  font-size: 14px;
   min-width: 0;
   max-width: 100%;
 }
+.summary-share-dialog .sharing-invitation-form {
+  gap: 8px;
+}
 .summary-share-dialog .sharing-invitation-form .share-recipient-row input,
 .summary-share-dialog .sharing-add-person-button {
-  min-height: 36px;
+  min-height: 38px;
 }
 .summary-share-dialog .sharing-add-person-button {
   border-radius: 8px;
-  padding: 0 13px;
-  font-size: 13px;
+  padding: 0 14px;
+  font-size: 14px;
   font-weight: 600;
   max-width: 100%;
 }
@@ -8178,7 +8213,7 @@ dialog:is(.content-export-dialog, .meeting-details-dialog, .manual-upload-dialog
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 10px;
+  gap: 6px 12px;
   min-width: 0;
 }
 .summary-share-dialog .sharing-invitation-role {
@@ -8186,133 +8221,162 @@ dialog:is(.content-export-dialog, .meeting-details-dialog, .manual-upload-dialog
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   min-width: 0;
   max-width: 100%;
 }
 .summary-share-dialog .sharing-invitation-role select {
-  min-height: 30px;
-  padding: 4px 28px 4px 9px;
-  font-size: 12.5px;
+  min-height: 32px;
+  padding: 4px 28px 4px 10px;
+  font-size: 13px;
   min-width: 0;
   max-width: 100%;
 }
 .summary-share-dialog .sharing-options__check {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   gap: 6px;
   min-width: 0;
   max-width: 100%;
 }
 .summary-share-dialog .sharing-access-list {
-  padding: 4px 0;
+  padding: 2px 0;
   border-block: 1px solid var(--line-soft);
 }
 .summary-share-dialog .sharing-access-list > summary {
-  min-height: 36px;
-  gap: 9px;
-  font-size: 13px;
+  min-height: 40px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
 }
-.summary-share-dialog .sharing-access-list > summary > svg {
-  width: 16px;
-  height: 16px;
+.summary-share-dialog .sharing-access-summary-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.summary-share-dialog .sharing-access-summary-text small {
+  font-size: 12.5px;
+}
+.summary-share-dialog .sharing-owner__avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 12.5px;
 }
 .summary-share-dialog .sharing-general {
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
 }
 .summary-share-dialog .sharing-general > label {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
   color: var(--muted);
 }
+.summary-share-dialog .sharing-general-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
 .summary-share-dialog .sharing-audience-control {
+  flex: 1 1 196px;
+  min-width: 0;
   min-height: 40px;
 }
 .summary-share-dialog .sharing-audience-control select {
   min-height: 40px;
-  padding: 8px 34px 8px 38px;
+  padding: 8px 26px 8px 34px;
+  font-size: 13.5px;
+}
+.summary-share-dialog .sharing-general-materials {
+  flex: 1.12 1 216px;
+  min-width: 0;
+  margin-top: 0;
+  display: flex;
+  align-items: stretch;
+}
+.summary-share-dialog .sharing-general-materials select {
+  min-height: 40px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 26px 8px 10px;
+  background-position: right 8px center;
+  font-size: 13.5px;
 }
 .summary-share-dialog .sharing-description {
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.35;
   color: var(--muted);
 }
-.summary-share-dialog .sharing-general-materials {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 10px;
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--muted);
-  min-width: 0;
-}
-.summary-share-dialog .sharing-general-materials select {
-  min-height: 32px;
-  width: auto;
-  flex: 1 1 190px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 5px 28px 5px 10px;
+.summary-share-dialog .sharing-url-fallback {
+  display: grid;
+  gap: 4px;
   font-size: 12.5px;
+  color: var(--muted);
 }
-.summary-share-dialog .sharing-link-top {
+.summary-share-dialog .sharing-link-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 10px;
+  gap: 8px 12px;
   min-width: 0;
+}
+.summary-share-dialog .sharing-link-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  flex: 1 1 160px;
 }
 .summary-share-dialog .summary-share-expiry {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
   min-width: 0;
   max-width: 100%;
 }
 .summary-share-dialog .summary-share-expiry select {
   width: auto;
-  min-height: 30px;
-  padding: 4px 28px 4px 9px;
-  font-size: 12.5px;
+  min-height: 34px;
+  padding: 5px 28px 5px 10px;
+  font-size: 13px;
   min-width: 0;
   max-width: 100%;
+}
+.summary-share-dialog .sharing-expiry-note {
+  font-size: 12.5px;
 }
 .summary-share-dialog .sharing-expiry-note:empty {
   display: none;
 }
 .summary-share-dialog .sharing-link-row > .sharing-copy-link-button {
-  width: 100%;
-  min-height: 36px;
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding: 0 14px;
   justify-content: center;
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line-soft));
   background: color-mix(in srgb, var(--accent) 13%, var(--surface-2));
   color: var(--text);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   transition: background .14s ease, border-color .14s ease;
 }
 .summary-share-dialog .sharing-link-row > .sharing-copy-link-button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 22%, var(--surface-2));
   border-color: var(--accent);
-}
-.summary-share-dialog .sharing-send > summary {
-  min-height: 32px;
-  font-size: 12.5px;
-  font-weight: 550;
-  color: var(--muted);
-}
-.summary-share-dialog .sharing-send > summary:hover,
-.summary-share-dialog .sharing-send[open] > summary {
-  color: var(--text);
 }
 .summary-share-dialog .sharing-dialog-actions {
   background: var(--surface);
@@ -8323,12 +8387,166 @@ dialog:is(.content-export-dialog, .meeting-details-dialog, .manual-upload-dialog
   min-height: 32px;
   padding: 4px 8px;
   border-radius: 6px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
 }
 .summary-share-dialog .sharing-dialog-actions button:hover {
   color: var(--text);
   background: var(--surface-2);
+}
+
+/* Отдельное компактное окно «Отправить итоги» (440px, 14px) */
+.summary-send-dialog {
+  width: min(440px, calc(100vw - 24px));
+  border: 1px solid var(--line-soft);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-dialog);
+  padding: 0;
+}
+.summary-send-dialog::backdrop {
+  background: var(--overlay-backdrop);
+  backdrop-filter: blur(2px);
+}
+.summary-send-dialog [hidden] {
+  display: none !important;
+}
+.summary-send-dialog__surface {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+}
+.summary-send-dialog__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.summary-send-dialog__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+.summary-send-dialog__editor,
+.summary-send-form {
+  display: grid;
+  gap: 12px;
+}
+.summary-send-document {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--text);
+}
+.summary-send-section-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.summary-send-attendee-list {
+  display: grid;
+  gap: 6px;
+  max-height: 200px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.summary-send-attendee {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  font-size: 14px;
+  cursor: pointer;
+}
+.summary-send-attendee__text {
+  display: grid;
+  min-width: 0;
+}
+.summary-send-attendee__text strong {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.summary-send-attendee__text small {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.summary-send-badge {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--muted);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+}
+.summary-send-input-group {
+  display: grid;
+  gap: 6px;
+}
+.summary-send-input-group > label {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.summary-send-dialog .share-recipient-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.summary-send-dialog input[type="text"] {
+  min-height: 38px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 14px;
+  min-width: 0;
+}
+.summary-send-privacy {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.summary-send-document .button.quiet,
+.summary-send-dialog .share-recipient-row .button.quiet {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.summary-send-dialog .share-recipient-row .button.quiet {
+  min-height: 38px;
+}
+.summary-send-document .button.quiet:hover:not(:disabled),
+.summary-send-dialog .share-recipient-row .button.quiet:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--line);
+}
+.summary-send-primary {
+  width: 100%;
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.summary-send-dialog .share-dialog__status:empty {
+  display: none;
 }
 
 /* Модальные окна: Экспорт в один клик, Сведения о встрече, Повторная обработка, Загрузка записи, Удаление */

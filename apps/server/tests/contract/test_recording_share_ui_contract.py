@@ -13,24 +13,27 @@ def test_share_fragment_exposes_explicit_materials_and_personal_roles_accessibly
         "cabinet/fragments/meeting_share.html", meeting_id="synthetic-meeting",
         share_workspace_id=None, share=SimpleNamespace(),
     )
-    for text in ("Поделиться встречей", "Кто видит", "Ссылка", "Кого пригласить", "Срок ссылки", "Отправить итоги", "Скопировать ссылку", "Экспорт и файлы"):
+    send_html = render_template(
+        "cabinet/fragments/meeting_send_summary.html", meeting_id="synthetic-meeting",
+        share_workspace_id=None, current_summary_format="Авто",
+    )
+    for text in ("Поделиться встречей", "Кто видит", "Ссылка", "Кого пригласить", "Срок ссылки", "Скопировать ссылку", "Экспорт и файлы"):
         assert text in html
-    # Two plain blocks plus one flat disclosure: no tabs, no "advanced settings", no nested details.
+    # Compact Krisp-aligned Share popover: no email blast form, no auto-send rules, no tabs.
     assert 'role="tablist"' not in html and 'role="tab"' not in html
     assert "Дополнительные настройки" not in html
     assert html.count('data-sharing-block="access"') == 1 and html.count('data-sharing-block="link"') == 1
-    assert 'data-sharing-send' in html and 'data-summary-autosend-controls' in html
+    assert 'data-sharing-send' not in html and 'data-summary-autosend-controls' not in html
+    assert 'data-summary-share-email-form' not in html
     assert html.index('data-summary-share-expiry') < html.index('data-summary-share-copy') < html.index('data-summary-link-controls')
     assert 'data-summary-share-url' in html
     # The close control is the shared "x" icon, not a text glyph; one name per action.
     assert 'data-icon="x"' in html and "×" not in html
-    assert "Отменить автоотправку" in html and html.count("Отменить отправку") == 1
     assert "Обновить итоги по ссылке" in html and ">Обновить итоги<" not in html
     assert "/downloads/audio" not in html
     assert 'aria-modal="false"' in html
     assert 'role="combobox"' in html
     assert 'role="listbox"' in html
-    assert 'aria-controls="share-recipient-results-synthetic-meeting"' in html
     assert 'aria-live="polite"' in html
     assert "Итоги, расшифровка и запись" in html
     assert "Только приглашенные" in html
@@ -40,7 +43,15 @@ def test_share_fragment_exposes_explicit_materials_and_personal_roles_accessibly
     assert "Редактирование" in html and "Комментирование" in html
     assert 'data-summary-link-action="revoke"' in html
     assert 'data-summary-link-action="rotate"' in html
-    assert 'data-summary-share-result hidden' in html
+    # Dedicated Send Summary dialog holds email summary delivery.
+    assert 'data-summary-send-dialog' in send_html
+    assert 'data-summary-share-email-form' in send_html
+    assert 'data-summary-share-recipients' in send_html
+    assert 'data-summary-share-result hidden' in send_html
+    assert 'aria-controls="share-recipient-results-synthetic-meeting"' in send_html
+    assert "Отправить итоги" in send_html
+    assert 'data-icon="x"' in send_html and "×" not in send_html
+    assert "/downloads/audio" not in send_html
 
 
 def test_only_one_sharing_handler_owns_dialog() -> None:
