@@ -202,6 +202,8 @@ public final class MacOSMeetingActivityDetector: @unchecked Sendable {
         ) {
         case .prompt(let targetID):
             return .promptEligible(targetID: targetID, bundleID: event.bundleID)
+        case .heuristicPrompt(let targetID, _, _):
+            return .promptEligible(targetID: targetID, bundleID: event.bundleID)
         case .autoRecord(let targetID):
             return .autoRecordEligible(targetID: targetID, bundleID: event.bundleID)
         case .detectOnly:

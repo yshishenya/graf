@@ -37,6 +37,9 @@ MEETING_TITLE_SOURCES = frozenset(
     {
         "user_confirmed",
         "calendar",
+        "browser_tab",
+        "window_title",
+        "ai_generated",
         "app_context",
         "generic",
         "upload_provided",

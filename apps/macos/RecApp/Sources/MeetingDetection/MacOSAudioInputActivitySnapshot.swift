@@ -1,9 +1,56 @@
 import CoreAudio
 import Darwin
 import Foundation
+import Security
 
-/// Current input IO metadata only; this neither captures audio nor requests permission.
+/// Current input/output IO metadata only; this neither captures audio nor requests permission.
 public enum MacOSAudioInputActivitySnapshot {
+    public struct ProcessActivity: Equatable, Sendable {
+        public let bundleID: String
+        public let pid: pid_t?
+        public let hasInput: Bool
+        public let hasOutput: Bool
+        public let displayName: String?
+        public let signingTeamID: String?
+        public let applicationURL: URL?
+
+        public init(
+            bundleID: String,
+            pid: pid_t? = nil,
+            hasInput: Bool,
+            hasOutput: Bool = false,
+            displayName: String? = nil,
+            signingTeamID: String? = nil,
+            applicationURL: URL? = nil
+        ) {
+            self.bundleID = bundleID
+            self.pid = pid
+            self.hasInput = hasInput
+            self.hasOutput = hasOutput
+            self.displayName = displayName
+            self.signingTeamID = signingTeamID
+            self.applicationURL = applicationURL
+        }
+    }
+
+    public struct ActivitySnapshot: Equatable, Sendable {
+        public let processes: [ProcessActivity]
+        public let isComplete: Bool
+
+        public init(processes: [ProcessActivity], isComplete: Bool = true) {
+            self.processes = processes
+            self.isComplete = isComplete
+        }
+
+        public var activeInputBundleIDs: Set<String> {
+            Set(processes.filter(\.hasInput).map(\.bundleID))
+        }
+
+        public var activeDuplexBundleIDs: Set<String> {
+            Set(processes.filter { $0.hasInput && $0.hasOutput }.map(\.bundleID))
+        }
+    }
+
     public struct Value: Equatable, Sendable {
         public let activeBundleIDs: Set<String>
         public let isComplete: Bool
@@ -19,14 +66,136 @@ public enum MacOSAudioInputActivitySnapshot {
         var executableURL: @Sendable (pid_t) -> URL?
         var applicationBundleID: @Sendable (URL) -> String?
         var processBundleID: @Sendable (AudioObjectID) -> String? = { _ in nil }
+        var applicationDisplayName: @Sendable (URL) -> String? = { _ in nil }
+        var applicationTeamID: @Sendable (URL) -> String? = { _ in nil }
 
         static var live: Self {
             Self(propertyData: readPropertyData, executableURL: { pid in
                 var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
                 guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return nil }
                 return URL(fileURLWithPath: String(cString: path))
-            }, applicationBundleID: { Bundle(url: $0)?.bundleIdentifier }, processBundleID: readProcessBundleID)
+            }, applicationBundleID: { Bundle(url: $0)?.bundleIdentifier },
+            processBundleID: readProcessBundleID,
+            applicationDisplayName: { url in
+                guard let bundle = Bundle(url: url) else { return nil }
+                return (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                    ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                    ?? url.deletingPathExtension().lastPathComponent
+            },
+            applicationTeamID: cachedTeamID(for:))
         }
+    }
+
+    public static func activeAudioProcesses() -> ActivitySnapshot? {
+        activeAudioProcesses(readings: .live)
+    }
+
+    static func activeAudioProcesses(readings: Readings) -> ActivitySnapshot? {
+        guard let data = readings.propertyData(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList),
+              data.count % MemoryLayout<AudioObjectID>.size == 0 else { return nil }
+        let processObjects = data.withUnsafeBytes { bytes in
+            stride(from: 0, to: data.count, by: MemoryLayout<AudioObjectID>.size).map {
+                bytes.loadUnaligned(fromByteOffset: $0, as: AudioObjectID.self)
+            }
+        }
+        var byBundle: [String: ProcessActivity] = [:]
+        var isComplete = true
+        for process in processObjects {
+            guard let runningInput: UInt32 = scalar(process, selector: kAudioProcessPropertyIsRunningInput, readings: readings),
+                  runningInput == 0 || runningInput == 1 else {
+                isComplete = false
+                continue
+            }
+            let rawOutput: UInt32? = scalar(process, selector: kAudioProcessPropertyIsRunningOutput, readings: readings)
+            if rawOutput == nil { isComplete = false }
+            let runningOutput: UInt32 = rawOutput ?? 0
+            let hasInput = runningInput == 1
+            let hasOutput = runningOutput == 1
+            guard hasInput || hasOutput else { continue }
+
+            let pid: pid_t? = scalar(process, selector: kAudioProcessPropertyPID, readings: readings)
+            let resolvedBundleID: String?
+            let resolvedAppURL: URL?
+            var isHelperProcess = false
+            if let pid, pid > 0, let executable = readings.executableURL(pid) {
+                guard let appURL = containingApplicationURL(for: executable) else { continue }
+                guard let bundleID = validBundleID(readings.applicationBundleID(appURL)) else {
+                    isComplete = false
+                    continue
+                }
+                resolvedBundleID = bundleID
+                resolvedAppURL = appURL
+                isHelperProcess = executable.path.contains("/Helpers/") || executable.lastPathComponent.contains("Helper")
+            } else {
+                isComplete = false
+                resolvedBundleID = validBundleID(readings.processBundleID(process))
+                resolvedAppURL = nil
+            }
+            guard let bundleID = resolvedBundleID else { continue }
+            if let existing = byBundle[bundleID] {
+                let preferredPID: pid_t? = (!isHelperProcess && pid != nil) ? pid : existing.pid
+                byBundle[bundleID] = ProcessActivity(
+                    bundleID: bundleID,
+                    pid: preferredPID,
+                    hasInput: existing.hasInput || hasInput,
+                    hasOutput: existing.hasOutput || hasOutput,
+                    displayName: existing.displayName ?? resolvedAppURL.flatMap(readings.applicationDisplayName),
+                    signingTeamID: existing.signingTeamID ?? resolvedAppURL.flatMap(readings.applicationTeamID),
+                    applicationURL: existing.applicationURL ?? resolvedAppURL
+                )
+            } else {
+                byBundle[bundleID] = ProcessActivity(
+                    bundleID: bundleID,
+                    pid: pid,
+                    hasInput: hasInput,
+                    hasOutput: hasOutput,
+                    displayName: resolvedAppURL.flatMap(readings.applicationDisplayName),
+                    signingTeamID: resolvedAppURL.flatMap(readings.applicationTeamID),
+                    applicationURL: resolvedAppURL
+                )
+            }
+        }
+        return ActivitySnapshot(
+            processes: byBundle.values.sorted { $0.bundleID < $1.bundleID },
+            isComplete: isComplete
+        )
+    }
+
+    private final class TeamIDCache: @unchecked Sendable {
+        static let shared = TeamIDCache()
+        private let lock = NSLock()
+        private var entries: [String: String] = [:]
+
+        func value(for appURL: URL) -> String? {
+            let key = appURL.standardizedFileURL.path
+            lock.lock()
+            if let cached = entries[key] {
+                lock.unlock()
+                return cached.isEmpty ? nil : cached
+            }
+            lock.unlock()
+
+            var staticCode: SecStaticCode?
+            var teamID = ""
+            if SecStaticCodeCreateWithPath(appURL as CFURL, [], &staticCode) == errSecSuccess,
+               let staticCode {
+                var info: CFDictionary?
+                if SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+                   let dict = info as? [String: Any],
+                   let raw = dict[kSecCodeInfoTeamIdentifier as String] as? String {
+                    teamID = raw
+                }
+            }
+            lock.lock()
+            if entries.count >= 256 { entries.removeAll() }
+            entries[key] = teamID
+            lock.unlock()
+            return teamID.isEmpty ? nil : teamID
+        }
+    }
+
+    private static func cachedTeamID(for appURL: URL) -> String? {
+        TeamIDCache.shared.value(for: appURL)
     }
 
     public static func activeBundleIDs() -> Value? {

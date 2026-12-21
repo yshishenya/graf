@@ -165,10 +165,17 @@ public struct MeetingDetectionSettingsView: View {
                         VStack(spacing: 0) {
                             ForEach(filteredTargets, id: \.id) { target in
                                 HStack(spacing: 12) {
-                                    Text(target.displayName)
-                                        .fontWeight(.medium)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(target.displayName)
+                                            .fontWeight(.medium)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        if target.isBrowserPromptTarget {
+                                            Text("В браузере")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     AutomaticRecordingRulePicker(
                                         title: target.displayName,
                                         selection: ruleBinding(for: target.id),
@@ -182,6 +189,77 @@ public struct MeetingDetectionSettingsView: View {
                             }
                         }
                     }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Незнакомые приложения и сайты")
+                        .font(.headline)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Если звонок идет в новом приложении или на сайте")
+                                .fontWeight(.medium)
+                            Text("По умолчанию GRAF спрашивает без автозапуска по таймеру.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        AutomaticRecordingRulePicker(
+                            title: "Незнакомые приложения и сайты",
+                            selection: unknownTargetRuleBinding,
+                            isDisabled: !settingsAvailable
+                        )
+                    }
+
+                    if !settings.customTargetRules.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Запомненные приложения и сайты")
+                                .font(.subheadline.weight(.medium))
+                            ForEach(settings.customTargetRules.keys.sorted(), id: \.self) { id in
+                                HStack(spacing: 12) {
+                                    Text(settings.customTargetDisplayNames[id] ?? id)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    AutomaticRecordingRulePicker(
+                                        title: settings.customTargetDisplayNames[id] ?? id,
+                                        selection: ruleBinding(for: id),
+                                        isDisabled: !settingsAvailable
+                                    )
+                                    Button("Удалить") {
+                                        removeCustomTarget(id: id)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(.secondary)
+                                }
+                                .frame(minHeight: 36)
+                            }
+                        }
+                    }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Точное чтение вкладок браузеров")
+                        .font(.headline)
+                    Text("Обычное распознавание заголовков окон работает сразу. Включите дополнительные каналы, если нужно точнее определять фоновые вкладки в любом браузере.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Toggle("Универсальный доступ macOS (для всех браузеров, включая Firefox, Arc, Zen)", isOn: browserAccessibilityBinding)
+                        .disabled(!settingsAvailable)
+                    if settings.browserAccessibilityEnabled && !MacOSBrowserAccessibilityProvider.isTrusted() {
+                        HStack(spacing: 12) {
+                            Text("Нужно выдать разрешение в Системных настройках.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button("Выдать доступ") {
+                                MacOSBrowserAccessibilityProvider.requestPermission()
+                            }
+                        }
+                    }
+                    Toggle("Чтение фоновых вкладок через AppleScript (Safari, Chrome, Edge, Яндекс Браузер, Brave, Arc)", isOn: browserScriptingBinding)
+                        .disabled(!settingsAvailable)
                 }
             }
             .padding(24)
@@ -211,6 +289,51 @@ public struct MeetingDetectionSettingsView: View {
                 updateRules([targetID: rule])
             }
         )
+    }
+
+    private var unknownTargetRuleBinding: Binding<AutomaticRecordingRule> {
+        Binding(
+            get: { settings.unknownTargetRule },
+            set: { rule in
+                updateSettings { $0.unknownTargetRule = rule }
+            }
+        )
+    }
+
+    private var browserAccessibilityBinding: Binding<Bool> {
+        Binding(
+            get: { settings.browserAccessibilityEnabled },
+            set: { enabled in
+                updateSettings { $0.browserAccessibilityEnabled = enabled }
+                if enabled && !MacOSBrowserAccessibilityProvider.isTrusted() {
+                    MacOSBrowserAccessibilityProvider.requestPermission()
+                }
+            }
+        )
+    }
+
+    private var browserScriptingBinding: Binding<Bool> {
+        Binding(
+            get: { settings.browserScriptingEnabled },
+            set: { enabled in
+                updateSettings { $0.browserScriptingEnabled = enabled }
+            }
+        )
+    }
+
+    private func removeCustomTarget(id: String) {
+        updateSettings { $0.removeCustomTarget(id: id) }
+    }
+
+    private func updateSettings(_ transform: (inout MeetingDetectionSettings) -> Void) {
+        do {
+            settings = try store.update(transform)
+            settingsAvailable = true
+            saveError = nil
+            notificationCenter.post(name: .twoBrainRecMeetingDetectionSettingsDidChange, object: nil)
+        } catch {
+            saveError = "Не сохранено. Повторите попытку."
+        }
     }
 
     private func updateRules(_ changes: [String: AutomaticRecordingRule]) {
@@ -261,7 +384,7 @@ public struct MeetingDetectionSettingsView: View {
         in registry: MeetingTargetRegistryDocument
     ) -> [MeetingTargetRegistryTarget] {
         return registry.targets
-            .filter(\.isVerifiedNativePromptTarget)
+            .filter(\.isConfigurablePromptTarget)
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
     }
 }

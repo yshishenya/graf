@@ -107,6 +107,8 @@ from twobrain_rec_server.db.models.meeting_access import (
     MeetingShareRateLimitBucket,
 )
 from twobrain_rec_server.db.models.meeting_detection import (
+    GlobalMeetingDetectionCandidate,
+    GlobalMeetingDetectionCandidateReporter,
     MeetingDetectionCandidate,
     MeetingDetectionNonTargetRule,
     MeetingDetectionReviewAction,
@@ -204,6 +206,8 @@ __all__ = [
     "DeletionFence",
     "DispatchIntent",
     "ExportPackage",
+    "GlobalMeetingDetectionCandidate",
+    "GlobalMeetingDetectionCandidateReporter",
     "IngestAuditEvent",
     "LocalPurgeTask",
     "ManifestSnapshot",

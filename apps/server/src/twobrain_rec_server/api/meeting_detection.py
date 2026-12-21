@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, Header, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +19,10 @@ from twobrain_rec_server.auth.dependencies import (
     get_tenant_scope,
 )
 from twobrain_rec_server.db.tenant_context import apply_tenant_scope
+from twobrain_rec_server.meeting_detection.alerts import (
+    load_owner_alert_config,
+    send_telegram_owner_alert,
+)
 from twobrain_rec_server.meeting_detection.registry import (
     CACHE_CONTROL,
     MeetingTargetRegistryError,
@@ -39,6 +45,7 @@ PROBLEM_RESPONSES = {
 }
 
 router = APIRouter(prefix="/api/v1", tags=["meeting-detection"], responses=PROBLEM_RESPONSES)
+logger = logging.getLogger(__name__)
 
 TenantDependency = Depends(get_tenant_scope)
 PrincipalDependency = Depends(get_principal)
@@ -74,6 +81,7 @@ async def commit_if_available(db: AsyncSession | None) -> None:
     dependencies=[PrincipalDependency, DeviceDependency],
 )
 async def create_meeting_detection_telemetry(
+    request: Request,
     payload: MeetingDetectionTelemetryRequest,
     response: Response,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
@@ -81,11 +89,13 @@ async def create_meeting_detection_telemetry(
     db: AsyncSession | None = DbDependency,
 ) -> MeetingDetectionTelemetryResponse:
     try:
+        alert_config = load_owner_alert_config(getattr(request.app.state, "settings", None))
         result = await submit_meeting_detection_telemetry(
             tenant_scope=tenant_scope,
             db=db,
             payload=payload.model_dump(mode="json", by_alias=True, exclude_none=True),
             idempotency_key=idempotency_key,
+            alert_config=alert_config,
         )
     except MeetingDetectionTelemetryError as exc:
         await commit_if_available(db)
@@ -100,6 +110,31 @@ async def create_meeting_detection_telemetry(
             metadata_safety="metadata_only",
         ) from exc
     await commit_if_available(db)
+    # Dispatch Telegram alerts strictly AFTER commit so external HTTP never holds DB locks.
+    if alert_config is not None and result.pending_alerts and db is not None:
+        from datetime import UTC, datetime
+
+        from twobrain_rec_server.db.models import GlobalMeetingDetectionCandidate
+
+        sent_ids = []
+        for pending in result.pending_alerts:
+            if await send_telegram_owner_alert(alert_config, pending.text):
+                sent_ids.append(pending.candidate_id)
+        if sent_ids:
+            try:
+                now = datetime.now(UTC)
+                for candidate_id in sent_ids:
+                    row = await db.get(GlobalMeetingDetectionCandidate, candidate_id)
+                    if row is not None:
+                        row.last_alerted_at = now
+                await commit_if_available(db)
+            except Exception as exc:
+                # Telemetry batch is already committed; do not fail the response after alert delivery.
+                logger.warning(
+                    "meeting_detection_alert_stamp_failed count=%d error_type=%s",
+                    len(sent_ids),
+                    type(exc).__name__,
+                )
     if result.dedupe_status == "duplicate":
         response.status_code = status.HTTP_200_OK
     return MeetingDetectionTelemetryResponse(

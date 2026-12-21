@@ -132,20 +132,15 @@ public struct MeetingDetectionCandidateFilter: Sendable {
     ) -> [MeetingDetectionSuppressionReason] {
         let bundle = observation.bundleID.lowercased()
         let name = observation.displayName.lowercased()
-        if bundle.hasPrefix("com.apple.safari") ||
-            bundle.hasPrefix("com.google.chrome") ||
-            bundle.hasPrefix("org.mozilla.firefox") ||
-            bundle.hasPrefix("com.microsoft.edgemac") ||
-            bundle.hasPrefix("ru.yandex.desktop.yandex-browser") ||
-            bundle.hasPrefix("com.yandex.browser") ||
-            bundle.hasPrefix("com.operasoftware.opera") {
+        if MeetingServiceCatalog.isBrowserBundleID(bundle) {
             return [.browserBundle]
         }
         if bundle.contains("krisp") || name.contains("krisp") {
             return [.audioUtility]
         }
         if bundle.hasPrefix("com.apple.") &&
-            !bundle.contains("facetime") {
+            !bundle.contains("facetime") &&
+            !MeetingServiceCatalog.isPWABundleID(bundle) {
             return [.systemService]
         }
         return []

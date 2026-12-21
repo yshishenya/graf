@@ -1,0 +1,35 @@
+{
+  "manifest_version": 2,
+  "name": "GRAF Meeting Bridge",
+  "version": "1.0.0",
+  "description": "Локальный мост метаданных встреч для GRAF Desktop. Не отправляет содержимое страниц, пароли или параметры ссылок.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "bridge@graf.2brain.pro",
+      "strict_min_version": "109.0"
+    }
+  },
+  "permissions": [
+    "tabs",
+    "nativeMessaging",
+    "https://*/*"
+  ],
+  "background": {
+    "scripts": [
+      "classifier-classic.js",
+      "background-firefox.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*/*"
+      ],
+      "js": [
+        "meeting-probe.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

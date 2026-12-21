@@ -15,6 +15,8 @@
 #include "Capture/WindowsCaptureSessionController.h"
 #include "Diagnostics/MetadataSafeDiagnostics.h"
 #include "MeetingDetection/AutomaticRecordingPolicy.h"
+#include "MeetingDetection/MeetingTargetRegistrySync.h"
+#include "MeetingDetection/MeetingDetectionTelemetrySync.h"
 #include "Permissions/WindowsReadinessGate.h"
 #include "Recording/V5LocalRecordingWriter.h"
 #include "Recording/NativeCapture.h"
@@ -2246,10 +2248,145 @@ private:
         if (detectionFuture_.valid() && detectionFuture_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             try {
                 auto snapshot = detectionFuture_.get();
+                for (const auto& sig : snapshot.unknownPublisherSignals) {
+                    telemetrySync_.recordWindowsPublisher(sig, meetingTelemetryUploadAllowed_);
+                }
+                for (const auto& dom : snapshot.unknownBrowserDomainSignals) {
+                    telemetrySync_.recordBrowserDomain(dom, meetingTelemetryUploadAllowed_);
+                }
                 detectionSnapshot_ = snapshot.observedAt >= detectionNotBefore_ ? std::move(snapshot) :
                     graf::windows::TargetDetectionSnapshot{};
             }
             catch (...) { detectionSnapshot_ = {}; }
+        }
+    }
+
+    void refreshMeetingTargetRegistry(bool wakeOrActivate) {
+        if (!capture_ || shuttingDown_ || exitRequested_ || capture_->updateAdmissionBlocked()) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (!registryCacheLoaded_) {
+            registryCacheLoaded_ = true;
+            const auto cachePath = graf::windows::MeetingTargetRegistrySync::defaultCachePath();
+            if (auto cached = graf::windows::MeetingTargetRegistrySync::loadCache(cachePath)) {
+                (void)graf::windows::MeetingTargetRegistrySync::decodeAndApply(
+                    cached->body, cached->etag, verifiedTargets_);
+            }
+        }
+        const auto account = capture_->currentAccount();
+        const auto generation = capture_->authGeneration();
+        if (!account) {
+            registrySyncScheduler_.resetForAuthChange();
+            telemetrySync_.resetForAuthChange();
+            registryAuthGeneration_.reset();
+            registryFutureGeneration_.reset();
+            telemetryFutureGeneration_.reset();
+            return;
+        }
+        if (registryAuthGeneration_ != generation) {
+            registryAuthGeneration_ = generation;
+            registryFutureGeneration_.reset();
+            telemetryFutureGeneration_.reset();
+            registrySyncScheduler_.resetForAuthChange();
+            telemetrySync_.resetForAuthChange();
+        }
+        if (registryFuture_.valid() && registryFuture_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const auto futureGeneration = registryFutureGeneration_;
+            registryFutureGeneration_.reset();
+            try {
+                const auto response = registryFuture_.get();
+                if (futureGeneration == generation) {
+                    if (response.notModified || response.status == 304) {
+                        registrySyncScheduler_.markSuccess(now);
+                    } else if (response.status == 200 && !response.body.empty()) {
+                        if (graf::windows::MeetingTargetRegistrySync::decodeAndApply(
+                                response.body, response.etag, verifiedTargets_)) {
+                            (void)graf::windows::MeetingTargetRegistrySync::saveCache(
+                                graf::windows::MeetingTargetRegistrySync::defaultCachePath(),
+                                response.etag, response.body);
+                            registrySyncScheduler_.markSuccess(now);
+                        } else {
+                            registrySyncScheduler_.markFailure(now, 422);
+                        }
+                    } else {
+                        registrySyncScheduler_.markFailure(now, response.status);
+                    }
+                }
+            } catch (...) {
+                if (futureGeneration == generation) {
+                    registrySyncScheduler_.markFailure(now, 0);
+                }
+            }
+        }
+        if (!registryFuture_.valid() && registrySyncScheduler_.shouldFetch(now, wakeOrActivate)) {
+            registrySyncScheduler_.markInFlight(now);
+            graf::windows::DesktopHttpConfig config;
+            config.sessionToken = capture_->authSessionToken();
+            config.workspaceId = account->workspaceId;
+            const std::string etag = verifiedTargets_.catalogEtag();
+            std::packaged_task<graf::windows::RegistryFetchResponse()> task(
+                [config = std::move(config), etag] {
+                    return graf::windows::MeetingTargetRegistrySync::fetchRemote(config, etag);
+                });
+            try {
+                auto future = task.get_future();
+                std::thread(std::move(task)).detach();
+                registryFuture_ = std::move(future);
+                registryFutureGeneration_ = generation;
+            } catch (...) {
+                registryFutureGeneration_.reset();
+                registrySyncScheduler_.markFailure(now, 0);
+            }
+        }
+    }
+
+    void refreshMeetingDetectionTelemetryUpload() {
+        if (!capture_ || shuttingDown_ || exitRequested_ || capture_->updateAdmissionBlocked()) return;
+        const auto generation = capture_->authGeneration();
+        const auto now = std::chrono::steady_clock::now();
+        if (telemetryFuture_.valid() && telemetryFuture_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            const auto futureGeneration = telemetryFutureGeneration_;
+            telemetryFutureGeneration_.reset();
+            try {
+                const auto response = telemetryFuture_.get();
+                if (futureGeneration == generation) {
+                    telemetrySync_.markResult(response.status, now);
+                }
+            } catch (...) {
+                if (futureGeneration == generation) {
+                    telemetrySync_.markResult(0, now);
+                }
+            }
+        }
+        const auto account = capture_->currentAccount();
+        if (!account || telemetryFuture_.valid() || !telemetrySync_.shouldUpload(now, meetingTelemetryUploadAllowed_)) {
+            return;
+        }
+        telemetrySync_.markInFlight();
+        const auto sysNow = std::chrono::system_clock::now();
+        const auto nowMs = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(sysNow.time_since_epoch()).count());
+        const auto dayStartMs = (nowMs / 86'400'000ULL) * 86'400'000ULL;
+        const std::string startIso = graf::windows::DesktopApiClient::formatUtcInstant(dayStartMs);
+        const std::string endIso = graf::windows::DesktopApiClient::formatUtcInstant(nowMs);
+        const std::string dayKey = startIso.size() >= 10 ? startIso.substr(0, 10) : std::string{"today"};
+        std::string body = telemetrySync_.buildPayloadJson(
+            "windows", "11", verifiedTargets_.catalogVersion(), startIso, endIso);
+        std::string idem = graf::windows::MeetingDetectionTelemetrySync::buildIdempotencyKey(dayKey, body);
+        graf::windows::DesktopHttpConfig config;
+        config.sessionToken = capture_->authSessionToken();
+        config.workspaceId = account->workspaceId;
+        std::packaged_task<graf::windows::TelemetryUploadResponse()> task(
+            [config = std::move(config), idem = std::move(idem), body = std::move(body)] {
+                return graf::windows::MeetingDetectionTelemetrySync::postTelemetry(config, idem, body);
+            });
+        try {
+            auto future = task.get_future();
+            std::thread(std::move(task)).detach();
+            telemetryFuture_ = std::move(future);
+            telemetryFutureGeneration_ = generation;
+        } catch (...) {
+            telemetryFutureGeneration_.reset();
+            telemetrySync_.markResult(0, now);
         }
     }
 
@@ -3906,7 +4043,8 @@ private:
         }
         updateTitleBarInsets();
         const auto now = GetTickCount64();
-        if (lastStateTick_ && now - lastStateTick_ > 5000) capture_->recover(graf::windows::RecoveryTrigger::wake);
+        const bool wokeFromSleep = lastStateTick_ && now - lastStateTick_ > 5000;
+        if (wokeFromSleep) capture_->recover(graf::windows::RecoveryTrigger::wake);
         lastStateTick_ = now;
         // The ordinary cadence, held back while the server is asking for a pause:
         // a 429 answered with Retry-After must not be followed by a retry the
@@ -3935,6 +4073,8 @@ private:
         }
         capture_->refreshPermission();
         refreshAutomaticRecording();
+        refreshMeetingTargetRegistry(wokeFromSleep);
+        refreshMeetingDetectionTelemetryUpload();
         bindNotificationContext();
         reconcileRecordingNotices();
         refreshSelectedRecording();
@@ -4361,6 +4501,16 @@ private:
     graf::windows::DetectionClock::time_point detectionNotBefore_{};
     std::string automaticPromptTargetKey_;
     std::uint64_t automaticPromptGeneration_ = 0;
+    bool registryCacheLoaded_ = false;
+    // Explicit opt-in only: disabled by default until user enables telemetry sharing in Settings.
+    bool meetingTelemetryUploadAllowed_ = false;
+    std::optional<std::uint64_t> registryAuthGeneration_;
+    std::optional<std::uint64_t> registryFutureGeneration_;
+    graf::windows::RegistrySyncScheduler registrySyncScheduler_;
+    std::future<graf::windows::RegistryFetchResponse> registryFuture_;
+    graf::windows::MeetingDetectionTelemetrySync telemetrySync_;
+    std::optional<std::uint64_t> telemetryFutureGeneration_;
+    std::future<graf::windows::TelemetryUploadResponse> telemetryFuture_;
 };
 
 namespace {

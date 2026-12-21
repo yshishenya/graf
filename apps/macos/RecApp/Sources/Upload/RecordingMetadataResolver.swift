@@ -21,11 +21,21 @@ public struct RecordingMetadataResolver: Sendable {
         directoryId: String,
         sessionId: String,
         approvedAppName: String?,
-        userConfirmedTitle: String? = nil
+        userConfirmedTitle: String? = nil,
+        detectedMeetingTitle: String? = nil,
+        detectedTitleSource: RecordingTitleSource? = nil
     ) -> RecordingDisplayMetadata {
         let generatedAt = clock()
         let dateLabel = formattedMinute(startedAt, separator: " ")
         var suppressedSources: [RecordingTitleSuppression] = []
+        let filteredApprovedAppName: String? = {
+            guard let raw = approvedAppName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty,
+                  raw.lowercased() != "current display/system audio" else {
+                return nil
+            }
+            return raw
+        }()
 
         let titleChoice: (String, RecordingTitleStatus, RecordingTitleSource, RecordingTitleConfidence)
         if let userTitle = sanitizedVisibleTitle(userConfirmedTitle) {
@@ -35,13 +45,23 @@ public struct RecordingMetadataResolver: Sendable {
                 suppressedSources.append(RecordingTitleSuppression(source: .userConfirmed, reason: "unsafe_pattern"))
             }
 
-            if let appTitle = sanitizedVisibleTitle(approvedAppName, maxLength: 500 - dateLabel.count - 3) {
-                titleChoice = ("\(appTitle) - \(dateLabel)", .generated, .appContext, .high)
+            if let detectedTitle = sanitizedVisibleTitle(detectedMeetingTitle),
+               let detectedSource = detectedTitleSource,
+               detectedSource == .browserTab || detectedSource == .windowTitle || detectedSource == .calendar {
+                titleChoice = (detectedTitle, .generated, detectedSource, .high)
             } else {
-                if hasNonEmptyInput(approvedAppName) {
-                    suppressedSources.append(RecordingTitleSuppression(source: .appContext, reason: "unsafe_pattern"))
+                if hasNonEmptyInput(detectedMeetingTitle) {
+                    let suppressedSource = detectedTitleSource ?? .windowTitle
+                    suppressedSources.append(RecordingTitleSuppression(source: suppressedSource, reason: "unsafe_pattern"))
                 }
-                titleChoice = ("Meeting - \(dateLabel)", .generated, .generic, .medium)
+                if let appTitle = sanitizedVisibleTitle(filteredApprovedAppName, maxLength: 500 - dateLabel.count - 3) {
+                    titleChoice = ("\(appTitle) - \(dateLabel)", .generated, .appContext, .high)
+                } else {
+                    if hasNonEmptyInput(filteredApprovedAppName) {
+                        suppressedSources.append(RecordingTitleSuppression(source: .appContext, reason: "unsafe_pattern"))
+                    }
+                    titleChoice = ("Meeting - \(dateLabel)", .generated, .generic, .medium)
+                }
             }
         }
 
@@ -101,10 +121,27 @@ public struct RecordingMetadataResolver: Sendable {
         let lowered = value.lowercased()
         if lowered.contains("http://") ||
             lowered.contains("https://") ||
+            lowered.contains("file://") ||
+            lowered.contains("ftp://") ||
+            lowered.contains("mailto:") ||
+            lowered.contains("ws://") ||
+            lowered.contains("wss://") ||
             lowered.contains("www.") ||
             lowered.contains("token=") ||
+            lowered.contains("api_key=") ||
+            lowered.contains("x-amz-") ||
+            lowered.contains("pwd=") ||
+            lowered.contains("passcode") ||
             lowered.contains("password") ||
+            lowered.contains("secret") ||
+            lowered.contains("/users/") ||
+            lowered.contains("/home/") ||
+            value.contains("\u{2028}") ||
+            value.contains("\u{2029}") ||
             lowered.contains("bearer ") {
+            return true
+        }
+        if value.range(of: #"(^|[^A-Za-z0-9])[A-Za-z]:\\"#, options: .regularExpression) != nil {
             return true
         }
         if value.range(

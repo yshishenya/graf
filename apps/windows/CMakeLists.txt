@@ -90,6 +90,7 @@ set(GRAF_WINDOWS_TESTS
     "Tests/GrafWindowsCoreTests/AudioNormalizerTests.cpp"
     "Tests/GrafWindowsCoreTests/MicrophoneMuteAndPillTests.cpp"
     "Tests/GrafWindowsCoreTests/VerifiedTargetPolicyTests.cpp"
+    "Tests/GrafWindowsCoreTests/MeetingRegistryAndTelemetrySyncTests.cpp"
     "Tests/GrafWindowsContractTests/NativeCaptureWebFailureTests.cpp"
     "Tests/GrafWindowsContractTests/WebViewRoutePolicyTests.cpp"
     "Tests/GrafWindowsContractTests/WebViewBridgeEnvelopeTests.cpp"

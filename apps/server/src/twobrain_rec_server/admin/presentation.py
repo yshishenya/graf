@@ -285,6 +285,14 @@ LABELS: dict[str, dict[str, str]] = {
         "merged": "Объединен с известной программой",
         "diagnostic_only_draft": "Черновик, только диагностика",
         "validation_needed": "Ждет проверки",
+        "promoted_global": "Опубликовано для всех",
+        "merged_global": "Объединено для всех",
+        "non_target_global": "Исключено для всех",
+    },
+    "candidate_kind": {
+        "unknown_native_app": "Программа macOS",
+        "unknown_browser_domain": "Браузерный домен",
+        "unknown_windows_publisher": "Программа Windows",
     },
     "candidate_reason": {
         "stable_mic_duration": "Долго работает с микрофоном",
@@ -308,6 +316,8 @@ LABELS: dict[str, dict[str, str]] = {
     "registry_source": {
         "admin": "Администратор",
         "admin_candidate_review": "Разбор кандидатов",
+        "global_admin_review": "Глобальный разбор кандидатов",
+        "migration": "Миграция",
     },
     "outcome_key": {
         "observed": "замечено",
@@ -374,6 +384,10 @@ NOTICE_TEXT: dict[str, str] = {
     "membership_unchanged": "Вы ничего не изменили.",
     "candidate_non_target": "Программа отмечена как не предназначенная для встреч.",
     "candidate_validation": "Проверка запрошена.",
+    "global_candidate_promoted": "Сервис опубликован в общем списке для всех клиентов.",
+    "global_candidate_merged": "Сигнал объединен с существующим сервисом в общем списке.",
+    "global_candidate_non_target": "Добавлено глобальное правило исключения.",
+    "global_rule_toggled": "Статус глобального правила обновлен.",
     "review_logged": "Открытие встречи записано в журнал аудита.",
     "export_requested": "Пакет для выгрузки запрошен. Состояние файлов показано ниже.",
     "deletion_requested": "Удаление встречи запрошено. Оно выполняется в фоне.",

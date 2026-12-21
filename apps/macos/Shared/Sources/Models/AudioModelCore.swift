@@ -362,6 +362,10 @@ public enum RecordingTitleStatus: String, Codable, Equatable, Sendable {
 
 public enum RecordingTitleSource: String, Codable, Equatable, Sendable {
     case userConfirmed = "user_confirmed"
+    case calendar = "calendar"
+    case browserTab = "browser_tab"
+    case windowTitle = "window_title"
+    case aiGenerated = "ai_generated"
     case appContext = "app_context"
     case generic
 }

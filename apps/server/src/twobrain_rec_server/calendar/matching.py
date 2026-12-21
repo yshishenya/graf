@@ -98,6 +98,7 @@ def evaluate_calendar_match(
     recording_started_at: datetime,
     evaluated_at: datetime,
     enforce_source_freshness: bool = True,
+    detected_provider_family: str | None = None,
 ) -> CalendarMatchDecision:
     """Evaluate bounded, already-sanitized calendar snapshots without provider I/O."""
 
@@ -192,6 +193,22 @@ def evaluate_calendar_match(
 
     candidate_groups = _dedupe_candidate_groups(eligible)
     boundary_groups = _dedupe_candidate_groups(recently_ended)
+    disambiguated_reason: str | None = None
+    normalized_provider = (detected_provider_family or "").strip().lower() or None
+    if normalized_provider == "generic":
+        normalized_provider = None
+
+    if normalized_provider and (len(candidate_groups) > 1 or (candidate_groups and boundary_groups)):
+        matching_groups = [
+            group
+            for group in candidate_groups
+            if any(_event_matches_provider_family(ev, normalized_provider) for ev in group)
+        ]
+        if len(matching_groups) == 1:
+            candidate_groups = matching_groups
+            boundary_groups = []
+            disambiguated_reason = "provider_family_disambiguated"
+
     if candidate_groups and boundary_groups:
         representatives = _candidate_representatives(boundary_groups + candidate_groups)
         return CalendarMatchDecision(
@@ -241,7 +258,7 @@ def evaluate_calendar_match(
         title_state = "policy_hidden"
     return CalendarMatchDecision(
         attempt_state=("provisional_prestart" if recording_start < starts_at else "matched_auto"),
-        safe_reason_code="single_fresh_candidate",
+        safe_reason_code=disambiguated_reason or "single_fresh_candidate",
         context_confidence="high",
         candidate_count=1,
         matched_event_id=_read(event, "id"),
@@ -300,6 +317,7 @@ async def resolve_recording_calendar_context(
     recording_started_at: datetime,
     decision_intent: object,
     selected_event_id: UUID | None = None,
+    detected_provider_family: str | None = None,
     evaluated_at: datetime | None = None,
 ) -> RecordingCalendarMatchAttempt:
     intent = str(getattr(decision_intent, "value", decision_intent))
@@ -311,6 +329,7 @@ async def resolve_recording_calendar_context(
         recording_started_at=recording_start,
         decision_intent=intent,
         selected_event_id=selected_event_id,
+        detected_provider_family=detected_provider_family,
     )
     existing = await _find_existing_attempt(
         db,
@@ -339,6 +358,7 @@ async def resolve_recording_calendar_context(
             recording_started_at=recording_start,
             evaluated_at=evaluated,
             enforce_source_freshness=intent != "user_selected",
+            detected_provider_family=detected_provider_family,
         )
         if intent == "user_selected":
             if selected_event_id is None or decision.matched_event_id != selected_event_id:
@@ -889,6 +909,21 @@ def _same_source_identity(event: object) -> tuple[str, str, str, str] | None:
     return source_id, calendar_id, provider_event_id, recurrence
 
 
+def _event_matches_provider_family(event: object, provider_family: str) -> bool:
+    conference = _read(event, "conference_summary_json", {}) or {}
+    summary_family = conference.get("provider_family")
+    if isinstance(summary_family, str) and summary_family.strip().lower() == provider_family:
+        return True
+    for raw_family in conference.get("provider_families", ()) or ():
+        if isinstance(raw_family, str) and raw_family.strip().lower() == provider_family:
+            return True
+    for link in _read(event, "conference_links", ()) or ():
+        family = link.get("provider_family") if isinstance(link, Mapping) else _read(link, "provider_family")
+        if isinstance(family, str) and family.strip().lower() == provider_family:
+            return True
+    return False
+
+
 def _conference_hashes(event: object) -> set[str]:
     hashes: set[str] = set()
     for value in _read(event, "conference_link_hashes", ()) or ():
@@ -1206,6 +1241,7 @@ def _request_fingerprint(
     recording_started_at: datetime,
     decision_intent: str,
     selected_event_id: UUID | None,
+    detected_provider_family: str | None = None,
 ) -> str:
     payload = {
         "decision_intent": decision_intent,
@@ -1214,6 +1250,9 @@ def _request_fingerprint(
         "selected_event_id": str(selected_event_id) if selected_event_id else None,
         "version": MATCHER_VERSION,
     }
+    normalized_provider = (detected_provider_family or "").strip().lower()
+    if normalized_provider and normalized_provider != "generic":
+        payload["detected_provider_family"] = normalized_provider
     return _sha256_text(json.dumps(payload, separators=(",", ":"), sort_keys=True))
 
 
@@ -1324,7 +1363,13 @@ async def _apply_calendar_title(
 ) -> bool:
     matched = attempt.attempt_state in {"matched_auto", "matched_user"}
     current_source = str(_read(meeting, "title_source", "legacy_unknown"))
-    replaceable = current_source in {"app_context", "generic"} or (
+    replaceable = current_source in {
+        "app_context",
+        "generic",
+        "browser_tab",
+        "window_title",
+        "ai_generated",
+    } or (
         attempt.attempt_state == "matched_user" and current_source == "calendar"
     )
     safe_title = safe_metadata_text(attempt.matched_title, max_length=500)

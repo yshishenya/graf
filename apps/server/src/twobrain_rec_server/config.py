@@ -300,6 +300,12 @@ class Settings(BaseSettings):
     google_calendar_client_id: str | None = None
     google_calendar_client_secret_file: Path | None = None
     google_calendar_redirect_uri: str | None = None
+    meeting_detection_alert_telegram_bot_token_file: Path | None = None
+    meeting_detection_alert_telegram_chat_id: str | None = None
+    meeting_detection_alert_min_installations: int = 2
+    meeting_detection_alert_min_score: int = 6
+    meeting_detection_admin_base_url: str | None = None
+    meeting_detection_global_operator_user_ids: str = ""
 
     redact_headers: tuple[str, ...] = (
         "authorization",
