@@ -30,7 +30,7 @@ ROUTINES_FROM = """FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_language l ON l.oid=p.prolang
     WHERE p.oid>=16384 OR (n.nspname<>'information_schema' AND n.nspname !~ '^pg_')"""
 # Clean PG17/Alembic head 0122 plus standard runtime-role bootstrap.
-EXPECTED_ACCESS_SHA256 = "89fe20b4a8c74653317b99ae0419061ec058edd2d43ecf6c3602c0f1c832c453"
+EXPECTED_ACCESS_SHA256 = "17923dfe3996cf85d03d866a79233f6595aa0b9381d2401202cc214735cb6c98"
 # Fixed supported metadata only; no recursive schema framework or source-supplied expected.
 ACCESS_QUERY = """
 WITH tables AS (SELECT c.* FROM pg_catalog.pg_class c

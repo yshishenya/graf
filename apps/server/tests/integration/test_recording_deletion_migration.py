@@ -19,7 +19,7 @@ from tests.integration.test_postgres_migrations import (
     _seed_identity,
 )
 from twobrain_rec_server.config import get_settings
-from twobrain_rec_server.db.models import LocalPurgeTask, Meeting, MeetingDeletionRequest
+from twobrain_rec_server.db.models import LocalPurgeTask, MeetingDeletionRequest
 
 PREVIOUS = "0091_comment_reader_projection"
 CURRENT = "0092_recording_origin_cancel"
@@ -46,21 +46,37 @@ async def _seed_evidence(database_url, *, duplicate=False):
         await _seed_identity(sessions)
         now = datetime.now(UTC)
         async with sessions() as db:
-            meeting = Meeting(
-                workspace_id=WORKSPACE_ID,
-                created_by_user_id=USER_ID,
-                device_id=DEVICE_ID,
-                local_recording_id="synthetic-migration-origin",
-                duration_seconds=1,
-                deletion_state="deleting",
-                deletion_epoch=1,
-                deletion_requested_at=now,
+            # Revision PREVIOUS (0091) predates later columns on Meeting (e.g. canonical_file_stem),
+            # so seed the historical fixture row with explicit 0091 columns rather than the current ORM.
+            meeting_id = uuid4()
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO meetings (
+                        id, workspace_id, created_by_user_id, device_id, local_recording_id,
+                        title_source, duration_seconds, status, processing_status, visibility,
+                        share_policy_state, download_policy_state, deletion_state, deletion_epoch,
+                        deletion_requested_at, retention_policy_state
+                    ) VALUES (
+                        :id, :workspace_id, :created_by_user_id, :device_id, :local_recording_id,
+                        'legacy_unknown', 1, 'draft', 'not_submitted', 'owner_only',
+                        'not_available', 'not_available', 'deleting', 1,
+                        :deletion_requested_at, 'not_configured'
+                    )
+                    """
+                ),
+                {
+                    "id": meeting_id,
+                    "workspace_id": WORKSPACE_ID,
+                    "created_by_user_id": USER_ID,
+                    "device_id": DEVICE_ID,
+                    "local_recording_id": "synthetic-migration-origin",
+                    "deletion_requested_at": now,
+                },
             )
-            db.add(meeting)
-            await db.flush()
             request = MeetingDeletionRequest(
                 workspace_id=WORKSPACE_ID,
-                meeting_id=meeting.id,
+                meeting_id=meeting_id,
                 requested_by_user_id=USER_ID,
                 requested_by_device_id=DEVICE_ID,
                 request_source="owner",
@@ -75,7 +91,7 @@ async def _seed_evidence(database_url, *, duplicate=False):
             for state in (["pending", "acknowledged"] if duplicate else ["acknowledged"]):
                 db.add(LocalPurgeTask(
                     workspace_id=WORKSPACE_ID,
-                    meeting_id=meeting.id,
+                    meeting_id=meeting_id,
                     deletion_request_id=request.id,
                     device_id=DEVICE_ID,
                     task_type="purge_local_buffers",
