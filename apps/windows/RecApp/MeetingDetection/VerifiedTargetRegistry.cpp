@@ -44,10 +44,9 @@ bool looksLikeBareDomain(std::string_view value) noexcept {
 } // namespace
 
 bool VerifiedTargetRegistry::validTargetKey(std::string_view key) noexcept {
-    // Matches server TARGET_ID_RE: ^[a-z0-9][a-z0-9_-]{2,80}$
-    if (key.size() < 3 || key.size() > 81) return false;
+    if (key.size() < 3 || key.size() > 64) return false;
     const auto first = key.front();
-    if (!((first >= 'a' && first <= 'z') || (first >= '0' && first <= '9'))) return false;
+    if (!(first >= 'a' && first <= 'z')) return false;
     return std::all_of(key.begin(), key.end(), [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
     });
@@ -248,6 +247,63 @@ bool VerifiedTargetRegistry::isNonTarget(std::string_view platform,
         }
     }
     return false;
+}
+
+bool VerifiedTargetRegistry::isConfigurableTargetKey(std::string_view targetKey) const noexcept {
+    if (!validTargetKey(targetKey)) return false;
+    for (const auto& target : targets_) {
+        if (target.targetKey == targetKey) return true;
+    }
+    for (const auto& rule : publisherRules_) {
+        if (rule.targetKey == targetKey) return true;
+    }
+    for (const auto& rule : browserRules_) {
+        if (rule.targetKey == targetKey) return true;
+    }
+    return false;
+}
+
+bool VerifiedTargetRegistry::isConfigurableDynamicTarget(const VerifiedTargetIdentity& identity) const noexcept {
+    if (!validTargetKey(identity.targetKey)) return false;
+    // Never let a pinned Tier-1 binary impersonate a different targetKey.
+    if (!identity.executableFingerprint.empty()) {
+        for (const auto& target : targets_) {
+            if (target.executableFingerprint == identity.executableFingerprint) {
+                return false;
+            }
+        }
+    }
+    for (const auto& target : targets_) {
+        if (target.targetKey == identity.targetKey) {
+            return false;
+        }
+    }
+    for (const auto& rule : publisherRules_) {
+        if (rule.targetKey == identity.targetKey) return true;
+    }
+    for (const auto& rule : browserRules_) {
+        if (rule.targetKey == identity.targetKey) return true;
+    }
+    return false;
+}
+
+std::vector<VerifiedTargetIdentity> VerifiedTargetRegistry::configurableTargets() const {
+    std::vector<VerifiedTargetIdentity> result;
+    const auto addUnique = [&result](VerifiedTargetIdentity identity) {
+        if (identity.targetKey.empty()) return;
+        for (const auto& existing : result) {
+            if (existing.targetKey == identity.targetKey) return;
+        }
+        result.push_back(std::move(identity));
+    };
+    for (const auto& target : targets_) addUnique(target);
+    for (const auto& rule : publisherRules_) {
+        addUnique(VerifiedTargetIdentity{"", "", rule.displayName, rule.registryVersion, rule.targetKey});
+    }
+    for (const auto& rule : browserRules_) {
+        addUnique(VerifiedTargetIdentity{"", "", rule.displayName, 1, rule.targetKey});
+    }
+    return result;
 }
 
 void VerifiedTargetRegistry::applyRemoteCatalog(std::string version,

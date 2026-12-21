@@ -57,6 +57,9 @@ public:
     [[nodiscard]] bool registerTarget(VerifiedTargetIdentity identity);
     [[nodiscard]] bool removeTarget(std::string_view executableFingerprint);
     [[nodiscard]] bool contains(const VerifiedTargetIdentity& identity) const noexcept;
+    [[nodiscard]] bool isConfigurableTargetKey(std::string_view targetKey) const noexcept;
+    [[nodiscard]] bool isConfigurableDynamicTarget(const VerifiedTargetIdentity& identity) const noexcept;
+    [[nodiscard]] std::vector<VerifiedTargetIdentity> configurableTargets() const;
     [[nodiscard]] const std::vector<VerifiedTargetIdentity>& targets() const noexcept { return targets_; }
     [[nodiscard]] const std::vector<TrustedPublisherRule>& publisherRules() const noexcept { return publisherRules_; }
     [[nodiscard]] const std::vector<DynamicBrowserRule>& browserRules() const noexcept { return browserRules_; }

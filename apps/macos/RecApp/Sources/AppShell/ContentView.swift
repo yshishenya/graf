@@ -75,6 +75,7 @@ struct ContentView: View {
     @State private var activeMeetingDetectionProviderFamily: String?
     @State private var activeMeetingDetectionTitle: ExtractedMeetingTitle?
     @State private var activeMeetingDetectionFusedBundles: Set<String> = []
+    @State private var dismissedFusedCandidateKeys: Set<String> = []
     @State private var reportedHeuristicCandidateKeys: Set<String> = []
     @State private var fusionEvaluationInProgress = false
     @State private var activeRecordingDirectoryID: String?
@@ -2102,6 +2103,7 @@ struct ContentView: View {
             bundleID: prompt.bundleID,
             outcome: .terminal(reason: reason.rawValue)
         )
+        dismissedFusedCandidateKeys.insert("\(prompt.targetID):\(prompt.bundleID)")
         dismissMeetingDetectionPrompt()
     }
 
@@ -2716,6 +2718,7 @@ struct ContentView: View {
 
         guard let activity = snapshot.activity else {
             activeMeetingDetectionFusedBundles.removeAll()
+            dismissedFusedCandidateKeys.removeAll()
             return
         }
         let candidates = meetingDetectionSignalFusion.evaluate(
@@ -2729,6 +2732,8 @@ struct ContentView: View {
             now: observedAt
         )
         activeMeetingDetectionFusedBundles = Set(candidates.map(\.bundleID))
+        let activeCandidateKeys = Set(candidates.map { "\($0.targetID):\($0.bundleID)" })
+        dismissedFusedCandidateKeys.formIntersection(activeCandidateKeys)
         for candidate in candidates {
             if let existingTarget = registry.target(forBundleID: candidate.bundleID),
                existingTarget.isVerifiedNativePromptTarget {
@@ -2795,7 +2800,9 @@ struct ContentView: View {
                     }
                 }
             }
-            guard manuallyStoppedMeetingDetectionBundleID != candidate.bundleID,
+            let candidateKey = "\(candidate.targetID):\(candidate.bundleID)"
+            guard !dismissedFusedCandidateKeys.contains(candidateKey),
+                  manuallyStoppedMeetingDetectionBundleID != candidate.bundleID,
                   !permissionSetupBlocksRecording,
                   meetingDetectionPrompt == nil,
                   !meetingDetectionTriggerInProgress,

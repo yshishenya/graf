@@ -472,5 +472,48 @@ final class UniversalMeetingDetectionTests: XCTestCase {
         let decoded = try MeetingDetectionCoding.decoder().decode(MeetingDetectionTelemetryDocument.self, from: legacyJSON)
         XCTAssertTrue(decoded.unknownBrowserDomainRollups.isEmpty)
     }
+
+    func testCodexReviewRegressionsCanonicalJitsiBrowserExclusionAndFrameHeader() throws {
+        let baselineURL = try XCTUnwrap(MeetingDetectionAppModule.bundledTargetRegistryURL)
+        let baseline = try MeetingDetectionCoding.decoder().decode(
+            MeetingTargetRegistryDocument.self,
+            from: Data(contentsOf: baselineURL)
+        )
+
+        // 1. Self-hosted Jitsi resolves to canonical target ID "jitsi_web".
+        let jitsiURL = try XCTUnwrap(URL(string: "https://jitsi.company.com/room/example"))
+        let jitsiMatch = MeetingServiceCatalog.matchBrowserURL(jitsiURL, registry: baseline)
+        XCTAssertEqual(jitsiMatch?.targetID, "jitsi_web")
+
+        // 2. Global browser display_name_token domain rule suppresses URL-based candidate
+        // even when the window title does not contain the domain.
+        var rawObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: baselineURL)) as? [String: Any])
+        var rules = (rawObj["nonTargetRules"] as? [[String: Any]]) ?? []
+        rules.append([
+            "platform": "browser",
+            "ruleKind": "display_name_token",
+            "ruleValue": "excluded.example.com",
+            "reasonCode": "global_admin_marked_non_target"
+        ])
+        rawObj["nonTargetRules"] = rules
+        let customRegistry = try MeetingDetectionCoding.decoder().decode(
+            MeetingTargetRegistryDocument.self,
+            from: JSONSerialization.data(withJSONObject: rawObj)
+        )
+        let excludedURL = try XCTUnwrap(URL(string: "https://excluded.example.com/room/123"))
+        let excludedMatch = try XCTUnwrap(MeetingServiceCatalog.matchBrowserURL(excludedURL, registry: customRegistry))
+        let eval = MeetingHeuristicEvaluator.evaluate(
+            bundleID: "com.google.chrome",
+            displayName: "Google Chrome",
+            hasInput: true,
+            hasOutput: true,
+            activeDurationSeconds: 15,
+            calendarOverlap: false,
+            browserMatch: excludedMatch,
+            windowTitleMatch: nil,
+            registry: customRegistry
+        )
+        XCTAssertEqual(eval, .suppress(reason: "known_non_target"))
+    }
 }
 #endif

@@ -120,7 +120,19 @@ public final class MacOSMeetingSignalFusion: @unchecked Sendable {
 
             if isPWA, let appURL = process.applicationURL,
                let launchURL = MacOSWindowMetadataProvider.pwaLaunchURL(forApplicationURL: appURL) {
-                browserMatch = MeetingServiceCatalog.matchBrowserURL(launchURL, registry: registry)
+                if let launchMatch = MeetingServiceCatalog.matchBrowserURL(launchURL, registry: registry) {
+                    // Static Info.plist launch URL identifies the service, not the active page route.
+                    let adjustedState: BrowserMeetingPageState = launchMatch.pageState == .landingPage ? .unknown : launchMatch.pageState
+                    browserMatch = BrowserServiceMatch(
+                        targetID: launchMatch.targetID,
+                        serviceFamily: launchMatch.serviceFamily,
+                        displayName: launchMatch.displayName,
+                        sanitizedHost: launchMatch.sanitizedHost,
+                        pageState: adjustedState,
+                        hostCategory: launchMatch.hostCategory,
+                        titleCleanupSuffixes: launchMatch.titleCleanupSuffixes
+                    )
+                }
                 extractedTitle = bestWindowTitle(
                     forBundleID: bundleID,
                     windows: windowSnapshots,
@@ -332,6 +344,22 @@ public final class MacOSMeetingSignalFusion: @unchecked Sendable {
                 )
             }).first {
             return tabTitle
+        }
+        if MeetingServiceCatalog.isBrowserBundleID(bundleID) {
+            // Only accept a delayed window fallback if it explicitly identifies the detected service.
+            let lowerService = serviceName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let matchingWindows = windows.filter { win in
+                guard win.bundleID?.lowercased() == lowerBundle else { return false }
+                guard let lowerService, !lowerService.isEmpty else { return true }
+                return win.windowTitle.lowercased().contains(lowerService)
+            }
+            return bestWindowTitle(
+                forBundleID: bundleID,
+                windows: matchingWindows,
+                serviceName: serviceName,
+                suffixes: [],
+                source: source
+            )
         }
         return bestWindowTitle(
             forBundleID: bundleID,

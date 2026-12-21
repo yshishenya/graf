@@ -145,15 +145,22 @@ void MeetingDetectionTelemetrySync::recordWindowsPublisher(UnknownWindowsPublish
         signal.candidateScore < 4) {
         return;
     }
+    const auto clampSignal = [](UnknownWindowsPublisherSignal& s) noexcept {
+        s.stableObservationCount = std::clamp(s.stableObservationCount, 0, 500);
+        s.manualRecordNearbyCount = std::clamp(s.manualRecordNearbyCount, 0, 50);
+        s.calendarOrJoinHintCount = std::clamp(s.calendarOrJoinHintCount, 0, 50);
+        s.userRememberedCount = std::clamp(s.userRememberedCount, 0, 1);
+    };
+    clampSignal(signal);
     const auto exeLower = toLowerAscii(signal.executableName);
     for (auto& existing : publisherSignals_) {
         if (toLowerAscii(existing.executableName) == exeLower &&
             existing.publisherCertSha256 == signal.publisherCertSha256) {
             existing.candidateScore = std::max(existing.candidateScore, signal.candidateScore);
-            existing.stableObservationCount += signal.stableObservationCount;
-            existing.manualRecordNearbyCount += signal.manualRecordNearbyCount;
-            existing.calendarOrJoinHintCount += signal.calendarOrJoinHintCount;
-            existing.userRememberedCount += signal.userRememberedCount;
+            existing.stableObservationCount = std::min(500, existing.stableObservationCount + signal.stableObservationCount);
+            existing.manualRecordNearbyCount = std::min(50, existing.manualRecordNearbyCount + signal.manualRecordNearbyCount);
+            existing.calendarOrJoinHintCount = std::min(50, existing.calendarOrJoinHintCount + signal.calendarOrJoinHintCount);
+            existing.userRememberedCount = std::min(1, existing.userRememberedCount + signal.userRememberedCount);
             return;
         }
     }
@@ -166,13 +173,17 @@ void MeetingDetectionTelemetrySync::recordBrowserDomain(UnknownBrowserDomainSign
     if (!uploadAllowed) return;
     signal.domain = toLowerAscii(signal.domain);
     if (!isSafeBareDomain(signal.domain) || signal.candidateScore < 4) return;
+    signal.stableObservationCount = std::clamp(signal.stableObservationCount, 0, 500);
+    signal.manualRecordNearbyCount = std::clamp(signal.manualRecordNearbyCount, 0, 50);
+    signal.calendarOrJoinHintCount = std::clamp(signal.calendarOrJoinHintCount, 0, 50);
+    signal.userRememberedCount = std::clamp(signal.userRememberedCount, 0, 1);
     for (auto& existing : browserSignals_) {
         if (existing.domain == signal.domain) {
             existing.candidateScore = std::max(existing.candidateScore, signal.candidateScore);
-            existing.stableObservationCount += signal.stableObservationCount;
-            existing.manualRecordNearbyCount += signal.manualRecordNearbyCount;
-            existing.calendarOrJoinHintCount += signal.calendarOrJoinHintCount;
-            existing.userRememberedCount += signal.userRememberedCount;
+            existing.stableObservationCount = std::min(500, existing.stableObservationCount + signal.stableObservationCount);
+            existing.manualRecordNearbyCount = std::min(50, existing.manualRecordNearbyCount + signal.manualRecordNearbyCount);
+            existing.calendarOrJoinHintCount = std::min(50, existing.calendarOrJoinHintCount + signal.calendarOrJoinHintCount);
+            existing.userRememberedCount = std::min(1, existing.userRememberedCount + signal.userRememberedCount);
             return;
         }
     }

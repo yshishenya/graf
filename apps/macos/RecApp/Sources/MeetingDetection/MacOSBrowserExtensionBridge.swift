@@ -253,9 +253,11 @@ public final class MacOSBrowserExtensionBridge: @unchecked Sendable {
 
             var header = [UInt8](repeating: 0, count: 4)
             guard Self.readExact(fd: clientFD, into: &header, count: 4) else { continue }
-            let firstByte = header[0]
             let payloadData: Data
-            if firstByte == UInt8(ascii: "{") {
+            // Every valid length-prefixed frame (<= 16 KiB) has zero bytes in header[2..3],
+            // whereas a UTF-8 JSON object starting with '{' never contains NUL bytes.
+            let isNewlineJSON = header[0] == UInt8(ascii: "{") && !header.contains(0)
+            if isNewlineJSON {
                 var body = Data(header)
                 var chunk = [UInt8](repeating: 0, count: 2048)
                 var sawNewline = body.contains(0x0A)

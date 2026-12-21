@@ -275,7 +275,15 @@ std::optional<BrowserClassification> WindowsWindowMetadataProvider::classifyBrow
     std::string path = (delimPos == std::string_view::npos || rest[delimPos] != '/')
         ? "/"
         : std::string(rest.substr(delimPos));
-    if (const auto q = path.find_first_of("?#"); q != std::string::npos) path.resize(q);
+    // Preserve fragment routes (e.g. /#/room/...) for local room matching while dropping query strings.
+    std::string fragment;
+    if (const auto hashPos = path.find('#'); hashPos != std::string::npos) {
+        fragment = path.substr(hashPos);
+        path.resize(hashPos);
+    }
+    if (const auto q = path.find('?'); q != std::string::npos) path.resize(q);
+    if (const auto fq = fragment.find('?'); fq != std::string::npos) fragment.resize(fq);
+    const std::string matchPath = path + fragment;
     if (const auto port = host.find(':'); port != std::string::npos) host.resize(port);
     if (host.empty() || host.find('@') != std::string::npos || host.find('.') == std::string::npos) {
         return std::nullopt;
@@ -286,7 +294,7 @@ std::optional<BrowserClassification> WindowsWindowMetadataProvider::classifyBrow
         "/signup", "/register", "/settings", "/preferences", "/blog", "/docs", "/support",
         "/landing", "/home"
     });
-    const bool hasRoomPath = containsAny(path, {
+    const bool hasRoomPath = containsAny(matchPath, {
         "/meet/", "/meeting/", "/room/", "/rooms/", "/call/", "/calls/", "/j/", "/join/",
         "/conf/", "/conference/", "/webinar/", "/huddle/", "/html5client/", "/wc/",
         "/l/meetup-join/", "/video/", "/event/", "/wbxmjs/"
@@ -308,7 +316,7 @@ std::optional<BrowserClassification> WindowsWindowMetadataProvider::classifyBrow
                 dynRoom = hasRoomPath;
             } else {
                 for (const auto& rp : dyn.roomPathPatterns) {
-                    if (rp != "/" && path.find(toLowerAscii(rp)) != std::string::npos) { dynRoom = true; break; }
+                    if (rp != "/" && matchPath.find(toLowerAscii(rp)) != std::string::npos) { dynRoom = true; break; }
                 }
             }
             if (!dynRoom && host == "meet.google.com" && path.size() == 13 && path[0] == '/' &&
@@ -361,40 +369,40 @@ std::optional<BrowserClassification> WindowsWindowMetadataProvider::classifyWind
     if (rawTitle.empty() || isNonTargetWindowTitle(rawTitle)) return std::nullopt;
     const auto lower = toLowerText(rawTitle);
     if (containsAny(lower, {"google meet", "meet - ", "meet — "})) {
-        return BrowserClassification{"google_meet_web", "google_meet", "Google Meet", "", false, false, true};
+        return BrowserClassification{"google_meet_web", "google_meet", "Google Meet", "", true, false, true};
     }
     if (containsAny(lower, {"yandex telemost", "яндекс телемост", " — телемост", " - телемост"})) {
-        return BrowserClassification{"yandex_telemost_web", "yandex_telemost", "Yandex Telemost", "", false, false, true};
+        return BrowserClassification{"yandex_telemost_web", "yandex_telemost", "Yandex Telemost", "", true, false, true};
     }
     if (containsAny(lower, {"zoom meeting", "zoom workplace", " - zoom", " | zoom"})) {
-        return BrowserClassification{"zoom_web", "zoom", "Zoom", "", false, false, true};
+        return BrowserClassification{"zoom_web", "zoom", "Zoom", "", true, false, true};
     }
     if (containsAny(lower, {"microsoft teams"})) {
-        return BrowserClassification{"microsoft_teams_web", "microsoft_teams", "Microsoft Teams", "", false, false, true};
+        return BrowserClassification{"microsoft_teams_web", "microsoft_teams", "Microsoft Teams", "", true, false, true};
     }
     if (containsAny(lower, {"kontur.talk", "контур.толк"})) {
-        return BrowserClassification{"kontur_talk_web", "kontur_talk", "Kontur Talk", "", false, false, true};
+        return BrowserClassification{"kontur_talk_web", "kontur_talk", "Kontur Talk", "", true, false, true};
     }
     if (containsAny(lower, {"mts link", "мтс линк", "webinar.ru"})) {
-        return BrowserClassification{"mts_link_web", "mts_link", "MTS Link", "", false, false, true};
+        return BrowserClassification{"mts_link_web", "mts_link", "MTS Link", "", true, false, true};
     }
     if (containsAny(lower, {" — trueconf", " - trueconf", " | trueconf", "trueconf online"})) {
-        return BrowserClassification{"trueconf_web", "trueconf", "TrueConf", "", false, false, true};
+        return BrowserClassification{"trueconf_web", "trueconf", "TrueConf", "", true, false, true};
     }
     if (containsAny(lower, {"salutejazz", "салютджаз"})) {
-        return BrowserClassification{"salutejazz_web", "salutejazz", "SaluteJazz", "", false, false, true};
+        return BrowserClassification{"salutejazz_web", "salutejazz", "SaluteJazz", "", true, false, true};
     }
     if (containsAny(lower, {"vk calls", "vk звонки"})) {
-        return BrowserClassification{"vk_calls_web", "vk_calls", "VK Calls", "", false, false, true};
+        return BrowserClassification{"vk_calls_web", "vk_calls", "VK Calls", "", true, false, true};
     }
     if (containsAny(lower, {" — dion", " - dion", " | dion"})) {
-        return BrowserClassification{"dion_web", "dion", "DION", "", false, false, true};
+        return BrowserClassification{"dion_web", "dion", "DION", "", true, false, true};
     }
     if (containsAny(lower, {"jitsi meet"})) {
-        return BrowserClassification{"jitsi_web", "jitsi_meet", "Jitsi Meet", "", false, false, true};
+        return BrowserClassification{"jitsi_web", "jitsi_meet", "Jitsi Meet", "", true, false, true};
     }
     if (containsAny(lower, {" — pruffme", " - pruffme", " | pruffme"})) {
-        return BrowserClassification{"pruffme", "pruffme", "Pruffme", "", false, false, true};
+        return BrowserClassification{"pruffme", "pruffme", "Pruffme", "", true, false, true};
     }
     return std::nullopt;
 }

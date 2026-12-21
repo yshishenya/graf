@@ -192,8 +192,9 @@ bool WindowsTargetDetector::isPromptCandidate(const TargetObservation& observati
         registry.findByPublisherAndExecutable(observation.publisherSubject, observation.executableName) != nullptr) {
         return true;
     }
-    if (observation.isBrowserTarget && observation.signatureVerified && !observation.isHeuristic &&
-        !observation.identity.targetKey.empty()) {
+    if (observation.isBrowserTarget && observation.signatureVerified &&
+        !observation.identity.targetKey.empty() &&
+        observation.identity.targetKey.rfind("web_", 0) != 0) {
         return true;
     }
     return false;

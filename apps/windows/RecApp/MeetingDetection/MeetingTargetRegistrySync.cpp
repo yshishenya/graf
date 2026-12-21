@@ -256,6 +256,7 @@ void RegistrySyncScheduler::markFailure(std::chrono::steady_clock::time_point no
 
 void RegistrySyncScheduler::resetForAuthChange() noexcept {
     hasAttempted_ = false;
+    inFlight_ = false;
     authRejected_ = false;
     failureCount_ = 0;
     nextAllowedAt_ = {};

@@ -69,12 +69,16 @@
   }
 
   let lastKey = "";
+  let lastSentAt = 0;
+  const HEARTBEAT_MS = 10000;
   let debounceTimer = null;
   function report() {
     const state = detectState();
     const key = `${location.origin}|${location.pathname}|${document.title}|${state.pageState || ""}|${state.micMuteState}|${state.micActive}`;
-    if (key === lastKey) return;
+    const now = Date.now();
+    if (key === lastKey && now - lastSentAt < HEARTBEAT_MS) return;
     lastKey = key;
+    lastSentAt = now;
     try {
       const api = typeof browser !== "undefined" ? browser : chrome;
       api.runtime.sendMessage({

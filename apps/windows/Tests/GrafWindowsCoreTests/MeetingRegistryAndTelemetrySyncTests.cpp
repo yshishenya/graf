@@ -232,6 +232,33 @@ int main() {
     assert(!telemetry.hasPendingSignals());
     assert(!telemetry.authRejected());
 
+    // 7. Codex regressions: auth reset clears inFlight_, counters clamp to server schema,
+    // fragment routes & title-only browser matches set isMeetingRoom=true.
+    RegistrySyncScheduler sched;
+    sched.markInFlight(t0);
+    sched.resetForAuthChange();
+    assert(sched.shouldFetch(t0, false));
+
+    for (int i = 0; i < 505; ++i) {
+        telemetry.recordBrowserDomain({"spam.vks.ru", 6, 1, 1, 1, 1}, true);
+    }
+    const auto clamped = telemetry.buildPayloadJson(
+        "windows-test", "11", registry.catalogVersion(),
+        "2026-12-21T00:00:00Z", "2026-12-21T12:00:00Z");
+    assert(clamped.find("\"stableObservationCount\":500") != std::string::npos);
+    assert(clamped.find("\"manualRecordNearbyCount\":50") != std::string::npos);
+    assert(clamped.find("\"calendarOrJoinHintCount\":50") != std::string::npos);
+    assert(clamped.find("\"userRememberedCount\":1") != std::string::npos);
+
+    const auto frag = WindowsWindowMetadataProvider::classifyBrowserUrl(
+        "https://call.element.io/#/room/example", {});
+    assert(frag.has_value() && frag->isMeetingRoom);
+
+    const auto titleOnly = WindowsWindowMetadataProvider::classifyWindowTitle(
+        "Planning - Google Meet - Google Chrome");
+    assert(titleOnly.has_value() && titleOnly->isMeetingRoom && titleOnly->isUnknownHost);
+
+    assert(registry.isConfigurableTargetKey("zoom"));
     telemetry.clearPendingAfterUpload(t0);
     assert(!telemetry.hasPendingSignals());
 

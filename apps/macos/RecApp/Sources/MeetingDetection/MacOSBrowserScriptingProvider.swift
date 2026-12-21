@@ -41,45 +41,34 @@ public enum MacOSBrowserScriptingProvider {
             scriptText = chromiumScript(bundleID: bundleID)
         }
         let boundedScript = "with timeout of 1 seconds\n\(scriptText)\nend timeout"
-        let rawOutput: String?
-        if Thread.isMainThread {
-            rawOutput = runScriptOnCurrentThread(boundedScript)
-        } else {
-            final class ResultBox: @unchecked Sendable {
-                private let lock = NSLock()
-                private var value: String?
-                func set(_ newValue: String?) {
-                    lock.lock()
-                    value = newValue
-                    lock.unlock()
-                }
-                func get() -> String? {
-                    lock.lock()
-                    defer { lock.unlock() }
-                    return value
-                }
-            }
-            let box = ResultBox()
-            let sema = DispatchSemaphore(value: 0)
-            DispatchQueue.main.async {
-                box.set(runScriptOnCurrentThread(boundedScript))
-                sema.signal()
-            }
-            if sema.wait(timeout: .now() + .milliseconds(1500)) == .timedOut {
-                return []
-            }
-            rawOutput = box.get()
-        }
+        let rawOutput = runScriptOffMainThread(boundedScript)
         guard let raw = rawOutput else { return [] }
         return parseTabLines(raw, bundleID: bundleID)
     }
 
-    private static func runScriptOnCurrentThread(_ source: String) -> String? {
-        guard let script = NSAppleScript(source: source) else { return nil }
-        var errorDict: NSDictionary?
-        let descriptor = script.executeAndReturnError(&errorDict)
-        guard errorDict == nil else { return nil }
-        return descriptor.stringValue
+    private static func runScriptOffMainThread(_ source: String) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-e", source]
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        let sema = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in sema.signal() }
+        if sema.wait(timeout: .now() + .milliseconds(1500)) == .timedOut {
+            process.terminate()
+            _ = sema.wait(timeout: .now() + .milliseconds(250))
+            return nil
+        }
+        guard process.terminationStatus == 0 else { return nil }
+        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func parseTabLines(_ raw: String, bundleID: String) -> [MacOSBrowserTabObservation] {

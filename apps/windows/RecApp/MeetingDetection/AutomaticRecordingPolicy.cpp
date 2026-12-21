@@ -117,7 +117,7 @@ AutomaticRecordingPolicy::AutomaticRecordingPolicy(const VerifiedTargetRegistry&
 }
 
 AutomaticRecordingPreference AutomaticRecordingPolicy::preference(const VerifiedTargetIdentity& target) const {
-    if (!registry_.contains(target))
+    if (!registry_.contains(target) && !registry_.isConfigurableDynamicTarget(target))
         return AutomaticRecordingPreference::ask;
     const auto found = preferences_.find(target.targetKey);
     return found == preferences_.end() ? AutomaticRecordingPreference::ask : found->second;
@@ -137,7 +137,8 @@ bool AutomaticRecordingPolicy::save(std::map<std::string, AutomaticRecordingPref
 }
 
 bool AutomaticRecordingPolicy::setPreference(const VerifiedTargetIdentity& target, AutomaticRecordingPreference value) {
-    if (!validPreference(value) || !registry_.contains(target)) return false;
+    if (!validPreference(value) ||
+        (!registry_.contains(target) && !registry_.isConfigurableDynamicTarget(target))) return false;
     const bool invalidatesStart = state_ == AutomaticPromptState::started && !recordingTarget_ &&
         target.targetKey == target_.identity.targetKey && preference(target) != value;
     auto updated = preferences_;
@@ -148,11 +149,12 @@ bool AutomaticRecordingPolicy::setPreference(const VerifiedTargetIdentity& targe
 }
 
 bool AutomaticRecordingPolicy::setAllPreferences(AutomaticRecordingPreference value) {
-    if (!validPreference(value) || registry_.targets().empty()) return false;
+    const auto configurable = registry_.configurableTargets();
+    if (!validPreference(value) || configurable.empty()) return false;
     const bool invalidatesStart = state_ == AutomaticPromptState::started && !recordingTarget_ &&
         preference(target_.identity) != value;
     auto updated = preferences_;
-    for (const auto& target : registry_.targets()) updated[target.targetKey] = value;
+    for (const auto& target : configurable) updated[target.targetKey] = value;
     if (!save(std::move(updated))) return false;
     if (invalidatesStart) cancel();
     return true;
@@ -162,7 +164,7 @@ AutomaticRecordingSettingsSnapshot AutomaticRecordingPolicy::settings() const {
     AutomaticRecordingSettingsSnapshot result;
     result.preferenceWriteFailed = preferenceWriteFailed_;
     // ponytail: linear deduplication for at most 64 identities; index only if the catalog limit grows.
-    for (const auto& target : registry_.targets()) {
+    for (const auto& target : registry_.configurableTargets()) {
         if (std::none_of(result.applications.begin(), result.applications.end(), [&](const auto& item) {
             return item.target.targetKey == target.targetKey;
         })) result.applications.push_back({target, preference(target)});

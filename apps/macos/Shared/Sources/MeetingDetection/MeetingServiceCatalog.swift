@@ -317,8 +317,14 @@ public enum MeetingServiceCatalog {
             let pageState: BrowserMeetingPageState = isRootOrExcluded
                 ? .landingPage
                 : (hasRoomPath ? .joinedMeeting : .joinPage)
+            let canonicalTargetID: String = {
+                switch family {
+                case "jitsi_meet": return "jitsi_web"
+                default: return "\(family)_web"
+                }
+            }()
             return BrowserServiceMatch(
-                targetID: "\(family)_web",
+                targetID: canonicalTargetID,
                 serviceFamily: family,
                 displayName: host,
                 sanitizedHost: host,
@@ -646,6 +652,9 @@ public enum MeetingHeuristicEvaluator {
         // P2 #9: Check explicit browser URL match BEFORE title-token suppression so a Meet/Zoom
         // call titled "YouTube ads sync" or "ChatGPT rollout" is never falsely suppressed.
         if let browserMatch {
+            if isBrowserDomainExcluded(host: browserMatch.sanitizedHost, registry: registry) {
+                return .suppress(reason: "known_non_target")
+            }
             if browserMatch.pageState == .landingPage || browserMatch.pageState == .settings || browserMatch.pageState == .deviceTest {
                 return .suppress(reason: "browser_non_meeting_page")
             }
@@ -734,6 +743,20 @@ public enum MeetingHeuristicEvaluator {
             )
         }
         return .suppress(reason: "insufficient_meeting_evidence")
+    }
+
+    private static func isBrowserDomainExcluded(host: String, registry: MeetingTargetRegistryDocument) -> Bool {
+        let lowerHost = host.lowercased()
+        guard !lowerHost.isEmpty else { return false }
+        return registry.nonTargetRules.contains { rule in
+            guard rule.platform == .browser || rule.platform == .crossPlatform,
+                  rule.ruleKind == .displayNameToken else {
+                return false
+            }
+            let value = rule.ruleValue.lowercased()
+            guard !value.isEmpty else { return false }
+            return lowerHost == value || lowerHost.hasSuffix("." + value)
+        }
     }
 
     public static func nonTargetReason(

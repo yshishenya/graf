@@ -40,17 +40,28 @@ def forward(payload: bytes, sock_path: Path) -> None:
         client.sendall(struct.pack("<I", len(payload)) + payload)
 
 
+def write_frame(payload: bytes) -> None:
+    sys.stdout.buffer.write(struct.pack("<I", len(payload)) + payload)
+    sys.stdout.buffer.flush()
+
+
 def main() -> int:
     sock_path = default_socket_path()
-    while True:
-        payload = read_frame()
-        if payload is None:
-            return 0
-        try:
-            forward(payload, sock_path)
-        except OSError:
-            # Desktop app may be closed; never crash the browser host loudly.
-            pass
+    payload = read_frame()
+    if payload is None:
+        return 0
+    ok = True
+    try:
+        forward(payload, sock_path)
+    except OSError:
+        # Desktop app may be closed; never crash the browser host loudly.
+        ok = False
+    try:
+        # runtime.sendNativeMessage awaits one framed reply per process invocation.
+        write_frame(b'{"ok":true}' if ok else b'{"ok":false}')
+    except OSError:
+        pass
+    return 0
 
 
 if __name__ == "__main__":

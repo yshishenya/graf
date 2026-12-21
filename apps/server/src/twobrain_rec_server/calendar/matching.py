@@ -204,10 +204,18 @@ def evaluate_calendar_match(
             for group in candidate_groups
             if any(_event_matches_provider_family(ev, normalized_provider) for ev in group)
         ]
-        if len(matching_groups) == 1:
+        matching_boundary = [
+            group
+            for group in boundary_groups
+            if any(_event_matches_provider_family(ev, normalized_provider) for ev in group)
+        ]
+        if len(matching_groups) == 1 and not matching_boundary:
             candidate_groups = matching_groups
             boundary_groups = []
             disambiguated_reason = "provider_family_disambiguated"
+        elif matching_groups and matching_boundary:
+            candidate_groups = matching_groups
+            boundary_groups = matching_boundary
 
     if candidate_groups and boundary_groups:
         representatives = _candidate_representatives(boundary_groups + candidate_groups)
