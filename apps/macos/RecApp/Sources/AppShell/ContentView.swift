@@ -2398,9 +2398,9 @@ struct ContentView: View {
             let microphoneSource = try microphoneCaptureService.makeAppOwnedMicrophoneSampleSource(
                 for: resolvedMicrophoneSelection
             )
-            microphoneSource.onMicrophoneRouteChanged = { deviceName in
+            microphoneSource.onMicrophoneRouteChanged = { [weak microphoneSource] deviceName in
                 Task { @MainActor in
-                    guard localRecordingActive, !recordingStopInProgress else { return }
+                    guard let microphoneSource, localRecordingActive, !recordingStopInProgress else { return }
                     let label = (deviceName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
                         ?? "Встроенный микрофон"
                     let muteController = SystemMicrophoneMuteController.shared

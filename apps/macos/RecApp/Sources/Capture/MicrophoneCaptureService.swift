@@ -120,6 +120,8 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
             stoppedByOwner = true
             rebindGeneration &+= 1
             stateLock.unlock()
+            onMicrophoneRouteChanged = nil
+            onMicrophoneUnavailable = nil
             stopCaptureSession()
         }
         if DispatchQueue.getSpecific(key: Self.captureQueueKey) != nil {
@@ -371,11 +373,18 @@ public final class AppOwnedMicrophoneSampleSource: TimestampedLocalRecordingSamp
         do {
             try startCaptureSession(preferredDeviceId: replacement.uniqueID)
             stateLock.lock()
+            if replacement.uniqueID != inputDeviceId {
+                fallbackToDefaultActive = true
+            }
+            let shouldFollowDefault = followsSystemDefault || fallbackToDefaultActive
             routeGeneration = RecordingAudioRouteGeneration.next()
             let generation = routeGeneration
             let presentationTime = lastPresentationTime
             let format = lastFormat ?? RecordingAudioFormat(sampleRate: 48_000, channelCount: 1)
             stateLock.unlock()
+            if shouldFollowDefault {
+                installDefaultInputRouteListener()
+            }
             if let presentationTime {
                 bufferedSource.append(RecordingAudioBatch(
                     samples: [],
