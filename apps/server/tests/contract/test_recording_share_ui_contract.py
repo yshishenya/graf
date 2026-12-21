@@ -15,8 +15,9 @@ def test_share_fragment_exposes_explicit_materials_and_personal_roles_accessibly
     )
     send_html = render_template(
         "cabinet/fragments/meeting_send_summary.html", meeting_id="synthetic-meeting",
-        share_workspace_id=None, current_summary_format="Авто",
     )
+    assert 'data-share-workspace-id=""' in send_html
+    assert "Выбранные итоги" in send_html
     for text in ("Поделиться встречей", "Кто видит", "Ссылка", "Кого пригласить", "Срок ссылки", "Скопировать ссылку", "Экспорт и файлы"):
         assert text in html
     # Compact Krisp-aligned Share popover: no email blast form, no auto-send rules, no tabs.

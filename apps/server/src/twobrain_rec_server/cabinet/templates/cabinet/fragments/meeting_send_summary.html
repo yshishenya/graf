@@ -1,12 +1,12 @@
 {% import "cabinet/components/icons.html" as icons %}
-<dialog class="share-dialog summary-send-dialog" id="meeting-send-dialog" aria-labelledby="send-dialog-title-{{ meeting_id }}" aria-describedby="send-dialog-status-{{ meeting_id }}" data-summary-send-dialog data-meeting-id="{{ meeting_id }}" data-share-workspace-id="{{ share_workspace_id or '' }}">
+<dialog class="share-dialog summary-send-dialog" id="meeting-send-dialog" aria-labelledby="send-dialog-title-{{ meeting_id }}" aria-describedby="send-dialog-status-{{ meeting_id }}" data-summary-send-dialog data-meeting-id="{{ meeting_id }}" data-share-workspace-id="{{ share_workspace_id|default('', true) }}">
   <section class="summary-send-dialog__surface">
     <header class="summary-send-dialog__heading">
       <h2 class="summary-send-dialog__title" id="send-dialog-title-{{ meeting_id }}" tabindex="-1" data-summary-send-title>Отправить итоги</h2>
       <button type="button" class="icon-button" aria-label="Закрыть" data-summary-send-close>{{ icons.icon("x") }}</button>
     </header>
     <div class="summary-send-dialog__editor" data-summary-share-editor>
-      <p class="summary-send-document"><span data-summary-share-format>{{ current_summary_format or 'Выбранные итоги' }}</span><button type="button" class="button quiet" data-summary-share-preview>Посмотреть</button></p>
+      <p class="summary-send-document"><span data-summary-share-format>{{ current_summary_format|default('Выбранные итоги', true) }}</span><button type="button" class="button quiet" data-summary-share-preview>Посмотреть</button></p>
       <div class="summary-share-preview" data-summary-share-preview-content hidden tabindex="-1" aria-label="Итоги для получателя"></div>
       <form class="summary-send-form" data-summary-share-email-form>
         <section class="summary-send-attendees" data-summary-send-attendees-block hidden aria-labelledby="send-attendees-title-{{ meeting_id }}">
