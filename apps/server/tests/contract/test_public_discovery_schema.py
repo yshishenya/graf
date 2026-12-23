@@ -29,8 +29,11 @@ def test_home_site_name_matches_visible_brand_and_configured_canonical():
     assert 'property="og:site_name" content="GRAF"' in response.text
 
 
-@pytest.mark.parametrize("path", [GUIDE_PATH, QUALITY_GUIDE_PATH])
-def test_guide_schema_matches_visible_article_and_has_no_executable_scripts(path):
+@pytest.mark.parametrize(
+    "path,published,modified",
+    [(GUIDE_PATH, "2026-09-30", "2026-10-10"), (QUALITY_GUIDE_PATH, "2026-10-02", "2026-10-02")],
+)
+def test_guide_schema_matches_visible_article_and_has_no_executable_scripts(path, published, modified):
     with TestClient(create_app(Settings(public_base_url=BASE))) as client:
         response = client.get(path + "?token=synthetic-secret", headers={"host": "untrusted.example"})
     assert response.status_code == 200
@@ -44,8 +47,12 @@ def test_guide_schema_matches_visible_article_and_has_no_executable_scripts(path
         "headline": heading,
         "mainEntityOfPage": BASE + path,
         "inLanguage": "ru",
+        "datePublished": published,
+        "dateModified": modified,
         "author": {"@type": "Organization", "name": "Редакция GRAF"},
     }
+    # Every date in the markup is also shown to the reader.
+    assert set(re.findall(r'<time datetime="([^"]+)">', response.text)) == {published, modified}
     assert "редакция graf" in response.text.lower()
     assert breadcrumbs == {
         "@type": "BreadcrumbList",

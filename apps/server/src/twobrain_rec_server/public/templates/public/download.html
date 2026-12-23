@@ -63,6 +63,7 @@
             Сейчас доступна версия для macOS. Версии для Windows пока нет.
             {% endif %}
           </p>
+          <p>GRAF записывает рабочие звонки без бота в списке участников и готовит расшифровку по спикерам, краткий итог и следующие действия. Первые 7 дней бесплатно, карта не нужна.</p>
         </section>
 
         <section class="platform-downloads" aria-labelledby="platforms-title">
@@ -202,44 +203,6 @@
             </div>
           </div>
         </section>
-
-        <details class="setup-path setup-path--compact" id="code-signing-policy">
-          <summary id="code-signing-title">Политика подписи кода</summary>
-          <div>
-            {% if windows_store %}
-            <p>
-              Windows-версию GRAF распространяет Microsoft Store: Microsoft
-              проверяет пакет при публикации и подписывает его своим
-              сертификатом. Обновления приходят через тот же магазин.
-            </p>
-            {% elif windows_release %}
-            <p>
-              Windows-пакет, который скачивается с этой страницы, подписан
-              издателем {{ windows_release.publisher }}. Windows показывает
-              издателя перед установкой.
-            </p>
-            {% else %}
-            <p>
-              Версии для Windows пока нет. Когда она появится, здесь будет
-              описано, кто и как ее подписывает.
-            </p>
-            {% endif %}
-            <p>
-              macOS-сборка подписывается сертификатом Apple Developer ID и
-              нотаризуется Apple; это отдельная цепочка доверия.
-            </p>
-            <p>
-              Роли команды: автор и ревьюер изменений — владелец репозитория
-              <a href="https://github.com/yshishenya" rel="noopener">yshishenya</a>;
-              каждое изменение проходит через pull request. Выпуск каждой
-              сборки подтверждает владелец репозитория вручную.
-            </p>
-            <p>
-              Политика конфиденциальности:
-              <a href="/privacy">какие данные обрабатывает GRAF</a>.
-            </p>
-          </div>
-        </details>
       </main>
     </div>
     {% include "public/_analytics.html" %}

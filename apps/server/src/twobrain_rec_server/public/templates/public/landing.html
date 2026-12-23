@@ -372,7 +372,7 @@
             <details data-faq-id="results"><summary>Что можно сделать с результатами встречи?<span>+</span></summary><p>GRAF подготовит расшифровку по спикерам с таймкодами, краткий итог, принятые решения и следующие действия. Запись и результаты можно экспортировать и открыть для совместной работы.</p></details>
             <details data-faq-id="platforms"><summary>На каких системах работает GRAF?<span>+</span></summary><p>{% if show_windows %}GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel), а также доступна бета-версия для Windows 10 и 11 (64-бит) через {% if windows_store is defined and windows_store %}<a href="{{ windows_store.store_url }}" rel="noopener">Microsoft Store</a>{% else %}Microsoft Store{% endif %}.{% else %}GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel).{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства.</p></details>
             <details data-faq-id="offline"><summary>Нужен ли интернет во время звонка?<span>+</span></summary><p>Нет. Запись работает без интернета. Когда соединение появится, сохраненный разговор можно отправить на транскрибацию.</p></details>
-            <details data-faq-id="storage"><summary>Где хранятся записи?<span>+</span></summary><p>Записи хранятся в инфраструктуре GRAF в пределах места, включенного в ваш план. Актуальный объем виден в приложении; доступные объемы и точная доплата показываются до покупки в разделе «Тариф и оплата».</p></details>
+            <details data-faq-id="storage"><summary>Где хранятся записи?<span>+</span></summary><p>Записи хранятся на серверах GRAF. В платной подписке 5 ГБ хранения, в пробном периоде 500 МБ. Занятый объем виден в приложении, а дополнительное место можно докупить в разделе «Тариф и оплата».</p></details>
             <details data-faq-id="google_calendar"><summary>Как GRAF использует Google Calendar?<span>+</span></summary><p>GRAF читает события только в тех календарях, которые вы выбрали, чтобы показывать ближайшие встречи, напоминать о них и предлагать контекст для записи. Доступ только для чтения: GRAF не создает, не изменяет и не удаляет события.</p><p>Вы можете отключить календарь от GRAF в настройках. Подключение не начинает запись и не подключает GRAF к звонку. Доступ для всех пользователей откроется после проверки Google. <a href="/privacy">Подробнее о работе с данными</a>.</p></details>
           </div>
         </div>
@@ -405,7 +405,6 @@
           <a href="/terms">Условия</a>
           <a href="/offer">Оплата и возврат</a>
           <a href="/analytics-consent">Об аналитике</a>
-          <a href="/download#code-signing-policy">Политика подписи кода</a>
           {% if public_analytics.get('automatic_enabled', false) %}
             <button id="analytics-settings" class="cookie-settings-link" type="button" data-metrica-toggle>
               Отключить Метрику и Вебвизор

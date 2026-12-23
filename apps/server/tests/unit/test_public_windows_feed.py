@@ -340,14 +340,14 @@ def test_store_card_takes_precedence_over_the_direct_channel() -> None:
     assert "GRAF-Windows.appinstaller" not in html
 
 
-def test_download_page_first_run_text_names_both_platforms_and_has_no_stale_signing_claim() -> None:
+def test_download_page_first_run_text_names_both_platforms_and_has_no_signing_policy_block() -> None:
     html = _render_download(windows_store=WindowsStoreRelease(store_id=STORE_PRODUCT_ID))
 
     assert "на Windows запустите скачанный установщик" in html
     assert "первом запуске на Mac" in html
-    # SignPath отказал, Windows подписывает Microsoft: старая формулировка вводила бы в заблуждение.
+    # SignPath отказал, Windows подписывает Microsoft: блок о подписи посетителю не нужен.
     assert "SignPath" not in html
-    assert 'id="code-signing-policy"' in html
+    assert "code-signing" not in html and "подписи кода" not in html
 
 
 def test_platform_rows_keep_explicit_column_widths() -> None:
@@ -377,7 +377,6 @@ def test_download_page_texts_follow_the_active_windows_channel() -> None:
 
     direct = _render_download(windows_release=release)
     assert "файл App Installer" in direct
-    assert "подписан\n              издателем CN=Издатель Тест, C=RU" in direct
     assert "Microsoft Store" not in direct
 
     planned = _render_download()

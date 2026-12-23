@@ -36,6 +36,19 @@
           </li>
           {% endfor %}
         </ol>
+        {% if articles %}
+        <h2 class="guides-group">Шаблоны документов встречи</h2>
+        <ol class="guide-cards" role="list">
+          {% for article in articles %}
+          <li class="guide-card">
+            <span class="guide-step">{{ article.label }}</span>
+            <h3><a href="{{ article.path }}">{{ article.title }}<span class="guide-card-hit" aria-hidden="true"></span></a></h3>
+            <p>{{ article.summary }}</p>
+            <span class="guide-read" aria-hidden="true">Читать <span>↗</span></span>
+          </li>
+          {% endfor %}
+        </ol>
+        {% endif %}
         <p>Нужен готовый образец? <a href="/guides/protokol-vstrechi-iz-zapisi#template"><strong>Скачайте шаблон протокола встречи в Word</strong></a> или скопируйте его текст. Перед загрузкой своего файла посмотрите <a href="/guides/protokol-vstrechi-iz-zapisi#graf-video"><strong>72-секундный учебный разбор итогов в GRAF</strong></a> с найденной ошибкой распознавания.</p>
         <p>Если запись уже сохранена, узнайте, <a href="/transcription"><strong>как загрузить аудио или видео для расшифровки</strong></a>. Готовый файл можно загрузить через браузер после входа; устанавливать приложение для записи нового звонка ради этого не требуется.</p>
         <p>Встреча еще впереди? Посмотрите, <a href="/record-without-bot"><strong>как записать звонок без бота</strong></a>. После разговора <a href="/meeting-minutes"><strong>соберите из записи итоги и протокол</strong></a>. {% if windows_store is defined and windows_store %}Бета-версия GRAF для Windows 10 и 11 устанавливается <a href="{{ windows_store.store_url }}" rel="noopener"><strong>из Microsoft Store</strong></a>.{% endif %}</p>
