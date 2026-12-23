@@ -24,3 +24,4 @@
 .guide-platforms h2 { margin-top: 0; }
 .guide-related { border-top: 1px solid #d9d9e5; margin-top: 36px; }
 .guide-footer { border-top: 1px solid #d9d9e5; color: #505466; }
+.guide-actions .cta-note { margin: 10px 0 0; font-size: 15px; color: var(--muted, #5b5f6b); }
