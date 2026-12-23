@@ -85,6 +85,15 @@ const pages = JSON.parse(fs.readFileSync(path.join(fixtures, 'pages.json'), 'utf
         }
         // Reload before checking keyboard and screenshots at normal size.
         await page.goto('http://graf-help.test' + url);
+        const offCentre = await page.evaluate(() => Array.from(document.querySelectorAll('a.button'), button => {
+          const box = button.getBoundingClientRect();
+          if (!box.height) return null;
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          const text = range.getBoundingClientRect();
+          return Math.abs(text.top + text.bottom - box.top - box.bottom) > 6 ? button.textContent.trim() : null;
+        }).filter(Boolean));
+        assert.deepEqual(offCentre, [], `${url} width=${width} button text is off centre`);
         await page.keyboard.press('Tab');
         assert.equal(await page.locator(':focus').getAttribute('href'), '#main');
         await page.keyboard.press('Enter');

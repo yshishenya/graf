@@ -41,7 +41,7 @@
 .article-page .quality-body .downloads ul{margin:12px 0 0}
 .article-page .quality-body .offer{margin:40px 0;padding:28px;border-radius:var(--radius);background:#f3effb}
 .article-page .quality-body .offer h2{margin-top:0}
-.article-page .quality-body .offer .button{display:inline-block;margin:8px 16px 8px 0;color:#fff;background:#6944b4;text-decoration:none}
+.article-page .quality-body .offer .button{max-width:100%;margin:8px 16px 8px 0;padding-block:12px;line-height:1.25;text-align:center}
 .article-page .quality-body .sources{font-size:15px;line-height:1.6}
 @media(max-width:540px){.article-page .quality-body :is(.downloads,.offer){padding:20px}.article-page .quality-body table{font-size:15px}}
 /* Narrow screens: each table row becomes a card, the column name goes above each value. */
