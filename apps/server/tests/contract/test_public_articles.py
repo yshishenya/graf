@@ -14,6 +14,7 @@ from twobrain_rec_server.product_analytics.anonymous_aggregate import (
     PUBLIC_PAGE_SURFACES,
 )
 from twobrain_rec_server.public.content import PUBLIC_ARTICLES, load_article
+from twobrain_rec_server.public.windows_feed import WindowsStoreRelease
 
 
 class Page(HTMLParser):
@@ -113,7 +114,13 @@ def test_article_header_is_validated(tmp_path):
         load_article(tmp_path / "missing.html")
 
 
-def test_llms_txt_follows_windows_availability(client, monkeypatch):
+def test_windows_is_named_only_while_a_release_is_confirmed(client, monkeypatch):
     assert "Windows" not in client.get("/llms.txt").text
-    monkeypatch.setattr("twobrain_rec_server.public.web.load_windows_store_release", lambda: object())
+    for article in PUBLIC_ARTICLES:
+        page = client.get(article.path).text
+        assert "Windows" not in page and "на Mac без бота" in page
+    store = WindowsStoreRelease(store_id="9PLTQD4KRC8L")
+    monkeypatch.setattr("twobrain_rec_server.public.web.load_windows_store_release", lambda: store)
     assert "macOS и Windows (бета)" in client.get("/llms.txt").text
+    for article in PUBLIC_ARTICLES:
+        assert "на Mac или Windows без бота" in client.get(article.path).text

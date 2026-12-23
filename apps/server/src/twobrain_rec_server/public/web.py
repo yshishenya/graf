@@ -346,6 +346,8 @@ async def public_article(request: Request) -> HTMLResponse:
         request,
         article.template,
         windows_store=load_windows_store_release(),
+        # The articles name Windows only while a Windows release is confirmed.
+        platforms="на Mac или Windows" if load_windows_release() or load_windows_store_release() else "на Mac",
         article=article,
         published_text=ru_date(article.published),
         modified_text=ru_date(article.modified),
