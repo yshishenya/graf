@@ -24,8 +24,14 @@ def test_home_site_name_matches_visible_brand_and_configured_canonical():
         response = client.get("/?utm_source=example", headers={"host": "untrusted.example"})
     data = jsonld(response.text)
     site = [item for item in data if item.get("@type") == "WebSite"]
-    assert site == [{"@context": "https://schema.org", "@type": "WebSite", "name": "GRAF", "url": BASE + "/"}]
-    assert {item["@type"] for item in data} == {"WebSite", "SoftwareApplication", "FAQPage"}
+    assert site == [
+        {"@context": "https://schema.org", "@type": "WebSite", "name": "GRAF", "alternateName": "ГРАФ", "url": BASE + "/"}
+    ]
+    organization = next(item for item in data if item["@type"] == "Organization")
+    assert organization["alternateName"] == "ГРАФ"
+    assert organization["url"] == BASE + "/"
+    assert re.fullmatch(re.escape(BASE) + r"/static/public/graf-app-icon-dark-512\.png\?v=[0-9a-f]+", organization["logo"])
+    assert {item["@type"] for item in data} == {"WebSite", "Organization", "SoftwareApplication", "FAQPage"}
     assert 'property="og:site_name" content="GRAF"' in response.text
 
 

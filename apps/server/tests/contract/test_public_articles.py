@@ -102,6 +102,14 @@ def test_articles_are_listed_and_mapped(client):
         assert client.get(article.path + "/", follow_redirects=False).headers["location"] == article.path
 
 
+def test_protocol_product_page_links_to_every_document_template(client):
+    # Templates are found from search; the product page of the section is their second way in.
+    # shortcut: every article is a document template today, narrow the list when another section gets articles.
+    page = client.get("/meeting-minutes").text
+    for article in PUBLIC_ARTICLES:
+        assert f'href="{article.path}"' in page, article.path
+
+
 def test_article_header_is_validated(tmp_path):
     good = "{#\norder: 9\nlabel: x\ntitle: t\npage_title: p\ndescription: d\nsummary: s\nlead: l\npublished: 2026-12-23\nmodified: 2026-12-24\n#}\n"
     (tmp_path / "ok-article.html").write_text(good)
