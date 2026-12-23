@@ -16,6 +16,7 @@
       <a class="brand" href="/" aria-label="GRAF — на главную">GRAF</a>
       <nav aria-label="Основная навигация">
         <a href="/">О GRAF</a>
+        <a href="/guides">Руководства</a>
         <a href="/login?next=/meetings">Войти</a>
         <a href="/download">Скачать</a>
       </nav>
@@ -133,7 +134,7 @@
 
         <section class="guide-platforms" aria-labelledby="platforms-title">
           <h2 id="platforms-title">Доступные версии и способы работы</h2>
-          <p>Публичное приложение для записи сейчас доступно для macOS 14.5 и новее. Приложение для Windows находится в разработке; дата выпуска пока не объявлена. Актуальные версии и требования указаны на <a href="/download">странице скачивания</a>. Готовую запись можно загрузить через <a href="/login?next=/meetings">личный кабинет в браузере</a>.</p>
+          <p>{% if windows_available %}Приложение для записи доступно для macOS 14.5 и новее и в бета-версии для Windows 10 и 11.{% if windows_store is defined and windows_store %} Версию для Windows можно установить <a href="{{ windows_store.store_url }}" rel="noopener">из Microsoft Store</a>.{% endif %}{% else %}Публичное приложение для записи сейчас доступно для macOS 14.5 и новее. Приложение для Windows находится в разработке; дата выпуска пока не объявлена.{% endif %} Актуальные версии и требования указаны на <a href="/download">странице скачивания</a>. Готовую запись можно загрузить через <a href="/login?next=/meetings">личный кабинет в браузере</a>.</p>
         </section>
       </article>
       <nav class="guide-related" aria-label="Связанные материалы">

@@ -208,6 +208,7 @@ img { display: block; max-width: 100%; }
 .faq summary span { flex-shrink: 0; width: 1em; margin-inline: .25em; line-height: 1; text-align: center; color: #6541ba; font-size: 24px; font-weight: 300; transition: transform .2s ease; }
 .faq details[open] summary span { transform: rotate(45deg); }
 .faq details p { max-width: 680px; margin: -8px 0 26px; color: var(--muted); line-height: 1.65; }
+.faq details p a { text-decoration: underline; }
 
 .closing { padding: 140px 0; text-align: center; }
 .closing-inner { display: flex; flex-direction: column; align-items: center; }

@@ -222,7 +222,11 @@ async def public_download_page(
         request,
         "public/download.html",
         db=db,
-        page_title="Скачать GRAF" if (windows_release or windows_store) else "Скачать GRAF для macOS",
+        page_title=(
+            "Скачать GRAF для macOS и Windows — запись звонков без бота"
+            if (windows_release or windows_store)
+            else "Скачать GRAF для macOS — запись звонков без бота"
+        ),
         analytics_path="/download",
         start_url="/login?next=/meetings",
         windows_release=windows_release,
@@ -425,6 +429,7 @@ async def public_search_page(
         social_description=description,
         guide_path=request.url.path,
         related_pages=PUBLIC_SEARCH_PAGES,
+        windows_available=bool(load_windows_release() or load_windows_store_release()),
     )
 
 
@@ -450,6 +455,8 @@ async def public_page_response(
       survive the move between public pages and are readable by the registration
       path through :func:`read_public_visit_attribution`.
     """
+    # Every public page may link to the confirmed Store listing.
+    context.setdefault("windows_store", load_windows_store_release())
     response = public_template_response(request, template_name, **context)
     if anonymous_only:
         attribution = normalize_public_campaign_attribution(
