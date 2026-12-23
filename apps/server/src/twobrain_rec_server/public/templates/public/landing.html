@@ -29,7 +29,18 @@
         "@context": "https://schema.org",
         "@type": "WebSite",
         "name": "GRAF",
+        "alternateName": "ГРАФ",
         "url": {{ canonical_url | tojson }}
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Organization",
+        "name": "GRAF",
+        "alternateName": "ГРАФ",
+        "url": {{ canonical_url | tojson }},
+        "logo": {{ (canonical_url.rstrip('/') ~ public_static_asset_url('graf-app-icon-dark-512.png')) | tojson }}
       }
     </script>
     <script type="application/ld+json">
