@@ -975,6 +975,17 @@ def test_external_invitation_email_auth_creates_account_and_opens_summary(client
     for cookie in recipient_cookies:
         client.cookies.jar.set_cookie(cookie)
 
+    # Already signed in: a new invitation is accepted explicitly, and only with the CSRF token.
+    second_token = asyncio.run(seed_invitation())
+    consent = client.get(
+        f"/share-invitations/{second_token}?workspace_id={WORKSPACE_ID}", headers={"Accept": "text/html"}
+    )
+    csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', consent.text)
+    assert consent.status_code == 200 and csrf is not None, consent.text
+    accept_url = f"/api/v1/cabinet/share-invitations/{second_token}/accept?workspace_id={WORKSPACE_ID}"
+    assert client.post(accept_url).status_code == 403
+    assert client.post(accept_url, headers={"X-CSRF-Token": csrf.group(1)}).status_code == 200
+
     async def read_bootstrap_result() -> tuple[
         ExternalIdentity, WorkspaceMembership, MeetingShareGrant, MeetingShareInvitation
     ]:
