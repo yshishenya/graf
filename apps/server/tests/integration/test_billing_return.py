@@ -360,7 +360,7 @@ def test_disabling_renewal_does_not_promise_to_cancel_a_sent_payment(client, own
             await db.commit()
     asyncio.run(disable())
     page = client.get("/billing", headers=headers)
-    assert "<p>Автопродление отключено.</p>" in page.text
+    assert '<p class="billing-renewal__state">Автопродление отключено.</p>' in page.text
     assert "еще может завершиться" in page.text
     assert "Автоматического списания не будет" not in page.text
     assert "Автоматических списаний не будет" not in page.text
