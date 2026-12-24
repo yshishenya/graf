@@ -1894,7 +1894,9 @@ async def get_shared_meeting_content_export_capabilities_route(
         meeting=meeting,
         access=decision,
         result=result,
-        pinned_summary_revision=await _shared_summary_export_pin(db, meeting=meeting, grant=grant),
+        pinned_summary_revision=await _shared_summary_export_pin(
+            db, meeting=meeting, grant=grant, full_view=decision.can_view_full_meeting
+        ),
     )
 
 
@@ -1933,7 +1935,9 @@ async def create_shared_meeting_content_export_route(
     )
     pinned_summary_revision = _shared_summary_pin(grant)
     if payload.content_scope in {"summary", "combined"}:
-        pinned_summary_revision = await _shared_summary_export_pin(db, meeting=meeting, grant=grant)
+        pinned_summary_revision = await _shared_summary_export_pin(
+            db, meeting=meeting, grant=grant, full_view=decision.can_view_full_meeting
+        )
         if pinned_summary_revision is None:
             raise ProblemDetail(
                 status=409,
@@ -2019,7 +2023,9 @@ async def get_meeting_content_export_capabilities_route(
             meeting=meeting,
             viewer_user_id=principal.user_id,
         )
-        pinned_summary_revision = await _shared_summary_export_pin(db, meeting=meeting, grant=grant)
+        pinned_summary_revision = await _shared_summary_export_pin(
+            db, meeting=meeting, grant=grant, full_view=decision.can_view_full_meeting
+        )
     return await content_export_capabilities(
         db,
         meeting=meeting,
@@ -2083,7 +2089,9 @@ async def create_meeting_content_export_route(
             meeting=meeting,
             viewer_user_id=principal.user_id,
         )
-        pinned_summary_revision = await _shared_summary_export_pin(db, meeting=meeting, grant=grant)
+        pinned_summary_revision = await _shared_summary_export_pin(
+            db, meeting=meeting, grant=grant, full_view=decision.can_view_full_meeting
+        )
         if (
             pinned_summary_revision is not None
             and payload.outcome_set_id != pinned_summary_revision[1]
@@ -2428,13 +2436,14 @@ async def _shared_summary_export_pin(
     *,
     meeting: Meeting,
     grant: MeetingShareGrant | None,
+    full_view: bool,
 ) -> tuple[str, UUID] | None:
     """Export exactly what this recipient sees, including auto-claimed grants without a pin."""
     outcome = await _shared_summary_outcome(db, meeting=meeting, grant=grant)
     pin = _shared_summary_pin(grant)
     if pin is not None or grant is None:
         return pin
-    if outcome is None and grant.content_scope == "full_meeting":
+    if outcome is None and full_view:
         # A claimed summary email adds a publication, but the full page still shows the default.
         outcome = await _shared_summary_outcome(db, meeting=meeting)
     return (outcome.template_key, outcome.id) if outcome is not None else None

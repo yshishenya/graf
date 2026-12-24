@@ -17,7 +17,9 @@ from tests.fixtures.cabinet_access import (
     add_retained_playback_m4a,
     add_workspace_user,
     auth_headers_for,
+    grant_meeting_to_user,
     set_artifact_policy,
+    set_meeting_visibility,
 )
 from twobrain_rec_server.auth.dependencies import AUTH_SESSION_COOKIE_NAME
 from twobrain_rec_server.cabinet import egress as egress_module
@@ -1302,6 +1304,48 @@ def test_external_full_invitation_opens_recording_package_and_rechecks_revoke(
         ).status_code
         == 404
     )
+
+
+def test_team_member_with_summary_email_grant_exports_the_summary_they_see(client) -> None:
+    ready_id = create_ready_meeting(client)
+    asyncio.run(_seed_external_full_summary(client, ready_id))
+    set_artifact_policy(client, ready_id, summary_download="allowed")
+    set_meeting_visibility(client, ready_id, "team_visible")
+    add_workspace_user(client)
+    grant_meeting_to_user(client, ready_id)
+
+    async def claim_like_summary_email() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            grant = await db.scalar(
+                select(MeetingShareGrant).where(MeetingShareGrant.meeting_id == ready_id)
+            )
+            publication = PublishedMeetingSummary(
+                workspace_id=WORKSPACE_ID,
+                meeting_id=ready_id,
+                owner_user_id=USER_ID,
+                source_outcome_id=uuid4(),
+                template_key="general",
+                projection_json={"occurred_at": "2026-01-01T00:00:00+00:00"},
+            )
+            db.add(publication)
+            await db.flush()
+            grant.published_summary_id = publication.id
+            grant.content_scope = "summary_only"
+            await db.commit()
+
+    asyncio.run(claim_like_summary_email())
+    url = f"/api/v1/cabinet/shared-meetings/{ready_id}/content-exports"
+    params = {"workspace_id": str(WORKSPACE_ID)}
+    offered = client.get(url, params=params, headers=auth_headers_for())
+    assert offered.status_code == 200, offered.text
+    exported = client.post(url, params=params, headers=auth_headers_for(), json={
+        "content_scope": "summary",
+        "format": "txt",
+        "processing_result_id": offered.json()["processing_result_id"],
+        "outcome_set_id": offered.json()["outcome_set_id"],
+    })
+    assert exported.status_code == 200, exported.text
+    assert "Сохранённый итог." in exported.text
 
 
 async def _seed_external_full_summary(client, meeting_id) -> None:
