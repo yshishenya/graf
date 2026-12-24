@@ -110,6 +110,7 @@ def test_full_ready_detail_query_budget(client, prefix):
     assert SAFE_TRANSCRIPT_TEXT in response.text
     print(f"F270_DETAIL_BUDGET {prefix}: {count} SQL")
     # Raised from 25 by owner decision 2026-12-24: #8480 added five reads to the page (spec SC-003).
+    # The count does not grow with history; response time was not measured.
     assert count <= 29, f"{prefix}: полная деталь требует {count} SQL, предел SC-003 — 29"
 
 
