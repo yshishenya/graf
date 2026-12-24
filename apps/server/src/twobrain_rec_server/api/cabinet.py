@@ -2439,13 +2439,13 @@ async def _shared_summary_export_pin(
     full_view: bool,
 ) -> tuple[str, UUID] | None:
     """Export exactly what this recipient sees, including auto-claimed grants without a pin."""
+    if full_view:
+        # The full page shows the current summary; a pin only limits summary-only access.
+        grant = None
     outcome = await _shared_summary_outcome(db, meeting=meeting, grant=grant)
     pin = _shared_summary_pin(grant)
-    if pin is not None or grant is None:
+    if pin is not None or (grant is None and not full_view):
         return pin
-    if outcome is None and full_view:
-        # A claimed summary email adds a publication, but the full page still shows the default.
-        outcome = await _shared_summary_outcome(db, meeting=meeting)
     return (outcome.template_key, outcome.id) if outcome is not None else None
 
 

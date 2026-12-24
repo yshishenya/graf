@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 
@@ -1346,6 +1347,99 @@ def test_team_member_with_summary_email_grant_exports_the_summary_they_see(clien
     })
     assert exported.status_code == 200, exported.text
     assert "Сохранённый итог." in exported.text
+
+
+@pytest.mark.parametrize("old_revision_state", ["accepted", "superseded"])
+def test_full_meeting_grant_exports_the_current_summary_after_regeneration(
+    client, old_revision_state
+) -> None:
+    ready_id = create_ready_meeting(client)
+    asyncio.run(_seed_external_full_summary(client, ready_id))
+    set_artifact_policy(client, ready_id, summary_download="allowed", transcript_download="allowed")
+    add_workspace_user(client)
+    grant_meeting_to_user(client, ready_id)
+
+    async def pin_then_regenerate() -> tuple[str, str]:
+        async with client.app_state["sessionmaker"]() as db:
+            grant = await db.scalar(
+                select(MeetingShareGrant).where(MeetingShareGrant.meeting_id == ready_id)
+            )
+            slot = await db.scalar(
+                select(MeetingSummarySlot).where(MeetingSummarySlot.meeting_id == ready_id)
+            )
+            old = await db.get(MeetingOutcomeSet, slot.current_outcome_set_id)
+            # Accepting an invitation or sharing by name pins the revision of that moment.
+            grant.metadata_json = {"summary_revision": {
+                "template_key": slot.template_key, "outcome_set_id": str(old.id)}}
+            copied = {
+                column.name: getattr(old, column.name)
+                for column in MeetingOutcomeSet.__table__.columns
+                if column.name != "id"
+            }
+            old.revision_state = old_revision_state
+            old.lifecycle_state = "superseded" if old_revision_state == "superseded" else "active"
+            await db.flush()
+            new = MeetingOutcomeSet(**{**copied, "content_hash": "fixture-regenerated-summary"})
+            db.add(new)
+            await db.flush()
+            item = await db.scalar(
+                select(MeetingOutcomeItem).where(MeetingOutcomeItem.outcome_set_id == old.id)
+            )
+            db.add(MeetingOutcomeItem(**{
+                **{c.name: getattr(item, c.name) for c in MeetingOutcomeItem.__table__.columns
+                   if c.name != "id"},
+                "outcome_set_id": new.id,
+                "text": "Пересозданный итог.",
+            }))
+            slot.current_outcome_set_id = new.id
+            meeting = await db.get(Meeting, ready_id)
+            meeting.current_outcome_set_id = new.id
+            await db.commit()
+            return str(old.id), str(new.id)
+
+    old_id, new_id = asyncio.run(pin_then_regenerate())
+    url = f"/api/v1/cabinet/shared-meetings/{ready_id}/content-exports"
+    params = {"workspace_id": str(WORKSPACE_ID)}
+    offered = client.get(url, params=params, headers=auth_headers_for())
+    assert offered.status_code == 200, offered.text
+    assert offered.json()["outcome_set_id"] == new_id
+
+    def export(outcome_set_id: str):
+        return client.post(url, params=params, headers=auth_headers_for(), json={
+            "content_scope": "summary",
+            "format": "txt",
+            "processing_result_id": offered.json()["processing_result_id"],
+            "outcome_set_id": outcome_set_id,
+        })
+
+    exported = export(new_id)
+    assert exported.status_code == 200, exported.text
+    assert "Пересозданный итог." in exported.text
+    assert export(old_id).json()["code"] == "summary_revision_stale"
+    transcript = client.post(url, params=params, headers=auth_headers_for(), json={
+        "content_scope": "transcript",
+        "format": "txt",
+        "processing_result_id": offered.json()["processing_result_id"],
+    })
+    assert transcript.status_code == 200, transcript.text
+    if old_revision_state != "accepted":
+        return
+
+    # The other side of the boundary: summary-only access still reads its pinned revision.
+    async def narrow_to_summary() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            grant = await db.scalar(
+                select(MeetingShareGrant).where(MeetingShareGrant.meeting_id == ready_id)
+            )
+            grant.content_scope = "summary_only"
+            await db.commit()
+
+    asyncio.run(narrow_to_summary())
+    url = f"/api/v1/cabinet/meetings/{ready_id}/content-exports"
+    pinned = export(old_id)
+    assert pinned.status_code == 200, pinned.text
+    assert "Сохранённый итог." in pinned.text
+    assert export(new_id).json()["code"] == "summary_revision_stale"
 
 
 async def _seed_external_full_summary(client, meeting_id) -> None:
