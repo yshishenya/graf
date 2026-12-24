@@ -1497,6 +1497,40 @@ def test_published_summary_only_grant_cannot_export_the_live_summary(client, has
     assert offered.json().get("code") == "summary_default_missing", offered.text
 
 
+@pytest.mark.parametrize("content_scope", ["summary_only", "full_meeting"])
+def test_summary_type_routes_require_the_full_meeting(client, content_scope) -> None:
+    ready_id = create_ready_meeting(client)
+    asyncio.run(_seed_external_full_summary(client, ready_id))
+    add_workspace_user(client)
+    grant_meeting_to_user(client, ready_id)
+
+    async def set_scope() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            grant = await db.scalar(
+                select(MeetingShareGrant).where(MeetingShareGrant.meeting_id == ready_id)
+            )
+            grant.content_scope = content_scope
+            await db.commit()
+
+    asyncio.run(set_scope())
+    base = f"/api/v1/cabinet/meetings/{ready_id}"
+    headers = auth_headers_for()
+    responses = [
+        client.get(f"{base}/summary-types", headers=headers),
+        client.get(f"{base}/summaries/graf-auto-v1", headers=headers),
+        client.post(f"{base}/summaries/graf-auto-v1/ensure", headers=headers,
+                    json={"idempotency_key": "summary-scope-check-0001"}),
+        client.post(f"{base}/summaries/graf-auto-v1/refresh", headers=headers,
+                    json={"idempotency_key": "summary-scope-check-0002", "template_version": 1}),
+    ]
+    if content_scope == "full_meeting":
+        assert [r.status_code for r in responses] == [200, 200, 202, 403], [r.text for r in responses]
+        return
+    # These routes return any format with its transcript references, beyond the shared summary.
+    assert [r.status_code for r in responses] == [404, 404, 404, 404], [r.text for r in responses]
+    assert all("Сохранённый итог." not in r.text for r in responses)
+
+
 async def _seed_external_full_summary(client, meeting_id) -> None:
     async with client.app_state["sessionmaker"]() as db:
         result = await db.scalar(
