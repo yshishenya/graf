@@ -577,7 +577,8 @@ def test_comment_cross_workspace_recipient_proof(client):
         )
         assert fragment.status_code == 200, fragment.text
         assert "data-summary-share-dialog" in fragment.text
-        assert "data-summary-share-send" in fragment.text
+        assert "data-sharing-invite-form" in fragment.text
+        assert f'data-share-workspace-id="{WORKSPACE_ID}"' in fragment.text
         assert "data-share-existing-role" not in fragment.text
         assert "data-share-comment-role" not in fragment.text
 

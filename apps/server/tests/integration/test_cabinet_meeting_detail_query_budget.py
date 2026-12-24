@@ -40,6 +40,10 @@ from twobrain_rec_server.db.models import (
 )
 
 
+# F270/SC-003 was 25; the share settings, referral footer and parallel meetings added five reads.
+DETAIL_SQL_BUDGET = 30
+
+
 def _publish_summary(client, meeting_id, *, custom=False):
     async def seed():
         async with client.app_state["sessionmaker"]() as db:
@@ -109,7 +113,7 @@ def test_full_ready_detail_query_budget(client, prefix):
     count, response = _detail_queries(client, path)
     assert SAFE_TRANSCRIPT_TEXT in response.text
     print(f"F270_DETAIL_BUDGET {prefix}: {count} SQL")
-    assert count <= 25, f"{prefix}: полная деталь требует {count} SQL, предел SC-003 — 25"
+    assert count <= DETAIL_SQL_BUDGET, f"{prefix}: полная деталь требует {count} SQL, предел SC-003 — {DETAIL_SQL_BUDGET}"
 
 
 @pytest.mark.parametrize("prefix", ["/meetings", "/desktop/meetings"])
@@ -122,7 +126,7 @@ def test_full_published_detail_query_budget(client, prefix, custom):
     if custom:
         assert "Шаблон проверки детали" in response.text
     print(f"F270_DETAIL_PUBLISHED {prefix} custom={custom}: {count} SQL")
-    assert count <= 25, f"{prefix}: опубликованные итоги требуют {count} SQL, предел — 25"
+    assert count <= DETAIL_SQL_BUDGET, f"{prefix}: опубликованные итоги требуют {count} SQL, предел — {DETAIL_SQL_BUDGET}"
 
 
 @pytest.mark.parametrize("state", ["ready", "processing", "failed", "partial", "foreign", "no-revision", "no-result", "published", "custom", "missing-template"])
@@ -164,7 +168,7 @@ def test_detail_budget_catches_extra_sql(client, monkeypatch, prefix):
         await db.scalar(select(literal(1)))
         return value
     monkeypatch.setattr(queries, "_prefetch_meeting_review_reads", repeated_reads)
-    with pytest.raises(AssertionError, match="полная деталь требует 26 SQL"):
+    with pytest.raises(AssertionError, match="полная деталь требует 31 SQL"):
         test_full_ready_detail_query_budget(client, prefix)
 
 
@@ -220,7 +224,7 @@ def test_detail_query_count_does_not_grow_with_history(client, prefix):
     client.portal.call(grow, 5, 50)
     large, response = _detail_queries(client, f"{prefix}/{meeting_id}")
     assert "Budget segment 49" in response.text
-    assert large == small <= 25, f"{prefix}: 5→50 связей: {small}→{large} SQL"
+    assert large == small <= DETAIL_SQL_BUDGET, f"{prefix}: 5→50 связей: {small}→{large} SQL"
     print(f"F270_DETAIL_HISTORY {prefix}: 5={small} 50={large}")
 
 
