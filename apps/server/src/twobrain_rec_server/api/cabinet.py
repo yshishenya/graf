@@ -2442,6 +2442,11 @@ async def _shared_summary_export_pin(
     if full_view:
         # The full page shows the current summary; a pin only limits summary-only access.
         grant = None
+    elif grant is not None and grant.published_summary_id:
+        # The page shows the frozen publication, which exports cannot render.
+        raise ProblemDetail(
+            status=409, code="summary_default_missing", title="Summary default is unavailable"
+        )
     outcome = await _shared_summary_outcome(db, meeting=meeting, grant=grant)
     pin = _shared_summary_pin(grant)
     if pin is not None or (grant is None and not full_view):

@@ -1442,6 +1442,61 @@ def test_full_meeting_grant_exports_the_current_summary_after_regeneration(
     assert export(new_id).json()["code"] == "summary_revision_stale"
 
 
+@pytest.mark.parametrize("has_pin", [False, True])
+def test_published_summary_only_grant_cannot_export_the_live_summary(client, has_pin) -> None:
+    ready_id = create_ready_meeting(client)
+    asyncio.run(_seed_external_full_summary(client, ready_id))
+    set_artifact_policy(client, ready_id, summary_download="allowed")
+    add_workspace_user(client)
+    grant_meeting_to_user(client, ready_id)
+
+    async def publish_summary_only() -> str:
+        async with client.app_state["sessionmaker"]() as db:
+            grant = await db.scalar(
+                select(MeetingShareGrant).where(MeetingShareGrant.meeting_id == ready_id)
+            )
+            slot = await db.scalar(
+                select(MeetingSummarySlot).where(MeetingSummarySlot.meeting_id == ready_id)
+            )
+            publication = PublishedMeetingSummary(
+                workspace_id=WORKSPACE_ID,
+                meeting_id=ready_id,
+                owner_user_id=USER_ID,
+                source_outcome_id=slot.current_outcome_set_id,
+                template_key=slot.template_key,
+                projection_json={"occurred_at": "2026-01-01T00:00:00+00:00"},
+            )
+            db.add(publication)
+            await db.flush()
+            grant.published_summary_id = publication.id
+            grant.content_scope = "summary_only"
+            if has_pin:
+                grant.metadata_json = {"summary_revision": {
+                    "template_key": slot.template_key,
+                    "outcome_set_id": str(slot.current_outcome_set_id)}}
+            await db.commit()
+            return str(slot.current_outcome_set_id)
+
+    live_id = asyncio.run(publish_summary_only())
+    url = f"/api/v1/cabinet/meetings/{ready_id}/content-exports"
+    async def result_id() -> str:
+        async with client.app_state["sessionmaker"]() as db:
+            return str(await db.scalar(
+                select(ProcessingResult.id).where(ProcessingResult.meeting_id == ready_id)))
+
+    exported = client.post(url, headers=auth_headers_for(), json={
+        "content_scope": "summary",
+        "format": "txt",
+        "processing_result_id": asyncio.run(result_id()),
+        "outcome_set_id": live_id,
+    })
+    # The page shows only the frozen publication, so the live revision must not leave.
+    assert exported.status_code == 409, exported.text
+    assert exported.json()["code"] == "summary_default_missing"
+    offered = client.get(url, headers=auth_headers_for())
+    assert offered.json().get("code") == "summary_default_missing", offered.text
+
+
 async def _seed_external_full_summary(client, meeting_id) -> None:
     async with client.app_state["sessionmaker"]() as db:
         result = await db.scalar(
