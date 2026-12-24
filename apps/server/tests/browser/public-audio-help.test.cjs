@@ -72,8 +72,13 @@ const pages = JSON.parse(fs.readFileSync(path.join(fixtures, 'pages.json'), 'utf
                 right = Math.min(right, box.right - parseFloat(css.borderRightWidth) - parseFloat(css.paddingRight));
               }
               const range = document.createRange();
-              range.selectNodeContents(node);
-              if (Array.from(range.getClientRects()).some(rect => rect.width > 0 && (rect.left < left - 1 || rect.right > right + 1))) {
+              // Words only: preserved spaces in <pre> may hang past the line end without clipping anything.
+              const rects = Array.from(node.textContent.matchAll(/\S+/g)).flatMap(word => {
+                range.setStart(node, word.index);
+                range.setEnd(node, word.index + word[0].length);
+                return Array.from(range.getClientRects());
+              });
+              if (rects.some(rect => rect.width > 0 && (rect.left < left - 1 || rect.right > right + 1))) {
                 clipped.push(node.textContent.trim());
               }
             }
