@@ -187,7 +187,7 @@ const section = (start, end) => source.slice(source.indexOf(start), source.index
       Date: {now: () => now}, currentList: () => ({contains: value => value === row}), allRows: () => [row],
       processingSummaryState: p => p.summary_status, processingTranscriptReady: () => true,
       processingTerminalFailure: () => false,
-      window: {setTimeout(fn, delay) {assert.strictEqual(delay, 15000); timers.set(++nextTimer, fn); return nextTimer;},
+      window: {setTimeout(fn, delay) {assert.strictEqual(delay, 5000); timers.set(++nextTimer, fn); return nextTimer;},
         clearTimeout(id) {timers.delete(id);}},
       fetch: async () => {fetches++; return {ok: true, json: async () => ({meeting_id: 'synthetic', state: 'processed', summary_status: summary})};},
       requestMeetingListRefresh: () => {
@@ -212,8 +212,8 @@ const section = (start, end) => source.slice(source.indexOf(start), source.index
     }
     const firstRefresh = initiallyVisible ? 0 : 1;
     assert.strictEqual(refreshes, firstRefresh, pending + ': only first transcript readiness may refresh the list');
-    assert.strictEqual(fetches, firstRefresh + 1, pending + ': unchanged state must preserve the 15s throttle');
-    now += 15000;
+    assert.strictEqual(fetches, firstRefresh + 1, pending + ': unchanged state must preserve the 5s throttle');
+    now += 5000;
     summary = terminal;
     const [id, tick] = timers.entries().next().value;
     timers.delete(id); tick();

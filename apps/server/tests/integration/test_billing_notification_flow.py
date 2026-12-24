@@ -1,4 +1,5 @@
 import asyncio
+import re
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -14,6 +15,7 @@ from tests.integration.test_provider_refund_observation import (
     refund_queue_case as refund_queue_case,
 )
 from tests.integration.test_rls_postgres_policies import _create_probe_role
+from twobrain_rec_server.auth.email_templates import render_plain_email
 from twobrain_rec_server.billing.events import BillingEvent, notification_kind_for
 from twobrain_rec_server.billing.notifications import (
     REFERRAL_NOTICE_KINDS,
@@ -29,6 +31,12 @@ from twobrain_rec_server.db.models import (
     WorkspaceSubscription,
 )
 from twobrain_rec_server.workflows import worker
+
+BRAND_LINK = "https://2brain.pro"  # header and footer of the shared email template
+
+
+def _links(html: str) -> set[str]:
+    return set(re.findall(r'href="([^"]*)"', html))
 
 
 @pytest.mark.parametrize("event_type", tuple(BillingEvent))
@@ -611,8 +619,8 @@ def test_referral_notice_from_reward_transition_to_delivery(client, monkeypatch,
 
     async def send(**kwargs):
         assert kwargs["recipient_email"] == RECEIPT_EMAIL
-        assert kwargs["plain_body"].endswith("https://graf.example.invalid/referrals")
-        assert 'href="https://graf.example.invalid/referrals"' in kwargs["html_body"]
+        assert kwargs["plain_body"].count("https://graf.example.invalid/referrals") == 1
+        assert _links(kwargs["html_body"]) == {"https://graf.example.invalid/referrals", BRAND_LINK}
         assert "synthetic-first-payment" not in kwargs["plain_body"]
         assert "_retry_not_before" not in kwargs["plain_body"]
         sends.append(kwargs["subject"])
@@ -1231,10 +1239,10 @@ async def test_receipt_poll_checks_provider_before_overdue_and_keeps_payment(ref
     if reply == "succeeded":
         [(email, subject, plain)] = calls
         assert email == recipient_email and subject == "Чек доступен"
-        assert plain == (
-            "Откройте историю платежей, чтобы посмотреть чек.\n\n"
-            f"Открыть кабинет: {str(public_base_url).rstrip('/')}{action_path}"
-        )
+        assert plain == render_plain_email(heading="Чек доступен", lines=[
+            "Откройте историю платежей, чтобы посмотреть чек.", "",
+            f"Открыть кабинет: {str(public_base_url).rstrip('/')}{action_path}",
+        ])
         [notice] = result
         assert notice["id"] == deliveries[0]["id"]
         assert (notice["state"], notice["attempts"], notice["last_error_code"]) == ("delivered", 1, None)
@@ -1614,7 +1622,7 @@ def test_storage_selection_browser_source_commits_historical_notices(storage_sel
                 await db.execute(text(statement), {"operation": source.id, "workspace": case.workspace, "user": case.user})
         assert kwargs["recipient_email"] == "verified-owner@example.test"
         assert kwargs["plain_body"].count("https://rec.2brain.pro/billing/storage") == 1
-        assert kwargs["html_body"].count("href=") == 1
+        assert _links(kwargs["html_body"]) == {"https://rec.2brain.pro/billing/storage", BRAND_LINK}
         assert "МСК" in kwargs["plain_body"] and "5 ГБ" in kwargs["plain_body"]
         assert "Актуальные условия" in kwargs["plain_body"]
         for private in (str(case.user), str(case.workspace), source.id.hex, "provider", "token="):
@@ -1770,7 +1778,9 @@ def test_working_publication_and_replacement_cause_storage_notice(
         from hashlib import sha256
         endpoint = f"/api/v1/meetings/{meeting['meeting_id']}/media-revisions/upload-sessions"
         response = client.post(endpoint, headers=auth_headers(), json={
-            "local_media_revision_id": "storage-replacement", "source_kind": "replace", "duration_seconds": 60,
+            "local_media_revision_id": "storage-replacement", "duration_seconds": 60,
+            # Without audio archive only a manual upload still gets a playback copy.
+            "source_kind": "replace" if archive_audio else "manual_upload",
             "expected_tracks": ["manifest", "media"],
         })
         assert response.status_code == 202
@@ -2010,7 +2020,9 @@ def test_account_close_browser_source_commits_three_historical_notices(
                     assert list(await db.scalars(select(model).where(predicate).with_for_update(nowait=True)))
             assert kwargs["recipient_email"] == "verified-owner@example.test"
             assert kwargs["plain_body"].count(str(client.app.state.settings.public_base_url).rstrip("/") + "/settings/account") == 1
-            assert kwargs["html_body"].count("href=") == 1
+            assert _links(kwargs["html_body"]) == {
+                str(client.app.state.settings.public_base_url).rstrip("/") + "/settings/account", BRAND_LINK,
+            }
             assert "МСК" in kwargs["plain_body"] and "Проверьте текущий статус" in kwargs["plain_body"]
             for private in (str(USER_ID), str(workspace_id), request.id.hex, "token=", "provider"):
                 assert private not in kwargs["plain_body"] + kwargs["html_body"]
