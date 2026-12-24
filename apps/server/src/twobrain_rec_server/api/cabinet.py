@@ -1934,15 +1934,20 @@ async def create_shared_meeting_content_export_route(
     )
     pinned_summary_revision = _shared_summary_pin(grant)
     if payload.content_scope in {"summary", "combined"}:
-        await _shared_summary_outcome(db, meeting=meeting, grant=grant)
+        outcome = await _shared_summary_outcome(db, meeting=meeting, grant=grant)
         pinned_summary_revision = _shared_summary_pin(grant)
-        if pinned_summary_revision is None:
+        # A grant claimed at sign-in has no pin: it reads the meeting default, like the shared page.
+        readable_id = (
+            pinned_summary_revision[1] if pinned_summary_revision
+            else outcome.id if outcome is not None else None
+        )
+        if readable_id is None:
             raise ProblemDetail(
                 status=409,
                 code="summary_default_missing",
                 title="Summary default is unavailable",
             )
-        if payload.outcome_set_id != pinned_summary_revision[1]:
+        if payload.outcome_set_id != readable_id:
             raise ProblemDetail(
                 status=409,
                 code="summary_revision_stale",
