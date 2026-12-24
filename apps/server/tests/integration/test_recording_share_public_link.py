@@ -46,7 +46,7 @@ from twobrain_rec_server.db.models import (
 
 
 def _independent_invitation_login(client, *, recipient_email, raw_token):
-    """Test the real email-code boundary, then explicit invitation consent."""
+    """Sign in through the real email-code boundary and follow the invitation."""
     from tests.integration.test_web_owner_session_context import _bind_email_auth_attempt_cookie
     preview = client.get(f"/share-invitations/{raw_token}?workspace_id={WORKSPACE_ID}", headers={"Accept": "text/html"})
     state = re.search(r"state(?:=|%3D)([A-Za-z0-9_-]+)", preview.text)
@@ -68,12 +68,8 @@ def _independent_invitation_login(client, *, recipient_email, raw_token):
     token = verified.cookies.get(AUTH_SESSION_COOKIE_NAME)
     assert token
     client.cookies.set(AUTH_SESSION_COOKIE_NAME, token)
-    consent = client.get(next_path, headers={"Accept": "text/html"})
-    assert consent.status_code == 200, consent.text
-    csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', consent.text)
-    assert csrf is not None
-    return client.post(f"/api/v1/cabinet/share-invitations/{raw_token}/accept", params={"workspace_id": str(WORKSPACE_ID)},
-        headers={"Accept": "text/html", "Content-Type": "application/x-www-form-urlencoded", "X-CSRF-Token": csrf.group(1)}, data={}, follow_redirects=False)
+    # Signing in claimed the invitation, so the continuation opens the meeting.
+    return client.get(next_path, headers={"Accept": "text/html"}, follow_redirects=False)
 
 def test_summary_only_user_cannot_open_full_meeting_routes(client) -> None:
     ready_id = create_ready_meeting(client)
@@ -712,6 +708,7 @@ def test_expired_and_revoked_invitations_can_be_recreated(client) -> None:
 def test_external_invitation_accepts_from_another_workspace_and_resolves_share(
     client, tmp_path
 ) -> None:
+    client.app.state.settings.share_external_invitations_enabled = True
     from uuid import UUID
 
     ready_id = create_ready_meeting(client)
@@ -931,6 +928,7 @@ def test_external_invitation_accepts_from_another_workspace_and_resolves_share(
 
 
 def test_external_invitation_email_auth_creates_account_and_opens_summary(client, tmp_path) -> None:
+    client.app.state.settings.share_external_invitations_enabled = True
     ready_id = create_ready_meeting(client)
     recipient_email = "new-invitee@example.com"
     key = Fernet.generate_key()
@@ -964,9 +962,18 @@ def test_external_invitation_email_auth_creates_account_and_opens_summary(client
 
     raw_token = asyncio.run(seed_invitation())
     accepted = _independent_invitation_login(client, recipient_email=recipient_email, raw_token=raw_token)
-    assert accepted.status_code == 200, accepted.text
-    assert "Итоги встречи" in accepted.text
-    assert raw_token not in accepted.text
+    assert accepted.status_code == 303, accepted.text
+    assert accepted.headers["location"] == f"/shared-meetings/{ready_id}?workspace_id={WORKSPACE_ID}"
+    summary_page = client.get(accepted.headers["location"], headers={"Accept": "text/html"})
+    assert summary_page.status_code == 200
+    assert "Итоги встречи" in summary_page.text
+    assert raw_token not in summary_page.text
+    recipient_cookies = list(client.cookies.jar)
+    client.cookies.clear()
+    someone_else = client.get(str(accepted.request.url), headers=auth_headers(), follow_redirects=False)
+    assert someone_else.status_code == 404
+    for cookie in recipient_cookies:
+        client.cookies.jar.set_cookie(cookie)
 
     async def read_bootstrap_result() -> tuple[
         ExternalIdentity, WorkspaceMembership, MeetingShareGrant, MeetingShareInvitation
@@ -1016,6 +1023,7 @@ def test_external_invitation_email_auth_creates_account_and_opens_summary(client
 def test_external_full_invitation_opens_recording_package_and_rechecks_revoke(
     client, tmp_path
 ) -> None:
+    client.app.state.settings.share_external_invitations_enabled = True
     ready_id = create_ready_meeting(client)
     audio_body = add_retained_playback_m4a(client, ready_id, b"shared-recording-m4a")
     set_artifact_policy(
