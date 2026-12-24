@@ -36,6 +36,7 @@ from twobrain_rec_server.db.models import (
     MeetingShareInvitation,
     MeetingSummarySlot,
     ProcessingResult,
+    PublishedMeetingSummary,
     RecordingCalendarContextLink,
     RegisteredDevice,
     TranscriptSegment,
@@ -1198,6 +1199,56 @@ def test_external_full_invitation_opens_recording_package_and_rechecks_revoke(
         assert summary_export.status_code == 200
         assert summary_export.headers["content-disposition"].startswith("attachment;")
         assert "Сохранённый итог." in summary_export.text
+
+        # Sign-in auto-claims the invitation without a pin; only the shown revision exports.
+        stale_export = client.post(
+            f"/api/v1/cabinet/shared-meetings/{ready_id}/content-exports",
+            params={"workspace_id": str(WORKSPACE_ID)},
+            headers={"X-CSRF-Token": csrf.group(1)},
+            json={
+                "content_scope": "summary",
+                "format": "txt",
+                "processing_result_id": capability_payload["processing_result_id"],
+                "outcome_set_id": str(uuid4()),
+            },
+        )
+        assert stale_export.status_code == 409
+        assert stale_export.json()["code"] == "summary_revision_stale"
+
+        # Claiming a second, summary-email invitation stamps its publication on the same
+        # full-meeting grant; the recipient still sees the full page and its summary.
+        async def attach_publication() -> None:
+            async with client.app_state["sessionmaker"]() as db:
+                grant = await db.scalar(
+                    select(MeetingShareGrant).where(MeetingShareGrant.meeting_id == ready_id)
+                )
+                publication = PublishedMeetingSummary(
+                    workspace_id=WORKSPACE_ID,
+                    meeting_id=ready_id,
+                    owner_user_id=USER_ID,
+                    source_outcome_id=UUID(capability_payload["outcome_set_id"]),
+                    template_key="general",
+                    projection_json={"occurred_at": "2026-01-01T00:00:00+00:00"},
+                )
+                db.add(publication)
+                await db.flush()
+                grant.published_summary_id = publication.id
+                await db.commit()
+
+        asyncio.run(attach_publication())
+        published_export = client.post(
+            f"/api/v1/cabinet/shared-meetings/{ready_id}/content-exports",
+            params={"workspace_id": str(WORKSPACE_ID)},
+            headers={"X-CSRF-Token": csrf.group(1)},
+            json={
+                "content_scope": "summary",
+                "format": "txt",
+                "processing_result_id": capability_payload["processing_result_id"],
+                "outcome_set_id": capability_payload["outcome_set_id"],
+            },
+        )
+        assert published_export.status_code == 200, published_export.text
+        assert "Сохранённый итог." in published_export.text
 
         combined_export = client.post(
             f"/api/v1/cabinet/shared-meetings/{ready_id}/content-exports",
