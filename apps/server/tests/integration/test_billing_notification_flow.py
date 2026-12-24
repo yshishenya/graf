@@ -619,7 +619,7 @@ def test_referral_notice_from_reward_transition_to_delivery(client, monkeypatch,
     async def send(**kwargs):
         assert kwargs["recipient_email"] == RECEIPT_EMAIL
         assert "Открыть кабинет: https://graf.example.invalid/referrals\n" in kwargs["plain_body"]
-        assert 'href="https://graf.example.invalid/referrals"' in kwargs["html_body"]
+        assert _action_links(kwargs["html_body"]) == {"https://graf.example.invalid/referrals"}
         assert "synthetic-first-payment" not in kwargs["plain_body"]
         assert "_retry_not_before" not in kwargs["plain_body"]
         sends.append(kwargs["subject"])
