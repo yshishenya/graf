@@ -518,9 +518,9 @@ def test_browser_signup_page_matches_email_choice_flow_without_workspace_field(c
     assert "Workspace ID" not in first_step.text
     assert 'name="workspace_id"' not in first_step.text
     assert email_step.status_code == 200
-    assert "Продолжить другим способом" in email_step.text
+    assert "Другие способы регистрации" in email_step.text
     assert 'action="/sign-up/email/start"' in email_step.text
-    assert "Зарегистрироваться" in email_step.text
+    assert "Получить код и продолжить" in email_step.text
     assert 'class="mini-link" href="/terms"' in email_step.text
     assert 'class="mini-link" href="/privacy"' in email_step.text
 

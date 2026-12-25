@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+import pytest
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 
@@ -17,7 +18,9 @@ from tests.fixtures.cabinet_access import (
     add_retained_playback_m4a,
     add_workspace_user,
     auth_headers_for,
+    grant_meeting_to_user,
     set_artifact_policy,
+    set_meeting_visibility,
 )
 from twobrain_rec_server.auth.dependencies import AUTH_SESSION_COOKIE_NAME
 from twobrain_rec_server.cabinet import egress as egress_module
@@ -36,6 +39,7 @@ from twobrain_rec_server.db.models import (
     MeetingShareInvitation,
     MeetingSummarySlot,
     ProcessingResult,
+    PublishedMeetingSummary,
     RecordingCalendarContextLink,
     RegisteredDevice,
     TranscriptSegment,
@@ -46,7 +50,7 @@ from twobrain_rec_server.db.models import (
 
 
 def _independent_invitation_login(client, *, recipient_email, raw_token):
-    """Test the real email-code boundary, then explicit invitation consent."""
+    """Sign in through the real email-code boundary and follow the invitation."""
     from tests.integration.test_web_owner_session_context import _bind_email_auth_attempt_cookie
     preview = client.get(f"/share-invitations/{raw_token}?workspace_id={WORKSPACE_ID}", headers={"Accept": "text/html"})
     state = re.search(r"state(?:=|%3D)([A-Za-z0-9_-]+)", preview.text)
@@ -68,12 +72,8 @@ def _independent_invitation_login(client, *, recipient_email, raw_token):
     token = verified.cookies.get(AUTH_SESSION_COOKIE_NAME)
     assert token
     client.cookies.set(AUTH_SESSION_COOKIE_NAME, token)
-    consent = client.get(next_path, headers={"Accept": "text/html"})
-    assert consent.status_code == 200, consent.text
-    csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', consent.text)
-    assert csrf is not None
-    return client.post(f"/api/v1/cabinet/share-invitations/{raw_token}/accept", params={"workspace_id": str(WORKSPACE_ID)},
-        headers={"Accept": "text/html", "Content-Type": "application/x-www-form-urlencoded", "X-CSRF-Token": csrf.group(1)}, data={}, follow_redirects=False)
+    # Signing in claimed the invitation, so the continuation opens the meeting.
+    return client.get(next_path, headers={"Accept": "text/html"}, follow_redirects=False)
 
 def test_summary_only_user_cannot_open_full_meeting_routes(client) -> None:
     ready_id = create_ready_meeting(client)
@@ -712,6 +712,7 @@ def test_expired_and_revoked_invitations_can_be_recreated(client) -> None:
 def test_external_invitation_accepts_from_another_workspace_and_resolves_share(
     client, tmp_path
 ) -> None:
+    client.app.state.settings.share_external_invitations_enabled = True
     from uuid import UUID
 
     ready_id = create_ready_meeting(client)
@@ -931,6 +932,7 @@ def test_external_invitation_accepts_from_another_workspace_and_resolves_share(
 
 
 def test_external_invitation_email_auth_creates_account_and_opens_summary(client, tmp_path) -> None:
+    client.app.state.settings.share_external_invitations_enabled = True
     ready_id = create_ready_meeting(client)
     recipient_email = "new-invitee@example.com"
     key = Fernet.generate_key()
@@ -964,9 +966,29 @@ def test_external_invitation_email_auth_creates_account_and_opens_summary(client
 
     raw_token = asyncio.run(seed_invitation())
     accepted = _independent_invitation_login(client, recipient_email=recipient_email, raw_token=raw_token)
-    assert accepted.status_code == 200, accepted.text
-    assert "Итоги встречи" in accepted.text
-    assert raw_token not in accepted.text
+    assert accepted.status_code == 303, accepted.text
+    assert accepted.headers["location"] == f"/shared-meetings/{ready_id}?workspace_id={WORKSPACE_ID}"
+    summary_page = client.get(accepted.headers["location"], headers={"Accept": "text/html"})
+    assert summary_page.status_code == 200
+    assert "Итоги встречи" in summary_page.text
+    assert raw_token not in summary_page.text
+    recipient_cookies = list(client.cookies.jar)
+    client.cookies.clear()
+    someone_else = client.get(str(accepted.request.url), headers=auth_headers(), follow_redirects=False)
+    assert someone_else.status_code == 404
+    for cookie in recipient_cookies:
+        client.cookies.jar.set_cookie(cookie)
+
+    # Already signed in: a new invitation is accepted explicitly, and only with the CSRF token.
+    second_token = asyncio.run(seed_invitation())
+    consent = client.get(
+        f"/share-invitations/{second_token}?workspace_id={WORKSPACE_ID}", headers={"Accept": "text/html"}
+    )
+    csrf = re.search(r'<meta name="csrf-token" content="([^"]+)"', consent.text)
+    assert consent.status_code == 200 and csrf is not None, consent.text
+    accept_url = f"/api/v1/cabinet/share-invitations/{second_token}/accept?workspace_id={WORKSPACE_ID}"
+    assert client.post(accept_url).status_code == 403
+    assert client.post(accept_url, headers={"X-CSRF-Token": csrf.group(1)}).status_code == 200
 
     async def read_bootstrap_result() -> tuple[
         ExternalIdentity, WorkspaceMembership, MeetingShareGrant, MeetingShareInvitation
@@ -1016,6 +1038,7 @@ def test_external_invitation_email_auth_creates_account_and_opens_summary(client
 def test_external_full_invitation_opens_recording_package_and_rechecks_revoke(
     client, tmp_path
 ) -> None:
+    client.app.state.settings.share_external_invitations_enabled = True
     ready_id = create_ready_meeting(client)
     audio_body = add_retained_playback_m4a(client, ready_id, b"shared-recording-m4a")
     set_artifact_policy(
@@ -1180,6 +1203,56 @@ def test_external_full_invitation_opens_recording_package_and_rechecks_revoke(
         assert summary_export.headers["content-disposition"].startswith("attachment;")
         assert "Сохранённый итог." in summary_export.text
 
+        # Sign-in auto-claims the invitation without a pin; only the shown revision exports.
+        stale_export = client.post(
+            f"/api/v1/cabinet/shared-meetings/{ready_id}/content-exports",
+            params={"workspace_id": str(WORKSPACE_ID)},
+            headers={"X-CSRF-Token": csrf.group(1)},
+            json={
+                "content_scope": "summary",
+                "format": "txt",
+                "processing_result_id": capability_payload["processing_result_id"],
+                "outcome_set_id": str(uuid4()),
+            },
+        )
+        assert stale_export.status_code == 409
+        assert stale_export.json()["code"] == "summary_revision_stale"
+
+        # Claiming a second, summary-email invitation stamps its publication on the same
+        # full-meeting grant; the recipient still sees the full page and its summary.
+        async def attach_publication() -> None:
+            async with client.app_state["sessionmaker"]() as db:
+                grant = await db.scalar(
+                    select(MeetingShareGrant).where(MeetingShareGrant.meeting_id == ready_id)
+                )
+                publication = PublishedMeetingSummary(
+                    workspace_id=WORKSPACE_ID,
+                    meeting_id=ready_id,
+                    owner_user_id=USER_ID,
+                    source_outcome_id=UUID(capability_payload["outcome_set_id"]),
+                    template_key="general",
+                    projection_json={"occurred_at": "2026-01-01T00:00:00+00:00"},
+                )
+                db.add(publication)
+                await db.flush()
+                grant.published_summary_id = publication.id
+                await db.commit()
+
+        asyncio.run(attach_publication())
+        published_export = client.post(
+            f"/api/v1/cabinet/shared-meetings/{ready_id}/content-exports",
+            params={"workspace_id": str(WORKSPACE_ID)},
+            headers={"X-CSRF-Token": csrf.group(1)},
+            json={
+                "content_scope": "summary",
+                "format": "txt",
+                "processing_result_id": capability_payload["processing_result_id"],
+                "outcome_set_id": capability_payload["outcome_set_id"],
+            },
+        )
+        assert published_export.status_code == 200, published_export.text
+        assert "Сохранённый итог." in published_export.text
+
         combined_export = client.post(
             f"/api/v1/cabinet/shared-meetings/{ready_id}/content-exports",
             params={"workspace_id": str(WORKSPACE_ID)},
@@ -1232,6 +1305,230 @@ def test_external_full_invitation_opens_recording_package_and_rechecks_revoke(
         ).status_code
         == 404
     )
+
+
+def test_team_member_with_summary_email_grant_exports_the_summary_they_see(client) -> None:
+    ready_id = create_ready_meeting(client)
+    asyncio.run(_seed_external_full_summary(client, ready_id))
+    set_artifact_policy(client, ready_id, summary_download="allowed")
+    set_meeting_visibility(client, ready_id, "team_visible")
+    add_workspace_user(client)
+    grant_meeting_to_user(client, ready_id)
+
+    async def claim_like_summary_email() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            grant = await db.scalar(
+                select(MeetingShareGrant).where(MeetingShareGrant.meeting_id == ready_id)
+            )
+            publication = PublishedMeetingSummary(
+                workspace_id=WORKSPACE_ID,
+                meeting_id=ready_id,
+                owner_user_id=USER_ID,
+                source_outcome_id=uuid4(),
+                template_key="general",
+                projection_json={"occurred_at": "2026-01-01T00:00:00+00:00"},
+            )
+            db.add(publication)
+            await db.flush()
+            grant.published_summary_id = publication.id
+            grant.content_scope = "summary_only"
+            await db.commit()
+
+    asyncio.run(claim_like_summary_email())
+    url = f"/api/v1/cabinet/shared-meetings/{ready_id}/content-exports"
+    params = {"workspace_id": str(WORKSPACE_ID)}
+    offered = client.get(url, params=params, headers=auth_headers_for())
+    assert offered.status_code == 200, offered.text
+    exported = client.post(url, params=params, headers=auth_headers_for(), json={
+        "content_scope": "summary",
+        "format": "txt",
+        "processing_result_id": offered.json()["processing_result_id"],
+        "outcome_set_id": offered.json()["outcome_set_id"],
+    })
+    assert exported.status_code == 200, exported.text
+    assert "Сохранённый итог." in exported.text
+
+
+@pytest.mark.parametrize("old_revision_state", ["accepted", "superseded"])
+def test_full_meeting_grant_exports_the_current_summary_after_regeneration(
+    client, old_revision_state
+) -> None:
+    ready_id = create_ready_meeting(client)
+    asyncio.run(_seed_external_full_summary(client, ready_id))
+    set_artifact_policy(client, ready_id, summary_download="allowed", transcript_download="allowed")
+    add_workspace_user(client)
+    grant_meeting_to_user(client, ready_id)
+
+    async def pin_then_regenerate() -> tuple[str, str]:
+        async with client.app_state["sessionmaker"]() as db:
+            grant = await db.scalar(
+                select(MeetingShareGrant).where(MeetingShareGrant.meeting_id == ready_id)
+            )
+            slot = await db.scalar(
+                select(MeetingSummarySlot).where(MeetingSummarySlot.meeting_id == ready_id)
+            )
+            old = await db.get(MeetingOutcomeSet, slot.current_outcome_set_id)
+            # Accepting an invitation or sharing by name pins the revision of that moment.
+            grant.metadata_json = {"summary_revision": {
+                "template_key": slot.template_key, "outcome_set_id": str(old.id)}}
+            copied = {
+                column.name: getattr(old, column.name)
+                for column in MeetingOutcomeSet.__table__.columns
+                if column.name != "id"
+            }
+            old.revision_state = old_revision_state
+            old.lifecycle_state = "superseded" if old_revision_state == "superseded" else "active"
+            await db.flush()
+            new = MeetingOutcomeSet(**{**copied, "content_hash": "fixture-regenerated-summary"})
+            db.add(new)
+            await db.flush()
+            item = await db.scalar(
+                select(MeetingOutcomeItem).where(MeetingOutcomeItem.outcome_set_id == old.id)
+            )
+            db.add(MeetingOutcomeItem(**{
+                **{c.name: getattr(item, c.name) for c in MeetingOutcomeItem.__table__.columns
+                   if c.name != "id"},
+                "outcome_set_id": new.id,
+                "text": "Пересозданный итог.",
+            }))
+            slot.current_outcome_set_id = new.id
+            meeting = await db.get(Meeting, ready_id)
+            meeting.current_outcome_set_id = new.id
+            await db.commit()
+            return str(old.id), str(new.id)
+
+    old_id, new_id = asyncio.run(pin_then_regenerate())
+    url = f"/api/v1/cabinet/shared-meetings/{ready_id}/content-exports"
+    params = {"workspace_id": str(WORKSPACE_ID)}
+    offered = client.get(url, params=params, headers=auth_headers_for())
+    assert offered.status_code == 200, offered.text
+    assert offered.json()["outcome_set_id"] == new_id
+
+    def export(outcome_set_id: str):
+        return client.post(url, params=params, headers=auth_headers_for(), json={
+            "content_scope": "summary",
+            "format": "txt",
+            "processing_result_id": offered.json()["processing_result_id"],
+            "outcome_set_id": outcome_set_id,
+        })
+
+    exported = export(new_id)
+    assert exported.status_code == 200, exported.text
+    assert "Пересозданный итог." in exported.text
+    assert export(old_id).json()["code"] == "summary_revision_stale"
+    transcript = client.post(url, params=params, headers=auth_headers_for(), json={
+        "content_scope": "transcript",
+        "format": "txt",
+        "processing_result_id": offered.json()["processing_result_id"],
+    })
+    assert transcript.status_code == 200, transcript.text
+    if old_revision_state != "accepted":
+        return
+
+    # The other side of the boundary: summary-only access still reads its pinned revision.
+    async def narrow_to_summary() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            grant = await db.scalar(
+                select(MeetingShareGrant).where(MeetingShareGrant.meeting_id == ready_id)
+            )
+            grant.content_scope = "summary_only"
+            await db.commit()
+
+    asyncio.run(narrow_to_summary())
+    url = f"/api/v1/cabinet/meetings/{ready_id}/content-exports"
+    pinned = export(old_id)
+    assert pinned.status_code == 200, pinned.text
+    assert "Сохранённый итог." in pinned.text
+    assert export(new_id).json()["code"] == "summary_revision_stale"
+
+
+@pytest.mark.parametrize("has_pin", [False, True])
+def test_published_summary_only_grant_cannot_export_the_live_summary(client, has_pin) -> None:
+    ready_id = create_ready_meeting(client)
+    asyncio.run(_seed_external_full_summary(client, ready_id))
+    set_artifact_policy(client, ready_id, summary_download="allowed")
+    add_workspace_user(client)
+    grant_meeting_to_user(client, ready_id)
+
+    async def publish_summary_only() -> str:
+        async with client.app_state["sessionmaker"]() as db:
+            grant = await db.scalar(
+                select(MeetingShareGrant).where(MeetingShareGrant.meeting_id == ready_id)
+            )
+            slot = await db.scalar(
+                select(MeetingSummarySlot).where(MeetingSummarySlot.meeting_id == ready_id)
+            )
+            publication = PublishedMeetingSummary(
+                workspace_id=WORKSPACE_ID,
+                meeting_id=ready_id,
+                owner_user_id=USER_ID,
+                source_outcome_id=slot.current_outcome_set_id,
+                template_key=slot.template_key,
+                projection_json={"occurred_at": "2026-01-01T00:00:00+00:00"},
+            )
+            db.add(publication)
+            await db.flush()
+            grant.published_summary_id = publication.id
+            grant.content_scope = "summary_only"
+            if has_pin:
+                grant.metadata_json = {"summary_revision": {
+                    "template_key": slot.template_key,
+                    "outcome_set_id": str(slot.current_outcome_set_id)}}
+            await db.commit()
+            return str(slot.current_outcome_set_id)
+
+    live_id = asyncio.run(publish_summary_only())
+    url = f"/api/v1/cabinet/meetings/{ready_id}/content-exports"
+    async def result_id() -> str:
+        async with client.app_state["sessionmaker"]() as db:
+            return str(await db.scalar(
+                select(ProcessingResult.id).where(ProcessingResult.meeting_id == ready_id)))
+
+    exported = client.post(url, headers=auth_headers_for(), json={
+        "content_scope": "summary",
+        "format": "txt",
+        "processing_result_id": asyncio.run(result_id()),
+        "outcome_set_id": live_id,
+    })
+    # The page shows only the frozen publication, so the live revision must not leave.
+    assert exported.status_code == 409, exported.text
+    assert exported.json()["code"] == "summary_default_missing"
+    offered = client.get(url, headers=auth_headers_for())
+    assert offered.json().get("code") == "summary_default_missing", offered.text
+
+
+@pytest.mark.parametrize("content_scope", ["summary_only", "full_meeting"])
+def test_summary_type_routes_require_the_full_meeting(client, content_scope) -> None:
+    ready_id = create_ready_meeting(client)
+    asyncio.run(_seed_external_full_summary(client, ready_id))
+    add_workspace_user(client)
+    grant_meeting_to_user(client, ready_id)
+
+    async def set_scope() -> None:
+        async with client.app_state["sessionmaker"]() as db:
+            grant = await db.scalar(
+                select(MeetingShareGrant).where(MeetingShareGrant.meeting_id == ready_id)
+            )
+            grant.content_scope = content_scope
+            await db.commit()
+
+    asyncio.run(set_scope())
+    base = f"/api/v1/cabinet/meetings/{ready_id}"
+    headers = auth_headers_for()
+    responses = [
+        client.get(f"{base}/summary-types", headers=headers),
+        client.get(f"{base}/summaries/graf-auto-v1", headers=headers),
+        client.post(f"{base}/summaries/graf-auto-v1/ensure", headers=headers,
+                    json={"idempotency_key": "summary-scope-check-0001"}),
+        client.post(f"{base}/summaries/graf-auto-v1/refresh", headers=headers,
+                    json={"idempotency_key": "summary-scope-check-0002", "template_version": 1}),
+    ]
+    if content_scope == "full_meeting":
+        assert [r.status_code for r in responses] == [200, 200, 202, 403], [r.text for r in responses]
+        return
+    # These routes return any format with its transcript references, beyond the shared summary.
+    assert [r.status_code for r in responses] == [404, 404, 404, 404], [r.text for r in responses]
+    assert all("Сохранённый итог." not in r.text for r in responses)
 
 
 async def _seed_external_full_summary(client, meeting_id) -> None:

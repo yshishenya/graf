@@ -1889,13 +1889,14 @@ async def get_shared_meeting_content_export_capabilities_route(
         meeting=meeting,
         viewer_user_id=principal.user_id,
     )
-    await _shared_summary_outcome(db, meeting=meeting, grant=grant)
     return await content_export_capabilities(
         db,
         meeting=meeting,
         access=decision,
         result=result,
-        pinned_summary_revision=_shared_summary_pin(grant),
+        pinned_summary_revision=await _shared_summary_export_pin(
+            db, meeting=meeting, grant=grant, full_view=decision.can_view_full_meeting
+        ),
     )
 
 
@@ -1934,8 +1935,9 @@ async def create_shared_meeting_content_export_route(
     )
     pinned_summary_revision = _shared_summary_pin(grant)
     if payload.content_scope in {"summary", "combined"}:
-        await _shared_summary_outcome(db, meeting=meeting, grant=grant)
-        pinned_summary_revision = _shared_summary_pin(grant)
+        pinned_summary_revision = await _shared_summary_export_pin(
+            db, meeting=meeting, grant=grant, full_view=decision.can_view_full_meeting
+        )
         if pinned_summary_revision is None:
             raise ProblemDetail(
                 status=409,
@@ -2021,8 +2023,9 @@ async def get_meeting_content_export_capabilities_route(
             meeting=meeting,
             viewer_user_id=principal.user_id,
         )
-        await _shared_summary_outcome(db, meeting=meeting, grant=grant)
-        pinned_summary_revision = _shared_summary_pin(grant)
+        pinned_summary_revision = await _shared_summary_export_pin(
+            db, meeting=meeting, grant=grant, full_view=decision.can_view_full_meeting
+        )
     return await content_export_capabilities(
         db,
         meeting=meeting,
@@ -2086,8 +2089,9 @@ async def create_meeting_content_export_route(
             meeting=meeting,
             viewer_user_id=principal.user_id,
         )
-        await _shared_summary_outcome(db, meeting=meeting, grant=grant)
-        pinned_summary_revision = _shared_summary_pin(grant)
+        pinned_summary_revision = await _shared_summary_export_pin(
+            db, meeting=meeting, grant=grant, full_view=decision.can_view_full_meeting
+        )
         if (
             pinned_summary_revision is not None
             and payload.outcome_set_id != pinned_summary_revision[1]
@@ -2397,7 +2401,7 @@ async def _shared_summary_outcome(
     meeting: Meeting,
     grant: MeetingShareGrant | None = None,
 ) -> MeetingOutcomeSet | None:
-    """Read the grant's immutable summary pin; backfill one old grant once."""
+    """Read the grant's summary pin; a grant without one follows the meeting default."""
 
     if grant is not None and (grant.published_summary_id or getattr(grant, "_shared_publication_override", None)):
         await load_shared_summary_projection(db, workspace_id=meeting.workspace_id, meeting=meeting, grant=grant)
@@ -2425,6 +2429,29 @@ async def _shared_summary_outcome(
     )
     outcome = await load_egress_default_outcome(db, meeting=meeting, slot=slot)
     return outcome
+
+
+async def _shared_summary_export_pin(
+    db: AsyncSession,
+    *,
+    meeting: Meeting,
+    grant: MeetingShareGrant | None,
+    full_view: bool,
+) -> tuple[str, UUID] | None:
+    """Export exactly what this recipient sees, including auto-claimed grants without a pin."""
+    if full_view:
+        # The full page shows the current summary; a pin only limits summary-only access.
+        grant = None
+    elif grant is not None and grant.published_summary_id:
+        # The page shows the frozen publication, which exports cannot render.
+        raise ProblemDetail(
+            status=409, code="summary_default_missing", title="Summary default is unavailable"
+        )
+    outcome = await _shared_summary_outcome(db, meeting=meeting, grant=grant)
+    pin = _shared_summary_pin(grant)
+    if pin is not None or (grant is None and not full_view):
+        return pin
+    return (outcome.template_key, outcome.id) if outcome is not None else None
 
 
 def _shared_summary_pin(grant: MeetingShareGrant | None) -> tuple[str, UUID] | None:
