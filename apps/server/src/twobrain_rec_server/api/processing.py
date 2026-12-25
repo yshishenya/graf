@@ -261,6 +261,7 @@ async def start_new_processing_attempt(
     meeting_id: UUID,
     request: Request,
     tenant_scope: TenantScope = TenantDependency,
+    principal: AuthenticatedPrincipal = PrincipalDependency,
     db: AsyncSession | None = DbDependency,
 ) -> ProcessingAttemptResponse:
     """Create and dispatch one fresh attempt after a confirmed terminal failure."""
@@ -283,6 +284,7 @@ async def start_new_processing_attempt(
         db,
         workspace_id=tenant_scope.workspace_id,
         meeting_id=meeting_id,
+        owner_user_id=principal.user_id,
     )
     if creation.result == "already_in_flight":
         await db.rollback()
@@ -562,16 +564,13 @@ async def check_processing(
     )
     if current is None:
         raise ProblemDetail(status=404, code="meeting_not_found", title="Meeting not found")
-    if (
-        current.attempt_ordinal > 1
-    ):
-        meeting = await _load_processing_meeting(
-            db,
-            workspace_id=tenant_scope.workspace_id,
-            meeting_id=meeting_id,
-        )
-        if meeting is None or meeting.created_by_user_id != principal.user_id:
-            raise ProblemDetail(status=404, code="meeting_not_found", title="Meeting not found")
+    meeting = await _load_processing_meeting(
+        db,
+        workspace_id=tenant_scope.workspace_id,
+        meeting_id=meeting_id,
+    )
+    if meeting is None or meeting.created_by_user_id != principal.user_id:
+        raise ProblemDetail(status=404, code="meeting_not_found", title="Meeting not found")
     check = payload or ProcessingCheckRequest()
     if (
         (check.media_revision_id is not None and check.media_revision_id != current.media_revision_id)

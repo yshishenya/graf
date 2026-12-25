@@ -9403,15 +9403,24 @@ html[data-theme="light"] .app-shell[data-active-nav="settings"] .cabinet-sidebar
   border-radius: 6px;
   font-size: 13px;
   background-color: var(--bg);
-  border: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
+  border-width: 1px;
+  border-style: solid;
   color: var(--text);
   padding-inline: 11px;
+}
+/* A focused field keeps the shared focus contour. */
+:is(.settings-page, .calendar-settings) :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  select,
+  textarea
+):not(:is(input, textarea):focus) {
+  border-color: color-mix(in srgb, var(--line) 42%, transparent);
 }
 :is(.settings-page, .calendar-settings) :is(
   input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
   select,
   textarea
-):hover:not(:disabled) {
+):hover:not(:disabled):not(:is(input, textarea):focus) {
   border-color: var(--line);
 }
 :is(.settings-page, .calendar-settings) .button,

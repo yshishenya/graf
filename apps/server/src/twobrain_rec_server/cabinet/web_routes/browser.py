@@ -266,6 +266,22 @@ async def share_invitation_continuation(
             encryption_key=key_file.read_bytes().strip(),
         )
         if raw_token is None:
+            # Signing in already claims invitations for the verified address (#8480),
+            # so the same person has nothing left to confirm and just opens the meeting.
+            claimed_meeting_id = await session.scalar(select(MeetingShareInvitation.meeting_id).where(
+                MeetingShareInvitation.workspace_id == workspace_id,
+                MeetingShareInvitation.continuation_nonce == state,
+                MeetingShareInvitation.continuation_used_at.is_(None),
+                MeetingShareInvitation.grant_token_ciphertext.is_(None),  # explicit accept spends the link
+                MeetingShareInvitation.continuation_expires_at > datetime.now(UTC),
+                MeetingShareInvitation.status == "accepted",
+                MeetingShareInvitation.resolved_user_id == principal.user_id))
+            if claimed_meeting_id is not None:
+                return RedirectResponse(
+                    f"/shared-meetings/{claimed_meeting_id}?workspace_id={workspace_id}",
+                    status_code=303,
+                    headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
+                )
             raise ProblemDetail(
                 status=404, code="invitation_not_found", title="Invitation not found"
             )

@@ -106,6 +106,14 @@ SUMMARY_TYPE_CATALOG_VERSION = "graf-summary-types-v1"
 SUMMARY_TYPE_LOCALE = "ru-RU"
 
 
+async def _authorized_full_meeting(db: AsyncSession, **lookup):
+    """Summary types expose any format with transcript references, not just the shared one."""
+    meeting, decision = await _authorized_meeting(db, **lookup)
+    if not decision.can_view_full_meeting:
+        raise ProblemDetail(status=404, code="meeting_not_found", title="Meeting not found")
+    return meeting, decision
+
+
 @router.get(
     "/cabinet/meetings/{meeting_id}/summary-types",
     response_model=SummaryTypeCatalogResponse,
@@ -122,7 +130,7 @@ async def list_meeting_summary_types_route(
         raise ProblemDetail(
             status=503, code="cabinet_store_unavailable", title="Cabinet store unavailable"
         )
-    meeting, _decision = await _authorized_meeting(
+    meeting, _decision = await _authorized_full_meeting(
         db,
         workspace_id=tenant_scope.workspace_id,
         meeting_id=meeting_id,
@@ -159,7 +167,7 @@ async def get_meeting_summary_type_route(
         raise ProblemDetail(
             status=503, code="cabinet_store_unavailable", title="Cabinet store unavailable"
         )
-    meeting, _decision = await _authorized_meeting(
+    meeting, _decision = await _authorized_full_meeting(
         db,
         workspace_id=tenant_scope.workspace_id,
         meeting_id=meeting_id,
@@ -203,7 +211,7 @@ async def ensure_meeting_summary_type_route(
         raise ProblemDetail(
             status=503, code="cabinet_store_unavailable", title="Cabinet store unavailable"
         )
-    meeting, decision = await _authorized_meeting(
+    meeting, decision = await _authorized_full_meeting(
         db,
         workspace_id=tenant_scope.workspace_id,
         meeting_id=meeting_id,
@@ -380,7 +388,7 @@ async def refresh_meeting_summary_type_route(
         raise ProblemDetail(
             status=503, code="cabinet_store_unavailable", title="Cabinet store unavailable"
         )
-    meeting, decision = await _authorized_meeting(
+    meeting, decision = await _authorized_full_meeting(
         db,
         workspace_id=tenant_scope.workspace_id,
         meeting_id=meeting_id,
