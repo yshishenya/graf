@@ -29,6 +29,11 @@ AUTH_RATE_LIMITS: dict[str, tuple[int, int]] = {
     "billing_status_refresh": (30, 15 * 60),
     "billing_promo_action": (20, 15 * 60),
     "billing_referral_issue": (5, 60 * 60),
+    "agent_register_ip": (5, 60),
+    "agent_tool_connection": (60, 60),
+    "agent_authorize_ip": (30, 60),
+    "agent_token_ip": (60, 60),
+    "agent_revoke_ip": (30, 60),
 }
 
 

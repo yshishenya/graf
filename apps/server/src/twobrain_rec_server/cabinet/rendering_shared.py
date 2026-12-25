@@ -200,6 +200,7 @@ UI_TEXT: dict[str, str] = {
     "pending": "ожидает",
     "Outside GRAF control after delivery": "Вне контроля GRAF после передачи",
     "Delivered copies are outside GRAF control": "Переданные копии находятся вне контроля GRAF",
+    "Delivered copies are outside GRAF control, including texts read by AI agents": "Переданные копии, в том числе тексты, прочитанные ИИ-агентами, находятся вне контроля GRAF",
     "Planned; this does not promise deletion outside GRAF control.": "Запланировано; это не обещает удаление вне контроля GRAF.",
     "policy blocked": "по политике",
     "policy_blocked": "по политике",

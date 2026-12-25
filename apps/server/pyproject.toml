@@ -25,6 +25,7 @@ dependencies = [
     "python-multipart>=0.0.20,<1",
     "sqlalchemy[asyncio]>=2.0,<3",
     "langfuse==4.15.1",
+    "mcp>=2,<3",
     "opentelemetry-sdk==1.44.0",
     "temporalio[opentelemetry]==1.30.0",
     "uvicorn[standard]>=0.34,<1",
