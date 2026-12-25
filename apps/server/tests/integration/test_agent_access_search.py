@@ -92,3 +92,33 @@ def test_replaced_processing_is_not_searched(graf) -> None:
         {"id": meeting},
     )
     assert _search(graf, token, "аквариум") == []
+
+
+def test_points_at_the_turn_that_was_found(graf) -> None:
+    """One recognized segment with two speakers is two turns, each with its own time."""
+    meeting = seed_meeting(graf, title="Двое", turns=["Добрый день обсудим кабачки"])
+    graf.sql(
+        "insert into diarization_segments (id, workspace_id, meeting_id, processing_result_id, "
+        "sequence, start_seconds, end_seconds, text, source_role, speaker_label) "
+        "select gen_random_uuid(), workspace_id, meeting_id, processing_result_id, 1, 5, 10, "
+        "'обсудим кабачки', source_role, 'Speaker 2' from diarization_segments "
+        "where meeting_id = :id",
+        {"id": meeting},
+    )
+    graf.sql(
+        "update diarization_segments set end_seconds = 5, text = 'Добрый день' "
+        "where meeting_id = :id and sequence = 0",
+        {"id": meeting},
+    )
+    graf.sql(
+        "update processing_results set diarization_segment_count = 2 where meeting_id = :id",
+        {"id": meeting},
+    )
+    token = connect(graf)[1]["access_token"]
+    ok, transcript = call(graf, token, "graf_get_transcript", meeting_id=str(meeting))
+    assert ok, transcript
+    assert [turn["start_ms"] for turn in transcript["turns"]] == [0, 5_000]
+
+    [hit] = _search(graf, token, "кабачки")
+    assert hit["start_ms"] == 5_000
+    assert "кабачки" in hit["snippet"] and "Добрый" not in hit["snippet"]

@@ -256,7 +256,7 @@ def register_tools(server: MCPServer, app: FastAPI) -> None:
     async def _materials(agent: AgentReader, item: Readable) -> dict[str, str]:
         summaries = await agent.summaries(item)
         return {
-            "summary": material_state(bool(summaries), item.meeting, full=item.full),
+            "summary": await agent.summary_state(item, bool(summaries)),
             "transcript": material_state(
                 await agent.has_transcript(item), item.meeting, full=item.full
             ),
@@ -317,7 +317,7 @@ def register_tools(server: MCPServer, app: FastAPI) -> None:
                 if not summaries:
                     raise ToolError("NOT_FOUND")
             if not summaries:
-                return {**answer, "state": material_state(False, item.meeting, full=item.full)}
+                return {**answer, "state": await agent.summary_state(item, False)}
             chosen = summaries[0]
             text = summary_text(chosen.sections, chosen.protocol)
             revision = _revision(text)
@@ -416,7 +416,7 @@ def register_tools(server: MCPServer, app: FastAPI) -> None:
             async with agent.open(meeting_id) as item:
                 if item is None:
                     continue
-                shown = (await confirmed(agent, item, found))[:3]
+                shown = (await confirmed(agent, item, found, wanted))[:3]
                 if not shown:
                     continue
                 card = shown[0].card

@@ -166,17 +166,30 @@ def upgrade() -> None:
     _policy("agent_secrets", "owner", "all", _USER)
     _policy("agent_secrets", "lookup", "select", f"{_LOOKUP} and token_hash = {_KEY}")
     # A membership that ends takes its agents along, whichever code or operator ends it,
-    # so that restoring the membership revives nothing. Row security still applies: the
-    # member themselves, account merge and maintenance can reach the rows.
+    # so that restoring the membership revives nothing. Whoever ends it may not see the
+    # member's connections, so the trigger names the member for the length of its update,
+    # and only a trigger may use that name, only to revoke.
+    ended = (
+        "pg_trigger_depth() > 0 and workspace_id::text || ':' || user_id::text = "
+        "public.rec_setting('app.agent_ended_membership')"
+    )
+    _policy("agent_connections", "membership_end_read", "select", ended)
+    op.execute(
+        "create policy agent_connections_membership_end on agent_connections for update "
+        f"using ({ended}) with check ({ended} and revoked_at is not null)"
+    )
     op.execute(
         """
         create function public.agent_access_end_membership() returns trigger
         language plpgsql as $$
         begin
+          perform set_config('app.agent_ended_membership',
+                             old.workspace_id::text || ':' || old.user_id::text, true);
           update agent_connections
              set revoked_at = now(), revoke_reason = 'membership_ended'
            where workspace_id = old.workspace_id and user_id = old.user_id
              and revoked_at is null;
+          perform set_config('app.agent_ended_membership', '', true);
           return null;
         end $$
         """

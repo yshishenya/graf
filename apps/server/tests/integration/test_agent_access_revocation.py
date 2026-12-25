@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import text
 
 from tests.fixtures.agent_access import connect, mcp_status
 from twobrain_rec_server.auth.account_closure import finalize_account_close
@@ -19,7 +20,11 @@ from twobrain_rec_server.auth.dependencies import AUTH_SESSION_COOKIE_NAME
 from twobrain_rec_server.cli import agent_access as cli
 from twobrain_rec_server.config import Settings
 from twobrain_rec_server.db.session import create_engine, create_sessionmaker
-from twobrain_rec_server.db.tenant_context import MaintenanceTenantContext, apply_tenant_context
+from twobrain_rec_server.db.tenant_context import (
+    MaintenanceTenantContext,
+    TenantDatabaseContext,
+    apply_tenant_context,
+)
 
 pytest_plugins = (
     "tests.integration.test_rls_postgres_policies",
@@ -40,6 +45,31 @@ def _reasons(graf) -> list[str | None]:
         {"user": graf.ids["user_a"]},
     )
     return [row[0] for row in rows]
+
+
+def _as_someone_else(graf, statement: str, values: dict, *, ended: str | None = None) -> int:
+    """One statement as the runtime role, in the request context of another user."""
+
+    async def run() -> int:
+        async with graf.sessionmaker() as db:
+            await apply_tenant_context(
+                db,
+                TenantDatabaseContext(
+                    organization_id=graf.ids["org_a"],
+                    workspace_id=graf.ids["workspace_a"],
+                    user_id=uuid4(),
+                ),
+            )
+            if ended:
+                await db.execute(
+                    text("select set_config('app.agent_ended_membership', :ended, true)"),
+                    {"ended": ended},
+                )
+            result = await db.execute(text(statement), values)
+            await db.commit()
+            return result.rowcount
+
+    return graf.client.portal.call(run)
 
 
 @pytest.mark.parametrize(
@@ -187,6 +217,56 @@ def test_ending_a_membership_ends_the_agents_for_good(graf, ending: str) -> None
         member,
     )
     assert mcp_status(graf, tokens["access_token"]) == 401
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "update workspace_memberships set status = 'inactive'",
+        "delete from workspace_memberships",
+    ],
+)
+def test_ending_someone_elses_membership_ends_their_agents(
+    graf, migrated_postgres_urls, ending: str
+) -> None:
+    """Whoever ends it works in their own context and cannot see the member's connections.
+    Today no rule lets an administrator change another member, so the test adds one."""
+
+    async def owner_sql(statement: str) -> None:
+        engine = create_engine(Settings(database_url=migrated_postgres_urls.migration_url))
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text(statement))
+        finally:
+            await engine.dispose()
+
+    asyncio.run(
+        owner_sql(
+            "create policy test_admin_changes on workspace_memberships "
+            "using (true) with check (true)"
+        )
+    )
+    try:
+        connect(graf)
+        changed = _as_someone_else(
+            graf,
+            ending + " where workspace_id = :ws and user_id = :user",
+            {"ws": graf.ids["workspace_a"], "user": graf.ids["user_a"]},
+        )
+        assert changed == 1
+        assert _reasons(graf) == ["membership_ended"]
+    finally:
+        asyncio.run(owner_sql("drop policy test_admin_changes on workspace_memberships"))
+
+
+def test_no_one_else_can_touch_connections_directly(graf) -> None:
+    connect(graf)
+    named = f"{graf.ids['workspace_a']}:{graf.ids['user_a']}"
+    revoke = "update agent_connections set revoked_at = now()"
+    assert _as_someone_else(graf, revoke, {}) == 0
+    # Naming the member by hand opens nothing outside the trigger.
+    assert _as_someone_else(graf, revoke, {}, ended=named) == 0
+    assert _reasons(graf) == [None]
 
 
 def test_revoke_all_refuses_a_role_that_cannot_see_everyone(graf, monkeypatch) -> None:

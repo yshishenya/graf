@@ -50,6 +50,7 @@ from twobrain_rec_server.domain.statuses import (
     MediaRevisionStatus,
     ProcessingAvailabilityStatus,
 )
+from twobrain_rec_server.outcomes.progress import summary_progress
 from twobrain_rec_server.outcomes.service import load_egress_default_outcome
 from twobrain_rec_server.processing.results import effective_processing_result_query
 
@@ -68,6 +69,7 @@ IN_PROGRESS = frozenset(
     }
 )
 FAILED = frozenset({"failed", "blocked", "blocked_unknown", "failed_retryable", "failed_terminal"})
+WRITING_SUMMARY = frozenset({"queued", "generating", "blocked_dependency"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,6 +333,17 @@ class AgentReader:
                 )
             )
         return summaries
+
+    async def summary_state(self, item: Readable, ready: bool) -> str:
+        """The summary is written after the transcript, so it has its own progress."""
+        if ready or not item.full:
+            return material_state(ready, item.meeting, full=item.full)
+        progress = await summary_progress(
+            item.db, meeting=item.meeting, result=await self.effective_result(item)
+        )
+        if progress in WRITING_SUMMARY:
+            return "pending"
+        return "failed" if progress == "failed" else material_state(False, item.meeting)
 
     async def effective_result(self, item: Readable):
         db, meeting = item.db, item.meeting

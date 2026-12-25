@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from sqlalchemy import bindparam, text
@@ -39,7 +39,10 @@ def _matches_sql(source: str, line: str, columns: str, where: str):
 
 
 SPOKEN = _matches_sql(
-    "transcript_segments", "text", "meeting_id, processing_result_id, start_seconds", "true"
+    "transcript_segments",
+    "text",
+    "meeting_id, processing_result_id, start_seconds, end_seconds",
+    "true",
 )
 ITEMS = _matches_sql(
     "meeting_outcome_items", "text", "meeting_id, outcome_set_id", "state = 'available'"
@@ -53,12 +56,13 @@ PROTOCOL = _matches_sql(
     "protocol_json is not null and lifecycle_state = 'active'",
 )
 
-# Summary-only access: the text is the one already narrowed for this recipient.
+# Lines already read through the access rules: a narrowed summary or confirmed turns.
 TEXT_MATCHES = text(
     """
     select ts_headline('russian', line, websearch_to_tsquery('russian', :query), :headline),
-           ts_rank(to_tsvector('russian', line), websearch_to_tsquery('russian', :query))
-    from unnest(cast(:lines as text[])) line
+           ts_rank(to_tsvector('russian', line), websearch_to_tsquery('russian', :query)),
+           number
+    from unnest(cast(:lines as text[])) with ordinality as lines(line, number)
     where to_tsvector('russian', line) @@ websearch_to_tsquery('russian', :query)
     """
 )
@@ -72,6 +76,7 @@ class Match:
     start_ms: int | None
     snippet: str
     rank: float
+    end_ms: int | None = None
 
 
 def _strings(value: object) -> list[str]:
@@ -92,6 +97,7 @@ async def _database_matches(db: AsyncSession, cards: dict[UUID, Card], query: st
             int(row.start_seconds * 1000),
             row.snippet,
             row.rank,
+            int(row.end_seconds * 1000),
         )
         for row in await db.execute(SPOKEN, values)
     ]
@@ -130,13 +136,48 @@ async def candidates(agent: AgentReader, cards: list[Card], query: str) -> list[
     return sorted(matches, key=lambda match: match.rank, reverse=True)
 
 
-async def confirmed(agent: AgentReader, item: Readable, matches: list[Match]) -> list[Match]:
+async def _at_turns(
+    db: AsyncSession, matches: list[Match], turns: list[dict], query: str
+) -> list[Match]:
+    """A recognized segment can hold several turns: point at the one with the words, so
+    the time and the snippet agree with what `graf_get_transcript` returns."""
+    rows = await db.execute(
+        TEXT_MATCHES,
+        {"lines": [turn["text"] for turn in turns], "query": query, "headline": HEADLINE},
+    )
+    found = {number - 1: (rank, snippet) for snippet, rank, number in rows}
+    placed: dict[object, Match] = {}
+    for match in matches:
+        if match.kind != "transcript":
+            placed[match] = match
+            continue
+        inside = [
+            index
+            for index in found
+            if turns[index]["start_ms"] < match.end_ms and turns[index]["end_ms"] > match.start_ms
+        ]
+        # Every turn with the words is a hit: people talk over each other.
+        for index in sorted(inside, key=lambda index: found[index][0], reverse=True):
+            placed.setdefault(
+                index, replace(match, start_ms=turns[index]["start_ms"], snippet=found[index][1])
+            )
+        # No single turn holds all the words: the segment's own time and text stay.
+        if not inside:
+            placed.setdefault((match.start_ms, match.snippet), match)
+    return list(placed.values())
+
+
+async def confirmed(
+    agent: AgentReader, item: Readable, matches: list[Match], query: str
+) -> list[Match]:
     """Drop matches from replaced processing results and replaced summaries."""
     shown: set[UUID] = set()
+    turns: list[dict] = []
     if any(match.kind == "transcript" for match in matches):
-        result = await agent.effective_result(item) if await agent.has_transcript(item) else None
-        if result is not None:
-            shown.add(result.id)
+        turns = await agent.turns(item) or []
+        if turns:
+            shown.add((await agent.effective_result(item)).id)
     if any(match.kind == "summary" and match.source_id for match in matches):
         shown |= {row.summary_id for row in await agent.summaries(item)}
-    return [match for match in matches if match.source_id is None or match.source_id in shown]
+    kept = [match for match in matches if match.source_id is None or match.source_id in shown]
+    return await _at_turns(item.db, kept, turns, query) if turns else kept

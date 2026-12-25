@@ -311,3 +311,42 @@ def test_parallel_calls_wait_their_turn_instead_of_stalling(graf) -> None:
     with ThreadPoolExecutor(30) as pool:
         answers = list(pool.map(lambda _: call(graf, token, "graf_list_meetings"), range(30)))
     assert [answer for ok, answer in answers if not ok] == []
+
+
+@pytest.mark.parametrize(
+    ("status", "state"),
+    [
+        ("queued", "pending"),
+        ("generating", "pending"),
+        ("blocked_dependency", "pending"),
+        ("failed", "failed"),
+    ],
+)
+def test_summary_state_follows_summary_generation(graf, status: str, state: str) -> None:
+    """A ready transcript says nothing about the summary still being written."""
+    meeting = seed_meeting(graf, title="Без итогов", turns=["Начнём."], summary=None)
+    graf.sql(
+        "insert into meeting_summary_slots (id, workspace_id, meeting_id, template_key, "
+        "is_meeting_default, default_resolution_source, default_resolution_version, "
+        "default_resolved_at, state_version) select gen_random_uuid(), workspace_id, id, "
+        "'graf-auto-v1', true, 'explicit_meeting', 'test', now(), 1 from meetings where id = :id",
+        {"id": meeting},
+    )
+    graf.sql(
+        "insert into meeting_outcome_generation_attempts (id, workspace_id, meeting_id, "
+        "media_revision_id, processing_result_id, status, provider_kind, generator_version, "
+        "metadata_json, request_intent, template_key, source_result_hash, state_version, "
+        "created_at, updated_at) select gen_random_uuid(), workspace_id, meeting_id, "
+        "media_revision_id, id, :status, 'test', 'test', '{}', 'automatic_baseline', "
+        "'graf-auto-v1', source_result_hash, 1, now(), now() from processing_results "
+        "where meeting_id = :id",
+        {"id": meeting, "status": status},
+    )
+    token = connect(graf)[1]["access_token"]
+
+    ok, summary = call(graf, token, "graf_get_summary", meeting_id=str(meeting))
+    assert ok, summary
+    assert summary["state"] == state
+    ok, detail = call(graf, token, "graf_get_meeting", meeting_id=str(meeting))
+    assert ok, detail
+    assert detail["materials"] == {"summary": state, "transcript": "ready"}
