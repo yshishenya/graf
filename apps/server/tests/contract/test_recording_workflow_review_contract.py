@@ -45,7 +45,7 @@ def test_browser_and_embedded_share_the_two_tab_meeting_workspace(client) -> Non
         response = client.get(share_url, headers=auth_headers())
         assert response.status_code == 200
         assert 'data-share-dialog' in response.text
-        assert 'data-share-recipient-input' in response.text
+        assert 'data-sharing-person' in response.text
 
 
 def test_meeting_player_is_outside_switchable_content_and_truth_stays_contextual(client) -> None:
