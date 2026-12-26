@@ -203,12 +203,17 @@ def _github_ids(
             pages = []
             for candidate in sorted({int(value) for value in candidates if int(value) > 0}):
                 marker = f"{candidate:03d}"
+                # GitHub search requires an explicit issue/PR kind (HTTP 422 otherwise).
                 for query in (
-                    f'repo:{repo} in:title "[{marker}]"',
-                    f'repo:{repo} label:"feature:{marker}"',
-                    f'repo:{repo} in:body "Feature ID: F{marker}"',
-                    f'repo:{repo} in:body "Feature ID: {marker}"',
-                    f'repo:{repo} in:body "feature_id: {marker}"',
+                    f'repo:{repo} {kind} {marker_query}'
+                    for marker_query in (
+                        f'in:title "[{marker}]"',
+                        f'label:"feature:{marker}"',
+                        f'in:body "Feature ID: F{marker}"',
+                        f'in:body "Feature ID: {marker}"',
+                        f'in:body "feature_id: {marker}"',
+                    )
+                    for kind in ("is:issue", "is:pull-request")
                 ):
                     proc = subprocess.run(
                         ["gh", "api", "-X", "GET", "search/issues", "-f", f"q={query}", "-f", "per_page=100"],
