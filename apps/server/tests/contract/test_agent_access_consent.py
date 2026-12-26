@@ -9,6 +9,7 @@ import pytest
 from tests.fixtures.agent_access import (
     BASE,
     authorize,
+    connect,
     exchange,
     mcp_status,
     query,
@@ -89,6 +90,28 @@ def test_allow_connects_and_the_list_revokes(graf) -> None:
     assert mcp_status(graf, tokens["access_token"]) == 401
     assert graf.client.post(revoke, data=token).status_code == 404
     assert "Test agent" not in graf.client.get("/settings/agents", headers=HTML).text
+
+
+def test_the_app_window_lists_and_revokes_on_the_account_address(graf) -> None:
+    """Released apps let only known settings addresses through, so no new path here."""
+    _, tokens = connect(graf)
+    _sign_in(graf)
+    href = "/desktop/settings/account?section=agents"
+    assert f'href="{href}"' in graf.client.get("/desktop/settings/account", headers=HTML).text
+
+    listed = graf.client.get(href, headers=HTML)
+    assert listed.status_code == 200
+    assert "Test agent" in listed.text and f"{BASE}/mcp" in listed.text
+    assert 'href="/desktop/meetings"' in listed.text
+    assert f'action="{href}"' in listed.text
+    data = {"connection_id": _field(listed.text, "connection_id")}
+    assert graf.client.post(href, data=data).status_code == 403
+    data["csrf_token"] = _field(listed.text, "csrf_token")
+    revoked = graf.client.post(href, data=data)
+    assert revoked.status_code == 303
+    assert revoked.headers["location"] == f"{href}&result=revoked"
+    assert mcp_status(graf, tokens["access_token"]) == 401
+    assert "Доступ отключен." in graf.client.get(revoked.headers["location"], headers=HTML).text
 
 
 def test_consent_needs_csrf_an_own_workspace_and_the_cookie(graf) -> None:
