@@ -44,6 +44,7 @@
 #include "Shell/MeetingReminderPresenter.h"
 #include "Shell/CalendarNativeLauncher.h"
 #include "Shell/CalendarMeetingOpener.h"
+#include "Web/AgentConnectorsService.h"
 #include "Web/ExportSavePanel.h"
 #include "Web/NativeSettingsBridge.h"
 #include "Web/WorkspaceZoom.h"
@@ -279,6 +280,7 @@ public:
             cancelPendingSharedActivation(true);
             cancelLocalAudioExport();
             cancelCalendarJoin();
+            cancelAgentConnectorWork(true);
             // Teardown is not drain. A resolver owns only copied config/result,
             // but its std::thread still must be reaped before member destruction.
             if (calendarResolverThread_.joinable()) calendarResolverThread_.join();
@@ -1345,6 +1347,30 @@ private:
         host.setNativeSettingsHandler([this](graf::windows::WebView2Host::NativeSettingsRequest request) {
             return answerNativeSettings(request);
         });
+        {
+            const std::string mcpEndpoint = host.routePolicy().trustedOrigin() + "/mcp";
+            graf::windows::AgentConnectorsService::Hooks connectorHooks;
+            connectorHooks.bringAppToFront = [this, alive = alive_, dispatcher = window_.Content().DispatcherQueue()] {
+                try {
+                    (void)dispatcher.TryEnqueue([this, alive] {
+                        if (!alive->load() || shuttingDown_ || exitRequested_ || !mainWindowHandle_) return;
+                        ShowWindow(mainWindowHandle_, SW_RESTORE);
+                        SetForegroundWindow(mainWindowHandle_);
+                    });
+                } catch (...) {}
+            };
+            agentConnectors_ = std::make_shared<graf::windows::AgentConnectorsService>(
+                mcpEndpoint,
+                "https://claude.ai/directory",
+                "https://chatgpt.com/plugins",
+                std::move(connectorHooks));
+            host.setAgentConnectorsHandler(
+                [this](const graf::windows::NativeSettingsBridge::AgentConnectorRequest& request,
+                       graf::windows::WebView2Host::AgentConnectorsReply reply) {
+                    handleAgentConnectorRequest(request, std::move(reply));
+                },
+                [this] { cancelAgentConnectorWork(false); });
+        }
         host.setRecreateHandler([this] {
             if (shuttingDown_ || exitRequested_) return;
             std::uint32_t index = 0;
@@ -2208,6 +2234,62 @@ private:
         // was just saved; the cabinet page is answered with that same state.
         refreshAutomaticSettings();
         return recordingSettingsAnswer();
+    }
+
+    void cancelAgentConnectorWork(bool joinThread) noexcept {
+        if (agentConnectors_) agentConnectors_->cancelActive();
+        if (joinThread && agentConnectorThread_.joinable()) {
+            try { agentConnectorThread_.join(); } catch (...) {}
+        }
+    }
+
+    void handleAgentConnectorRequest(
+        const graf::windows::NativeSettingsBridge::AgentConnectorRequest& request,
+        graf::windows::WebView2Host::AgentConnectorsReply reply) {
+        using graf::windows::NativeSettingsBridge::AgentConnectorAction;
+        if (!agentConnectors_) {
+            reply(graf::windows::NativeSettingsBridge::agentConnectorsActionReply(
+                "error", "Подключение ИИ-агентов сейчас недоступно."));
+            return;
+        }
+        if (request.action == AgentConnectorAction::cancel) {
+            agentConnectors_->cancelActive();
+            reply(graf::windows::NativeSettingsBridge::agentConnectorsActionReply(
+                "cancelled", "Подключение отменено."));
+            return;
+        }
+        if (request.action == AgentConnectorAction::detect) {
+            try {
+                reply(agentConnectors_->handle(request));
+            } catch (...) {
+                reply(graf::windows::NativeSettingsBridge::agentConnectorsActionReply(
+                    "error", "Не удалось проверить установленные программы."));
+            }
+            return;
+        }
+        if (agentConnectorBusy_->load()) {
+            reply(graf::windows::NativeSettingsBridge::agentConnectorsActionReply(
+                "error", "Другое подключение уже выполняется. Дождитесь завершения или нажмите «Отменить»."));
+            return;
+        }
+        if (agentConnectorThread_.joinable()) {
+            agentConnectorThread_.join();
+        }
+        agentConnectorBusy_->store(true);
+        auto service = agentConnectors_;
+        auto busy = agentConnectorBusy_;
+        agentConnectorThread_ = std::thread([service, busy, request, reply = std::move(reply)]() mutable {
+            std::string body;
+            try {
+                body = service->handle(request);
+            } catch (...) {
+                body = graf::windows::NativeSettingsBridge::agentConnectorsActionReply(
+                    "error", "Не удалось выполнить действие.");
+            }
+            // Clear busy BEFORE posting the reply so an immediate follow-up request from JS never races.
+            busy->store(false);
+            reply(std::move(body));
+        });
     }
 
     const graf::windows::VerifiedTargetIdentity* verifiedTarget(std::string_view targetKey) const {
@@ -4438,6 +4520,9 @@ private:
     HWND mainWindowHandle_ = nullptr;
     std::shared_ptr<std::atomic_bool> permissionDialogOpen_ = std::make_shared<std::atomic_bool>(false);
     std::shared_ptr<std::atomic_bool> quitDialogOpen_ = std::make_shared<std::atomic_bool>(false);
+    std::shared_ptr<graf::windows::AgentConnectorsService> agentConnectors_;
+    std::shared_ptr<std::atomic_bool> agentConnectorBusy_ = std::make_shared<std::atomic_bool>(false);
+    std::thread agentConnectorThread_;
     bool inspectorExpanded_ = false;
     bool attentionExpansionDismissed_ = false;
     bool storageWarningAttention_ = false;

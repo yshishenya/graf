@@ -11,11 +11,19 @@ from mcp.server.transport_security import RequestBodyLimitMiddleware, TransportS
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from twobrain_rec_server.agent_access.oauth import SCOPE, AgentOAuthProvider
+from twobrain_rec_server.agent_access.oauth import (
+    SCOPE,
+    AgentOAuthProvider,
+    allow_stale_cimd_var,
+    request_client_ip_var,
+)
 from twobrain_rec_server.agent_access.tools import DATA_NOTICE, register_tools
-from twobrain_rec_server.auth.rate_limit import enforce_auth_rate_limits
+from twobrain_rec_server.auth.rate_limit import (
+    auth_rate_limit_retry_after,
+    enforce_auth_rate_limits,
+)
 from twobrain_rec_server.cabinet.web_routes import agent_access as agent_access_web
 from twobrain_rec_server.config import Settings
 
@@ -31,17 +39,47 @@ RATE_LIMITED = {
 
 
 class _RateLimited:
-    def __init__(self, inner: ASGIApp, app: FastAPI, action_key: str) -> None:
-        self.inner, self.app, self.action_key = inner, app, action_key
+    def __init__(
+        self,
+        inner: ASGIApp,
+        app: FastAPI,
+        action_key: str,
+        *,
+        allow_stale_cimd: bool = False,
+        failure_action_key: str | None = None,
+    ) -> None:
+        self.inner = inner
+        self.app = app
+        self.action_key = action_key
+        self.allow_stale_cimd = allow_stale_cimd
+        self.failure_action_key = failure_action_key
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        client = Request(scope).client
+        client_ip = client.host if client else "unknown"
+        settings: Settings = self.app.state.settings
         if scope["method"] != "OPTIONS":
-            settings: Settings = self.app.state.settings
-            client = Request(scope).client
+            if self.failure_action_key is not None:
+                fail_retry = await auth_rate_limit_retry_after(
+                    workspace_id=settings.web_login_workspace_id,
+                    action_key=self.failure_action_key,
+                    raw_scope=client_ip,
+                    sessionmaker=self.app.state.db_sessionmaker,
+                    scope_secret=settings.share_identity_hash_secret,
+                )
+                if fail_retry is not None:
+                    response = JSONResponse(
+                        {"error": "temporarily_unavailable"},
+                        status_code=429,
+                        headers={"Retry-After": str(max(1, fail_retry))},
+                    )
+                    await response(scope, receive, send)
+                    return
+
             retry_after = await enforce_auth_rate_limits(
                 None,
                 workspace_id=settings.web_login_workspace_id,
-                scopes=((self.action_key, client.host if client else "unknown"),),
+                scopes=((self.action_key, client_ip),),
                 sessionmaker=self.app.state.db_sessionmaker,
                 scope_secret=settings.share_identity_hash_secret,
             )
@@ -53,7 +91,35 @@ class _RateLimited:
                 )
                 await response(scope, receive, send)
                 return
-        await self.inner(scope, receive, send)
+
+        ip_token = request_client_ip_var.set(client_ip)
+        stale_token = allow_stale_cimd_var.set(self.allow_stale_cimd)
+        status_code = 200
+
+        async def capture_send(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = int(message.get("status", 200))
+            await send(message)
+
+        try:
+            await self.inner(
+                scope,
+                receive,
+                capture_send if self.failure_action_key and scope["method"] != "OPTIONS" else send,
+            )
+        finally:
+            allow_stale_cimd_var.reset(stale_token)
+            request_client_ip_var.reset(ip_token)
+
+        if self.failure_action_key and scope["method"] != "OPTIONS" and status_code >= 400:
+            await enforce_auth_rate_limits(
+                None,
+                workspace_id=settings.web_login_workspace_id,
+                scopes=((self.failure_action_key, client_ip),),
+                sessionmaker=self.app.state.db_sessionmaker,
+                scope_secret=settings.share_identity_hash_secret,
+            )
 
 
 def mount_agent_access(app: FastAPI, settings: Settings) -> MCPServer | None:
@@ -63,7 +129,25 @@ def mount_agent_access(app: FastAPI, settings: Settings) -> MCPServer | None:
     if settings.public_base_url is None or settings.web_login_workspace_id is None:
         raise RuntimeError("agent access requires public_base_url and web_login_workspace_id")
     base = str(settings.public_base_url).rstrip("/")
-    provider = AgentOAuthProvider(app.state.db_sessionmaker, base)
+
+    async def cimd_rate_limiter(client_ip: str, target_host: str) -> bool:
+        retry_after = await enforce_auth_rate_limits(
+            None,
+            workspace_id=settings.web_login_workspace_id,
+            scopes=(
+                ("agent_cimd_fetch_ip", client_ip),
+                ("agent_cimd_fetch_host", target_host),
+            ),
+            sessionmaker=app.state.db_sessionmaker,
+            scope_secret=settings.share_identity_hash_secret,
+        )
+        return retry_after is None
+
+    provider = AgentOAuthProvider(
+        app.state.db_sessionmaker,
+        base,
+        cimd_rate_limiter=cimd_rate_limiter,
+    )
     registration = ClientRegistrationOptions(
         enabled=True, valid_scopes=[SCOPE], default_scopes=[SCOPE]
     )
@@ -98,6 +182,7 @@ def mount_agent_access(app: FastAPI, settings: Settings) -> MCPServer | None:
     metadata = build_metadata(auth.issuer_url, None, registration, revocation)
     metadata.token_endpoint_auth_methods_supported = ["none"]
     metadata.revocation_endpoint_auth_methods_supported = ["none"]
+    metadata.client_id_metadata_document_supported = True
     app.router.routes.append(
         Route(
             METADATA_PATH,
@@ -112,7 +197,13 @@ def mount_agent_access(app: FastAPI, settings: Settings) -> MCPServer | None:
         if route.path == "/register":
             endpoint = RequestBodyLimitMiddleware(endpoint, REGISTRATION_BODY_LIMIT)
         if route.path in RATE_LIMITED:
-            endpoint = _RateLimited(endpoint, app, RATE_LIMITED[route.path])
+            endpoint = _RateLimited(
+                endpoint,
+                app,
+                RATE_LIMITED[route.path],
+                allow_stale_cimd=route.path in ("/token", "/revoke"),
+                failure_action_key="agent_token_fail_ip" if route.path == "/token" else None,
+            )
         app.router.routes.append(Route(route.path, endpoint=endpoint))
     app.state.agent_oauth = provider
     app.include_router(agent_access_web.router)

@@ -110,6 +110,7 @@ set(GRAF_WINDOWS_TESTS
     "Tests/GrafWindowsContractTests/DesktopDeletionProtocolTests.cpp"
     "Tests/GrafWindowsContractTests/RecordingDeletionBridgeTests.cpp"
     "Tests/GrafWindowsContractTests/NativeSettingsBridgeTests.cpp"
+    "Tests/GrafWindowsContractTests/AgentConnectorsServiceTests.cpp"
     "Tests/GrafWindowsContractTests/ProductAttributionHandoffTests.cpp"
     "Tests/GrafWindowsContractTests/AutomaticRecordingPromptTests.cpp"
     "Tests/GrafWindowsPackageTests/NativeRecordingOfflineWebViewTests.cpp"

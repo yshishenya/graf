@@ -32,14 +32,21 @@ Lane: **high-risk-product**. Gate: тесты из [quickstart.md](quickstart.md
 ```text
 apps/server/src/twobrain_rec_server/
   agent_access/            # новое; имя не пересекается с пакетом SDK `mcp`
-    oauth.py               # реализация OAuthAuthorizationServerProvider на БД
+    cimd.py                # SSRF-безопасная валидация и загрузка CIMD (IP-pinned HTTPS)
+    providers.py           # расширяемый декларативный реестр 8 провайдеров + «Другая программа»
+    oauth.py               # реализация OAuthAuthorizationServerProvider на БД (CIMD + DCR fallback)
     access.py              # какие встречи и материалы доступны подключению
-    tools.py               # MCP-инструменты
+    tools.py               # MCP-инструменты с ToolAnnotations и настраиваемым пулом
     app.py                 # сборка и подключение к FastAPI
-  cabinet/web_routes/agent_access.py   # согласие, список, отзыв
+  cabinet/web_routes/agent_access.py   # согласие, /settings/agents, /desktop/settings/agents, status, revoke
   cabinet/templates/cabinet/agent_access/
+  public/templates/public/mcp_help.html # публичная страница /help/mcp
   db/models/agent_access.py
-  db/migrations/versions/0123_agent_access.py   # номер уточнить перед слиянием
+  db/migrations/versions/0123_agent_access.py
+  db/migrations/versions/0125_agent_access_cimd.py
+apps/macos/RecApp/Sources/Cabinet/EmbeddedCabinetAgentConnectorsBridge.swift
+apps/windows/RecApp/Web/AgentConnectorsService.h|.cpp
+apps/mcp-plugin/           # исходники единого публичного репозитория yshishenya/graf-mcp-plugin
 ```
 
 ## Key design
@@ -62,9 +69,9 @@ apps/server/src/twobrain_rec_server/
 
 Из независимой проверки безопасности (24.12.2026); в коде ветки это не решается.
 
-- Обязательное условие включения: сервер должен видеть настоящие адреса клиентов (`FORWARDED_ALLOW_IPS` для шлюза nginx). Иначе ограничения по адресу на регистрацию и выдачу ключей становятся общими для всех, и один посторонний может закрыть подключение всем.- Даже с верными адресами облачные ИИ-сервисы с общими исходящими адресами делят эти ограничения между собой: следить за ответами 429.
-- `cleanup` никто не запускает по расписанию: записи о регистрациях только накапливаются.
-- Два пользователя вместе могут занять все 8 мест для вызовов агентов: другим агентам придётся ждать, веб-приложение это не задевает.
+- Обязательное условие включения: сервер должен видеть настоящие адреса клиентов (`FORWARDED_ALLOW_IPS` для шлюза nginx). Иначе ограничения по адресу на регистрацию и выдачу ключей становятся общими для всех, и один посторонний может закрыть подключение всем. Лимит `/token` поднят до 300/мин с отдельным failure-bucket 30/мин для защиты от перебора при общих облачных NAT Anthropic/OpenAI.
+- Очистка `cleanup` ставится на сервере идемпотентным скриптом `infra/scripts/install-agent-access-cleanup-timer.sh` (systemd timer, без скрытия stderr).
+- Лимит одновременных вызовов инструментов настроен через `TWOBRAIN_AGENT_ACCESS_CALLS_AT_ONCE` (по умолчанию 16) и `TWOBRAIN_AGENT_ACCESS_CALLS_PER_USER` (по умолчанию 4).
 - Принятые риски низкой важности: `/authorize` перенаправляет на зарегистрированный программой адрес с ошибкой ещё до входа (RFC 6749 это допускает, RFC 9700 §4.11.2 советует перенаправлять автоматически только на доверенные адреса; поведение задаёт библиотека MCP); запросы к `/mcp` с выдуманным ключом доходят до базы без ограничения частоты.
 
 ## Phases

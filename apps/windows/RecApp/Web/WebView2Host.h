@@ -140,6 +140,10 @@ public:
     // Answers one request with the JSON body the page validates. An empty answer
     // is a refusal and reaches the page as such.
     using NativeSettingsHandler = std::function<std::string(const NativeSettingsRequest&)>;
+    using AgentConnectorsReply = std::function<void(std::string)>;
+    using AgentConnectorsHandler = std::function<void(
+        const NativeSettingsBridge::AgentConnectorRequest&, AgentConnectorsReply)>;
+    using AgentConnectorsCancelHandler = std::function<void()>;
 
     // A deletion the cabinet asked for, together with the document that asked. The
     // answer is only delivered to the page it came from, so a slow deletion cannot
@@ -222,6 +226,8 @@ public:
     // they belong to. Without a handler nothing is installed at all, so a page
     // never asks a question this app cannot answer.
     void setNativeSettingsHandler(NativeSettingsHandler handler);
+    void setAgentConnectorsHandler(AgentConnectorsHandler handler,
+                                   AgentConnectorsCancelHandler cancelHandler = {});
     // Called when the app's own settings change while the cabinet is open, so the
     // page shows the state that is actually stored. macOS does the same from its
     // settings notifications.
@@ -447,9 +453,12 @@ private:
     std::function<void()> nativeApplyZoom_;
     WorkspaceZoomPreference workspaceZoom_;
     NativeSettingsHandler nativeSettingsHandler_;
+    AgentConnectorsHandler agentConnectorsHandler_;
+    AgentConnectorsCancelHandler agentConnectorsCancelHandler_;
     // The value the page had to echo back. Rotated with every document that may
     // use the bridge, so a request from an older page is not answered.
     std::string nativeSettingsNonce_;
+    void cancelAgentConnectors() noexcept;
     // The nonce of the document on screen, kept so an answer carries the same
     // envelope the page was handed when it loaded.
     std::string documentNonce_;

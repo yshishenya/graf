@@ -1,4 +1,4 @@
-"""AI agent access: public OAuth clients, connections and hashed secrets."""
+"""AI agent access: public OAuth clients (CIMD and DCR), connections and hashed secrets."""
 
 from datetime import datetime
 from uuid import UUID, uuid4
@@ -11,13 +11,20 @@ from twobrain_rec_server.db.base import Base
 
 
 class AgentOAuthClient(Base):
-    """A self-registered program. Public: it never has a client secret."""
+    """A public OAuth client registered via CIMD URL metadata or DCR. Never has a client secret."""
 
     __tablename__ = "agent_oauth_clients"
+    __table_args__ = (
+        CheckConstraint("char_length(client_id) between 1 and 2000", name="client_id_len"),
+        CheckConstraint("client_kind in ('dcr', 'cimd')", name="client_kind"),
+    )
 
-    client_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    client_kind: Mapped[str] = mapped_column(String(16), nullable=False, server_default="dcr")
     client_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    verified_host: Mapped[str | None] = mapped_column(Text)
     redirect_uris: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    metadata_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -28,7 +35,7 @@ class AgentAuthorizationRequest(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     client_id: Mapped[str] = mapped_column(
-        ForeignKey("agent_oauth_clients.client_id", ondelete="CASCADE"), nullable=False
+        Text, ForeignKey("agent_oauth_clients.client_id", ondelete="CASCADE"), nullable=False
     )
     redirect_uri: Mapped[str] = mapped_column(Text, nullable=False)
     redirect_uri_provided_explicitly: Mapped[bool] = mapped_column(nullable=False)
@@ -52,9 +59,10 @@ class AgentConnection(Base):
         ForeignKey("user_identities.id"), nullable=False, index=True
     )
     client_id: Mapped[str] = mapped_column(
-        ForeignKey("agent_oauth_clients.client_id"), nullable=False
+        Text, ForeignKey("agent_oauth_clients.client_id"), nullable=False
     )
     client_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    verified_host: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -77,7 +85,7 @@ class AgentSecret(Base):
     organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), nullable=False)
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"), nullable=False)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("user_identities.id"), nullable=False)
-    client_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    client_id: Mapped[str] = mapped_column(Text, nullable=False)
     scopes: Mapped[str] = mapped_column(String(200), nullable=False)
     resource: Mapped[str] = mapped_column(Text, nullable=False)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

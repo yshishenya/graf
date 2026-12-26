@@ -11,8 +11,8 @@ ExecStart=/usr/bin/flock --timeout 600 /opt/projects/2brain-rec/.git/twobrain-re
 TimeoutStartSec=15min
 NoNewPrivileges=true
 ProtectSystem=strict
+ReadWritePaths=/opt/projects/2brain-rec/.git
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
-# The CLI emits counts only. Keep raw database errors out of the journal.
-StandardError=null
+# The CLI catches database exceptions and emits only safe error class names on stderr.

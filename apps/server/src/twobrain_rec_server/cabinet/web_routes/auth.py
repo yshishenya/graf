@@ -64,6 +64,7 @@ from twobrain_rec_server.cabinet.web_routes.auth_email_flow import (
     _set_browser_auth_cookie,
     _set_email_auth_browser_cookie,
     _should_echo_email_code,
+    review_demo_code_active,
 )
 from twobrain_rec_server.cabinet.web_routes.support import (
     LoginDbDependency,
@@ -385,7 +386,8 @@ async def browser_email_login_start(
             invitation_flow=invitation_flow,
             email_value=normalized_email,
         )
-    code = _issue_email_login_code(request.app.state.settings)
+    use_review_demo = review_demo_code_active(request.app.state.settings, normalized_email)
+    code = None if use_review_demo else _issue_email_login_code(request.app.state.settings)
     browser_nonce = _issue_email_auth_browser_nonce()
     ttl_seconds = request.app.state.settings.auth_callback_state_ttl_seconds
     state = await _create_email_login_state(
@@ -397,9 +399,10 @@ async def browser_email_login_start(
         ttl_seconds=ttl_seconds,
         browser_nonce=browser_nonce,
         secret=request.app.state.web_csrf_secret,
+        review_demo=use_review_demo,
     )
-    dev_code = code if _should_echo_email_code(request) else None
-    if dev_code is None:
+    dev_code = code if (code is not None and _should_echo_email_code(request)) else None
+    if dev_code is None and not use_review_demo:
         try:
             await email_delivery.send_email_login_code(
                 settings=request.app.state.settings,

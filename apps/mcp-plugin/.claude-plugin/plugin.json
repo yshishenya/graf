@@ -1,0 +1,20 @@
+{
+  "name": "graf",
+  "version": "1.0.0",
+  "description": "Read-only access to your GRAF meeting summaries, transcripts, and full-text search via OAuth MCP.",
+  "author": {
+    "name": "GRAF",
+    "url": "https://rec.2brain.pro"
+  },
+  "homepage": "https://rec.2brain.pro/help/mcp",
+  "privacyPolicyUrl": "https://rec.2brain.pro/privacy#privacy-ai-agents",
+  "repository": "https://github.com/yshishenya/graf-mcp-plugin",
+  "license": "MIT",
+  "keywords": [
+    "graf",
+    "meetings",
+    "transcripts",
+    "summaries",
+    "mcp"
+  ]
+}

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -1679,13 +1680,22 @@ class SettingsCategoryView:
     icon: str
 
 
+agent_access_nav_enabled_var: ContextVar[bool] = ContextVar(
+    "graf_agent_access_nav_enabled", default=False
+)
+
+
 def settings_category_navigation(
     *,
     embedded: bool = False,
     active: str = "overview",
+    include_agents: bool | None = None,
 ) -> tuple[SettingsCategoryView, ...]:
     base = "/desktop/settings" if embedded else "/settings"
-    definitions = (
+    show_agents = (
+        agent_access_nav_enabled_var.get() if include_agents is None else include_agents
+    )
+    definitions: list[tuple[str, str, str, str, str, str, str]] = [
         ("account", "Аккаунт", "Профиль, интерфейс и безопасность.", "Личная настройка", "/account", "Личное", "settings"),
         ("referrals", "Пригласить друзей", "Ссылка для друзей и бонусные дни.", "Личная настройка", "/referrals", "Личное", "bookmark"),
         ("billing", "Тариф и оплата", "Тариф, хранилище и платежи.", "В этом пространстве", "/billing", "Рабочее пространство", "activity"),
@@ -1693,9 +1703,15 @@ def settings_category_navigation(
         ("recording", "Запись", "Правила автозаписи встреч.", "На этом устройстве", "/recording", "Встречи", "video"),
         ("summaries", "Итоги", "Форматы и структура итогов.", "В этом пространстве", "/summaries", "Встречи", "transcript"),
         ("calendar", "Календари", "Подключения, календари и подсказки.", "Личная настройка", "/integrations/calendar", "Встречи", "calendar-days"),
+    ]
+    if show_agents:
+        definitions.append(
+            ("agents", "ИИ-агенты", "Подключение Claude, ChatGPT, Codex и других программ.", "Личная настройка", "/agents", "Встречи", "sparkles")
+        )
+    definitions.extend([
         ("notifications", "Уведомления", "Подсказки и системные сообщения.", "Личная настройка", "/notifications", "Приложение", "bell"),
         ("fair-use", "Лимиты и проверки", "Проверки лимитов и апелляции.", "В этом пространстве", "/account/fair-use", "Приложение", "check"),
-    )
+    ])
     # These pages live outside the settings tree; the sidebar still lists them as settings sections.
     standalone_hrefs = {
         "referrals": "/desktop/referrals" if embedded else "/referrals",
