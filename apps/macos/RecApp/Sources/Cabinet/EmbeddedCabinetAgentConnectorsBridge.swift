@@ -102,6 +102,7 @@ public actor DefaultAgentConnectorProcessRunner: AgentConnectorProcessRunning {
                 launchFailed.set()
                 process.terminationHandler = nil
                 timerBox.cancel()
+                timerBox.resume()
                 if resumed.trySet() {
                     continuation.resume(returning: -1)
                 }
@@ -341,7 +342,7 @@ public struct AgentConnectorDescriptor: Sendable {
                     addArgs: { url in ["mcp", "add", "--scope", "user", "--transport", "http", "graf", url] },
                     loginArgs: nil,
                     logoutArgs: nil,
-                    removeArgs: ["mcp", "remove", "graf"],
+                    removeArgs: ["mcp", "remove", "--scope", "user", "graf"],
                     followupMessage: "GRAF добавлен в Gemini CLI. Откройте Gemini CLI и выполните /mcp auth graf."
                 )
             ),
@@ -700,7 +701,7 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
                     : "Не удалось открыть \(descriptor.displayName).",
             ]
 
-        case .localCli(let binaryName, let addArgs, let loginArgs, _, _, let followupMessage):
+        case .localCli(let binaryName, let addArgs, let loginArgs, _, let removeArgs, let followupMessage):
             guard let binaryPath = resolveBinaryPath(named: binaryName) else {
                 return [
                     "version": 1,
@@ -721,7 +722,7 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
             }
 
             let env = cliProcessEnvironment(binaryPath: binaryPath)
-            let addResult = await environment.processRunner.run(
+            var addResult = await environment.processRunner.run(
                 executablePath: binaryPath,
                 arguments: addArgs(serverURL),
                 environment: env,
@@ -730,6 +731,30 @@ public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurren
             )
             if addResult.cancelled || operationGeneration != generation {
                 return ["version": 1, "status": "cancelled", "message": "Подключение отменено."]
+            }
+            if !addResult.timedOut && addResult.exitCode != 0 {
+                // Повторное подключение при уже добавленной записи `graf` (например, после отмены входа):
+                // удаляем старую запись в том же scope и повторяем `add` один раз.
+                _ = await environment.processRunner.run(
+                    executablePath: binaryPath,
+                    arguments: removeArgs,
+                    environment: env,
+                    timeoutSeconds: 15,
+                    trackCancellation: true
+                )
+                if operationGeneration != generation {
+                    return ["version": 1, "status": "cancelled", "message": "Подключение отменено."]
+                }
+                addResult = await environment.processRunner.run(
+                    executablePath: binaryPath,
+                    arguments: addArgs(serverURL),
+                    environment: env,
+                    timeoutSeconds: 15,
+                    trackCancellation: true
+                )
+                if addResult.cancelled || operationGeneration != generation {
+                    return ["version": 1, "status": "cancelled", "message": "Подключение отменено."]
+                }
             }
             if addResult.timedOut || addResult.exitCode != 0 {
                 return [

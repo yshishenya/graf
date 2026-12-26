@@ -124,7 +124,7 @@ def build_agent_providers(
             kind="local_cli",
             action_label="Скопировать команду",
             desktop_action_label="Подключить",
-            command=f"claude mcp add --transport http --scope user graf {server_url} && claude mcp login graf",
+            command=f"claude mcp add --transport http --scope user graf {server_url} ; claude mcp login graf",
             plugin_command=f"claude plugin marketplace add {plugin_repo_url}",
             verified_hosts=("claude.ai", "anthropic.com"),
             name_markers=("claude code", "claude-code"),

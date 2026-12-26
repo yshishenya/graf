@@ -729,7 +729,7 @@ std::vector<AgentConnectorDescriptor> AgentConnectorsService::defaultDescriptors
             {"mcp", "add", "--scope", "user", "--transport", "http", "graf", endpoint},
             {},
             {},
-            {"mcp", "remove", "graf"},
+            {"mcp", "remove", "--scope", "user", "graf"},
             "/mcp auth graf"
         },
         {
@@ -944,9 +944,19 @@ std::string AgentConnectorsService::connectProvider(const AgentConnectorDescript
             }
         } guard{stateMutex_, busyProviderId_, descriptor.id};
 
-        const auto addResult = hooks_.runProcess(*binary, descriptor.addArguments, 15, opGen);
+        auto addResult = hooks_.runProcess(*binary, descriptor.addArguments, 15, opGen);
         if (addResult.cancelled || cancelGeneration_->load() != opGen) {
             return agentConnectorsActionReply("cancelled", "Подключение отменено.");
+        }
+        if (!addResult.timedOut && addResult.exitCode != 0 && !descriptor.removeArguments.empty()) {
+            (void)hooks_.runProcess(*binary, descriptor.removeArguments, 15, opGen);
+            if (cancelGeneration_->load() != opGen) {
+                return agentConnectorsActionReply("cancelled", "Подключение отменено.");
+            }
+            addResult = hooks_.runProcess(*binary, descriptor.addArguments, 15, opGen);
+            if (addResult.cancelled || cancelGeneration_->load() != opGen) {
+                return agentConnectorsActionReply("cancelled", "Подключение отменено.");
+            }
         }
         if (addResult.timedOut || addResult.exitCode != 0) {
             return agentConnectorsActionReply(
@@ -980,9 +990,19 @@ std::string AgentConnectorsService::connectProvider(const AgentConnectorDescript
                 descriptor.displayName + " не найден на этом компьютере.");
         }
         const std::uint64_t opGen = cancelGeneration_->load();
-        const auto addResult = hooks_.runProcess(*binary, descriptor.addArguments, 15, opGen);
+        auto addResult = hooks_.runProcess(*binary, descriptor.addArguments, 15, opGen);
         if (addResult.cancelled || cancelGeneration_->load() != opGen) {
             return agentConnectorsActionReply("cancelled", "Подключение отменено.");
+        }
+        if (!addResult.timedOut && addResult.exitCode != 0 && !descriptor.removeArguments.empty()) {
+            (void)hooks_.runProcess(*binary, descriptor.removeArguments, 15, opGen);
+            if (cancelGeneration_->load() != opGen) {
+                return agentConnectorsActionReply("cancelled", "Подключение отменено.");
+            }
+            addResult = hooks_.runProcess(*binary, descriptor.addArguments, 15, opGen);
+            if (addResult.cancelled || cancelGeneration_->load() != opGen) {
+                return agentConnectorsActionReply("cancelled", "Подключение отменено.");
+            }
         }
         if (addResult.timedOut || addResult.exitCode != 0) {
             return agentConnectorsActionReply(
