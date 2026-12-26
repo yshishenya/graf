@@ -69,6 +69,8 @@ def test_allow_connects_and_the_list_revokes(graf) -> None:
     assert page.status_code == 200, page.headers.get("location", page.text)
     assert "Test agent" in page.text and "этот компьютер" in page.text
     assert "чужие встречи" in page.text
+    notice = "GRAF не контролирует, где и как долго этот сервис хранит полученные тексты."
+    assert notice in page.text.split('action="/connect-agent"')[0]
     assert page.headers["x-frame-options"] == "DENY"
 
     answer = _decide(graf, page.text, "allow")

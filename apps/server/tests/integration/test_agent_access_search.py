@@ -81,6 +81,47 @@ def test_never_finds_what_cannot_be_read(graf) -> None:
     assert {hit["kind"] for hit in _search(graf, token, "дирижабль")} == {"summary", "transcript"}
 
 
+def test_one_repetitive_transcript_does_not_hide_other_meetings(graf) -> None:
+    frequent = seed_meeting(graf, title="Повторы", turns=["Самовар самовар."] * 201, summary=None)
+    other = seed_meeting(graf, title="Другой разговор", turns=["Купили самовар."], summary=None)
+    token = connect(graf)[1]["access_token"]
+    hits = _search(graf, token, "самовар")
+    assert [hit["meeting_id"] for hit in hits] == [str(frequent)] * 3 + [str(other)]
+
+
+def test_old_transcript_does_not_use_up_current_versions_first_slots(graf, monkeypatch) -> None:
+    # Fill the candidate window with three obsolete hits and one weaker meeting.
+    monkeypatch.setattr("twobrain_rec_server.agent_access.search.CANDIDATES", 4)
+    current = seed_meeting(graf, title="Текущая", turns=["Самовар самовар."], summary=None)
+    seed_meeting(graf, title="Другая", turns=["Самовар."], summary=None)
+    graf.sql("update processing_results set result_version = 2 where meeting_id = :id", {"id": current})
+    graf.sql(
+        """
+        with old as (
+            insert into processing_results
+                (id, meeting_id, workspace_id, mediascribe_job_id, processing_workflow_id,
+                 media_revision_id, result_version, status, transcript_status, diarization_status,
+                 summary_status, segment_count, diarization_segment_count)
+            select gen_random_uuid(), meeting_id, workspace_id, mediascribe_job_id,
+                   processing_workflow_id, media_revision_id, 1, status, transcript_status,
+                   diarization_status, summary_status, 3, 3
+            from processing_results where meeting_id = :id
+            returning id, meeting_id, workspace_id
+        )
+        insert into transcript_segments
+            (id, processing_result_id, meeting_id, workspace_id, sequence,
+             start_seconds, end_seconds, text, source_role)
+        select gen_random_uuid(), old.id, old.meeting_id, old.workspace_id, n,
+               n, n+1, 'Старый самовар самовар самовар.', 'mixed'
+        from old cross join generate_series(0,2) n
+        """,
+        {"id": current},
+    )
+    hits = _search(graf, connect(graf)[1]["access_token"], "самовар")
+    assert [hit["meeting_id"] for hit in hits] == [str(current)]
+    assert "Старый" not in hits[0]["snippet"]
+
+
 def test_replaced_processing_is_not_searched(graf) -> None:
     meeting = seed_meeting(graf, title="Повтор", turns=["Старое слово аквариум."], summary=None)
     token = connect(graf)[1]["access_token"]

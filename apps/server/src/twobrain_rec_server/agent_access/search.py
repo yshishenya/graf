@@ -13,25 +13,35 @@ from twobrain_rec_server.agent_access.access import AgentReader, Card, Readable,
 # shortcut: matches from replaced results also take these places; raise or filter in SQL if
 # reprocessed archives start losing hits.
 CANDIDATES = 200
+HITS_PER_MEETING = 3
 HEADLINE = "MaxWords=35, MinWords=15, StartSel=\"\", StopSel=\"\""
 
 
-def _matches_sql(source: str, line: str, columns: str, where: str):
+def _matches_sql(source: str, line: str, version: str, where: str, *, spoken: bool = False):
     """Rank every matching line, then cut snippets for the best ones only: `ts_headline`
     and a second `to_tsvector` over every match cost seconds on a large archive."""
+    columns = f"meeting_id, {version}"
+    if spoken:
+        columns += ", start_seconds, end_seconds"
+    tie_breaker = "start_seconds, end_seconds" if spoken else "line"
     return text(
         f"""
         select {columns},
                ts_headline('russian', line, websearch_to_tsquery('russian', :query),
                            :headline) as snippet, rank
         from (
-            select {columns}, {line} as line,
-                   ts_rank(words.vector, websearch_to_tsquery('russian', :query)) as rank
-            from {source}
-            cross join lateral (select to_tsvector('russian', {line}) as vector offset 0) words
-            where meeting_id in :ids and {where}
-              and words.vector @@ websearch_to_tsquery('russian', :query)
-            order by rank desc
+            select * from (
+                select {columns}, {line} as line,
+                       ts_rank(words.vector, websearch_to_tsquery('russian', :query)) as rank
+                from {source}
+                cross join lateral (select to_tsvector('russian', {line}) as vector offset 0) words
+                where meeting_id in :ids and {where}
+                  and words.vector @@ websearch_to_tsquery('russian', :query)
+            ) ranked
+            -- Repeats from one version must not crowd out another before access checks.
+            order by (row_number() over (partition by meeting_id, {version}
+                                         order by rank desc, {tie_breaker}) > {HITS_PER_MEETING}),
+                     rank desc, meeting_id, {version}, {tie_breaker}
             limit :candidates
         ) best
         """
@@ -41,18 +51,19 @@ def _matches_sql(source: str, line: str, columns: str, where: str):
 SPOKEN = _matches_sql(
     "transcript_segments",
     "text",
-    "meeting_id, processing_result_id, start_seconds, end_seconds",
+    "processing_result_id",
     "true",
+    spoken=True,
 )
 ITEMS = _matches_sql(
-    "meeting_outcome_items", "text", "meeting_id, outcome_set_id", "state = 'available'"
+    "meeting_outcome_items", "text", "outcome_set_id", "state = 'available'"
 )
 # Every text value of the saved protocol, which is what newer summaries show.
 PROTOCOL = _matches_sql(
     "meeting_outcome_sets cross join lateral jsonb_path_query("
     "protocol_json::jsonb, 'strict $.** ? (@.type() == \"string\")') value",
     "value #>> '{}'",
-    "meeting_id, id",
+    "id",
     "protocol_json is not null and lifecycle_state = 'active'",
 )
 
