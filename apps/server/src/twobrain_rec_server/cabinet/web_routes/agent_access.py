@@ -17,7 +17,7 @@ from sqlalchemy.sql import func
 from twobrain_rec_server.agent_access.oauth import LOOPBACK_HOSTS, Owner
 from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.auth.context import AuthenticatedPrincipal, TenantScope
-from twobrain_rec_server.auth.dependencies import AUTH_SESSION_COOKIE_NAME
+from twobrain_rec_server.auth.dependencies import is_web_cookie_session
 from twobrain_rec_server.auth.workspace_onboarding import list_active_workspaces
 from twobrain_rec_server.cabinet.queries import get_account_profile_view
 from twobrain_rec_server.cabinet.rendering_shared import _page_shell
@@ -43,12 +43,7 @@ ConnectionIdForm = Form()
 
 def _require_site_session(request: Request, principal: AuthenticatedPrincipal) -> None:
     """Access is granted or withdrawn only by the person in their own browser session."""
-    if (
-        not principal.auth_via_session
-        or AUTH_SESSION_COOKIE_NAME not in request.cookies
-        or request.headers.get("authorization")
-        or request.headers.get("x-auth-session")
-    ):
+    if not principal.auth_via_session or not is_web_cookie_session(request):
         raise ProblemDetail(
             status=403, code="agent_consent_session_required", title="Войдите в GRAF в браузере"
         )
