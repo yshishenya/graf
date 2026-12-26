@@ -701,6 +701,24 @@ async def resolve_callback_to_user(
             token=referral_token,
             now=now,
         )
+        from twobrain_rec_server.billing.trial import auto_activate_trial_for_new_user
+
+        await auto_activate_trial_for_new_user(
+            db,
+            organization_id=personal_workspace.organization_id,
+            workspace_id=personal_workspace.id,
+            user_id=user.id,
+            now=now,
+        )
+        await apply_tenant_context(
+            db,
+            WorkspaceAuthContext(
+                workspace_id=workspace.id,
+                organization_id=workspace.organization_id,
+                user_id=user.id,
+                context_kind="auth_bootstrap",
+            ),
+        )
     browser_device = None
     if _is_browser_requested_redirect(state.requested_redirect):
         browser_device = await _resolve_browser_login_device(

@@ -2375,4 +2375,110 @@ DesktopHttpTransport::SummarySyncBatchResponse DesktopHttpTransport::fetchSummar
     return batch;
 }
 
+DesktopHttpTransport::DesktopAuthExchangeResult DesktopHttpTransport::exchangeDesktopAuthCode(
+    std::string_view origin,
+    std::string_view code,
+    std::string_view codeVerifier,
+    std::string_view manualCode,
+    const UploadSend& send) {
+    DesktopAuthExchangeResult out;
+    if (!DesktopUploadQueueService::validServerOrigin(origin) || codeVerifier.size() < 43 ||
+        codeVerifier.size() > 128 || (code.empty() && manualCode.empty())) {
+        out.error = "Некорректные параметры подтверждения входа.";
+        return out;
+    }
+    const auto safeToken = [](std::string_view value) {
+        return std::all_of(value.begin(), value.end(), [](unsigned char c) {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' || c == '=';
+        });
+    };
+    if (!safeToken(codeVerifier) || (!code.empty() && (code.size() > 256 || !safeToken(code))) ||
+        (!manualCode.empty() && (manualCode.size() != 6 || !safeToken(manualCode)))) {
+        out.error = "Некорректный формат кода подтверждения.";
+        return out;
+    }
+    std::string body = "{\"code_verifier\":\"";
+    body += codeVerifier;
+    body += "\"";
+    if (!code.empty()) {
+        body += ",\"code\":\"";
+        body += code;
+        body += "\"";
+    } else {
+        body += ",\"manual_code\":\"";
+        body += manualCode;
+        body += "\"";
+    }
+    body += "}";
+
+    DesktopHttpConfig config;
+    config.baseOrigin = std::string(origin);
+    UploadResponse response;
+    if (send) {
+        response = send(config, {"POST", "/desktop/auth/exchange", body, true});
+    } else {
+#ifdef _WIN32
+        response = request<UploadResponse>(
+            config, L"POST", L"/desktop/auth/exchange", body, true, {}, std::nullopt, {},
+            std::chrono::steady_clock::now() + std::chrono::seconds(15));
+#else
+        response.transportFailed = true;
+#endif
+    }
+    out.status = response.status;
+    if (response.transportFailed || response.nativeError) {
+        out.error = "Не удалось связаться с сервером GRAF. Проверьте интернет и попробуйте ещё раз.";
+        return out;
+    }
+    if (response.status != 200 || response.body.empty() || response.body.size() > 16384) {
+        out.error = response.status == 429
+            ? "Слишком много попыток. Подождите минуту и попробуйте снова."
+            : "Код недействителен или уже истёк. Начните вход в браузере заново.";
+        return out;
+    }
+    const auto token = jsonStringField<std::string>(response.body, "session_token");
+    if (!token || token->empty() || token->size() > 4096) {
+        out.error = "Сервер не вернул подтверждение сессии. Попробуйте войти снова.";
+        return out;
+    }
+    out.sessionToken = *token;
+    if (const auto cookie = jsonStringField<std::string>(response.body, "cookie_name"); cookie && !cookie->empty()) {
+        out.cookieName = *cookie;
+    }
+    if (const auto expires = jsonNumberField<std::string>(response.body, "expires_at"); expires && *expires > 0) {
+        out.expiresAtUnix = static_cast<std::int64_t>(*expires);
+    }
+    out.ok = true;
+    return out;
+}
+
+DesktopHttpTransport::WindowsTargetCatalogResult DesktopHttpTransport::fetchWindowsTargetCatalog(
+    std::string_view origin,
+    const UploadSend& send) {
+    WindowsTargetCatalogResult out;
+    if (!DesktopUploadQueueService::validServerOrigin(origin)) return out;
+    DesktopHttpConfig config;
+    config.baseOrigin = std::string(origin);
+    UploadResponse response;
+    if (send) {
+        response = send(config, {"GET", "/desktop/meeting-detection/windows-targets", "", false});
+    } else {
+#ifdef _WIN32
+        response = request<UploadResponse>(
+            config, L"GET", L"/desktop/meeting-detection/windows-targets", "", false, {}, std::nullopt, {},
+            std::chrono::steady_clock::now() + std::chrono::seconds(10));
+#else
+        response.transportFailed = true;
+#endif
+    }
+    out.status = response.status;
+    if (!response.transportFailed && !response.nativeError && response.status == 200 &&
+        !response.body.empty() && response.body.size() <= 131072) {
+        out.ok = true;
+        out.bodyJson = std::move(response.body);
+    }
+    return out;
+}
+
 } // namespace graf::windows

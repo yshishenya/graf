@@ -96,16 +96,23 @@ VerifiedTargetRegistry VerifiedTargetRegistry::bundled() {
         {"yandex_telemost", "Yandex Telemost", "yandex llc", "yandextelemost.exe", 1},
         {"yandex_telemost", "Yandex Telemost", "yandex llc", "telemost.exe", 1},
         {"yandex_telemost", "Yandex Telemost", "direct cursors", "yandextelemost.exe", 1},
+        {"yandex_telemost", "Yandex Telemost", "ооо «яндекс»", "yandextelemost.exe", 1},
+        {"yandex_telemost", "Yandex Telemost", "ооо «яндекс»", "telemost.exe", 1},
         {"kontur_talk", "Kontur Talk", "skbkontur", "ktalk.exe", 1},
         {"kontur_talk", "Kontur Talk", "skbkontur", "kontur.talk.exe", 1},
         {"kontur_talk", "Kontur Talk", "pao \"pf \"skb kontur\"", "ktalk.exe", 1},
+        {"kontur_talk", "Kontur Talk", "скб контур", "ktalk.exe", 1},
         {"mts_link", "MTS Link", "webinar technologies", "mts link.exe", 1},
         {"mts_link", "MTS Link", "mobile telesystems", "mtslink.exe", 1},
+        {"mts_link", "MTS Link", "мтс линк", "mts link.exe", 1},
         {"trueconf", "TrueConf", "trueconf llc", "trueconf.exe", 1},
         {"salutejazz", "SaluteJazz", "sberdevices", "jazz.exe", 1},
         {"salutejazz", "SaluteJazz", "sberdevices", "salutejazz.exe", 1},
+        {"salutejazz", "SaluteJazz", "сбердевайсы", "jazz.exe", 1},
         {"vk_calls", "VK Calls", "vk llc", "vk calls.exe", 1},
+        {"vk_calls", "VK Calls", "ооо «вк»", "vk calls.exe", 1},
         {"vk_teams", "VK Teams", "vk llc", "vkteams.exe", 1},
+        {"vk_teams", "VK Teams", "ооо «вк»", "vkteams.exe", 1},
         {"webex", "Webex", "cisco systems", "ciscocollabhost.exe", 1},
         {"slack_calls", "Slack calls", "slack technologies", "slack.exe", 1},
         {"slack_calls", "Slack calls", "salesforce", "slack.exe", 1},
@@ -285,6 +292,14 @@ bool VerifiedTargetRegistry::isConfigurableDynamicTarget(const VerifiedTargetIde
         if (rule.targetKey == identity.targetKey) return true;
     }
     return false;
+}
+
+std::optional<VerifiedTargetIdentity> VerifiedTargetRegistry::catalogIdentityForKey(std::string_view targetKey) const {
+    if (!validTargetKey(targetKey)) return std::nullopt;
+    for (const auto& target : configurableTargets()) {
+        if (target.targetKey == targetKey) return target;
+    }
+    return std::nullopt;
 }
 
 std::vector<VerifiedTargetIdentity> VerifiedTargetRegistry::configurableTargets() const {

@@ -1,0 +1,51 @@
+<main class="auth-page">
+  <section class="auth-panel" aria-label="Вход в приложение GRAF">
+    <div class="auth-brand-lockup">
+      <picture class="brand-wordmark brand-wordmark--auth">
+        <img class="brand-wordmark__image" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" alt="GRAF">
+      </picture>
+    </div>
+    <div>
+      <h1>Вход выполнен</h1>
+      <div class="auth-subtitle">Возвращаемся в приложение GRAF. Эту вкладку можно закрыть после открытия приложения.</div>
+    </div>
+    <div class="auth-actions">
+      <a class="primary button" href="{{ deep_link }}" data-desktop-auth-open-link>Открыть GRAF</a>
+    </div>
+    <div class="auth-divider">если приложение не открылось</div>
+    <div class="desktop-auth-fallback" data-desktop-auth-manual-box>
+      <p class="auth-subtitle">Введите этот одноразовый код в окне GRAF (действует {{ ttl_minutes }} мин.):</p>
+      <div class="desktop-auth-code-row">
+        <code class="desktop-auth-code" data-desktop-auth-manual-code aria-label="Одноразовый код переноса">{{ manual_code_formatted }}</code>
+        <button class="button quiet" type="button" data-desktop-auth-copy="{{ manual_code }}">Скопировать</button>
+      </div>
+      <p class="muted" role="status" aria-live="polite" data-desktop-auth-copy-status></p>
+    </div>
+  </section>
+</main>
+<script>
+(function () {
+  var openLink = document.querySelector("[data-desktop-auth-open-link]");
+  if (openLink && openLink.getAttribute("href")) {
+    window.setTimeout(function () {
+      window.location.href = openLink.getAttribute("href");
+    }, 250);
+  }
+  var copyBtn = document.querySelector("[data-desktop-auth-copy]");
+  var copyStatus = document.querySelector("[data-desktop-auth-copy-status]");
+  if (copyBtn) {
+    copyBtn.addEventListener("click", function () {
+      var raw = copyBtn.getAttribute("data-desktop-auth-copy") || "";
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(raw).then(function () {
+          if (copyStatus) copyStatus.textContent = "Код скопирован. Вставьте его в окне GRAF.";
+        }).catch(function () {
+          if (copyStatus) copyStatus.textContent = "Скопируйте код вручную: " + raw;
+        });
+      } else if (copyStatus) {
+        copyStatus.textContent = "Скопируйте код вручную: " + raw;
+      }
+    });
+  }
+})();
+</script>

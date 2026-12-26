@@ -234,6 +234,16 @@ async def public_landing_page(
     )
 
 
+def detect_visitor_platform(request: Request) -> str:
+    """Определяет ОС посетителя по User-Agent для подсветки нужной карточки загрузки."""
+    ua = (request.headers.get("user-agent") or "").lower()
+    if "windows" in ua or "win64" in ua or "wow64" in ua:
+        return "windows"
+    if "macintosh" in ua or "mac os x" in ua:
+        return "macos"
+    return "other"
+
+
 @router.get("/download", response_class=HTMLResponse, include_in_schema=False)
 async def public_download_page(
     request: Request,
@@ -247,13 +257,18 @@ async def public_download_page(
     # Version and size come from the installer file itself; with no proof the
     # page says nothing about them (public/macos_installer.py).
     macos_installer = load_macos_installer()
+    visitor_platform = detect_visitor_platform(request)
+    windows_available = bool(windows_release or windows_store)
+    preferred_platform = (
+        "windows" if (visitor_platform == "windows" and windows_available) else "macos"
+    )
     return await public_page_response(
         request,
         "public/download.html",
         db=db,
         page_title=(
             "Скачать GRAF для macOS и Windows — запись звонков без бота"
-            if (windows_release or windows_store)
+            if windows_available
             else "Скачать GRAF для macOS — запись звонков без бота"
         ),
         analytics_path="/download",
@@ -261,6 +276,8 @@ async def public_download_page(
         windows_release=windows_release,
         windows_store=windows_store,
         macos_installer=macos_installer,
+        visitor_platform=visitor_platform,
+        preferred_platform=preferred_platform,
     )
 
 
@@ -371,6 +388,22 @@ async def public_help(request: Request) -> HTMLResponse:
         social_description="Что проверить, если в записи встречи на Mac отсутствует ваш голос или голос собеседника: источники звука, разрешения и границы диагностики.",
         help_pages=content_for_section(ContentSection.HELP),
         agent_access_enabled=request.app.state.settings.agent_access_enabled,
+    )
+
+
+@router.get("/help/mcp", response_class=HTMLResponse, include_in_schema=False)
+async def public_mcp_help(request: Request) -> HTMLResponse:
+    settings = request.app.state.settings
+    base = str(settings.public_base_url or request.base_url).rstrip("/")
+    support_email = settings.billing_support_email or "support@2brain.pro"
+    return public_template_response(
+        request,
+        "public/mcp_help.html",
+        page_title="Подключение ИИ-агентов (MCP) — GRAF",
+        social_description="Как подключить GRAF к Claude, ChatGPT, Codex, Gemini CLI, Cursor, VS Code и Antigravity по протоколу MCP с входом через OAuth.",
+        server_url=f"{base}/mcp",
+        plugin_repo_url=str(settings.agent_access_plugin_repo_url),
+        support_email=support_email,
     )
 
 

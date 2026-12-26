@@ -420,6 +420,30 @@ public:
         std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20),
         const UploadSend& send = {});
 
+    struct DesktopAuthExchangeResult {
+        bool ok = false;
+        std::uint32_t status = 0;
+        std::string sessionToken;
+        std::string cookieName = "__Host-twobrain_rec_owner_session";
+        std::int64_t expiresAtUnix = 0;
+        std::string error;
+    };
+    [[nodiscard]] static DesktopAuthExchangeResult exchangeDesktopAuthCode(
+        std::string_view origin,
+        std::string_view code,
+        std::string_view codeVerifier,
+        std::string_view manualCode = {},
+        const UploadSend& send = {});
+
+    struct WindowsTargetCatalogResult {
+        bool ok = false;
+        std::uint32_t status = 0;
+        std::string bodyJson;
+    };
+    [[nodiscard]] static WindowsTargetCatalogResult fetchWindowsTargetCatalog(
+        std::string_view origin,
+        const UploadSend& send = {});
+
 private:
     [[nodiscard]] static bool calendarUploadScopeMatches(
         const ProtectedDesktopHttpConfig&, const CalendarMatchReceiptQuery&, const CalendarMatchReceipt&);

@@ -927,6 +927,13 @@ public:
     [[nodiscard]] const auto& currentAccount() const noexcept { return currentAccount_; }
     [[nodiscard]] auto authGeneration() const noexcept { return authGeneration_; }
     [[nodiscard]] bool microphonePermissionGranted() const noexcept { return readiness_.microphonePermissionGranted; }
+    [[nodiscard]] bool hasPhysicalMicrophone() const noexcept { return !microphones_.empty(); }
+    [[nodiscard]] bool allowSystemAudioOnly() const noexcept { return readiness_.allowSystemAudioOnly; }
+    void setAllowSystemAudioOnly(bool allow) {
+        if (readiness_.allowSystemAudioOnly == allow) return;
+        readiness_.allowSystemAudioOnly = allow;
+        refreshReadiness();
+    }
     [[nodiscard]] bool recordingReady() const noexcept {
         return graf::windows::WindowsReadinessGate::evaluate(readiness()).recordingReady;
     }
@@ -2074,7 +2081,11 @@ public:
         const auto inputs = readiness();
         if (!inputs.storageWritable) return L"Защищенное локальное хранилище недоступно. Записи не изменены.";
         const auto gate = graf::windows::WindowsReadinessGate::evaluate(inputs);
-        if (gate.recordingReady) return L"Микрофон и системный звук готовы";
+        if (gate.recordingReady) {
+            return inputs.microphoneEndpointReady
+                ? L"Микрофон и системный звук готовы"
+                : L"Системный звук готов (режим без микрофона)";
+        }
         for (std::size_t index = 0; index < gate.blockerCount; ++index) {
             switch (gate.blockers[index]) {
             case graf::windows::ReasonCode::microphonePermissionDenied: return L"Разрешите доступ к микрофону в настройках Windows";
@@ -4203,21 +4214,31 @@ public:
                 }
             }
         }
-        if (!render.stableId.empty() && !microphone.stableId.empty()) {
-            controller_->setEndpoints(render, microphone, !selectedMicrophone_.empty(), true);
+        readiness_.microphonePermissionGranted = native_capture_detail::microphonePrivacyGranted();
+        const bool systemOnlyActive = readiness_.allowSystemAudioOnly &&
+            (!readiness_.microphonePermissionGranted || microphone.stableId.empty());
+        if (!render.stableId.empty() && (systemOnlyActive || !microphone.stableId.empty())) {
+            if (systemOnlyActive) {
+                controller_->setEndpoints(render, graf::windows::WasapiEndpointSnapshot{}, false, true);
+                if (timeline_) timeline_->beginSystemAudioOnly();
+            } else {
+                controller_->setEndpoints(render, microphone, !selectedMicrophone_.empty(), true);
+                if (timeline_) timeline_->resetSystemAudioOnly();
+            }
         }
         const auto supportsSampleRate = [](std::uint32_t sampleRate) {
             return sampleRate >= 8'000 && sampleRate <= 192'000;
         };
         readiness_.microphoneEndpointReady = !microphone.stableId.empty();
-        currentEndpointIdentity_ = microphone.stableId;
+        currentEndpointIdentity_ = systemOnlyActive ? std::string{} : microphone.stableId;
         readiness_.renderEndpointReady = !render.stableId.empty();
-        readiness_.formatNormalizationReady = supportsSampleRate(render.sampleRate) &&
-            supportsSampleRate(microphone.sampleRate) && render.channels > 0 && microphone.channels > 0;
-        readiness_.microphonePermissionGranted = native_capture_detail::microphonePrivacyGranted();
-        sourceSummary_ = microphone.stableId.empty()
-            ? L"Выбранный микрофон недоступен. Подключите его или выберите другой."
-            : L"Микрофон: " + native_capture_detail::deviceDisplayName(microphone.friendlyName);
+        readiness_.formatNormalizationReady = supportsSampleRate(render.sampleRate) && render.channels > 0 &&
+            (systemOnlyActive || (supportsSampleRate(microphone.sampleRate) && microphone.channels > 0));
+        sourceSummary_ = systemOnlyActive
+            ? L"Режим без микрофона (только системный звук)"
+            : microphone.stableId.empty()
+                ? L"Выбранный микрофон недоступен. Подключите его или выберите другой."
+                : L"Микрофон: " + native_capture_detail::deviceDisplayName(microphone.friendlyName);
         sourceSummary_ += render.stableId.empty() ? L" · Вывод недоступен"
             : L" · Системный звук: " + native_capture_detail::deviceDisplayName(render.friendlyName);
     }

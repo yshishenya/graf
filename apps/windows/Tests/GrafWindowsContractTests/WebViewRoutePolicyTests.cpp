@@ -725,6 +725,23 @@ int main() {
     assert(!policy.isBoundExportDownload(ownAudio + suffix, "https://rec.2brain.pro/login"));
     assert(!policy.allowsNativeBridge(ownAudio + suffix));
     assert(!policy.allowsNativeBridge(sharedAudio + audioWorkspace + suffix));
+    const auto agents = policy.evaluate("https://rec.2brain.pro/desktop/settings/agents");
+    assert(agents.decision == RouteDecision::allow && agents.kind == RouteKind::settings);
+    assert(policy.allowsNativeBridge("https://rec.2brain.pro/desktop/settings/agents"));
+    assert(policy.safeRecoveryUrl("https://rec.2brain.pro/desktop/settings/agents", "GET") ==
+        "https://rec.2brain.pro/desktop/settings/agents");
+    assert(policy.safeRecoveryUrl("https://rec.2brain.pro/desktop/settings/agents", "POST").empty());
+    const auto agentsStatus = policy.evaluate("https://rec.2brain.pro/desktop/settings/agents/status");
+    assert(agentsStatus.decision == RouteDecision::allow && agentsStatus.kind == RouteKind::settings);
+    assert(policy.safeRecoveryUrl("https://rec.2brain.pro/desktop/settings/agents/status", "GET").empty());
+    const auto agentsRevoke = policy.evaluate(
+        "https://rec.2brain.pro/desktop/settings/agents/11111111-1111-4111-8111-111111111111/revoke");
+    assert(agentsRevoke.decision == RouteDecision::allow && agentsRevoke.kind == RouteKind::settings);
+    assert(policy.safeRecoveryUrl(
+        "https://rec.2brain.pro/desktop/settings/agents/11111111-1111-4111-8111-111111111111/revoke", "GET").empty());
+    const auto mcpHelp = policy.evaluate("https://rec.2brain.pro/help/mcp");
+    assert(mcpHelp.decision == RouteDecision::openExternal && mcpHelp.kind == RouteKind::external);
+    assert(mcpHelp.normalizedUrl == "https://rec.2brain.pro/help/mcp");
     sharedMeetingReadOnlyContract();
     sharedMeetingProtocolContract();
     sharedMeetingRecoveryContract();

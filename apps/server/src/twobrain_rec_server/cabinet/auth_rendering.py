@@ -48,6 +48,8 @@ def _login_provider_actions(providers: list, *, next_path: str) -> list[dict[str
             continue
         action: dict[str, str | bool] = {
             "provider": provider_id,
+            "oauth_provider": provider_id,
+            "oauth_auth_provider": "",
             "label": label,
             "mark": mark,
             "active": active,
@@ -66,6 +68,8 @@ def _login_provider_actions(providers: list, *, next_path: str) -> list[dict[str
             [
                 {
                     "provider": "mail_ru",
+                    "oauth_provider": "vk",
+                    "oauth_auth_provider": "mail_ru",
                     "label": "Mail.ru",
                     "mark": "@",
                     "active": True,
@@ -73,6 +77,8 @@ def _login_provider_actions(providers: list, *, next_path: str) -> list[dict[str
                 },
                 {
                     "provider": "ok_ru",
+                    "oauth_provider": "vk",
+                    "oauth_auth_provider": "ok_ru",
                     "label": "Одноклассники",
                     "mark": "OK",
                     "active": True,
@@ -368,7 +374,9 @@ def _safe_browser_next_path(value: str | None) -> str:
 
 
 def _login_error_message(error: str | None, *, link_flow: bool = False) -> str | None:
-    if not error:
+    if not error or error == "missing_auth_context":
+        # Штатный переход на страницу входа без сессии не является ошибкой и
+        # не должен пугать нового пользователя красным баннером.
         return None
     if error == "ambiguous_email_recovery_required" and link_flow:
         return (

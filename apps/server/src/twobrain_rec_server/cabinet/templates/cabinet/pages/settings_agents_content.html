@@ -1,44 +1,158 @@
 {% import "cabinet/components/sections.html" as sections %}
 {% import "cabinet/components/primitives.html" as ui %}
 <main id="cabinet-main" class="cabinet-main" tabindex="-1">
-  <div class="cabinet-workspace settings-page">
+  <div class="cabinet-workspace settings-page" data-agent-connectors-root data-status-url="{{ status_href }}" data-embedded="{{ 'true' if embedded else 'false' }}">
     <div class="settings-page__content">
-    {{ ui.settings_header("ИИ-агенты") }}
+    {{ ui.settings_header("ИИ-агенты", "Подключите Claude, ChatGPT, Codex и другие программы, чтобы они могли читать и искать ваши встречи.") }}
     {% if revoked %}<p class="settings-status" role="status" aria-live="polite">Доступ отключен.</p>{% endif %}
-    <section class="settings-section cabinet-card" aria-labelledby="agent-connections-title">
-      <h2 id="agent-connections-title">Подключенные программы</h2>
-      {% if connections %}
-      <ul class="settings-list" aria-label="Подключенные программы">
-        {% for connection in connections %}
-        <li class="settings-list-item">
+    <p class="settings-status agent-live-banner" data-agent-live-banner role="status" aria-live="polite" hidden></p>
+
+    <section class="settings-section cabinet-card" aria-labelledby="agent-providers-title">
+      <div class="agent-section-head">
+        <div>
+          <h2 id="agent-providers-title">Подключить программу</h2>
+          <p class="muted">{% if embedded %}Нажмите «Подключить» у нужной программы — GRAF сам настроит адрес сервера и откроет подтверждение входа.{% else %}Выберите программу. Вход проходит в браузере через OAuth, пароли и ключи копировать не нужно.{% endif %}</p>
+        </div>
+      </div>
+
+      <ul class="settings-list agent-providers-list" data-agent-providers-primary aria-label="Доступные программы">
+        {% for provider in providers %}
+        {% set matched = connected_by_provider.get(provider.id, []) %}
+        <li class="settings-list-item agent-provider-row" data-agent-provider="{{ provider.id }}" data-agent-kind="{{ provider.kind }}" data-agent-connected="{{ 'true' if matched else 'false' }}">
           <div class="settings-list-item__content">
-            <span class="settings-list-item__title">{{ connection.name }}</span>
-            <span class="settings-list-item__desc">{{ connection.workspace }} · подключено {{ connection.created }}{% if connection.last_used %} · последний запрос {{ connection.last_used }}{% else %} · запросов не было{% endif %}</span>
+            <div class="agent-provider-row__head">
+              <span class="settings-list-item__title">{{ provider.name }}</span>
+              <span class="agent-badge agent-badge--connected" data-agent-connected-badge{% if not matched %} hidden{% endif %}>Подключено</span>
+              <span class="agent-badge agent-badge--installed" data-agent-installed-badge hidden>Найдено на этом компьютере</span>
+            </div>
+            <span class="settings-list-item__desc">{{ provider.subtitle }}</span>
+            <p class="agent-provider-row__status muted" data-agent-provider-status role="status" aria-live="polite" hidden></p>
+
+            {% if not embedded %}
+              {% if provider.command %}
+              <div class="agent-command-block">
+                <code class="agent-command-code" id="agent-cmd-{{ provider.id }}">{{ provider.command }}</code>
+                <button class="button quiet agent-copy-btn" type="button" data-copy-value="{{ provider.command }}">Скопировать</button>
+              </div>
+              {% if provider.followup_command %}
+              <p class="agent-provider-row__hint muted">{{ provider.followup_hint }} <code>{{ provider.followup_command }}</code>
+                <button class="button quiet agent-copy-btn agent-copy-btn--inline" type="button" data-copy-value="{{ provider.followup_command }}">Скопировать</button>
+              </p>
+              {% endif %}
+              {% elif provider.config_snippet %}
+              <details class="settings-disclosure agent-provider-details">
+                <summary>Показать конфиг для <code>{{ provider.config_path }}</code></summary>
+                <pre class="agent-config-snippet"><code>{{ provider.config_snippet }}</code></pre>
+                <div class="agent-command-actions">
+                  <button class="button quiet agent-copy-btn" type="button" data-copy-value="{{ provider.config_snippet }}">Скопировать JSON</button>
+                </div>
+                {% if provider.followup_hint %}<p class="muted">{{ provider.followup_hint }}</p>{% endif %}
+              </details>
+              {% elif provider.manual_note %}
+              <p class="agent-provider-row__hint muted">{{ provider.manual_note }}</p>
+              {% endif %}
+              {% if provider.plugin_command %}
+              <details class="settings-disclosure agent-provider-details">
+                <summary>Установить через плагин (с готовыми навыками)</summary>
+                <div class="agent-command-block">
+                  <code class="agent-command-code">{{ provider.plugin_command }}</code>
+                  <button class="button quiet agent-copy-btn" type="button" data-copy-value="{{ provider.plugin_command }}">Скопировать</button>
+                </div>
+              </details>
+              {% endif %}
+            {% else %}
+              <div class="agent-provider-fallback" data-agent-fallback hidden>
+                {% if provider.command %}
+                <div class="agent-command-block">
+                  <code class="agent-command-code">{{ provider.command }}</code>
+                  <button class="button quiet agent-copy-btn" type="button" data-copy-value="{{ provider.command }}">Скопировать</button>
+                </div>
+                {% elif provider.config_snippet %}
+                <p class="agent-provider-row__hint muted">Файл <code>{{ provider.config_path }}</code>:</p>
+                <div class="agent-command-actions">
+                  <button class="button quiet agent-copy-btn" type="button" data-copy-value="{{ provider.config_snippet }}">Скопировать JSON</button>
+                </div>
+                {% endif %}
+              </div>
+              {% if provider.followup_command %}
+              <div class="agent-provider-followup" data-agent-followup hidden>
+                <p class="agent-provider-row__hint muted">{{ provider.followup_hint }} <code>{{ provider.followup_command }}</code>
+                  <button class="button quiet agent-copy-btn agent-copy-btn--inline" type="button" data-copy-value="{{ provider.followup_command }}">Скопировать</button>
+                </p>
+              </div>
+              {% elif provider.followup_hint %}
+              <p class="agent-provider-row__hint muted" data-agent-followup hidden>{{ provider.followup_hint }}</p>
+              {% endif %}
+            {% endif %}
           </div>
-          <form action="{{ connection.revoke_action }}" method="post">
-            {{ sections.csrf_field(csrf_token) }}
-            <input type="hidden" name="connection_id" value="{{ connection.id }}">
-            <button class="button quiet" type="submit" aria-label="Отключить {{ connection.name }}" data-confirm="Отключить этой программе доступ к встречам?" data-confirm-label="Отключить" data-confirm-tone="danger">Отключить</button>
-          </form>
+
+          <div class="agent-provider-row__actions">
+            {% if embedded %}
+            <button class="button primary" type="button" data-agent-connect-btn="{{ provider.id }}" data-default-label="{{ provider.desktop_action_label }}">{{ provider.desktop_action_label }}</button>
+            <button class="button quiet" type="button" data-agent-cancel-btn="{{ provider.id }}" hidden>Отменить</button>
+            {% elif provider.href %}
+            <a class="button primary" href="{{ provider.href }}"{% if provider.kind == 'web_catalog' %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ provider.action_label }}</a>
+            {% endif %}
+          </div>
         </li>
         {% endfor %}
       </ul>
-      {% else %}
-      <p class="settings-empty-state" role="status">Пока ни одна программа не подключена.</p>
+
+      {% if embedded %}
+      <details class="settings-disclosure agent-uninstalled-group" data-agent-uninstalled-group hidden>
+        <summary>Другие программы (не найдены на этом компьютере)</summary>
+        <ul class="settings-list agent-providers-list" data-agent-providers-secondary></ul>
+      </details>
       {% endif %}
     </section>
-    <section class="settings-section cabinet-card" aria-labelledby="agent-howto-title">
-      <h2 id="agent-howto-title">Как подключить</h2>
-      <p>Добавьте в программе сервер MCP с этим адресом. Программа откроет GRAF в браузере и попросит разрешение. Названия пунктов в чужих программах могут меняться.</p>
-      <label class="field-label" for="agent-server-url">Адрес сервера</label>
-      <input id="agent-server-url" type="text" value="{{ server_url }}" readonly>
-      <details class="settings-disclosure"><summary>Claude Code</summary><p><code>claude mcp add --transport http --scope user graf {{ server_url }}</code>, затем команда <code>/mcp</code> и вход.</p></details>
-      <details class="settings-disclosure"><summary>Claude (приложение и сайт)</summary><p>Откройте раздел коннекторов → Add → Add custom connector, вставьте адрес сервера и нажмите Connect.</p></details>
-      <details class="settings-disclosure"><summary>Codex</summary><p><code>codex mcp add graf --url {{ server_url }}</code>. Если браузер не открылся сам: <code>codex mcp login graf</code>.</p></details>
-      <details class="settings-disclosure"><summary>Gemini CLI</summary><p><code>gemini mcp add --scope user --transport http graf {{ server_url }}</code>, затем внутри программы <code>/mcp auth graf</code>.</p></details>
-      <details class="settings-disclosure"><summary>ChatGPT (сайт)</summary><p>Plugins → «+» → Add custom MCP server, вставьте адрес сервера, выберите OAuth, создайте и установите плагин. В рабочем пространстве ChatGPT это может разрешать только администратор.</p></details>
-      <details class="settings-disclosure"><summary>Другая программа</summary><p>Выберите подключение по HTTP (Streamable HTTP) с входом через OAuth. Ключ или пароль вводить в программу не нужно. Программа должна возвращать вас после входа по адресу <code>https</code> или на этот же компьютер (<code>localhost</code>).</p></details>
+
+    <section class="settings-section cabinet-card" aria-labelledby="agent-connections-title" data-agent-connections-section>
+      <h2 id="agent-connections-title">Активные подключения</h2>
+      <ul class="settings-list" aria-label="Подключенные программы" data-agent-connections-list{% if not connections %} hidden{% endif %}>
+        {% for connection in connections %}
+        <li class="settings-list-item" data-agent-connection-id="{{ connection.id }}"{% if connection.provider_id %} data-agent-connection-provider="{{ connection.provider_id }}"{% endif %}>
+          <div class="settings-list-item__content">
+            <div class="agent-provider-row__head">
+              <span class="settings-list-item__title">{{ connection.name }}</span>
+              {% if connection.verified_host and connection.verified_label %}
+              <span class="agent-badge agent-badge--verified" title="Подтвержден домен {{ connection.verified_host }}">Проверен · {{ connection.verified_label }}</span>
+              {% elif connection.verified_host %}
+              <span class="agent-badge agent-badge--unverified" title="Сторонний домен {{ connection.verified_host }}">Домен · {{ connection.verified_host }}</span>
+              {% else %}
+              <span class="agent-badge agent-badge--unverified">Название не проверено</span>
+              {% endif %}
+            </div>
+            <span class="settings-list-item__desc">{{ connection.workspace }} · подключено {{ connection.created }}{% if connection.last_used %} · последний запрос {{ connection.last_used }}{% else %} · запросов не было{% endif %}</span>
+          </div>
+          <div class="agent-provider-row__actions">
+            {% if embedded and connection.provider_id %}
+            <button class="button quiet" type="button" data-agent-disconnect-local="{{ connection.provider_id }}" hidden>Убрать из программы</button>
+            {% endif %}
+            <form action="{{ connection.revoke_action }}" method="post">
+              {{ sections.csrf_field(csrf_token) }}
+              <button class="button quiet" type="submit" aria-label="Отключить {{ connection.name }}" data-confirm="Отключить этой программе доступ к встречам?" data-confirm-label="Отключить" data-confirm-tone="danger">Отключить</button>
+            </form>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="settings-empty-state" role="status" data-agent-connections-empty{% if connections %} hidden{% endif %}>Пока ни одна программа не подключена.</p>
     </section>
+
+    <section class="settings-section cabinet-card" aria-labelledby="agent-other-title">
+      <details class="settings-disclosure">
+        <summary id="agent-other-title">Другая программа (подключение вручную)</summary>
+        <p class="muted">Выберите в вашей программе транспорт <strong>Streamable HTTP</strong> и авторизацию <strong>OAuth</strong>. Ключ или пароль вводить не нужно.</p>
+        <label class="field-label" for="agent-server-url">Адрес MCP-сервера</label>
+        <div class="agent-copy-row">
+          <input id="agent-server-url" type="text" value="{{ server_url }}" readonly>
+          <button class="button quiet agent-copy-btn" type="button" data-copy-target="agent-server-url">Скопировать</button>
+        </div>
+        <p class="muted agent-help-note">Подробное описание инструментов и правил безопасности — на странице <a href="{{ help_href }}"{% if not embedded %} target="_blank" rel="noopener noreferrer"{% endif %}>справки по MCP</a>.</p>
+      </details>
+    </section>
+
+    <p class="muted agent-footer-note">Агенты могут только читать тексты встреч и не получают аудио. Доступ можно отключить в любой момент.</p>
     </div>
   </div>
 </main>

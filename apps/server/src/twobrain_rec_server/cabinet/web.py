@@ -13,8 +13,10 @@ from twobrain_rec_server.cabinet.web_routes import (
     calendar,
     deletion,
     desktop,
+    desktop_auth,
     fair_use,
     notifications,
+    onboarding,
     provider_links,
     referrals,
     result_views,
@@ -37,6 +39,7 @@ router.include_router(notifications.router)
 router.include_router(auth.router)
 router.include_router(billing.router)
 router.include_router(settings.router)
+router.include_router(onboarding.router)
 router.include_router(browser.router)
 router.include_router(calendar.router)
 router.include_router(provider_links.router)
@@ -47,6 +50,7 @@ router.include_router(speakers.router)
 router.include_router(titles.router)
 router.include_router(deletion.router)
 router.include_router(desktop.router)
+router.include_router(desktop_auth.router)
 router.include_router(fair_use.router)
 router.include_router(result_views.router)
 

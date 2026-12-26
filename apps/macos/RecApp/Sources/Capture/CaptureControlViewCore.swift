@@ -103,6 +103,12 @@ public struct CaptureControlView: View {
                         onPause: onPause,
                         onResume: onResume
                     )
+                } else if session == nil && !readinessStatus.isReady && blockedReason == nil && localRecordingStatus == nil && calendarPrompt == nil {
+                    Label("Нужно настроить звук", systemImage: "slider.horizontal.3")
+                        .font(.caption)
+                        .foregroundStyle(DesktopDesignTokens.amber)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 } else if session == nil && Self.shouldShowIdleStatus(
                     blockedReason: blockedReason,
                     localRecordingStatus: localRecordingStatus,
@@ -194,6 +200,7 @@ public struct CaptureControlView: View {
             }
 
             if calendarPrompt == nil,
+               readinessStatus.isReady,
                let meetingDetectionSummary = Self.meetingDetectionSummary(for: meetingDetectionStatus) {
                 HStack(alignment: .center, spacing: 10) {
                     StatusNoteView(

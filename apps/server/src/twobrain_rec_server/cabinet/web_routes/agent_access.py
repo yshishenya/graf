@@ -9,12 +9,17 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Form, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
 
 from twobrain_rec_server.agent_access.oauth import LOOPBACK_HOSTS, Owner
+from twobrain_rec_server.agent_access.providers import (
+    build_agent_providers,
+    known_verified_host_label,
+    match_connection_provider_id,
+)
 from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.auth.context import AuthenticatedPrincipal, TenantScope
 from twobrain_rec_server.auth.dependencies import is_web_cookie_session
@@ -38,7 +43,6 @@ ConsentRequestQuery = Query(alias="request")
 ConsentRequestForm = Form(alias="request")
 DecisionForm = Form()
 WorkspaceForm = Form(default=None)
-ConnectionIdForm = Form()
 
 
 def _require_site_session(request: Request, principal: AuthenticatedPrincipal) -> None:
@@ -49,15 +53,15 @@ def _require_site_session(request: Request, principal: AuthenticatedPrincipal) -
         )
 
 
-def _destination(redirect_uri: str) -> str:
-    """Where the program waits for the answer; non-Latin domains stay visibly encoded."""
+def _destination_info(redirect_uri: str) -> tuple[str, bool]:
+    """Where the program waits for the answer; returns (label, is_local_computer)."""
     host = urlsplit(redirect_uri).hostname or ""
     if host in LOOPBACK_HOSTS:
-        return "этот компьютер"
+        return "этот компьютер", True
     try:
-        return host.encode("idna").decode("ascii")
+        return host.encode("idna").decode("ascii"), False
     except UnicodeError:
-        return ascii(host)
+        return ascii(host), False
 
 
 async def _spaces(
@@ -82,6 +86,7 @@ async def _page(
     *,
     title: str,
     template: str,
+    settings_active: str = "agents",
     status_code: int = 200,
     embedded: bool = False,
     **context: object,
@@ -90,13 +95,68 @@ async def _page(
         title,
         embedded=embedded,
         active_nav="settings",
-        settings_active="account",
+        settings_active=settings_active,
         csrf_token=_csrf_token_for_principal(request, principal, tenant_scope=scope),
         profile=await get_account_profile_view(db, scope),
         content_template=f"cabinet/pages/{template}",
         **context,
     )
     return cabinet_html_response(html, status_code=status_code)
+
+
+def _providers_for_request(request: Request) -> tuple[str, tuple]:
+    settings = request.app.state.settings
+    base = str(settings.public_base_url).rstrip("/")
+    server_url = f"{base}/mcp"
+    providers = build_agent_providers(
+        server_url,
+        claude_directory_url=str(settings.agent_access_claude_directory_url)
+        if settings.agent_access_claude_directory_url
+        else None,
+        chatgpt_directory_url=str(settings.agent_access_chatgpt_directory_url)
+        if settings.agent_access_chatgpt_directory_url
+        else None,
+        plugin_repo_url=str(settings.agent_access_plugin_repo_url),
+    )
+    return server_url, providers
+
+
+async def _connection_views(
+    request: Request,
+    db: AsyncSession,
+    tenant_scope: TenantScope,
+    principal: AuthenticatedPrincipal,
+    *,
+    embedded: bool,
+    providers: tuple,
+) -> list[dict[str, object]]:
+    spaces = await _spaces(request, db, tenant_scope, principal)
+    names = {space.id: space.name for space in spaces}
+    # Row security shows the user's own connections from every workspace.
+    rows = await db.scalars(
+        select(AgentConnection)
+        .where(AgentConnection.user_id == principal.user_id, AgentConnection.revoked_at.is_(None))
+        .order_by(AgentConnection.created_at.desc(), AgentConnection.id)
+    )
+    base_path = "/desktop/settings/agents" if embedded else "/settings/agents"
+    return [
+        {
+            "id": str(row.id),
+            "revoke_action": f"{base_path}/{row.id}/revoke",
+            "name": row.client_name,
+            "verified_host": row.verified_host,
+            "verified_label": known_verified_host_label(row.verified_host),
+            "provider_id": match_connection_provider_id(
+                client_name=row.client_name,
+                verified_host=row.verified_host,
+                providers=providers,
+            ),
+            "workspace": names.get(row.workspace_id, "Пространство без доступа"),
+            "created": format_user_datetime(row.created_at, date_only=True),
+            "last_used": format_user_datetime(row.last_used_at) if row.last_used_at else None,
+        }
+        for row in rows
+    ]
 
 
 @router.get("/connect-agent", response_class=HTMLResponse, include_in_schema=False)
@@ -111,20 +171,32 @@ async def consent_page(
     pending = await request.app.state.agent_oauth.pending_request(request_id)
     if pending is None:
         return await _page(
-            request, db, tenant_scope, principal,
-            title="Подключение агента", template="agent_connect_content.html",
-            status_code=410, pending=None,
-        )  # fmt: skip
-    row, client_name = pending
+            request,
+            db,
+            tenant_scope,
+            principal,
+            title="Подключение агента",
+            template="agent_connect_content.html",
+            status_code=410,
+            pending=None,
+        )
     spaces = await _spaces(request, db, tenant_scope, principal)
+    destination, is_local_destination = _destination_info(pending.row.redirect_uri)
     return await _page(
-        request, db, tenant_scope, principal,
-        title="Подключение агента", template="agent_connect_content.html",
-        pending=row,
-        client_name=client_name,
-        destination=_destination(row.redirect_uri),
+        request,
+        db,
+        tenant_scope,
+        principal,
+        title="Подключение агента",
+        template="agent_connect_content.html",
+        pending=pending.row,
+        client_name=pending.client_name,
+        verified_host=pending.verified_host,
+        verified_label=known_verified_host_label(pending.verified_host),
+        destination=destination,
+        is_local_destination=is_local_destination,
         spaces=spaces,
-    )  # fmt: skip
+    )
 
 
 @router.post(
@@ -154,15 +226,16 @@ async def consent_decision(
     destination = await request.app.state.agent_oauth.decide(request_id, owner)
     if destination is None:
         return await _page(
-            request, db, tenant_scope, principal,
-            title="Подключение агента", template="agent_connect_content.html",
-            status_code=410, pending=None,
-        )  # fmt: skip
+            request,
+            db,
+            tenant_scope,
+            principal,
+            title="Подключение агента",
+            template="agent_connect_content.html",
+            status_code=410,
+            pending=None,
+        )
     return RedirectResponse(destination, status_code=303, headers={"Cache-Control": "no-store"})
-
-
-# The app window reuses the account address: released Mac apps block new settings addresses.
-DESKTOP_AGENTS_HREF = "/desktop/settings/account?section=agents"
 
 
 @router.get("/settings/agents", response_class=HTMLResponse, include_in_schema=False)
@@ -175,6 +248,55 @@ async def agents_page(
     return await render_agents_page(request, db, tenant_scope, principal, embedded=False)
 
 
+@router.get("/desktop/settings/agents", response_class=HTMLResponse, include_in_schema=False)
+async def desktop_agents_page(
+    request: Request,
+    tenant_scope: TenantScope = WebTenantDependency,
+    principal: AuthenticatedPrincipal = PrincipalDependency,
+    db: AsyncSession = WebDbDependency,
+) -> HTMLResponse:
+    return await render_agents_page(request, db, tenant_scope, principal, embedded=True)
+
+
+async def _render_agents_status(
+    request: Request,
+    db: AsyncSession,
+    tenant_scope: TenantScope,
+    principal: AuthenticatedPrincipal,
+    *,
+    embedded: bool,
+) -> JSONResponse:
+    _require_site_session(request, principal)
+    _, providers = _providers_for_request(request)
+    connections = await _connection_views(
+        request, db, tenant_scope, principal, embedded=embedded, providers=providers
+    )
+    return JSONResponse(
+        {"connections": connections},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/settings/agents/status", include_in_schema=False)
+async def agents_status(
+    request: Request,
+    tenant_scope: TenantScope = WebTenantDependency,
+    principal: AuthenticatedPrincipal = PrincipalDependency,
+    db: AsyncSession = WebDbDependency,
+) -> JSONResponse:
+    return await _render_agents_status(request, db, tenant_scope, principal, embedded=False)
+
+
+@router.get("/desktop/settings/agents/status", include_in_schema=False)
+async def desktop_agents_status(
+    request: Request,
+    tenant_scope: TenantScope = WebTenantDependency,
+    principal: AuthenticatedPrincipal = PrincipalDependency,
+    db: AsyncSession = WebDbDependency,
+) -> JSONResponse:
+    return await _render_agents_status(request, db, tenant_scope, principal, embedded=True)
+
+
 async def render_agents_page(
     request: Request,
     db: AsyncSession,
@@ -183,36 +305,33 @@ async def render_agents_page(
     *,
     embedded: bool,
 ) -> HTMLResponse:
-    spaces = await _spaces(request, db, tenant_scope, principal)
-    names = {space.id: space.name for space in spaces}
-    # Row security shows the user's own connections from every workspace.
-    rows = await db.scalars(
-        select(AgentConnection)
-        .where(AgentConnection.user_id == principal.user_id, AgentConnection.revoked_at.is_(None))
-        .order_by(AgentConnection.created_at.desc(), AgentConnection.id)
+    server_url, providers = _providers_for_request(request)
+    connections = await _connection_views(
+        request, db, tenant_scope, principal, embedded=embedded, providers=providers
     )
-    connections = [
-        {
-            "id": row.id,
-            "revoke_action": DESKTOP_AGENTS_HREF
-            if embedded
-            else f"/settings/agents/{row.id}/revoke",
-            "name": row.client_name,
-            "workspace": names.get(row.workspace_id, "Пространство без доступа"),
-            "created": format_user_datetime(row.created_at, date_only=True),
-            "last_used": format_user_datetime(row.last_used_at) if row.last_used_at else None,
-        }
-        for row in rows
-    ]
-    base = str(request.app.state.settings.public_base_url).rstrip("/")
+    connected_by_provider: dict[str, list[dict[str, object]]] = {}
+    for item in connections:
+        pid = item.get("provider_id")
+        if isinstance(pid, str):
+            connected_by_provider.setdefault(pid, []).append(item)
+    base_path = "/desktop/settings/agents" if embedded else "/settings/agents"
     return await _page(
-        request, db, tenant_scope, principal,
-        title="ИИ-агенты", template="settings_agents_content.html",
+        request,
+        db,
+        tenant_scope,
+        principal,
+        title="ИИ-агенты",
+        template="settings_agents_content.html",
+        settings_active="agents",
         embedded=embedded,
+        providers=providers,
         connections=connections,
-        server_url=f"{base}/mcp",
+        connected_by_provider=connected_by_provider,
+        server_url=server_url,
+        status_href=f"{base_path}/status",
+        help_href="/help/mcp",
         revoked=request.query_params.get("result") == "revoked",
-    )  # fmt: skip
+    )
 
 
 @router.post(
@@ -231,18 +350,18 @@ async def revoke_agent(
 
 
 @router.post(
-    "/desktop/settings/account",
+    "/desktop/settings/agents/{connection_id}/revoke",
     include_in_schema=False,
     dependencies=[WebCSRFDependency],
 )
-async def revoke_agent_from_app(
+async def revoke_desktop_agent(
     request: Request,
-    connection_id: UUID = ConnectionIdForm,
+    connection_id: UUID,
     principal: AuthenticatedPrincipal = PrincipalDependency,
     db: AsyncSession = WebDbDependency,
 ) -> RedirectResponse:
     await _revoke(request, db, principal, connection_id)
-    return RedirectResponse(f"{DESKTOP_AGENTS_HREF}&result=revoked", status_code=303)
+    return RedirectResponse("/desktop/settings/agents?result=revoked", status_code=303)
 
 
 async def _revoke(

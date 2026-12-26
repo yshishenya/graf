@@ -176,6 +176,7 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
     private let session: CaptureSession?
     private let uploadQueueItems: [DesktopUploadQueueItem]
     private let isSettingsSurface: Bool
+    private let hideInspectorForAuth: Bool
     private let cabinetConfigured: Bool
     private let cabinetState: DesktopCabinetState
     private let startRecordingAvailable: Bool
@@ -219,6 +220,7 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
         cabinetConfigured: Bool,
         cabinetState: DesktopCabinetState,
         isSettingsSurface: Bool = false,
+        hideInspectorForAuth: Bool = false,
         startRecordingAvailable: Bool = false,
         recordingTransitionInProgress: Bool = false,
         hasActionableCaptureProblem: Bool = false,
@@ -244,6 +246,7 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
         self.cabinetConfigured = cabinetConfigured
         self.cabinetState = cabinetState
         self.isSettingsSurface = isSettingsSurface
+        self.hideInspectorForAuth = hideInspectorForAuth
         self.startRecordingAvailable = startRecordingAvailable
         self.recordingTransitionInProgress = recordingTransitionInProgress
         self.hasActionableCaptureProblem = hasActionableCaptureProblem
@@ -267,8 +270,10 @@ public struct DesktopMeetingShellView<CaptureControls: View, MeetingsWorkspace: 
     public var body: some View {
         HStack(alignment: .top, spacing: 0) {
             meetingsSurface
-            Divider()
-            inspectorContainer
+            if !hideInspectorForAuth {
+                Divider()
+                inspectorContainer
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .clipShape(RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.card, style: .continuous))

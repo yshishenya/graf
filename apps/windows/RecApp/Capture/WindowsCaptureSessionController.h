@@ -152,6 +152,7 @@ private:
     RecordingIndicator indicator_;
     std::unique_ptr<WasapiCaptureWorker> renderWorker_;
     std::unique_ptr<WasapiCaptureWorker> microphoneWorker_;
+    bool systemAudioOnly_ = false;
     CaptureFinalization finalization_;
     // Latched when a deliberate stop is accepted; interruption is the default
     // so an unclassified or fault-driven finalization keeps its audio.

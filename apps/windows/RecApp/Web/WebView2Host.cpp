@@ -526,6 +526,14 @@ constexpr wchar_t kDesktopBridgeScript[] = LR"JS(
     if (!event.detail) return;
     send('native_settings', event.detail);
   });
+  window.webkit = window.webkit || {};
+  window.webkit.messageHandlers = window.webkit.messageHandlers || {};
+  window.webkit.messageHandlers.grafOnboarding = {
+    postMessage: (payload) => {
+      if (!payload || typeof payload.action !== 'string') return;
+      send('onboarding_action', {action: payload.action});
+    }
+  };
   let rows = [];
   const adaptLocalDates = () => {
     document.querySelectorAll('[data-graf-local-recording-row]').forEach((element) => {
@@ -554,6 +562,7 @@ constexpr wchar_t kDesktopBridgeScript[] = LR"JS(
       // envelope needs the nonce, and before the handshake the app would drop it
       // as a message from a document it has not accepted yet.
       publishAppearance();
+      window.GRAFOnboarding?.connect(nonce);
     } else if (message.command === 'export_download_ack' || message.command === 'export_download_started' ||
         message.command === 'export_download_failed') {
       acceptExportSave(message);
@@ -1082,8 +1091,15 @@ void WebView2Host::setRuntimeState(WebRuntimeState state) noexcept {
     if (state != WebRuntimeState::ready) revokeCalendarDocument();
     if (state == WebRuntimeState::authRequired || state == WebRuntimeState::closed ||
         state == WebRuntimeState::unavailable) cancelPaymentPopup();
-    if (state != WebRuntimeState::ready) nativeSettingsNonce_.clear();
+    if (state != WebRuntimeState::ready) {
+        nativeSettingsNonce_.clear();
+        cancelAgentConnectors();
+    }
     if (state != WebRuntimeState::ready) revokeExportRequest();
+    if (state != WebRuntimeState::authRequired) {
+        desktopAuthNonce_.clear();
+        nativeRunLoginAuthScript_ = {};
+    }
     runtimeState_ = state;
     if (state != WebRuntimeState::ready) {
         documentNonce_.clear();
@@ -1115,6 +1131,8 @@ void WebView2Host::fail(std::string_view stage, std::int32_t code) noexcept {
     historySingleForward_.clear();
     cancelHistoryIntent();
     revokeCalendarDocument();
+    nativeSettingsNonce_.clear();
+    cancelAgentConnectors();
     cancelPaymentPopup();
     authContinuation_ = AuthContinuation::none;
     payment_.stop();
@@ -1534,6 +1552,8 @@ void WebView2Host::closeControl(bool retainAccountStorage) noexcept {
     if (!retainAccountStorage && accountStorageBlocked()) accountStorage_->retired.store(true);
     clearAccountNavigation();
     revokeCalendarDocument();
+    nativeSettingsNonce_.clear();
+    cancelAgentConnectors();
     if (alive_) alive_->store(false);
     ++documentGeneration_;
     navigationId_ = 0;
@@ -1562,6 +1582,10 @@ void WebView2Host::closeControl(bool retainAccountStorage) noexcept {
     nativePublishLocalRecordings_ = {};
     nativeRunScript_ = {};
     nativeExtendAuthCookie_ = {};
+    nativeInstallLoginAuthBridge_ = {};
+    nativeRunLoginAuthScript_ = {};
+    nativeInstallAuthCookie_ = {};
+    desktopAuthNonce_.clear();
     nativeFinishDocument_ = {};
     nativeActivateDocument_ = {};
     nativeReadHistory_ = {};
@@ -1866,19 +1890,39 @@ void WebView2Host::setNativeSettingsHandler(NativeSettingsHandler handler) {
     nativeSettingsNonce_.clear();
 }
 
+void WebView2Host::setAgentConnectorsHandler(AgentConnectorsHandler handler,
+                                             AgentConnectorsCancelHandler cancelHandler) {
+    cancelAgentConnectors();
+    agentConnectorsHandler_ = std::move(handler);
+    agentConnectorsCancelHandler_ = std::move(cancelHandler);
+    nativeSettingsNonce_.clear();
+}
+
+void WebView2Host::cancelAgentConnectors() noexcept {
+    try {
+        if (agentConnectorsCancelHandler_) agentConnectorsCancelHandler_();
+    } catch (...) {}
+}
+
 void WebView2Host::beginNativeSettings() {
     nativeSettingsNonce_.clear();
-    if (!nativeSettingsHandler_ || !nativeRunScript_) return;
+    cancelAgentConnectors();
+    if (!nativeRunScript_) return;
     // The handshake belongs to the settings page. Handing it to another page would
     // install a bridge that page never asks for, and would keep a nonce alive for
     // a document that is not the one it was minted for.
     if (!NativeSettingsBridge::isSettingsRoute(currentUrl_)) return;
+    const bool isAgents = NativeSettingsBridge::isAgentsSettingsRoute(currentUrl_);
+    if (isAgents && !agentConnectorsHandler_) return;
+    if (!isAgents && !nativeSettingsHandler_) return;
     const auto nonce = settingsHandshakeValue();
     if (nonce.empty()) return;
     nativeSettingsNonce_ = nonce;
     // Each page exposes its own object and is handed the same handshake value.
     if (NativeSettingsBridge::isRecordingSettingsRoute(currentUrl_)) {
         nativeRunScript_("window.GRAFRecordingSettings?.connect('" + nonce + "')");
+    } else if (isAgents) {
+        nativeRunScript_("window.GRAFAgentConnectors?.connect('" + nonce + "')");
     } else {
         nativeRunScript_("window.GRAFNotificationSettings?.connect('" + nonce + "')");
     }
@@ -1900,10 +1944,44 @@ void WebView2Host::extendAuthCookieExpiry(std::string_view token, std::int64_t u
     if (nativeExtendAuthCookie_) nativeExtendAuthCookie_(token, unixSeconds);
 }
 
+void WebView2Host::publishOnboardingState(std::string stateJson) {
+    latestOnboardingStateJson_ = std::move(stateJson);
+    if (runtimeState_ == WebRuntimeState::ready && nativeRunScript_ && !latestOnboardingStateJson_.empty()) {
+        nativeRunScript_("window.GRAFOnboarding?.update(" + latestOnboardingStateJson_ + ")");
+    }
+}
+
+void WebView2Host::notifyDesktopAuthError(std::string message) {
+    if (!nativeRunLoginAuthScript_) return;
+#if defined(_WIN32) && defined(GRAF_WINDOWS_APP_SDK)
+    nativeRunLoginAuthScript_("window.GRAFDesktopAuth?.showError(" + exportScriptString(message) + ")");
+#else
+    (void)message;
+#endif
+}
+
+void WebView2Host::hideDesktopAuthWaiting() {
+    if (nativeRunLoginAuthScript_) nativeRunLoginAuthScript_("window.GRAFDesktopAuth?.hideWaiting()");
+}
+
+void WebView2Host::installAuthSessionCookie(
+    std::string cookieName,
+    std::string token,
+    std::int64_t expiresAtUnixSeconds,
+    std::function<void()> onCompleted) {
+    if (nativeInstallAuthCookie_) {
+        nativeInstallAuthCookie_(std::move(cookieName), std::move(token), expiresAtUnixSeconds, std::move(onCompleted));
+    } else if (onCompleted) {
+        onCompleted();
+    }
+}
+
 void WebView2Host::refreshNativeSettings() {
     if (nativeSettingsNonce_.empty() || !nativeRunScript_) return;
     if (NativeSettingsBridge::isRecordingSettingsRoute(currentUrl_)) {
         nativeRunScript_("window.GRAFRecordingSettings?.refresh()");
+    } else if (NativeSettingsBridge::isAgentsSettingsRoute(currentUrl_)) {
+        nativeRunScript_("window.GRAFAgentConnectors?.refresh()");
     } else {
         nativeRunScript_("window.GRAFNotificationSettings?.refresh()");
     }
@@ -2729,6 +2807,87 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
         } catch (...) {
         }
     };
+    nativeInstallAuthCookie_ = [this, alive, dispatcher, control](
+        std::string cookieName, std::string token, std::int64_t expiresAtUnixSeconds, std::function<void()> onCompleted) {
+        if (!alive->load() || token.empty() || !control.CoreWebView2()) {
+            if (onCompleted) onCompleted();
+            return;
+        }
+        try {
+            const auto origin = policy_.trustedOrigin();
+            const auto schemeEnd = origin.find("://");
+            const auto hostStart = schemeEnd == std::string::npos ? 0 : schemeEnd + 3;
+            auto host = origin.substr(hostStart);
+            const auto portPos = host.find(':');
+            if (portPos != std::string::npos) host.resize(portPos);
+            const bool isHttps = origin.rfind("https://", 0) == 0;
+            const auto name = cookieName.empty() ? std::string("__Host-twobrain_rec_owner_session") : cookieName;
+            auto cookieManager = control.CoreWebView2().CookieManager();
+            auto cookie = cookieManager.CreateCookie(
+                winrt::to_hstring(name),
+                winrt::to_hstring(token),
+                winrt::to_hstring(host),
+                L"/");
+            cookie.IsHttpOnly(true);
+            cookie.IsSecure(isHttps);
+            cookie.SameSite(winrt::Microsoft::Web::WebView2::Core::CoreWebView2CookieSameSiteKind::Lax);
+            if (expiresAtUnixSeconds > 0) {
+                cookie.Expires(static_cast<double>(expiresAtUnixSeconds));
+            }
+            cookieManager.AddOrUpdateCookie(cookie);
+        } catch (...) {
+        }
+        if (onCompleted) {
+            dispatcher.TryEnqueue([alive, cb = std::move(onCompleted)] {
+                if (alive->load()) cb();
+            });
+        }
+    };
+    nativeInstallLoginAuthBridge_ = [this, alive, control]() {
+        if (!alive->load() || runtimeState_ != WebRuntimeState::authRequired || !control.CoreWebView2()) return;
+        const auto url = currentUrl_;
+        if (originFromUrl(url) != policy_.trustedOrigin()) return;
+        const auto schemeEnd = url.find("://");
+        const auto pathStart = schemeEnd == std::string::npos ? std::string::npos : url.find('/', schemeEnd + 3);
+        const auto path = pathStart == std::string::npos ? std::string{} : url.substr(pathStart);
+        if (path.rfind("/login", 0) != 0 && path.rfind("/sign-up", 0) != 0) return;
+        const auto nonce = settingsHandshakeValue();
+        if (nonce.empty()) return;
+        desktopAuthNonce_ = nonce;
+        const auto generation = documentGeneration_;
+        nativeRunLoginAuthScript_ = [this, alive, control, generation](std::string_view script) {
+            if (!alive->load() || runtimeState_ != WebRuntimeState::authRequired ||
+                generation != documentGeneration_ || !control.CoreWebView2()) return;
+            try {
+                control.CoreWebView2().ExecuteScriptAsync(winrt::to_hstring(script));
+            } catch (...) {
+            }
+        };
+        const std::string script =
+            "(() => {"
+            "  const authNonce = " + exportScriptString(nonce) + ";"
+            "  window.webkit = window.webkit || {};"
+            "  window.webkit.messageHandlers = window.webkit.messageHandlers || {};"
+            "  window.webkit.messageHandlers.grafDesktopAuth = {"
+            "    postMessage: (payload) => {"
+            "      if (!payload || typeof payload !== 'object' || payload.nonce !== authNonce) return;"
+            "      window.chrome?.webview?.postMessage({"
+            "        grafDesktopAuth: true,"
+            "        nonce: payload.nonce,"
+            "        action: String(payload.action || ''),"
+            "        provider: String(payload.provider || ''),"
+            "        authProvider: String(payload.authProvider || ''),"
+            "        manualCode: String(payload.manualCode || '')"
+            "      });"
+            "    }"
+            "  };"
+            "  window.GRAFDesktopAuth?.connect(authNonce);"
+            "})();";
+        try {
+            control.CoreWebView2().ExecuteScriptAsync(winrt::to_hstring(script));
+        } catch (...) {
+        }
+    };
     control.NavigationStarting([this, alive, control](auto const&, auto const& args) {
         if (!alive->load()) { args.Cancel(true); return; }
         if (accountStorageBlocked()) { args.Cancel(true); return; }
@@ -3384,8 +3543,33 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                 if (picker) picker->finished = true;
                 if (picker && alive->load() && nativeExportPicker_ == picker) nativeExportPicker_.reset();
             });
-            core.WebMessageReceived([this, alive](auto const& core, auto const& args) {
-                if (!alive->load() || accountStorageBlocked() || runtimeState_ != WebRuntimeState::ready) return;
+            core.WebMessageReceived([this, alive, dispatcher](auto const& core, auto const& args) {
+                if (!alive->load() || accountStorageBlocked()) return;
+                if (runtimeState_ == WebRuntimeState::authRequired) {
+                    if (!desktopAuthHandler_ || desktopAuthNonce_.empty()) return;
+                    try {
+                        const auto rawJson = utf8(args.WebMessageAsJson());
+                        if (rawJson.size() > 4096) return;
+                        const auto sourceUrl = utf8(args.Source());
+                        if (sourceUrl != utf8(core.Source()) || sourceUrl != currentUrl_ ||
+                            originFromUrl(sourceUrl) != policy_.trustedOrigin()) return;
+                        const auto obj = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(rawJson));
+                        if (!obj.HasKey(L"grafDesktopAuth") || !obj.GetNamedBoolean(L"grafDesktopAuth")) return;
+                        if (utf8(obj.GetNamedString(L"nonce")) != desktopAuthNonce_) return;
+                        DesktopAuthRequest req;
+                        req.action = utf8(obj.GetNamedString(L"action"));
+                        if (req.action != "startBrowserOAuth" &&
+                            req.action != "submitManualCode" &&
+                            req.action != "cancelBrowserOAuth") return;
+                        if (obj.HasKey(L"provider")) req.provider = utf8(obj.GetNamedString(L"provider"));
+                        if (obj.HasKey(L"authProvider")) req.authProvider = utf8(obj.GetNamedString(L"authProvider"));
+                        if (obj.HasKey(L"manualCode")) req.manualCode = utf8(obj.GetNamedString(L"manualCode"));
+                        desktopAuthHandler_(req);
+                    } catch (...) {
+                    }
+                    return;
+                }
+                if (runtimeState_ != WebRuntimeState::ready) return;
                 try {
                     const auto rawJson = utf8(args.WebMessageAsJson());
                     if (rawJson.size() > kBridgeMaxSerializedBytes) return;
@@ -3435,11 +3619,58 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                         // belongs to, and only for the document that was handed
                         // the handshake. The request carries exactly the fields
                         // its action has; anything else is not that request.
-                        if (!nativeSettingsHandler_ || nativeSettingsNonce_.empty() ||
+                        if (nativeSettingsNonce_.empty() ||
                             !NativeSettingsBridge::isSettingsRoute(currentUrl_)) return;
                         const auto payload = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(message->payloadJson));
                         if (payload.Size() != 3) return;
                         const auto handler = utf8(payload.GetNamedString(L"handler"));
+                        if (handler == NativeSettingsBridge::kAgentConnectorsHandler) {
+                            if (!agentConnectorsHandler_ ||
+                                !NativeSettingsBridge::isAgentsSettingsRoute(currentUrl_)) return;
+                            const auto rawEnvelope = DesktopApiClient::jsonObjectFields(rawJson);
+                            if (!rawEnvelope) return;
+                            const auto rawPayload = rawEnvelope->find("payload");
+                            if (rawPayload == rawEnvelope->end()) return;
+                            const auto agentPayload = NativeSettingsBridge::parseAgentConnectorPayload(
+                                rawPayload->second, nativeSettingsNonce_);
+                            if (!agentPayload) return;
+                            const auto reqId = static_cast<double>(agentPayload->requestId);
+                            const auto generation = documentGeneration_;
+                            const auto docNonce = documentNonce_;
+                            const auto settingsNonce = nativeSettingsNonce_;
+                            const auto trustedOrigin = policy_.trustedOrigin();
+                            auto sendReply = [this, alive, dispatcher, core, generation, docNonce, settingsNonce, trustedOrigin, reqId](std::string answer) {
+                                const auto body = answer.empty()
+                                    ? NativeSettingsBridge::agentConnectorsActionReply("error", "Не удалось выполнить действие.")
+                                    : std::move(answer);
+                                try {
+                                    (void)dispatcher.TryEnqueue([this, alive, core, generation, docNonce, settingsNonce, trustedOrigin, reqId, body] {
+                                        if (!alive->load() || generation != documentGeneration_ ||
+                                            runtimeState_ != WebRuntimeState::ready ||
+                                            documentNonce_ != docNonce ||
+                                            nativeSettingsNonce_ != settingsNonce) return;
+                                        try {
+                                            using namespace winrt::Windows::Data::Json;
+                                            JsonObject reply;
+                                            reply.Insert(L"protocol", JsonValue::CreateStringValue(winrt::to_hstring(std::string(kBridgeProtocol))));
+                                            reply.Insert(L"version", JsonValue::CreateNumberValue(kBridgeProtocolVersion));
+                                            reply.Insert(L"message_id", JsonValue::CreateNumberValue(1));
+                                            reply.Insert(L"nonce", JsonValue::CreateStringValue(winrt::to_hstring(docNonce)));
+                                            reply.Insert(L"origin", JsonValue::CreateStringValue(winrt::to_hstring(trustedOrigin)));
+                                            reply.Insert(L"direction", JsonValue::CreateStringValue(L"native_to_web"));
+                                            reply.Insert(L"command", JsonValue::CreateStringValue(L"native_reply"));
+                                            reply.Insert(L"request_id", JsonValue::CreateNumberValue(reqId));
+                                            reply.Insert(L"payload", JsonObject::Parse(winrt::to_hstring(body)));
+                                            reply.Insert(L"sent_at_monotonic_ms", JsonValue::CreateNumberValue(static_cast<double>(GetTickCount64())));
+                                            core.PostWebMessageAsJson(reply.Stringify());
+                                        } catch (...) {}
+                                    });
+                                } catch (...) {}
+                            };
+                            agentConnectorsHandler_(agentPayload->request, std::move(sendReply));
+                            return;
+                        }
+                        if (!nativeSettingsHandler_) return;
                         if (handler != NativeSettingsBridge::kRecordingSettingsHandler &&
                             handler != NativeSettingsBridge::kNotificationSettingsHandler) return;
                         // The handler must belong to the page that asked: the
@@ -3513,6 +3744,14 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                         if (!isAllowedAppearance(theme)) return;
                         logBridgeEvent("appearance " + theme);
                         if (appearanceHandler_) appearanceHandler_(theme);
+                    } else if (message->command == "onboarding_action") {
+                        if (!onboardingActionHandler_) return;
+                        const auto payload = winrt::Windows::Data::Json::JsonObject::Parse(winrt::to_hstring(message->payloadJson));
+                        if (payload.Size() != 1) return;
+                        const auto action = utf8(payload.GetNamedString(L"action"));
+                        if (action != "openPermissionSetup" && action != "openAudioTest" &&
+                            action != "startManualRecording" && action != "openWizard") return;
+                        onboardingActionHandler_(action);
                     } else if (message->command == "request_app_quit") {
                         if (isAllowedQuitPayload(message->payloadJson) && quitHandler_) quitHandler_();
                     } else if (message->command == "request_app_update") {
@@ -3845,7 +4084,7 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                                         core.ExecuteScriptAsync(winrt::to_hstring(
                                             std::string(RecordingDeletionBridge::documentScript())));
                                     }
-                                    if (nativeSettingsHandler_) {
+                                    if (nativeSettingsHandler_ || agentConnectorsHandler_) {
                                         core.ExecuteScriptAsync(winrt::to_hstring(
                                             std::string(NativeSettingsBridge::documentScript())));
                                         // macOS starts the same handshake when its
@@ -3853,6 +4092,9 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                                         beginNativeSettings();
                                     }
                                     if (nativePublishLocalRecordings_) nativePublishLocalRecordings_();
+                                    if (!latestOnboardingStateJson_.empty() && nativeRunScript_) {
+                                        nativeRunScript_("window.GRAFOnboarding?.update(" + latestOnboardingStateJson_ + ")");
+                                    }
                                 } catch (const winrt::hresult_error& error) {
                                     fail("bridge", error.code().value);
                                 } catch (...) { fail("bridge", E_FAIL); }
@@ -3919,10 +4161,12 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                     if (result == WebResponseDecision::cabinet) finishHistoryAcceptance();
                     else {
                         historySingleForward_.clear(); cancelHistoryIntent();
-                        if (std::exchange(logoutCookieReconcilePending_, false) &&
-                            result == WebResponseDecision::interactiveForm &&
-                            runtimeState_ == WebRuntimeState::authRequired && nativeActivateDocument_) {
-                            nativeActivateDocument_();
+                        if (result == WebResponseDecision::interactiveForm &&
+                            runtimeState_ == WebRuntimeState::authRequired) {
+                            if (std::exchange(logoutCookieReconcilePending_, false) && nativeActivateDocument_) {
+                                nativeActivateDocument_();
+                            }
+                            if (nativeInstallLoginAuthBridge_) nativeInstallLoginAuthBridge_();
                         }
                     }
                 } catch (const winrt::hresult_error& error) { fail("document", error.code().value); }

@@ -19,3 +19,5 @@ def test_daily_cleanup_uses_only_the_maintenance_container_under_the_deploy_lock
         "/usr/bin/docker", "exec", "twobrain-rec-rec-maintenance-1",
         "python", "-m", "twobrain_rec_server.cli.agent_access", "cleanup",
     ]
+    assert config["Service"].get("ReadWritePaths") == "/opt/projects/2brain-rec/.git"
+    assert config["Service"].get("StandardError") != "null"

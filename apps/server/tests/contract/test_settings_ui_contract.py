@@ -210,7 +210,7 @@ def test_settings_binary_controls_use_shared_switches_and_segmented_theme() -> N
     assert "Письма с новостями и советами" not in notifications
     assert "Подсказки в GRAF" not in notifications
     assert "Новости и помощь в использовании GRAF." not in notifications
-    assert "В приложении на Mac" in notifications
+    assert "В приложении GRAF" in notifications
     assert "Результаты встреч и записи, которыми с вами поделились, сохраняются в истории без звука." not in notifications
     assert 'href="/notifications"' in notifications
 
@@ -235,7 +235,7 @@ def test_recording_settings_keep_native_boundary_copy_compact() -> None:
     page = render_settings_page(category="recording")
     embedded_page = render_settings_page(category="recording", embedded=True)
 
-    assert "Откройте GRAF на нужном Mac" in page
+    assert "Откройте приложение GRAF на вашем компьютере" in page
     assert "settings-boundary-list" not in page
     assert "Здесь нельзя включить запись для всех встреч" not in page
     assert "Веб-интерфейс показывает результат записи" not in page
@@ -253,7 +253,7 @@ def test_recording_settings_keep_native_boundary_copy_compact() -> None:
     assert 'aria-live="polite"' in embedded_page
 
     assert "Нет приложения GRAF?" not in embedded_page
-    assert 'href="/download">Скачать GRAF для macOS</a>' in page
+    assert 'href="/download">Скачать приложение GRAF</a>' in page
 
 
 def test_settings_forms_share_dirty_state_and_one_preferences_submit_handler() -> None:

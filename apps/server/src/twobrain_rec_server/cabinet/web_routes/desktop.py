@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Header, Query, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from twobrain_rec_server.api.cabinet import ShareOperationDbDependency
@@ -145,6 +145,17 @@ async def embedded_meeting_list_page(
         tenant_scope,
         settings=request.app.state.settings,
     )
+    from twobrain_rec_server.cabinet.onboarding import build_onboarding_quickstart_view
+
+    onboarding_quickstart = await build_onboarding_quickstart_view(
+        request,
+        db,
+        workspace_id=tenant_scope.workspace_id,
+        user_id=principal.user_id,
+        has_real_meeting=bool(response.items),
+        has_calendar=bool(calendar_surface and calendar_surface.sources),
+        embedded=True,
+    )
     return cabinet_html_response(
         render_meeting_list_page(
             response,
@@ -157,6 +168,7 @@ async def embedded_meeting_list_page(
             poll_step=poll_step,
             upload_limits=manual_upload_limits_from_settings(request.app.state.settings),
             profile=profile,
+            onboarding_quickstart=onboarding_quickstart,
             product_analytics_provider=build_request_browser_provider_context(
                 request,
                 "embedded_desktop_webview",
@@ -451,3 +463,27 @@ async def embedded_calendar_settings_page(
         tenant_scope=tenant_scope,
     )
     return response
+
+
+@router.get("/desktop/meeting-detection/windows-targets", include_in_schema=False)
+async def desktop_windows_target_registry(
+    if_none_match: str | None = Header(default=None, alias="If-None-Match"),
+) -> Response:
+    """Публичный обновляемый каталог приложений для автозаписи на Windows (EXE + подпись издателя)."""
+    from twobrain_rec_server.meeting_detection.windows_targets import (
+        windows_target_registry_document,
+        windows_target_registry_etag,
+    )
+
+    document = windows_target_registry_document()
+    etag = windows_target_registry_etag(document)
+    headers = {
+        "ETag": f'"{etag}"',
+        "Cache-Control": "public, max-age=86400",
+        "X-GRAF-Registry-Version": str(document["registry_version"]),
+    }
+    if if_none_match:
+        candidates = {item.strip().strip('"').removeprefix("W/").strip('"') for item in if_none_match.split(",")}
+        if etag in candidates or "*" in candidates:
+            return Response(status_code=304, headers=headers)
+    return JSONResponse({**document, "etag": etag}, headers=headers)

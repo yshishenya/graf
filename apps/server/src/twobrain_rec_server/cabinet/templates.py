@@ -30,10 +30,12 @@ PUBLIC_STATIC_URL = "/static/public"
 
 TRUSTED_HTML_SOURCES = frozenset(
     {
+        "auth.desktop_complete",
         "auth.shell",
         "cabinet.shell",
         "meeting_list.delete_dialog",
         "meeting_list.manual_upload",
+        "meeting_list.onboarding_quickstart",
         "meeting_list.region",
         "meeting_list.rows",
         "meeting_list.upcoming_recurring",

@@ -1,0 +1,33 @@
+{
+  "name": "graf-mcp-plugin",
+  "owner": {
+    "name": "GRAF",
+    "url": "https://rec.2brain.pro"
+  },
+  "metadata": {
+    "description": "Official GRAF MCP plugin marketplace for read-only meeting summaries, transcripts, and search.",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "graf",
+      "source": "./",
+      "description": "Read-only access to your GRAF meeting summaries, transcripts, and full-text search via OAuth MCP.",
+      "version": "1.0.0",
+      "author": {
+        "name": "GRAF",
+        "url": "https://rec.2brain.pro"
+      },
+      "homepage": "https://rec.2brain.pro/help/mcp",
+      "repository": "https://github.com/yshishenya/graf-mcp-plugin",
+      "license": "MIT",
+      "keywords": [
+        "graf",
+        "meetings",
+        "transcripts",
+        "summaries",
+        "mcp"
+      ]
+    }
+  ]
+}

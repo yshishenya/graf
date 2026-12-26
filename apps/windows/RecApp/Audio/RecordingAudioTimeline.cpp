@@ -163,11 +163,14 @@ bool RecordingAudioTimeline::normalizeAndStore(AudioBatch&& batch) {
     if (state.routeGeneration == 0) {
         state.firstSamplePts = batch.ptsFrames;
     }
-    if (commonStartPts_ < 0 && other.routeGeneration != 0) {
+    if (commonStartPts_ < 0 &&
+        (other.routeGeneration != 0 || (batch.source == AudioSource::systemRender && microphoneEndPts_ == 0))) {
         // Preserve absolute QPC offsets; never move either first batch to zero.
-        commonStartPts_ = std::max(batch.ptsFrames, other.firstSamplePts);
+        commonStartPts_ = other.routeGeneration != 0
+            ? std::max(batch.ptsFrames, other.firstSamplePts)
+            : batch.ptsFrames;
         nextFramePts_ = commonStartPts_;
-        other.erasePrefixUntil(commonStartPts_);
+        if (other.routeGeneration != 0) other.erasePrefixUntil(commonStartPts_);
     }
     // Early-source packets may still precede the common interval during startup.
     start = std::max(start, commonStartPts_);

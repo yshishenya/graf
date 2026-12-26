@@ -190,6 +190,24 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
                 reason: .allowedMeetingDeletionReport, userMessage: "Удаления"
             )
         }
+        if components == ["desktop", "onboarding", "state"]
+            || components == ["onboarding", "state"]
+            || components == ["onboarding", "demo-audio.wav"] {
+            return DesktopCabinetRouteDecision(
+                route: DesktopCabinetRoute(path: path, kind: .meetingList),
+                decision: .allow,
+                reason: .allowedMeetingList,
+                userMessage: "Онбординг"
+            )
+        }
+        if components == ["desktop", "meetings", "demo"] || components == ["meetings", "demo"] {
+            return DesktopCabinetRouteDecision(
+                route: DesktopCabinetRoute(path: path, meetingId: "demo", kind: .meetingDetail),
+                decision: .allow,
+                reason: .allowedMeetingDetail,
+                userMessage: "Пример встречи"
+            )
+        }
         if components == ["desktop", "meetings"] {
             return DesktopCabinetRouteDecision(
                 route: DesktopCabinetRoute(path: path, kind: .meetingList),
@@ -320,7 +338,7 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
         }
         if scheme == "https",
            let encodedPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
-           ["/offer", "/terms", "/privacy"].contains(encodedPath) {
+           ["/offer", "/terms", "/privacy", "/help/mcp"].contains(encodedPath) {
             return DesktopCabinetRouteDecision(
                 route: DesktopCabinetRoute(path: path, kind: .external),
                 decision: .openExternally,
@@ -593,8 +611,11 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
         }
 
         let tail = Array(components.dropFirst(2))
-        if tail.isEmpty || (tail.count == 1 && ["recording", "summaries", "workspace", "account", "notifications"].contains(tail[0])) {
+        if tail.isEmpty || (tail.count == 1 && ["recording", "summaries", "workspace", "account", "notifications", "agents"].contains(tail[0])) {
             return true
+        }
+        if tail.count == 3, tail[0] == "agents", tail[2] == "revoke" {
+            return isSafePathComponent(tail[1])
         }
         if tail.count == 2,
            tail[0] == "account",

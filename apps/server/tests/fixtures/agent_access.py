@@ -170,8 +170,8 @@ def query(url: str) -> dict[str, str]:
     return {key: values[0] for key, values in parse_qs(urlsplit(url).query).items()}
 
 
-def approve(graf, client_id: str) -> str:
-    location = authorize(graf, client_id).headers["location"]
+def approve(graf, client_id: str, *, redirect_uri: str = CALLBACK) -> str:
+    location = authorize(graf, client_id, redirect_uri=redirect_uri).headers["location"]
     assert location.startswith(f"{BASE}/connect-agent?request=")
     provider = graf.client.app.state.agent_oauth
     request_id = UUID(query(location)["request"])
@@ -180,14 +180,16 @@ def approve(graf, client_id: str) -> str:
     return query(redirect)["code"]
 
 
-def exchange(graf, client_id: str, code: str, verifier: str = VERIFIER):
+def exchange(
+    graf, client_id: str, code: str, verifier: str = VERIFIER, *, redirect_uri: str = CALLBACK
+):
     return graf.client.post(
         "/token",
         data={
             "grant_type": "authorization_code",
             "client_id": client_id,
             "code": code,
-            "redirect_uri": CALLBACK,
+            "redirect_uri": redirect_uri,
             "code_verifier": verifier,
         },
     )

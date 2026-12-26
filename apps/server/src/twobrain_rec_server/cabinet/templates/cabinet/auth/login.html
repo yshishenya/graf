@@ -15,9 +15,25 @@
       <div class="auth-subtitle">Введите email, на который пришло приглашение. Если аккаунта GRAF еще нет, он создастся автоматически.</div>
       {% else %}
       <h1>Войти в кабинет</h1>
-      <div class="auth-subtitle">Введите email и получите одноразовый код. Если аккаунта GRAF еще нет, он создастся автоматически.</div>
+      <div class="auth-subtitle">{% if embedded %}Запись и итоги встреч без ботов в звонке. 7 дней полного доступа включатся автоматически.{% else %}Введите email и получите одноразовый код. Если аккаунта GRAF еще нет, он создастся автоматически.{% endif %}</div>
       {% endif %}
     </div>
+    {% if embedded %}
+    <section class="desktop-browser-auth-wait" data-desktop-browser-auth-panel hidden aria-live="polite">
+      <h2>Завершите вход в браузере</h2>
+      <p class="auth-subtitle" data-desktop-browser-auth-status>Мы открыли страницу входа в вашем основном браузере. После подтверждения GRAF откроется автоматически.</p>
+      <form class="auth-form desktop-browser-auth-manual-form" data-desktop-browser-auth-manual-form>
+        <label>
+          Если приложение не открылось — введите 6-значный код из браузера
+          <input name="manual_code" type="text" inputmode="numeric" pattern="[0-9\s-]{6,9}" maxlength="9" placeholder="123 456" autocomplete="one-time-code" data-desktop-browser-auth-code-input>
+        </label>
+        <div class="desktop-browser-auth-actions">
+          <button class="primary" type="submit">Подтвердить код</button>
+          <button class="button quiet" type="button" data-desktop-browser-auth-cancel>Отмена</button>
+        </div>
+      </form>
+    </section>
+    {% endif %}
     {% if error_message %}
     <section class="auth-alert{% if message_kind == 'success' %} auth-alert--success{% endif %}" role="{{ 'status' if message_kind == 'success' else 'alert' }}" tabindex="-1" data-outcome-focus aria-labelledby="auth-outcome-title">
       <h2 id="auth-outcome-title">{{ message_heading }}</h2>

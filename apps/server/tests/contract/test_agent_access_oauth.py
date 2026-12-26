@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
@@ -19,6 +20,7 @@ from tests.fixtures.agent_access import (
     refresh,
     register,
 )
+from twobrain_rec_server.agent_access.cimd import CIMDMetadata
 from twobrain_rec_server.main import create_app
 
 pytest_plugins = (
@@ -46,6 +48,7 @@ def test_discovery_offers_only_public_clients(graf) -> None:
     assert server["token_endpoint_auth_methods_supported"] == ["none"]
     assert server["code_challenge_methods_supported"] == ["S256"]
     assert server["scopes_supported"] == ["meetings:read"]
+    assert server["client_id_metadata_document_supported"] is True
 
 
 def test_registration_never_issues_a_secret_and_checks_input(graf) -> None:
@@ -171,3 +174,66 @@ def test_nothing_is_served_while_switched_off(graf) -> None:
     with TestClient(create_app(settings), base_url=BASE) as off:
         for path in ("/mcp", "/register", "/.well-known/oauth-authorization-server"):
             assert off.get(path).status_code == 404
+
+
+def test_cimd_oauth_flow_cache_refresh_and_stale_fallback(graf) -> None:
+    cimd_url = "https://claude.ai/oauth/graf-client.json"
+    redirect_uri = "https://claude.ai/api/mcp/auth_callback"
+    fetches = {"count": 0, "fail": False, "name": "Claude"}
+
+    async def fake_fetch(parsed):
+        fetches["count"] += 1
+        if fetches["fail"]:
+            return None
+        return CIMDMetadata(
+            client_id=parsed.url,
+            client_name=fetches["name"],
+            verified_host=parsed.ascii_host,
+            redirect_uris=(redirect_uri,),
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+
+    graf.client.app.state.agent_oauth.cimd_fetcher = fake_fetch
+    code = approve(graf, cimd_url, redirect_uri=redirect_uri)
+    tokens = exchange(graf, cimd_url, code, redirect_uri=redirect_uri).json()
+    assert mcp_status(graf, tokens["access_token"]) == 200
+    # Cached CIMD metadata avoids repeat network fetch during /token.
+    assert fetches["count"] == 1
+
+    # Expire cache and simulate transient remote outage:
+    # /authorize must fail closed, while /token refresh keeps working via stale-if-error.
+    graf.sql(
+        "update agent_oauth_clients set metadata_expires_at = now() - interval '5 minutes' "
+        "where client_id = :cid",
+        {"cid": cimd_url},
+    )
+    fetches["fail"] = True
+    failed_auth = authorize(graf, cimd_url, redirect_uri=redirect_uri)
+    assert failed_auth.status_code == 400
+    refreshed = refresh(graf, cimd_url, tokens["refresh_token"])
+    assert refreshed.status_code == 200
+    assert mcp_status(graf, refreshed.json()["access_token"]) == 200
+
+    # When metadata returns, the CIMD cache refreshes in place via RLS update policy.
+    fetches["fail"] = False
+    fetches["name"] = "Claude Updated"
+    code2 = approve(graf, cimd_url, redirect_uri=redirect_uri)
+    assert exchange(graf, cimd_url, code2, redirect_uri=redirect_uri).status_code == 200
+    stored = graf.sql(
+        "select client_name, client_kind, verified_host from agent_oauth_clients where client_id = :cid",
+        {"cid": cimd_url},
+    )
+    assert stored == [("Claude Updated", "cimd", "claude.ai")]
+
+
+def test_token_endpoint_rate_limits_repeated_failures_without_blocking_valid_refresh(graf) -> None:
+    client_id, tokens = connect(graf)
+    # 30 failed /token attempts trip agent_token_fail_ip; the 31st returns 429.
+    statuses = [
+        refresh(graf, client_id, "graf_rt_invalid").status_code
+        for _ in range(31)
+    ]
+    assert statuses[:30] == [400] * 30
+    assert statuses[30] == 429
+    # Existing valid refresh is also gated once the IP is blocked for brute force.
+    assert refresh(graf, client_id, tokens["refresh_token"]).status_code == 429

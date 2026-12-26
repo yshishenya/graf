@@ -194,8 +194,29 @@ mkdir -p "$COMPONENT_DIR"
 package_installer() {
 ditto --norsrc --noextattr --noqtn "$APP_BUNDLE" "$STAGE_DIR/app/Applications/GRAF.app"
 xattr -cr "$STAGE_DIR/app" 2>/dev/null || true
+
+SCRIPTS_DIR="$BUILD_DIR/pkg-scripts"
+mkdir -p "$SCRIPTS_DIR"
+cat > "$SCRIPTS_DIR/postinstall" <<'POSTINSTALL'
+#!/bin/sh
+# Автозапуск GRAF после интерактивной установки пакета (пропускается в headless/MDM-установке).
+if [ "${COMMAND_LINE_INSTALL:-0}" = "1" ] || [ ! -d "/Applications/GRAF.app" ]; then
+  exit 0
+fi
+CONSOLE_USER="$(stat -f '%Su' /dev/console 2>/dev/null || true)"
+if [ -n "$CONSOLE_USER" ] && [ "$CONSOLE_USER" != "root" ] && [ "$CONSOLE_USER" != "loginwindow" ]; then
+  CONSOLE_UID="$(id -u "$CONSOLE_USER" 2>/dev/null || true)"
+  if [ -n "$CONSOLE_UID" ]; then
+    launchctl asuser "$CONSOLE_UID" /usr/bin/open -a "/Applications/GRAF.app" >/dev/null 2>&1 || true
+  fi
+fi
+exit 0
+POSTINSTALL
+chmod 755 "$SCRIPTS_DIR/postinstall"
+
 pkgbuild \
   --root "$STAGE_DIR/app" \
+  --scripts "$SCRIPTS_DIR" \
   --identifier "pro.2brain.graf.desktop-app" \
   --version "$VERSION" \
   --install-location "/" \
@@ -213,8 +234,8 @@ cat > "$BUILD_DIR/distribution.xml" <<EOF
 function InstallationCheck() {
   if(system.compareVersions(system.version.ProductVersion, "14.5") &lt; 0) {
     my.result.type = "Fatal";
-    my.result.title = "Unsupported macOS";
-    my.result.message = "GRAF requires macOS 14.5 or later.";
+    my.result.title = "Неподдерживаемая версия macOS";
+    my.result.message = "Для работы GRAF нужна macOS 14.5 или новее.";
     return false;
   }
   return true;

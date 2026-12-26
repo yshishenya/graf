@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import sys
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, exists, select, text
@@ -81,7 +82,14 @@ async def _run(command: str) -> dict[str, int]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("cleanup", "revoke-all"))
-    print(json.dumps(asyncio.run(_run(parser.parse_args().command))))
+    try:
+        print(json.dumps(asyncio.run(_run(parser.parse_args().command))))
+    except SystemExit:
+        raise
+    except Exception as error:
+        # Никогда не пишем в системный журнал сырой текст исключений БД.
+        print(json.dumps({"error": type(error).__name__}), file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

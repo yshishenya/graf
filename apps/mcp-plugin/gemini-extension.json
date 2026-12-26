@@ -1,0 +1,11 @@
+{
+  "name": "graf",
+  "version": "1.0.0",
+  "description": "Read-only access to your GRAF meeting summaries, transcripts, and full-text search via OAuth MCP.",
+  "contextFileName": "GEMINI.md",
+  "mcpServers": {
+    "graf": {
+      "httpUrl": "https://rec.2brain.pro/mcp"
+    }
+  }
+}

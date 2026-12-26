@@ -46,6 +46,12 @@ UpdateWindowViews buildUpdateWindowViews(bool isDark) {
         L"Дождаться завершения фоновых операций и передать установку Windows. Во время записи установка недоступна");
     views.content.Children().Append(views.installButton);
 
+    views.storeButton = styledButton(L"Открыть в Microsoft Store", true);
+    setAccessible(views.storeButton, L"Открыть GRAF в Microsoft Store",
+        L"Открывает страницу GRAF в Microsoft Store для проверки обновлений");
+    views.storeButton.Visibility(Visibility::Collapsed);
+    views.content.Children().Append(views.storeButton);
+
     views.cancelButton = styledButton(L"Отменить обновление");
     setAccessible(views.cancelButton, L"Отменить обновление GRAF",
         L"После начала установки нужно дождаться подтверждения отмены от Windows");

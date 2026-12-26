@@ -1,0 +1,358 @@
+#include "WindowsPermissionCompanion.h"
+
+#include "ShellPalette.h"
+
+#include <algorithm>
+#include <utility>
+
+namespace graf::windows {
+
+CompanionRect computeCompanionPlacement(CompanionRect workArea, int dpi) noexcept {
+    const int safeDpi = dpi > 0 ? dpi : 96;
+    const auto scale = [safeDpi](int logical) noexcept {
+        return (logical * safeDpi + 48) / 96;
+    };
+    const int width = std::min(scale(320), std::max(scale(260), workArea.width - scale(32)));
+    const int height = std::min(scale(300), std::max(scale(220), workArea.height - scale(48)));
+    const int margin = scale(20);
+    const int x = workArea.x + std::max(0, workArea.width - width - margin);
+    const int y = workArea.y + std::max(margin, (workArea.height - height) / 3);
+    return {x, y, width, height};
+}
+
+WindowsPermissionCompanion::~WindowsPermissionCompanion() {
+    close();
+}
+
+bool WindowsPermissionCompanion::visible() const noexcept {
+#ifdef _WIN32
+    return hwnd_ != nullptr && IsWindow(hwnd_) && IsWindowVisible(hwnd_);
+#else
+    return false;
+#endif
+}
+
+#ifdef _WIN32
+namespace {
+constexpr wchar_t kCompanionClassName[] = L"GrafPermissionCompanionWindow";
+constexpr UINT_PTR kCompanionAutoReturnTimer = 101;
+constexpr int kOpenSettingsButtonId = 1001;
+constexpr int kDismissButtonId = 1002;
+
+COLORREF toColorRef(ShellColor color) noexcept {
+    const auto r = static_cast<BYTE>((color.rgb >> 16) & 0xFF);
+    const auto g = static_cast<BYTE>((color.rgb >> 8) & 0xFF);
+    const auto b = static_cast<BYTE>(color.rgb & 0xFF);
+    return RGB(r, g, b);
+}
+
+bool registerCompanionClass(HINSTANCE instance) {
+    WNDCLASSEXW existing{};
+    if (GetClassInfoExW(instance, kCompanionClassName, &existing)) return true;
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc = &DefWindowProcW;
+    wc.hInstance = instance;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = kCompanionClassName;
+    return RegisterClassExW(&wc) != 0;
+}
+
+CompanionRect activeMonitorWorkArea() noexcept {
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    const HMONITOR monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (monitor && GetMonitorInfoW(monitor, &info)) {
+        return {
+            info.rcWork.left,
+            info.rcWork.top,
+            info.rcWork.right - info.rcWork.left,
+            info.rcWork.bottom - info.rcWork.top
+        };
+    }
+    return {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+}
+} // namespace
+
+void WindowsPermissionCompanion::show(
+    const CompanionState& state,
+    std::function<void()> onOpenSettings,
+    std::function<void()> onDismiss,
+    std::function<void()> onReturnToApp) {
+    state_ = state;
+    if (state_.appDisplayName.empty()) state_.appDisplayName = L"GRAF";
+    onOpenSettings_ = std::move(onOpenSettings);
+    onDismiss_ = std::move(onDismiss);
+    onReturnToApp_ = std::move(onReturnToApp);
+    autoReturnScheduled_ = false;
+
+    if (hwnd_ && IsWindow(hwnd_)) {
+        update(state_);
+        ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+        return;
+    }
+
+    const HINSTANCE instance = GetModuleHandleW(nullptr);
+    if (!registerCompanionClass(instance)) return;
+
+    const auto workArea = activeMonitorWorkArea();
+    dpi_ = 96;
+    const auto initialRect = computeCompanionPlacement(workArea, dpi_);
+
+    hwnd_ = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+        kCompanionClassName,
+        L"Настройка GRAF",
+        WS_POPUP | WS_BORDER,
+        initialRect.x,
+        initialRect.y,
+        initialRect.width,
+        initialRect.height,
+        nullptr,
+        nullptr,
+        instance,
+        this);
+    if (!hwnd_) return;
+
+    SetWindowLongPtrW(hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+    SetWindowLongPtrW(hwnd_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&WindowsPermissionCompanion::windowProc));
+
+    const UINT windowDpi = GetDpiForWindow(hwnd_);
+    if (windowDpi >= 72) {
+        dpi_ = static_cast<int>(windowDpi);
+        const auto scaledRect = computeCompanionPlacement(workArea, dpi_);
+        SetWindowPos(hwnd_, HWND_TOPMOST, scaledRect.x, scaledRect.y, scaledRect.width, scaledRect.height,
+            SWP_NOACTIVATE);
+    }
+
+    const auto scale = [this](int px) { return MulDiv(px, dpi_, 96); };
+    titleFont_ = CreateFontW(-scale(15), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    bodyFont_ = CreateFontW(-scale(13), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    badgeFont_ = CreateFontW(-scale(12), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+
+    openSettingsButton_ = CreateWindowExW(
+        0, L"BUTTON", L"Открыть параметры",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        0, 0, 100, 28, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kOpenSettingsButtonId)),
+        instance, nullptr);
+    dismissButton_ = CreateWindowExW(
+        0, L"BUTTON", L"Скрыть",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        0, 0, 80, 28, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kDismissButtonId)),
+        instance, nullptr);
+    if (bodyFont_) {
+        SendMessageW(openSettingsButton_, WM_SETFONT, reinterpret_cast<WPARAM>(bodyFont_), TRUE);
+        SendMessageW(dismissButton_, WM_SETFONT, reinterpret_cast<WPARAM>(bodyFont_), TRUE);
+    }
+
+    updateThemeBrushes();
+    layoutButtons();
+    if (openSettingsButton_) {
+        ShowWindow(openSettingsButton_, state_.granted ? SW_HIDE : SW_SHOW);
+    }
+    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    UpdateWindow(hwnd_);
+
+    if (state_.granted && !autoReturnScheduled_) {
+        autoReturnScheduled_ = true;
+        SetTimer(hwnd_, kCompanionAutoReturnTimer, 1200, nullptr);
+    }
+}
+
+void WindowsPermissionCompanion::update(const CompanionState& state) {
+    const bool wasGranted = state_.granted;
+    const bool themeChanged = state_.darkTheme != state.darkTheme;
+    state_ = state;
+    if (state_.appDisplayName.empty()) state_.appDisplayName = L"GRAF";
+    if (!hwnd_ || !IsWindow(hwnd_)) return;
+    if (themeChanged) updateThemeBrushes();
+    if (openSettingsButton_) {
+        ShowWindow(openSettingsButton_, state_.granted ? SW_HIDE : SW_SHOW);
+    }
+    if (state_.granted && !wasGranted && !autoReturnScheduled_) {
+        autoReturnScheduled_ = true;
+        SetTimer(hwnd_, kCompanionAutoReturnTimer, 1200, nullptr);
+    }
+    InvalidateRect(hwnd_, nullptr, TRUE);
+}
+
+void WindowsPermissionCompanion::close() noexcept {
+    autoReturnScheduled_ = false;
+    if (hwnd_ && IsWindow(hwnd_)) {
+        KillTimer(hwnd_, kCompanionAutoReturnTimer);
+        SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
+        DestroyWindow(hwnd_);
+    }
+    hwnd_ = nullptr;
+    openSettingsButton_ = nullptr;
+    dismissButton_ = nullptr;
+    if (titleFont_) { DeleteObject(titleFont_); titleFont_ = nullptr; }
+    if (bodyFont_) { DeleteObject(bodyFont_); bodyFont_ = nullptr; }
+    if (badgeFont_) { DeleteObject(badgeFont_); badgeFont_ = nullptr; }
+    if (backgroundBrush_) { DeleteObject(backgroundBrush_); backgroundBrush_ = nullptr; }
+}
+
+void WindowsPermissionCompanion::updateThemeBrushes() {
+    if (backgroundBrush_) DeleteObject(backgroundBrush_);
+    const auto bg = state_.darkTheme ? ShellNoticePaletteTokens::backgroundDark
+                                     : ShellNoticePaletteTokens::backgroundLight;
+    backgroundBrush_ = CreateSolidBrush(toColorRef(bg));
+}
+
+void WindowsPermissionCompanion::layoutButtons() {
+    if (!hwnd_) return;
+    RECT rc{};
+    GetClientRect(hwnd_, &rc);
+    const auto scale = [this](int px) { return MulDiv(px, dpi_, 96); };
+    const int pad = scale(16);
+    const int btnHeight = scale(30);
+    const int y = std::max(pad, static_cast<int>(rc.bottom) - pad - btnHeight);
+    const int dismissWidth = scale(84);
+    const int openWidth = std::max(scale(130), static_cast<int>(rc.right) - 2 * pad - dismissWidth - scale(8));
+    if (openSettingsButton_) {
+        MoveWindow(openSettingsButton_, pad, y, openWidth, btnHeight, TRUE);
+    }
+    if (dismissButton_) {
+        MoveWindow(dismissButton_, pad + openWidth + scale(8), y, dismissWidth, btnHeight, TRUE);
+    }
+}
+
+LRESULT CALLBACK WindowsPermissionCompanion::windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto* self = reinterpret_cast<WindowsPermissionCompanion*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self) return self->handleMessage(message, wParam, lParam);
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+LRESULT WindowsPermissionCompanion::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
+    switch (message) {
+    case WM_MOUSEACTIVATE:
+        // Keep focus inside Windows Settings when the user clicks the helper.
+        return MA_NOACTIVATE;
+    case WM_SIZE:
+        layoutButtons();
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        HDC hdc = BeginPaint(hwnd_, &ps);
+        paint(hdc);
+        EndPaint(hwnd_, &ps);
+        return 0;
+    }
+    case WM_COMMAND: {
+        const int id = LOWORD(wParam);
+        if (id == kOpenSettingsButtonId && onOpenSettings_) {
+            onOpenSettings_();
+            return 0;
+        }
+        if (id == kDismissButtonId) {
+            auto dismiss = onDismiss_;
+            close();
+            if (dismiss) dismiss();
+            return 0;
+        }
+        return 0;
+    }
+    case WM_TIMER:
+        if (wParam == kCompanionAutoReturnTimer) {
+            auto onReturn = onReturnToApp_;
+            close();
+            if (onReturn) onReturn();
+            return 0;
+        }
+        return 0;
+    default:
+        return DefWindowProcW(hwnd_, message, wParam, lParam);
+    }
+}
+
+void WindowsPermissionCompanion::paint(HDC hdc) {
+    RECT rc{};
+    GetClientRect(hwnd_, &rc);
+    if (backgroundBrush_) {
+        FillRect(hdc, &rc, backgroundBrush_);
+    }
+
+    const auto scale = [this](int px) { return MulDiv(px, dpi_, 96); };
+    const int pad = scale(16);
+    const auto fg = toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::foregroundDark
+                                                : ShellNoticePaletteTokens::foregroundLight);
+    const auto border = toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::borderDark
+                                                    : ShellNoticePaletteTokens::borderLight);
+    const auto accent = toColorRef(state_.darkTheme ? ShellNoticePaletteTokens::accentDark
+                                                    : ShellNoticePaletteTokens::accentLight);
+
+    HPEN borderPen = CreatePen(PS_SOLID, 1, border);
+    HGDIOBJ oldPen = SelectObject(hdc, borderPen);
+    HGDIOBJ oldBrush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
+    SelectObject(hdc, oldBrush);
+    SelectObject(hdc, oldPen);
+    DeleteObject(borderPen);
+
+    SetBkMode(hdc, TRANSPARENT);
+    int y = pad;
+
+    HGDIOBJ oldFont = SelectObject(hdc, badgeFont_ ? badgeFont_ : GetStockObject(DEFAULT_GUI_FONT));
+    SetTextColor(hdc, state_.granted ? RGB(34, 197, 94) : accent);
+    RECT badgeRc{pad, y, rc.right - pad, y + scale(20)};
+    const std::wstring badge = state_.granted ? L"ГОТОВО · МИКРОФОН РАЗРЕШЁН" : L"ПОДСКАЗКА GRAF";
+    DrawTextW(hdc, badge.c_str(), -1, &badgeRc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+    y += scale(24);
+
+    SelectObject(hdc, titleFont_ ? titleFont_ : GetStockObject(DEFAULT_GUI_FONT));
+    SetTextColor(hdc, fg);
+    RECT titleRc{pad, y, rc.right - pad, y + scale(42)};
+    const std::wstring title = state_.granted
+        ? L"Доступ к микрофону включён!"
+        : L"Включите микрофон для «" + state_.appDisplayName + L"»";
+    DrawTextW(hdc, title.c_str(), -1, &titleRc, DT_LEFT | DT_WORDBREAK);
+    y += scale(46);
+
+    SelectObject(hdc, bodyFont_ ? bodyFont_ : GetStockObject(DEFAULT_GUI_FONT));
+    RECT bodyRc{pad, y, rc.right - pad, rc.bottom - scale(58)};
+    const std::wstring body = state_.granted
+        ? L"Возвращаем вас в GRAF для быстрой проверки звука."
+        : L"В открывшемся окне Параметров Windows проверьте два пункта:\n\n"
+          L"1. «Доступ к микрофону» — Вкл.\n"
+          L"2. «Разрешить приложениям доступ к микрофону» — найдите «" + state_.appDisplayName + L"» и включите.\n\n"
+          L"Мы определим разрешение автоматически.";
+    DrawTextW(hdc, body.c_str(), -1, &bodyRc, DT_LEFT | DT_WORDBREAK);
+
+    SelectObject(hdc, oldFont);
+}
+
+#else
+
+void WindowsPermissionCompanion::show(
+    const CompanionState& state,
+    std::function<void()> onOpenSettings,
+    std::function<void()> onDismiss,
+    std::function<void()> onReturnToApp) {
+    state_ = state;
+    onOpenSettings_ = std::move(onOpenSettings);
+    onDismiss_ = std::move(onDismiss);
+    onReturnToApp_ = std::move(onReturnToApp);
+}
+
+void WindowsPermissionCompanion::update(const CompanionState& state) {
+    state_ = state;
+}
+
+void WindowsPermissionCompanion::close() noexcept {
+    autoReturnScheduled_ = false;
+}
+
+#endif
+
+} // namespace graf::windows
