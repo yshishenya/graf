@@ -103,4 +103,22 @@ final class DesktopOnboardingOverhaulTests: XCTestCase {
         XCTAssertTrue(text.contains("InstallationCheck"))
         XCTAssertTrue(text.contains("14.5"))
     }
+
+    @MainActor
+    func testWizardV2HasThreeConciseStepsAndMenuEntries() {
+        XCTAssertEqual(DesktopOnboardingWizardStep.allCases, [.sound, .workflow, .calendar])
+        XCTAssertEqual(DesktopOnboardingWizardStep.totalCount, 3)
+        XCTAssertEqual(DesktopOnboardingAutoRecordPreset.ask.badge, "По умолчанию")
+        for preset in DesktopOnboardingAutoRecordPreset.allCases {
+            XCTAssertFalse(preset.title.contains("ё") || preset.title.contains("Ё"))
+            XCTAssertFalse(preset.detail.contains("ё") || preset.detail.contains("Ё"))
+        }
+        let target = NSObject()
+        let menu = AppMenuBuilder.makeMenu(zoomTarget: target)
+        let appSubmenu = menu.items.first?.submenu
+        XCTAssertNotNil(appSubmenu?.items.first { $0.title == "Настройка и проверка звука…" })
+        let previewItem = appSubmenu?.items.first { $0.title == "Предпросмотр всей настройки…" }
+        XCTAssertNotNil(previewItem)
+        XCTAssertEqual(previewItem?.isAlternate, true)
+    }
 }

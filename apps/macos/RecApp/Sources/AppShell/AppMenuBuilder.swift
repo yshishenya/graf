@@ -71,6 +71,20 @@ enum AppMenuBuilder {
         )
         addItem(
             to: appMenu,
+            title: "Настройка и проверка звука…",
+            action: #selector(AppLifecycleDelegate.openOnboardingWizard(_:)),
+            target: zoomTarget
+        )
+        let previewItem = appMenu.addItem(
+            withTitle: "Предпросмотр всей настройки…",
+            action: #selector(AppLifecycleDelegate.openOnboardingPreview(_:)),
+            keyEquivalent: ""
+        )
+        previewItem.target = zoomTarget
+        previewItem.isAlternate = true
+        previewItem.keyEquivalentModifierMask = [.option]
+        addItem(
+            to: appMenu,
             title: "Перейти к уведомлению",
             action: #selector(AppLifecycleDelegate.focusNotification(_:)),
             target: zoomTarget,

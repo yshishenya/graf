@@ -28,6 +28,7 @@ from twobrain_rec_server.cabinet.access import (
     normalize_invitation_address,
     share_invitation_preview,
 )
+from twobrain_rec_server.cabinet.onboarding import read_onboarding_ui_state
 from twobrain_rec_server.cabinet.queries import (
     get_account_profile_view,
     get_cabinet_meeting_review,
@@ -1015,6 +1016,9 @@ async def meeting_detail_page(
                 viral_copy_footer_enabled=viral_copy_footer_enabled,
                 viral_referral_url=viral_referral_url,
                 shared_parallel_meetings=shared_parallel_meetings,
+                first_result_hint_dismissed=read_onboarding_ui_state(
+                    request, user_id=tenant_scope.user_id
+                ).first_result_hint_dismissed,
             ),
             hx_request=True,
         )
@@ -1028,6 +1032,9 @@ async def meeting_detail_page(
             viral_copy_footer_enabled=viral_copy_footer_enabled,
             viral_referral_url=viral_referral_url,
             shared_parallel_meetings=shared_parallel_meetings,
+            first_result_hint_dismissed=read_onboarding_ui_state(
+                request, user_id=tenant_scope.user_id
+            ).first_result_hint_dismissed,
             product_analytics_provider=build_request_browser_provider_context(
                 request,
                 "meeting_result_detail",

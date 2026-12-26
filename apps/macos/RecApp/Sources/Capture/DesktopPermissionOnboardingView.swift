@@ -159,7 +159,7 @@ public struct DesktopPermissionOnboardingView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Image(systemName: status.isReady ? "checkmark" : (status.nextPermission == .microphone ? "mic" : "speaker.wave.2"))
                     .font(.system(size: 28, weight: .medium))
-                    .foregroundStyle(status.isReady ? DesktopDesignTokens.green : DesktopMeetingShellChrome.shellAccentColor)
+                    .foregroundStyle(DesktopMeetingShellChrome.shellAccentColor)
                     .frame(width: 60, height: 60)
                     .background(DesktopMeetingShellChrome.shellAccentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
                     .accessibilityHidden(true)
@@ -276,7 +276,7 @@ public struct DesktopPermissionOnboardingView: View {
         let active = status.nextPermission == step
         return HStack(spacing: 8) {
             if state == .granted {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(DesktopDesignTokens.green)
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(DesktopDesignTokens.accent)
             } else {
                 Text(number).font(.system(size: DesktopDesignTokens.FontSize.caption, weight: .semibold))
                     .frame(width: 22, height: 22)
@@ -320,7 +320,7 @@ public struct DesktopPermissionOnboardingView: View {
                 Spacer()
                 Circle().fill(.white).frame(width: 16, height: 16)
                     .frame(width: 34, height: 22, alignment: .trailing).padding(.trailing, 3)
-                    .background(DesktopDesignTokens.green, in: Capsule())
+                    .background(DesktopDesignTokens.accentSolid, in: Capsule())
                 Text("Вкл.").font(.system(size: DesktopDesignTokens.FontSize.caption))
             }
             .padding(12).background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.compact))

@@ -2,20 +2,17 @@ import AppKit
 import SwiftUI
 import TwoBrainRecShared
 
+/// Три шага единого мастера первого запуска GRAF:
+/// 1. Звук (недостающие разрешения + живая проверка звука с автостартом);
+/// 2. Автозапись и автозапуск с Mac;
+/// 3. Календарь и переход к работе или примеру встречи.
 public enum DesktopOnboardingWizardStep: Int, CaseIterable, Sendable {
     case sound = 0
     case workflow = 1
     case calendar = 2
-    case finish = 3
 
-    public var shortTitle: String {
-        switch self {
-        case .sound: return "1. Звук"
-        case .workflow: return "2. Автозапись"
-        case .calendar: return "3. Календарь"
-        case .finish: return "Готово"
-        }
-    }
+    public var stepNumber: Int { rawValue + 1 }
+    public static let totalCount = 3
 }
 
 public enum DesktopOnboardingAutoRecordPreset: String, CaseIterable, Sendable {
@@ -25,24 +22,24 @@ public enum DesktopOnboardingAutoRecordPreset: String, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .ask: return "Спрашивать перед записью"
+        case .ask: return "Спрашивать перед звонком"
         case .always: return "Записывать автоматически"
         case .never: return "Только вручную"
         }
     }
 
     public var badge: String? {
-        self == .ask ? "Рекомендуем" : nil
+        self == .ask ? "По умолчанию" : nil
     }
 
     public var detail: String {
         switch self {
         case .ask:
-            return "При начале звонка появится карточка с отсчётом 8 секунд: можно нажать «Записать» или «Не записывать»."
+            return "Уведомление в начале встречи"
         case .always:
-            return "GRAF сам начнёт запись при входе в звонок. В любой момент можно остановить в один клик."
+            return "Старт сам, стоп в один клик"
         case .never:
-            return "Запись запускается только вручную кнопкой или горячей клавишей ⌘⇧R."
+            return "Запись по нажатию кнопки"
         }
     }
 
@@ -55,11 +52,8 @@ public enum DesktopOnboardingAutoRecordPreset: String, CaseIterable, Sendable {
     }
 }
 
-/// Единый 3-шаговый мастер первого запуска macOS:
-/// Шаг 1 — Звук (разрешения + плавающий проводник с перетаскиванием + 10-сек тест звука);
-/// Шаг 2 — Автозапись, автозапуск при входе в macOS и памятка строки меню/клавиш;
-/// Шаг 3 — Календарь (Яндекс / Google или пропуск; пропускается автоматически, если уже подключён);
-/// Финал — Сводка готовности, подтверждение 7 дней доступа и переход к примеру итогов.
+/// Единый компактный 3-шаговый мастер первого запуска macOS в стиле GRAF / Krisp:
+/// ширина 460 pt, без прокрутки и двойных рамок, монохромная палитра + фиолетовый акцент.
 @MainActor
 public struct DesktopFirstRunOnboardingView: View {
     @Binding var step: DesktopOnboardingWizardStep
@@ -76,6 +70,7 @@ public struct DesktopFirstRunOnboardingView: View {
     let microphoneInputs: [PhysicalAudioDevice]
     let selectedMicrophoneDeviceId: String?
     let systemAudioAuthorizer: SystemAudioPermissionAuthorizing
+    let previewAllSteps: Bool
 
     @ObservedObject var launchAtLogin: LaunchAtLoginController
     @ObservedObject var soundTest: OnboardingSoundTestService
@@ -95,69 +90,161 @@ public struct DesktopFirstRunOnboardingView: View {
 
     @State private var selectedPreset: DesktopOnboardingAutoRecordPreset = .ask
     @State private var autoStartDesired: Bool = true
-    @ScaledMetric(relativeTo: .body) private var cardWidth: CGFloat = 600
+    @State private var previewStatus = DesktopPermissionOnboardingStatus(microphone: .unknown, systemAudio: .unknown)
+    @State private var previewMicAttempted = false
+    @State private var previewSystemAudioAttempted = false
+    @State private var previewVoiceSimulated = false
+    @State private var previewSystemSoundSimulated = false
+    @State private var previewSelectedMicId: String?
+    @State private var showExtraPermissionHelp = false
+
+    private static let modalWidth: CGFloat = 460
+
+    public init(
+        step: Binding<DesktopOnboardingWizardStep>,
+        permissionStatus: DesktopPermissionOnboardingStatus,
+        applicationName: String,
+        isRequestingPermission: Bool,
+        isCheckingPermission: Bool,
+        recoverySuggested: Bool,
+        restartAvailable: Bool,
+        microphoneAttempted: Bool,
+        systemAudioAttempted: Bool,
+        settingsError: String?,
+        hasConnectedCalendar: Bool,
+        microphoneInputs: [PhysicalAudioDevice],
+        selectedMicrophoneDeviceId: String?,
+        systemAudioAuthorizer: SystemAudioPermissionAuthorizing,
+        previewAllSteps: Bool = false,
+        launchAtLogin: LaunchAtLoginController,
+        soundTest: OnboardingSoundTestService,
+        onSelectMicrophone: @escaping (String?) -> Void,
+        onRequestMicrophone: @escaping () -> Void,
+        onRequestSystemAudio: @escaping () -> Void,
+        onOpenMicrophoneSettings: @escaping () -> Void,
+        onOpenSystemAudioSettings: @escaping () -> Void,
+        onRefreshPermissions: @escaping () -> Void,
+        onRestart: @escaping () -> Void,
+        onApplyAutoRecordPreset: @escaping (DesktopOnboardingAutoRecordPreset) -> Void,
+        onOpenCalendarSettings: @escaping () -> Void,
+        onOpenDemoMeeting: @escaping () -> Void,
+        onFinish: @escaping () -> Void,
+        onDefer: @escaping () -> Void
+    ) {
+        self._step = step
+        self.permissionStatus = permissionStatus
+        self.applicationName = applicationName
+        self.isRequestingPermission = isRequestingPermission
+        self.isCheckingPermission = isCheckingPermission
+        self.recoverySuggested = recoverySuggested
+        self.restartAvailable = restartAvailable
+        self.microphoneAttempted = microphoneAttempted
+        self.systemAudioAttempted = systemAudioAttempted
+        self.settingsError = settingsError
+        self.hasConnectedCalendar = hasConnectedCalendar
+        self.microphoneInputs = microphoneInputs
+        self.selectedMicrophoneDeviceId = selectedMicrophoneDeviceId
+        self.systemAudioAuthorizer = systemAudioAuthorizer
+        self.previewAllSteps = previewAllSteps
+        self.launchAtLogin = launchAtLogin
+        self.soundTest = soundTest
+        self.onSelectMicrophone = onSelectMicrophone
+        self.onRequestMicrophone = onRequestMicrophone
+        self.onRequestSystemAudio = onRequestSystemAudio
+        self.onOpenMicrophoneSettings = onOpenMicrophoneSettings
+        self.onOpenSystemAudioSettings = onOpenSystemAudioSettings
+        self.onRefreshPermissions = onRefreshPermissions
+        self.onRestart = onRestart
+        self.onApplyAutoRecordPreset = onApplyAutoRecordPreset
+        self.onOpenCalendarSettings = onOpenCalendarSettings
+        self.onOpenDemoMeeting = onOpenDemoMeeting
+        self.onFinish = onFinish
+        self.onDefer = onDefer
+    }
+
+    private var activePermissionStatus: DesktopPermissionOnboardingStatus {
+        previewAllSteps ? previewStatus : permissionStatus
+    }
+
+    private var activeMicAttempted: Bool {
+        previewAllSteps ? previewMicAttempted : microphoneAttempted
+    }
+
+    private var activeSystemAudioAttempted: Bool {
+        previewAllSteps ? previewSystemAudioAttempted : systemAudioAttempted
+    }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            wizardProgressHeader
-                .padding(.horizontal, 28)
-                .padding(.top, 22)
-                .padding(.bottom, 12)
-            Divider().opacity(0.4)
-            ScrollView {
-                stepBody
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 22)
-            }
-            Divider().opacity(0.4)
-            wizardFooter
-                .padding(.horizontal, 28)
-                .padding(.vertical, 18)
+        VStack(alignment: .leading, spacing: 0) {
+            wizardTopBar
+                .padding(.bottom, 18)
+
+            stepContent
         }
-        .frame(width: min(cardWidth, 680))
-        .frame(maxHeight: min(720, max(440, (NSApp.keyWindow?.screen?.visibleFrame.height ?? 860) - 120)))
-        .background(DesktopDesignTokens.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(24)
+        .frame(width: Self.modalWidth)
+        .background(DesktopDesignTokens.panel, in: RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.panel, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.panel, style: .continuous)
                 .stroke(DesktopDesignTokens.lineSoft, lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.35), radius: 28, y: 12)
+        .shadow(color: .black.opacity(0.45), radius: 28, y: 12)
+        .tint(DesktopMeetingShellChrome.shellAccentColor)
+        .accessibilityIdentifier(DesktopPermissionOnboardingAccessibilityIdentifier.page)
         .onExitCommand(perform: onDefer)
+        .onAppear {
+            autoStartDesired = launchAtLogin.isEnabled || launchAtLogin.state == .notRegistered
+            syncMicrophoneAutoTest()
+        }
         .onDisappear {
             soundTest.stopAll()
         }
-        .onAppear {
-            autoStartDesired = launchAtLogin.isEnabled || launchAtLogin.state == .notRegistered
+        .onChange(of: step) { _, _ in
+            syncMicrophoneAutoTest()
+        }
+        .onChange(of: activePermissionStatus.isReady) { _, _ in
+            showExtraPermissionHelp = false
+            syncMicrophoneAutoTest()
         }
     }
 
-    private var wizardProgressHeader: some View {
+    // MARK: - Top Bar
+
+    private var wizardTopBar: some View {
         HStack(spacing: 10) {
-            ForEach(DesktopOnboardingWizardStep.allCases, id: \.self) { item in
-                let isCurrent = item == step
-                let isDone = item.rawValue < step.rawValue
-                HStack(spacing: 6) {
-                    if isDone {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(DesktopDesignTokens.green)
-                    } else {
-                        Circle()
-                            .fill(isCurrent ? DesktopMeetingShellChrome.shellAccentColor : DesktopDesignTokens.surface2)
-                            .frame(width: 8, height: 8)
-                    }
-                    Text(item.shortTitle)
-                        .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: isCurrent ? .semibold : .regular))
-                        .foregroundStyle(isCurrent ? DesktopDesignTokens.text : DesktopDesignTokens.muted)
-                }
-                if item != .finish {
-                    Spacer(minLength: 4)
+            HStack(spacing: 4) {
+                ForEach(DesktopOnboardingWizardStep.allCases, id: \.self) { item in
+                    Capsule(style: .continuous)
+                        .fill(item.rawValue <= step.rawValue ? DesktopDesignTokens.accentSolid : DesktopDesignTokens.lineSoft)
+                        .frame(width: 24, height: 3)
                 }
             }
+            .accessibilityHidden(true)
+
+            Text(previewAllSteps ? "Предпросмотр · Шаг \(step.stepNumber) из \(DesktopOnboardingWizardStep.totalCount)" : "Шаг \(step.stepNumber) из \(DesktopOnboardingWizardStep.totalCount)")
+                .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                .foregroundStyle(DesktopDesignTokens.muted)
+
+            Spacer()
+
+            Button(action: onDefer) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(DesktopDesignTokens.muted)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Настроить позже")
+            .accessibilityLabel("Настроить позже")
+            .accessibilityIdentifier(DesktopPermissionOnboardingAccessibilityIdentifier.laterButton)
         }
     }
 
+    // MARK: - Step Router
+
     @ViewBuilder
-    private var stepBody: some View {
+    private var stepContent: some View {
         switch step {
         case .sound:
             soundStepView
@@ -165,56 +252,380 @@ public struct DesktopFirstRunOnboardingView: View {
             workflowStepView
         case .calendar:
             calendarStepView
-        case .finish:
-            finishStepView
+        }
+    }
+
+    // MARK: - Step 1: Sound (Permissions + Live Check)
+
+    @ViewBuilder
+    private var soundStepView: some View {
+        if let missingStep = activePermissionStatus.nextPermission {
+            permissionSubstepView(missingStep)
+        } else {
+            soundCheckSubstepView
+        }
+    }
+
+    private func permissionSubstepView(_ permStep: DesktopPermissionStep) -> some View {
+        let state = permStep == .microphone ? activePermissionStatus.microphone : activePermissionStatus.systemAudio
+        let attempted = permStep == .microphone ? activeMicAttempted : activeSystemAudioAttempted
+        let needsSettings = DesktopPermissionOnboardingStatus.needsSettings(state: state, attempted: attempted)
+
+        return VStack(alignment: .leading, spacing: 16) {
+            if state == .stale && permStep == .systemAudio {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(DesktopDesignTokens.accent)
+                            .frame(width: 28, height: 28)
+                            .background(DesktopDesignTokens.accentSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        Text("Доступ выдан")
+                            .font(.system(size: DesktopDesignTokens.FontSize.headingSmall, weight: .semibold))
+                    }
+                    Text("Перезапустите \(applicationName), чтобы macOS применила разрешение. Откроемся сразу на проверке звука.")
+                        .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                        .foregroundStyle(DesktopDesignTokens.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !restartAvailable && !previewAllSteps {
+                        Text("Сначала дождитесь окончания записи и сохранения файла.")
+                            .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                            .foregroundStyle(DesktopDesignTokens.amber)
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    if previewAllSteps {
+                        Button("Назад") {
+                            previewStatus.systemAudio = .denied
+                        }
+                        .buttonStyle(DesktopWebButtonStyle(.secondary))
+                    }
+                    Button("Перезапустить \(applicationName)") {
+                        if previewAllSteps {
+                            previewStatus.systemAudio = .granted
+                        } else {
+                            onRestart()
+                        }
+                    }
+                    .buttonStyle(DesktopWebButtonStyle(.primary))
+                    .frame(maxWidth: .infinity)
+                    .disabled(!previewAllSteps && !restartAvailable)
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier(DesktopPermissionOnboardingAccessibilityIdentifier.restartButton)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(permStep == .microphone ? "Доступ к микрофону" : "Доступ к звуку встреч")
+                        .font(.system(size: DesktopDesignTokens.FontSize.headingSmall, weight: .semibold))
+                    Text(
+                        permStep == .microphone
+                            ? "Чтобы в записи был слышен ваш голос."
+                            : "Чтобы слышать собеседников. Видео экрана не сохраняем."
+                    )
+                    .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                    .foregroundStyle(DesktopDesignTokens.muted)
+                }
+
+                if state == .restricted {
+                    flatInfoRow(
+                        icon: "lock",
+                        title: DesktopPermissionOnboardingView.microphoneRestrictedDetail,
+                        trailing: nil
+                    )
+                } else if isRequestingPermission && !previewAllSteps {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(isCheckingPermission ? "Проверяем доступ…" : "Нажмите «Разрешить» в окне macOS…")
+                            .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                            .foregroundStyle(DesktopDesignTokens.muted)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else if needsSettings {
+                    settingsPreviewRow(for: permStep)
+                } else {
+                    flatInfoRow(
+                        icon: permStep == .microphone ? "mic" : "waveform",
+                        title: permStep == .microphone
+                            ? "Используется только во время записи"
+                            : "В macOS это пункт «Запись экрана и системного звука»",
+                        trailing: permStep == .microphone ? "Сейчас не пишем" : nil
+                    )
+                }
+
+                if let settingsError, !previewAllSteps {
+                    Text(settingsError)
+                        .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                        .foregroundStyle(DesktopDesignTokens.dangerText)
+                }
+
+                if needsSettings && permStep == .systemAudio && !previewAllSteps {
+                    HStack(spacing: 12) {
+                        Button(showExtraPermissionHelp ? "Скрыть подсказку" : "Нет «\(applicationName)» в списке?") {
+                            showExtraPermissionHelp.toggle()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                        .foregroundStyle(DesktopDesignTokens.muted)
+                        Spacer()
+                        if recoverySuggested {
+                            Button("Перезапустить \(applicationName)", action: onRestart)
+                                .buttonStyle(.plain)
+                                .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .medium))
+                                .foregroundStyle(DesktopDesignTokens.accent)
+                                .disabled(!restartAvailable)
+                        }
+                    }
+
+                    if showExtraPermissionHelp {
+                        HStack(spacing: 8) {
+                            Button("Повторить запрос", action: onRequestSystemAudio)
+                                .buttonStyle(DesktopWebButtonStyle(.secondary))
+                            Button("В Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                            }
+                            .buttonStyle(DesktopWebButtonStyle(.secondary))
+                        }
+                    }
+                }
+
+                permissionFooter(permStep: permStep, state: state, needsSettings: needsSettings)
+            }
         }
     }
 
     @ViewBuilder
-    private var soundStepView: some View {
-        if !permissionStatus.isReady {
-            DesktopPermissionOnboardingView(
-                status: permissionStatus,
-                applicationName: applicationName,
-                isRequesting: isRequestingPermission,
-                isChecking: isCheckingPermission,
-                recoverySuggested: recoverySuggested,
-                restartAvailable: restartAvailable,
-                microphoneAttempted: microphoneAttempted,
-                systemAudioAttempted: systemAudioAttempted,
-                settingsError: settingsError,
-                onRequestMicrophone: onRequestMicrophone,
-                onRequestSystemAudio: onRequestSystemAudio,
-                onOpenMicrophoneSettings: onOpenMicrophoneSettings,
-                onOpenSystemAudioSettings: onOpenSystemAudioSettings,
-                onRefresh: onRefreshPermissions,
-                onDismiss: onDefer,
-                onFinish: { step = .workflow },
-                onRestart: onRestart
-            )
-        } else {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 12) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 28))
-                        .foregroundStyle(DesktopDesignTokens.green)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Разрешения выданы — проверим звук")
-                            .font(.system(size: DesktopDesignTokens.FontSize.headingLarge, weight: .semibold))
-                        Text("Короткая 10-секундная проверка: файл не сохраняется и ничего не отправляется на сервер.")
-                            .font(.system(size: DesktopDesignTokens.FontSize.helper))
-                            .foregroundStyle(DesktopDesignTokens.muted)
+    private func permissionFooter(
+        permStep: DesktopPermissionStep,
+        state: CapturePermissionState,
+        needsSettings: Bool
+    ) -> some View {
+        HStack(spacing: 10) {
+            if state == .restricted {
+                Button("Понятно", action: onDefer)
+                    .buttonStyle(DesktopWebButtonStyle(.primary))
+                    .frame(maxWidth: .infinity)
+            } else if needsSettings {
+                Button("Уже включил") {
+                    if previewAllSteps {
+                        if permStep == .microphone {
+                            previewStatus.microphone = .granted
+                        } else {
+                            previewStatus.systemAudio = .stale
+                        }
+                    } else {
+                        onRefreshPermissions()
                     }
                 }
+                .buttonStyle(DesktopWebButtonStyle(.secondary))
+                .disabled(!previewAllSteps && isRequestingPermission)
 
-                if !microphoneInputs.isEmpty {
+                Button(DesktopPermissionOnboardingView.openSettingsTitle) {
+                    if previewAllSteps {
+                        if permStep == .microphone {
+                            previewStatus.microphone = .granted
+                        } else {
+                            previewStatus.systemAudio = .stale
+                        }
+                    } else if permStep == .microphone {
+                        onOpenMicrophoneSettings()
+                    } else {
+                        onOpenSystemAudioSettings()
+                    }
+                }
+                .buttonStyle(DesktopWebButtonStyle(.primary))
+                .frame(maxWidth: .infinity)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!previewAllSteps && isRequestingPermission)
+                .accessibilityIdentifier(
+                    permStep == .microphone
+                        ? DesktopPermissionOnboardingAccessibilityIdentifier.microphoneButton
+                        : DesktopPermissionOnboardingAccessibilityIdentifier.systemAudioButton
+                )
+            } else {
+                if previewAllSteps {
+                    Button("Сценарий отказа") {
+                        if permStep == .microphone {
+                            previewMicAttempted = true
+                            previewStatus.microphone = .denied
+                        } else {
+                            previewSystemAudioAttempted = true
+                            previewStatus.systemAudio = .denied
+                        }
+                    }
+                    .buttonStyle(DesktopWebButtonStyle(.secondary))
+                } else if permStep == .systemAudio {
+                    Button("Позже", action: onDefer)
+                        .buttonStyle(DesktopWebButtonStyle(.secondary))
+                }
+
+                Button(permStep == .microphone ? "Разрешить микрофон" : "Разрешить доступ") {
+                    if previewAllSteps {
+                        if permStep == .microphone {
+                            previewStatus.microphone = .granted
+                        } else {
+                            previewSystemAudioAttempted = true
+                            previewStatus.systemAudio = .denied
+                        }
+                    } else if permStep == .microphone {
+                        onRequestMicrophone()
+                    } else {
+                        onRequestSystemAudio()
+                    }
+                }
+                .buttonStyle(DesktopWebButtonStyle(.primary))
+                .frame(maxWidth: .infinity)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!previewAllSteps && isRequestingPermission)
+                .accessibilityIdentifier(
+                    permStep == .microphone
+                        ? DesktopPermissionOnboardingAccessibilityIdentifier.microphoneButton
+                        : DesktopPermissionOnboardingAccessibilityIdentifier.systemAudioButton
+                )
+            }
+        }
+    }
+
+    private func flatInfoRow(icon: String, title: String, trailing: String?) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 14))
+                .foregroundStyle(DesktopDesignTokens.muted)
+            Text(title)
+                .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                .foregroundStyle(DesktopDesignTokens.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if let trailing {
+                Text(trailing)
+                    .font(.system(size: DesktopDesignTokens.FontSize.caption))
+                    .foregroundStyle(DesktopDesignTokens.muted)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(DesktopDesignTokens.lineSoft, lineWidth: 1)
+        )
+    }
+
+    private func settingsPreviewRow(for permStep: DesktopPermissionStep) -> some View {
+        HStack(spacing: 10) {
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable()
+                .frame(width: 26, height: 26)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(applicationName)
+                    .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .medium))
+                Text(
+                    permStep == .microphone
+                        ? "Конфиденциальность → Микрофон"
+                        : "Запись экрана и системного звука"
+                )
+                .font(.system(size: DesktopDesignTokens.FontSize.caption))
+                .foregroundStyle(DesktopDesignTokens.muted)
+            }
+            Spacer()
+            Capsule(style: .continuous)
+                .fill(DesktopDesignTokens.accentSolid)
+                .frame(width: 34, height: 20)
+                .overlay(alignment: .trailing) {
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 14, height: 14)
+                        .padding(.trailing, 3)
+                }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(DesktopDesignTokens.lineSoft, lineWidth: 1)
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Включите переключатель рядом с \(applicationName) в системных настройках")
+    }
+
+    // MARK: - Step 1C: Live Sound Check
+
+    private var voiceHeard: Bool {
+        previewAllSteps ? previewVoiceSimulated : soundTest.microphoneDetected
+    }
+
+    private var systemSoundReady: Bool {
+        previewAllSteps ? previewSystemSoundSimulated : soundTest.systemAudioDetected
+    }
+
+    private var soundCheckSubstepView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Проверка звука")
+                        .font(.system(size: DesktopDesignTokens.FontSize.headingSmall, weight: .semibold))
+                    Spacer()
+                    HStack(spacing: 4) {
+                        if voiceHeard {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        Text(voiceHeard ? "Голос слышен" : "Скажите пару слов…")
+                            .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                    }
+                    .foregroundStyle(voiceHeard ? DesktopDesignTokens.accent : DesktopDesignTokens.muted)
+                }
+                Text("Локальная проверка — ничего не сохраняется.")
+                    .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                    .foregroundStyle(DesktopDesignTokens.muted)
+            }
+
+            // Фирменная 7-полосная волна GRAF (фиолетовые полосы в спокойной рамке)
+            HStack(spacing: 12) {
+                Image(systemName: "mic")
+                    .font(.system(size: 14))
+                    .foregroundStyle(DesktopDesignTokens.muted)
+                Text(voiceHeard ? "Ваш голос слышен" : (previewAllSteps ? "Нажмите здесь для проверки волны" : "Скажите «Раз-два»"))
+                    .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                    .foregroundStyle(DesktopDesignTokens.text)
+                Spacer()
+                grafWaveformBars(level: previewAllSteps ? (previewVoiceSimulated ? 0.72 : 0.14) : soundTest.microphoneLevel, active: voiceHeard)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 58)
+            .background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(voiceHeard ? DesktopDesignTokens.accentBorder : DesktopDesignTokens.lineSoft, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if previewAllSteps {
+                    previewVoiceSimulated.toggle()
+                } else if !soundTest.isMicrophoneListening {
+                    soundTest.startMicrophoneCheck()
+                }
+            }
+
+            // Плоская группа контролов (1px рамка и разделитель)
+            VStack(spacing: 0) {
+                if microphoneInputs.count > 1 {
                     HStack {
                         Text("Микрофон")
-                            .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .medium))
+                            .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                            .foregroundStyle(DesktopDesignTokens.muted)
                         Spacer()
                         Picker("Микрофон", selection: Binding(
-                            get: { selectedMicrophoneDeviceId ?? "__default__" },
-                            set: { onSelectMicrophone($0 == "__default__" ? nil : $0) }
+                            get: { (previewAllSteps ? previewSelectedMicId : selectedMicrophoneDeviceId) ?? "__default__" },
+                            set: { value in
+                                let resolved = value == "__default__" ? nil : value
+                                if previewAllSteps {
+                                    previewSelectedMicId = resolved
+                                } else {
+                                    onSelectMicrophone(resolved)
+                                }
+                            }
                         )) {
                             Text("По умолчанию macOS").tag("__default__")
                             ForEach(microphoneInputs, id: \.id) { device in
@@ -222,307 +633,277 @@ public struct DesktopFirstRunOnboardingView: View {
                             }
                         }
                         .labelsHidden()
-                        .frame(maxWidth: 260)
+                        .frame(maxWidth: 230)
                     }
-                    .padding(12)
-                    .background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: 10))
+                    .padding(.horizontal, 14)
+                    .frame(height: 44)
+
+                    Rectangle()
+                        .fill(DesktopDesignTokens.lineSoft)
+                        .frame(height: 1)
                 }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Label(
-                            soundTest.microphoneDetected ? "Ваш голос слышен" : "Ваш голос (микрофон)",
-                            systemImage: soundTest.microphoneDetected ? "checkmark.circle.fill" : "mic.fill"
-                        )
-                        .foregroundStyle(soundTest.microphoneDetected ? DesktopDesignTokens.green : DesktopDesignTokens.text)
-                        Spacer()
-                        Button(soundTest.isMicrophoneListening ? "Остановить" : "Проверить микрофон") {
-                            if soundTest.isMicrophoneListening {
-                                soundTest.stopMicrophoneCheck()
+                HStack(spacing: 10) {
+                    Image(systemName: "speaker.wave.2")
+                        .font(.system(size: 13))
+                        .foregroundStyle(DesktopDesignTokens.muted)
+                    Text("Звук собеседников")
+                        .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                    Spacer()
+                    if systemSoundReady {
+                        Label("Работает", systemImage: "checkmark")
+                            .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .medium))
+                            .foregroundStyle(DesktopDesignTokens.accent)
+                    } else {
+                        Button(soundTest.isTestingSystemAudio ? "Проверяем…" : "Проверить") {
+                            if previewAllSteps {
+                                previewSystemSoundSimulated = true
                             } else {
-                                soundTest.startMicrophoneCheck()
+                                Task { await soundTest.runSystemAudioCheck(authorizer: systemAudioAuthorizer) }
                             }
                         }
                         .buttonStyle(DesktopWebButtonStyle(.secondary))
+                        .controlSize(.small)
+                        .disabled(!previewAllSteps && soundTest.isTestingSystemAudio)
                     }
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(DesktopDesignTokens.surface)
-                            Capsule()
-                                .fill(soundTest.microphoneDetected ? DesktopDesignTokens.green : DesktopMeetingShellChrome.shellAccentColor)
-                                .frame(width: max(6, geo.size.width * soundTest.microphoneLevel))
-                                .animation(.linear(duration: 0.08), value: soundTest.microphoneLevel)
-                        }
-                    }
-                    .frame(height: 8)
-                    Text("Нажмите «Проверить микрофон» и скажите пару слов — шкала оживёт.")
-                        .font(.system(size: DesktopDesignTokens.FontSize.helper))
-                        .foregroundStyle(DesktopDesignTokens.muted)
                 }
-                .padding(14)
-                .background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 14)
+                .frame(height: 46)
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(DesktopDesignTokens.lineSoft, lineWidth: 1)
+            )
 
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label(
-                            soundTest.systemAudioDetected ? "Звук собеседников работает" : "Звук собеседников",
-                            systemImage: soundTest.systemAudioDetected ? "checkmark.circle.fill" : "speaker.wave.2.fill"
-                        )
-                        .foregroundStyle(soundTest.systemAudioDetected ? DesktopDesignTokens.green : DesktopDesignTokens.text)
-                        Text("Проиграем короткий мягкий сигнал и подтвердим захват системного звука.")
-                            .font(.system(size: DesktopDesignTokens.FontSize.helper))
-                            .foregroundStyle(DesktopDesignTokens.muted)
-                    }
-                    Spacer()
-                    Button(soundTest.isTestingSystemAudio ? "Проверяем…" : "Проверить звук") {
-                        Task { await soundTest.runSystemAudioCheck(authorizer: systemAudioAuthorizer) }
+            if let note = soundTest.statusNote, !systemSoundReady, !previewAllSteps {
+                Text(note)
+                    .font(.system(size: DesktopDesignTokens.FontSize.caption))
+                    .foregroundStyle(DesktopDesignTokens.muted)
+            }
+
+            HStack(spacing: 10) {
+                if previewAllSteps {
+                    Button("Назад") {
+                        previewStatus.systemAudio = .stale
                     }
                     .buttonStyle(DesktopWebButtonStyle(.secondary))
-                    .disabled(soundTest.isTestingSystemAudio)
                 }
-                .padding(14)
-                .background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: 10))
-
-                if let note = soundTest.statusNote {
-                    Text(note)
-                        .font(.system(size: DesktopDesignTokens.FontSize.helper))
-                        .foregroundStyle(DesktopDesignTokens.muted)
+                Button("Дальше") {
+                    soundTest.stopAll()
+                    step = .workflow
                 }
+                .buttonStyle(DesktopWebButtonStyle(.primary))
+                .frame(maxWidth: .infinity)
+                .keyboardShortcut(.defaultAction)
             }
+            .padding(.top, 2)
         }
     }
 
+    private func grafWaveformBars(level: Double, active: Bool) -> some View {
+        let weights: [Double] = [0.38, 0.65, 0.92, 1.0, 0.80, 0.56, 0.35]
+        let clamped = max(0.06, min(1.0, level))
+        return HStack(spacing: 4) {
+            ForEach(Array(weights.enumerated()), id: \.offset) { _, weight in
+                let h = 6 + CGFloat(clamped * weight) * 26
+                Capsule(style: .continuous)
+                    .fill(DesktopDesignTokens.accent.opacity(active ? 1.0 : 0.45))
+                    .frame(width: 4, height: h)
+                    .animation(.easeOut(duration: 0.10), value: clamped)
+            }
+        }
+        .frame(height: 34)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: - Step 2: Auto-recording & Launch at Login
+
     private var workflowStepView: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Как GRAF работает на встречах")
-                    .font(.system(size: DesktopDesignTokens.FontSize.headingLarge, weight: .semibold))
-                Text("Выберите удобное поведение при старте звонка — его всегда можно изменить в «Настройках → Запись».")
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Как записывать звонки")
+                    .font(.system(size: DesktopDesignTokens.FontSize.headingSmall, weight: .semibold))
+                Text("Поменять можно в любой момент в «Настройках → Запись».")
                     .font(.system(size: DesktopDesignTokens.FontSize.helper))
                     .foregroundStyle(DesktopDesignTokens.muted)
             }
 
-            VStack(spacing: 10) {
-                ForEach(DesktopOnboardingAutoRecordPreset.allCases, id: \.self) { preset in
+            VStack(spacing: 0) {
+                ForEach(Array(DesktopOnboardingAutoRecordPreset.allCases.enumerated()), id: \.element) { index, preset in
                     let selected = preset == selectedPreset
                     Button {
                         selectedPreset = preset
                     } label: {
-                        HStack(alignment: .top, spacing: 12) {
-                            Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                                .foregroundStyle(selected ? DesktopMeetingShellChrome.shellAccentColor : DesktopDesignTokens.muted)
-                                .padding(.top, 2)
-                            VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 8) {
                                     Text(preset.title)
-                                        .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .semibold))
-                                    if let badge = preset.badge {
-                                        Text(badge)
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 2)
-                                            .background(DesktopMeetingShellChrome.shellAccentColor.opacity(0.16), in: Capsule())
-                                            .foregroundStyle(DesktopMeetingShellChrome.shellAccentColor)
+                                        .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .medium))
+                                        .foregroundStyle(DesktopDesignTokens.text)
+                                    if let note = preset.badge {
+                                        Text(note)
+                                            .font(.system(size: DesktopDesignTokens.FontSize.caption))
+                                            .foregroundStyle(DesktopDesignTokens.muted)
                                     }
                                 }
                                 Text(preset.detail)
                                     .font(.system(size: DesktopDesignTokens.FontSize.helper))
                                     .foregroundStyle(DesktopDesignTokens.muted)
-                                    .multilineTextAlignment(.leading)
                             }
                             Spacer()
+                            if selected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(DesktopDesignTokens.accent)
+                            }
                         }
-                        .padding(12)
-                        .background(
-                            selected ? DesktopMeetingShellChrome.shellAccentColor.opacity(0.08) : DesktopDesignTokens.surface2,
-                            in: RoundedRectangle(cornerRadius: 10)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10)
-                                .stroke(selected ? DesktopMeetingShellChrome.shellAccentColor.opacity(0.6) : .clear, lineWidth: 1)
-                        )
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(selected ? DesktopDesignTokens.accentSurface : Color.clear)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+
+                    if index < DesktopOnboardingAutoRecordPreset.allCases.count - 1 {
+                        Rectangle()
+                            .fill(DesktopDesignTokens.lineSoft)
+                            .frame(height: 1)
+                    }
                 }
             }
-
-            Text("Автоопределение работает для приложений на Mac (Zoom, Телемост, Teams, Telegram, Slack и др.). Для звонков в браузере (Google Meet, веб-Телемост) нажимайте кнопку записи вручную.")
-                .font(.system(size: DesktopDesignTokens.FontSize.helper))
-                .foregroundStyle(DesktopDesignTokens.muted)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(DesktopDesignTokens.lineSoft, lineWidth: 1)
+            )
 
             Toggle(isOn: $autoStartDesired) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Запускать GRAF вместе с Mac")
-                        .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .medium))
-                    Text("Чтобы автозапись и напоминания о встречах работали после перезагрузки.")
-                        .font(.system(size: DesktopDesignTokens.FontSize.helper))
-                        .foregroundStyle(DesktopDesignTokens.muted)
-                }
+                Text("Запускать вместе с Mac")
+                    .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                    .foregroundStyle(DesktopDesignTokens.muted)
             }
             .toggleStyle(.switch)
-            .padding(12)
-            .background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: 10))
+            .padding(.horizontal, 2)
 
-            if let error = launchAtLogin.lastErrorMessage {
+            if let error = launchAtLogin.lastErrorMessage, !previewAllSteps {
                 Text(error)
-                    .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                    .font(.system(size: DesktopDesignTokens.FontSize.caption))
                     .foregroundStyle(DesktopDesignTokens.amber)
             }
 
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "menubar.rectangle")
-                    .font(.system(size: 20))
-                    .foregroundStyle(DesktopMeetingShellChrome.shellAccentColor)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Где живёт GRAF и быстрые клавиши")
-                        .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .semibold))
-                    Text("Закройте окно — GRAF останется в верхней строке меню (во время записи там горит красная точка). Клавиши: ⌘⇧R — запись, ⌘⇧M — выкл. микрофон, ⌘⇧S — стоп.")
-                        .font(.system(size: DesktopDesignTokens.FontSize.helper))
-                        .foregroundStyle(DesktopDesignTokens.muted)
+            HStack(spacing: 10) {
+                Button("Назад") {
+                    step = .sound
                 }
-            }
-            .padding(12)
-            .background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: 10))
-        }
-    }
+                .buttonStyle(DesktopWebButtonStyle(.secondary))
 
-    private var calendarStepView: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Подключите календарь — встречи появятся сами")
-                    .font(.system(size: DesktopDesignTokens.FontSize.headingLarge, weight: .semibold))
-                Text("Необязательно прямо сейчас, но с календарём GRAF намного удобнее.")
-                    .font(.system(size: DesktopDesignTokens.FontSize.helper))
-                    .foregroundStyle(DesktopDesignTokens.muted)
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                Label("Напоминание перед звонком и вход в 1 клик прямо из строки меню", systemImage: "bell.badge")
-                Label("Название встречи и список участников подставятся в итоги сами", systemImage: "person.2")
-                Label("GRAF никогда не начнёт запись сам только из-за календаря", systemImage: "hand.raised")
-            }
-            .font(.system(size: DesktopDesignTokens.FontSize.label))
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: 10))
-
-            HStack(spacing: 12) {
-                Button("Подключить Яндекс или Google Календарь") {
-                    onOpenCalendarSettings()
+                Button("Дальше") {
+                    if !previewAllSteps {
+                        onApplyAutoRecordPreset(selectedPreset)
+                        if autoStartDesired != launchAtLogin.isEnabled {
+                            launchAtLogin.setEnabled(autoStartDesired)
+                        }
+                    }
+                    step = .calendar
                 }
                 .buttonStyle(DesktopWebButtonStyle(.primary))
-            }
-
-            Text("Пока поддерживаются Яндекс Календарь (по паролю приложения) и Google Календарь. Outlook и корпоративные серверы — в планах.")
-                .font(.system(size: DesktopDesignTokens.FontSize.helper))
-                .foregroundStyle(DesktopDesignTokens.muted)
-        }
-    }
-
-    private var finishStepView: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 12) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 28))
-                    .foregroundStyle(DesktopDesignTokens.green)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("GRAF готов к первой встрече")
-                        .font(.system(size: DesktopDesignTokens.FontSize.headingLarge, weight: .semibold))
-                    Text("7 дней полного доступа уже включены — записывайте встречи без ограничений и без привязки карты.")
-                        .font(.system(size: DesktopDesignTokens.FontSize.helper))
-                        .foregroundStyle(DesktopDesignTokens.muted)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                Label("Звук настроен и готов к записи", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(DesktopDesignTokens.green)
-                Label("Автозапись: \(selectedPreset.title)", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(DesktopDesignTokens.green)
-                Label(
-                    launchAtLogin.isEnabled ? "Автозапуск с Mac включён" : "Автозапуск можно включить в «Объектах входа»",
-                    systemImage: launchAtLogin.isEnabled ? "checkmark.circle.fill" : "circle"
-                )
-                .foregroundStyle(launchAtLogin.isEnabled ? DesktopDesignTokens.green : DesktopDesignTokens.muted)
-                Label(
-                    hasConnectedCalendar ? "Календарь подключён" : "Календарь можно подключить позже в настройках",
-                    systemImage: hasConnectedCalendar ? "checkmark.circle.fill" : "circle"
-                )
-                .foregroundStyle(hasConnectedCalendar ? DesktopDesignTokens.green : DesktopDesignTokens.muted)
-            }
-            .font(.system(size: DesktopDesignTokens.FontSize.label))
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: 10))
-        }
-    }
-
-    @ViewBuilder
-    private var wizardFooter: some View {
-        switch step {
-        case .sound:
-            if permissionStatus.isReady {
-                HStack {
-                    Button("Пропустить проверку") {
-                        soundTest.stopAll()
-                        step = .workflow
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(DesktopDesignTokens.muted)
-                    Spacer()
-                    Button("Отлично, идём дальше") {
-                        soundTest.stopAll()
-                        step = .workflow
-                    }
-                    .buttonStyle(DesktopWebButtonStyle(.primary))
-                    .keyboardShortcut(.defaultAction)
-                }
-            } else {
-                HStack {
-                    Text("После выдачи разрешений вы сразу сможете проверить звук.")
-                        .font(.system(size: DesktopDesignTokens.FontSize.helper))
-                        .foregroundStyle(DesktopDesignTokens.muted)
-                    Spacer()
-                }
-            }
-        case .workflow:
-            HStack {
-                Button("Назад") { step = .sound }
-                    .buttonStyle(DesktopWebButtonStyle(.secondary))
-                Spacer()
-                Button("Настроить позже", action: onDefer)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(DesktopDesignTokens.muted)
-                Button("Продолжить") {
-                    onApplyAutoRecordPreset(selectedPreset)
-                    if autoStartDesired != launchAtLogin.isEnabled {
-                        launchAtLogin.setEnabled(autoStartDesired)
-                    }
-                    step = hasConnectedCalendar ? .finish : .calendar
-                }
-                .buttonStyle(DesktopWebButtonStyle(.primary))
+                .frame(maxWidth: .infinity)
                 .keyboardShortcut(.defaultAction)
             }
-        case .calendar:
-            HStack {
-                Button("Назад") { step = .workflow }
-                    .buttonStyle(DesktopWebButtonStyle(.secondary))
-                Spacer()
-                Button("Подключу позже") { step = .finish }
-                    .buttonStyle(DesktopWebButtonStyle(.secondary))
-                Button("Готово") { step = .finish }
-                    .buttonStyle(DesktopWebButtonStyle(.primary))
-                    .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    // MARK: - Step 3: Calendar & Finish
+
+    private var calendarStepView: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(hasConnectedCalendar && !previewAllSteps ? "Все готово" : "Подключите календарь")
+                    .font(.system(size: DesktopDesignTokens.FontSize.headingSmall, weight: .semibold))
+                Text(
+                    hasConnectedCalendar && !previewAllSteps
+                        ? "Календарь подключен. Можно начинать работу."
+                        : "Напоминания о звонках и готовые названия встреч."
+                )
+                .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                .foregroundStyle(DesktopDesignTokens.muted)
             }
-        case .finish:
-            HStack {
-                Button("Перейти к моим встречам", action: onFinish)
-                    .buttonStyle(DesktopWebButtonStyle(.secondary))
-                Spacer()
-                Button("Посмотреть пример итогов", action: onOpenDemoMeeting)
-                    .buttonStyle(DesktopWebButtonStyle(.primary))
-                    .keyboardShortcut(.defaultAction)
+
+            if !hasConnectedCalendar || previewAllSteps {
+                VStack(spacing: 0) {
+                    calendarProviderRow(badge: "Я", name: "Яндекс Календарь")
+                    Rectangle()
+                        .fill(DesktopDesignTokens.lineSoft)
+                        .frame(height: 1)
+                    calendarProviderRow(badge: "G", name: "Google Календарь")
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(DesktopDesignTokens.lineSoft, lineWidth: 1)
+                )
             }
+
+            Text("7 дней полного доступа уже активны — без привязки карты.")
+                .font(.system(size: DesktopDesignTokens.FontSize.caption))
+                .foregroundStyle(DesktopDesignTokens.muted)
+
+            HStack(spacing: 10) {
+                Button("Открыть пример") {
+                    if previewAllSteps {
+                        onDefer()
+                    } else {
+                        onOpenDemoMeeting()
+                    }
+                }
+                .buttonStyle(DesktopWebButtonStyle(.secondary))
+
+                Button("Начать работу") {
+                    if previewAllSteps {
+                        onDefer()
+                    } else {
+                        onFinish()
+                    }
+                }
+                .buttonStyle(DesktopWebButtonStyle(.primary))
+                .frame(maxWidth: .infinity)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    private func calendarProviderRow(badge: String, name: String) -> some View {
+        HStack(spacing: 10) {
+            Text(badge)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(DesktopDesignTokens.text)
+                .frame(width: 24, height: 24)
+                .background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            Text(name)
+                .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .medium))
+            Spacer()
+            Button("Подключить") {
+                if previewAllSteps {
+                    onDefer()
+                } else {
+                    onOpenCalendarSettings()
+                }
+            }
+            .buttonStyle(DesktopWebButtonStyle(.secondary))
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 48)
+    }
+
+    private func syncMicrophoneAutoTest() {
+        if step == .sound && activePermissionStatus.isReady && !previewAllSteps {
+            if !soundTest.isMicrophoneListening {
+                soundTest.startMicrophoneCheck()
+            }
+        } else {
+            soundTest.stopMicrophoneCheck()
         }
     }
 }

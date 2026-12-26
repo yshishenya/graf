@@ -2944,7 +2944,7 @@ private:
         if (started.accepted() && !onboardingFlags_.firstRecordingHintSeen) {
             onboardingFlags_.firstRecordingHintSeen = true;
             saveOnboardingFlags();
-            localActionNotice_ = L"Подсказка: если вы выключите микрофон в Zoom или Teams, GRAF продолжит слышать вас. Нажмите «Выключить микрофон» (Ctrl+Shift+M) или «Остановить» (Ctrl+Shift+S).";
+            localActionNotice_ = L"Отключение микрофона в Zoom или Teams не отключает его в GRAF — используйте кнопку микрофона в плашке GRAF.";
         }
         refreshNativeState();
     }
@@ -4946,50 +4946,76 @@ private:
         onboardingOverlay_.Visibility(Visibility::Collapsed);
         onboardingOverlay_.RequestedTheme(shellIsDark_ ? ElementTheme::Dark : ElementTheme::Light);
 
-        auto scroll = ScrollViewer();
-        scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);
-        auto shell = StackPanel();
-        shell.MaxWidth(640);
-        shell.HorizontalAlignment(HorizontalAlignment::Center);
-        shell.VerticalAlignment(VerticalAlignment::Center);
-        shell.Padding(Thickness{28, 28, 28, 28});
-        shell.Spacing(16);
+        auto modalContent = StackPanel();
+        modalContent.Spacing(14);
+
+        auto topRow = Grid();
+        topRow.ColumnDefinitions().Append(ColumnDefinition());
+        auto closeCol = ColumnDefinition();
+        closeCol.Width(GridLength{0, GridUnitType::Auto});
+        topRow.ColumnDefinitions().Append(closeCol);
 
         onboardingStepBadge_ = TextBlock();
-        styleText(onboardingStepBadge_, 12, FontWeights::SemiBold(), true);
-        shell.Children().Append(onboardingStepBadge_);
+        styleText(onboardingStepBadge_, 12, FontWeights::Normal(), true);
+        onboardingStepBadge_.VerticalAlignment(VerticalAlignment::Center);
+        Grid::SetColumn(onboardingStepBadge_, 0);
+        topRow.Children().Append(onboardingStepBadge_);
+
+        onboardingLaterBtn_ = styledButton(L"Позже");
+        onboardingLaterBtn_.Click([this](auto const&, auto const&) {
+            closeOnboardingWizard(false, true);
+        });
+        Grid::SetColumn(onboardingLaterBtn_, 1);
+        topRow.Children().Append(onboardingLaterBtn_);
+        modalContent.Children().Append(topRow);
 
         onboardingTitle_ = TextBlock();
-        styleText(onboardingTitle_, 24, FontWeights::SemiBold());
+        styleText(onboardingTitle_, 18, FontWeights::SemiBold());
         onboardingTitle_.TextWrapping(TextWrapping::Wrap);
-        shell.Children().Append(onboardingTitle_);
+        modalContent.Children().Append(onboardingTitle_);
 
         onboardingSubtitle_ = TextBlock();
-        styleText(onboardingSubtitle_, 14, FontWeights::Normal(), true);
+        styleText(onboardingSubtitle_, 13, FontWeights::Normal(), true);
         onboardingSubtitle_.TextWrapping(TextWrapping::Wrap);
-        shell.Children().Append(onboardingSubtitle_);
+        modalContent.Children().Append(onboardingSubtitle_);
 
-        // Step 1: Sound & Microphone Permission + 10s Test
+        // Step 1: Sound & Microphone Permission + Live Check
         onboardingSoundPanel_ = StackPanel();
-        onboardingSoundPanel_.Spacing(12);
+        onboardingSoundPanel_.Spacing(10);
         onboardingMicStatusText_ = TextBlock();
-        styleText(onboardingMicStatusText_, 14, FontWeights::SemiBold());
+        styleText(onboardingMicStatusText_, 13, FontWeights::SemiBold());
         onboardingMicStatusText_.TextWrapping(TextWrapping::Wrap);
         onboardingSoundPanel_.Children().Append(onboardingMicStatusText_);
 
         onboardingMicGuideText_ = TextBlock();
-        styleText(onboardingMicGuideText_, 13);
+        styleText(onboardingMicGuideText_, 12, FontWeights::Normal(), true);
         onboardingMicGuideText_.TextWrapping(TextWrapping::Wrap);
         onboardingSoundPanel_.Children().Append(onboardingMicGuideText_);
 
+        onboardingSoundTestMeter_ = Grid();
+        onboardingSoundTestMeter_.Height(6);
+        onboardingSoundTestMeter_.Background(themeBrush(L"ControlFillColorSecondaryBrush"));
+        onboardingSoundTestMeterFill_ = Border();
+        onboardingSoundTestMeterFill_.HorizontalAlignment(HorizontalAlignment::Left);
+        onboardingSoundTestMeterFill_.Height(6);
+        onboardingSoundTestMeterFill_.Width(0);
+        onboardingSoundTestMeterFill_.Background(themeBrush(L"AccentFillColorDefaultBrush"));
+        onboardingSoundTestMeter_.Children().Append(onboardingSoundTestMeterFill_);
+        onboardingSoundPanel_.Children().Append(onboardingSoundTestMeter_);
+
+        onboardingSoundTestStatus_ = TextBlock();
+        styleText(onboardingSoundTestStatus_, 12, FontWeights::Normal(), true);
+        onboardingSoundTestStatus_.TextWrapping(TextWrapping::Wrap);
+        onboardingSoundPanel_.Children().Append(onboardingSoundTestStatus_);
+
         auto micActions = StackPanel();
         micActions.Orientation(Orientation::Horizontal);
-        micActions.Spacing(10);
-        auto openMicSettingsBtn = styledButton(L"Открыть параметры микрофона", true);
-        openMicSettingsBtn.Click([this](auto const&, auto const&) { openWindowsMicrophoneSettingsWithCompanion(); });
-        micActions.Children().Append(openMicSettingsBtn);
+        micActions.Spacing(8);
+        onboardingOpenMicSettingsBtn_ = styledButton(L"Открыть параметры", true);
+        onboardingOpenMicSettingsBtn_.Click([this](auto const&, auto const&) { openWindowsMicrophoneSettingsWithCompanion(); });
+        micActions.Children().Append(onboardingOpenMicSettingsBtn_);
 
-        onboardingSoundTestBtn_ = styledButton(L"Проверить звук (10 сек)");
+        onboardingSoundTestBtn_ = styledButton(L"Проверить звук");
         onboardingSoundTestBtn_.Click([this](auto const&, auto const&) {
             if (onboardingSoundTestActive_) {
                 stopOnboardingSoundTest();
@@ -5001,24 +5027,8 @@ private:
         micActions.Children().Append(onboardingSoundTestBtn_);
         onboardingSoundPanel_.Children().Append(micActions);
 
-        onboardingSoundTestStatus_ = TextBlock();
-        styleText(onboardingSoundTestStatus_, 13);
-        onboardingSoundTestStatus_.TextWrapping(TextWrapping::Wrap);
-        onboardingSoundPanel_.Children().Append(onboardingSoundTestStatus_);
-
-        onboardingSoundTestMeter_ = Grid();
-        onboardingSoundTestMeter_.Height(8);
-        onboardingSoundTestMeter_.Background(themeBrush(L"ControlFillColorSecondaryBrush"));
-        onboardingSoundTestMeterFill_ = Border();
-        onboardingSoundTestMeterFill_.HorizontalAlignment(HorizontalAlignment::Left);
-        onboardingSoundTestMeterFill_.Height(8);
-        onboardingSoundTestMeterFill_.Width(0);
-        onboardingSoundTestMeterFill_.Background(themeBrush(L"AccentFillColorDefaultBrush"));
-        onboardingSoundTestMeter_.Children().Append(onboardingSoundTestMeterFill_);
-        onboardingSoundPanel_.Children().Append(onboardingSoundTestMeter_);
-
         onboardingSystemOnlyToggle_ = CheckBox();
-        onboardingSystemOnlyToggle_.Content(box_value(L"Записывать только звук собеседников (без микрофона)"));
+        onboardingSystemOnlyToggle_.Content(box_value(L"Продолжить без микрофона (только собеседники)"));
         onboardingSystemOnlyToggle_.Visibility(Visibility::Collapsed);
         const auto onSystemOnlyChanged = [this](auto const&, auto const&) {
             if (updatingOnboardingControls_ || !capture_) return;
@@ -5032,18 +5042,18 @@ private:
         onboardingSystemOnlyToggle_.Checked(onSystemOnlyChanged);
         onboardingSystemOnlyToggle_.Unchecked(onSystemOnlyChanged);
         onboardingSoundPanel_.Children().Append(onboardingSystemOnlyToggle_);
-        onboardingSoundCard_ = card(onboardingSoundPanel_, 18);
-        shell.Children().Append(onboardingSoundCard_);
+        onboardingSoundCard_ = card(onboardingSoundPanel_, 14);
+        modalContent.Children().Append(onboardingSoundCard_);
 
-        // Step 2: Auto-record + Launch at Login + Tray Pin + Hotkeys
+        // Step 2: Auto-record + Launch at Login
         onboardingWorkflowPanel_ = StackPanel();
         onboardingWorkflowPanel_.Spacing(12);
         onboardingWorkflowPanel_.Visibility(Visibility::Collapsed);
 
         onboardingAutoRecordPicker_ = ComboBox();
-        onboardingAutoRecordPicker_.Header(box_value(L"Поведение при обнаружении звонка (Zoom, Teams, Телемост, Telegram и др.)"));
+        onboardingAutoRecordPicker_.Header(box_value(L"Режим записи"));
         onboardingAutoRecordPicker_.HorizontalAlignment(HorizontalAlignment::Stretch);
-        onboardingAutoRecordPicker_.Items().Append(box_value(L"Спрашивать перед записью (рекомендуется)"));
+        onboardingAutoRecordPicker_.Items().Append(box_value(L"Спрашивать перед звонком (по умолчанию)"));
         onboardingAutoRecordPicker_.Items().Append(box_value(L"Записывать автоматически"));
         onboardingAutoRecordPicker_.Items().Append(box_value(L"Только вручную"));
         onboardingAutoRecordPicker_.SelectedIndex(0);
@@ -5059,7 +5069,7 @@ private:
         onboardingWorkflowPanel_.Children().Append(onboardingAutoRecordPicker_);
 
         onboardingAutoStartToggle_ = CheckBox();
-        onboardingAutoStartToggle_.Content(box_value(L"Запускать GRAF при входе в Windows"));
+        onboardingAutoStartToggle_.Content(box_value(L"Запускать вместе с Windows"));
         const auto onAutoStartChanged = [this](auto const&, auto const&) {
             if (updatingOnboardingControls_) return;
             const auto checked = onboardingAutoStartToggle_.IsChecked();
@@ -5074,30 +5084,15 @@ private:
         onboardingStartupNote_.TextWrapping(TextWrapping::Wrap);
         onboardingWorkflowPanel_.Children().Append(onboardingStartupNote_);
 
-        auto trayPinBtn = styledButton(L"Закрепить значок GRAF в трее Windows");
-        trayPinBtn.Click([](auto const&, auto const&) {
-            ShellExecuteW(nullptr, L"open", L"ms-settings:taskbar", nullptr, nullptr, SW_SHOWNORMAL);
-        });
-        onboardingWorkflowPanel_.Children().Append(trayPinBtn);
-
-        auto hotkeysNote = TextBlock();
-        hotkeysNote.Text(L"Горячие клавиши: Ctrl+Shift+R — начать запись · Ctrl+Shift+M — выключить/включить микрофон · Ctrl+Shift+S — остановить.");
-        styleText(hotkeysNote, 12, FontWeights::Normal(), true);
-        hotkeysNote.TextWrapping(TextWrapping::Wrap);
-        onboardingWorkflowPanel_.Children().Append(hotkeysNote);
-        onboardingWorkflowCard_ = card(onboardingWorkflowPanel_, 18);
+        onboardingWorkflowCard_ = card(onboardingWorkflowPanel_, 14);
         onboardingWorkflowCard_.Visibility(Visibility::Collapsed);
-        shell.Children().Append(onboardingWorkflowCard_);
+        modalContent.Children().Append(onboardingWorkflowCard_);
 
-        // Step 3: Calendar (optional)
+        // Step 3: Calendar & Start (merged with Finish)
         onboardingCalendarPanel_ = StackPanel();
-        onboardingCalendarPanel_.Spacing(12);
-        auto calBody = TextBlock();
-        calBody.Text(L"Подключите Google Календарь или Яндекс Календарь, чтобы GRAF напоминал о встречах за минуту до начала, давал кнопку быстрого входа и сам подставлял название встречи.");
-        styleText(calBody, 13);
-        calBody.TextWrapping(TextWrapping::Wrap);
-        onboardingCalendarPanel_.Children().Append(calBody);
-        auto connectCalendarBtn = styledButton(L"Подключить календарь", true);
+        onboardingCalendarPanel_.Spacing(10);
+        auto connectCalendarBtn = styledButton(L"Подключить Яндекс или Google Календарь");
+        connectCalendarBtn.HorizontalAlignment(HorizontalAlignment::Stretch);
         connectCalendarBtn.Click([this](auto const&, auto const&) {
             closeOnboardingWizard(true, false);
             if (cabinet_) {
@@ -5105,29 +5100,14 @@ private:
             }
         });
         onboardingCalendarPanel_.Children().Append(connectCalendarBtn);
-        onboardingCalendarCard_ = card(onboardingCalendarPanel_, 18);
-        onboardingCalendarCard_.Visibility(Visibility::Collapsed);
-        shell.Children().Append(onboardingCalendarCard_);
-
-        // Step 4: Finish
-        onboardingFinishPanel_ = StackPanel();
-        onboardingFinishPanel_.Spacing(12);
         auto trialNote = TextBlock();
-        trialNote.Text(L"У вас уже включены 7 дней полного доступа без привязки карты.\n\nПосмотрите короткий интерактивный пример встречи, чтобы за минуту оценить форматы итогов, цитаты с переходом по времени и отправку коллегам.");
-        styleText(trialNote, 14);
+        trialNote.Text(L"7 дней полного доступа уже активны — без привязки карты.");
+        styleText(trialNote, 12, FontWeights::Normal(), true);
         trialNote.TextWrapping(TextWrapping::Wrap);
-        onboardingFinishPanel_.Children().Append(trialNote);
-        auto openDemoBtn = styledButton(L"Открыть пример встречи", true);
-        openDemoBtn.Click([this](auto const&, auto const&) {
-            closeOnboardingWizard(true, false);
-            if (cabinet_) {
-                (void)cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/meetings/demo");
-            }
-        });
-        onboardingFinishPanel_.Children().Append(openDemoBtn);
-        onboardingFinishCard_ = card(onboardingFinishPanel_, 18);
-        onboardingFinishCard_.Visibility(Visibility::Collapsed);
-        shell.Children().Append(onboardingFinishCard_);
+        onboardingCalendarPanel_.Children().Append(trialNote);
+        onboardingCalendarCard_ = card(onboardingCalendarPanel_, 14);
+        onboardingCalendarCard_.Visibility(Visibility::Collapsed);
+        modalContent.Children().Append(onboardingCalendarCard_);
 
         // Footer Navigation
         auto footer = StackPanel();
@@ -5142,11 +5122,19 @@ private:
                 refreshOnboardingOverlay();
             }
         });
-        onboardingNextBtn_ = styledButton(L"Далее", true);
+        onboardingOpenDemoBtn_ = styledButton(L"Открыть пример");
+        onboardingOpenDemoBtn_.Visibility(Visibility::Collapsed);
+        onboardingOpenDemoBtn_.Click([this](auto const&, auto const&) {
+            closeOnboardingWizard(true, false);
+            if (cabinet_) {
+                (void)cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/meetings/demo");
+            }
+        });
+        onboardingNextBtn_ = styledButton(L"Дальше", true);
         onboardingNextBtn_.Click([this](auto const&, auto const&) {
             stopOnboardingSoundTest();
             const int cur = static_cast<int>(onboardingStep_);
-            if (cur < static_cast<int>(graf::windows::WindowsOnboardingStep::finish)) {
+            if (cur < static_cast<int>(graf::windows::WindowsOnboardingStep::calendar)) {
                 onboardingStep_ = static_cast<graf::windows::WindowsOnboardingStep>(cur + 1);
                 onboardingFlags_.resumeStep = onboardingStep_;
                 saveOnboardingFlags();
@@ -5155,17 +5143,16 @@ private:
                 closeOnboardingWizard(true, false);
             }
         });
-        onboardingLaterBtn_ = styledButton(L"Позже");
-        onboardingLaterBtn_.Click([this](auto const&, auto const&) {
-            closeOnboardingWizard(false, true);
-        });
         footer.Children().Append(onboardingBackBtn_);
+        footer.Children().Append(onboardingOpenDemoBtn_);
         footer.Children().Append(onboardingNextBtn_);
-        footer.Children().Append(onboardingLaterBtn_);
-        shell.Children().Append(footer);
+        modalContent.Children().Append(footer);
 
-        scroll.Content(shell);
-        onboardingOverlay_.Children().Append(scroll);
+        auto modalFrame = card(modalContent, 24);
+        modalFrame.Width(460);
+        modalFrame.HorizontalAlignment(HorizontalAlignment::Center);
+        modalFrame.VerticalAlignment(VerticalAlignment::Center);
+        onboardingOverlay_.Children().Append(modalFrame);
     }
 
     void refreshOnboardingOverlay() {
@@ -5185,27 +5172,30 @@ private:
         const bool isSound = onboardingStep_ == graf::windows::WindowsOnboardingStep::sound;
         const bool isWorkflow = onboardingStep_ == graf::windows::WindowsOnboardingStep::workflow;
         const bool isCalendar = onboardingStep_ == graf::windows::WindowsOnboardingStep::calendar;
-        const bool isFinish = onboardingStep_ == graf::windows::WindowsOnboardingStep::finish;
 
         onboardingSoundPanel_.Visibility(isSound ? Visibility::Visible : Visibility::Collapsed);
         onboardingSoundCard_.Visibility(isSound ? Visibility::Visible : Visibility::Collapsed);
         onboardingWorkflowPanel_.Visibility(isWorkflow ? Visibility::Visible : Visibility::Collapsed);
         onboardingWorkflowCard_.Visibility(isWorkflow ? Visibility::Visible : Visibility::Collapsed);
         onboardingCalendarCard_.Visibility(isCalendar ? Visibility::Visible : Visibility::Collapsed);
-        onboardingFinishCard_.Visibility(isFinish ? Visibility::Visible : Visibility::Collapsed);
 
         if (isSound) {
-            onboardingStepBadge_.Text(L"ШАГ 1 ИЗ 3 · ЗВУК");
-            onboardingTitle_.Text(L"Настройте и проверьте звук");
-            onboardingSubtitle_.Text(L"Системный звук собеседников Windows уже разрешает. Осталось включить микрофон и проверить уровень за 10 секунд.");
+            onboardingStepBadge_.Text(L"Шаг 1 из 3");
             const bool micGranted = capture_->microphonePermissionGranted();
             const bool hasMic = capture_->hasPhysicalMicrophone();
+            onboardingTitle_.Text(micGranted ? L"Проверка звука" : L"Доступ к микрофону");
+            onboardingSubtitle_.Text(micGranted
+                ? L"Локальная проверка — ничего не сохраняется."
+                : L"Чтобы в записи был слышен ваш голос.");
             onboardingMicStatusText_.Text(micGranted
-                ? L"✓ Микрофон разрешён в Windows"
-                : L"Нужно разрешить доступ к микрофону в Параметрах Windows");
+                ? L"✓ Микрофон готов"
+                : L"Включите доступ к микрофону в Параметрах Windows");
             onboardingMicGuideText_.Text(winrt::to_hstring(
                 graf::windows::WindowsOnboardingState::formatMicrophoneGuide(winrt::to_string(appDisplayName_))));
             onboardingMicGuideText_.Visibility(micGranted ? Visibility::Collapsed : Visibility::Visible);
+            if (onboardingOpenMicSettingsBtn_) {
+                onboardingOpenMicSettingsBtn_.Visibility(micGranted ? Visibility::Collapsed : Visibility::Visible);
+            }
 
             onboardingSystemOnlyToggle_.Visibility(
                 (!hasMic || !micGranted || capture_->allowSystemAudioOnly())
@@ -5216,51 +5206,42 @@ private:
             updatingOnboardingControls_ = false;
 
             onboardingSoundTestBtn_.Content(box_value(
-                onboardingSoundTestActive_ ? L"Остановить проверку" : L"Проверить звук (10 сек)"));
+                onboardingSoundTestActive_ ? L"Остановить" : L"Проверить звук"));
             if (onboardingSoundTestActive_) {
-                const auto remaining = 10 - std::min<ULONGLONG>(10, (GetTickCount64() - onboardingSoundTestStartedAt_) / 1000);
                 const float level = std::max(
                     onboardingSoundTestLevels_->mic.load(std::memory_order_relaxed),
                     onboardingSoundTestLevels_->render.load(std::memory_order_relaxed));
                 updateMeter(onboardingSoundTestMeter_, onboardingSoundTestMeterFill_, std::min(1.0F, level * 4.0F));
-                onboardingSoundTestStatus_.Text(
-                    L"Проверка звука (" + std::to_wstring(remaining) + L" сек) — скажите пару слов. Запись не сохраняется.");
+                onboardingSoundTestStatus_.Text(L"Скажите пару слов…");
             } else {
                 updateMeter(onboardingSoundTestMeter_, onboardingSoundTestMeterFill_, 0.0F);
                 const bool micHeard = onboardingSoundTestLevels_->micDetected.load(std::memory_order_relaxed);
                 const bool renderHeard = onboardingSoundTestLevels_->renderDetected.load(std::memory_order_relaxed);
                 if (micHeard || renderHeard) {
-                    onboardingSoundTestStatus_.Text(micHeard && renderHeard
-                        ? L"✓ Микрофон и системный звук работают отлично!"
-                        : micHeard
-                            ? L"✓ Микрофон слышно! Системный звук будет слышен во время звонка."
-                            : L"✓ Системный звук работает!");
+                    onboardingSoundTestStatus_.Text(L"✓ Звук работает");
                 } else {
-                    onboardingSoundTestStatus_.Text(L"Тест никуда не сохраняется и не расходует лимит записей.");
+                    onboardingSoundTestStatus_.Text(L"Звук собеседников на Windows работает сразу.");
                 }
             }
-            onboardingNextBtn_.Content(box_value(L"Далее"));
+            onboardingNextBtn_.Content(box_value(L"Дальше"));
         } else if (isWorkflow) {
-            onboardingStepBadge_.Text(L"ШАГ 2 ИЗ 3 · УДОБНАЯ РАБОТА");
-            onboardingTitle_.Text(L"Автозапись, автозапуск и значок в трее");
-            onboardingSubtitle_.Text(L"Чтобы GRAF сам предлагал записать звонок и всегда был под рукой.");
+            onboardingStepBadge_.Text(L"Шаг 2 из 3");
+            onboardingTitle_.Text(L"Как записывать звонки");
+            onboardingSubtitle_.Text(L"Поменять можно в любой момент в «Настройках → Запись».");
             onboardingStartupNote_.Text(startupTaskStatusNote_);
             onboardingStartupNote_.Visibility(startupTaskStatusNote_.empty() ? Visibility::Collapsed : Visibility::Visible);
-            onboardingNextBtn_.Content(box_value(L"Далее"));
-        } else if (isCalendar) {
-            onboardingStepBadge_.Text(L"ШАГ 3 ИЗ 3 · КАЛЕНДАРЬ (ОПЦИОНАЛЬНО)");
-            onboardingTitle_.Text(L"Напоминания о встречах из календаря");
-            onboardingSubtitle_.Text(L"Этот шаг можно пропустить и подключить календарь позже в настройках.");
-            onboardingNextBtn_.Content(box_value(L"Пропустить"));
+            onboardingNextBtn_.Content(box_value(L"Дальше"));
         } else {
-            onboardingStepBadge_.Text(L"ГОТОВО");
-            onboardingTitle_.Text(L"GRAF настроен и готов к первой встрече!");
-            onboardingSubtitle_.Text(L"Попробуйте короткий пример встречи или сразу переходите к своим записям.");
-            onboardingNextBtn_.Content(box_value(L"Перейти ко встречам"));
+            onboardingStepBadge_.Text(L"Шаг 3 из 3");
+            onboardingTitle_.Text(L"Подключите календарь");
+            onboardingSubtitle_.Text(L"Напоминания о звонках и готовые названия встреч.");
+            onboardingNextBtn_.Content(box_value(L"Начать работу"));
         }
 
         onboardingBackBtn_.Visibility(isSound ? Visibility::Collapsed : Visibility::Visible);
-        onboardingLaterBtn_.Visibility(isFinish ? Visibility::Collapsed : Visibility::Visible);
+        if (onboardingOpenDemoBtn_) {
+            onboardingOpenDemoBtn_.Visibility(isCalendar ? Visibility::Visible : Visibility::Collapsed);
+        }
     }
 
     Window window_{nullptr};
@@ -5399,8 +5380,8 @@ private:
     TextBlock onboardingStartupNote_{nullptr};
     StackPanel onboardingCalendarPanel_{nullptr};
     Border onboardingCalendarCard_{nullptr};
-    StackPanel onboardingFinishPanel_{nullptr};
-    Border onboardingFinishCard_{nullptr};
+    Button onboardingOpenMicSettingsBtn_{nullptr};
+    Button onboardingOpenDemoBtn_{nullptr};
     Button onboardingBackBtn_{nullptr};
     Button onboardingNextBtn_{nullptr};
     Button onboardingLaterBtn_{nullptr};
