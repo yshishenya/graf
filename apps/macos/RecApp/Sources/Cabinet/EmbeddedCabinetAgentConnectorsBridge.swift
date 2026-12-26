@@ -1,0 +1,853 @@
+import AppKit
+import Darwin
+import Foundation
+import WebKit
+
+/// Результат запуска локальной CLI-команды без shell.
+public struct AgentConnectorProcessResult: Equatable, Sendable {
+    public let exitCode: Int32
+    public let timedOut: Bool
+    public let cancelled: Bool
+
+    public init(exitCode: Int32, timedOut: Bool = false, cancelled: Bool = false) {
+        self.exitCode = exitCode
+        self.timedOut = timedOut
+        self.cancelled = cancelled
+    }
+}
+
+/// Абстракция запуска локальных процессов для тестирования и отмены активного входа.
+public protocol AgentConnectorProcessRunning: Sendable {
+    func run(
+        executablePath: String,
+        arguments: [String],
+        environment: [String: String],
+        timeoutSeconds: TimeInterval,
+        trackCancellation: Bool
+    ) async -> AgentConnectorProcessResult
+
+    func cancelActive() async
+}
+
+/// Потокобезопасный исполнитель дочерних CLI-процессов без shell (`/bin/sh` никогда не вызывается).
+public actor DefaultAgentConnectorProcessRunner: AgentConnectorProcessRunning {
+    private var activeProcess: Process?
+    private var activeCancelled = false
+
+    public init() {}
+
+    public func cancelActive() async {
+        activeCancelled = true
+        guard let process = activeProcess, process.isRunning else { return }
+        let pid = process.processIdentifier
+        process.terminate()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.5) {
+            if process.isRunning && pid > 0 {
+                _ = Darwin.kill(pid, SIGKILL)
+            }
+        }
+    }
+
+    public func run(
+        executablePath: String,
+        arguments: [String],
+        environment: [String: String],
+        timeoutSeconds: TimeInterval,
+        trackCancellation: Bool
+    ) async -> AgentConnectorProcessResult {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executablePath)
+        process.arguments = arguments
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+
+        if trackCancellation {
+            activeProcess = process
+            activeCancelled = false
+        }
+
+        let timedOutFlag = LockedFlag()
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + timeoutSeconds)
+        timer.setEventHandler {
+            timedOutFlag.set()
+            if process.isRunning {
+                let pid = process.processIdentifier
+                process.terminate()
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.5) {
+                    if process.isRunning && pid > 0 {
+                        _ = Darwin.kill(pid, SIGKILL)
+                    }
+                }
+            }
+        }
+
+        let launchFailed = LockedFlag()
+        let exitCode: Int32 = await withCheckedContinuation { continuation in
+            let resumed = LockedFlag()
+            process.terminationHandler = { finished in
+                timer.cancel()
+                if resumed.trySet() {
+                    continuation.resume(returning: finished.terminationStatus)
+                }
+            }
+            do {
+                try process.run()
+                timer.resume()
+            } catch {
+                launchFailed.set()
+                process.terminationHandler = nil
+                timer.cancel()
+                if resumed.trySet() {
+                    continuation.resume(returning: -1)
+                }
+            }
+        }
+
+        if launchFailed.isSet {
+            if trackCancellation {
+                activeProcess = nil
+                activeCancelled = false
+            }
+            return AgentConnectorProcessResult(exitCode: -1)
+        }
+
+        let wasCancelled = trackCancellation ? activeCancelled : false
+        if trackCancellation {
+            activeProcess = nil
+            activeCancelled = false
+        }
+        return AgentConnectorProcessResult(
+            exitCode: exitCode,
+            timedOut: timedOutFlag.isSet,
+            cancelled: wasCancelled
+        )
+    }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func set() {
+        lock.lock()
+        value = true
+        lock.unlock()
+    }
+
+    func trySet() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if value { return false }
+        value = true
+        return true
+    }
+
+    var isSet: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+}
+
+/// Среда ОС, вынесенная в структуру зависимостей ради изолированных unit-тестов.
+public struct AgentConnectorEnvironment: Sendable {
+    public let homeDirectory: URL
+    public let isExecutable: @Sendable (String) -> Bool
+    public let fileExists: @Sendable (String) -> Bool
+    public let directoryEntries: @Sendable (String) -> [String]
+    public let isAppInstalled: @Sendable ([String], [String]) -> Bool
+    public let openURL: @Sendable (URL) -> Bool
+    public let activateApp: @MainActor @Sendable () -> Void
+    public let processRunner: any AgentConnectorProcessRunning
+
+    public init(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        isExecutable: @escaping @Sendable (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
+        fileExists: @escaping @Sendable (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        directoryEntries: @escaping @Sendable (String) -> [String] = {
+            (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? []
+        },
+        isAppInstalled: @escaping @Sendable ([String], [String]) -> Bool = { bundleIds, appNames in
+            for bundleId in bundleIds {
+                if NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) != nil {
+                    return true
+                }
+            }
+            let fm = FileManager.default
+            for appName in appNames {
+                if fm.fileExists(atPath: "/Applications/\(appName).app")
+                    || fm.fileExists(atPath: fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/\(appName).app").path) {
+                    return true
+                }
+            }
+            return false
+        },
+        openURL: @escaping @Sendable (URL) -> Bool = { NSWorkspace.shared.open($0) },
+        activateApp: @escaping @MainActor @Sendable () -> Void = {
+            NSApp.activate(ignoringOtherApps: true)
+        },
+        processRunner: any AgentConnectorProcessRunning = DefaultAgentConnectorProcessRunner()
+    ) {
+        self.homeDirectory = homeDirectory
+        self.isExecutable = isExecutable
+        self.fileExists = fileExists
+        self.directoryEntries = directoryEntries
+        self.isAppInstalled = isAppInstalled
+        self.openURL = openURL
+        self.activateApp = activateApp
+        self.processRunner = processRunner
+    }
+}
+
+/// Декларативный дескриптор адаптера ИИ-клиента.
+/// Расширение пула агентов сводится к добавлению одного дескриптора в `defaultDescriptors`.
+public struct AgentConnectorDescriptor: Sendable {
+    public enum Kind: Sendable {
+        case catalogLink(url: URL)
+        case ideDeeplink(
+            bundleIds: [String],
+            appNames: [String],
+            buildURL: @Sendable (String) -> URL?
+        )
+        case localCli(
+            binaryName: String,
+            addArgs: @Sendable (String) -> [String],
+            loginArgs: [String]?,
+            logoutArgs: [String]?,
+            removeArgs: [String],
+            followupMessage: String?
+        )
+        case jsonConfigMerge(
+            relativePath: String,
+            appBundleIds: [String],
+            appNames: [String],
+            serverKey: String,
+            followupMessage: String
+        )
+    }
+
+    public let id: String
+    public let displayName: String
+    public let kind: Kind
+
+    public init(id: String, displayName: String, kind: Kind) {
+        self.id = id
+        self.displayName = displayName
+        self.kind = kind
+    }
+
+    public static func cursorDeeplink(serverURL: String) -> URL? {
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: ["url": serverURL], options: []),
+              let base64 = String(data: jsonData.base64EncodedData(), encoding: .ascii),
+              let encoded = base64.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
+            return nil
+        }
+        return URL(string: "cursor://anysphere.cursor-deeplink/mcp/install?name=graf&config=\(encoded)")
+    }
+
+    public static func vscodeDeeplink(serverURL: String) -> URL? {
+        let payload: [String: String] = ["name": "graf", "type": "http", "url": serverURL]
+        guard let jsonData = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+              let jsonText = String(data: jsonData, encoding: .utf8),
+              let encoded = jsonText.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
+            return nil
+        }
+        return URL(string: "vscode:mcp/install?\(encoded)")
+    }
+
+    public static func defaultDescriptors(
+        claudeDirectoryURL: URL = URL(string: "https://claude.ai/directory")!,
+        chatgptDirectoryURL: URL = URL(string: "https://chatgpt.com/plugins")!
+    ) -> [AgentConnectorDescriptor] {
+        [
+            AgentConnectorDescriptor(
+                id: "claude_web",
+                displayName: "Claude",
+                kind: .catalogLink(url: claudeDirectoryURL)
+            ),
+            AgentConnectorDescriptor(
+                id: "chatgpt_web",
+                displayName: "ChatGPT",
+                kind: .catalogLink(url: chatgptDirectoryURL)
+            ),
+            AgentConnectorDescriptor(
+                id: "claude_code",
+                displayName: "Claude Code",
+                kind: .localCli(
+                    binaryName: "claude",
+                    addArgs: { url in ["mcp", "add", "--transport", "http", "--scope", "user", "graf", url] },
+                    loginArgs: ["mcp", "login", "graf"],
+                    logoutArgs: ["mcp", "logout", "graf"],
+                    removeArgs: ["mcp", "remove", "--scope", "user", "graf"],
+                    followupMessage: nil
+                )
+            ),
+            AgentConnectorDescriptor(
+                id: "codex",
+                displayName: "Codex",
+                kind: .localCli(
+                    binaryName: "codex",
+                    addArgs: { url in ["mcp", "add", "graf", "--url", url] },
+                    loginArgs: ["mcp", "login", "graf"],
+                    logoutArgs: ["mcp", "logout", "graf"],
+                    removeArgs: ["mcp", "remove", "graf"],
+                    followupMessage: nil
+                )
+            ),
+            AgentConnectorDescriptor(
+                id: "cursor",
+                displayName: "Cursor",
+                kind: .ideDeeplink(
+                    bundleIds: ["com.todesktop.230313mzl4w4u92"],
+                    appNames: ["Cursor"],
+                    buildURL: cursorDeeplink(serverURL:)
+                )
+            ),
+            AgentConnectorDescriptor(
+                id: "vscode",
+                displayName: "VS Code",
+                kind: .ideDeeplink(
+                    bundleIds: ["com.microsoft.VSCode", "com.microsoft.VSCodeInsiders"],
+                    appNames: ["Visual Studio Code", "Visual Studio Code - Insiders"],
+                    buildURL: vscodeDeeplink(serverURL:)
+                )
+            ),
+            AgentConnectorDescriptor(
+                id: "gemini_cli",
+                displayName: "Gemini CLI",
+                kind: .localCli(
+                    binaryName: "gemini",
+                    addArgs: { url in ["mcp", "add", "--scope", "user", "--transport", "http", "graf", url] },
+                    loginArgs: nil,
+                    logoutArgs: nil,
+                    removeArgs: ["mcp", "remove", "graf"],
+                    followupMessage: "GRAF добавлен в Gemini CLI. Откройте Gemini CLI и выполните /mcp auth graf."
+                )
+            ),
+            AgentConnectorDescriptor(
+                id: "antigravity",
+                displayName: "Antigravity",
+                kind: .jsonConfigMerge(
+                    relativePath: ".gemini/config/mcp_config.json",
+                    appBundleIds: ["com.google.antigravity"],
+                    appNames: ["Antigravity"],
+                    serverKey: "graf",
+                    followupMessage: "GRAF добавлен в Antigravity. Откройте Plugins → Installed → MCP Servers и нажмите Authenticate."
+                )
+            ),
+        ]
+    }
+}
+
+/// Локальный мост страницы `/desktop/settings/agents` для 1-клик подключения ИИ-агентов.
+/// Не принимает произвольные URL, пути и команды из JS — только фиксированный `provider` из реестра,
+/// проверяет одноразовый `nonce`, `isMainFrame`, `!isLoading` и точный маршрут `/desktop/settings/agents`.
+@MainActor
+public final class EmbeddedCabinetAgentConnectorsBridge: NSObject, @preconcurrency WKScriptMessageHandlerWithReply {
+    public static let handlerName = "grafAgentConnectors"
+
+    public struct Request: Decodable, Equatable {
+        public let version: Int
+        public let nonce: String
+        public let action: String
+        public let provider: String?
+    }
+
+    private let routePolicy: DesktopCabinetRoutePolicy
+    private let descriptors: [AgentConnectorDescriptor]
+    private let environment: AgentConnectorEnvironment
+    private weak var webView: WKWebView?
+    private var nonce: String?
+    private var busyProviderId: String?
+    private var operationGeneration: UInt64 = 0
+
+    public init(
+        routePolicy: DesktopCabinetRoutePolicy,
+        descriptors: [AgentConnectorDescriptor] = AgentConnectorDescriptor.defaultDescriptors(),
+        environment: AgentConnectorEnvironment = AgentConnectorEnvironment()
+    ) {
+        self.routePolicy = routePolicy
+        self.descriptors = descriptors
+        self.environment = environment
+        super.init()
+    }
+
+    public static func isAgentsSettingsURL(_ url: URL?, policy: DesktopCabinetRoutePolicy) -> Bool {
+        guard let url, policy.sharesSessionOrigin(with: url) else { return false }
+        let normalizedPath = url.path.isEmpty ? "/" : url.path
+        return normalizedPath == "/desktop/settings/agents"
+    }
+
+    public var trustedMCPServerURL: String {
+        let base = routePolicy.cabinetBaseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return "\(base)/mcp"
+    }
+
+    public func activate(_ webView: WKWebView) {
+        guard !webView.isLoading,
+              Self.isAgentsSettingsURL(webView.url, policy: routePolicy) else {
+            return
+        }
+        self.webView = webView
+        let nextNonce = UUID().uuidString
+        self.nonce = nextNonce
+        webView.evaluateJavaScript("window.GRAFAgentConnectors?.connect('\(nextNonce)')", completionHandler: nil)
+    }
+
+    public func invalidate() {
+        operationGeneration &+= 1
+        nonce = nil
+        webView = nil
+        busyProviderId = nil
+        let runner = environment.processRunner
+        Task { await runner.cancelActive() }
+    }
+
+    public static func allowedRequest(
+        _ body: Any,
+        sourceURL: URL?,
+        currentURL: URL?,
+        isMainFrame: Bool,
+        isLoading: Bool,
+        nonce: String?,
+        routePolicy: DesktopCabinetRoutePolicy,
+        validProviderIds: Set<String>
+    ) -> Request? {
+        guard let nonce, isMainFrame, !isLoading,
+              Self.isAgentsSettingsURL(sourceURL, policy: routePolicy),
+              Self.isAgentsSettingsURL(currentURL, policy: routePolicy),
+              let object = body as? [String: Any],
+              let data = try? JSONSerialization.data(withJSONObject: object),
+              let request = try? JSONDecoder().decode(Request.self, from: data),
+              request.version == 1,
+              request.nonce == nonce else {
+            return nil
+        }
+        var expectedKeys: Set<String> = ["version", "nonce", "action"]
+        switch request.action {
+        case "detect", "cancel":
+            break
+        case "connect", "disconnect_local":
+            guard let provider = request.provider, validProviderIds.contains(provider) else {
+                return nil
+            }
+            expectedKeys.insert("provider")
+        default:
+            return nil
+        }
+        return Set(object.keys) == expectedKeys ? request : nil
+    }
+
+    /// Поиск CLI по фиксированному списку стандартных каталогов macOS (GUI-приложения из Finder не наследуют PATH).
+    public func resolveBinaryPath(named binaryName: String) -> String? {
+        let home = environment.homeDirectory.path
+        var searchDirs = [
+            "\(home)/.local/bin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "\(home)/.npm-global/bin",
+            "\(home)/.volta/bin",
+            "\(home)/.bun/bin",
+            "/usr/bin",
+        ]
+        let nvmRoot = "\(home)/.nvm/versions/node"
+        let nvmVersions = environment.directoryEntries(nvmRoot).sorted(by: >)
+        for version in nvmVersions {
+            searchDirs.append("\(nvmRoot)/\(version)/bin")
+        }
+        for dir in searchDirs {
+            let candidate = "\(dir)/\(binaryName)"
+            if environment.isExecutable(candidate) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    private func cliProcessEnvironment(binaryPath: String) -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        let home = environment.homeDirectory.path
+        let binaryDir = URL(fileURLWithPath: binaryPath).deletingLastPathComponent().path
+        let standardDirs = [
+            binaryDir,
+            "\(home)/.local/bin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "\(home)/.npm-global/bin",
+            "\(home)/.volta/bin",
+            "\(home)/.bun/bin",
+            "/usr/bin",
+            "/bin",
+        ]
+        var seen = Set<String>()
+        let merged = standardDirs.filter { seen.insert($0).inserted }.joined(separator: ":")
+        env["PATH"] = merged
+        env["HOME"] = home
+        return env
+    }
+
+    private func jsonConfigURL(relativePath: String) -> URL {
+        environment.homeDirectory.appendingPathComponent(relativePath)
+    }
+
+    private func isJsonServerConfigured(relativePath: String, serverKey: String) -> Bool {
+        let url = jsonConfigURL(relativePath: relativePath)
+        guard let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let servers = root["mcpServers"] as? [String: Any] else {
+            return false
+        }
+        return servers[serverKey] != nil
+    }
+
+    private func writePrivateFile(_ data: Data, to fileURL: URL) throws {
+        try data.write(to: fileURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+    }
+
+    private func upsertJsonServer(relativePath: String, serverKey: String, serverURL: String) -> Bool {
+        let fileURL = jsonConfigURL(relativePath: relativePath)
+        let parentDir = fileURL.deletingLastPathComponent()
+        do {
+            if !environment.fileExists(parentDir.path) {
+                try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+            }
+        } catch {
+            return false
+        }
+        var root: [String: Any] = [:]
+        if environment.fileExists(fileURL.path) {
+            guard let existingData = try? Data(contentsOf: fileURL),
+                  let parsed = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any] else {
+                return false
+            }
+            root = parsed
+            let backupURL = URL(fileURLWithPath: fileURL.path + ".bak")
+            do {
+                try writePrivateFile(existingData, to: backupURL)
+            } catch {
+                return false
+            }
+        }
+        var servers = (root["mcpServers"] as? [String: Any]) ?? [:]
+        servers[serverKey] = ["url": serverURL]
+        root["mcpServers"] = servers
+        guard let outData = try? JSONSerialization.data(
+            withJSONObject: root,
+            options: [.prettyPrinted, .sortedKeys]
+        ) else {
+            return false
+        }
+        do {
+            try writePrivateFile(outData, to: fileURL)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func removeJsonServer(relativePath: String, serverKey: String) -> Bool {
+        let fileURL = jsonConfigURL(relativePath: relativePath)
+        guard environment.fileExists(fileURL.path),
+              let existingData = try? Data(contentsOf: fileURL),
+              var root = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any] else {
+            return false
+        }
+        let backupURL = URL(fileURLWithPath: fileURL.path + ".bak")
+        do {
+            try writePrivateFile(existingData, to: backupURL)
+        } catch {
+            return false
+        }
+        var servers = (root["mcpServers"] as? [String: Any]) ?? [:]
+        servers.removeValue(forKey: serverKey)
+        root["mcpServers"] = servers
+        guard let outData = try? JSONSerialization.data(
+            withJSONObject: root,
+            options: [.prettyPrinted, .sortedKeys]
+        ) else {
+            return false
+        }
+        do {
+            try writePrivateFile(outData, to: fileURL)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public func detectPayload() -> [String: Any] {
+        let items: [[String: Any]] = descriptors.map { descriptor in
+            let installed: Bool
+            let configured: Bool
+            let canAutoLogin: Bool
+            let canDisconnectLocal: Bool
+            switch descriptor.kind {
+            case .catalogLink:
+                installed = true
+                configured = false
+                canAutoLogin = false
+                canDisconnectLocal = false
+            case .ideDeeplink(let bundleIds, let appNames, _):
+                installed = environment.isAppInstalled(bundleIds, appNames)
+                configured = false
+                canAutoLogin = false
+                canDisconnectLocal = false
+            case .localCli(let binaryName, _, let loginArgs, _, _, _):
+                installed = resolveBinaryPath(named: binaryName) != nil
+                configured = installed
+                canAutoLogin = loginArgs != nil
+                canDisconnectLocal = installed
+            case .jsonConfigMerge(let relativePath, let bundleIds, let appNames, let serverKey, _):
+                let parentPath = jsonConfigURL(relativePath: relativePath).deletingLastPathComponent().path
+                installed = environment.fileExists(parentPath) || environment.isAppInstalled(bundleIds, appNames)
+                configured = isJsonServerConfigured(relativePath: relativePath, serverKey: serverKey)
+                canAutoLogin = false
+                canDisconnectLocal = configured
+            }
+            return [
+                "id": descriptor.id,
+                "supported": true,
+                "installed": installed,
+                "configured": configured,
+                "busy": busyProviderId == descriptor.id,
+                "canConnect": installed,
+                "canAutoLogin": canAutoLogin,
+                "canDisconnectLocal": canDisconnectLocal,
+            ]
+        }
+        return [
+            "version": 1,
+            "platform": "macos",
+            "providers": items,
+        ]
+    }
+
+    public func handle(_ request: Request) async -> [String: Any] {
+        switch request.action {
+        case "detect":
+            return detectPayload()
+
+        case "cancel":
+            operationGeneration &+= 1
+            await environment.processRunner.cancelActive()
+            busyProviderId = nil
+            return ["version": 1, "status": "cancelled", "message": "Подключение отменено."]
+
+        case "connect":
+            guard let providerId = request.provider,
+                  let descriptor = descriptors.first(where: { $0.id == providerId }) else {
+                return ["version": 1, "status": "error", "message": "Неизвестная программа."]
+            }
+            return await connect(descriptor)
+
+        case "disconnect_local":
+            guard let providerId = request.provider,
+                  let descriptor = descriptors.first(where: { $0.id == providerId }) else {
+                return ["version": 1, "status": "error", "message": "Неизвестная программа."]
+            }
+            return await disconnectLocal(descriptor)
+
+        default:
+            return ["version": 1, "status": "error", "message": "Неподдерживаемое действие."]
+        }
+    }
+
+    private func connect(_ descriptor: AgentConnectorDescriptor) async -> [String: Any] {
+        let serverURL = trustedMCPServerURL
+        switch descriptor.kind {
+        case .catalogLink(let url):
+            let opened = environment.openURL(url)
+            return [
+                "version": 1,
+                "status": opened ? "opened" : "error",
+                "message": opened
+                    ? "Каталог \(descriptor.displayName) открыт в браузере."
+                    : "Не удалось открыть каталог \(descriptor.displayName).",
+            ]
+
+        case .ideDeeplink(_, _, let buildURL):
+            guard let deeplink = buildURL(serverURL) else {
+                return ["version": 1, "status": "error", "message": "Не удалось сформировать ссылку запуска."]
+            }
+            let opened = environment.openURL(deeplink)
+            return [
+                "version": 1,
+                "status": opened ? "opened" : "error",
+                "message": opened
+                    ? "Открыто окно подтверждения в \(descriptor.displayName)."
+                    : "Не удалось открыть \(descriptor.displayName).",
+            ]
+
+        case .localCli(let binaryName, let addArgs, let loginArgs, _, _, let followupMessage):
+            guard let binaryPath = resolveBinaryPath(named: binaryName) else {
+                return [
+                    "version": 1,
+                    "status": "error",
+                    "message": "\(descriptor.displayName) не найден на этом компьютере.",
+                ]
+            }
+            guard busyProviderId == nil else {
+                return ["version": 1, "status": "error", "message": "Уже выполняется другое подключение."]
+            }
+            operationGeneration &+= 1
+            let generation = operationGeneration
+            busyProviderId = descriptor.id
+            defer {
+                if operationGeneration == generation {
+                    busyProviderId = nil
+                }
+            }
+
+            let env = cliProcessEnvironment(binaryPath: binaryPath)
+            let addResult = await environment.processRunner.run(
+                executablePath: binaryPath,
+                arguments: addArgs(serverURL),
+                environment: env,
+                timeoutSeconds: 15,
+                trackCancellation: true
+            )
+            if addResult.cancelled || operationGeneration != generation {
+                return ["version": 1, "status": "cancelled", "message": "Подключение отменено."]
+            }
+            if addResult.timedOut || addResult.exitCode != 0 {
+                return [
+                    "version": 1,
+                    "status": "error",
+                    "message": "Не удалось добавить GRAF в \(descriptor.displayName). Используйте команду вручную.",
+                ]
+            }
+
+            guard let loginArgs else {
+                return [
+                    "version": 1,
+                    "status": "configured",
+                    "message": followupMessage ?? "GRAF добавлен в \(descriptor.displayName).",
+                ]
+            }
+
+            let loginResult = await environment.processRunner.run(
+                executablePath: binaryPath,
+                arguments: loginArgs,
+                environment: env,
+                timeoutSeconds: 180,
+                trackCancellation: true
+            )
+            if loginResult.cancelled || operationGeneration != generation {
+                return ["version": 1, "status": "cancelled", "message": "Подключение отменено."]
+            }
+            if loginResult.timedOut {
+                return [
+                    "version": 1,
+                    "status": "error",
+                    "message": "Время ожидания входа истекло. Попробуйте ещё раз.",
+                ]
+            }
+            if loginResult.exitCode == 0 {
+                // Автоматически возвращаем окно GRAF вперёд, чтобы пользователь не оставался на чёрной вкладке CLI.
+                if operationGeneration == generation {
+                    environment.activateApp()
+                }
+                return [
+                    "version": 1,
+                    "status": "connected",
+                    "message": "\(descriptor.displayName) подключён.",
+                ]
+            }
+            return [
+                "version": 1,
+                "status": "error",
+                "message": "Вход в \(descriptor.displayName) не завершился. Попробуйте снова или выполните команду вручную.",
+            ]
+
+        case .jsonConfigMerge(let relativePath, _, _, let serverKey, let followupMessage):
+            let ok = upsertJsonServer(relativePath: relativePath, serverKey: serverKey, serverURL: serverURL)
+            return [
+                "version": 1,
+                "status": ok ? "configured" : "error",
+                "message": ok
+                    ? followupMessage
+                    : "Не удалось обновить файл настроек \(descriptor.displayName).",
+            ]
+        }
+    }
+
+    private func disconnectLocal(_ descriptor: AgentConnectorDescriptor) async -> [String: Any] {
+        switch descriptor.kind {
+        case .localCli(let binaryName, _, _, let logoutArgs, let removeArgs, _):
+            guard let binaryPath = resolveBinaryPath(named: binaryName) else {
+                return ["version": 1, "status": "error", "message": "\(descriptor.displayName) не найден."]
+            }
+            let env = cliProcessEnvironment(binaryPath: binaryPath)
+            if let logoutArgs {
+                _ = await environment.processRunner.run(
+                    executablePath: binaryPath,
+                    arguments: logoutArgs,
+                    environment: env,
+                    timeoutSeconds: 15,
+                    trackCancellation: false
+                )
+            }
+            let removed = await environment.processRunner.run(
+                executablePath: binaryPath,
+                arguments: removeArgs,
+                environment: env,
+                timeoutSeconds: 15,
+                trackCancellation: false
+            )
+            let ok = !removed.timedOut && removed.exitCode == 0
+            return [
+                "version": 1,
+                "status": ok ? "disconnected" : "error",
+                "message": ok
+                    ? "Запись GRAF удалена из \(descriptor.displayName)."
+                    : "Не удалось удалить запись GRAF из \(descriptor.displayName).",
+            ]
+
+        case .jsonConfigMerge(let relativePath, _, _, let serverKey, _):
+            let ok = removeJsonServer(relativePath: relativePath, serverKey: serverKey)
+            return [
+                "version": 1,
+                "status": ok ? "disconnected" : "error",
+                "message": ok
+                    ? "Запись GRAF удалена из настроек \(descriptor.displayName)."
+                    : "Не удалось удалить запись из настроек \(descriptor.displayName).",
+            ]
+
+        case .catalogLink, .ideDeeplink:
+            return ["version": 1, "status": "error", "message": "Локальная очистка для этой программы не требуется."]
+        }
+    }
+
+    public typealias AgentConnectorsReply = @MainActor @Sendable (Any?, String?) -> Void
+
+    public func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage,
+        replyHandler: @escaping AgentConnectorsReply
+    ) {
+        let validIds = Set(descriptors.map(\.id))
+        guard let webView, message.webView === webView,
+              message.name == Self.handlerName,
+              let request = Self.allowedRequest(
+                message.body,
+                sourceURL: message.frameInfo.documentRequestURL,
+                currentURL: webView.url,
+                isMainFrame: message.frameInfo.isMainFrame,
+                isLoading: webView.isLoading,
+                nonce: nonce,
+                routePolicy: routePolicy,
+                validProviderIds: validIds
+              ) else {
+            replyHandler(nil, "Подключение ИИ-агентов недоступно на этой странице.")
+            return
+        }
+        Task { @MainActor in
+            let payload = await self.handle(request)
+            replyHandler(payload, nil)
+        }
+    }
+}

@@ -7,7 +7,13 @@
     {% if pending %}
     <section class="settings-section cabinet-card" aria-labelledby="agent-consent-title">
       <h2 id="agent-consent-title">Разрешить доступ к вашим встречам?</h2>
+      {% if verified_host and verified_label %}
+      <p>Программа <strong>«{{ client_name }}»</strong> <span class="agent-badge agent-badge--verified">Проверен домен {{ verified_label }} ({{ verified_host }})</span>. Ответ получит: <strong>{{ destination }}</strong>.</p>
+      {% elif verified_host %}
+      <p>Программа <strong>«{{ client_name }}»</strong> <span class="agent-badge agent-badge--unverified">Домен {{ verified_host }} (сторонний клиент)</span>. Ответ получит: <strong>{{ destination }}</strong>.</p>
+      {% else %}
       <p>Программа называет себя «{{ client_name }}» <span class="muted">(название не проверено)</span>. Ответ получит: <strong>{{ destination }}</strong>.</p>
+      {% endif %}
       <p>Разрешайте, только если вы сами сейчас подключаете эту программу.</p>
       <ul class="settings-prose">
         <li>Агент увидит все, что вы видите в кабинете: названия, даты, участников, итоги и расшифровки встреч, включая чужие встречи, которыми с вами поделились.</li>
@@ -17,17 +23,25 @@
         <li>Доступ действует, пока вы его не отключите: «Настройки» → «ИИ-агенты».</li>
       </ul>
       {% if spaces %}
-      <form class="settings-confirmation-form" action="/connect-agent" method="post">
+      <form class="settings-confirmation-form" action="/connect-agent" method="post" data-agent-consent-form>
         {{ sections.csrf_field(csrf_token) }}
         <input type="hidden" name="request" value="{{ pending.id }}">
+        {% if spaces|length == 1 %}
+        <input type="hidden" name="workspace_id" value="{{ spaces[0].id }}">
+        <p class="agent-consent-workspace">Пространство: <strong>{{ spaces[0].name }}</strong></p>
+        {% else %}
         <label class="field-label" for="agent-workspace">Пространство</label>
         <select id="agent-workspace" name="workspace_id">
           {% for space in spaces %}<option value="{{ space.id }}"{% if space.active %} selected{% endif %}>{{ space.name }}</option>{% endfor %}
         </select>
+        {% endif %}
         <div class="settings-form-actions">
-          <button class="button primary" type="submit" name="decision" value="allow">Разрешить</button>
-          <button class="button quiet" type="submit" name="decision" value="deny">Отмена</button>
+          <button class="button primary" type="submit" name="decision" value="allow" data-agent-consent-submit>Разрешить</button>
+          <button class="button quiet" type="submit" name="decision" value="deny" data-agent-consent-submit>Отмена</button>
         </div>
+        {% if is_local_destination %}
+        <p class="muted agent-consent-local-note">После нажатия браузер передаст код программе и откроет её окно подтверждения — эту вкладку можно просто закрыть.</p>
+        {% endif %}
       </form>
       {% else %}
       <p class="settings-empty-state" role="status">У вас нет активного пространства, подключать нечего.</p>

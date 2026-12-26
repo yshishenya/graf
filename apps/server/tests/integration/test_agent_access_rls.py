@@ -278,3 +278,44 @@ async def test_tables_force_row_security(rls_engine: AsyncEngine) -> None:
             {"names": list(TABLES)},
         )
         assert sorted(row[0] for row in rows) == sorted(TABLES)
+
+
+@pytest.mark.asyncio
+async def test_cimd_refresh_policy_updates_only_matching_cimd_row(
+    migrated_postgres_urls,
+    rls_engine: AsyncEngine,
+) -> None:
+    ids = await _seed(rls_engine)
+    cimd_id = f"https://claude.ai/oauth/{uuid4()}.json"
+    async with _exact_app_role_engine(migrated_postgres_urls.migration_url) as app:
+        # Insert CIMD row under its own lookup key.
+        async with app.begin() as conn:
+            await apply_tenant_context_to_connection(conn, AgentAccessLookupContext(cimd_id))
+            await conn.execute(
+                text(
+                    "insert into agent_oauth_clients "
+                    "(client_id, client_kind, client_name, verified_host, redirect_uris) "
+                    "values (:cid, 'cimd', 'Claude', 'claude.ai', '[\"https://claude.ai/cb\"]')"
+                ),
+                {"cid": cimd_id},
+            )
+            updated = await conn.execute(
+                text("update agent_oauth_clients set client_name = 'Claude v2' where client_id = :cid"),
+                {"cid": cimd_id},
+            )
+            assert updated.rowcount == 1
+            # Cannot switch a CIMD row into a DCR row.
+            with pytest.raises(DBAPIError):
+                await conn.execute(
+                    text("update agent_oauth_clients set client_kind = 'dcr' where client_id = :cid"),
+                    {"cid": cimd_id},
+                )
+
+        # DCR rows remain immutable under lookup context.
+        async with app.begin() as conn:
+            await apply_tenant_context_to_connection(conn, AgentAccessLookupContext(ids["client_a"]))
+            dcr_update = await conn.execute(
+                text("update agent_oauth_clients set client_name = 'Tampered' where client_id = :cid"),
+                {"cid": ids["client_a"]},
+            )
+            assert dcr_update.rowcount == 0

@@ -1311,6 +1311,16 @@ void testEachSettingsPageHasItsOwnRoute() {
     assert(!isRecordingSettingsRoute("https://rec.2brain.pro/desktop/settings/notifications"));
     assert(!isNotificationSettingsRoute("https://rec.2brain.pro/desktop/settings/recording"));
     assert(isSettingsRoute("https://rec.2brain.pro/desktop/settings/notifications"));
+    assert(isAgentsSettingsRoute("https://rec.2brain.pro/desktop/settings/agents"));
+    assert(isAgentsSettingsRoute("https://rec.2brain.pro/desktop/settings/agents?result=revoked"));
+    assert(isAgentsSettingsRoute("https://rec.2brain.pro/desktop/settings/agents?result=not_found"));
+    assert(isSettingsRoute("https://rec.2brain.pro/desktop/settings/agents"));
+    assert(isSettingsRoute("https://rec.2brain.pro/desktop/settings/agents?result=revoked"));
+    assert(!isAgentsSettingsRoute("https://rec.2brain.pro/desktop/settings/agents?tab=1"));
+    assert(!isAgentsSettingsRoute("https://rec.2brain.pro/desktop/settings/agents#claude"));
+    assert(!isAgentsSettingsRoute("https://rec.2brain.pro/desktop/settings/recording"));
+    assert(!isRecordingSettingsRoute("https://rec.2brain.pro/desktop/settings/agents"));
+    assert(!isNotificationSettingsRoute("https://rec.2brain.pro/desktop/settings/agents"));
     assert(!isNotificationSettingsRoute("https://rec.2brain.pro/desktop/settings/notifications?tab=1"));
     assert(!isNotificationSettingsRoute("https://rec.2brain.pro/desktop/settings"));
 }
@@ -1801,8 +1811,9 @@ void testTheShimAsksOnlyWhatTheAppCanAnswer() {
     assert(script.find("graf:native-settings") != std::string::npos);
     assert(script.find("graf:native-settings-reply") != std::string::npos);
     assert(script.find("__grafNativeSettingsInstalled") != std::string::npos);
-    // Both settings pages the app can answer are advertised, and only those.
+    // All settings pages the app can answer are advertised, and only those.
     assert(script.find("window.webkit.messageHandlers.grafNotificationSettings") != std::string::npos);
+    assert(script.find("window.webkit.messageHandlers.grafAgentConnectors") != std::string::npos);
     // Installing it twice would replace a page's own pending requests.
     assert(script.find("if (window.__grafNativeSettingsInstalled) return;") != std::string::npos);
 }
@@ -1935,7 +1946,63 @@ void testMeetingServiceSummaryOutcomesAndShortToggle() {
     assert(!disk.store().claimSummaryOutcome("https://one.example", "evict-cap", "w", "extra", "available", 2000.0));
 }
 
+void testAgentConnectorsBridgeContract() {
+    using namespace graf::windows::NativeSettingsBridge;
+    const auto detect = parseAgentConnectorPayload(
+        R"({"handler":"grafAgentConnectors","requestId":7,"request":{"version":1,"nonce":"n1","action":"detect"}})",
+        "n1");
+    assert(detect && detect->requestId == 7 && detect->request.action == AgentConnectorAction::detect);
+
+    const auto connect = parseAgentConnectorPayload(
+        R"({"handler":"grafAgentConnectors","requestId":8,"request":{"version":1,"nonce":"n1","action":"connect","provider":"claude_code"}})",
+        "n1");
+    assert(connect && connect->requestId == 8 &&
+           connect->request.action == AgentConnectorAction::connect &&
+           connect->request.provider == "claude_code");
+
+    const auto disconnect = parseAgentConnectorPayload(
+        R"({"handler":"grafAgentConnectors","requestId":9,"request":{"version":1,"nonce":"n1","action":"disconnect_local","provider":"antigravity"}})",
+        "n1");
+    assert(disconnect && disconnect->request.action == AgentConnectorAction::disconnectLocal &&
+           disconnect->request.provider == "antigravity");
+
+    const auto cancel = parseAgentConnectorPayload(
+        R"({"handler":"grafAgentConnectors","requestId":10,"request":{"version":1,"nonce":"n1","action":"cancel"}})",
+        "n1");
+    assert(cancel && cancel->request.action == AgentConnectorAction::cancel);
+
+    // Reject wrong nonce, unknown provider, extra fields, wrong handler, bad version.
+    assert(!parseAgentConnectorPayload(
+        R"({"handler":"grafAgentConnectors","requestId":7,"request":{"version":1,"nonce":"wrong","action":"detect"}})",
+        "n1"));
+    assert(!parseAgentConnectorPayload(
+        R"({"handler":"grafAgentConnectors","requestId":7,"request":{"version":1,"nonce":"n1","action":"connect","provider":"evil_cli"}})",
+        "n1"));
+    assert(!parseAgentConnectorPayload(
+        R"({"handler":"grafAgentConnectors","requestId":7,"request":{"version":1,"nonce":"n1","action":"connect","provider":"claude_code","url":"https://evil.test"}})",
+        "n1"));
+    assert(!parseAgentConnectorPayload(
+        R"({"handler":"grafRecordingSettings","requestId":7,"request":{"version":1,"nonce":"n1","action":"detect"}})",
+        "n1"));
+    assert(!parseAgentConnectorPayload(
+        R"({"handler":"grafAgentConnectors","requestId":7,"request":{"version":2,"nonce":"n1","action":"detect"}})",
+        "n1"));
+
+    const auto detectJson = agentConnectorsDetectReply({
+        {"claude_code", true, true, true, false, true, true, true},
+        {"unknown_id", true, true, true, false, true, true, true},
+    });
+    assert(detectJson.find("\"platform\":\"windows\",\"providers\":[") != std::string::npos);
+    assert(detectJson.find("{\"id\":\"claude_code\",\"supported\":true,\"installed\":true,\"configured\":true,\"busy\":false,\"canConnect\":true,\"canAutoLogin\":true,\"canDisconnectLocal\":true}") != std::string::npos);
+    assert(detectJson.find("unknown_id") == std::string::npos);
+
+    const auto actionJson = agentConnectorsActionReply("configured", "Готово", "/mcp auth graf");
+    assert(actionJson.find("\"status\":\"configured\"") != std::string::npos);
+    assert(actionJson.find("\"command\":\"/mcp auth graf\"") != std::string::npos);
+}
+
 int main() {
+    testAgentConnectorsBridgeContract();
     testUserTimeMetadataIsBoundedDataOnly();
     testLocalProblemsGroupSessionAndKeepStableIdentity();
     testLocalProblemsClassifyOnlyTypedStatesAndExactRetryReason();

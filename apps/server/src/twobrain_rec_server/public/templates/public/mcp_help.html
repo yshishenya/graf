@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru" class="article-document">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page_title }}</title>
+  {% include "public/_meta.html" %}
+  <meta name="description" content="{{ social_description }}">
+  <link rel="icon" href="{{ cabinet_static_asset_url('favicon.ico') }}">
+  <link rel="stylesheet" href="{{ public_static_asset_url('landing.css') }}">
+  <link rel="stylesheet" href="{{ public_static_asset_url('content.css') }}">
+  <link rel="stylesheet" href="{{ public_static_asset_url('article.css') }}">
+  <link rel="stylesheet" href="{{ public_static_asset_url('content-header.css') }}">
+</head>
+<body class="guides-page quality-page article-page">
+  <a class="skip-link" href="#main">К содержанию</a>
+  {% include "public/_content_header.html" %}
+  <main id="main">
+    <section class="guides-intro section-dark"><div class="quality-width">
+      <p class="eyebrow">Помощь · GRAF MCP</p>
+      <h1>Подключение ИИ-агентов к встречам GRAF</h1>
+      <p class="guides-lead">Читайте итоги, ищите договорённости и работайте с расшифровками встреч прямо из Claude, ChatGPT, Codex, Gemini CLI, Cursor, VS Code и Antigravity.</p>
+    </div></section>
+    <section class="quality-body section-light" aria-label="Справка по подключению MCP"><div class="quality-width">
+      <h2>Как подключить за пару кликов</h2>
+      <p>Откройте в приложении или веб-кабинете GRAF раздел <a href="/settings/agents">Настройки → ИИ-агенты</a> и выберите нужную программу:</p>
+      <ul>
+        <li><strong>Claude (сайт, приложение и мобильный)</strong> и <strong>ChatGPT</strong> — подключение через официальные каталоги коннекторов и плагинов.</li>
+        <li><strong>Cursor</strong> и <strong>VS Code</strong> — установка по прямой ссылке в один клик.</li>
+        <li><strong>Claude Code, Codex CLI, Gemini CLI и Antigravity</strong> — кнопка «Подключить» прямо внутри настольного приложения GRAF на Mac и Windows либо через публичный плагин <a href="{{ plugin_repo_url }}">yshishenya/graf-mcp-plugin</a>.</li>
+        <li><strong>Другая программа</strong> — укажите адрес сервера <code>{{ server_url }}</code> (Streamable HTTP, вход через OAuth 2.1 с PKCE, без паролей и ключей API).</li>
+      </ul>
+
+      <h2>Какие инструменты доступны агенту</h2>
+      <p>Доступ работает <strong>только на чтение</strong>. Агент не получает аудиофайлы, не может управлять записью, запускать обработку или удалять встречи.</p>
+      <ul>
+        <li><code>graf_status</code> — проверка подключения и выбранного рабочего пространства.</li>
+        <li><code>graf_list_meetings</code> — список встреч с фильтрацией по названию и датам.</li>
+        <li><code>graf_get_meeting</code> — карточка встречи, список говорящих и статус материалов.</li>
+        <li><code>graf_get_summary</code> — опубликованные итоги встречи.</li>
+        <li><code>graf_get_transcript</code> — расшифровка с говорящими и отметками времени по частям.</li>
+        <li><code>graf_search</code> — полнотекстовый поиск по расшифровкам и итогам с учётом русской морфологии.</li>
+      </ul>
+
+      <h2>Приватность и отзыв доступа</h2>
+      <p>Подключение создаётся только после явного подтверждения на экране согласия GRAF. Агент видит ровно те встречи, которые видите вы в выбранном пространстве, а также встречи, которыми с вами поделились лично.</p>
+      <p>Прочитанные тексты передаются в выбранный вами внешний ИИ-сервис; GRAF не контролирует регион и срок их хранения на стороне этого сервиса. Подробнее — в <a href="/privacy#privacy-ai-agents">Политике обработки персональных данных</a>.</p>
+      <p>Отключить любую программу можно мгновенно в разделе <a href="/settings/agents">Настройки → ИИ-агенты</a>. Доступ также автоматически отзывается при завершении других входов, закрытии учётной записи или потере доступа к пространству.</p>
+
+      <h2>Поддержка</h2>
+      <p>Если подключение не работает или нужен разбор ошибки, напишите в поддержку: <a href="mailto:{{ support_email }}">{{ support_email }}</a>.</p>
+    </div></section>
+  </main>
+  <footer class="guides-footer"><div class="shell"><p>GRAF · Запись и итоги встреч</p><nav aria-label="Служебные ссылки"><a href="/help">Помощь</a><a href="/guides">Все руководства</a><a href="/privacy">Политика конфиденциальности</a></nav></div></footer>
+</body>
+</html>

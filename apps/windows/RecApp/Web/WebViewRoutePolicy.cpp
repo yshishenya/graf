@@ -505,7 +505,7 @@ RouteEvaluation WebViewRoutePolicy::evaluate(std::string_view url, bool topLevel
         result.normalizedUrl = trustedOrigin_ + std::string(path) + std::string(sharedSuffix);
     }
     else if (path == "/desktop/settings/meeting-detection") result.kind = RouteKind::nativeSettings;
-    else if (path == "/offer" || path == "/terms" || path == "/privacy") {
+    else if (path == "/offer" || path == "/terms" || path == "/privacy" || path == "/help/mcp") {
         result.kind = RouteKind::external;
         result.decision = RouteDecision::openExternal;
         result.normalizedUrl = trustedOrigin_ + std::string(path);
@@ -616,8 +616,9 @@ std::string WebViewRoutePolicy::safeRecoveryUrl(std::string_view url, std::strin
     // This is a GET-document allowlist, not the wider navigation/action table.
     bool safe = false;
     for (const auto exact : {"/desktop/meetings", "/desktop/shared-with-me", "/desktop/notifications", "/notifications",
-         "/desktop/deletions", "/desktop/settings", "/desktop/settings/account", "/desktop/settings/recording",
-         "/desktop/settings/notifications", "/desktop/settings/integrations/calendar", "/desktop/settings/spaces",
+         "/desktop/deletions", "/desktop/settings", "/desktop/settings/account", "/desktop/settings/agents",
+         "/desktop/settings/recording", "/desktop/settings/notifications", "/desktop/settings/integrations/calendar",
+         "/desktop/settings/spaces",
          "/desktop/referrals", "/referrals",
          "/desktop/account", "/desktop/account/profile", "/desktop/account/security", "/desktop/account/notifications",
          "/desktop/account/fair-use", "/billing", "/billing/plans", "/billing/usage", "/billing/subscription",
