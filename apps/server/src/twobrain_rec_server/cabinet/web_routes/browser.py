@@ -833,7 +833,7 @@ async def meeting_list_page(
         db,
         workspace_id=tenant_scope.workspace_id,
         user_id=principal.user_id,
-        has_real_meeting=response.total_count > 0,
+        has_real_meeting=bool(response.items),
         has_calendar=bool(calendar_surface and calendar_surface.sources),
         embedded=False,
     )
