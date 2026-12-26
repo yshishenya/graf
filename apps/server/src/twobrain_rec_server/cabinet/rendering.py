@@ -1108,7 +1108,7 @@ def _render_meeting_list_empty(*, embedded: bool) -> str:
             '<a class="button quiet" href="/desktop/meetings/demo">Открыть пример</a>'
         )
     else:
-        copy = "Загрузите готовую запись, посмотрите пример итогов или установите приложение GRAF."
+        copy = "Загрузите готовую запись. Или откройте пример итогов."
         actions = (
             upload_button
             + '<a class="button" href="/download">Скачать приложение</a>'
@@ -1296,6 +1296,7 @@ def render_meeting_detail_page(
     viral_copy_footer_enabled: bool = True,
     viral_referral_url: str = "",
     shared_parallel_meetings: list[dict[str, object]] | None = None,
+    first_result_hint_dismissed: bool = False,
 ) -> str:
     content = _render_meeting_detail_content(
         review,
@@ -1308,6 +1309,7 @@ def render_meeting_detail_page(
         viral_copy_footer_enabled=viral_copy_footer_enabled,
         viral_referral_url=viral_referral_url,
         shared_parallel_meetings=shared_parallel_meetings,
+        first_result_hint_dismissed=first_result_hint_dismissed,
     )
     return _page_shell(
         review.meeting.title,
@@ -1332,6 +1334,7 @@ def render_meeting_detail_fragment(
     viral_copy_footer_enabled: bool = True,
     viral_referral_url: str = "",
     shared_parallel_meetings: list[dict[str, object]] | None = None,
+    first_result_hint_dismissed: bool = False,
 ) -> str:
     return render_template(
         "cabinet/fragments/meeting_detail.html",
@@ -1347,6 +1350,7 @@ def render_meeting_detail_fragment(
                 viral_copy_footer_enabled=viral_copy_footer_enabled,
                 viral_referral_url=viral_referral_url,
                 shared_parallel_meetings=shared_parallel_meetings,
+                first_result_hint_dismissed=first_result_hint_dismissed,
             ),
             source="meeting_detail.content",
         ),
@@ -1366,6 +1370,7 @@ def _render_meeting_detail_content(
     viral_copy_footer_enabled: bool = True,
     viral_referral_url: str = "",
     shared_parallel_meetings: list[dict[str, object]] | None = None,
+    first_result_hint_dismissed: bool = False,
 ) -> str:
     transcript_rows = rendered_transcript_rows(review)
     speaker_palette = _speaker_palette(review.speakers)
@@ -1462,6 +1467,7 @@ def _render_meeting_detail_content(
     )
     return render_template(
         "cabinet/pages/meeting_detail_content.html",
+        first_result_hint_dismissed=first_result_hint_dismissed,
         is_meeting_owner=bool(
             shared_workspace_id is None
             and review.access is not None

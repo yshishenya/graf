@@ -129,6 +129,8 @@ struct ContentView: View {
     @AppStorage("onboarding.soundTestPendingAfterRestart.v1") private var soundTestPendingAfterRestart = false
     @AppStorage("onboarding.firstRecordingHintSeen.v1") private var firstRecordingHintSeen = false
     @State private var firstRunWizardPresented = false
+    @State private var firstRunWizardPreviewMode = false
+    @State private var firstRunWizardPreviewStep: DesktopOnboardingWizardStep = .sound
     @StateObject private var launchAtLoginController = LaunchAtLoginController()
     @StateObject private var onboardingSoundTest = OnboardingSoundTestService()
     @State private var permissionLivePollTask: Task<Void, Never>?
@@ -317,8 +319,18 @@ struct ContentView: View {
             if firstRunWizardPresented {
                 DesktopFirstRunOnboardingView(
                     step: Binding(
-                        get: { DesktopOnboardingWizardStep(rawValue: firstRunOnboardingStepRaw) ?? .sound },
-                        set: { firstRunOnboardingStepRaw = $0.rawValue }
+                        get: {
+                            firstRunWizardPreviewMode
+                                ? firstRunWizardPreviewStep
+                                : (DesktopOnboardingWizardStep(rawValue: firstRunOnboardingStepRaw) ?? .sound)
+                        },
+                        set: { newStep in
+                            if firstRunWizardPreviewMode {
+                                firstRunWizardPreviewStep = newStep
+                            } else {
+                                firstRunOnboardingStepRaw = newStep.rawValue
+                            }
+                        }
                     ),
                     permissionStatus: effectivePermissionOnboardingStatus,
                     applicationName: currentApplicationDisplayName,
@@ -333,6 +345,7 @@ struct ContentView: View {
                     microphoneInputs: recordingMicrophoneInputs,
                     selectedMicrophoneDeviceId: selectedRecordingMicrophoneDeviceId,
                     systemAudioAuthorizer: systemAudioPermissionAuthorizer,
+                    previewAllSteps: firstRunWizardPreviewMode,
                     launchAtLogin: launchAtLoginController,
                     soundTest: onboardingSoundTest,
                     onSelectMicrophone: { inputDeviceId in
@@ -375,6 +388,7 @@ struct ContentView: View {
                         if let baseURL = desktopCabinetConfiguration?.baseURL {
                             selectedCabinetRoute = baseURL.appendingPathComponent("desktop/settings/integrations/calendar")
                             firstRunWizardPresented = false
+                            firstRunWizardPreviewMode = false
                             firstRunOnboardingCompleted = true
                         }
                     },
@@ -384,6 +398,7 @@ struct ContentView: View {
                         soundTestPendingAfterRestart = false
                         firstRunOnboardingCompleted = true
                         firstRunWizardPresented = false
+                        firstRunWizardPreviewMode = false
                         if let baseURL = desktopCabinetConfiguration?.baseURL {
                             selectedCabinetRoute = baseURL.appendingPathComponent("desktop/meetings/demo")
                         }
@@ -394,17 +409,21 @@ struct ContentView: View {
                         soundTestPendingAfterRestart = false
                         firstRunOnboardingCompleted = true
                         firstRunWizardPresented = false
+                        firstRunWizardPreviewMode = false
                     },
                     onDefer: {
                         stopPermissionLivePolling()
                         DesktopPermissionCompanionController.shared.dismiss()
-                        soundTestPendingAfterRestart = false
-                        firstRunOnboardingDeferred = true
+                        if !firstRunWizardPreviewMode {
+                            soundTestPendingAfterRestart = false
+                            firstRunOnboardingDeferred = true
+                        }
                         firstRunWizardPresented = false
+                        firstRunWizardPreviewMode = false
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .windowBackgroundColor))
+                .background(DesktopDesignTokens.background)
             } else if permissionOnboardingPresented {
                 DesktopPermissionOnboardingView(
                     status: effectivePermissionOnboardingStatus,
@@ -579,15 +598,28 @@ struct ContentView: View {
                 cabinetReloadToken = UUID()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .twoBrainRecOpenOnboardingWizard)) { event in
+            let preview = (event.userInfo?["preview"] as? Bool) ?? false
+            refreshPermissionOnboarding(reason: "menu_onboarding_wizard")
+            firstRunWizardPreviewMode = preview
+            if preview {
+                firstRunWizardPreviewStep = .sound
+            } else {
+                firstRunOnboardingStepRaw = DesktopOnboardingWizardStep.sound.rawValue
+            }
+            firstRunWizardPresented = true
+        }
         .onReceive(NotificationCenter.default.publisher(for: .grafOnboardingBridgeAction)) { event in
             guard let action = event.userInfo?["action"] as? String else { return }
             switch action {
             case "openPermissionSetup":
                 presentPermissionSetup()
             case "openAudioTest":
+                firstRunWizardPreviewMode = false
                 firstRunOnboardingStepRaw = DesktopOnboardingWizardStep.sound.rawValue
                 firstRunWizardPresented = true
             case "openWizard":
+                firstRunWizardPreviewMode = false
                 firstRunOnboardingStepRaw = DesktopOnboardingWizardStep.sound.rawValue
                 firstRunWizardPresented = true
             case "startManualRecording":
@@ -604,8 +636,8 @@ struct ContentView: View {
                 firstRecordingHintSeen = true
                 DesktopNotificationPresenter.shared.card.present(
                     .preview(
-                        title: "Подсказка: приватность микрофона",
-                        message: "Выключение микрофона в Zoom или Meet не отключает его в GRAF. Нажмите «Выключить микрофон» (⌘⇧M), чтобы ваша речь не попала в запись."
+                        title: "Подсказка о микрофоне",
+                        message: "Отключение микрофона в Zoom или Meet не отключает его в GRAF — используйте кнопку микрофона в плашке GRAF."
                     ),
                     onAction: { _ in
                         DesktopNotificationPresenter.shared.card.dismiss()
@@ -1235,11 +1267,8 @@ struct ContentView: View {
         let decision = DesktopCabinetRoutePolicy(baseURL: configuration.baseURL).decision(for: route)
         guard decision.decision == .allow, decision.route.kind == .meetingList else { return }
         refreshPermissionOnboarding(reason: "first_run_wizard_check")
-        if soundTestPendingAfterRestart || !effectivePermissionOnboardingStatus.isReady {
-            firstRunOnboardingStepRaw = DesktopOnboardingWizardStep.sound.rawValue
-        } else {
-            firstRunOnboardingStepRaw = DesktopOnboardingWizardStep.workflow.rawValue
-        }
+        firstRunWizardPreviewMode = false
+        firstRunOnboardingStepRaw = DesktopOnboardingWizardStep.sound.rawValue
         firstRunWizardPresented = true
     }
 

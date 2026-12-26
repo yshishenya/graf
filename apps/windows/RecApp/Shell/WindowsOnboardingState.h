@@ -11,7 +11,6 @@ enum class WindowsOnboardingStep {
     sound = 0,
     workflow = 1,
     calendar = 2,
-    finish = 3,
 };
 
 enum class WindowsAutoRecordPreset {

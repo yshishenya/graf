@@ -12,6 +12,7 @@ from twobrain_rec_server.auth.context import AuthenticatedPrincipal, TenantScope
 from twobrain_rec_server.auth.dependencies import (
     set_desktop_calendar_auth_cookie,
 )
+from twobrain_rec_server.cabinet.onboarding import read_onboarding_ui_state
 from twobrain_rec_server.cabinet.queries import (
     get_account_profile_view,
     get_cabinet_meeting_review,
@@ -329,6 +330,9 @@ async def embedded_meeting_detail_page(
                 viral_copy_footer_enabled=viral_copy_footer_enabled,
                 viral_referral_url=viral_referral_url,
                 shared_parallel_meetings=shared_parallel_meetings,
+                first_result_hint_dismissed=read_onboarding_ui_state(
+                    request, user_id=tenant_scope.user_id
+                ).first_result_hint_dismissed,
             ),
             hx_request=True,
         )
@@ -343,6 +347,9 @@ async def embedded_meeting_detail_page(
             viral_copy_footer_enabled=viral_copy_footer_enabled,
             viral_referral_url=viral_referral_url,
             shared_parallel_meetings=shared_parallel_meetings,
+            first_result_hint_dismissed=read_onboarding_ui_state(
+                request, user_id=tenant_scope.user_id
+            ).first_result_hint_dismissed,
             product_analytics_provider=build_request_browser_provider_context(
                 request,
                 "meeting_result_detail",

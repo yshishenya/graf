@@ -238,6 +238,9 @@ void testOnboardingStatePkceAndRouting() {
 
     const auto guide = WindowsOnboardingState::formatMicrophoneGuide("GRAF.REC");
     assert(guide.find("GRAF.REC") != std::string::npos);
+    assert(guide.find("ё") == std::string::npos);
+    assert(guide.find("Ё") == std::string::npos);
+    assert(WindowsOnboardingState::parseFlags("{\"resumeStep\":3}").resumeStep == WindowsOnboardingStep::calendar);
 
     const auto bridgeJson = WindowsOnboardingState::readinessBridgeJson(true, true, true, "GRAF.REC");
     assert(bridgeJson.find("\"platform\":\"windows\"") != std::string::npos);

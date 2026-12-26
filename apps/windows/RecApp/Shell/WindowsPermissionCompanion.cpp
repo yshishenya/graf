@@ -2,6 +2,11 @@
 
 #include "ShellPalette.h"
 
+#ifdef _WIN32
+#include <dwmapi.h>
+#pragma comment(lib, "dwmapi.lib")
+#endif
+
 #include <algorithm>
 #include <utility>
 
@@ -12,8 +17,8 @@ CompanionRect computeCompanionPlacement(CompanionRect workArea, int dpi) noexcep
     const auto scale = [safeDpi](int logical) noexcept {
         return (logical * safeDpi + 48) / 96;
     };
-    const int width = std::min(scale(320), std::max(scale(260), workArea.width - scale(32)));
-    const int height = std::min(scale(300), std::max(scale(220), workArea.height - scale(48)));
+    const int width = std::min(scale(276), std::max(scale(240), workArea.width - scale(32)));
+    const int height = std::min(scale(186), std::max(scale(156), workArea.height - scale(48)));
     const int margin = scale(20);
     const int x = workArea.x + std::max(0, workArea.width - width - margin);
     const int y = workArea.y + std::max(margin, (workArea.height - height) / 3);
@@ -119,6 +124,10 @@ void WindowsPermissionCompanion::show(
 
     SetWindowLongPtrW(hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
     SetWindowLongPtrW(hwnd_, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&WindowsPermissionCompanion::windowProc));
+
+    static constexpr DWORD kDwmwaWindowCornerPreference = 33;
+    const DWORD cornerPref = 2; // DWMWCP_ROUND
+    (void)DwmSetWindowAttribute(hwnd_, kDwmwaWindowCornerPreference, &cornerPref, sizeof(cornerPref));
 
     const UINT windowDpi = GetDpiForWindow(hwnd_);
     if (windowDpi >= 72) {
@@ -304,29 +313,26 @@ void WindowsPermissionCompanion::paint(HDC hdc) {
     int y = pad;
 
     HGDIOBJ oldFont = SelectObject(hdc, badgeFont_ ? badgeFont_ : GetStockObject(DEFAULT_GUI_FONT));
-    SetTextColor(hdc, state_.granted ? RGB(34, 197, 94) : accent);
-    RECT badgeRc{pad, y, rc.right - pad, y + scale(20)};
-    const std::wstring badge = state_.granted ? L"ГОТОВО · МИКРОФОН РАЗРЕШЁН" : L"ПОДСКАЗКА GRAF";
+    SetTextColor(hdc, accent);
+    RECT badgeRc{pad, y, rc.right - pad, y + scale(18)};
+    const std::wstring badge = state_.granted ? L"ГОТОВО" : L"ПОМОЩНИК GRAF";
     DrawTextW(hdc, badge.c_str(), -1, &badgeRc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
-    y += scale(24);
+    y += scale(22);
 
     SelectObject(hdc, titleFont_ ? titleFont_ : GetStockObject(DEFAULT_GUI_FONT));
     SetTextColor(hdc, fg);
-    RECT titleRc{pad, y, rc.right - pad, y + scale(42)};
+    RECT titleRc{pad, y, rc.right - pad, y + scale(26)};
     const std::wstring title = state_.granted
-        ? L"Доступ к микрофону включён!"
-        : L"Включите микрофон для «" + state_.appDisplayName + L"»";
-    DrawTextW(hdc, title.c_str(), -1, &titleRc, DT_LEFT | DT_WORDBREAK);
-    y += scale(46);
+        ? L"Микрофон включен"
+        : L"Включите «" + state_.appDisplayName + L"»";
+    DrawTextW(hdc, title.c_str(), -1, &titleRc, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+    y += scale(30);
 
     SelectObject(hdc, bodyFont_ ? bodyFont_ : GetStockObject(DEFAULT_GUI_FONT));
-    RECT bodyRc{pad, y, rc.right - pad, rc.bottom - scale(58)};
+    RECT bodyRc{pad, y, rc.right - pad, rc.bottom - scale(52)};
     const std::wstring body = state_.granted
-        ? L"Возвращаем вас в GRAF для быстрой проверки звука."
-        : L"В открывшемся окне Параметров Windows проверьте два пункта:\n\n"
-          L"1. «Доступ к микрофону» — Вкл.\n"
-          L"2. «Разрешить приложениям доступ к микрофону» — найдите «" + state_.appDisplayName + L"» и включите.\n\n"
-          L"Мы определим разрешение автоматически.";
+        ? L"Возвращаем вас в GRAF для проверки звука."
+        : L"Включите переключатель рядом с «" + state_.appDisplayName + L"» в Параметрах Windows. Жду включения…";
     DrawTextW(hdc, body.c_str(), -1, &bodyRc, DT_LEFT | DT_WORDBREAK);
 
     SelectObject(hdc, oldFont);

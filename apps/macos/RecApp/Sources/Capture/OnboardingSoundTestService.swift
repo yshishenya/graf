@@ -101,7 +101,7 @@ public final class OnboardingSoundTestService: ObservableObject {
             statusNote = "Доступ выдан, но нужен перезапуск приложения."
         } else {
             systemAudioDetected = false
-            statusNote = "Нет подтверждённого доступа к системному звуку."
+            statusNote = "Нет подтвержденного доступа к системному звуку."
         }
     }
 

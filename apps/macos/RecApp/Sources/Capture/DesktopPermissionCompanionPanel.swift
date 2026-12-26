@@ -12,7 +12,7 @@ public enum DesktopAppInstallLocation {
     }
 }
 
-/// Перетаскиваемая плитка иконки приложения (.copy only, никогда .move).
+/// Перетаскиваемая строка приложения (.copy only, никогда .move).
 /// В сочетании с .nonactivatingPanel позволяет перетащить иконку GRAF
 /// в Системные настройки или в окно выбора «+», не пряча окно настроек за GRAF.
 @MainActor
@@ -26,7 +26,7 @@ final class DraggableAppBundleNSView: NSView, NSDraggingSource {
         self.bundleURL = bundleURL
         self.appName = appName
         self.iconImage = NSWorkspace.shared.icon(forFile: bundleURL.path)
-        super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 60))
+        super.init(frame: NSRect(x: 0, y: 0, width: 244, height: 50))
         wantsLayer = true
     }
 
@@ -41,31 +41,41 @@ final class DraggableAppBundleNSView: NSView, NSDraggingSource {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        let cardPath = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 10, yRadius: 10)
-        NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
+        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let accent = isDark
+            ? NSColor(srgbRed: 171 / 255, green: 153 / 255, blue: 1.0, alpha: 1.0)
+            : NSColor(srgbRed: 98 / 255, green: 72 / 255, blue: 213 / 255, alpha: 1.0)
+
+        let cardPath = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 9, yRadius: 9)
+        accent.withAlphaComponent(isDark ? 0.14 : 0.08).setFill()
         cardPath.fill()
 
-        NSColor.controlAccentColor.withAlphaComponent(0.45).setStroke()
-        cardPath.lineWidth = 1.25
-        let dash: [CGFloat] = [5, 3]
+        accent.withAlphaComponent(0.48).setStroke()
+        cardPath.lineWidth = 1
+        let dash: [CGFloat] = [4, 3]
         cardPath.setLineDash(dash, count: dash.count, phase: 0)
         cardPath.stroke()
 
-        let iconRect = NSRect(x: 12, y: (bounds.height - 36) / 2, width: 36, height: 36)
+        let iconRect = NSRect(x: 10, y: (bounds.height - 28) / 2, width: 28, height: 28)
         iconImage.draw(in: iconRect)
 
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
         let titleAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
             .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: paragraph,
         ]
         let subtitleAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11, weight: .regular),
             .foregroundColor: NSColor.secondaryLabelColor,
+            .paragraphStyle: paragraph,
         ]
-        let title = NSAttributedString(string: appName, attributes: titleAttrs)
-        let subtitle = NSAttributedString(string: "Потяните в настройки или в окно «+»", attributes: subtitleAttrs)
-        title.draw(at: NSPoint(x: 58, y: bounds.height - 26))
-        subtitle.draw(at: NSPoint(x: 58, y: 12))
+        let textWidth = max(40, bounds.width - 56)
+        let title = NSAttributedString(string: "Перетащите \(appName) в настройки", attributes: titleAttrs)
+        let subtitle = NSAttributedString(string: "Если его еще нет в списке", attributes: subtitleAttrs)
+        title.draw(in: NSRect(x: 46, y: bounds.height - 23, width: textWidth, height: 16))
+        subtitle.draw(in: NSRect(x: 46, y: 8, width: textWidth, height: 14))
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -91,7 +101,7 @@ final class DraggableAppBundleNSView: NSView, NSDraggingSource {
         let pasteboardItem = NSPasteboardItem()
         pasteboardItem.setString(bundleURL.absoluteString, forType: .fileURL)
         let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
-        let dragSize = NSSize(width: 56, height: 56)
+        let dragSize = NSSize(width: 52, height: 52)
         let dragRect = NSRect(
             x: current.x - dragSize.width / 2,
             y: current.y - dragSize.height / 2,
@@ -145,9 +155,8 @@ public struct PermissionCompanionSnapshot: Equatable, Sendable {
     }
 }
 
-/// Компактная плавающая карточка-проводник рядом с окном «Системных настроек».
-/// Немодальная, не забирает фокус (.nonactivatingPanel), автоматически
-/// отражает изменение статуса и при .stale выводит кнопку перезапуска на первый план.
+/// Компактный плавающий помощник (276 pt) рядом с окном «Системных настроек»
+/// в монохромно-фиолетовом стиле поповеров GRAF. Не забирает фокус (.nonactivatingPanel).
 @MainActor
 public final class DesktopPermissionCompanionController: ObservableObject {
     public static let shared = DesktopPermissionCompanionController()
@@ -191,8 +200,8 @@ public final class DesktopPermissionCompanionController: ObservableObject {
             )
         )
 
-        let width: CGFloat = 328
-        let height: CGFloat = snapshot.step == .systemAudio ? 350 : 240
+        let width: CGFloat = 276
+        let height: CGFloat = snapshot.step == .systemAudio ? 230 : 156
         let screen = anchorScreen ?? NSApp.mainWindow?.screen ?? NSScreen.main
         let frame = Self.companionFrame(width: width, height: height, on: screen)
 
@@ -205,12 +214,13 @@ public final class DesktopPermissionCompanionController: ObservableObject {
 
         let panel = NSPanel(
             contentRect: frame,
-            styleMask: [.nonactivatingPanel, .titled, .closable, .fullSizeContentView],
+            styleMask: [.nonactivatingPanel, .borderless],
             backing: .buffered,
             defer: false
         )
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
         panel.isMovableByWindowBackground = true
         panel.level = .floating
         panel.hidesOnDeactivate = false
@@ -253,23 +263,33 @@ private struct DesktopPermissionCompanionCardView: View {
         if let snapshot = controller.snapshot {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Image(systemName: headerIcon(for: snapshot))
-                        .foregroundStyle(headerColor(for: snapshot))
+                    Image(nsImage: NSApplication.shared.applicationIconImage)
+                        .resizable()
+                        .frame(width: 20, height: 20)
                     Text(headerTitle(for: snapshot))
-                        .font(.system(size: 14, weight: .semibold))
-                        .lineLimit(2)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
                     Spacer()
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(DesktopDesignTokens.muted)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Скрыть подсказку")
                 }
 
                 if snapshot.state == .granted {
-                    Text("Готово! Возвращаемся в \(snapshot.applicationName).")
+                    Text("Готово. Возвращаемся в \(snapshot.applicationName).")
                         .font(.system(size: 12))
                         .foregroundStyle(DesktopDesignTokens.muted)
                     Button("Вернуться в \(snapshot.applicationName)", action: onReturnToApp)
                         .buttonStyle(DesktopWebButtonStyle(.primary))
                         .frame(maxWidth: .infinity)
                 } else if snapshot.state == .stale && snapshot.step == .systemAudio {
-                    Text("Доступ выдан! Перезапустите \(snapshot.applicationName), чтобы macOS применила разрешение — вы вернётесь сразу на проверку звука.")
+                    Text("Доступ выдан. Перезапустите \(snapshot.applicationName), чтобы продолжить настройку звука.")
                         .font(.system(size: 12))
                         .foregroundStyle(DesktopDesignTokens.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -278,75 +298,61 @@ private struct DesktopPermissionCompanionCardView: View {
                         .frame(maxWidth: .infinity)
                         .disabled(!snapshot.restartAvailable)
                 } else {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Ожидаем включения в «Системных настройках»…")
-                            .font(.system(size: 12))
-                            .foregroundStyle(DesktopDesignTokens.muted)
-                    }
-
                     Text(
                         snapshot.step == .microphone
-                            ? "Найдите «\(snapshot.applicationName)» в разделе «Микрофон» и включите переключатель."
-                            : "Найдите «\(snapshot.applicationName)» в «Записи экрана и системного звука», включите переключатель и при запросе нажмите «Завершить и открыть снова»."
+                            ? "Включите переключатель рядом с «\(snapshot.applicationName)»."
+                            : "Включите переключатель рядом с «\(snapshot.applicationName)» в списке."
                     )
                     .font(.system(size: 12))
                     .foregroundStyle(DesktopDesignTokens.muted)
                     .fixedSize(horizontal: false, vertical: true)
 
                     if snapshot.step == .systemAudio {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Нет «\(snapshot.applicationName)» в списке?")
-                                .font(.system(size: 12, weight: .semibold))
-                            if !snapshot.inApplicationsFolder {
-                                Text("Приложение запущено не из папки «Программы». Переместите его в /Applications, чтобы разрешение сохранилось.")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(DesktopDesignTokens.amber)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
+                        if !snapshot.inApplicationsFolder {
+                            Text("Переместите \(snapshot.applicationName) в папку «Программы», чтобы разрешение сохранилось.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(DesktopDesignTokens.amber)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
                             DraggableAppBundleTile(
                                 bundleURL: Bundle.main.bundleURL,
                                 appName: snapshot.applicationName
                             )
-                            .frame(height: 58)
-                            HStack(spacing: 8) {
-                                Button("Повторить запрос", action: onRetryRequest)
-                                    .buttonStyle(DesktopWebButtonStyle(.secondary))
-                                Button("В Finder", action: onRevealInFinder)
-                                    .buttonStyle(DesktopWebButtonStyle(.secondary))
-                            }
+                            .frame(height: 50)
                         }
                     }
 
                     HStack(spacing: 8) {
-                        Button("Открыть настройки", action: onOpenSettings)
-                            .buttonStyle(DesktopWebButtonStyle(.secondary))
-                        Spacer()
-                        Button("Скрыть", action: onClose)
-                            .buttonStyle(.plain)
+                        ProgressView().controlSize(.small)
+                        Text("Жду включения…")
                             .font(.system(size: 12))
                             .foregroundStyle(DesktopDesignTokens.muted)
+                        Spacer()
+                        Menu {
+                            Button("Открыть настройки", action: onOpenSettings)
+                            if snapshot.step == .systemAudio {
+                                Button("Повторить запрос", action: onRetryRequest)
+                                Button("Показать в Finder", action: onRevealInFinder)
+                            }
+                        } label: {
+                            Text("Еще")
+                                .font(.system(size: 12))
+                                .foregroundStyle(DesktopDesignTokens.muted)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
                     }
                 }
             }
             .padding(16)
-            .frame(width: 328)
-            .background(DesktopDesignTokens.surface)
+            .frame(width: 276)
+            .background(DesktopDesignTokens.panel, in: RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.panel, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.panel, style: .continuous)
+                    .stroke(DesktopDesignTokens.lineSoft, lineWidth: 1)
+            )
+            .tint(DesktopMeetingShellChrome.shellAccentColor)
         }
-    }
-
-    private func headerIcon(for snapshot: PermissionCompanionSnapshot) -> String {
-        if snapshot.state == .granted || snapshot.state == .stale {
-            return "checkmark.circle.fill"
-        }
-        return snapshot.step == .microphone ? "mic.fill" : "speaker.wave.2.fill"
-    }
-
-    private func headerColor(for snapshot: PermissionCompanionSnapshot) -> Color {
-        if snapshot.state == .granted || snapshot.state == .stale {
-            return DesktopDesignTokens.green
-        }
-        return DesktopMeetingShellChrome.shellAccentColor
     }
 
     private func headerTitle(for snapshot: PermissionCompanionSnapshot) -> String {
@@ -354,10 +360,8 @@ private struct DesktopPermissionCompanionCardView: View {
             return "Разрешение выдано"
         }
         if snapshot.state == .stale && snapshot.step == .systemAudio {
-            return "Осталось перезапустить \(snapshot.applicationName)"
+            return "Доступ выдан"
         }
-        return snapshot.step == .microphone
-            ? "Шаг 1: Включите микрофон"
-            : "Шаг 2: Включите звук собеседников"
+        return "Включите \(snapshot.applicationName)"
     }
 }

@@ -10491,26 +10491,9 @@
   const applyOnboardingBridgeToQuickstart = () => {
     const card = document.querySelector("[data-onboarding-quickstart]");
     if (!card || card.dataset.onboardingEmbedded !== "true") return;
-    const soundStep = card.querySelector('[data-onboarding-step="sound"]');
-    const soundCheck = card.querySelector('[data-onboarding-step-check="sound"]');
-    const soundStatus = card.querySelector("[data-onboarding-sound-status]");
     const soundBtn = card.querySelector("[data-onboarding-open-permissions]");
     const ready = Boolean(onboardingBridgeState.permissionsReady);
-    if (soundStep) soundStep.classList.toggle("is-done", ready);
-    if (soundCheck) soundCheck.textContent = ready ? "✓" : "1";
-    if (soundStatus) {
-      soundStatus.textContent = ready
-        ? "Микрофон и звук собеседников настроены."
-        : "Микрофон, звук собеседников и 10-секундная проверка.";
-    }
-    if (soundBtn) soundBtn.textContent = ready ? "Проверить звук" : "Настроить";
-    const baseCompleted = Number(card.dataset.onboardingBaseCompleted || "0");
-    const total = Number(card.dataset.onboardingTotal || "5");
-    const completed = Math.min(total, baseCompleted + (ready ? 1 : 0));
-    const counter = card.querySelector("[data-onboarding-counter]");
-    const bar = card.querySelector("[data-onboarding-progress-bar]");
-    if (counter) counter.textContent = `${completed} из ${total}`;
-    if (bar) bar.style.width = `${Math.round((completed * 100) / Math.max(1, total))}%`;
+    if (soundBtn) soundBtn.textContent = ready ? "Проверить звук" : "Настроить звук";
   };
 
   window.GRAFOnboarding = {
@@ -10678,6 +10661,27 @@
       if (matched) matched.scrollIntoView({ behavior: "smooth", block: "nearest" });
     };
 
+    const setActiveTab = (tabName) => {
+      root.querySelectorAll("[data-demo-tab]").forEach((btn) => {
+        const active = btn.dataset.demoTab === tabName;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      root.querySelectorAll("[data-demo-panel]").forEach((panel) => {
+        const active = panel.dataset.demoPanel === tabName;
+        panel.hidden = !active;
+        panel.classList.toggle("active", active);
+      });
+      const formatControls = root.querySelector("[data-demo-format-controls]");
+      if (formatControls) formatControls.hidden = tabName !== "notes";
+    };
+
+    root.querySelectorAll("[data-demo-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setActiveTab(btn.dataset.demoTab || "notes");
+      });
+    });
+
     root.querySelectorAll("[data-demo-format-btn]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const formatId = btn.dataset.demoFormatBtn;
@@ -10694,6 +10698,7 @@
 
     root.querySelectorAll("[data-demo-seek]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        setActiveTab("transcript");
         seekTo(btn.dataset.demoSeek);
         if (audio && audio.paused) {
           audio.play().catch(() => {});
@@ -10701,20 +10706,78 @@
       });
     });
 
+    const closeAllRenameForms = () => {
+      root.querySelectorAll("[data-demo-rename-form]").forEach((form) => {
+        form.hidden = true;
+      });
+    };
+
     root.querySelectorAll("[data-demo-speaker-edit]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const speakerId = btn.dataset.demoSpeakerEdit;
         if (!speakerId) return;
+        setActiveTab("transcript");
+        closeAllRenameForms();
+        const turnEl = btn.closest("[data-demo-turn]");
+        const form = turnEl?.querySelector("[data-demo-rename-form]")
+          || root.querySelector(`[data-demo-rename-form="${speakerId}"]`);
         const firstLabel = root.querySelector(`[data-demo-speaker-label="${speakerId}"]`);
         const current = (firstLabel?.textContent || "").trim();
-        const nextName = window.prompt("Новое имя спикера (только для этого примера):", current);
-        if (!nextName || !nextName.trim()) return;
-        const clean = nextName.trim().slice(0, 60);
-        root.querySelectorAll(`[data-demo-speaker-label="${speakerId}"]`).forEach((el) => {
-          el.textContent = clean;
-        });
+        if (!form) return;
+        const input = form.querySelector("[data-demo-rename-input]");
+        if (input) input.value = current;
+        form.hidden = false;
+        if (input) {
+          input.focus();
+          input.select();
+        }
       });
     });
+
+    root.querySelectorAll("[data-demo-rename-form]").forEach((form) => {
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const speakerId = form.dataset.demoRenameForm;
+        const input = form.querySelector("[data-demo-rename-input]");
+        const clean = (input?.value || "").trim().slice(0, 60);
+        if (speakerId && clean) {
+          root.querySelectorAll(`[data-demo-speaker-label="${speakerId}"]`).forEach((el) => {
+            el.textContent = clean;
+          });
+          root.querySelectorAll(`[data-demo-speaker-initial="${speakerId}"]`).forEach((el) => {
+            el.textContent = clean.charAt(0).toUpperCase();
+          });
+        }
+        form.hidden = true;
+      });
+      const cancelBtn = form.querySelector("[data-demo-rename-cancel]");
+      if (cancelBtn) {
+        cancelBtn.addEventListener("click", () => {
+          form.hidden = true;
+        });
+      }
+    });
+
+    const copyBtn = root.querySelector("[data-demo-copy]");
+    const copyLabel = root.querySelector("[data-demo-copy-label]");
+    let copyResetTimer = null;
+    if (copyBtn) {
+      copyBtn.addEventListener("click", () => {
+        const activePanel = root.querySelector("[data-demo-panel]:not([hidden])");
+        const text = (activePanel?.innerText || "").trim();
+        if (text && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(() => {});
+        }
+        if (copyLabel) {
+          copyLabel.textContent = "Скопировано";
+          if (copyResetTimer) window.clearTimeout(copyResetTimer);
+          copyResetTimer = window.setTimeout(() => {
+            copyLabel.textContent = "Копировать";
+            copyResetTimer = null;
+          }, 1800);
+        }
+      });
+    }
 
     if (playBtn && audio) {
       playBtn.addEventListener("click", () => {
@@ -10760,17 +10823,25 @@
     const hint = document.querySelector("[data-first-result-hint]");
     if (!main || !hint) return;
     const isReady = main.dataset.summaryRenderedState === "ready" || main.dataset.storedOutcomesAvailable === "true";
-    const key = "graf.onboarding.firstResultHintSeen.v1";
-    let seen = false;
-    try { seen = localStorage.getItem(key) === "1"; } catch (_) { seen = false; }
-    if (!isReady || seen) return;
+    if (!isReady || hint.dataset.firstResultHintDismissed === "true") return;
     hint.hidden = false;
     const dismiss = hint.querySelector("[data-first-result-hint-dismiss]");
     if (dismiss && dismiss.dataset.bound !== "true") {
       dismiss.dataset.bound = "true";
       dismiss.addEventListener("click", () => {
         hint.hidden = true;
-        try { localStorage.setItem(key, "1"); } catch (_) { /* ignore */ }
+        hint.dataset.firstResultHintDismissed = "true";
+        const embedded = main.dataset.cabinetEmbedded === "true";
+        const endpoint = embedded ? "/desktop/onboarding/state" : "/onboarding/state";
+        const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
+        const body = new URLSearchParams({ action: "dismiss_first_result_hint" });
+        if (csrf) body.set("csrf_token", csrf);
+        fetch(endpoint, {
+          method: "POST",
+          body,
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+        }).catch(() => {});
       });
     }
   };

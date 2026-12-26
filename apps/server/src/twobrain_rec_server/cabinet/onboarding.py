@@ -241,12 +241,10 @@ async def build_onboarding_quickstart_view(
             1 if demo_done else 0,
             1 if has_real_meeting else 0,
             1 if has_calendar else 0,
-            1 if has_summary_or_share else 0,
         )
     )
     prefix = "/desktop" if embedded else ""
-    all_server_done = demo_done and has_real_meeting and has_calendar and has_summary_or_share
-    visible = not ui_state.checklist_dismissed and not all_server_done
+    visible = not ui_state.checklist_dismissed and not has_real_meeting
     show_demo_row = not ui_state.demo_dismissed and not has_real_meeting
     return OnboardingQuickstartView(
         embedded=embedded,
@@ -262,7 +260,7 @@ async def build_onboarding_quickstart_view(
         has_summary_or_share=has_summary_or_share,
         demo_opened=demo_done,
         completed_count=completed,
-        total_count=5 if embedded else 4,
+        total_count=3,
     )
 
 
@@ -270,8 +268,8 @@ def build_demo_meeting_payload(*, embedded: bool) -> dict[str, Any]:
     """Синтетическая демо-встреча для первого знакомства с функциями GRAF."""
     prefix = "/desktop" if embedded else ""
     return {
-        "title": "Пример: Планёрка команды продукта",
-        "subtitle": "Демонстрационная встреча · 0:36 · 3 спикера · не тратит лимиты",
+        "title": "Планерка команды продукта",
+        "subtitle": "Сегодня · 0:36 · Пример встречи (не тратит лимиты)",
         "duration_seconds": 36,
         "duration_label": "0:36",
         "audio_url": "/onboarding/demo-audio.wav",
@@ -279,9 +277,9 @@ def build_demo_meeting_payload(*, embedded: bool) -> dict[str, Any]:
         "summaries_url": f"{prefix}/settings/summaries",
         "state_action_url": f"{prefix}/onboarding/state",
         "speakers": [
-            {"id": "spk_0", "name": "Анна (PM)", "color_index": 1, "share": "38%", "segments": [[2, 10], [26, 33]]},
-            {"id": "spk_1", "name": "Дмитрий (Разработка)", "color_index": 4, "share": "34%", "segments": [[10, 19], [33, 36]]},
-            {"id": "spk_2", "name": "Ольга (Дизайн)", "color_index": 5, "share": "28%", "segments": [[19, 26]]},
+            {"id": "spk_0", "initial": "А", "name": "Анна (PM)", "color_index": 1, "share": "38%", "segments": [[2, 10], [26, 33]]},
+            {"id": "spk_1", "initial": "Д", "name": "Дмитрий (Разработка)", "color_index": 2, "share": "34%", "segments": [[10, 19], [33, 36]]},
+            {"id": "spk_2", "initial": "О", "name": "Ольга (Дизайн)", "color_index": 3, "share": "28%", "segments": [[19, 26]]},
         ],
         "turns": [
             {
@@ -297,19 +295,19 @@ def build_demo_meeting_payload(*, embedded: bool) -> dict[str, Any]:
                 "id": "turn-2",
                 "speaker_id": "spk_1",
                 "speaker_name": "Дмитрий (Разработка)",
-                "color_index": 4,
+                "color_index": 2,
                 "start": 10,
                 "timestamp": "00:10",
-                "text": "Вход через системный браузер и автоматический запуск 7 дней полного доступа уже готовы. Сегодня добьём проверку звука за 10 секунд на macOS и Windows без сохранения лишних файлов.",
+                "text": "Вход через системный браузер и автоматический запуск 7 дней полного доступа уже готовы. Сегодня добьем проверку звука на macOS и Windows без сохранения лишних файлов.",
             },
             {
                 "id": "turn-3",
                 "speaker_id": "spk_2",
                 "speaker_name": "Ольга (Дизайн)",
-                "color_index": 5,
+                "color_index": 3,
                 "start": 19,
                 "timestamp": "00:19",
-                "text": "Я подготовила компактную плавающую карточку рядом с настройками ОС — она не перекрывает переключатели и сразу возвращает в GRAF, когда доступ включён.",
+                "text": "Я подготовила компактную плавающую карточку рядом с настройками ОС — она не перекрывает переключатели и сразу возвращает в GRAF, когда доступ включен.",
             },
             {
                 "id": "turn-4",
@@ -324,14 +322,14 @@ def build_demo_meeting_payload(*, embedded: bool) -> dict[str, Any]:
         "formats": [
             {
                 "id": "protocol",
-                "label": "Протокол встречи",
-                "summary": "Команда согласовала финальный состав нового онбординга для macOS и Windows: автоматический пробный период, вход через системный браузер, 10-секундная проверка звука и плавающая карточка настроек.",
+                "label": "Авто",
+                "summary": "Команда согласовала финальный состав нового онбординга для macOS и Windows: автоматический пробный период, вход через системный браузер, живая проверка звука и компактный помощник настроек.",
                 "decisions": [
                     {"text": "Проводить проверку на чистых Mac и Windows в четверг перед выпуском.", "ts": 26, "ts_label": "00:26"},
-                    {"text": "Оставить плавающую карточку проводника рядом с настройками ОС без перекрытия переключателей.", "ts": 19, "ts_label": "00:19"},
+                    {"text": "Оставить плавающую карточку помощника рядом с настройками ОС без перекрытия переключателей.", "ts": 19, "ts_label": "00:19"},
                 ],
                 "actions": [
-                    {"owner": "Дмитрий", "text": "Завершить 10-секундную проверку звука на macOS и Windows без сохранения файла.", "ts": 10, "ts_label": "00:10"},
+                    {"owner": "Дмитрий", "text": "Завершить локальную проверку звука на macOS и Windows без сохранения файла.", "ts": 10, "ts_label": "00:10"},
                     {"owner": "Анна", "text": "Отправить итоги встречи команде и организовать проверку в четверг.", "ts": 26, "ts_label": "00:26"},
                 ],
             },
@@ -350,13 +348,13 @@ def build_demo_meeting_payload(*, embedded: bool) -> dict[str, Any]:
             },
             {
                 "id": "brief",
-                "label": "Коротко (3 пункта)",
+                "label": "Коротко",
                 "summary": "Синхронизация по запуску нового онбординга: разработка почти завершена, дизайн готов, релизная проверка — в четверг.",
                 "decisions": [
                     {"text": "Главный акцент — простой путь без лишних окон и пустого экрана после входа.", "ts": 2, "ts_label": "00:02"},
                 ],
                 "actions": [
-                    {"owner": "Дмитрий", "text": "Доделать 10-секундный тест звука сегодня.", "ts": 10, "ts_label": "00:10"},
+                    {"owner": "Дмитрий", "text": "Доделать проверку звука сегодня.", "ts": 10, "ts_label": "00:10"},
                     {"owner": "Анна", "text": "Разослать протокол участникам.", "ts": 26, "ts_label": "00:26"},
                 ],
             },

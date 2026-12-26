@@ -509,6 +509,28 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
 
     @objc func openSettings(_: Any?) { openSettingsSection("account") }
 
+    @objc func openOnboardingWizard(_: Any?) {
+        presentMainWindow(reason: "onboarding_menu")
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: .twoBrainRecOpenOnboardingWizard,
+                object: nil,
+                userInfo: ["preview": false]
+            )
+        }
+    }
+
+    @objc func openOnboardingPreview(_: Any?) {
+        presentMainWindow(reason: "onboarding_preview")
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: .twoBrainRecOpenOnboardingWizard,
+                object: nil,
+                userInfo: ["preview": true]
+            )
+        }
+    }
+
     private func openSettingsSection(_ section: String, retry: Bool = false) {
         presentMainWindow(reason: "settings")
         DispatchQueue.main.async {
@@ -713,4 +735,5 @@ extension Notification.Name {
     static let twoBrainRecOpenSettings = Notification.Name("pro.2brain.graf.openSettings")
     static let twoBrainRecOpenMeetingsFromTray = Notification.Name("pro.2brain.graf.openMeetingsFromTray")
     static let twoBrainRecOpenLocalCacheFromTray = Notification.Name("pro.2brain.graf.openLocalCacheFromTray")
+    static let twoBrainRecOpenOnboardingWizard = Notification.Name("pro.2brain.graf.openOnboardingWizard")
 }

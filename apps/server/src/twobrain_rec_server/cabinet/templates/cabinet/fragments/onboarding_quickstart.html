@@ -1,6 +1,7 @@
+{% import "cabinet/components/icons.html" as icons %}
 {% if quickstart and quickstart.visible %}
 <section
-  class="cabinet-card onboarding-quickstart"
+  class="onboarding-quickstart"
   aria-labelledby="onboarding-quickstart-title"
   data-onboarding-quickstart
   data-onboarding-embedded="{{ 'true' if quickstart.embedded else 'false' }}"
@@ -9,101 +10,80 @@
 >
   <div class="onboarding-quickstart__head">
     <div class="onboarding-quickstart__title-wrap">
-      <h2 id="onboarding-quickstart-title">Быстрый старт в GRAF</h2>
+      <h2 id="onboarding-quickstart-title">Быстрый старт</h2>
       <span class="onboarding-quickstart__counter" data-onboarding-counter>{{ quickstart.completed_count }} из {{ quickstart.total_count }}</span>
       {% if quickstart.trial_active %}
-      <span class="demo-pill demo-pill--trial">7 дней полного доступа активны</span>
+      <span class="onboarding-quickstart__trial">· 7 дней полного доступа</span>
       {% endif %}
     </div>
-    <form method="post" action="{{ quickstart.state_action_url }}" data-onboarding-dismiss-form>
-      {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
-      <input type="hidden" name="action" value="dismiss_checklist">
-      <button class="button quiet onboarding-quickstart__hide" type="submit">Скрыть</button>
-    </form>
+    <div class="onboarding-quickstart__head-actions">
+      {% if quickstart.embedded %}
+      <button class="onboarding-quickstart__sound-link" type="button" data-onboarding-open-permissions>Проверить звук</button>
+      {% endif %}
+      <form method="post" action="{{ quickstart.state_action_url }}" data-onboarding-dismiss-form>
+        {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
+        <input type="hidden" name="action" value="dismiss_checklist">
+        <button class="icon-button onboarding-quickstart__hide" type="submit" aria-label="Скрыть быстрый старт" title="Скрыть">{{ icons.icon("x") }}</button>
+      </form>
+    </div>
   </div>
-  <div class="onboarding-quickstart__progress" aria-hidden="true">
-    <span class="onboarding-quickstart__progress-bar" data-onboarding-progress-bar style="width: {{ (quickstart.completed_count * 100 // quickstart.total_count) }}%"></span>
+
+  <div class="onboarding-quickstart__grid">
+    <a class="onboarding-tile{% if quickstart.demo_opened %} is-done{% endif %}" href="{{ quickstart.demo_url }}" data-onboarding-step="demo">
+      <span class="onboarding-tile__icon" aria-hidden="true">{{ icons.icon("check" if quickstart.demo_opened else "sparkles") }}</span>
+      <span class="onboarding-tile__copy">
+        <strong>Посмотреть пример</strong>
+        <span class="muted">Итоги и расшифровка</span>
+      </span>
+    </a>
+
+    {% if quickstart.embedded %}
+    <button class="onboarding-tile" type="button" data-onboarding-start-recording data-onboarding-step="first_meeting">
+      <span class="onboarding-tile__icon" aria-hidden="true">{{ icons.icon("audio") }}</span>
+      <span class="onboarding-tile__copy">
+        <strong>Записать встречу</strong>
+        <span class="muted">Звонок или файл</span>
+      </span>
+    </button>
+    {% else %}
+    <button class="onboarding-tile" type="button" data-manual-upload-open data-onboarding-step="first_meeting">
+      <span class="onboarding-tile__icon" aria-hidden="true">{{ icons.icon("upload") }}</span>
+      <span class="onboarding-tile__copy">
+        <strong>Загрузить запись</strong>
+        <span class="muted">Аудио или видео</span>
+      </span>
+    </button>
+    {% endif %}
+
+    <a class="onboarding-tile{% if quickstart.has_calendar %} is-done{% endif %}" href="{{ quickstart.calendar_url }}" data-onboarding-step="calendar">
+      <span class="onboarding-tile__icon" aria-hidden="true">{{ icons.icon("check" if quickstart.has_calendar else "calendar-days") }}</span>
+      <span class="onboarding-tile__copy">
+        <strong>{{ 'Календарь подключен' if quickstart.has_calendar else 'Подключить календарь' }}</strong>
+        <span class="muted">Яндекс или Google</span>
+      </span>
+    </a>
   </div>
-  <ol class="onboarding-quickstart__steps">
-    <li class="onboarding-step" data-onboarding-step="sound">
-      <span class="onboarding-step__check" aria-hidden="true" data-onboarding-step-check="sound">1</span>
-      <div class="onboarding-step__copy">
-        {% if quickstart.embedded %}
-        <strong>Настройте звук и разрешения</strong>
-        <span class="muted" data-onboarding-sound-status>Микрофон, звук собеседников и 10-секундная проверка.</span>
-        {% else %}
-        <strong>Установите приложение GRAF</strong>
-        <span class="muted">Для записи встреч на Mac или Windows без ботов в звонке.</span>
-        {% endif %}
-      </div>
-      <div class="onboarding-step__action">
-        {% if quickstart.embedded %}
-        <button class="button quiet" type="button" data-onboarding-open-permissions>Настроить</button>
-        {% else %}
-        <a class="button quiet" href="/download">Скачать</a>
-        {% endif %}
-      </div>
-    </li>
-    <li class="onboarding-step{% if quickstart.demo_opened %} is-done{% endif %}" data-onboarding-step="demo">
-      <span class="onboarding-step__check" aria-hidden="true">{{ '✓' if quickstart.demo_opened else '2' }}</span>
-      <div class="onboarding-step__copy">
-        <strong>Посмотрите пример итогов</strong>
-        <span class="muted">Форматы протокола, цитаты со временем, спикеры и отправка коллегам.</span>
-      </div>
-      <div class="onboarding-step__action">
-        <a class="button quiet" href="{{ quickstart.demo_url }}">{{ 'Открыть снова' if quickstart.demo_opened else 'Открыть пример' }}</a>
-      </div>
-    </li>
-    <li class="onboarding-step{% if quickstart.has_real_meeting %} is-done{% endif %}" data-onboarding-step="first_meeting">
-      <span class="onboarding-step__check" aria-hidden="true">{{ '✓' if quickstart.has_real_meeting else '3' }}</span>
-      <div class="onboarding-step__copy">
-        <strong>Сделайте первую запись или загрузите файл</strong>
-        <span class="muted">Можно записать живой звонок или загрузить готовое аудио/видео.</span>
-      </div>
-      <div class="onboarding-step__action onboarding-step__action--group">
-        {% if quickstart.embedded %}
-        <button class="button primary" type="button" data-onboarding-start-recording>Начать запись</button>
-        {% endif %}
-        <button class="button quiet" type="button" data-manual-upload-open>Загрузить файл</button>
-      </div>
-    </li>
-    <li class="onboarding-step{% if quickstart.has_calendar %} is-done{% endif %}" data-onboarding-step="calendar">
-      <span class="onboarding-step__check" aria-hidden="true">{{ '✓' if quickstart.has_calendar else '4' }}</span>
-      <div class="onboarding-step__copy">
-        <strong>Подключите календарь</strong>
-        <span class="muted">Яндекс или Google: напоминания, вход в звонок в 1 клик и участники в итогах.</span>
-      </div>
-      <div class="onboarding-step__action">
-        <a class="button quiet" href="{{ quickstart.calendar_url }}">{{ 'Настроено' if quickstart.has_calendar else 'Подключить' }}</a>
-      </div>
-    </li>
-    <li class="onboarding-step{% if quickstart.has_summary_or_share %} is-done{% endif %}" data-onboarding-step="summaries">
-      <span class="onboarding-step__check" aria-hidden="true">{{ '✓' if quickstart.has_summary_or_share else '5' }}</span>
-      <div class="onboarding-step__copy">
-        <strong>Настройте форматы итогов и отправку</strong>
-        <span class="muted">9 готовых шаблонов, свой формат и автоотправка участникам.</span>
-      </div>
-      <div class="onboarding-step__action">
-        <a class="button quiet" href="{{ quickstart.summaries_url }}">Открыть</a>
-      </div>
-    </li>
-  </ol>
 </section>
 {% endif %}
 {% if quickstart and quickstart.show_demo_row %}
-<section class="cabinet-card onboarding-demo-row" aria-label="Пример встречи" data-onboarding-demo-row>
+<div class="onboarding-demo-row" aria-label="Пример встречи" data-onboarding-demo-row>
   <a class="onboarding-demo-row__link" href="{{ quickstart.demo_url }}">
-    <span class="demo-pill">Пример</span>
-    <span class="onboarding-demo-row__title">Пример: Планёрка команды продукта</span>
-    <span class="muted">0:36 · 3 спикера · готовые итоги и расшифровка</span>
+    <span class="onboarding-demo-row__icon" aria-hidden="true">{{ icons.icon("audio") }}</span>
+    <span class="onboarding-demo-row__body">
+      <span class="onboarding-demo-row__headline">
+        <span class="onboarding-demo-row__title">Планерка команды продукта</span>
+        <span class="onboarding-demo-row__duration">0:36</span>
+      </span>
+      <span class="onboarding-demo-row__meta muted">Пример · 3 спикера · готовые итоги</span>
+    </span>
   </a>
-  <div class="onboarding-demo-row__actions">
-    <a class="button quiet" href="{{ quickstart.demo_url }}">Открыть</a>
+  <div class="onboarding-demo-row__right">
+    <span class="onboarding-demo-row__tag">Пример</span>
     <form method="post" action="{{ quickstart.state_action_url }}">
       {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
       <input type="hidden" name="action" value="dismiss_demo">
-      <button class="button quiet" type="submit" aria-label="Удалить пример встречи">Удалить пример</button>
+      <button class="icon-button onboarding-demo-row__delete" type="submit" aria-label="Удалить пример встречи" title="Удалить пример">{{ icons.icon("trash") }}</button>
     </form>
   </div>
-</section>
+</div>
 {% endif %}
