@@ -467,7 +467,8 @@ def test_public_download_handoff_is_available(client) -> None:
     assert ">Скачать для macOS</a>" in response.text
     assert "универсальный установщик" not in response.text
     assert "Linux" not in response.text
-    assert "запись системного звука" in response.text
+    assert "запись экрана и системного звука" in response.text
+    assert "GRAF записывает только звук и не сохраняет видео экрана" in response.text
     assert "доступ к микрофону" in response.text
     assert "Apple Silicon или Intel" in response.text
     assert "macOS 14.5 или новее" in response.text
