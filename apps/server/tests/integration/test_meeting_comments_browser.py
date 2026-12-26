@@ -101,10 +101,13 @@ const { chromium, webkit } = require(path.join(process.env.GRAF_NODE_MODULES, 'p
     await share.getByRole('combobox', { name: 'Материалы общего доступа', exact: true }).selectOption('summary_only');
     assert.equal(await share.locator('[data-share-existing-role], [data-share-comment-role]').count(), 0);
     assert.equal(await share.locator('audio, [data-playback-comment], [data-detail-tab="recording"]').count(), 0);
-    await share.getByText('Отправить итоги по почте', { exact: true }).click();
-    await share.getByText('Получатели увидят только выбранные итоги. Чтобы открыть их, нужно войти с указанной почтой.', { exact: true }).waitFor();
+    await share.locator('[data-summary-share-close]').click();
+    await page.locator('[data-detail-tab="outcomes"]').click();
+    await page.locator('[data-summary-send-open]').click();
+    const send = page.getByRole('dialog', { name: 'Отправить итоги', exact: true });
+    await send.getByText('Получатели увидят только итоги. Запись и расшифровка останутся закрыты.', { exact: true }).waitFor();
     const previewResponse = page.waitForResponse(res => res.request().method() === 'GET' && res.url().includes('/summary-sharing/preview'));
-    await share.locator('[data-summary-share-preview]').click();
+    await send.locator('[data-summary-share-preview]').click();
     const preview = await previewResponse;
     assert.equal(preview.status(), 200);
     const projection = (await preview.json()).projection;
@@ -112,15 +115,16 @@ const { chromium, webkit } = require(path.join(process.env.GRAF_NODE_MODULES, 'p
     for (const key of ['transcript', 'transcript_segments', 'audio_url', 'comments']) {
       assert.equal(Object.hasOwn(projection, key), false, `summary preview excludes ${key}`);
     }
-    await share.locator('[data-summary-share-preview-content]').getByText('Сохранённый итог.', { exact: true }).waitFor();
-    assert.equal(await share.locator('[data-summary-share-preview-content] audio, [data-summary-share-preview-content] textarea').count(), 0);
-    await share.locator('[data-summary-share-close]').click();
+    await send.locator('[data-summary-share-preview-content]').getByText('Сохранённый итог.', { exact: true }).waitFor();
+    assert.equal(await send.locator('[data-summary-share-preview-content] audio, [data-summary-share-preview-content] textarea').count(), 0);
+    await send.locator('[data-summary-send-close]').click();
+    await page.locator('[data-detail-tab="recording"]').click();
     await page.locator('[data-playback-comment]').click();
     await page.getByRole('button', { name: 'К реплике', exact: true }).click();
     await page.getByRole('button', { name: 'К моменту', exact: true }).click();
     const input = page.getByRole('textbox', { name: 'Текст комментария' });
     await input.fill('  Синтетический комментарий 🧪  ');
-    await page.getByRole('button', { name: 'Отправить', exact: true }).click();
+    await page.locator('.playback-comment-send').click();
     await page.getByText('Комментарий сохранен.', { exact: true }).waitFor().catch(async error => { console.error(commentResponses, failures, await page.locator('.playback-comments-status, .playback-comment-editor-error').allTextContents()); throw error; });
     assert.equal(await page.locator('.playback-comment-body').first().textContent(), '  Синтетический комментарий 🧪  ');
     await page.getByRole('button', { name: 'Обсуждения реплики: 1', exact: true }).waitFor();
@@ -130,7 +134,7 @@ const { chromium, webkit } = require(path.join(process.env.GRAF_NODE_MODULES, 'p
     await page.locator('.playback-comment-body').filter({ hasText: 'Синтетический комментарий' }).waitFor();
     await page.getByRole('button', { name: 'Ответить', exact: true }).first().click();
     await input.fill('Синтетический ответ');
-    await page.getByRole('button', { name: 'Отправить', exact: true }).click();
+    await page.locator('.playback-comment-send').click();
     await page.getByText('Синтетический ответ', { exact: true }).waitFor();
     await page.getByRole('button', { name: '＋ Реакция' }).first().click();
     await page.getByRole('button', { name: '👍', exact: true }).click();
@@ -164,8 +168,8 @@ const { chromium, webkit } = require(path.join(process.env.GRAF_NODE_MODULES, 'p
       await page.locator('[data-playback-comment]').click();
       await page.getByRole('button', { name: 'Все комментарии', exact: true }).click();
       const comments = await page.locator('.playback-comments').boundingBox();
-      const sidebar = await page.locator('.sidebar').boundingBox();
-      assert.ok(comments.x >= sidebar.x + sidebar.width, 'embedded navigation must not cover comments');
+      assert.equal(await page.locator('.sidebar').isVisible(), false, 'meeting page has no navigation column');
+      assert.ok(comments.x >= 0, 'embedded comments stay inside viewport');
       assert.ok(comments.x + comments.width <= width, 'embedded comments stay inside viewport');
       await page.getByRole('button', { name: 'Закрыть', exact: true }).click();
     }

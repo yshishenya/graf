@@ -51,6 +51,8 @@ struct CaptureWorkerConfig {
     std::size_t maxBatchFrames = 4'800;
     std::uint64_t routeGeneration = 1;
     std::uint64_t clockDomain = 1;
+    bool allowRouteRecovery = false;
+    bool followDefaultDevice = false;
 };
 
 struct CaptureReleaseResult {
@@ -123,6 +125,7 @@ private:
     // the existing stream clock; no COM interface crosses to the dispatcher.
     void servicePrivacyResume(const std::function<ResumeClockSample()>& readClock);
     [[nodiscard]] std::uint64_t resumeRequestSerial() const;
+    void prepareForStreamReopen() noexcept;
     // Shared by the native Stop call and fault-injection tests. Never clears
     // an earlier capture failure; published before the completion fence.
     void completeNativeStop(std::int32_t hresult) noexcept;

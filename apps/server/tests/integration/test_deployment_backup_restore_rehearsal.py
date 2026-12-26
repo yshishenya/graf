@@ -24,7 +24,7 @@ def _run_script(path: str, *args: str) -> str:
 def test_backup_helper_dry_run_records_remote_target_without_secret_values() -> None:
     output = _run_script("infra/scripts/backup-rec-stack.sh", "--dry-run")
 
-    assert "2brain.dev" in output
+    assert "ru-gpu" in output
     assert "/opt/projects/2brain-rec" in output
     assert "backup_scope=postgres_only" in output
     assert "postgres_artifact=postgres.dump" in output

@@ -30,6 +30,7 @@ from twobrain_rec_server.observability.logging import template_path
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 FRAGMENT = REPO_ROOT / "apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/fragments/meeting_share.html"
+SEND_FRAGMENT = REPO_ROOT / "apps/server/src/twobrain_rec_server/cabinet/templates/cabinet/fragments/meeting_send_summary.html"
 JS = REPO_ROOT / "apps/server/src/twobrain_rec_server/cabinet/static/cabinet/cabinet.js"
 SUMMARY_SHARING_JS = JS.with_name("summary-sharing.js")
 LOGGING = REPO_ROOT / "apps/server/src/twobrain_rec_server/observability/logging.py"
@@ -38,11 +39,12 @@ SECURITY_MIGRATION = REPO_ROOT / "apps/server/src/twobrain_rec_server/db/migrati
 
 def test_share_fragment_is_meeting_bound_and_has_truthful_capability_copy() -> None:
     source = FRAGMENT.read_text(encoding="utf-8")
+    send_source = SEND_FRAGMENT.read_text(encoding="utf-8")
 
     assert 'data-meeting-id="{{ meeting_id }}"' in source
     assert "data-summary-share-dialog" in source
-    assert "data-summary-share-email-form" in source
-    assert "data-summary-share-recipients" in source
+    assert "data-summary-share-email-form" not in source
+    assert "data-summary-autosend-controls" not in source
     assert 'data-summary-link-action="rotate"' in source
     assert "data-share-existing-role" not in source
     assert "data-share-comment-role" not in source
@@ -51,6 +53,10 @@ def test_share_fragment_is_meeting_bound_and_has_truthful_capability_copy() -> N
     assert 'value="summary_only"' in source
     assert 'value="full_meeting"' in source
     assert "Только итоги" in source
+    assert 'data-meeting-id="{{ meeting_id }}"' in send_source
+    assert "data-summary-send-dialog" in send_source
+    assert "data-summary-share-email-form" in send_source
+    assert "data-summary-share-recipients" in send_source
 
 
 def test_share_dialog_has_no_download_links_and_points_to_the_single_export_place() -> None:
@@ -307,10 +313,14 @@ def test_browser_recipient_selection_never_requests_contacts_or_sends(tmp_path):
     page = tmp_path / "share.html"
     from twobrain_rec_server.cabinet.templates import render_template
 
-    page.write_text(render_template(
-        "cabinet/fragments/meeting_share.html",
-        meeting_id="synthetic-meeting", share_workspace_id="synthetic-workspace",
-    ), encoding="utf-8")
+    page.write_text(
+        '<button type="button" data-summary-send-open aria-controls="meeting-send-dialog">Отправить</button>'
+        + render_template(
+            "cabinet/fragments/meeting_send_summary.html",
+            meeting_id="synthetic-meeting", share_workspace_id="synthetic-workspace", current_summary_format="Авто",
+        ),
+        encoding="utf-8",
+    )
     script = Path(__file__).parents[1] / "browser/share-recipient-privacy.test.cjs"
     result = subprocess.run(
         ["node", str(script), str(page)], capture_output=True, text=True, timeout=90,

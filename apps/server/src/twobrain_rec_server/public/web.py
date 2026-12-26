@@ -40,9 +40,11 @@ from twobrain_rec_server.public.content import (
     GUIDE_PATH,
     GUIDES_PATH,
     HELP_PATH,
+    MEETING_PROTOCOL_GUIDE,
     ONE_SIDED_AUDIO_HELP,
     ONE_SIDED_AUDIO_PATH,
     PROTOCOL_GUIDE_PATH,
+    PUBLIC_ARTICLES,
     PUBLIC_CONTENT_PAGES,
     PUBLISHED_CONTENT_PATHS,
     QUALITY_GUIDE_PATH,
@@ -87,21 +89,48 @@ MEETING_TARGET_REGISTRY = (
     / "0030_meeting_target_registry.json"
 )
 PUBLIC_WEB_CONTEXT_ID = UUID(int=0)
-PUBLIC_GUIDE_LASTMOD = {
+# Date of the last change of substance on each content page. Guides show the
+# same date in their text and Article markup; keep the three in step.
+PUBLIC_PAGE_LASTMOD = {
+    GUIDES_PATH: "2026-12-23",
+    GUIDE_PATH: "2026-10-10",
     PROTOCOL_GUIDE_PATH: "2026-11-01",
+    QUALITY_GUIDE_PATH: "2026-10-02",
     ZOOM_GUIDE_PATH: "2026-10-27",
+    HELP_PATH: "2026-10-07",
+    ONE_SIDED_AUDIO_PATH: "2026-10-07",
+    "/transcription": "2026-12-23",
+    "/meeting-minutes": "2026-12-23",
+    "/record-without-bot": "2026-12-23",
+    **{article.path: article.modified for article in PUBLIC_ARTICLES},
 }
+PUBLIC_ARTICLES_BY_PATH = {article.path: article for article in PUBLIC_ARTICLES}
+RU_MONTHS = (
+    "января", "февраля", "марта", "апреля", "мая", "июня",
+    "июля", "августа", "сентября", "октября", "ноября", "декабря",
+)
+
+
+def ru_date(iso_date: str) -> str:
+    year, month, day = iso_date.split("-")
+    return f"{int(day)} {RU_MONTHS[int(month) - 1]} {year}"
+
+
+# IndexNow ownership proof (Yandex, Bing): a public file at the site root, like
+# the Webmaster meta tag. It is served only on the approved production host.
+PRODUCTION_HOST = "rec.2brain.pro"
+INDEXNOW_KEY = "27e8a2beca1d56331d817f4fbfc93ab7"
 PUBLIC_SEARCH_PAGES = {
     "/transcription": (
-        "Расшифровка аудио и видео в текст — GRAF",
-        "Как перевести запись разговора в текст: загрузка аудио и видео, расшифровка по спикерам, таймкоды и проверка результата в GRAF.",
+        "Транскрибация аудио и видео в текст по спикерам — GRAF",
+        "Загрузите WAV, MP3, M4A или MP4 в браузере, и GRAF переведёт запись разговора в текст по спикерам с таймкодами. Приложение ставить не нужно.",
     ),
     "/meeting-minutes": (
         "Протокол встречи из записи: итоги, решения и задачи — GRAF",
         "Как подготовить протокол встречи из аудио или видео: выделить решения, проверить задачи и договоренности по расшифровке в GRAF.",
     ),
     "/record-without-bot": (
-        "Запись и расшифровка звонков без бота — GRAF",
+        "Программа для записи онлайн-встреч без бота — GRAF",
         "Как записать онлайн-встречу без бота в списке участников, получить расшифровку по спикерам и итоги. Порядок работы и ограничения GRAF.",
     ),
 }
@@ -237,7 +266,11 @@ async def public_download_page(
         request,
         "public/download.html",
         db=db,
-        page_title="Скачать GRAF" if windows_available else "Скачать GRAF для macOS",
+        page_title=(
+            "Скачать GRAF для macOS и Windows — запись звонков без бота"
+            if windows_available
+            else "Скачать GRAF для macOS — запись звонков без бота"
+        ),
         analytics_path="/download",
         start_url="/login?next=/meetings",
         windows_release=windows_release,
@@ -260,6 +293,7 @@ async def public_guides(
         page_title="Руководства по записи и итогам встреч — GRAF",
         social_description="Практические руководства: запись встречи на Mac без бота, расшифровка и протокол с решениями и задачами. Подготовка, примеры и проверка результата.",
         guides=content_for_section(ContentSection.GUIDES),
+        articles=PUBLIC_ARTICLES,
     )
 
 
@@ -323,6 +357,28 @@ async def public_zoom_recording_guide(
     )
 
 
+async def public_article(request: Request) -> HTMLResponse:
+    article = PUBLIC_ARTICLES_BY_PATH[request.url.path]
+    return public_template_response(
+        request,
+        article.template,
+        windows_store=load_windows_store_release(),
+        # The articles name Windows only while a Windows release is confirmed.
+        platforms="на Mac или Windows" if load_windows_release() or load_windows_store_release() else "на Mac",
+        article=article,
+        published_text=ru_date(article.published),
+        modified_text=ru_date(article.modified),
+        # shortcut: every article links to all the others, trim to the same section once there are more than ten.
+        related_contents=(MEETING_PROTOCOL_GUIDE, *(other for other in PUBLIC_ARTICLES if other is not article)),
+        page_title=article.page_title,
+        social_description=article.description,
+    )
+
+
+for _article in PUBLIC_ARTICLES:
+    router.get(_article.path, response_class=HTMLResponse, include_in_schema=False)(public_article)
+
+
 @router.get(HELP_PATH, response_class=HTMLResponse, include_in_schema=False)
 async def public_help(request: Request) -> HTMLResponse:
     return public_template_response(
@@ -331,6 +387,7 @@ async def public_help(request: Request) -> HTMLResponse:
         page_title="Помощь с записью на Mac — GRAF",
         social_description="Что проверить, если в записи встречи на Mac отсутствует ваш голос или голос собеседника: источники звука, разрешения и границы диагностики.",
         help_pages=content_for_section(ContentSection.HELP),
+        agent_access_enabled=request.app.state.settings.agent_access_enabled,
     )
 
 
@@ -355,6 +412,19 @@ async def public_privacy_page(
         "public/privacy.html",
         db=db,
         page_title="Политика обработки персональных данных GRAF",
+    )
+
+
+@router.get("/privacy/extension", response_class=HTMLResponse, include_in_schema=False)
+async def public_extension_privacy_page(
+    request: Request,
+    db: AsyncSession | None = PublicWebDbDependency,
+) -> HTMLResponse:
+    return await public_page_response(
+        request,
+        "public/privacy_extension.html",
+        db=db,
+        page_title="Политика конфиденциальности GRAF Meeting Bridge",
     )
 
 
@@ -429,6 +499,7 @@ async def public_search_page(
         social_description=description,
         guide_path=request.url.path,
         related_pages=PUBLIC_SEARCH_PAGES,
+        windows_available=bool(load_windows_release() or load_windows_store_release()),
     )
 
 
@@ -454,6 +525,8 @@ async def public_page_response(
       survive the move between public pages and are readable by the registration
       path through :func:`read_public_visit_attribution`.
     """
+    # Every public page may link to the confirmed Store listing.
+    context.setdefault("windows_store", load_windows_store_release())
     response = public_template_response(request, template_name, **context)
     if anonymous_only:
         attribution = normalize_public_campaign_attribution(
@@ -563,13 +636,56 @@ async def public_robots(request: Request) -> PlainTextResponse:
     return PlainTextResponse(f"User-agent: *\nAllow: /\nSitemap: {base_url}/sitemap.xml\n")
 
 
+LLMS_TXT_HEAD = """# GRAF
+
+> GRAF — приложение для {systems}, которое записывает рабочие звонки без бота в списке участников и готовит расшифровку по спикерам, краткий итог, решения и следующие действия.
+{store_name}
+## Факты
+- Системы: macOS 14.5 и новее (Apple Silicon и Intel){windows}.
+- Запись: системный звук компьютера и микрофон, бот в звонок не подключается. Запись идёт без интернета, для обработки нужен интернет.
+- Готовую аудио- или видеозапись можно загрузить в браузере.
+- Одна запись — до 4 часов.
+- Пробный период 7 дней без карты, 500 МБ хранения. В платной подписке 5 ГБ.
+- Качество расшифровки зависит от звука; итоги нужно проверять по записи.
+
+## Страницы
+"""
+
+
+@router.get("/llms.txt", response_class=PlainTextResponse, include_in_schema=False)
+async def public_llms_txt(request: Request) -> PlainTextResponse:
+    base_url = _public_base_url(request)
+    pages = [
+        ("Скачать GRAF", "/download"),
+        ("Расшифровка аудио и видео", "/transcription"),
+        ("Протокол встречи из записи", "/meeting-minutes"),
+        ("Запись онлайн-встреч без бота", "/record-without-bot"),
+        *((page.title, page.path) for page in (*PUBLIC_CONTENT_PAGES, *PUBLIC_ARTICLES)),
+        ("Оплата и возврат", "/offer"),
+    ]
+    windows = bool(load_windows_release() or load_windows_store_release())
+    head = LLMS_TXT_HEAD.format(
+        systems="macOS и Windows (бета)" if windows else "macOS",
+        store_name="\nВ Microsoft Store приложение называется GRAF.REC.\n" if windows else "",
+        windows="; бета для Windows 10 и 11, 64-бит, из Microsoft Store" if windows else "",
+    )
+    return PlainTextResponse(head + "".join(f"- [{title}]({base_url}{path})\n" for title, path in pages))
+
+
+@router.get(f"/{INDEXNOW_KEY}.txt", response_class=PlainTextResponse, include_in_schema=False)
+async def public_indexnow_key(request: Request) -> PlainTextResponse:
+    if request.url.hostname != PRODUCTION_HOST:
+        return PlainTextResponse("Not Found", status_code=404)
+    return PlainTextResponse(INDEXNOW_KEY)
+
+
 @router.get("/sitemap.xml", include_in_schema=False)
 async def public_sitemap(request: Request) -> Response:
     base_url = _public_base_url(request)
     locations = ("/", *PUBLIC_SITEMAP_PATHS)
     entries = []
     for path in locations:
-        modified = PUBLIC_GUIDE_LASTMOD.get(path)
+        modified = PUBLIC_PAGE_LASTMOD.get(path)
         lastmod = f"<lastmod>{modified}</lastmod>" if modified is not None else ""
         entries.append(f"<url><loc>{base_url}{path}</loc>{lastmod}</url>")
     urls = "".join(entries)

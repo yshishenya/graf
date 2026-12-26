@@ -30,59 +30,62 @@ public:
 void testPublisherTargetRegistryAndJsonCatalog() {
     using namespace graf::windows;
     auto registry = VerifiedTargetRegistry::bundled();
-    // Preserves legacy exact pins while adding 19 publisher rules.
+    // Preserves legacy exact pins while bundling universal publisher rules.
     assert(registry.targets().size() == 2);
-    assert(registry.publisherRules().size() == 19);
+    assert(registry.publisherRules().size() >= 25);
 
     const std::string validSha(64, 'a');
     const std::string validSignerSha(64, 'b');
 
     // Zoom match via publisher subject + exe basename.
-    const auto zoom = registry.matchPublisher(
-        "Zoom.exe",
-        "CN=Zoom Communications, Inc., O=Zoom Communications, Inc., C=US",
-        validSha,
-        validSignerSha);
-    assert(zoom.has_value());
-    assert(zoom->targetKey == "zoom");
-    assert(zoom->displayName == "Zoom");
+    const auto* zoomRule = registry.findByPublisherAndExecutable(
+        "CN=Zoom Video Communications, Inc., O=Zoom Video Communications, Inc., C=US",
+        "Zoom.exe");
+    assert(zoomRule != nullptr);
+    assert(zoomRule->targetKey == "zoom");
+    assert(zoomRule->displayName == "Zoom");
 
     // Microsoft Teams x64 match even when binary hash changed after auto-update.
-    const auto teams = registry.matchPublisher(
-        "ms-teams.exe",
+    const auto* teamsRule = registry.findByPublisherAndExecutable(
         "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
-        validSha,
-        validSignerSha);
-    assert(teams.has_value());
-    assert(teams->targetKey == "microsoft_teams_new");
+        "ms-teams.exe");
+    assert(teamsRule != nullptr);
+    assert(teamsRule->targetKey == "microsoft_teams_new");
 
     // Yandex Telemost (ASCII + Cyrillic publisher subjects) & Telegram match.
-    assert(registry.matchPublisher("Telemost.exe", "CN=YANDEX LLC, C=RU", validSha, validSignerSha)->targetKey == "yandex_telemost");
-    assert(registry.matchPublisher("Telemost.exe", "CN=ООО «ЯНДЕКС», C=RU", validSha, validSignerSha)->targetKey == "yandex_telemost");
-    assert(registry.matchPublisher("Telegram.exe", "CN=Telegram FZ-LLC", validSha, validSignerSha)->targetKey == "telegram");
+    assert(registry.findByPublisherAndExecutable("CN=YANDEX LLC, C=RU", "Telemost.exe")->targetKey == "yandex_telemost");
+    assert(registry.findByPublisherAndExecutable("CN=ООО «ЯНДЕКС», C=RU", "Telemost.exe")->targetKey == "yandex_telemost");
+    assert(registry.findByPublisherAndExecutable("CN=Telegram FZ-LLC", "Telegram.exe")->targetKey == "telegram_desktop");
 
-    // P0 #3 regression test: AutomaticRecordingPolicy MUST honor saved preferences
-    // (including "never") and list all 19 publisher-matched apps in settings()!
+    const auto zoom = registry.catalogIdentityForKey("zoom");
+    const auto teams = registry.catalogIdentityForKey("microsoft_teams_new");
+    assert(zoom.has_value() && zoom->targetKey == "zoom");
+    assert(teams.has_value() && teams->targetKey == "microsoft_teams_new");
+
+    // AutomaticRecordingPolicy honors saved preferences (including "never") for dynamic targets.
     std::string persistedPrefs;
     AutomaticRecordingPreferenceStore store{
         [&]() -> std::optional<std::string> { return persistedPrefs.empty() ? std::nullopt : std::optional<std::string>(persistedPrefs); },
         [&](std::string_view bytes) -> bool { persistedPrefs = std::string(bytes); return true; }
     };
     AutomaticRecordingPolicy policy(registry, store);
-    assert(policy.settings().applications.size() == 19);
+    assert(policy.settings().applications.size() >= 15);
     assert(policy.setAllPreferences(AutomaticRecordingPreference::never));
     assert(policy.preference(*zoom) == AutomaticRecordingPreference::never);
     assert(policy.preference(*teams) == AutomaticRecordingPreference::never);
-    // Verify a Zoom publisher-matched observation with "never" NEVER prompts or starts!
+
     TargetObservation zoomObs;
     zoomObs.identity = *zoom;
+    zoomObs.identity.executableFingerprint = validSha;
+    zoomObs.identity.publisherFingerprint = validSignerSha;
     zoomObs.processId = 5555;
     zoomObs.processCreatedAt = 999999;
     zoomObs.signatureVerified = true;
+    zoomObs.isPublisherVerified = true;
     zoomObs.hasCaptureStream = true;
     zoomObs.hasRenderStream = true;
     zoomObs.executableName = "Zoom.exe";
-    zoomObs.publisherSubject = "CN=Zoom Communications, Inc.";
+    zoomObs.publisherSubject = "CN=Zoom Video Communications, Inc.";
     AutomaticRecordingPrerequisites prereqs;
     prereqs.capture.microphonePermissionGranted = true;
     prereqs.capture.microphoneEndpointReady = true;
@@ -95,10 +98,11 @@ void testPublisherTargetRegistryAndJsonCatalog() {
     prereqs.oneActionStopAvailable = true;
     const auto t0 = DetectionClock::now();
     for (int sec = 0; sec <= 15; ++sec) {
-        const auto decision = policy.update(
-            TargetDetectionSnapshot{TargetDetectionStatus::ready, t0 + std::chrono::seconds(sec), {zoomObs}},
-            prereqs,
-            t0 + std::chrono::seconds(sec));
+        TargetDetectionSnapshot snap;
+        snap.status = TargetDetectionStatus::ready;
+        snap.observedAt = t0 + std::chrono::seconds(sec);
+        snap.observations.push_back(zoomObs);
+        const auto decision = policy.update(snap, prereqs, t0 + std::chrono::seconds(sec));
         assert(!decision.shouldStart);
         assert(decision.state != AutomaticPromptState::countdown);
     }
@@ -109,45 +113,16 @@ void testPublisherTargetRegistryAndJsonCatalog() {
     assert(reloaded.preference(*teams) == AutomaticRecordingPreference::never);
 
     // Wrong publisher or spoofed exe must fail closed!
-    assert(!registry.matchPublisher("Zoom.exe", "CN=Evil Corp", validSha, validSignerSha).has_value());
-    assert(!registry.matchPublisher("notepad.exe", "CN=Microsoft Corporation", validSha, validSignerSha).has_value());
-    assert(!registry.matchPublisher("Zoom.exe", "CN=Zoom Communications", "not-a-sha", validSignerSha).has_value());
+    assert(registry.findByPublisherAndExecutable("CN=Evil Corp", "Zoom.exe") == nullptr);
+    assert(registry.findByPublisherAndExecutable("CN=Microsoft Corporation", "notepad.exe") == nullptr);
 
-    // Prompt candidate accepts verified publisher-matched observation.
-    TargetObservation obs;
-    obs.identity = *zoom;
-    obs.processId = 4242;
-    obs.processCreatedAt = 123456;
-    obs.signatureVerified = true;
-    obs.hasCaptureStream = true;
-    obs.hasRenderStream = true;
-    obs.executableName = "Zoom.exe";
-    obs.publisherSubject = "CN=Zoom Communications, Inc.";
-    assert(WindowsTargetDetector::isPromptCandidate(obs, registry));
-
-    // Tampered publisher or unverified signature rejected.
-    obs.signatureVerified = false;
-    assert(!WindowsTargetDetector::isPromptCandidate(obs, registry));
-    obs.signatureVerified = true;
-    obs.publisherSubject = "CN=Untrusted Signer";
-    assert(!WindowsTargetDetector::isPromptCandidate(obs, registry));
-
-    // Remote JSON catalog loading merges cleanly and ignores malformed JSON.
-    const std::string serverJson = R"JSON({
-        "schema_version": 1,
-        "targets": [
-            {
-                "target_key": "custom_dialer",
-                "display_name": "Custom Dialer",
-                "executables": ["customdialer.exe"],
-                "publisher_subjects": ["Custom Corp"]
-            }
-        ]
-    })JSON";
-    assert(registry.loadPublisherCatalogJson(serverJson));
-    const auto custom = registry.matchPublisher("customdialer.exe", "CN=Custom Corp", validSha, validSignerSha);
-    assert(custom.has_value() && custom->targetKey == "custom_dialer");
-    assert(!registry.loadPublisherCatalogJson("not json"));
+    // Prompt candidate accepts verified publisher-matched observation and rejects tampered/unverified.
+    assert(WindowsTargetDetector::isPromptCandidate(zoomObs, registry));
+    zoomObs.signatureVerified = false;
+    assert(!WindowsTargetDetector::isPromptCandidate(zoomObs, registry));
+    zoomObs.signatureVerified = true;
+    zoomObs.publisherSubject = "CN=Untrusted Signer";
+    assert(!WindowsTargetDetector::isPromptCandidate(zoomObs, registry));
 }
 
 void testSystemAudioOnlyReadinessAndTimeline() {

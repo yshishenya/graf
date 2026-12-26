@@ -29,7 +29,7 @@ int main() {
     const CalendarMatchDecision selected{Intent::userSelected, CustodyString(selectedEvent)};
     const CalendarMatchDecision declined{Intent::userDeclined, {}};
     const CalendarMatchReplayInput input{attempt, 1730000123.125, 64, 1730000000000, 1730000064000, 180};
-    for (const auto invalid : {
+    for (const auto& invalid : {
         CalendarMatchReplayInput{"bad", input.expiresAt, 64, input.startedAtMs, input.stoppedAtMs, 180},
         CalendarMatchReplayInput{attempt, 0.0001, 64, input.startedAtMs, input.stoppedAtMs, 180},
         CalendarMatchReplayInput{attempt, 1e100, 64, input.startedAtMs, input.stoppedAtMs, 180},

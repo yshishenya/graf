@@ -48,6 +48,7 @@ file(GLOB_RECURSE GRAF_WINDOWS_COMMON CONFIGURE_DEPENDS
 list(FILTER GRAF_WINDOWS_COMMON EXCLUDE REGEX ".*/AppMain\\.cpp$")
 list(FILTER GRAF_WINDOWS_COMMON EXCLUDE REGEX ".*/App/.*\\.cpp$")
 list(REMOVE_ITEM GRAF_WINDOWS_COMMON "${CMAKE_CURRENT_SOURCE_DIR}/RecApp/Storage/Sha256.cpp")
+list(REMOVE_ITEM GRAF_WINDOWS_COMMON "${CMAKE_CURRENT_SOURCE_DIR}/RecApp/Storage/RecordingFileNaming.cpp")
 list(REMOVE_ITEM GRAF_WINDOWS_COMMON "${CMAKE_CURRENT_SOURCE_DIR}/RecApp/Storage/ProtectedCustodyFiles.cpp")
 list(REMOVE_ITEM GRAF_WINDOWS_COMMON "${CMAKE_CURRENT_SOURCE_DIR}/RecApp/Storage/ProtectedCustodyMetadata.cpp")
 list(REMOVE_ITEM GRAF_WINDOWS_COMMON "${CMAKE_CURRENT_SOURCE_DIR}/RecApp/Storage/ProtectedCustodyPrimitives.cpp")
@@ -64,6 +65,7 @@ set(GRAF_WINDOWS_TESTS
     "Tests/GrafWindowsCoreTests/ContractFixtures.cpp"
     "Tests/GrafWindowsCoreTests/CalendarMatchEnvelopeTests.cpp"
     "Tests/GrafWindowsCoreTests/Sha256Tests.cpp"
+    "Tests/GrafWindowsCoreTests/RecordingFileNamingTests.cpp"
     "Tests/GrafWindowsCoreTests/ProtectedCustodyCodecTests.cpp"
     "Tests/GrafWindowsContractTests/StockFFmpegMemoryTests.cpp"
     "Tests/GrafWindowsCoreTests/ProtectedCustodyPackageTests.cpp"
@@ -88,8 +90,11 @@ set(GRAF_WINDOWS_TESTS
     "Tests/GrafWindowsCoreTests/LocalCacheCleanupCommandTests.cpp"
     "Tests/GrafWindowsCoreTests/WindowsAppUpdateTests.cpp"
     "Tests/GrafWindowsCoreTests/AudioNormalizerTests.cpp"
+    "Tests/GrafWindowsCoreTests/MicrophoneMuteAndPillTests.cpp"
     "Tests/GrafWindowsCoreTests/VerifiedTargetPolicyTests.cpp"
     "Tests/GrafWindowsCoreTests/WindowsOnboardingAndTargetsTests.cpp"
+    "Tests/GrafWindowsCoreTests/MeetingRegistryAndTelemetrySyncTests.cpp"
+    "Tests/GrafWindowsCoreTests/BrowserExtensionBridgeInstallerTests.cpp"
     "Tests/GrafWindowsContractTests/NativeCaptureWebFailureTests.cpp"
     "Tests/GrafWindowsContractTests/WebViewRoutePolicyTests.cpp"
     "Tests/GrafWindowsContractTests/WebViewBridgeEnvelopeTests.cpp"
@@ -131,6 +136,7 @@ target_link_options(ProtectedCustodyMemoryLinkTests PRIVATE
     $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/LTCG>)
 add_test(NAME ProtectedCustodyMemoryLinkTests COMMAND ProtectedCustodyMemoryLinkTests)
 add_library(graf_windows_hash OBJECT "RecApp/Storage/Sha256.cpp")
+add_library(graf_windows_naming OBJECT "RecApp/Storage/RecordingFileNaming.cpp")
 add_library(graf_windows_custody_files OBJECT "RecApp/Storage/ProtectedCustodyFiles.cpp")
 add_library(graf_windows_custody_metadata OBJECT "RecApp/Storage/ProtectedCustodyMetadata.cpp")
 add_library(graf_windows_custody_primitives OBJECT "RecApp/Storage/ProtectedCustodyPrimitives.cpp")
@@ -175,6 +181,9 @@ target_compile_options(graf_windows_custody_metadata PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/W4;/WX;/EHsc;/utf-8>
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall;-Wextra;-Wpedantic;-Werror>)
 target_compile_options(graf_windows_hash PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:/W4;/WX;/EHsc;/utf-8>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall;-Wextra;-Wpedantic;-Werror>)
+target_compile_options(graf_windows_naming PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/W4;/WX;/EHsc;/utf-8>
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall;-Wextra;-Wpedantic;-Werror>)
 if(WIN32)
@@ -240,6 +249,7 @@ foreach(test_source IN LISTS GRAF_WINDOWS_TESTS)
     if(NOT WIN32 OR (NOT test_name STREQUAL "NativeHashFailureTests" AND NOT test_name STREQUAL "ProtectedCustodyFilesTests"))
         target_sources("${test_name}" PRIVATE $<TARGET_OBJECTS:graf_windows_hash>)
     endif()
+    target_sources("${test_name}" PRIVATE $<TARGET_OBJECTS:graf_windows_naming>)
     if(NOT WIN32 OR (NOT test_name STREQUAL "ProtectedCustodyFilesTests" AND NOT test_name STREQUAL "ProtectedPackedCustodyOwnerTests" AND NOT test_name STREQUAL "ProtectedCustodyWriteStreamTests" AND NOT test_name STREQUAL "NativeCaptureStorageIntegrationTests" AND NOT test_name STREQUAL "V5LocalRecordingWriterTests"))
         target_sources("${test_name}" PRIVATE $<TARGET_OBJECTS:graf_windows_custody_files>)
     endif()
@@ -259,7 +269,7 @@ foreach(test_source IN LISTS GRAF_WINDOWS_TESTS)
         $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<CXX_COMPILER_ID:MSVC>>>:-Wall;-Wextra;-Wpedantic;-Werror>)
     if(WIN32)
         add_dependencies("${test_name}" graf_ffmpeg_runtime)
-        target_link_libraries("${test_name}" PRIVATE windowsapp mfplat mfreadwrite mfuuid ole32 oleaut32 avrt advapi32 shell32 comctl32 gdi32 winhttp wintrust bcrypt crypt32 ws2_32 uiautomationcore)
+        target_link_libraries("${test_name}" PRIVATE windowsapp normaliz mfplat mfreadwrite mfuuid ole32 oleaut32 avrt advapi32 shell32 comctl32 gdi32 winhttp wintrust bcrypt crypt32 ws2_32 uiautomationcore)
         if(test_name STREQUAL "SelectedMicrophoneLossTests")
             target_link_libraries("${test_name}" PRIVATE shlwapi)
         endif()
@@ -387,5 +397,8 @@ if(WIN32)
     add_test(NAME PublicAppInstallerTests COMMAND "${GRAF_WINDOWS_POWERSHELL}"
         -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File
         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GrafWindowsPackageTests/PublicAppInstallerTests.ps1")
+    add_executable(GrafBrowserBridgeHost "BrowserBridgeHost/main.cpp")
+    target_compile_options(GrafBrowserBridgeHost PRIVATE /W4 /WX /EHsc /utf-8)
+    set_target_properties(GrafBrowserBridgeHost PROPERTIES OUTPUT_NAME "graf-browser-bridge-host")
     set_tests_properties(PublicAppInstallerTests PROPERTIES TIMEOUT 180)
 endif()

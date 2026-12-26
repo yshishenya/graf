@@ -114,7 +114,7 @@ final class InterfacePerformanceContractTests: XCTestCase {
         for forbidden in [
             ".loadItems(", ".loadDocumentOnQueue(", ".saveDocumentOnQueue(",
             "quarantineMalformedQueueDocument", "removeItem(", "unlink",
-            "FileHandle(forWriting", ".localPlaybackURL(", ".canOpenLocalPlayback(",
+            "FileHandle(forWriting", ".localPlaybackURL(", ".canOpenLocalPlayback(", ".localReviewAudioURL(", ".exportLocalReviewAudio(",
         ] {
             XCTAssertFalse(source.contains(forbidden), "dry run must not use \(forbidden)")
         }
@@ -152,7 +152,7 @@ final class InterfacePerformanceContractTests: XCTestCase {
             encoding: .utf8
         )
         for forbidden in [
-            "FileManager", ".localPlaybackURL(", ".canOpenLocalPlayback(", ".canProjectLocalPlayback(",
+            "FileManager", ".localPlaybackURL(", ".canOpenLocalPlayback(", ".canProjectLocalPlayback(", ".localReviewAudioURL(", ".exportLocalReviewAudio(", ".canProjectLocalAudioSave(",
             "Task {", "Task.detached", "URL(", "Data(contentsOf",
         ] {
             XCTAssertFalse(source.contains(forbidden), "predicate must stay pure: \(forbidden)")
@@ -169,7 +169,7 @@ final class InterfacePerformanceContractTests: XCTestCase {
                 .appendingPathComponent("apps/macos/RecApp/Sources/Upload/LocalCacheCleanupService.swift"),
             encoding: .utf8
         )
-        XCTAssertTrue(source.contains("meeting-transcription.wav"))
+        XCTAssertTrue(source.contains("RecordingFileNaming.isSafeLocalBasename") && source.contains(#"expectedExtension: "wav""#))
         XCTAssertTrue(source.contains("Darwin.unlink"))
         XCTAssertTrue(source.contains("LocalCacheFileIdentity.state"))
         XCTAssertTrue(source.contains("LocalCacheCleanupReceipt"))
@@ -179,7 +179,7 @@ final class InterfacePerformanceContractTests: XCTestCase {
         for forbidden in [
             ".loadItems(", ".loadDocumentOnQueue(", ".saveDocumentOnQueue(",
             "quarantineMalformed", "removeItem(", "requestRecordingDeletion",
-            "localPlaybackURL",
+            "localPlaybackURL", "LocalRecordingPlayer",
         ] {
             XCTAssertFalse(source.contains(forbidden), "cleanup must not use \(forbidden)")
         }

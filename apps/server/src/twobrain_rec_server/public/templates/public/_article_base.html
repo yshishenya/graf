@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru" class="article-document">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page_title }}</title>
+  {% include "public/_meta.html" %}
+  <meta name="description" content="{{ social_description }}">
+  <meta name="theme-color" content="#090b12">
+  <link rel="icon" href="{{ cabinet_static_asset_url('favicon.ico') }}">
+  <link rel="stylesheet" href="{{ public_static_asset_url('landing.css') }}">
+  <link rel="stylesheet" href="{{ public_static_asset_url('content.css') }}">
+  <link rel="stylesheet" href="{{ public_static_asset_url('article.css') }}">
+  <link rel="stylesheet" href="{{ public_static_asset_url('content-header.css') }}">
+  {% set site_origin = canonical_url.split('/')[:3] | join('/') %}
+  <script type="application/ld+json">
+  {{ {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Article",
+        "headline": article.title,
+        "description": article.description,
+        "mainEntityOfPage": canonical_url,
+        "inLanguage": "ru",
+        "datePublished": article.published,
+        "dateModified": article.modified,
+        "author": {"@type": "Organization", "name": "Редакция GRAF", "url": site_origin ~ "/guides"},
+        "publisher": {"@type": "Organization", "name": "GRAF", "url": site_origin ~ "/", "logo": site_origin ~ public_static_asset_url("graf-app-icon-dark-512.png")}
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {"@type": "ListItem", "position": 1, "name": "Руководства", "item": site_origin ~ "/guides"},
+          {"@type": "ListItem", "position": 2, "name": article.title, "item": canonical_url}
+        ]
+      }
+    ]
+  } | tojson }}
+  </script>
+</head>
+<body class="guides-page quality-page article-page">
+  <a class="skip-link" href="#main">К содержанию</a>
+  {% include "public/_content_header.html" %}
+  <main id="main"><article>
+    <div class="guides-intro section-dark"><div class="quality-width">
+      <nav class="content-breadcrumb" aria-label="Раздел"><a href="/guides">Все руководства</a></nav>
+      <p class="eyebrow">Руководство · Редакция GRAF</p>
+      <h1>{{ article.title }}</h1>
+      <p class="guides-lead">{{ article.lead }}</p>
+    </div></div>
+    <div class="quality-body section-light"><div class="quality-width">
+      <p class="article-dates">Опубликовано <time datetime="{{ article.published }}">{{ published_text }}</time> года.{% if article.modified != article.published %} Редакция от <time datetime="{{ article.modified }}">{{ modified_text }}</time> года.{% endif %}</p>
+      {% block body %}{% endblock %}
+      {% include "public/_related_guide.html" %}
+    </div></div>
+  </article></main>
+  <footer class="guides-footer"><div class="shell"><p>GRAF · Запись и итоги встреч</p><nav aria-label="Служебные ссылки"><a href="/">На главную</a><a href="/guides">Все руководства</a><a href="/privacy">Политика конфиденциальности</a></nav></div></footer>
+</body>
+</html>

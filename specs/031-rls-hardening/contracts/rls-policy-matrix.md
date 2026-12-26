@@ -17,6 +17,13 @@ Global rules:
 
 ## Direct Workspace Tables
 
+For `transcript_segments`, migration `0124_transcript_context` evaluates the stable
+context functions once per statement using uncorrelated scalar subqueries. The
+workspace comparison still runs for each row. Both `USING` and `WITH CHECK` retain
+the request/worker restriction and the approved maintenance exception. A prepared
+statement must see context changes on the same connection and deny access after
+transaction-local settings expire.
+
 Policy shape:
 
 ```text
@@ -310,3 +317,21 @@ rec_maintenance_allowed; ready_at и canonical_track_artifact_id непусты,
 Это историческое подтверждение для quota ranking; новых INSERT/UPDATE/DELETE,
 прав другого maintenance context или доступа вне прежнего tenant scope нет.
 FORCE RLS сохраняется; downgrade0112 удаляет только добавленную policy.
+
+## F308: доступ ИИ-агентов
+
+Миграция 0123 включает и принудительно применяет RLS для четырёх таблиц:
+
+- `agent_oauth_clients` — чтение и регистрация только по точному идентификатору
+  программы (`agent_access_lookup`), всё остальное — обслуживание;
+- `agent_authorization_requests` — только точный запрос (`agent_access_lookup`)
+  или обслуживание;
+- `agent_connections` — владелец строки в любом пространстве, отключение способа
+  входа, объединение учётных записей владельца или обслуживание;
+- `agent_secrets` — те же правила и чтение одной строки по точному отпечатку ключа.
+
+Триггеры на `workspace_memberships` отзывают подключения участника, когда участие
+перестаёт действовать. Они работают с правами вызывающего, а тот может не видеть
+чужие строки. Поэтому триггер на время своего изменения называет участника в
+`app.agent_ended_membership`, и две политики `agent_connections_membership_end*`
+открывают только его строки, только внутри триггера и только для отзыва.

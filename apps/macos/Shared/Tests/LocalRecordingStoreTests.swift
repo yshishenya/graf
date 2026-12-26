@@ -16,8 +16,18 @@ final class LocalRecordingStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: directory.directoryURL.path))
         XCTAssertFalse(directory.directoryId.contains("/"))
         XCTAssertEqual(directory.manifestURL.lastPathComponent, "manifest.json")
-        XCTAssertEqual(directory.transcriptionAudioURL.lastPathComponent, "meeting-transcription.wav")
-        XCTAssertEqual(directory.reviewAudioURL.lastPathComponent, "meeting-review.m4a")
+        XCTAssertEqual(directory.transcriptionAudioURL.lastPathComponent, "\(directory.fileStem).wav")
+        XCTAssertEqual(directory.reviewAudioURL.lastPathComponent, "\(directory.fileStem).m4a")
+
+        let localized = try LocalRecordingStore(rootURL: root)
+            .createDirectory(
+                sessionId: "kyrgyz-sync",
+                startedAt: Date(timeIntervalSince1970: 1_782_473_400),
+                contextLabel: "Кыргызча жолугушуу: ң, ө, ү"
+            )
+        XCTAssertTrue(localized.fileStem.contains("Кыргызча_жолугушуу_ң_ө_ү"))
+        XCTAssertEqual(localized.transcriptionAudioURL.lastPathComponent, "\(localized.fileStem).wav")
+        XCTAssertEqual(localized.reviewAudioURL.lastPathComponent, "\(localized.fileStem).m4a")
     }
 
     func testDefaultRootUsesChannelFolder() {

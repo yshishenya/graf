@@ -1,72 +1,68 @@
 #include "VerifiedTargetRegistry.h"
 
-#include "../Contracts/JsonReader.h"
-
 #include <algorithm>
-#include <cctype>
 
 namespace graf::windows {
+
 namespace {
 
-std::string toLowerAscii(std::string_view input) {
+std::string lowerUtf8Text(std::string_view text) {
     std::string out;
-    out.reserve(input.size());
-    for (unsigned char c : input) {
-        out.push_back(static_cast<char>(std::tolower(c)));
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if (c < 0x80) {
+            out.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+        } else if (c == 0xD0 && i + 1 < text.size()) {
+            const auto next = static_cast<unsigned char>(text[i + 1]);
+            if (next >= 0x90 && next <= 0x9F) {
+                out.push_back(static_cast<char>(0xD0));
+                out.push_back(static_cast<char>(next + 0x20));
+                ++i;
+            } else if (next >= 0xA0 && next <= 0xAF) {
+                out.push_back(static_cast<char>(0xD1));
+                out.push_back(static_cast<char>(next - 0x20));
+                ++i;
+            } else if (next == 0x81) {
+                out.push_back(static_cast<char>(0xD1));
+                out.push_back(static_cast<char>(0x91));
+                ++i;
+            } else {
+                out.push_back(static_cast<char>(c));
+            }
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
     }
     return out;
 }
 
-bool validDigest(std::string_view value) noexcept {
-    return value.size() == 64 && std::all_of(value.begin(), value.end(), [](char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-    });
-}
-
-bool safeText(std::string_view value, std::size_t maxLen) noexcept {
-    return !value.empty() && value.size() <= maxLen &&
-        std::none_of(value.begin(), value.end(), [](unsigned char c) {
-            return c < 32 || c == 127;
-        });
-}
-
-bool containsCaseInsensitive(std::string_view haystack, std::string_view needle) {
-    if (needle.empty() || haystack.size() < needle.size()) return false;
-    const auto h = toLowerAscii(haystack);
-    const auto n = toLowerAscii(needle);
-    return h.find(n) != std::string::npos;
+bool looksLikeBareDomain(std::string_view value) noexcept {
+    return value.find('.') != std::string_view::npos && value.find(' ') == std::string_view::npos;
 }
 
 } // namespace
 
 bool VerifiedTargetRegistry::validTargetKey(std::string_view key) noexcept {
-    return !key.empty() && key.size() <= 64 && key.front() >= 'a' && key.front() <= 'z' &&
-        std::all_of(key.begin(), key.end(), [](char c) {
-            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
-        });
+    if (key.size() < 3 || key.size() > 64) return false;
+    const auto first = key.front();
+    if (!(first >= 'a' && first <= 'z')) return false;
+    return std::all_of(key.begin(), key.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+    });
 }
 
 bool VerifiedTargetRegistry::validIdentity(const VerifiedTargetIdentity& identity) noexcept {
-    return validTargetKey(identity.targetKey) && validDigest(identity.executableFingerprint) &&
-        validDigest(identity.publisherFingerprint) && identity.registryVersion != 0 &&
-        safeText(identity.displayName, 128);
-}
-
-bool VerifiedTargetRegistry::validPublisherRule(const VerifiedPublisherRule& rule) noexcept {
-    if (!validTargetKey(rule.targetKey) || !safeText(rule.displayName, 128) ||
-        rule.registryVersion == 0 || rule.executables.empty() || rule.publisherSubjects.empty()) {
-        return false;
-    }
-    for (const auto& exe : rule.executables) {
-        if (!safeText(exe, 128) || exe.find('/') != std::string::npos ||
-            exe.find('\\') != std::string::npos || exe.find("..") != std::string::npos) {
-            return false;
-        }
-    }
-    for (const auto& subject : rule.publisherSubjects) {
-        if (!safeText(subject, 160)) return false;
-    }
-    return true;
+    const auto digest = [](std::string_view value) {
+        return value.size() == 64 && std::all_of(value.begin(), value.end(), [](char c) {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        });
+    };
+    return validTargetKey(identity.targetKey) && digest(identity.executableFingerprint) && digest(identity.publisherFingerprint) &&
+        identity.registryVersion != 0 && !identity.displayName.empty() && identity.displayName.size() <= 128 &&
+        std::none_of(identity.displayName.begin(), identity.displayName.end(), [](unsigned char c) {
+            return c < 32 || c == 127;
+        });
 }
 
 std::string VerifiedTargetRegistry::identityKey(const VerifiedTargetIdentity& identity) {
@@ -76,7 +72,11 @@ std::string VerifiedTargetRegistry::identityKey(const VerifiedTargetIdentity& id
 
 VerifiedTargetRegistry VerifiedTargetRegistry::bundled() {
     VerifiedTargetRegistry registry;
-    // Исторические точные пины (сохранены для обратной совместимости и контрактных тестов).
+    // Teams 26213.1006.5014.9784 ARM64, native WinVerifyTrust proof 2026-09-06.
+    // Yandex Telemost 2.42.4.9707 x64 on Windows 11 ARM64, native WinVerifyTrust
+    // proof 2026-09-18.
+    // Provenance: specs/200-windows-desktop-app/research.md (Windows catalog).
+    // Other versions are not enrolled by discovery; each needs reviewed pins.
     registry.targets_ = {{
         "d2538d0290c463a896e2710534b5e078066d4c9519e3111754186f7f38fe2dd4",
         "c4514cb03fff0842be711ecfec8560be9cc5fc7dbd1f7db95c68257ff77aae2f",
@@ -86,32 +86,261 @@ VerifiedTargetRegistry VerifiedTargetRegistry::bundled() {
         "8d24d59ad5240de240bb7d6b474c717d78a7155edd4cf347a047d5a2e8f0bf49",
         "Yandex Telemost", 1, "yandex_telemost"
     }};
-
-    // Актуальный каталог приложений Windows с проверкой имени EXE и подписи издателя
-    // (WinVerifyTrust Authenticode), синхронизированный с серверным
-    // GET /desktop/meeting-detection/windows-targets.
+    // Tier-2 Authenticode publisher + executable rules survive auto-updates.
+    // Every process MUST pass WinVerifyTrust before matching these rules.
     registry.publisherRules_ = {
-        {"microsoft_teams_new", "Microsoft Teams", {"ms-teams.exe", "teams.exe"}, {"Microsoft Corporation"}, 2},
-        {"zoom", "Zoom", {"zoom.exe", "cpthost.exe"}, {"Zoom Video Communications", "Zoom Communications"}, 2},
-        {"yandex_telemost", "Яндекс Телемост", {"telemost.exe", "yandex telemost.exe", "yandextelemost.exe"}, {"YANDEX", "Yandex LLC", "Yandex Europe", "ООО «ЯНДЕКС»", "Yandex"}, 2},
-        {"telegram", "Telegram", {"telegram.exe"}, {"Telegram FZ-LLC", "Telegram Messenger"}, 2},
-        {"slack", "Slack", {"slack.exe"}, {"Slack Technologies"}, 2},
-        {"discord", "Discord", {"discord.exe", "discordptb.exe", "discordcanary.exe"}, {"Discord Inc."}, 2},
-        {"kontur_talk", "Контур Толк", {"kontur.talk.exe", "konturtalk.exe", "talk.exe"}, {"SKB Kontur", "СКБ Контур", "Kontur"}, 2},
-        {"mts_link", "МТС Линк", {"mts link.exe", "mtslink.exe", "webinar.exe"}, {"Webinar", "MTS", "МТС Линк"}, 2},
-        {"vk_calls", "VK Звонки", {"vk calls.exe", "vkcalls.exe"}, {"VK LLC", "V Kontakte", "VK Company", "ООО «ВК»"}, 2},
-        {"vk_teams", "VK Teams", {"vkteams.exe", "vk teams.exe"}, {"VK LLC", "V Kontakte", "VK Company", "ООО «ВК»"}, 2},
-        {"trueconf", "TrueConf", {"trueconf.exe"}, {"TrueConf"}, 2},
-        {"webex", "Webex", {"ciscocollabhost.exe", "webexmta.exe", "ptoneclk.exe", "atmgr.exe"}, {"Cisco WebEx", "Cisco Systems"}, 2},
-        {"salutejazz", "SaluteJazz", {"salutejazz.exe", "jazz.exe"}, {"SberDevices", "Sber", "СберДевайсы", "SaluteJazz"}, 2},
-        {"iva_connect", "IVA Connect", {"ivaconnect.exe", "iva connect.exe"}, {"IVA Technologies", "ИВКС", "IVA"}, 2},
-        {"express", "eXpress", {"express.exe"}, {"Unlimited Production", "eXpress"}, 2},
-        {"pachca", "Пачка", {"pachca.exe"}, {"Pachca", "Primavera", "Примавера", "ООО «Примавера»"}, 2},
-        {"dion", "Dion", {"dion.exe"}, {"Dion", "InnoTech", "Иннотех", "T1", "Т1"}, 2},
-        {"whatsapp", "WhatsApp", {"whatsapp.exe"}, {"WhatsApp", "Meta Platforms"}, 2},
-        {"signal", "Signal", {"signal.exe"}, {"Signal Messenger"}, 2},
+        {"zoom", "Zoom", "zoom video communications, inc.", "zoom.exe", 1},
+        {"zoom", "Zoom", "zoom video communications, inc.", "cpthost.exe", 1},
+        {"microsoft_teams_new", "Microsoft Teams", "microsoft corporation", "ms-teams.exe", 1},
+        {"microsoft_teams_classic", "Microsoft Teams classic", "microsoft corporation", "teams.exe", 1},
+        {"yandex_telemost", "Yandex Telemost", "yandex llc", "yandextelemost.exe", 1},
+        {"yandex_telemost", "Yandex Telemost", "yandex llc", "telemost.exe", 1},
+        {"yandex_telemost", "Yandex Telemost", "direct cursors", "yandextelemost.exe", 1},
+        {"yandex_telemost", "Yandex Telemost", "ооо «яндекс»", "yandextelemost.exe", 1},
+        {"yandex_telemost", "Yandex Telemost", "ооо «яндекс»", "telemost.exe", 1},
+        {"kontur_talk", "Kontur Talk", "skbkontur", "ktalk.exe", 1},
+        {"kontur_talk", "Kontur Talk", "skbkontur", "kontur.talk.exe", 1},
+        {"kontur_talk", "Kontur Talk", "pao \"pf \"skb kontur\"", "ktalk.exe", 1},
+        {"kontur_talk", "Kontur Talk", "скб контур", "ktalk.exe", 1},
+        {"mts_link", "MTS Link", "webinar technologies", "mts link.exe", 1},
+        {"mts_link", "MTS Link", "mobile telesystems", "mtslink.exe", 1},
+        {"mts_link", "MTS Link", "мтс линк", "mts link.exe", 1},
+        {"trueconf", "TrueConf", "trueconf llc", "trueconf.exe", 1},
+        {"salutejazz", "SaluteJazz", "sberdevices", "jazz.exe", 1},
+        {"salutejazz", "SaluteJazz", "sberdevices", "salutejazz.exe", 1},
+        {"salutejazz", "SaluteJazz", "сбердевайсы", "jazz.exe", 1},
+        {"vk_calls", "VK Calls", "vk llc", "vk calls.exe", 1},
+        {"vk_calls", "VK Calls", "ооо «вк»", "vk calls.exe", 1},
+        {"vk_teams", "VK Teams", "vk llc", "vkteams.exe", 1},
+        {"vk_teams", "VK Teams", "ооо «вк»", "vkteams.exe", 1},
+        {"webex", "Webex", "cisco systems", "ciscocollabhost.exe", 1},
+        {"slack_calls", "Slack calls", "slack technologies", "slack.exe", 1},
+        {"slack_calls", "Slack calls", "salesforce", "slack.exe", 1},
+        {"discord", "Discord", "discord inc.", "discord.exe", 1},
+        {"dion", "DION", "inno", "dion.exe", 1},
+        {"iva_connect", "IVA Connect", "iva technologies", "iva.exe", 1},
+        {"telegram_desktop", "Telegram Desktop", "telegram fz-llc", "telegram.exe", 1},
+        {"whatsapp", "WhatsApp", "whatsapp llc", "whatsapp.exe", 1},
+        {"whatsapp", "WhatsApp", "meta platforms", "whatsapp.exe", 1},
+        {"jitsi_desktop", "Jitsi Meet", "8x8, inc.", "jitsi meet.exe", 1},
     };
+    registry.bundledPublisherRules_ = registry.publisherRules_;
     return registry;
+}
+
+const TrustedPublisherRule* VerifiedTargetRegistry::findByPublisherAndExecutable(
+    std::string_view publisherSubject,
+    std::string_view executableName) const noexcept {
+    const auto sub = lowerUtf8Text(publisherSubject);
+    const auto exe = lowerUtf8Text(executableName);
+    if (sub.empty() || exe.empty()) return nullptr;
+    for (const auto& rule : publisherRules_) {
+        if (exe == lowerUtf8Text(rule.executableName) && sub.find(lowerUtf8Text(rule.publisherSubjectSubstring)) != std::string::npos) {
+            return &rule;
+        }
+    }
+    return nullptr;
+}
+
+bool VerifiedTargetRegistry::validPublisherSubstring(std::string_view value) noexcept {
+    if (value.size() < 4 || value.size() > 160) return false;
+    return value.find('*') == std::string_view::npos &&
+        value.find("://") == std::string_view::npos &&
+        value.find('@') == std::string_view::npos &&
+        std::none_of(value.begin(), value.end(), [](unsigned char c) { return c < 32 || c == 127; });
+}
+
+bool VerifiedTargetRegistry::validHostDomain(std::string_view value) noexcept {
+    if (value.size() < 3 || value.size() > 200) return false;
+    if (value.find("..") != std::string_view::npos || value.find("://") != std::string_view::npos ||
+        value.find('/') != std::string_view::npos || value.find('?') != std::string_view::npos ||
+        value.find('@') != std::string_view::npos || value.find(' ') != std::string_view::npos ||
+        value.find('.') == std::string_view::npos) {
+        return false;
+    }
+    return std::all_of(value.begin(), value.end(), [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '.' || c == '-';
+    });
+}
+
+bool VerifiedTargetRegistry::validPathPattern(std::string_view value) noexcept {
+    if (value.empty() || value.size() > 160 || value.front() != '/') return false;
+    if (value.find("..") != std::string_view::npos || value.find('?') != std::string_view::npos) {
+        return false;
+    }
+    return std::all_of(value.begin(), value.end(), [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '/' || c == '_' || c == '.' || c == '-' || c == '#';
+    });
+}
+
+bool VerifiedTargetRegistry::registerPublisherRule(TrustedPublisherRule rule) {
+    if (!validTargetKey(rule.targetKey) || rule.displayName.empty() ||
+        !validPublisherSubstring(rule.publisherSubjectSubstring) || rule.executableName.size() < 5) {
+        return false;
+    }
+    auto lower = [](std::string_view s) {
+        std::string out;
+        out.reserve(s.size());
+        for (unsigned char c : s) out.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+        return out;
+    };
+    const auto exe = lower(rule.executableName);
+    const auto sub = lower(rule.publisherSubjectSubstring);
+    if (exe.size() < 5 || exe.compare(exe.size() - 4, 4, ".exe") != 0 ||
+        exe.find_first_of("\\/:*?\"<>|") != std::string::npos) {
+        return false;
+    }
+    for (const auto& existing : publisherRules_) {
+        if (lower(existing.executableName) == exe && lower(existing.publisherSubjectSubstring) == sub) {
+            return true;
+        }
+    }
+    if (publisherRules_.size() >= maximumTargets) return false;
+    publisherRules_.push_back(std::move(rule));
+    return true;
+}
+
+bool VerifiedTargetRegistry::registerBrowserRule(DynamicBrowserRule rule) {
+    if (!validTargetKey(rule.targetKey) || rule.displayName.empty() ||
+        rule.displayName.size() > 80 || !validHostDomain(rule.domain)) {
+        return false;
+    }
+    for (const auto& p : rule.roomPathPatterns) {
+        if (!validPathPattern(p)) return false;
+    }
+    for (const auto& p : rule.excludePathPatterns) {
+        if (!validPathPattern(p)) return false;
+    }
+    if (browserRules_.size() >= maximumTargets * 2) return false;
+    browserRules_.push_back(std::move(rule));
+    return true;
+}
+
+bool VerifiedTargetRegistry::registerNonTargetRule(DynamicNonTargetRule rule) {
+    if ((rule.platform != "windows" && rule.platform != "browser" && rule.platform != "macos") ||
+        rule.ruleKind.empty() || rule.ruleValue.size() < 2 || rule.ruleValue.size() > 240 ||
+        rule.ruleValue.find("://") != std::string::npos || rule.ruleValue.find('@') != std::string::npos ||
+        rule.reasonCode.empty() || rule.reasonCode.size() > 120) {
+        return false;
+    }
+    if (nonTargetRules_.size() >= maximumTargets * 2) return false;
+    nonTargetRules_.push_back(std::move(rule));
+    return true;
+}
+
+bool VerifiedTargetRegistry::isNonTarget(std::string_view platform,
+                                         std::string_view ruleKind,
+                                         std::string_view value) const noexcept {
+    if (value.empty()) return false;
+    const auto needle = lowerUtf8Text(value);
+    for (const auto& rule : nonTargetRules_) {
+        if (rule.platform != platform || rule.ruleKind != ruleKind) continue;
+        const auto ruleVal = lowerUtf8Text(rule.ruleValue);
+        if (ruleKind == "display_name_token") {
+            if (looksLikeBareDomain(ruleVal) && looksLikeBareDomain(needle)) {
+                if (needle == ruleVal ||
+                    (needle.size() > ruleVal.size() &&
+                     needle.compare(needle.size() - ruleVal.size(), ruleVal.size(), ruleVal) == 0 &&
+                     needle[needle.size() - ruleVal.size() - 1] == '.')) {
+                    return true;
+                }
+            } else if (needle.find(ruleVal) != std::string::npos) {
+                return true;
+            }
+        } else if (needle == ruleVal) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool VerifiedTargetRegistry::isConfigurableTargetKey(std::string_view targetKey) const noexcept {
+    if (!validTargetKey(targetKey)) return false;
+    for (const auto& target : targets_) {
+        if (target.targetKey == targetKey) return true;
+    }
+    for (const auto& rule : publisherRules_) {
+        if (rule.targetKey == targetKey) return true;
+    }
+    for (const auto& rule : browserRules_) {
+        if (rule.targetKey == targetKey) return true;
+    }
+    return false;
+}
+
+bool VerifiedTargetRegistry::isConfigurableDynamicTarget(const VerifiedTargetIdentity& identity) const noexcept {
+    if (!validTargetKey(identity.targetKey)) return false;
+    // Never let a pinned Tier-1 binary impersonate a different targetKey.
+    if (!identity.executableFingerprint.empty()) {
+        for (const auto& target : targets_) {
+            if (target.executableFingerprint == identity.executableFingerprint) {
+                return false;
+            }
+        }
+    }
+    for (const auto& target : targets_) {
+        if (target.targetKey == identity.targetKey) {
+            return false;
+        }
+    }
+    for (const auto& rule : publisherRules_) {
+        if (rule.targetKey == identity.targetKey) return true;
+    }
+    for (const auto& rule : browserRules_) {
+        if (rule.targetKey == identity.targetKey) return true;
+    }
+    return false;
+}
+
+std::optional<VerifiedTargetIdentity> VerifiedTargetRegistry::catalogIdentityForKey(std::string_view targetKey) const {
+    if (!validTargetKey(targetKey)) return std::nullopt;
+    for (const auto& target : configurableTargets()) {
+        if (target.targetKey == targetKey) return target;
+    }
+    return std::nullopt;
+}
+
+std::vector<VerifiedTargetIdentity> VerifiedTargetRegistry::configurableTargets() const {
+    std::vector<VerifiedTargetIdentity> result;
+    const auto addUnique = [&result](VerifiedTargetIdentity identity) {
+        if (identity.targetKey.empty()) return;
+        for (const auto& existing : result) {
+            if (existing.targetKey == identity.targetKey) return;
+        }
+        result.push_back(std::move(identity));
+    };
+    for (const auto& target : targets_) addUnique(target);
+    for (const auto& rule : publisherRules_) {
+        addUnique(VerifiedTargetIdentity{"", "", rule.displayName, rule.registryVersion, rule.targetKey});
+    }
+    for (const auto& rule : browserRules_) {
+        addUnique(VerifiedTargetIdentity{"", "", rule.displayName, 1, rule.targetKey});
+    }
+    return result;
+}
+
+void VerifiedTargetRegistry::applyRemoteCatalog(std::string version,
+                                                std::string etag,
+                                                std::vector<TrustedPublisherRule> remotePublisherRules,
+                                                std::vector<DynamicBrowserRule> remoteBrowserRules,
+                                                std::vector<DynamicNonTargetRule> remoteNonTargetRules) {
+    catalogVersion_ = std::move(version);
+    catalogEtag_ = std::move(etag);
+    // Rebuild from immutable built-in Tier-2 defaults so revoked remote rules are dropped immediately.
+    publisherRules_ = bundledPublisherRules_;
+    for (auto& rule : remotePublisherRules) {
+        (void)registerPublisherRule(std::move(rule));
+    }
+    browserRules_.clear();
+    for (auto& rule : remoteBrowserRules) {
+        (void)registerBrowserRule(std::move(rule));
+    }
+    nonTargetRules_.clear();
+    for (auto& rule : remoteNonTargetRules) {
+        (void)registerNonTargetRule(std::move(rule));
+    }
 }
 
 const VerifiedTargetIdentity* VerifiedTargetRegistry::find(std::string_view executable,
@@ -120,56 +349,6 @@ const VerifiedTargetIdentity* VerifiedTargetRegistry::find(std::string_view exec
         if (target.executableFingerprint == executable && target.publisherFingerprint == publisher) return &target;
     }
     return nullptr;
-}
-
-std::optional<VerifiedTargetIdentity> VerifiedTargetRegistry::matchPublisher(
-    std::string_view executableName,
-    std::string_view publisherSubject,
-    std::string_view executableFingerprint,
-    std::string_view publisherFingerprint) const {
-    if (executableName.empty() || publisherSubject.empty() ||
-        !validDigest(executableFingerprint) || !validDigest(publisherFingerprint)) {
-        return std::nullopt;
-    }
-    const auto normalizedExe = toLowerAscii(executableName);
-    for (const auto& rule : publisherRules_) {
-        const bool exeMatch = std::any_of(rule.executables.begin(), rule.executables.end(), [&](const std::string& candidate) {
-            return toLowerAscii(candidate) == normalizedExe;
-        });
-        if (!exeMatch) continue;
-        const bool subjectMatch = std::any_of(rule.publisherSubjects.begin(), rule.publisherSubjects.end(), [&](const std::string& subject) {
-            return containsCaseInsensitive(publisherSubject, subject);
-        });
-        if (!subjectMatch) continue;
-        VerifiedTargetIdentity identity;
-        identity.executableFingerprint = std::string(executableFingerprint);
-        identity.publisherFingerprint = std::string(publisherFingerprint);
-        identity.displayName = rule.displayName;
-        identity.registryVersion = rule.registryVersion;
-        identity.targetKey = rule.targetKey;
-        return identity;
-    }
-    return std::nullopt;
-}
-
-bool VerifiedTargetRegistry::matchesPublisherRule(
-    std::string_view targetKey,
-    std::string_view executableName,
-    std::string_view publisherSubject) const noexcept {
-    if (targetKey.empty() || executableName.empty() || publisherSubject.empty()) return false;
-    const auto normalizedExe = toLowerAscii(executableName);
-    for (const auto& rule : publisherRules_) {
-        if (rule.targetKey != targetKey) continue;
-        const bool exeMatch = std::any_of(rule.executables.begin(), rule.executables.end(), [&](const std::string& candidate) {
-            return toLowerAscii(candidate) == normalizedExe;
-        });
-        if (!exeMatch) continue;
-        const bool subjectMatch = std::any_of(rule.publisherSubjects.begin(), rule.publisherSubjects.end(), [&](const std::string& subject) {
-            return containsCaseInsensitive(publisherSubject, subject);
-        });
-        if (subjectMatch) return true;
-    }
-    return false;
 }
 
 bool VerifiedTargetRegistry::registerTarget(VerifiedTargetIdentity identity) {
@@ -186,108 +365,6 @@ bool VerifiedTargetRegistry::registerTarget(VerifiedTargetIdentity identity) {
     return true;
 }
 
-bool VerifiedTargetRegistry::registerPublisherRule(VerifiedPublisherRule rule) {
-    if (!validPublisherRule(rule)) return false;
-    for (auto& existing : publisherRules_) {
-        if (existing.targetKey == rule.targetKey) {
-            existing = std::move(rule);
-            return true;
-        }
-    }
-    if (publisherRules_.size() >= maximumTargets) return false;
-    publisherRules_.push_back(std::move(rule));
-    return true;
-}
-
-std::size_t VerifiedTargetRegistry::loadPublisherCatalogJson(std::string_view json) {
-    std::size_t loaded = 0;
-    const auto targetsPos = json.find("\"targets\"");
-    if (targetsPos == std::string_view::npos) return 0;
-    const auto arrayStart = json.find('[', targetsPos);
-    if (arrayStart == std::string_view::npos) return 0;
-    std::size_t cursor = arrayStart + 1;
-    while (cursor < json.size()) {
-        const auto objStart = json.find('{', cursor);
-        if (objStart == std::string_view::npos) break;
-        int depth = 0;
-        bool inString = false;
-        bool escaped = false;
-        std::size_t objEnd = std::string_view::npos;
-        for (std::size_t i = objStart; i < json.size(); ++i) {
-            const char c = json[i];
-            if (inString) {
-                if (escaped) { escaped = false; continue; }
-                if (c == '\\') { escaped = true; continue; }
-                if (c == '"') inString = false;
-                continue;
-            }
-            if (c == '"') inString = true;
-            else if (c == '{') ++depth;
-            else if (c == '}') {
-                --depth;
-                if (depth == 0) { objEnd = i; break; }
-            }
-        }
-        if (objEnd == std::string_view::npos) break;
-        const auto entry = json.substr(objStart, objEnd - objStart + 1);
-        const auto extractStringField = [](std::string_view block, std::string_view fieldName) -> std::optional<std::string> {
-            const std::string needle = "\"" + std::string(fieldName) + "\"";
-            const auto pos = block.find(needle);
-            if (pos == std::string_view::npos) return std::nullopt;
-            const auto colon = block.find(':', pos + needle.size());
-            if (colon == std::string_view::npos) return std::nullopt;
-            const auto q1 = block.find('"', colon + 1);
-            if (q1 == std::string_view::npos) return std::nullopt;
-            std::string value;
-            bool esc = false;
-            for (std::size_t idx = q1 + 1; idx < block.size(); ++idx) {
-                const char ch = block[idx];
-                if (esc) { value.push_back(ch); esc = false; continue; }
-                if (ch == '\\') { esc = true; continue; }
-                if (ch == '"') return value;
-                value.push_back(ch);
-            }
-            return std::nullopt;
-        };
-        VerifiedPublisherRule rule;
-        if (auto key = extractStringField(entry, "target_key")) rule.targetKey = *key;
-        if (auto name = extractStringField(entry, "display_name")) rule.displayName = *name;
-        const auto extractStringArray = [](std::string_view block, std::string_view fieldName) {
-            std::vector<std::string> items;
-            const std::string needle = "\"" + std::string(fieldName) + "\"";
-            const auto pos = block.find(needle);
-            if (pos == std::string_view::npos) return items;
-            const auto start = block.find('[', pos + needle.size());
-            const auto end = start == std::string_view::npos ? std::string_view::npos : block.find(']', start);
-            if (start == std::string_view::npos || end == std::string_view::npos) return items;
-            std::size_t p = start + 1;
-            while (p < end) {
-                const auto q1 = block.find('"', p);
-                if (q1 == std::string_view::npos || q1 >= end) break;
-                std::string value;
-                bool esc = false;
-                std::size_t q2 = q1 + 1;
-                for (; q2 < end; ++q2) {
-                    const char ch = block[q2];
-                    if (esc) { value.push_back(ch); esc = false; continue; }
-                    if (ch == '\\') { esc = true; continue; }
-                    if (ch == '"') break;
-                    value.push_back(ch);
-                }
-                if (q2 < end && !value.empty()) items.push_back(std::move(value));
-                p = q2 + 1;
-            }
-            return items;
-        };
-        rule.executables = extractStringArray(entry, "executables");
-        rule.publisherSubjects = extractStringArray(entry, "publisher_subjects");
-        rule.registryVersion = 2;
-        if (registerPublisherRule(std::move(rule))) ++loaded;
-        cursor = objEnd + 1;
-    }
-    return loaded;
-}
-
 bool VerifiedTargetRegistry::removeTarget(std::string_view fingerprint) {
     for (auto it = targets_.begin(); it != targets_.end(); ++it) {
         if (it->executableFingerprint == fingerprint) { targets_.erase(it); return true; }
@@ -296,69 +373,10 @@ bool VerifiedTargetRegistry::removeTarget(std::string_view fingerprint) {
 }
 
 bool VerifiedTargetRegistry::contains(const VerifiedTargetIdentity& identity) const noexcept {
-    const auto* target = find(identity.executableFingerprint, identity.publisherFingerprint);
-    return target && target->registryVersion == identity.registryVersion && target->targetKey == identity.targetKey;
-}
-
-bool VerifiedTargetRegistry::containsOrMatchesPublisherRule(const VerifiedTargetIdentity& identity) const noexcept {
-    if (contains(identity)) return true;
-    if (!validIdentity(identity)) return false;
-    // Never allow an already-pinned executable to masquerade under a different product key.
-    if (std::any_of(targets_.begin(), targets_.end(), [&](const VerifiedTargetIdentity& pinned) {
-            return pinned.executableFingerprint == identity.executableFingerprint;
-        })) {
-        return false;
+    if (const auto* target = find(identity.executableFingerprint, identity.publisherFingerprint)) {
+        return target->registryVersion == identity.registryVersion && target->targetKey == identity.targetKey;
     }
-    return std::any_of(publisherRules_.begin(), publisherRules_.end(), [&](const VerifiedPublisherRule& rule) {
-        return rule.targetKey == identity.targetKey &&
-               rule.registryVersion == identity.registryVersion &&
-               rule.displayName == identity.displayName;
-    });
-}
-
-std::optional<VerifiedTargetIdentity> VerifiedTargetRegistry::catalogIdentityForKey(std::string_view targetKey) const {
-    if (targetKey.empty()) return std::nullopt;
-    for (const auto& target : targets_) {
-        if (target.targetKey == targetKey) return target;
-    }
-    for (const auto& rule : publisherRules_) {
-        if (rule.targetKey == targetKey) {
-            VerifiedTargetIdentity id;
-            id.executableFingerprint = std::string(64, '0');
-            id.publisherFingerprint = std::string(64, '0');
-            id.displayName = rule.displayName;
-            id.registryVersion = rule.registryVersion;
-            id.targetKey = rule.targetKey;
-            return id;
-        }
-    }
-    return std::nullopt;
-}
-
-std::vector<VerifiedTargetIdentity> VerifiedTargetRegistry::catalogTargets() const {
-    std::vector<VerifiedTargetIdentity> out;
-    out.reserve(targets_.size() + publisherRules_.size());
-    for (const auto& target : targets_) {
-        if (std::none_of(out.begin(), out.end(), [&](const VerifiedTargetIdentity& existing) {
-                return existing.targetKey == target.targetKey;
-            })) {
-            out.push_back(target);
-        }
-    }
-    for (const auto& rule : publisherRules_) {
-        if (std::none_of(out.begin(), out.end(), [&](const VerifiedTargetIdentity& existing) {
-                return existing.targetKey == rule.targetKey;
-            })) {
-            VerifiedTargetIdentity id;
-            id.executableFingerprint = std::string(64, '0');
-            id.publisherFingerprint = std::string(64, '0');
-            id.displayName = rule.displayName;
-            id.registryVersion = rule.registryVersion;
-            id.targetKey = rule.targetKey;
-            out.push_back(std::move(id));
-        }
-    }
-    return out;
+    return false;
 }
 
 } // namespace graf::windows

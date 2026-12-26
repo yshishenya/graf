@@ -30,9 +30,22 @@ bool RecordingAudioTimeline::close() {
 
 bool RecordingAudioTimeline::endMicrophone() {
     if (microphoneEndPts_ >= 0) return healthy();
-    if (closed_ || !healthy() || commonStartPts_ < 0 || microphone_.endPts < commonStartPts_) {
+    if (closed_ || !healthy()) {
         fail(TimelineFault::invalidTimestamp);
         return false;
+    }
+    if (commonStartPts_ < 0 || microphone_.endPts < commonStartPts_) {
+        if (!limits_.allowRouteRebase || system_.routeGeneration == 0 || system_.firstSamplePts < 0) {
+            fail(TimelineFault::invalidTimestamp);
+            return false;
+        }
+        if (commonStartPts_ < 0) {
+            commonStartPts_ = system_.firstSamplePts;
+            nextFramePts_ = commonStartPts_;
+        }
+        microphoneEndPts_ = commonStartPts_;
+        drain();
+        return healthy();
     }
     microphoneEndPts_ = microphone_.endPts;
     drain();
@@ -64,7 +77,8 @@ void RecordingAudioTimeline::setMicrophonePaused(bool paused) noexcept {
 
 bool RecordingAudioTimeline::normalizeAndStore(AudioBatch&& batch) {
     if (batch.sampleRate != 48'000 || batch.channels == 0 ||
-        batch.routeGeneration == 0 || batch.clockDomain == 0 || batch.discontinuity) {
+        batch.routeGeneration == 0 || batch.clockDomain == 0 ||
+        (!limits_.allowRouteRebase && batch.discontinuity)) {
         fail(batch.discontinuity ? TimelineFault::routeChanged : TimelineFault::invalidFormat);
         return false;
     }
@@ -92,11 +106,11 @@ bool RecordingAudioTimeline::normalizeAndStore(AudioBatch&& batch) {
 
     auto& state = batch.source == AudioSource::systemRender ? system_ : microphone_;
     auto& other = batch.source == AudioSource::systemRender ? microphone_ : system_;
-    if (state.routeGeneration != 0 && state.routeGeneration != batch.routeGeneration) {
+    if (!limits_.allowRouteRebase && state.routeGeneration != 0 && state.routeGeneration != batch.routeGeneration) {
         fail(TimelineFault::routeChanged);
         return false;
     }
-    if (state.channels != 0 && state.channels != batch.channels) {
+    if (!limits_.allowRouteRebase && state.channels != 0 && state.channels != batch.channels) {
         fail(TimelineFault::invalidFormat);
         return false;
     }
@@ -106,8 +120,11 @@ bool RecordingAudioTimeline::normalizeAndStore(AudioBatch&& batch) {
         fail(TimelineFault::clockDiscontinuity);
         return false;
     }
+    const bool routeTransition = limits_.allowRouteRebase && state.routeGeneration != 0 &&
+        (batch.discontinuity || state.routeGeneration != batch.routeGeneration ||
+         state.channels != batch.channels || batch.normalizedFrameOffset != state.nextNormalizedOffset);
     if (frameCount > std::numeric_limits<std::uint64_t>::max() - batch.normalizedFrameOffset ||
-        (state.routeGeneration != 0 && batch.normalizedFrameOffset != state.nextNormalizedOffset)) {
+        (!routeTransition && state.routeGeneration != 0 && batch.normalizedFrameOffset != state.nextNormalizedOffset)) {
         fail(TimelineFault::invalidTimestamp);
         return false;
     }
@@ -117,10 +134,28 @@ bool RecordingAudioTimeline::normalizeAndStore(AudioBatch&& batch) {
     if (state.endPts >= 0) {
         // Both timestamps are nonnegative, so their difference cannot overflow.
         const auto delta = batch.ptsFrames - state.endPts;
-        const auto recovery = std::min<std::size_t>(48, limits_.clockRecoveryFrames);
-        if (static_cast<std::uint64_t>(delta < 0 ? -delta : delta) > recovery) {
-            fail(delta < 0 ? TimelineFault::invalidTimestamp : TimelineFault::clockDiscontinuity);
-            return false;
+        if (delta < 0) {
+            const auto overlap = static_cast<std::uint64_t>(-delta);
+            const auto recovery = std::min<std::size_t>(48, limits_.clockRecoveryFrames);
+            if (!routeTransition && overlap > recovery) {
+                fail(TimelineFault::invalidTimestamp);
+                return false;
+            }
+            if (routeTransition && inputEnd <= state.endPts) {
+                state.nextNormalizedOffset = batch.normalizedFrameOffset + frameCount;
+                state.routeGeneration = batch.routeGeneration;
+                state.channels = batch.channels;
+                return true;
+            }
+        } else {
+            const auto recovery = std::min<std::size_t>(48, limits_.clockRecoveryFrames);
+            const auto maxGap = limits_.allowRouteRebase
+                ? std::max(recovery, limits_.continuityBridgeFrames)
+                : recovery;
+            if (static_cast<std::uint64_t>(delta) > maxGap) {
+                fail(TimelineFault::clockDiscontinuity);
+                return false;
+            }
         }
         start = state.endPts;
     }
@@ -169,10 +204,21 @@ bool RecordingAudioTimeline::normalizeAndStore(AudioBatch&& batch) {
         if (suppress) {
             value = 0.0F;
         } else if (pts < batch.ptsFrames) {
-            const auto fraction = static_cast<double>(pts - state.endPts + 1) /
-                static_cast<double>(batch.ptsFrames - state.endPts + 1);
-            value = static_cast<float>(state.lastSample +
-                (static_cast<double>(firstSample) - state.lastSample) * fraction);
+            const auto gap = batch.ptsFrames - state.endPts;
+            if (gap <= 48) {
+                const auto fraction = static_cast<double>(pts - state.endPts + 1) /
+                    static_cast<double>(gap + 1);
+                value = static_cast<float>(state.lastSample +
+                    (static_cast<double>(firstSample) - state.lastSample) * fraction);
+            } else {
+                const auto offset = pts - state.endPts;
+                if (offset < 48) {
+                    const auto gain = 1.0 - static_cast<double>(offset + 1) / 49.0;
+                    value = static_cast<float>(state.lastSample * gain);
+                } else {
+                    value = 0.0F;
+                }
+            }
         } else {
             value = monoSample(static_cast<std::size_t>(pts - batch.ptsFrames));
         }

@@ -31,3 +31,18 @@
 
 .article-document{overflow-x:visible}
 .article-page .skip-link{background:#6944b4;color:#fff}
+
+/* Search articles: tables, downloads and the product offer. */
+.article-page .table-scroll{margin:28px 0;overflow-x:auto}
+.article-page .quality-body table{width:100%;border-collapse:collapse;font-size:16px;line-height:1.5;background:var(--white)}
+.article-page .quality-body :is(th,td){padding:10px 12px;border:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}
+.article-page .quality-body th{font-weight:650;background:#f3effb}
+.article-page .quality-body .downloads{margin:28px 0;padding:24px 28px;border:1px solid var(--line);border-top:3px solid var(--purple);border-radius:var(--radius);background:var(--white)}
+.article-page .quality-body .downloads ul{margin:12px 0 0}
+.article-page .quality-body .offer{margin:40px 0;padding:28px;border-radius:var(--radius);background:#f3effb}
+.article-page .quality-body .offer h2{margin-top:0}
+.article-page .quality-body .offer .button{max-width:100%;margin:8px 16px 8px 0;padding-block:12px;line-height:1.25;text-align:center}
+.article-page .quality-body .sources{font-size:15px;line-height:1.6}
+@media(max-width:540px){.article-page .quality-body :is(.downloads,.offer){padding:20px}.article-page .quality-body table{font-size:15px}}
+/* Narrow screens: each table row becomes a card, the column name goes above each value. */
+@media(max-width:540px){.article-page .table-scroll{overflow:visible}.article-page .quality-body :is(table,tbody,tr,td){display:block;width:auto}.article-page .quality-body thead{display:none}.article-page .quality-body tr{margin:0 0 12px;border:1px solid var(--line);border-radius:12px;background:var(--white)}.article-page .quality-body td{border:0;border-top:1px solid var(--line);overflow-wrap:anywhere}.article-page .quality-body td:first-child{border-top:0}.article-page .quality-body td[data-label]:not([data-label=""])::before{content:attr(data-label);display:block;font-size:13px;font-weight:650;color:var(--muted,#5b5f6b)}}

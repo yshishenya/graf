@@ -13474,6 +13474,559 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/meetings/{meeting_id}/summary-sharing/attendees:
+    get:
+      tags:
+      - summary-sharing
+      summary: Meeting Attendees
+      operationId: meeting_attendees_api_v1_cabinet_meetings__meeting_id__summary_sharing_attendees_get
+      parameters:
+      - name: meeting_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Meeting Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/meetings/{meeting_id}/summary-sharing/send-all:
+    post:
+      tags:
+      - summary-sharing
+      summary: Send All Attendees
+      operationId: send_all_attendees_api_v1_cabinet_meetings__meeting_id__summary_sharing_send_all_post
+      parameters:
+      - name: meeting_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Meeting Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendAllRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/meetings/{meeting_id}/summary-sharing/suppress-auto:
+    post:
+      tags:
+      - summary-sharing
+      summary: Suppress Meeting Autosend
+      operationId: suppress_meeting_autosend_api_v1_cabinet_meetings__meeting_id__summary_sharing_suppress_auto_post
+      parameters:
+      - name: meeting_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Meeting Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/shared-with-me/{grant_id}/hide:
+    post:
+      tags:
+      - summary-sharing
+      summary: Hide Shared With Me
+      operationId: hide_shared_with_me_api_v1_cabinet_shared_with_me__grant_id__hide_post
+      parameters:
+      - name: grant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Grant Id
+      - name: workspace_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Workspace Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/shared-with-me/opt-out-sender:
+    post:
+      tags:
+      - summary-sharing
+      summary: Opt Out Sender Autosend
+      operationId: opt_out_sender_autosend_api_v1_cabinet_shared_with_me_opt_out_sender_post
+      parameters:
+      - name: sender_user_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Sender User Id
+      - name: workspace_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Workspace Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/share-invitations/{share_token}/request-access:
+    post:
+      tags:
+      - summary-sharing
+      summary: Request Access For Mismatched Account
+      operationId: request_access_for_mismatched_account_api_v1_cabinet_share_invitations__share_token__request_access_post
+      parameters:
+      - name: share_token
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Share Token
+      - name: workspace_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Workspace Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/share-invitations/{share_token}/save-summary:
+    post:
+      tags:
+      - summary-sharing
+      summary: Save Summary Invitation To Shared With Me
+      operationId: save_summary_invitation_to_shared_with_me_api_v1_cabinet_share_invitations__share_token__save_summary_post
+      parameters:
+      - name: share_token
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Share Token
+      - name: workspace_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Workspace Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/summary-sharing/referral-url:
+    post:
+      tags:
+      - summary-sharing
+      summary: Ensure Summary Copy Referral Url
+      operationId: ensure_summary_copy_referral_url_api_v1_cabinet_summary_sharing_referral_url_post
+      parameters:
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
     CalendarJoinTargetResponse:
@@ -14078,6 +14631,7 @@ components:
       type: string
       enum:
       - single_fresh_candidate
+      - provider_family_disambiguated
       - multiple_time_candidates
       - back_to_back_boundary
       - no_matching_event
@@ -14967,6 +15521,14 @@ components:
           type: integer
           exclusiveMinimum: 0.0
           title: Duration Seconds
+        file_stem:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+            pattern: ^[^\x00-\x1f\x7f]+$
+          - type: 'null'
+          title: File Stem
       additionalProperties: false
       type: object
       required:
@@ -15698,6 +16260,8 @@ components:
       type: string
       enum:
       - user_confirmed
+      - browser_tab
+      - window_title
       - app_context
       - generic
       - unknown
@@ -17085,7 +17649,10 @@ components:
             type: string
             enum:
             - macos_audio_hal_assertion
+            - macos_audio_output_assertion
+            - window_metadata
             - browser_metadata
+            - browser_extension
             - calendar_overlap
             - join_intent
             - system_audio_activity
@@ -17169,6 +17736,18 @@ components:
           title: Unknownnativeapprollups
         resourceRollup:
           $ref: '#/components/schemas/MeetingDetectionResourceRollup'
+        unknownBrowserDomainRollups:
+          items:
+            $ref: '#/components/schemas/MeetingDetectionUnknownBrowserDomainRollup'
+          type: array
+          maxItems: 100
+          title: Unknownbrowserdomainrollups
+        unknownWindowsPublisherRollups:
+          items:
+            $ref: '#/components/schemas/MeetingDetectionUnknownWindowsPublisherRollup'
+          type: array
+          maxItems: 100
+          title: Unknownwindowspublisherrollups
       additionalProperties: false
       type: object
       required:
@@ -17264,12 +17843,14 @@ components:
           type: integer
           minimum: 0.0
           title: Stableobservationcount
+          maximum: 500.0
         durationBuckets:
           $ref: '#/components/schemas/MeetingDetectionDurationBuckets'
         manualRecordNearbyCount:
           type: integer
           minimum: 0.0
           title: Manualrecordnearbycount
+          maximum: 50.0
         suppressionReasons:
           items:
             type: string
@@ -17319,10 +17900,18 @@ components:
           minimum: 0.0
           title: Calendarorjoinhintcount
           default: 0
+          maximum: 50.0
         nonTargetSuppressionCount:
           type: integer
           minimum: 0.0
           title: Nontargetsuppressioncount
+          default: 0
+          maximum: 500.0
+        userRememberedCount:
+          type: integer
+          maximum: 1.0
+          minimum: 0.0
+          title: Userrememberedcount
           default: 0
       additionalProperties: false
       type: object
@@ -17935,7 +18524,10 @@ components:
             type: string
             enum:
             - macos_audio_hal_assertion
+            - macos_audio_output_assertion
+            - window_metadata
             - browser_metadata
+            - browser_extension
             - calendar_or_join_intent
             - windows_future_adapter
           type: array
@@ -17965,6 +18557,56 @@ components:
             pattern: ^[^\x00-\x1f\x7f]+$
           - type: 'null'
           title: Comments
+        nativeBundleIdPrefixes:
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9][A-Za-z0-9_.-]{1,200}$
+          type: array
+          title: Nativebundleidprefixes
+        signingTeamIds:
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9]{4,20}$
+          type: array
+          title: Signingteamids
+        windowsPublishers:
+          items:
+            type: string
+            maxLength: 200
+            minLength: 2
+            pattern: ^[^\x00-\x1f\x7f]+$
+          type: array
+          title: Windowspublishers
+        hostDomains:
+          items:
+            type: string
+            pattern: ^[A-Za-z0-9][A-Za-z0-9.\-]{1,200}$
+          type: array
+          title: Hostdomains
+        roomPathPatterns:
+          items:
+            type: string
+            pattern: ^/[A-Za-z0-9_./\-#]*$
+          type: array
+          title: Roompathpatterns
+        excludePathPatterns:
+          items:
+            type: string
+            pattern: ^/[A-Za-z0-9_./\-#]*$
+          type: array
+          title: Excludepathpatterns
+        titleCleanupSuffixes:
+          items:
+            type: string
+            maxLength: 120
+            minLength: 2
+            pattern: ^[^\x00-\x1f\x7f]+$
+          type: array
+          title: Titlecleanupsuffixes
+        supportsCustomDomains:
+          type: boolean
+          title: Supportscustomdomains
+          default: false
       additionalProperties: false
       type: object
       required:
@@ -17982,6 +18624,9 @@ components:
       enum:
       - user_confirmed
       - calendar
+      - browser_tab
+      - window_title
+      - ai_generated
       - app_context
       - generic
       - upload_provided
@@ -18966,6 +19611,18 @@ components:
             minimum: 0.0
           - type: 'null'
           title: Schedule Generation
+        media_revision_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Media Revision Id
+        attempt_ordinal:
+          anyOf:
+          - type: integer
+            minimum: 1.0
+          - type: 'null'
+          title: Attempt Ordinal
       additionalProperties: false
       type: object
       title: ProcessingCheckRequest
@@ -19772,6 +20429,14 @@ components:
           type: string
           const: calendar_auto_context_v1
           title: Contract Version
+        detected_provider_family:
+          anyOf:
+          - type: string
+            maxLength: 80
+            minLength: 2
+            pattern: ^[a-z0-9][a-z0-9_-]{1,79}$
+          - type: 'null'
+          title: Detected Provider Family
       additionalProperties: false
       type: object
       required:
@@ -21806,6 +22471,20 @@ components:
           - type: boolean
           - type: 'null'
           title: Paused
+        auto_share_mode:
+          anyOf:
+          - type: string
+            enum:
+            - manual
+            - colleagues_only
+            - all_attendees
+          - type: 'null'
+          title: Auto Share Mode
+        viral_copy_footer_enabled:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Viral Copy Footer Enabled
       additionalProperties: false
       type: object
       required:
@@ -22342,6 +23021,14 @@ components:
           type: integer
           exclusiveMinimum: 0.0
           title: Duration Seconds
+        file_stem:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+            pattern: ^[^\x00-\x1f\x7f]+$
+          - type: 'null'
+          title: File Stem
       additionalProperties: false
       type: object
       required:
@@ -22350,3 +23037,233 @@ components:
       - started_at
       - duration_seconds
       title: StrictCalendarMeetingRequest
+    MeetingDetectionUnknownBrowserDomainRollup:
+      properties:
+        identityMode:
+          type: string
+          enum:
+          - redacted
+          - raw_candidate_allowed
+          title: Identitymode
+        uploadEligibility:
+          type: string
+          enum:
+          - local_only_low_score
+          - local_only_non_target
+          - server_candidate_upload
+          title: Uploadeligibility
+        candidateScore:
+          type: integer
+          maximum: 20.0
+          minimum: 0.0
+          title: Candidatescore
+        candidateReasons:
+          items:
+            type: string
+            enum:
+            - stable_mic_duration
+            - repeated_observation
+            - manual_record_nearby
+            - calendar_or_join_hint
+            - vks_name_token
+            - known_vks_vendor
+            - known_registry_neighbor
+            - long_duration_bucket
+          type: array
+          minItems: 1
+          title: Candidatereasons
+        stableObservationCount:
+          type: integer
+          maximum: 500.0
+          minimum: 0.0
+          title: Stableobservationcount
+        manualRecordNearbyCount:
+          type: integer
+          maximum: 50.0
+          minimum: 0.0
+          title: Manualrecordnearbycount
+          default: 0
+        calendarOrJoinHintCount:
+          type: integer
+          maximum: 50.0
+          minimum: 0.0
+          title: Calendarorjoinhintcount
+          default: 0
+        userRememberedCount:
+          type: integer
+          maximum: 1.0
+          minimum: 0.0
+          title: Userrememberedcount
+          default: 0
+        suppressionReasons:
+          items:
+            type: string
+            enum:
+            - low_score
+            - short_duration
+            - browser_bundle
+            - audio_utility
+            - system_service
+            - media_player
+            - audio_editor
+            - game
+            - screen_recorder
+            - known_non_target
+            - workspace_upload_disabled
+          type: array
+          title: Suppressionreasons
+        domain:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 3
+            pattern: ^[a-z0-9][a-z0-9.\-]{1,198}[a-z0-9]$
+          - type: 'null'
+          title: Domain
+      additionalProperties: false
+      type: object
+      required:
+      - identityMode
+      - uploadEligibility
+      - candidateScore
+      - candidateReasons
+      - stableObservationCount
+      title: MeetingDetectionUnknownBrowserDomainRollup
+    MeetingDetectionUnknownWindowsPublisherRollup:
+      properties:
+        identityMode:
+          type: string
+          enum:
+          - redacted
+          - raw_candidate_allowed
+          title: Identitymode
+        uploadEligibility:
+          type: string
+          enum:
+          - local_only_low_score
+          - local_only_non_target
+          - server_candidate_upload
+          title: Uploadeligibility
+        candidateScore:
+          type: integer
+          maximum: 20.0
+          minimum: 0.0
+          title: Candidatescore
+        candidateReasons:
+          items:
+            type: string
+            enum:
+            - stable_mic_duration
+            - repeated_observation
+            - manual_record_nearby
+            - calendar_or_join_hint
+            - vks_name_token
+            - known_vks_vendor
+            - known_registry_neighbor
+            - long_duration_bucket
+          type: array
+          minItems: 1
+          title: Candidatereasons
+        stableObservationCount:
+          type: integer
+          maximum: 500.0
+          minimum: 0.0
+          title: Stableobservationcount
+        manualRecordNearbyCount:
+          type: integer
+          maximum: 50.0
+          minimum: 0.0
+          title: Manualrecordnearbycount
+          default: 0
+        calendarOrJoinHintCount:
+          type: integer
+          maximum: 50.0
+          minimum: 0.0
+          title: Calendarorjoinhintcount
+          default: 0
+        userRememberedCount:
+          type: integer
+          maximum: 1.0
+          minimum: 0.0
+          title: Userrememberedcount
+          default: 0
+        suppressionReasons:
+          items:
+            type: string
+            enum:
+            - low_score
+            - short_duration
+            - browser_bundle
+            - audio_utility
+            - system_service
+            - media_player
+            - audio_editor
+            - game
+            - screen_recorder
+            - known_non_target
+            - workspace_upload_disabled
+          type: array
+          title: Suppressionreasons
+        executableName:
+          anyOf:
+          - type: string
+            pattern: ^[A-Za-z0-9][A-Za-z0-9_. \-]{0,115}\.[eE][xX][eE]$
+          - type: 'null'
+          title: Executablename
+        publisherSubject:
+          anyOf:
+          - type: string
+            maxLength: 160
+            minLength: 2
+            pattern: ^[^\x00-\x1f\x7f]+$
+          - type: 'null'
+          title: Publishersubject
+        publisherCertSha256:
+          anyOf:
+          - type: string
+            pattern: ^[0-9a-f]{64}$
+          - type: 'null'
+          title: Publishercertsha256
+        displayName:
+          anyOf:
+          - type: string
+            maxLength: 80
+            minLength: 1
+            pattern: ^[^\x00-\x1f\x7f]+$
+          - type: 'null'
+          title: Displayname
+      additionalProperties: false
+      type: object
+      required:
+      - identityMode
+      - uploadEligibility
+      - candidateScore
+      - candidateReasons
+      - stableObservationCount
+      title: MeetingDetectionUnknownWindowsPublisherRollup
+    SendAllRequest:
+      properties:
+        template_key:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Template Key
+          default: graf-auto-v1
+        recipients:
+          anyOf:
+          - items:
+              type: string
+            type: array
+            maxItems: 50
+          - type: 'null'
+          title: Recipients
+        idempotency_key:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Idempotency Key
+      additionalProperties: false
+      type: object
+      required:
+      - idempotency_key
+      title: SendAllRequest

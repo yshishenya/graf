@@ -60,11 +60,11 @@ final class LocalCacheCleanupTests: XCTestCase {
         XCTAssertEqual(saved.serverTruth, item.serverTruth)
         XCTAssertNil(saved.serverTruth.finalizedAt)
         XCTAssertTrue(saved.retentionDecision.localArtifactsRetained)
-        XCTAssertTrue(DesktopUploadQueueService.canProjectLocalPlayback(
+        XCTAssertTrue(DesktopUploadQueueService.canProjectLocalAudioSave(
             item: saved,
             recordingsRootURL: recordingsRoot
         ))
-        XCTAssertTrue(DesktopUploadQueueService.canOpenLocalPlayback(
+        XCTAssertTrue(DesktopUploadQueueService.canExportLocalReviewAudio(
             item: saved,
             recordingsRootURL: recordingsRoot
         ))

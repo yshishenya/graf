@@ -9,6 +9,7 @@ REPO_ROOT=$(git -C "$MACOS_DIR" rev-parse --show-toplevel)
 VERSION=${GRAF_VERSION:-}
 APP_BUNDLE=${GRAF_UPDATE_APP_BUNDLE:-$MACOS_DIR/RecApp/.build/GRAF.app}
 PREVIOUS_APP_BUNDLE=${GRAF_PREVIOUS_APP_BUNDLE:-}
+PREVIOUS_APP_ARCHIVE=${GRAF_PREVIOUS_APP_ARCHIVE:-}
 RELEASE_NOTES=${GRAF_UPDATE_RELEASE_NOTES:-}
 DOWNLOAD_BASE_URL=${GRAF_UPDATE_DOWNLOAD_BASE_URL:-}
 REQUIRE_RELEASE_PROVENANCE=${GRAF_REQUIRE_RELEASE_PROVENANCE:-0}
@@ -196,6 +197,50 @@ if [ -n "${GRAF_RELEASE_INPUT_CONTEXT:-}" ]; then
 fi
 python3 "$ARTIFACTS" "$@" > "$IDENTITY_FILE"
 
+list_appcast_deltas() {
+  python3 - "$1" "$VERSION" <<'PY'
+import re
+import sys
+from pathlib import Path
+from urllib.parse import urlparse
+from xml.etree import ElementTree
+
+appcast_path, version = sys.argv[1:3]
+raw = Path(appcast_path).read_bytes()
+if b"\x00" in raw or b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+    raise SystemExit("forbidden XML construct in appcast")
+root = ElementTree.fromstring(raw)
+
+def local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+items = []
+for node in root.iter():
+    if local(node.tag) != "item":
+        continue
+    ver = next(((c.text or "").strip() for c in node if local(c.tag) == "version"), "")
+    if ver == version:
+        items.append(node)
+if len(items) != 1:
+    raise SystemExit(f"expected one item for {version}, got {len(items)}")
+deltas_nodes = [c for c in items[0] if local(c.tag) == "deltas"]
+if len(deltas_nodes) > 1:
+    raise SystemExit("multiple sparkle:deltas blocks")
+if not deltas_nodes:
+    raise SystemExit(0)
+name_re = re.compile(rf"GRAF-?{re.escape(version)}-[0-9]{{4}}\.[0-9]{{2}}\.[0-9]{{2}}\.[1-9][0-9]*\.delta")
+rows = []
+for enc in [c for c in deltas_nodes[0] if local(c.tag) == "enclosure"]:
+    name = urlparse(enc.attrib.get("url", "")).path.rsplit("/", 1)[-1]
+    sig = next((v for k, v in enc.attrib.items() if local(k) == "edSignature"), "")
+    if not name_re.fullmatch(name) or not sig or sig.startswith("-") or any(c.isspace() for c in name + sig):
+        raise SystemExit(f"invalid delta entry: {name}")
+    rows.append((name, sig))
+for name, sig in sorted(rows):
+    print(f"{name}\t{sig}")
+PY
+}
+
 verify_prepared_update() {
   prepared_dir=$1
   archive_path="$prepared_dir/GRAF-$VERSION.zip"
@@ -206,6 +251,16 @@ verify_prepared_update() {
     "$appcast_path")
   "$SIGN_UPDATE" --verify --account "$RELEASE_SIGNING_SIGNER_ACCOUNT" "$appcast_path" >/dev/null 2>&1 || fail "appcast signature verification failed"
   "$SIGN_UPDATE" --verify --account "$RELEASE_SIGNING_SIGNER_ACCOUNT" "$archive_path" "$appcast_signature" >/dev/null 2>&1 || fail "archive signature verification failed"
+  delta_rows=$(list_appcast_deltas "$appcast_path") || fail "could not inspect appcast delta entries"
+  if [ -n "$delta_rows" ]; then
+    printf '%s\n' "$delta_rows" | while IFS='	' read -r delta_name delta_signature; do
+      [ -n "$delta_name" ] || continue
+      delta_path="$prepared_dir/$delta_name"
+      [ -f "$delta_path" ] && [ ! -L "$delta_path" ] || fail "staged delta file is missing: $delta_name"
+      "$SIGN_UPDATE" --verify --account "$RELEASE_SIGNING_SIGNER_ACCOUNT" "$delta_path" "$delta_signature" </dev/null >/dev/null 2>&1 ||
+        fail "delta signature verification failed: $delta_name"
+    done
+  fi
 }
 
 if [ -e "$OUTPUT_DIR/GRAF-$VERSION.zip" ]; then
@@ -251,20 +306,74 @@ APPCAST_PATH="$WORK_DIR/graf-appcast.xml"
 ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "$ARCHIVE_PATH"
 cp "$RELEASE_NOTES" "$NOTES_PATH"
 
+MAXIMUM_DELTAS=0
+COPIED_PREVIOUS_ARCHIVE=
+HAD_OLD_UPDATES=0
+[ ! -d "$WORK_DIR/old_updates" ] || HAD_OLD_UPDATES=1
+if [ -n "$PREVIOUS_APP_ARCHIVE" ]; then
+  [ -f "$PREVIOUS_APP_ARCHIVE" ] && [ ! -L "$PREVIOUS_APP_ARCHIVE" ] ||
+    fail "GRAF_PREVIOUS_APP_ARCHIVE must be a regular file"
+  PREVIOUS_BUNDLE_VERSION=$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$PREVIOUS_APP_BUNDLE/Contents/Info.plist" 2>/dev/null || true)
+  assert_calver "$PREVIOUS_BUNDLE_VERSION" "GRAF_PREVIOUS_APP_BUNDLE version"
+  version_is_greater "$VERSION" "$PREVIOUS_BUNDLE_VERSION" ||
+    fail "GRAF_PREVIOUS_APP_ARCHIVE version must precede GRAF_VERSION"
+  PREVIOUS_ARCHIVE_VERSION=$(unzip -p "$PREVIOUS_APP_ARCHIVE" GRAF.app/Contents/Info.plist 2>/dev/null |
+    /usr/bin/plutil -extract CFBundleVersion raw -o - - 2>/dev/null || true)
+  [ "$PREVIOUS_ARCHIVE_VERSION" = "$PREVIOUS_BUNDLE_VERSION" ] ||
+    fail "GRAF_PREVIOUS_APP_ARCHIVE version differs from GRAF_PREVIOUS_APP_BUNDLE"
+  PREV_INFO_SHA=$(unzip -p "$PREVIOUS_APP_ARCHIVE" GRAF.app/Contents/Info.plist 2>/dev/null | shasum -a 256 | awk '{print $1}')
+  PREV_EXEC_SHA=$(unzip -p "$PREVIOUS_APP_ARCHIVE" GRAF.app/Contents/MacOS/GRAF 2>/dev/null | shasum -a 256 | awk '{print $1}')
+  PREV_RES_SHA=$(unzip -p "$PREVIOUS_APP_ARCHIVE" GRAF.app/Contents/_CodeSignature/CodeResources 2>/dev/null | shasum -a 256 | awk '{print $1}')
+  [ "$PREV_INFO_SHA" = "$(shasum -a 256 "$PREVIOUS_APP_BUNDLE/Contents/Info.plist" | awk '{print $1}')" ] ||
+    fail "GRAF_PREVIOUS_APP_ARCHIVE Info.plist differs from GRAF_PREVIOUS_APP_BUNDLE"
+  [ "$PREV_EXEC_SHA" = "$(shasum -a 256 "$PREVIOUS_APP_BUNDLE/Contents/MacOS/GRAF" | awk '{print $1}')" ] ||
+    fail "GRAF_PREVIOUS_APP_ARCHIVE executable differs from GRAF_PREVIOUS_APP_BUNDLE"
+  [ "$PREV_RES_SHA" = "$(shasum -a 256 "$PREVIOUS_APP_BUNDLE/Contents/_CodeSignature/CodeResources" | awk '{print $1}')" ] ||
+    fail "GRAF_PREVIOUS_APP_ARCHIVE code resources differ from GRAF_PREVIOUS_APP_BUNDLE"
+  PREVIOUS_ARCHIVE_STAGED="$WORK_DIR/GRAF-$PREVIOUS_BUNDLE_VERSION.zip"
+  if [ ! -e "$PREVIOUS_ARCHIVE_STAGED" ]; then
+    cp "$PREVIOUS_APP_ARCHIVE" "$PREVIOUS_ARCHIVE_STAGED"
+    COPIED_PREVIOUS_ARCHIVE="$PREVIOUS_ARCHIVE_STAGED"
+  else
+    cmp -s "$PREVIOUS_APP_ARCHIVE" "$PREVIOUS_ARCHIVE_STAGED" ||
+      fail "existing staged predecessor archive differs from GRAF_PREVIOUS_APP_ARCHIVE"
+  fi
+  MAXIMUM_DELTAS=3
+fi
+
 "$GENERATE_APPCAST" \
   --account "$RELEASE_SIGNING_SIGNER_ACCOUNT" \
   --download-url-prefix "$DOWNLOAD_BASE_URL/" \
   --embed-release-notes \
   --versions "$VERSION" \
-  --maximum-deltas 0 \
+  --maximum-deltas "$MAXIMUM_DELTAS" \
   --maximum-versions 3 \
   -o "$APPCAST_PATH" \
   "$WORK_DIR" >/dev/null 2>&1 || fail "could not generate the signed appcast"
 
+if [ -n "$COPIED_PREVIOUS_ARCHIVE" ]; then
+  rm -f "$COPIED_PREVIOUS_ARCHIVE"
+fi
+if [ "$HAD_OLD_UPDATES" = 0 ] && [ -d "$WORK_DIR/old_updates" ]; then
+  rm -rf "$WORK_DIR/old_updates"
+fi
+
 verify_prepared_update "$WORK_DIR"
+DELTA_COUNT=0
+DELTA_ROWS=$(list_appcast_deltas "$APPCAST_PATH") || fail "could not inspect appcast delta entries"
+DELTA_NAMES=$(printf '%s\n' "$DELTA_ROWS" | awk -F '\t' 'NF >= 1 { print $1 }')
+if [ -n "$DELTA_NAMES" ]; then
+  DELTA_COUNT=$(printf '%s\n' "$DELTA_NAMES" | grep -c . || true)
+fi
 (
   cd "$WORK_DIR"
-  shasum -a 256 "$ARCHIVE_NAME" graf-appcast.xml > "GRAF-$VERSION.sha256"
+  set -- "$ARCHIVE_NAME" graf-appcast.xml
+  if [ -n "$DELTA_NAMES" ]; then
+    for delta_name in $DELTA_NAMES; do
+      set -- "$@" "$delta_name"
+    done
+  fi
+  shasum -a 256 "$@" > "GRAF-$VERSION.sha256"
 )
 if [ "$REQUIRE_RELEASE_PROVENANCE" = 1 ]; then
   cp "$RELEASE_SIGNING_KEYCHAIN_ATTESTATION" "$WORK_DIR/GRAF-$VERSION-signing-attestation.json"
@@ -293,4 +402,4 @@ rmdir "$LOCK_DIR" 2>/dev/null || fail "could not release the staging lock"
 trap - EXIT HUP INT TERM
 
 ARCHIVE_LENGTH=$(stat -f '%z' "$OUTPUT_DIR/$ARCHIVE_NAME")
-echo "app-update artifacts staged: version=$VERSION archive=$ARCHIVE_NAME bytes=$ARCHIVE_LENGTH appcast=graf-appcast.xml key_id=$RELEASE_SIGNING_KEY_ID signer=$RELEASE_SIGNING_SIGNER_MODE custody=$RELEASE_SIGNING_CUSTODY_STATE output=$OUTPUT_DIR published=no"
+echo "app-update artifacts staged: version=$VERSION archive=$ARCHIVE_NAME bytes=$ARCHIVE_LENGTH deltas=$DELTA_COUNT appcast=graf-appcast.xml key_id=$RELEASE_SIGNING_KEY_ID signer=$RELEASE_SIGNING_SIGNER_MODE custody=$RELEASE_SIGNING_CUSTODY_STATE output=$OUTPUT_DIR published=no"

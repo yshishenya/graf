@@ -234,7 +234,8 @@ def test_meeting_home_renders_authoritative_calendar_upcoming_projection() -> No
     )
 
     assert 'aria-label="Ближайшие встречи"' in page
-    assert "Из выбранных календарей" in page
+    assert 'calendar-home-upcoming__title">Ближайшие' in page
+    assert 'aria-label="Настроить календарь"' in page
     assert snapshot.title in page
     assert f"/api/v1/calendar/events/{snapshot.id}/open" in page
     assert ">Подключиться</a>" in page

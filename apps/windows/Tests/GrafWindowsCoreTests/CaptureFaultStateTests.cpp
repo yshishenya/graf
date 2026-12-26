@@ -90,6 +90,18 @@ struct CaptureSessionTestPeer {
     static std::optional<std::uint64_t> privacyEpoch(const WasapiCaptureWorker& worker) {
         return worker.capturePrivacyEpoch();
     }
+    static void bindPrivacyEpoch(WasapiCaptureWorker& worker, const std::atomic<std::uint64_t>* epoch) noexcept {
+        worker.microphonePrivacyEpoch_ = epoch;
+    }
+    static void prepareForStreamReopen(WasapiCaptureWorker& worker) noexcept {
+        worker.prepareForStreamReopen();
+    }
+    static auto resumeMicrophone(
+        WasapiCaptureWorker& worker,
+        const std::function<bool(const WasapiCaptureWorker::ResumeReceipt&, std::chrono::steady_clock::time_point)>& apply
+    ) {
+        return worker.resumeMicrophone(apply);
+    }
     static void privacyEpoch(WindowsCaptureSessionController& controller, std::uint64_t epoch) {
         std::lock_guard<std::mutex> lock(controller.dispatchMutex_);
         controller.microphonePrivacyEpoch_.store(epoch, std::memory_order_release);
@@ -2677,5 +2689,127 @@ int main(int argc, char** argv) {
     assert(throwing.stop().reason == ReasonCode::finalizationFailed);
     assert(CaptureSessionTestPeer::stopped(throwing));
     assert(throwing.stop().status == TransitionStatus::idempotent);
+
+    // Transient clock discontinuity under allowRouteRecovery resets ClockMapper/AudioNormalizer
+    // cleanly, bumps routeGeneration, and marks the next emitted batch as discontinuity = true.
+    {
+        CaptureWorkerConfig recoveryConfig;
+        recoveryConfig.allowRouteRecovery = true;
+        WasapiCaptureWorker worker({"recovery-worker", "Synthetic", WasapiDataFlow::capture,
+                                    48'000, 1, true, true, 1}, false, recoveryConfig);
+        std::vector<AudioBatch> emitted;
+        CaptureSessionTestPeer::device(worker, [&](const auto&, auto&, const auto&) {
+            ClockMapper clock;
+            AudioNormalizer normalizer;
+            const std::vector<float> pcm1(480, 0.25F);
+            const std::vector<float> pcm2(480, 0.125F);
+            assert(CaptureSessionTestPeer::packet(worker, clock, normalizer,
+                {100'000, 0, 48'000, 0, 480, 480, 48'000}, pcm1.data(),
+                [](std::uint32_t) { return CaptureReleaseResult{true, 0}; }));
+            // Inject non-monotonic audioClockPosition to trigger route recovery reset.
+            assert(CaptureSessionTestPeer::packet(worker, clock, normalizer,
+                {200'000, 480, 48'000, 0, 480, 100, 48'000}, pcm1.data(),
+                [](std::uint32_t) { return CaptureReleaseResult{true, 0}; }));
+            assert(CaptureSessionTestPeer::packet(worker, clock, normalizer,
+                {300'000, 0, 48'000, 0, 480, 480, 48'000}, pcm2.data(),
+                [](std::uint32_t) { return CaptureReleaseResult{true, 0}; }));
+        });
+        assert(worker.start([&](AudioBatch b) { emitted.push_back(std::move(b)); return true; }) == CaptureWorkerError::none);
+        waitUntil([&] { return worker.finished(); });
+        assert(worker.lastError() == CaptureWorkerError::none);
+        assert(emitted.size() == 2);
+        assert(emitted[0].routeGeneration == 1 && !emitted[0].discontinuity);
+        assert(emitted[1].routeGeneration == 2 && emitted[1].discontinuity);
+    }
+
+    // Reopening a microphone stream after a prior pause/resume cycle must clear the
+    // old stream's resumeFrame boundary so deviceFrames=0 on the new stream is not suppressed,
+    // while keeping microphonePrivacyEpoch intact (paused stays suppressed, active stays unmuted).
+    {
+        std::atomic<std::uint64_t> privacyEpoch{0};
+        CaptureWorkerConfig reopenConfig;
+        reopenConfig.allowRouteRecovery = true;
+        reopenConfig.followDefaultDevice = true;
+        WasapiCaptureWorker worker({"reopen-worker", "Synthetic", WasapiDataFlow::capture,
+                                    48'000, 1, true, true, 1}, false, reopenConfig);
+        CaptureSessionTestPeer::bindPrivacyEpoch(worker, &privacyEpoch);
+        std::vector<AudioBatch> emitted;
+        std::atomic<bool> readyToResume{false};
+        std::atomic<bool> resumed{false};
+        CaptureSessionTestPeer::device(worker, [&](const auto&, auto&, const auto&) {
+            ClockMapper clock;
+            AudioNormalizer normalizer;
+            const std::vector<float> pcm(480, 0.25F);
+            // Stream 1 advances to deviceFrames = 480_000 (10s) and pauses (epoch 1).
+            assert(CaptureSessionTestPeer::packetWithEpoch(worker, clock, normalizer,
+                {100'000, 480'000, 48'000, 0, 480, 480'000, 48'000}, pcm.data(),
+                [](std::uint32_t) { return CaptureReleaseResult{true, 0}; }, 0));
+            privacyEpoch.store(1, std::memory_order_release);
+            assert(CaptureSessionTestPeer::packetWithEpoch(worker, clock, normalizer,
+                {200'000, 480'480, 48'000, 0, 480, 480'480, 48'000}, pcm.data(),
+                [](std::uint32_t) { return CaptureReleaseResult{true, 0}; }, 1));
+            readyToResume.store(true, std::memory_order_release);
+
+            while (!resumed.load(std::memory_order_acquire)) {
+                CaptureSessionTestPeer::serviceResume(worker, [] {
+                    CaptureSessionTestPeer::ResumeSample sample;
+                    sample.result = 0;
+                    sample.frequency = 48'000;
+                    sample.sampleRate = 48'000;
+                    sample.position = 480'960;
+                    sample.qpcFrequency = 10'000'000;
+                    sample.before100ns = 1'000'000;
+                    sample.paired100ns = 2'000'000;
+                    sample.after100ns = 2'000'000;
+                    sample.wall = std::chrono::system_clock::now();
+                    sample.steady = std::chrono::steady_clock::now();
+                    return sample;
+                });
+                std::this_thread::yield();
+            }
+
+            // In-stream clock recovery while staying on the same open stream must preserve
+            // the accepted resumeFrame frontier on unread packets queued before resume.
+            privacyEpoch.store(2, std::memory_order_release);
+            // Trigger one in-stream clock recovery reset without reopening the stream.
+            assert(CaptureSessionTestPeer::packetWithEpoch(worker, clock, normalizer,
+                {250'000, 480'480, 48'000, 0, 480, 0, 48'000, -1}, pcm.data(),
+                [](std::uint32_t) { return CaptureReleaseResult{true, 0}; }, 2));
+            // Unread packet still on the same stream (< 480'961) must keep prefix suppression.
+            assert(CaptureSessionTestPeer::packetWithEpoch(worker, clock, normalizer,
+                {275'000, 480'480, 48'000, 0, 480, 480'960, 48'000}, pcm.data(),
+                [](std::uint32_t) { return CaptureReleaseResult{true, 0}; }, 2));
+
+            // Simulate default microphone disconnect & reopen onto a new stream starting at deviceFrames = 0.
+            CaptureSessionTestPeer::prepareForStreamReopen(worker);
+            clock = ClockMapper{};
+            normalizer = AudioNormalizer{};
+            assert(CaptureSessionTestPeer::packetWithEpoch(worker, clock, normalizer,
+                {300'000, 0, 48'000, 0, 480, 0, 48'000}, pcm.data(),
+                [](std::uint32_t) { return CaptureReleaseResult{true, 0}; },
+                privacyEpoch.load(std::memory_order_acquire)));
+        });
+        assert(worker.start([&](AudioBatch b) { emitted.push_back(std::move(b)); return true; }) == CaptureWorkerError::none);
+        waitUntil([&] { return readyToResume.load(std::memory_order_acquire); });
+        auto receipt = CaptureSessionTestPeer::resumeMicrophone(worker, [&](const auto&, auto) {
+            privacyEpoch.store(2, std::memory_order_release);
+            return true;
+        });
+        assert(receipt.has_value());
+        resumed.store(true, std::memory_order_release);
+        waitUntil([&] { return worker.finished(); });
+        assert(worker.lastError() == CaptureWorkerError::none);
+        assert(emitted.size() == 4);
+        const auto& postClockReset = emitted[2];
+        assert(postClockReset.routeGeneration == 2 && postClockReset.discontinuity);
+        assert(!postClockReset.microphoneSuppressed);
+        assert(postClockReset.samples.size() == 480 &&
+               std::all_of(postClockReset.samples.begin(), postClockReset.samples.end(),
+                           [](float v) { return v == 0.0F; }));
+        const auto& postReopen = emitted.back();
+        assert(postReopen.routeGeneration == 3 && postReopen.discontinuity);
+        assert(!postReopen.microphoneSuppressed);
+        assert(postReopen.samples.size() == 480 && postReopen.samples[0] == 0.25F);
+    }
     return 0;
 }

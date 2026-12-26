@@ -67,6 +67,100 @@
         <p class="admin-empty">Пока нет кандидатов ВКС.</p>
       {% endif %}
     </article>
+    {% if view.meeting_detection.is_global_operator %}
+      <article class="admin-panel admin-panel--wide">
+        <h2>Глобальные кандидаты (все клиенты)</h2>
+        <p class="admin-hint">Одобренные сервисы попадают в общий список и автоматически прилетают на macOS и Windows по ETag без выпуска новой сборки.</p>
+        {% if view.meeting_detection.global_candidates %}
+          <table class="admin-table">
+            <caption class="sr-only">Глобальные кандидаты сервисов ВКС</caption>
+            <thead>
+              <tr>
+                <th scope="col">Тип</th>
+                <th scope="col">Название / ключ</th>
+                <th scope="col">Установок / пространств</th>
+                <th scope="col">Оценка / вручную / запомнили</th>
+                <th scope="col">Состояние</th>
+                <th scope="col">Действия</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for item in view.meeting_detection.global_candidates %}
+                <tr>
+                  <td>{{ admin_label("candidate_kind", item.candidate_kind) }} ({{ item.platform }})</td>
+                  <td>
+                    <strong>{{ item.display_name }}</strong><br>
+                    <code>{{ item.candidate_key }}</code>
+                    {% if item.signing_team_id %}<br><span class="admin-hint">{{ item.signing_team_id }}</span>{% endif %}
+                  </td>
+                  <td>{{ item.reporting_installation_count }} / {{ item.reporting_workspace_count }}</td>
+                  <td>{{ item.max_candidate_score }} / {{ item.manual_record_nearby_count }} / {{ item.user_remembered_count }}</td>
+                  <td>{{ admin_label("candidate_state", item.state) }}{% if item.promoted_target_id %}<br><code>{{ item.promoted_target_id }}</code>{% endif %}</td>
+                  <td>
+                    <div class="admin-row-actions">
+                      <form class="admin-stacked-form" method="post" action="/admin/meeting-detection/global/{{ item.candidate_id }}/promote">
+                        <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
+                        {% if item.candidate_kind != "unknown_browser_domain" %}
+                          <label class="admin-checkbox admin-checkbox--inline">
+                            <input type="checkbox" name="enable_prompt" value="true">
+                            Включить подсказку
+                          </label>
+                        {% endif %}
+                        <button type="submit">Опубликовать для всех</button>
+                      </form>
+                      {% if view.meeting_detection.global_targets %}
+                        <form class="admin-stacked-form" method="post" action="/admin/meeting-detection/global/{{ item.candidate_id }}/merge">
+                          <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
+                          <select name="target_id" aria-label="Существующий сервис для объединения">
+                            {% for target in view.meeting_detection.global_targets %}
+                              <option value="{{ target.id }}">{{ target.display_name }} ({{ target.platform }})</option>
+                            {% endfor %}
+                          </select>
+                          <button type="submit">Объединить</button>
+                        </form>
+                      {% endif %}
+                      <form class="admin-stacked-form" method="post" action="/admin/meeting-detection/global/{{ item.candidate_id }}/non-target">
+                        <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
+                        <button type="submit" class="admin-button--danger">Не ВКС (глобально)</button>
+                      </form>
+                    </div>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% else %}
+          <p class="admin-empty">Пока нет глобальных кандидатов от клиентов.</p>
+        {% endif %}
+      </article>
+      <article class="admin-panel admin-panel--wide">
+        <h2>Глобальные правила исключения</h2>
+        {% if view.meeting_detection.global_non_target_rules %}
+          <table class="admin-table">
+            <caption class="sr-only">Глобальные исключения с возможностью отмены</caption>
+            <thead><tr><th scope="col">Платформа</th><th scope="col">Тип</th><th scope="col">Значение</th><th scope="col">Статус</th><th scope="col">Действие</th></tr></thead>
+            <tbody>
+              {% for rule in view.meeting_detection.global_non_target_rules %}
+                <tr>
+                  <td>{{ rule.platform }}</td>
+                  <td>{{ rule.rule_kind }}</td>
+                  <td><code>{{ rule.rule_value }}</code></td>
+                  <td>{{ "Активно" if rule.active else "Отключено" }}</td>
+                  <td>
+                    <form method="post" action="/admin/meeting-detection/global-non-target/{{ rule.rule_id }}/toggle">
+                      <input type="hidden" name="{{ csrf_field_name }}" value="{{ csrf_token }}">
+                      <button type="submit">{{ "Вернуть в список" if rule.active else "Снова исключить" }}</button>
+                    </form>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% else %}
+          <p class="admin-empty">Пока нет глобальных правил исключения.</p>
+        {% endif %}
+      </article>
+    {% endif %}
     <article class="admin-panel admin-panel--wide">
       <h2>Состояние известных программ</h2>
       {% if view.meeting_detection.target_health %}

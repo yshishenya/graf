@@ -140,8 +140,8 @@ def test_protocol_guide_counts_visits_and_preserves_campaign_without_optional_tr
 
 
 def test_guide_schema_matches_visible_article_and_navigation():
-    paths = {PATH: ("2026-11-01", "1 ноября 2026"),
-             "/guides/rasshifrovka-zapisi-zoom": ("2026-10-27", "27 октября 2026")}
+    paths = {PATH: ("2026-11-01", "1 ноября 2026", "2026-10-01", "1 октября 2026"),
+             "/guides/rasshifrovka-zapisi-zoom": ("2026-10-27", "27 октября 2026", "2026-10-10", "10 октября 2026")}
     with TestClient(create_app(Settings(public_base_url="https://rec.2brain.pro"))) as client:
         sitemap = client.get("/sitemap.xml", headers={"host": "wrong.example"})
         entries = ElementTree.fromstring(sitemap.text).findall("{*}url")
@@ -150,8 +150,9 @@ def test_guide_schema_matches_visible_article_and_navigation():
             for entry in entries
             if entry.find("{*}lastmod") is not None
         }
-        assert dates == {"https://rec.2brain.pro" + path: modified for path, (modified, _) in paths.items()}
-        for path, (modified, visible_date) in paths.items():
+        for path, (modified, *_) in paths.items():
+            assert dates["https://rec.2brain.pro" + path] == modified
+        for path, (modified, visible_date, published, visible_published) in paths.items():
             response = client.get(
                 path + "?utm_source=example&token=synthetic-secret",
                 headers={"host": "wrong.example"},
@@ -170,11 +171,13 @@ def test_guide_schema_matches_visible_article_and_navigation():
                 "@type": "Article", "headline": headline,
                 "mainEntityOfPage": "https://rec.2brain.pro" + path,
                 "inLanguage": "ru",
+                "datePublished": published,
                 "dateModified": modified,
                 "author": {"@type": "Organization", "name": "Редакция GRAF"},
             }
             visible_html = re.sub(r"<script[^>]*>.*?</script>", "", html, flags=re.S)
-            assert re.findall(r'<time datetime="([^"]+)">([^<]+)</time>', visible_html) == [(modified, visible_date)]
+            assert re.findall(r'<time datetime="([^"]+)">([^<]+)</time>', visible_html) == [
+                (published, visible_published), (modified, visible_date)]
             assert "редакция graf" in visible_html.casefold() and 'href="/guides"' in visible_html
             assert breadcrumbs == {
                 "@type": "BreadcrumbList",

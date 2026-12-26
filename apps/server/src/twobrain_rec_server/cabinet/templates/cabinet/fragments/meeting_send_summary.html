@@ -1,0 +1,41 @@
+{% import "cabinet/components/icons.html" as icons %}
+<dialog class="share-dialog summary-send-dialog" id="meeting-send-dialog" aria-labelledby="send-dialog-title-{{ meeting_id }}" aria-describedby="send-dialog-status-{{ meeting_id }}" data-summary-send-dialog data-meeting-id="{{ meeting_id }}" data-share-workspace-id="{{ share_workspace_id|default('', true) }}">
+  <section class="summary-send-dialog__surface">
+    <header class="summary-send-dialog__heading">
+      <h2 class="summary-send-dialog__title" id="send-dialog-title-{{ meeting_id }}" tabindex="-1" data-summary-send-title>Отправить итоги</h2>
+      <button type="button" class="icon-button" aria-label="Закрыть" data-summary-send-close>{{ icons.icon("x") }}</button>
+    </header>
+    <div class="summary-send-dialog__editor" data-summary-share-editor>
+      <p class="summary-send-document"><span data-summary-share-format>{{ current_summary_format|default('Выбранные итоги', true) }}</span><button type="button" class="button quiet" data-summary-share-preview>Посмотреть</button></p>
+      <div class="summary-share-preview" data-summary-share-preview-content hidden tabindex="-1" aria-label="Итоги для получателя"></div>
+      <form class="summary-send-form" data-summary-share-email-form>
+        <section class="summary-send-attendees" data-summary-send-attendees-block hidden aria-labelledby="send-attendees-title-{{ meeting_id }}">
+          <h3 class="summary-send-section-title" id="send-attendees-title-{{ meeting_id }}">Участники из календаря</h3>
+          <div class="summary-send-attendee-list" data-summary-send-attendees></div>
+        </section>
+        <div class="summary-send-input-group">
+          <label for="share-recipient-{{ meeting_id }}">Кому отправить</label>
+          <div class="share-recipient-row">
+            <input id="share-recipient-{{ meeting_id }}" name="recipient_query" type="text" placeholder="Email или имя…" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="share-recipient-results-{{ meeting_id }}" data-share-recipient-input>
+            <button type="button" class="button quiet" data-summary-share-add>Добавить</button>
+          </div>
+          <div id="share-recipient-results-{{ meeting_id }}" class="share-recipient-results" role="listbox" aria-label="Найденные люди" data-share-recipient-results hidden></div>
+        </div>
+        <ul class="summary-share-recipients" aria-label="Получатели" data-summary-share-recipients></ul>
+        <p class="muted summary-send-privacy">Получатели увидят только итоги. Запись и расшифровка останутся закрыты.</p>
+        <button type="submit" class="button primary summary-send-primary" data-summary-share-send>Отправить</button>
+      </form>
+    </div>
+    <section class="summary-send-result" data-summary-share-result hidden>
+      <h3 data-summary-share-result-title></h3>
+      <ul class="summary-share-recipients" data-summary-share-result-recipients></ul>
+      <p data-summary-share-result-copy></p>
+      <div class="summary-share-actions">
+        <button type="button" class="button quiet" data-summary-share-check>Проверить</button>
+        <button type="button" class="button quiet" data-summary-share-cancel hidden>Отменить отправку</button>
+        <button type="button" class="button primary" data-summary-share-done>Готово</button>
+      </div>
+    </section>
+    <p class="share-dialog__status" id="send-dialog-status-{{ meeting_id }}" role="status" aria-live="polite" aria-atomic="true" data-share-status></p>
+  </section>
+</dialog>

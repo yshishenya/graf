@@ -2622,6 +2622,7 @@ async def _prepare_attempt(
             meeting_id=job.meeting_id,
             media_revision_id=job.media_revision_id,
             attempt_id=attempt_id,
+            file_stem=meeting.canonical_file_stem,
         ),
         derivation_kind=(
             DerivationKind.UPLOADED_CANDIDATE.value

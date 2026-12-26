@@ -94,7 +94,7 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
       assert.equal(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,'Panel must not overflow horizontally');
       assert.equal(await page.locator('[data-sharing-block="access"] h3').textContent(),'Кто видит');
       assert.equal(await page.locator('[data-sharing-block="link"] h3').textContent(),'Ссылка');
-      assert.equal(await page.locator('[role=tablist], [role=tab], .sharing-options').count(),0,'No tabs or advanced-settings disclosure remain');
+      assert.equal(await page.locator('[role=tablist], [role=tab], .sharing-options, [data-sharing-send], [data-summary-autosend-controls]').count(),0,'No tabs, advanced-settings, email blast or auto-send rules remain in Share');
       assert.equal(await page.locator('[data-sharing-invite-role]').isVisible(),true);
       assert.equal(await page.locator('[data-sharing-invite-role]').inputValue(),'viewer');
       assert.equal(await page.locator('[data-sharing-audience-description]').isVisible(),true);
@@ -451,11 +451,6 @@ const assets = path.join(__dirname, '../../src/twobrain_rec_server/cabinet/stati
         assert.equal(await panel.evaluate(el=>el.open),true,'Real mouse click on GRAFConfirm must not dismiss parent sharing dialog');
         await page.evaluate(()=>{window.__grafConfirmManual=false;});
       }
-      await page.getByText('Отправить итоги по почте',{exact:true}).click();
-      await page.locator('[data-share-recipient-input]').fill('recipient@example.test');
-      await page.locator('[data-summary-share-send]').click();
-      await page.locator('[data-summary-share-result-title]').getByText('Итоги отправлены',{exact:true}).waitFor();
-      assert.equal(await page.locator('[data-summary-share-copy]').isVisible(),false,'Pinned copy must be hidden while showing the delivery result');
       assert.deepEqual(errors,[],'Placement observers and interactions must not report browser errors');
       await page.close();
     }

@@ -24,13 +24,22 @@ def test_home_site_name_matches_visible_brand_and_configured_canonical():
         response = client.get("/?utm_source=example", headers={"host": "untrusted.example"})
     data = jsonld(response.text)
     site = [item for item in data if item.get("@type") == "WebSite"]
-    assert site == [{"@context": "https://schema.org", "@type": "WebSite", "name": "GRAF", "url": BASE + "/"}]
-    assert {item["@type"] for item in data} == {"WebSite", "SoftwareApplication", "FAQPage"}
+    assert site == [
+        {"@context": "https://schema.org", "@type": "WebSite", "name": "GRAF", "alternateName": "ГРАФ", "url": BASE + "/"}
+    ]
+    organization = next(item for item in data if item["@type"] == "Organization")
+    assert organization["alternateName"] == "ГРАФ"
+    assert organization["url"] == BASE + "/"
+    assert re.fullmatch(re.escape(BASE) + r"/static/public/graf-app-icon-dark-512\.png\?v=[0-9a-f]+", organization["logo"])
+    assert {item["@type"] for item in data} == {"WebSite", "Organization", "SoftwareApplication", "FAQPage"}
     assert 'property="og:site_name" content="GRAF"' in response.text
 
 
-@pytest.mark.parametrize("path", [GUIDE_PATH, QUALITY_GUIDE_PATH])
-def test_guide_schema_matches_visible_article_and_has_no_executable_scripts(path):
+@pytest.mark.parametrize(
+    "path,published,modified",
+    [(GUIDE_PATH, "2026-09-30", "2026-10-10"), (QUALITY_GUIDE_PATH, "2026-10-02", "2026-10-02")],
+)
+def test_guide_schema_matches_visible_article_and_has_no_executable_scripts(path, published, modified):
     with TestClient(create_app(Settings(public_base_url=BASE))) as client:
         response = client.get(path + "?token=synthetic-secret", headers={"host": "untrusted.example"})
     assert response.status_code == 200
@@ -44,8 +53,12 @@ def test_guide_schema_matches_visible_article_and_has_no_executable_scripts(path
         "headline": heading,
         "mainEntityOfPage": BASE + path,
         "inLanguage": "ru",
+        "datePublished": published,
+        "dateModified": modified,
         "author": {"@type": "Organization", "name": "Редакция GRAF"},
     }
+    # Every date in the markup is also shown to the reader.
+    assert set(re.findall(r'<time datetime="([^"]+)">', response.text)) == {published, modified}
     assert "редакция graf" in response.text.lower()
     assert breadcrumbs == {
         "@type": "BreadcrumbList",

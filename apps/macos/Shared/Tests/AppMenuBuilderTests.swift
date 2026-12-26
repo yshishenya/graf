@@ -44,10 +44,11 @@ final class AppMenuBuilderTests: XCTestCase {
         XCTAssertEqual(start.keyEquivalentModifierMask, [.command, .shift])
         XCTAssertEqual(start.action, #selector(AppLifecycleDelegate.startRecordingFromMenu(_:)))
 
+        // Сочетание микрофона задаётся только глобально (⌃⌥M или пользовательское)
+        // и подставляется в заголовок меню в validateMenuItem, чтобы не дублироваться с локальным ⌘⇧M.
         let microphone = items[2]
-        XCTAssertFalse(microphone.keyEquivalent.isEmpty, "Микрофон должен иметь видимое сочетание")
+        XCTAssertTrue(microphone.keyEquivalent.isEmpty, "У микрофона не должно быть локального дубля горячей клавиши")
         XCTAssertEqual(microphone.action, #selector(AppLifecycleDelegate.toggleMicrophoneFromMenu(_:)))
-        XCTAssertTrue(microphone.keyEquivalentModifierMask.contains(.command))
     }
 
     func testRecordingMenuSitsBetweenApplicationAndEditMenus() {

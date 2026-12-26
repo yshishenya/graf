@@ -35,6 +35,7 @@ services:
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS-127.0.0.1}
       TWOBRAIN_PUBLIC_BASE_URL: ${TWOBRAIN_PUBLIC_BASE_URL:-https://rec.2brain.pro}
       TWOBRAIN_WEB_RUNTIME_ENABLED: "true"
+      TWOBRAIN_AGENT_ACCESS_ENABLED: ${TWOBRAIN_AGENT_ACCESS_ENABLED:-false}
       TWOBRAIN_WEB_CSRF_SECRET_FILE: /run/secrets/twobrain_web_csrf_secret
       TWOBRAIN_DATABASE_URL: postgresql+asyncpg://twobrain_rec_app:__POSTGRES_PASSWORD__@rec-postgres:5432/twobrain_rec
       TWOBRAIN_POSTGRES_PASSWORD_FILE: /run/secrets/twobrain_postgres_password
@@ -134,6 +135,23 @@ services:
       TWOBRAIN_LANGFUSE_SECRET_KEY_FILE: /run/secrets/twobrain_langfuse_secret_key
       TWOBRAIN_LANGFUSE_ENVIRONMENT: production
       TWOBRAIN_LANGFUSE_RELEASE: ${TWOBRAIN_LANGFUSE_RELEASE:-}
+      # Настройки уведомлений в Telegram и доступа владельца к глобальному разбору кандидатов ВКС.
+      # Контейнер использует env_file=rec.production.env.example, поэтому значения из .env хоста
+      # нужно явно пробрасывать здесь.
+      # Путь внутри контейнера к файлу с токеном Telegram-бота; если пусто — уведомления отключены.
+      TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_BOT_TOKEN_FILE: ${TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_BOT_TOKEN_FILE:-}
+      # Идентификатор чата Telegram, куда отправлять уведомления о новых кандидатах ВКС.
+      TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_CHAT_ID: ${TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_CHAT_ID:-}
+      # Необязательный HTTP/HTTPS-прокси только для запросов к api.telegram.org (не затрагивает остальные интеграции).
+      TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_PROXY_URL: ${TWOBRAIN_MEETING_DETECTION_ALERT_TELEGRAM_PROXY_URL:-}
+      # Минимум разных установок GRAF для отправки уведомления о кандидате.
+      TWOBRAIN_MEETING_DETECTION_ALERT_MIN_INSTALLATIONS: ${TWOBRAIN_MEETING_DETECTION_ALERT_MIN_INSTALLATIONS:-2}
+      # Минимальная оценка похожести сигнала на встречу для отправки уведомления.
+      TWOBRAIN_MEETING_DETECTION_ALERT_MIN_SCORE: ${TWOBRAIN_MEETING_DETECTION_ALERT_MIN_SCORE:-6}
+      # Базовый HTTPS-адрес сайта GRAF для ссылки на админку в сообщении бота.
+      TWOBRAIN_MEETING_DETECTION_ADMIN_BASE_URL: ${TWOBRAIN_MEETING_DETECTION_ADMIN_BASE_URL:-}
+      # Список UUID владельцев (через запятую), которым открыт глобальный разбор кандидатов ВКС.
+      TWOBRAIN_MEETING_DETECTION_GLOBAL_OPERATOR_USER_IDS: ${TWOBRAIN_MEETING_DETECTION_GLOBAL_OPERATOR_USER_IDS:-}
     secrets:
       - source: twobrain_postgres_app_password
         target: twobrain_postgres_password
@@ -197,8 +215,13 @@ services:
         uid: "100"
         gid: "101"
         mode: 0440
+      - source: twobrain_meeting_detection_telegram_bot_token
+        target: twobrain_meeting_detection_telegram_bot_token
+        uid: "100"
+        gid: "101"
+        mode: 0440
     ports:
-      - "127.0.0.1:18081:8080"
+      - "127.0.0.1:${TWOBRAIN_API_HOST_PORT:-18081}:8080"
     volumes:
       - *storage-recovery-mount
       - ./runtime/public-downloads:/usr/local/lib/python3.13/site-packages/twobrain_rec_server/public/static/public/downloads:ro
@@ -996,7 +1019,7 @@ services:
         mc admin user add rec "$$TWOBRAIN_MINIO_MEDIA_ACCESS_KEY" "$$TWOBRAIN_MINIO_MEDIA_SECRET_KEY"
         mc admin policy attach rec twobrain-rec-strict-upload-protection --user "$$TWOBRAIN_MINIO_MEDIA_ACCESS_KEY" || exit 1
         cat >/tmp/rec-media-policy.json <<'JSON'
-        {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetBucketLocation"],"Resource":["arn:aws:s3:::twobrain-rec-ingest"]},{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::twobrain-rec-ingest/_system/readiness/ready","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/sessions/*/tracks/media/parts/*","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/sessions/*/tracks/microphone/parts/*","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/sessions/*/tracks/system/parts/*","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/sessions/*/tracks/playback/parts/*","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/artifacts/media-revisions/*/tracks/media","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/artifacts/media-revisions/*/tracks/microphone","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/artifacts/media-revisions/*/tracks/system","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/artifacts/media-revisions/*/tracks/playback"]},{"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:AbortMultipartUpload","s3:ListMultipartUploadParts"],"Resource":["arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/artifacts/playback-normalization/revisions/*/attempts/*/meeting-review.m4a"]}]}
+        {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetBucketLocation"],"Resource":["arn:aws:s3:::twobrain-rec-ingest"]},{"Effect":"Allow","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::twobrain-rec-ingest/_system/readiness/ready","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/sessions/*/tracks/media/parts/*","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/sessions/*/tracks/microphone/parts/*","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/sessions/*/tracks/system/parts/*","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/sessions/*/tracks/playback/parts/*","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/artifacts/media-revisions/*/tracks/media","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/artifacts/media-revisions/*/tracks/microphone","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/artifacts/media-revisions/*/tracks/system","arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/artifacts/media-revisions/*/tracks/playback"]},{"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:AbortMultipartUpload","s3:ListMultipartUploadParts"],"Resource":["arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/artifacts/playback-normalization/revisions/*/attempts/*/*.m4a"]}]}
         JSON
         mc admin policy create rec twobrain-rec-media /tmp/rec-media-policy.json
         mc admin policy attach rec twobrain-rec-media --user "$$TWOBRAIN_MINIO_MEDIA_ACCESS_KEY"
@@ -1092,3 +1115,5 @@ secrets:
     file: ${TWOBRAIN_LANGFUSE_PUBLIC_KEY_SECRET_FILE:-./secrets/twobrain_langfuse_public_key}
   twobrain_langfuse_secret_key:
     file: ${TWOBRAIN_LANGFUSE_SECRET_KEY_SECRET_FILE:-./secrets/twobrain_langfuse_secret_key}
+  twobrain_meeting_detection_telegram_bot_token:
+    file: ${TWOBRAIN_MEETING_DETECTION_TELEGRAM_BOT_TOKEN_SECRET_FILE:-./secret-placeholders/disabled_optional_provider_secret}

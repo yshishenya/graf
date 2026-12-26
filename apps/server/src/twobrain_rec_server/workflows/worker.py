@@ -820,20 +820,22 @@ async def run_billing_notification_reconciler(settings: Any) -> None:
                             if base_url and isinstance(action_path, str)
                             else None
                         )
-                        plain = (
-                            body
-                            if action_url is None
-                            else f"{body}\n\nОткрыть кабинет: {action_url}"
+                        from twobrain_rec_server.auth.email_templates import (
+                            render_brand_email,
+                            render_plain_email,
                         )
-                        html = (
-                            f"<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;"
-                            f'max-width:560px;line-height:1.5"><h1>{escape(title)}</h1><p>{escape(body)}</p>'
-                            + (
-                                f'<p><a href="{escape(action_url, quote=True)}">Открыть кабинет</a></p>'
-                                if action_url
-                                else ""
-                            )
-                            + "</div>"
+
+                        plain = render_plain_email(
+                            heading=title,
+                            lines=[body] if action_url is None else [body, "", f"Открыть кабинет: {action_url}"],
+                        )
+                        html = render_brand_email(
+                            heading=title,
+                            preheader=body[:140],
+                            eyebrow="Уведомление GRAF",
+                            intro_html=(escape(body),),
+                            cta_label="Открыть кабинет" if action_url else None,
+                            cta_url=action_url,
                         )
                         # Persist an uncertain result before POST: a crash must not
                         # replay mail that Postal may already have accepted.
@@ -2005,6 +2007,59 @@ async def run_processing_pipeline_activity(
                         "processing_status": import_result.status.value,
                     }
                 if single_step:
+                    if import_result.status == ProcessingStatus.POLLING:
+                        now = datetime.now(UTC)
+                        deadline_at = workflow.deadline_at
+                        if deadline_at is not None and deadline_at.tzinfo is None:
+                            deadline_at = deadline_at.replace(tzinfo=UTC)
+                        if deadline_at is not None and now >= deadline_at:
+                            workflow.retry_class = "retryable"
+                            workflow.next_attempt_at = None
+                            workflow.next_attempt_source = None
+                            await store.set_workflow_status(
+                                db,
+                                workflow,
+                                ProcessingStatus.FAILED_RETRYABLE,
+                                reason_code="processing_retry_deadline_exceeded",
+                                terminal=False,
+                            )
+                            return {
+                                "meeting_id": payload["meeting_id"],
+                                "processing_status": ProcessingStatus.FAILED_RETRYABLE.value,
+                                "reason_code": "processing_retry_deadline_exceeded",
+                            }
+                        provider_next_at = getattr(job, "provider_next_retry_at", None)
+                        if provider_next_at is not None and provider_next_at.tzinfo is None:
+                            provider_next_at = provider_next_at.replace(tzinfo=UTC)
+                        provider_retry_after = getattr(job, "retry_after_seconds", None)
+                        next_source: str | None = None
+                        if provider_next_at is not None and provider_next_at > now:
+                            raw_delay = int((provider_next_at - now).total_seconds())
+                            next_source = "provider_next_retry_at"
+                        elif provider_retry_after is not None:
+                            raw_delay = max(0, int(provider_retry_after or 0))
+                            next_source = "provider_retry_after"
+                        else:
+                            raw_delay = int(settings.processing_poll_interval_seconds)
+                        delay = max(5, min(raw_delay, 900))
+                        next_poll_at = now + timedelta(seconds=delay)
+                        if deadline_at is not None and next_poll_at > deadline_at:
+                            next_poll_at = deadline_at
+                            delay = max(1, int((deadline_at - now).total_seconds()))
+                        workflow.retry_class = "none"
+                        workflow.next_attempt_at = next_poll_at
+                        workflow.next_attempt_source = next_source
+                        await store.set_workflow_status(
+                            db,
+                            workflow,
+                            ProcessingStatus.POLLING,
+                            reason_code=None,
+                        )
+                        return {
+                            "meeting_id": payload["meeting_id"],
+                            "processing_status": ProcessingStatus.POLLING.value,
+                            "next_poll_seconds": str(delay),
+                        }
                     schedule = schedule_retry_with_settings(
                         settings,
                         respect_max_attempts=False,

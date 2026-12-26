@@ -61,6 +61,7 @@ class MeetingRecord:
     title: str | None
     title_source: str = "legacy_unknown"
     title_updated_at: datetime | None = None
+    canonical_file_stem: str | None = None
     create_request_fingerprint_sha256: str | None = None
     local_media_revision_id: str | None = None
     media_revision_id: UUID | None = None
@@ -186,6 +187,7 @@ class InMemoryIngestStore:
         duration_seconds: int,
         title: str | None,
         title_source: str,
+        canonical_file_stem: str | None = None,
         media_revision_source_kind: MediaRevisionSourceKind = MediaRevisionSourceKind.INITIAL_MIXED_RECORDING,
         retain_in_memory: bool = True,
     ) -> MeetingRecord:
@@ -206,6 +208,7 @@ class InMemoryIngestStore:
             title=title,
             title_source=title_source,
             title_updated_at=created_at if title is not None else None,
+            canonical_file_stem=canonical_file_stem,
             local_media_revision_id=normalize_initial_local_media_revision_id(
                 local_recording_id,
                 local_media_revision_id,
@@ -353,6 +356,7 @@ async def persist_meeting(db: AsyncSession | None, meeting: MeetingRecord, *, co
             title=meeting.title,
             title_source=meeting.title_source,
             title_updated_at=meeting.title_updated_at,
+            canonical_file_stem=meeting.canonical_file_stem,
             create_request_fingerprint_sha256=meeting.create_request_fingerprint_sha256,
             started_at=meeting.started_at,
             ended_at=meeting.ended_at,
@@ -513,6 +517,7 @@ async def load_meeting_record(
         title=model.title,
         title_source=model.title_source,
         title_updated_at=model.title_updated_at,
+        canonical_file_stem=model.canonical_file_stem,
         create_request_fingerprint_sha256=model.create_request_fingerprint_sha256,
         local_media_revision_id=(
             media_revision.local_media_revision_id

@@ -67,6 +67,7 @@ from twobrain_rec_server.meeting_detection.registry import (
     MeetingTargetRegistryError,
     publish_registry_draft,
 )
+from twobrain_rec_server.storage.file_naming import build_content_disposition
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -598,7 +599,7 @@ async def download_admin_meeting_artifact(
     )
     await db.commit()
     headers = {
-        "Content-Disposition": f'attachment; filename="{download.filename}"',
+        "Content-Disposition": build_content_disposition("attachment", download.filename),
         "Content-Length": str(download.byte_length),
     }
     if not isinstance(download.body, bytes):

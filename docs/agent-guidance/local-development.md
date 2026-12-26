@@ -163,7 +163,14 @@ development/test-only; production provider configuration remains mandatory.
 После прерывания `status` показывает `rollback_required`. Из чистого checkout
 целевого SHA выполните `infra/scripts/dev-harness.sh recover-schema`: до запуска
 новых writers он восстанавливает прежний стенд, после их допуска — только
-целевой стенд с новой схемой. Не запускайте старый harness или startup напрямую:
+целевой стенд с новой схемой. Если сам целевой образ после `writers_may_have_started`
+оказался дефектным, соберите исправленный кандидат с той же `migration_head`
+и неизменными stateful-образами через `build --sha <sha> --for-schema-recovery --live`,
+а затем выполните `recover-schema --target-manifest <path>` из его чистого checkout
+(прежний `target` сохраняется в `superseded_targets`). Если замена прервалась
+или новый `target` не прошёл smoke после обновления `schema-transition.json`,
+повторите обычный `recover-schema` (повтор того же `--target-manifest` будет
+отклонён, поскольку он уже стал текущим `target`). Не запускайте старый harness или startup напрямую:
 замороженные старые скрипты не знают нового журнала. Предыдущий checkout
 используется только как проверенный адаптер нового контроллера. Не удаляйте
 журнал или архивы вручную, не подменяйте observed revision и не делайте downgrade.

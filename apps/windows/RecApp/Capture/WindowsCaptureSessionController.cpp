@@ -48,16 +48,23 @@ ReasonCode WindowsCaptureSessionController::drainAbandonedCapture() noexcept {
 }
 
 void WindowsCaptureSessionController::setEndpoints(WasapiEndpointSnapshot render,
-                                                    WasapiEndpointSnapshot microphone, bool explicitlySelectedMicrophone) {
+                                                    WasapiEndpointSnapshot microphone, bool explicitlySelectedMicrophone,
+                                                    bool enableRouteRecovery) {
     // A second Record must not replace live workers before readiness rejects it.
     if (session_.state() != SessionState::idle) return;
-    renderWorker_ = std::make_unique<WasapiCaptureWorker>(std::move(render), true);
+    CaptureWorkerConfig renderConfig;
+    renderConfig.allowRouteRecovery = enableRouteRecovery;
+    renderConfig.followDefaultDevice = enableRouteRecovery;
+    renderWorker_ = std::make_unique<WasapiCaptureWorker>(std::move(render), true, renderConfig);
     systemAudioOnly_ = microphone.stableId.empty();
     if (systemAudioOnly_) {
         microphoneWorker_.reset();
         return;
     }
-    microphoneWorker_ = std::make_unique<WasapiCaptureWorker>(std::move(microphone), false);
+    CaptureWorkerConfig micConfig;
+    micConfig.allowRouteRecovery = enableRouteRecovery;
+    micConfig.followDefaultDevice = enableRouteRecovery && !explicitlySelectedMicrophone;
+    microphoneWorker_ = std::make_unique<WasapiCaptureWorker>(std::move(microphone), false, micConfig);
     microphoneWorker_->microphonePrivacyEpoch_ = &microphonePrivacyEpoch_;
     if (explicitlySelectedMicrophone) {
         const auto* worker = microphoneWorker_.get();

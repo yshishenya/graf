@@ -640,7 +640,7 @@ struct ProbeApp : ApplicationT<ProbeApp> {
           if (!m || m.state !== 'ready') return -1;
           return JSON.stringify(m).length > 65536 && m.rows.length === 300 && m.rows.every((r,i) => r.id === 'synthetic-protected-'+i &&
             r.title === 'Запись' && r.status === 'Ожидает отправки' &&
-            r.canOpen === true && r.canSend === true && r.canDelete === false &&
+            r.canSave === true && r.canSend === true && r.canDelete === false &&
             !Object.hasOwn(r,'durationSeconds') && !Object.hasOwn(r,'startedAt') && !Object.hasOwn(r,'progressPercent')) ? 1 : 0;
         })())JS" : phase == 2 ? LR"JS((() => {
           const m = window.__syntheticInventoryConsumer;

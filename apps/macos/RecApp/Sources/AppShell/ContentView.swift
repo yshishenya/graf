@@ -4,6 +4,7 @@ import Combine
 import Network
 import SwiftUI
 import TwoBrainRecShared
+import UniformTypeIdentifiers
 
 @MainActor
 struct ContentView: View {
@@ -70,6 +71,15 @@ struct ContentView: View {
     @State private var meetingDetectionRegistryRefreshInProgress = false
     @State private var meetingDetectionRegistryRefreshFollowUpRequested = false
     @State private var meetingDetectionDetector = MacOSMeetingActivityDetector()
+    @State private var meetingDetectionSignalFusion = MacOSMeetingSignalFusion()
+    @State private var meetingDetectionExtensionBridge = MacOSBrowserExtensionBridge()
+    @State private var activeMeetingDetectionProviderFamily: String?
+    @State private var activeMeetingDetectionTitle: ExtractedMeetingTitle?
+    @State private var activeMeetingDetectionFusedBundles: Set<String> = []
+    @State private var dismissedFusedCandidateKeys: Set<String> = []
+    @State private var reportedHeuristicCandidateKeys: Set<String> = []
+    @State private var fusionEvaluationInProgress = false
+    @State private var activeRecordingDirectoryID: String?
     @State private var meetingDetectionRollupStore = MeetingDetectionTelemetryRollupStore()
     @State private var meetingDetectionTelemetryUploader: MeetingDetectionTelemetryUploader?
     @State private var meetingDetectionLogStream: MacOSAudioOwnershipLogStream?
@@ -86,6 +96,11 @@ struct ContentView: View {
     }
     @State private var localRecordingActive = false
     @State private var levelsPollInProgress = false
+    @State private var microphonePrivacyTransitionInProgress = false
+    @State private var microphoneMuteScope: MicrophoneMuteScope = .none
+    @State private var pendingExternalMuteRequest: (shouldMute: Bool, origin: MicrophoneMuteOrigin)?
+    @State private var floatingPillNotice: FloatingPillNotice?
+    @State private var floatingPillNoticeSequence: UInt64 = 0
     @State private var uploadQueueRefreshInProgress = false
     @State private var uploadQueueRefreshRequested = false
     @State private var uploadQueueFollowUpScheduled = false
@@ -723,36 +738,19 @@ struct ContentView: View {
 
     @MainActor
     private func handleRecordingMicrophoneDisconnect(_ device: AVCaptureDevice?) {
-        guard RecordingMicrophoneDisconnectPolicy.shouldMarkDegraded(
-            disconnectedDeviceID: device?.uniqueID,
-            selectedDeviceID: selectedRecordingMicrophoneDeviceId ?? recordingMicrophoneSelection?.inputDeviceId,
-            sessionState: captureSession?.state
-        ),
-        let degraded = try? captureController.markDegraded(
-            source: "microphone",
-            recoveryAction: RecordingMicrophoneDisconnectPolicy.recoveryAction
-        ) else {
+        // При отключении беспроводных или USB-наушников `AppOwnedMicrophoneSampleSource`
+        // сам переключает захват на системный/встроенный микрофон без остановки записи.
+        // Здесь только логируем событие — переход в degraded произойдёт, если
+        // ни одного доступного микрофона не останется после повторных попыток.
+        guard let disconnectedID = device?.uniqueID,
+              localRecordingActive,
+              !recordingStopInProgress else {
             return
         }
-        captureSession = degraded
         AppLog.writeRaw(
-            event: AuditEventName.localRecordingDegraded.rawValue,
-            detail: "reason=microphone_disconnected"
+            event: "recording.microphone_disconnected_rebind",
+            detail: "deviceIdPresent=\(!disconnectedID.isEmpty) followsDefault=\(selectedRecordingMicrophoneDeviceId == nil)"
         )
-        guard localRecordingActive, !recordingStopInProgress else { return }
-        Task { @MainActor in
-            let stopped = await stopManualRecording(
-                reason: .failed,
-                evidenceInitiator: .systemFailClosed,
-                enqueueReason: "microphone_disconnected"
-            )
-            if stopped {
-                recordingBlocker = .init(
-                    kind: .capture,
-                    message: RecordingMicrophoneDisconnectPolicy.recoveryAction
-                )
-            }
-        }
     }
 
     @MainActor
@@ -834,7 +832,6 @@ struct ContentView: View {
         activeCalendarContextEventId = nil
         activeCalendarMatchAttemptId = nil
         activeCalendarMatchLocalRecordingId = nil
-        LocalRecordingPlayer.shared.close()
         DesktopControlModel.shared.showRecording(nil)
         cabinetReloadToken = UUID()
     }
@@ -863,16 +860,42 @@ struct ContentView: View {
     private var controlPanelSnapshot: DesktopControlSnapshot {
         var value = DesktopControlSnapshot()
         value.session = captureSession
-        value.transitioning = recordingStartInProgress || recordingStopInProgress
+        value.transitioning = recordingStartInProgress || recordingStopInProgress || microphonePrivacyTransitionInProgress
         value.stopping = recordingStopInProgress
         let permissionBlocker = recordingBlocker == nil && !effectivePermissionOnboardingStatus.isReady
         value.blocker = recordingBlocker?.message ?? (permissionBlocker ? "Разрешите доступ к микрофону и звуку Mac, чтобы начать запись." : nil)
         value.storageWarning = storageWarning
         value.uploadItems = uploadQueueItems
+        value.microphoneMuteScope = microphoneMuteScope
+        value.pillNotice = floatingPillNotice
         return value
     }
 
     private func syncControlPanel() {
+        SystemMicrophoneMuteController.shared.onExternalMuteRequested = { origin in
+            Task { await pauseManualRecording(origin: origin) }
+        }
+        SystemMicrophoneMuteController.shared.onExternalUnmuteRequested = { origin in
+            Task { await resumeManualRecording(origin: origin) }
+        }
+        SystemMicrophoneMuteController.shared.onExternalUnmuteConflict = {
+            microphoneMuteScope = .externalUnmuteConflict
+            emitPillNotice(
+                title: "Микрофон включён вне GRAF",
+                subtitle: "В записи микрофона всё ещё пауза",
+                tone: .warning
+            )
+            syncControlPanel()
+        }
+        SystemMicrophoneMuteController.shared.onDefaultInputChangedWhileMuted = { _ in
+            microphoneMuteScope = .recordingOnly
+            emitPillNotice(
+                title: "Микрофон переключился",
+                subtitle: "В записи пауза. Проверьте микрофон во встрече.",
+                tone: .warning
+            )
+            syncControlPanel()
+        }
         DesktopControlModel.shared.onAction = { action in
             AppLog.writeRaw(event: "capture_control.action_received", detail: "action=\(action)")
             switch action {
@@ -1417,6 +1440,15 @@ struct ContentView: View {
 
         let logStream = MacOSAudioOwnershipLogStream()
         meetingDetectionLogStream = logStream
+        _ = meetingDetectionExtensionBridge.startListening()
+        let bridgeInstaller = BrowserExtensionBridgeInstaller()
+        Task.detached(priority: .utility) {
+            let status = bridgeInstaller.provisionIfNeeded()
+            AppLog.writeRaw(
+                event: "meeting_detection.browser_bridge_provisioned",
+                detail: "detected=\(status.detectedBrowsers.count) registered=\(status.registeredBrowsers.count) waitingForStoreIDs=\(status.waitingForStoreIDs) error=\(status.error ?? "none")"
+            )
+        }
         meetingDetectionTask = Task { @MainActor in
             for await observation in logStream.observations() {
                 switch observation {
@@ -1444,6 +1476,7 @@ struct ContentView: View {
                         detail: "generation=\(generation) activeCount=\(events.count) complete=\(isComplete)"
                     )
                     await advanceMeetingDetection(reason: "snapshot_reconciled")
+                    await evaluateFusedBrowserAndHeuristicCandidates(observedAt: observedAt)
                 case .lifecycle(let phase, let generation):
                     AppLog.writeRaw(
                         event: "meeting_detection.observer_lifecycle",
@@ -1480,7 +1513,11 @@ struct ContentView: View {
         meetingDetectionTask = nil
         meetingDetectionLogStream?.stop()
         meetingDetectionLogStream = nil
+        meetingDetectionExtensionBridge.stopListening()
         meetingDetectionDetector.reset()
+        activeMeetingDetectionFusedBundles.removeAll()
+        activeMeetingDetectionProviderFamily = nil
+        activeMeetingDetectionTitle = nil
         AppLog.writeRaw(event: "meeting_detection.stopped", detail: "reason=deliberate_stop")
     }
 
@@ -2146,7 +2183,6 @@ struct ContentView: View {
         switch outcome {
         case .completed, .noop:
             uploadQueueItems = (try? desktopUploadQueueService.loadItems()) ?? uploadQueueItems
-            LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
             refreshLocalRecordingRows(for: uploadQueueItems)
         default:
             break
@@ -2205,7 +2241,6 @@ struct ContentView: View {
             return
         }
         uploadQueueItems = (try? desktopUploadQueueService.loadItems()) ?? uploadQueueItems
-        LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
         refreshLocalRecordingRows(for: uploadQueueItems)
         if let localFootprintProvider {
             await localFootprintProvider.invalidate()
@@ -2269,11 +2304,15 @@ struct ContentView: View {
             },
             onExpire: { [self] in
                 guard isCurrentMeetingDetectionPrompt(prompt, token: token) else { return }
-                self.acceptMeetingDetectionPrompt(
-                    prompt,
-                    autoRecordOptIn: false,
-                    reason: .promptTimeout
-                )
+                if prompt.allowTimeoutAutoStart {
+                    self.acceptMeetingDetectionPrompt(
+                        prompt,
+                        autoRecordOptIn: false,
+                        reason: .promptTimeout
+                    )
+                } else {
+                    self.dismissMeetingDetectionPrompt(prompt, rememberChoice: false, reason: .userSkipped)
+                }
             },
             onSkip: { [self] rememberChoice in
                 guard isCurrentMeetingDetectionPrompt(prompt, token: token) else { return }
@@ -2334,7 +2373,13 @@ struct ContentView: View {
         let shouldPersistChoice = rememberChoice && reason == .userSkipped
         let decision = MeetingDetectionPromptDecision(action: .skip, rememberChoice: shouldPersistChoice)
         if let rule = decision.persistedRule {
-            if !saveMeetingDetectionRule(rule, targetID: prompt.targetID) {
+            let saved: Bool
+            if prompt.isHeuristic {
+                saved = saveCustomMeetingDetectionRule(rule, targetID: prompt.targetID, displayName: prompt.displayName)
+            } else {
+                saved = saveMeetingDetectionRule(rule, targetID: prompt.targetID)
+            }
+            if !saved {
                 meetingDetectionStatus = .notSaved
             }
         }
@@ -2342,6 +2387,7 @@ struct ContentView: View {
             bundleID: prompt.bundleID,
             outcome: .terminal(reason: reason.rawValue)
         )
+        dismissedFusedCandidateKeys.insert("\(prompt.targetID):\(prompt.bundleID)")
         dismissMeetingDetectionPrompt()
     }
 
@@ -2360,7 +2406,13 @@ struct ContentView: View {
             rememberChoice: autoRecordOptIn
         )
         if let rule = decision.persistedRule {
-            if !saveMeetingDetectionRule(rule, targetID: prompt.targetID) {
+            let saved: Bool
+            if prompt.isHeuristic {
+                saved = saveCustomMeetingDetectionRule(rule, targetID: prompt.targetID, displayName: prompt.displayName)
+            } else {
+                saved = saveMeetingDetectionRule(rule, targetID: prompt.targetID)
+            }
+            if !saved {
                 meetingDetectionStatus = .notSaved
             }
         }
@@ -2416,12 +2468,22 @@ struct ContentView: View {
         guard DesktopNotificationPresenter.shared.isPresentationAvailable,
               !permissionSetupBlocksRecording,
               meetingDetectionSettings.allowsDetectorAssistedStart(reason: reason, targetID: targetID),
-              meetingDetectionDetector.isActive(bundleID: bundleID),
-              let registry = meetingDetectionRegistry,
-              let target = registry.target(forBundleID: bundleID),
-              target.id == targetID,
-              target.mode == .promptEnabled
+              meetingDetectionDetector.isActive(bundleID: bundleID) || activeMeetingDetectionFusedBundles.contains(bundleID),
+              let registry = meetingDetectionRegistry
         else {
+            return nil
+        }
+        let isVerifiedNative: Bool = {
+            guard let target = registry.target(forBundleID: bundleID) else { return false }
+            return target.id == targetID && target.mode == .promptEnabled
+        }()
+        let isKnownBrowser: Bool = (MeetingServiceCatalog.isBrowserBundleID(bundleID) || MeetingServiceCatalog.isPWABundleID(bundleID)) &&
+            registry.targets.contains { $0.id == targetID && $0.isBrowserPromptTarget }
+        let isRememberedOrHeuristic = meetingDetectionSettings.customTargetRules[targetID] != nil ||
+            targetID.hasPrefix("heuristic_") ||
+            targetID.hasPrefix("web_") ||
+            targetID.hasPrefix("calendar_assisted_")
+        guard isVerifiedNative || isKnownBrowser || isRememberedOrHeuristic else {
             return nil
         }
         return MeetingDetectionRecordingTarget(
@@ -2497,6 +2559,10 @@ struct ContentView: View {
         activeCalendarContextEventId = calendarContextEventId
         activeCalendarMatchAttemptId = nil
         activeCalendarMatchLocalRecordingId = nil
+        if meetingDetectionTarget == nil {
+            activeMeetingDetectionTitle = nil
+            activeMeetingDetectionProviderFamily = nil
+        }
         let detectorBundleID = meetingDetectionTarget?.bundleID
         if let detectorBundleID {
             activeMeetingDetectionBundleID = detectorBundleID
@@ -2676,9 +2742,71 @@ struct ContentView: View {
                 throw MeetingDetectionStartCancellation.staleDecision
             }
             let incomingSource = systemAudioCaptureService.incomingSampleSource
-            let microphoneSource = try microphoneCaptureService.startAppOwnedMicrophoneSampleSource(
+            let microphoneSource = try microphoneCaptureService.makeAppOwnedMicrophoneSampleSource(
                 for: resolvedMicrophoneSelection
             )
+            microphoneSource.onMicrophoneRouteChanged = { [weak microphoneSource] deviceName in
+                Task { @MainActor in
+                    guard let microphoneSource, localRecordingActive, !recordingStopInProgress else { return }
+                    let label = (deviceName?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                        ?? "Встроенный микрофон"
+                    let muteController = SystemMicrophoneMuteController.shared
+                    let followDefault = microphoneSource.effectiveDeviceUIDForMute == nil
+                    if muteController.ownedSnapshot != nil {
+                        // Если пользователь был замьючен на старой (в том числе явно выбранной)
+                        // гарнитуре, честно переводим статус в recordingOnly и начинаем следить
+                        // за новым системным микрофоном, не считая его заглушённым в ОС.
+                        muteController.handleActiveInputRebound(
+                            to: microphoneSource.activeInputDeviceUID,
+                            followDefault: followDefault
+                        )
+                        microphoneMuteScope = muteController.activeScope
+                    } else {
+                        muteController.beginMonitoring(selectedDeviceUID: microphoneSource.effectiveDeviceUIDForMute)
+                    }
+                    AppLog.writeRaw(
+                        event: "recording.microphone_rebound",
+                        detail: "fallback=system_default"
+                    )
+                    emitPillNotice(
+                        title: "Микрофон переключён",
+                        subtitle: "Запись продолжается: \(label)",
+                        tone: .warning
+                    )
+                    syncControlPanel()
+                }
+            }
+            microphoneSource.onMicrophoneUnavailable = {
+                Task { @MainActor in
+                    guard localRecordingActive, !recordingStopInProgress else { return }
+                    let recoveryMessage = "Нет доступного микрофона. Запись остановлена, записанная часть сохранена."
+                    if let degraded = try? captureController.markDegraded(
+                        source: "microphone",
+                        recoveryAction: recoveryMessage
+                    ) {
+                        captureSession = degraded
+                    }
+                    AppLog.writeRaw(
+                        event: AuditEventName.localRecordingDegraded.rawValue,
+                        detail: "reason=microphone_unavailable_after_rebind"
+                    )
+                    emitPillNotice(
+                        title: "Микрофон недоступен",
+                        subtitle: "Запись остановлена — проверьте подключение",
+                        tone: .warning
+                    )
+                    let stopped = await stopManualRecording(
+                        reason: .failed,
+                        evidenceInitiator: .systemFailClosed,
+                        enqueueReason: "microphone_disconnected"
+                    )
+                    if stopped {
+                        recordingBlocker = .init(kind: .capture, message: recoveryMessage)
+                    }
+                    syncControlPanel()
+                }
+            }
+            try microphoneSource.start()
             activeMicrophoneSampleSource = microphoneSource
             localRecordingWriter = LocalRecordingWriter(
                 microphoneSampleSourceFactory: { microphoneSource },
@@ -2706,6 +2834,11 @@ struct ContentView: View {
             }
             localRecordingActive = true
             captureSession = active
+            microphoneMuteScope = .none
+            floatingPillNotice = nil
+            SystemMicrophoneMuteController.shared.beginMonitoring(
+                selectedDeviceUID: activeMicrophoneSampleSource?.effectiveDeviceUIDForMute
+            )
             detectorRecordingStarted = meetingDetectionTarget != nil
             if let command = DesktopCalendarResolvePolicy.commandAfterCaptureStarted(
                 localRecordingActive: localRecordingActive,
@@ -2724,6 +2857,16 @@ struct ContentView: View {
                     )
                 }
             }
+            if let probeBundleID = meetingDetectionTarget?.bundleID {
+                activeRecordingDirectoryID = directory.directoryId
+                scheduleDelayedTitleReprobe(
+                    directoryID: directory.directoryId,
+                    bundleID: probeBundleID,
+                    serviceName: meetingDetectionTarget?.displayName
+                )
+            } else {
+                activeRecordingDirectoryID = directory.directoryId
+            }
             recordingEvidenceEvents.append(
                 RecordingEvidenceService().event(
                     for: active,
@@ -2740,6 +2883,8 @@ struct ContentView: View {
         } catch {
             localRecordingActive = false
             liveRecordingLevels = .inactive
+            SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: "start_failed")
+            microphoneMuteScope = .none
             activeMicrophoneSampleSource?.stop()
             activeMicrophoneSampleSource = nil
             let releasedSystemAudioSession = try? await systemAudioCaptureService.stop()
@@ -2806,6 +2951,275 @@ struct ContentView: View {
     }
 
     @MainActor
+    @discardableResult
+    private func saveCustomMeetingDetectionRule(_ rule: AutomaticRecordingRule, targetID: String, displayName: String) -> Bool {
+        do {
+            meetingDetectionSettings = try meetingDetectionSettingsStore.update {
+                $0.rememberCustomTarget(id: targetID, displayName: displayName, rule: rule)
+            }
+            NotificationCenter.default.post(name: .twoBrainRecMeetingDetectionSettingsDidChange, object: nil)
+            if rule == .always,
+               let registry = meetingDetectionRegistry,
+               meetingDetectionSettings.uploadMode == .automaticCandidateUpload,
+               meetingDetectionSettings.unknownIdentityUploadAllowed,
+               !registry.targets.contains(where: { $0.id == targetID }) {
+                if targetID.hasPrefix("web_") {
+                    let excluded = registry.nonTargetRules.contains {
+                        $0.platform == .browser &&
+                            $0.ruleKind == .displayNameToken &&
+                            (displayName.lowercased() == $0.ruleValue.lowercased() ||
+                             displayName.lowercased().hasSuffix("." + $0.ruleValue.lowercased()))
+                    }
+                    if !excluded {
+                        _ = try? meetingDetectionRollupStore.recordBrowserDomainObservation(
+                            rawDomain: displayName,
+                            candidateScore: 8,
+                            reasons: [.stableMicDuration, .manualRecordNearby],
+                            manualRecordNearbyCount: 1,
+                            userRememberedCount: 1,
+                            registryVersion: registry.registryVersion,
+                            settings: meetingDetectionSettings
+                        )
+                    }
+                } else if let prompt = meetingDetectionPrompt, prompt.targetID == targetID {
+                    let obs = MeetingDetectionAppObservation(
+                        bundleID: prompt.bundleID,
+                        displayName: displayName,
+                        signingTeamID: nil,
+                        version: nil,
+                        stableObservationCount: 2,
+                        activeDurationSeconds: 60,
+                        manualRecordNearbyCount: 1,
+                        calendarOrJoinHintCount: 0
+                    )
+                    let decision = MeetingDetectionCandidateFilter().evaluate(
+                        observation: obs,
+                        registry: registry,
+                        uploadMode: meetingDetectionSettings.uploadMode
+                    )
+                    if decision.shouldUploadCandidateIdentity {
+                        _ = try? meetingDetectionRollupStore.recordObservation(
+                            obs,
+                            decision: decision,
+                            registryVersion: registry.registryVersion,
+                            settings: meetingDetectionSettings,
+                            userRememberedCount: 1
+                        )
+                    }
+                }
+            }
+            return true
+        } catch {
+            AppLog.writeRaw(event: "meeting_detection.settings_save_failed", detail: "error=settings_unavailable")
+            return false
+        }
+    }
+
+    @MainActor
+    private func evaluateFusedBrowserAndHeuristicCandidates(observedAt: Date) async {
+        guard !fusionEvaluationInProgress, let registry = meetingDetectionRegistry else {
+            return
+        }
+        fusionEvaluationInProgress = true
+        defer { fusionEvaluationInProgress = false }
+
+        let axEnabled = meetingDetectionSettings.browserAccessibilityEnabled
+        let scriptEnabled = meetingDetectionSettings.browserScriptingEnabled
+        let extEvents = meetingDetectionExtensionBridge.currentEvents(now: observedAt)
+
+        // P1 #2: Run ALL synchronous CoreAudio, CGWindowList, SecStaticCode, AX and AppleScript IPC off @MainActor.
+        let snapshot = await Task.detached(priority: .utility) { () -> (
+            activity: MacOSAudioInputActivitySnapshot.ActivitySnapshot?,
+            windows: [MacOSWindowSnapshot],
+            tabs: [MacOSBrowserTabObservation]
+        ) in
+            guard let activity = MacOSAudioInputActivitySnapshot.activeAudioProcesses() else {
+                return (nil, [], [])
+            }
+            let windows = MacOSWindowMetadataProvider.visibleWindows()
+            var tabs: [MacOSBrowserTabObservation] = []
+            if axEnabled && MacOSBrowserAccessibilityProvider.isTrusted() {
+                for proc in activity.processes where MeetingServiceCatalog.isBrowserBundleID(proc.bundleID) {
+                    if let pid = proc.pid {
+                        tabs.append(contentsOf: MacOSBrowserAccessibilityProvider.observeTabs(
+                            pid: pid,
+                            bundleID: proc.bundleID,
+                            enabled: true
+                        ))
+                    }
+                }
+            }
+            if scriptEnabled {
+                for proc in activity.processes where MeetingServiceCatalog.isBrowserBundleID(proc.bundleID) {
+                    if proc.hasInput || proc.hasOutput {
+                        tabs.append(contentsOf: MacOSBrowserScriptingProvider.observeAllTabs(
+                            bundleID: proc.bundleID,
+                            enabled: true
+                        ))
+                    }
+                }
+            }
+            return (activity, windows, tabs)
+        }.value
+
+        guard let activity = snapshot.activity else {
+            activeMeetingDetectionFusedBundles.removeAll()
+            dismissedFusedCandidateKeys.removeAll()
+            return
+        }
+        let candidates = meetingDetectionSignalFusion.evaluate(
+            processes: activity.processes,
+            windowSnapshots: snapshot.windows,
+            tabObservations: snapshot.tabs,
+            extensionEvents: extEvents,
+            registry: registry,
+            settings: meetingDetectionSettings,
+            prerequisites: meetingDetectionPrerequisites(),
+            now: observedAt
+        )
+        activeMeetingDetectionFusedBundles = Set(candidates.map(\.bundleID))
+        let activeCandidateKeys = Set(candidates.map { "\($0.targetID):\($0.bundleID)" })
+        dismissedFusedCandidateKeys.formIntersection(activeCandidateKeys)
+        for candidate in candidates {
+            if let existingTarget = registry.target(forBundleID: candidate.bundleID),
+               existingTarget.isVerifiedNativePromptTarget {
+                // Only update active title/family when no conflicting prompt/start is in flight
+                // or when this candidate matches the currently active recording/prompt bundle.
+                let ownsActiveContext = activeMeetingDetectionBundleID == candidate.bundleID ||
+                    meetingDetectionPrompt?.bundleID == candidate.bundleID ||
+                    (!localRecordingActive && meetingDetectionPrompt == nil && !meetingDetectionTriggerInProgress)
+                if ownsActiveContext {
+                    if let extracted = candidate.extractedTitle {
+                        activeMeetingDetectionTitle = extracted
+                    }
+                    if let family = candidate.serviceFamily {
+                        activeMeetingDetectionProviderFamily = family
+                    }
+                }
+                continue
+            }
+            if candidate.coalescedFromBundleID != nil && calendarPromptRecordingIsActive {
+                continue
+            }
+            if candidate.isHeuristic,
+               meetingDetectionSettings.uploadMode == .automaticCandidateUpload,
+               meetingDetectionSettings.unknownIdentityUploadAllowed,
+               !registry.targets.contains(where: { $0.id == candidate.targetID }) {
+                let dayKey = ISO8601DateFormatter.string(from: observedAt, timeZone: TimeZone(secondsFromGMT: 0) ?? .gmt, formatOptions: [.withFullDate])
+                let reportKey = "\(dayKey):\(candidate.targetID):\(candidate.bundleID)"
+                if reportedHeuristicCandidateKeys.insert(reportKey).inserted {
+                    if candidate.targetID.hasPrefix("web_") {
+                        _ = try? meetingDetectionRollupStore.recordBrowserDomainObservation(
+                            rawDomain: candidate.displayName,
+                            candidateScore: 4,
+                            reasons: [.stableMicDuration],
+                            calendarOrJoinHintCount: candidate.serviceFamily != nil ? 1 : 0,
+                            registryVersion: registry.registryVersion,
+                            settings: meetingDetectionSettings,
+                            now: observedAt
+                        )
+                    } else if !MeetingServiceCatalog.isBrowserBundleID(candidate.bundleID) {
+                        let obs = MeetingDetectionAppObservation(
+                            bundleID: candidate.bundleID,
+                            displayName: candidate.displayName,
+                            signingTeamID: nil,
+                            version: nil,
+                            stableObservationCount: 1,
+                            activeDurationSeconds: 10,
+                            manualRecordNearbyCount: 0,
+                            calendarOrJoinHintCount: candidate.targetID.hasPrefix("calendar_assisted_") ? 1 : 0
+                        )
+                        let decision = MeetingDetectionCandidateFilter().evaluate(
+                            observation: obs,
+                            registry: registry,
+                            uploadMode: meetingDetectionSettings.uploadMode
+                        )
+                        if decision.shouldUploadCandidateIdentity {
+                            _ = try? meetingDetectionRollupStore.recordObservation(
+                                obs,
+                                decision: decision,
+                                registryVersion: registry.registryVersion,
+                                settings: meetingDetectionSettings,
+                                now: observedAt
+                            )
+                        }
+                    }
+                }
+            }
+            let candidateKey = "\(candidate.targetID):\(candidate.bundleID)"
+            guard !dismissedFusedCandidateKeys.contains(candidateKey),
+                  manuallyStoppedMeetingDetectionBundleID != candidate.bundleID,
+                  !permissionSetupBlocksRecording,
+                  meetingDetectionPrompt == nil,
+                  !meetingDetectionTriggerInProgress,
+                  !calendarPromptRecordingIsActive else {
+                continue
+            }
+            let rule = meetingDetectionSettings.customTargetRules[candidate.targetID]
+                ?? meetingDetectionSettings.automaticRecordingRules[candidate.targetID]
+                ?? (candidate.isHeuristic ? meetingDetectionSettings.unknownTargetRule : .ask)
+            guard rule != .never else { continue }
+            if rule == .always && (!candidate.isHeuristic || meetingDetectionSettings.customTargetRules[candidate.targetID] == .always) {
+                activeMeetingDetectionTitle = candidate.extractedTitle
+                activeMeetingDetectionProviderFamily = candidate.serviceFamily
+                meetingDetectionTriggerInProgress = true
+                Task { @MainActor in
+                    defer { meetingDetectionTriggerInProgress = false }
+                    guard let decision = currentMeetingDetectionStartDecision(
+                        targetID: candidate.targetID,
+                        bundleID: candidate.bundleID,
+                        displayName: candidate.displayName,
+                        reason: .savedTargetPolicy
+                    ) else { return }
+                    _ = await startManualRecording(meetingDetectionTarget: decision)
+                }
+            } else if DesktopNotificationPresenter.shared.isPresentationAvailable {
+                activeMeetingDetectionTitle = candidate.extractedTitle
+                activeMeetingDetectionProviderFamily = candidate.serviceFamily
+                let prompt = MeetingDetectionPrompt(
+                    targetID: candidate.targetID,
+                    bundleID: candidate.bundleID,
+                    displayName: candidate.displayName,
+                    isHeuristic: candidate.isHeuristic,
+                    allowTimeoutAutoStart: candidate.allowTimeoutAutoStart
+                )
+                meetingDetectionPrompt = prompt
+                presentMeetingDetectionPrompt(prompt)
+            }
+        }
+    }
+
+    @MainActor
+    private func scheduleDelayedTitleReprobe(
+        directoryID: String,
+        bundleID: String,
+        serviceName: String?
+    ) {
+        for delaySeconds in [5, 10] {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(delaySeconds))
+                guard localRecordingActive, activeRecordingDirectoryID == directoryID else { return }
+                let extEvents = meetingDetectionExtensionBridge.currentEvents()
+                let windows = await Task.detached(priority: .utility) {
+                    MacOSWindowMetadataProvider.visibleWindows()
+                }.value
+                guard localRecordingActive, activeRecordingDirectoryID == directoryID else { return }
+                let isBrowser = MeetingServiceCatalog.isBrowserBundleID(bundleID) || MeetingServiceCatalog.isPWABundleID(bundleID)
+                let source: RecordingTitleSource = isBrowser ? .browserTab : .windowTitle
+                guard let extracted = meetingDetectionSignalFusion.probeTitle(
+                    forBundleID: bundleID,
+                    serviceName: serviceName,
+                    source: source,
+                    windows: windows,
+                    extensionEvents: extEvents
+                ) else { return }
+                // Update in-memory state only; enqueueLocalRecordingForUpload persists cleanly without racing writer.
+                activeMeetingDetectionTitle = extracted
+            }
+        }
+    }
+
+    @MainActor
     private func resolveCalendarContextAfterCaptureStarted(
         localRecordingId: String,
         recordingStartedAt: Date,
@@ -2837,7 +3251,8 @@ struct ContentView: View {
                 request: DesktopCalendarContextResolveRequest(
                     recordingStartedAt: recordingStartedAt,
                     decisionIntent: decisionIntent,
-                    eventId: eventId
+                    eventId: eventId,
+                    detectedProviderFamily: activeMeetingDetectionProviderFamily
                 )
             )
             let attemptId = response.attemptId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2875,8 +3290,12 @@ struct ContentView: View {
         failureReason: LocalRecordingFailureReason = .none
     ) async {
         guard await localRecordingWriter.isRecordingAsync() else {
+            SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: reason)
+            microphoneMuteScope = .none
             return
         }
+        SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: reason)
+        microphoneMuteScope = .none
         activeMicrophoneSampleSource?.stop()
         activeMicrophoneSampleSource = nil
         let recordingDirectory = await localRecordingWriter.currentDirectoryURLAsync()
@@ -3009,22 +3428,89 @@ struct ContentView: View {
         return "нужна повторная попытка."
     }
 
-    @MainActor
-    private func pauseManualRecording() async {
-        guard !recordingStartInProgress, !recordingStopInProgress else { return }
-        guard captureSession?.state == .active else { return }
+    private func emitPillNotice(title: String, subtitle: String, tone: FloatingPillNotice.Tone) {
+        floatingPillNoticeSequence &+= 1
+        floatingPillNotice = FloatingPillNotice(
+            title: title,
+            subtitle: subtitle,
+            tone: tone,
+            sequence: floatingPillNoticeSequence
+        )
+    }
 
+    @MainActor
+    private func pauseManualRecording(origin: MicrophoneMuteOrigin = .userControl) async {
+        guard !recordingStartInProgress, !recordingStopInProgress else { return }
+        if microphonePrivacyTransitionInProgress {
+            if origin != .userControl {
+                pendingExternalMuteRequest = (shouldMute: true, origin: origin)
+            }
+            return
+        }
+        guard captureSession?.state == .active else { return }
+        microphonePrivacyTransitionInProgress = true
+        defer {
+            microphonePrivacyTransitionInProgress = false
+            drainPendingExternalMuteRequest()
+        }
+
+        let targetDeviceUID = activeMicrophoneSampleSource != nil
+            ? activeMicrophoneSampleSource?.effectiveDeviceUIDForMute
+            : selectedRecordingMicrophoneDeviceId
+        let muteResult = SystemMicrophoneMuteController.shared.applyMute(
+            selectedDeviceUID: targetDeviceUID,
+            origin: origin
+        )
         do {
             let pausedAt = Date()
             try await localRecordingWriter.pausePrivacyAsync(startedAt: pausedAt)
+            guard !recordingStopInProgress, captureSession?.state == .active else {
+                SystemMicrophoneMuteController.shared.rollbackAfterFailedPause()
+                return
+            }
             let paused = try captureController.pause()
             captureSession = paused
             recordingBlocker = nil
+            let liveScope = SystemMicrophoneMuteController.shared.activeScope
+            if liveScope == .externalUnmuteConflict {
+                microphoneMuteScope = .externalUnmuteConflict
+            } else {
+                switch muteResult {
+                case .mutedSystemAndRecording:
+                    if liveScope == .systemAndRecording {
+                        microphoneMuteScope = .systemAndRecording
+                        emitPillNotice(
+                            title: origin == .airPodsGesture ? "Выключено с гарнитуры" : "Микрофон выключен везде",
+                            subtitle: "Вас не слышат во встрече и не пишут",
+                            tone: .mutedSystem
+                        )
+                    } else {
+                        microphoneMuteScope = liveScope == .none ? .recordingOnly : liveScope
+                    }
+                case .alreadyMutedExternally:
+                    microphoneMuteScope = .externalSystem
+                    emitPillNotice(
+                        title: origin == .externalSystemMute ? "Выключено на устройстве" : "Микрофон уже выключен",
+                        subtitle: "В записи микрофона пауза",
+                        tone: .mutedSystem
+                    )
+                case .recordingOnly:
+                    microphoneMuteScope = .recordingOnly
+                    emitPillNotice(
+                        title: "Выключен только в записи",
+                        subtitle: "Выключите микрофон во встрече вручную",
+                        tone: .mutedRecordingOnly
+                    )
+                }
+            }
             AppLog.writeRaw(
                 event: "recording.pause_requested",
-                detail: "sessionId=\(paused.id) localMicTreatment=silenced stopAvailable=\(paused.stopActionAvailable)"
+                detail: "sessionId=\(paused.id) localMicTreatment=silenced scope=\(microphoneMuteScope.rawValue) origin=\(origin.rawValue) stopAvailable=\(paused.stopActionAvailable)"
             )
         } catch {
+            guard !recordingStopInProgress else { return }
+            SystemMicrophoneMuteController.shared.rollbackAfterFailedPause()
+            microphoneMuteScope = .none
             recordingBlocker = .init(kind: .capture, message: "Не удалось выключить микрофон в записи. Попробуйте еще раз.")
             AppLog.writeRaw(
                 event: AuditEventName.recordingFailed.rawValue,
@@ -3034,19 +3520,57 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func resumeManualRecording() async {
+    private func resumeManualRecording(origin: MicrophoneMuteOrigin = .userControl) async {
         guard !recordingStartInProgress, !recordingStopInProgress else { return }
+        if microphonePrivacyTransitionInProgress {
+            if origin != .userControl {
+                pendingExternalMuteRequest = (shouldMute: false, origin: origin)
+            }
+            return
+        }
         guard captureSession?.state == .paused else { return }
+        microphonePrivacyTransitionInProgress = true
+        defer {
+            microphonePrivacyTransitionInProgress = false
+            drainPendingExternalMuteRequest()
+        }
 
+        let targetDeviceUID = activeMicrophoneSampleSource != nil
+            ? activeMicrophoneSampleSource?.effectiveDeviceUIDForMute
+            : selectedRecordingMicrophoneDeviceId
         do {
             let resumedAt = Date()
             try await localRecordingWriter.resumePrivacyAsync(endedAt: resumedAt)
+            guard !recordingStopInProgress, captureSession?.state == .paused else {
+                return
+            }
             let active = try captureController.resume()
+            let externalMuteArrived = pendingExternalMuteRequest?.shouldMute == true
+            let osUnmuted = externalMuteArrived ? true : SystemMicrophoneMuteController.shared.restoreForResume(
+                selectedDeviceUID: targetDeviceUID,
+                origin: origin
+            )
             captureSession = active
+            microphoneMuteScope = externalMuteArrived ? .externalSystem : .none
             recordingBlocker = nil
+            if !externalMuteArrived {
+                if osUnmuted {
+                    emitPillNotice(
+                        title: "Микрофон включён",
+                        subtitle: "Во встрече и в записи",
+                        tone: .unmuted
+                    )
+                } else {
+                    emitPillNotice(
+                        title: "В записи включён, в системе — нет",
+                        subtitle: "Проверьте переключатель на устройстве",
+                        tone: .warning
+                    )
+                }
+            }
             AppLog.writeRaw(
                 event: "recording.resume_requested",
-                detail: "sessionId=\(active.id) localMicTreatment=capturing stopAvailable=\(active.stopActionAvailable)"
+                detail: "sessionId=\(active.id) localMicTreatment=capturing origin=\(origin.rawValue) osUnmuted=\(osUnmuted) stopAvailable=\(active.stopActionAvailable)"
             )
         } catch {
             recordingBlocker = .init(kind: .capture, message: "Не удалось включить микрофон в записи. Системный звук продолжает записываться; попробуйте еще раз или остановите запись.")
@@ -3054,6 +3578,18 @@ struct ContentView: View {
                 event: AuditEventName.recordingFailed.rawValue,
                 detail: "resume_failed error=\(error)"
             )
+        }
+    }
+
+    @MainActor
+    private func drainPendingExternalMuteRequest() {
+        guard !recordingStartInProgress, !recordingStopInProgress, !microphonePrivacyTransitionInProgress else { return }
+        guard let request = pendingExternalMuteRequest else { return }
+        pendingExternalMuteRequest = nil
+        if request.shouldMute, captureSession?.state == .active {
+            Task { await pauseManualRecording(origin: request.origin) }
+        } else if !request.shouldMute, captureSession?.state == .paused {
+            Task { await resumeManualRecording(origin: request.origin) }
         }
     }
 
@@ -3085,6 +3621,9 @@ struct ContentView: View {
         do {
             captureSession = try captureController.requestStop(reason: reason)
             enqueueLocalRecordingAsSaving(directoryURL: recordingDirectory)
+            SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: "recording_stopped")
+            microphoneMuteScope = .none
+            floatingPillNotice = nil
             let systemAudioSession = try await systemAudioCaptureService.stop()
             activeMicrophoneSampleSource?.stop()
             activeMicrophoneSampleSource = nil
@@ -3157,6 +3696,9 @@ struct ContentView: View {
             if let failed = try? captureController.fail(stopReason: .failed, failureCategory: failureCategory) {
                 captureSession = failed
             }
+            SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: "stop_failed")
+            microphoneMuteScope = .none
+            floatingPillNotice = nil
             let releasedSystemAudioSession = await systemAudioCaptureService.releaseForTermination()
             activeMicrophoneSampleSource?.stop()
             activeMicrophoneSampleSource = nil
@@ -3217,12 +3759,16 @@ struct ContentView: View {
         failureReason: LocalRecordingFailureReason = .none
     ) async {
         guard await localRecordingWriter.isRecordingAsync() else {
+            SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: "app_exit")
+            microphoneMuteScope = .none
             return
         }
         let recordingDirectory = await localRecordingWriter.currentDirectoryURLAsync()
         enqueueLocalRecordingAsSaving(directoryURL: recordingDirectory)
         localRecordingActive = false
         liveRecordingLevels = .inactive
+        SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: "app_exit")
+        microphoneMuteScope = .none
         activeMicrophoneSampleSource?.stop()
         activeMicrophoneSampleSource = nil
         do {
@@ -3262,7 +3808,10 @@ struct ContentView: View {
                 if !(await localRecordingWriter.isRecordingAsync()) {
                     let recoveryRoot = LocalRecordingStore().rootURL
                     _ = await Task.detached(priority: .utility) {
-                        CaptureRecoveryService().recoverIncompleteRecordings(in: recoveryRoot)
+                        let service = CaptureRecoveryService()
+                        let recovered = service.recoverIncompleteRecordings(in: recoveryRoot)
+                        let salvaged = service.salvageRecoverableRecordings(in: recoveryRoot)
+                        return recovered + salvaged
                     }.value
                 }
                 try? await service.refreshDeletionScope()
@@ -3277,9 +3826,7 @@ struct ContentView: View {
                 }
                 var shouldRetryLocalPurgeAcknowledgement = false
                 do {
-                    _ = try await service.acknowledgePendingLocalPurgeTasks { ids in
-                        await MainActor.run { LocalRecordingPlayer.shared.revoke(itemIDs: ids) }
-                    }
+                    _ = try await service.acknowledgePendingLocalPurgeTasks()
                     items = try await Task.detached(priority: .utility) { try service.loadItems() }.value
                 } catch {
                     shouldRetryLocalPurgeAcknowledgement = true
@@ -3295,7 +3842,6 @@ struct ContentView: View {
                 await MainActor.run {
                     uploadQueueItems = items
                     recordingDeletionOperations = deletionOperations
-                    LocalRecordingPlayer.shared.reconcile(items: items)
                     uploadQueueRefreshInProgress = false
                     let refreshAgain = uploadQueueRefreshRequested
                     uploadQueueRefreshRequested = false
@@ -3389,9 +3935,39 @@ struct ContentView: View {
         calendarMatchAttemptId: String? = nil
     ) {
         guard let directoryURL else { return }
+        var enrichedManifest = manifest
+        if enrichedManifest.directoryId == activeRecordingDirectoryID {
+            if let extracted = activeMeetingDetectionTitle {
+                if let existing = enrichedManifest.recordingMetadata,
+                   existing.titleSource == .appContext || existing.titleSource == .generic {
+                    enrichedManifest.recordingMetadata = RecordingMetadataResolver().resolve(
+                        startedAt: enrichedManifest.startedAt,
+                        stoppedAt: enrichedManifest.stoppedAt,
+                        directoryId: enrichedManifest.directoryId,
+                        sessionId: enrichedManifest.sessionId,
+                        approvedAppName: enrichedManifest.scopeApproval?.sourceDisplayName,
+                        detectedMeetingTitle: extracted.title,
+                        detectedTitleSource: extracted.source
+                    )
+                } else if enrichedManifest.recordingMetadata == nil {
+                    enrichedManifest.recordingMetadata = RecordingMetadataResolver().resolve(
+                        startedAt: enrichedManifest.startedAt,
+                        stoppedAt: enrichedManifest.stoppedAt,
+                        directoryId: enrichedManifest.directoryId,
+                        sessionId: enrichedManifest.sessionId,
+                        approvedAppName: enrichedManifest.scopeApproval?.sourceDisplayName,
+                        detectedMeetingTitle: extracted.title,
+                        detectedTitleSource: extracted.source
+                    )
+                }
+            }
+            activeMeetingDetectionTitle = nil
+            activeMeetingDetectionProviderFamily = nil
+            activeRecordingDirectoryID = nil
+        }
         do {
             let item = try desktopUploadQueueService.enqueue(
-                manifest: manifest,
+                manifest: enrichedManifest,
                 directoryURL: directoryURL,
                 reason: reason,
                 calendarContextEventId: calendarContextEventId,
@@ -3454,18 +4030,14 @@ struct ContentView: View {
         deletionSyncInProgress = true
         defer { deletionSyncInProgress = false }
         let service = desktopUploadQueueService
-        try? await service.synchronizeRecordingLifecycle(priorityItemIDs: [LocalRecordingPlayer.shared.itemID].compactMap { $0 })
+        try? await service.synchronizeRecordingLifecycle()
         uploadQueueItems = (try? service.loadItems()) ?? uploadQueueItems
         recordingDeletionOperations = (try? service.currentDeletionOperations()) ?? recordingDeletionOperations
-        LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
         try? await Task.detached(priority: .utility) { try service.finishLocalOnlyDeletions() }.value
         try? await executeRecordingDeletionRequests()
-        _ = try? await service.acknowledgePendingLocalPurgeTasks { ids in
-            await MainActor.run { LocalRecordingPlayer.shared.revoke(itemIDs: ids) }
-        }
+        _ = try? await service.acknowledgePendingLocalPurgeTasks()
         uploadQueueItems = (try? service.loadItems()) ?? uploadQueueItems
         recordingDeletionOperations = (try? service.currentDeletionOperations()) ?? recordingDeletionOperations
-        LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
     }
 
     @MainActor
@@ -3475,7 +4047,6 @@ struct ContentView: View {
             await MainActor.run {
                 uploadQueueItems = items
                 recordingDeletionOperations = (try? service.currentDeletionOperations()) ?? []
-                LocalRecordingPlayer.shared.reconcile(items: items)
             }
         }
     }
@@ -3499,7 +4070,6 @@ struct ContentView: View {
         } catch { return .failed }
         uploadQueueItems = (try? service.loadItems()) ?? uploadQueueItems
         recordingDeletionOperations = (try? service.currentDeletionOperations()) ?? recordingDeletionOperations
-        LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
         // The batch is already durable. Failure of one executor must not suppress the other.
         try? await Task.detached(priority: .utility) { try service.finishLocalOnlyDeletions() }.value
         try? await executeRecordingDeletionRequests()
@@ -3528,20 +4098,9 @@ struct ContentView: View {
     private func handleLocalRecordingAction(_ action: String, itemId: String) {
         do {
             switch action {
-            case EmbeddedCabinetLocalRecordingBridge.openAction:
+            case EmbeddedCabinetLocalRecordingBridge.saveAction:
                 Task { @MainActor in
-                    let service = desktopUploadQueueService
-                    do {
-                        guard let item = try service.loadItems().first(where: { $0.id == itemId }), !item.lifecycleBlocksContent else { return }
-                        if item.serverCreationAttempted == true || item.meetingId != nil {
-                            try await service.synchronizeRecordingLifecycle(priorityItemIDs: [itemId])
-                        }
-                        let url = try await Task.detached(priority: .utility) { try service.localPlaybackURL(itemId: itemId) }.value
-                        guard let current = try service.loadItems().first(where: { $0.id == itemId }), !current.lifecycleBlocksContent else { return }
-                        LocalRecordingPlayer.shared.open(url: url, itemID: itemId)
-                    } catch {
-                        uploadQueueItems = (try? service.loadItems()) ?? uploadQueueItems
-                    }
+                    await saveLocalRecordingAudio(itemId: itemId)
                 }
             case EmbeddedCabinetLocalRecordingBridge.sendAction:
                 _ = try desktopUploadQueueService.retry(itemId: itemId)
@@ -3551,7 +4110,6 @@ struct ContentView: View {
                 do {
                     _ = try desktopUploadQueueService.requestDeletion(itemIDs: [itemId], localOnlyItemIDs: [itemId])
                     uploadQueueItems = try desktopUploadQueueService.loadItems()
-                    LocalRecordingPlayer.shared.reconcile(items: uploadQueueItems)
                     Task { await synchronizeRecordingDeletions() }
                 } catch RecordingDeletionError.scopeChanged {
                     uploadQueueItems = (try? desktopUploadQueueService.loadItems()) ?? uploadQueueItems
@@ -3576,10 +4134,91 @@ struct ContentView: View {
                 return
             }
         } catch {
+            let nsError = error as NSError
             AppLog.writeRaw(
                 event: AuditEventName.uploadFailed.rawValue,
-                detail: "reason=local_recording_action action=\(action) itemId=\(itemId) error=\(error)"
+                detail: "reason=local_recording_action action=\(action) itemId=\(itemId) domain=\(nsError.domain) code=\(nsError.code)"
             )
+        }
+    }
+
+    @MainActor
+    private func saveLocalRecordingAudio(itemId: String) async {
+        let service = desktopUploadQueueService
+        do {
+            guard let item = try service.loadItems().first(where: { $0.id == itemId }),
+                  !item.lifecycleBlocksContent else {
+                return
+            }
+            var lifecycleBlockedDeletion = false
+            if item.serverCreationAttempted == true || item.meetingId != nil {
+                do {
+                    try await service.synchronizeRecordingLifecycle(priorityItemIDs: [itemId])
+                } catch {
+                    // Offline or transient network failure must not block saving an
+                    // already verified local audio file unless deletion was confirmed.
+                    if let refreshed = try? service.loadItems().first(where: { $0.id == itemId }),
+                       refreshed.lifecycleBlocksContent {
+                        lifecycleBlockedDeletion = true
+                    }
+                }
+            }
+            if lifecycleBlockedDeletion {
+                return
+            }
+            _ = try await Task.detached(priority: .utility) {
+                try service.localReviewAudioURL(itemId: itemId)
+            }.value
+            guard let current = try service.loadItems().first(where: { $0.id == itemId }),
+                  !current.lifecycleBlocksContent else {
+                return
+            }
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [.mpeg4Audio]
+            panel.allowsOtherFileTypes = false
+            panel.canCreateDirectories = true
+            panel.isExtensionHidden = false
+            panel.title = "Сохранить аудиозапись"
+            panel.message = "Выберите папку и имя файла."
+            panel.prompt = "Сохранить"
+            panel.nameFieldStringValue = EmbeddedCabinetWebView.safeDownloadFilename(
+                current.exportAudioFileName
+            )
+            let finish: @Sendable (NSApplication.ModalResponse) -> Void = { response in
+                Task { @MainActor in
+                    guard let destinationURL = EmbeddedCabinetWebView.nativeSaveDestination(
+                        response: response,
+                        selectedURL: panel.url
+                    ) else {
+                        return
+                    }
+                    Task.detached(priority: .userInitiated) {
+                        do {
+                            try service.exportLocalReviewAudio(itemId: itemId, to: destinationURL)
+                        } catch {
+                            await MainActor.run {
+                                self.uploadQueueItems = (try? service.loadItems()) ?? self.uploadQueueItems
+                                self.recordingBlocker = .init(
+                                    kind: .capture,
+                                    message: "Не удалось сохранить аудиофайл в выбранную папку."
+                                )
+                                let nsError = error as NSError
+                                AppLog.writeRaw(
+                                    event: "local_recording.export_failed",
+                                    detail: "itemId=\(itemId) domain=\(nsError.domain) code=\(nsError.code)"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+                panel.beginSheetModal(for: window, completionHandler: finish)
+            } else {
+                panel.begin(completionHandler: finish)
+            }
+        } catch {
+            uploadQueueItems = (try? service.loadItems()) ?? uploadQueueItems
         }
     }
 
@@ -3587,7 +4226,7 @@ struct ContentView: View {
         guard let sessionID,
               let items = try? desktopUploadQueueService.loadItems(),
               let item = items.first(where: { $0.sessionId == sessionID }),
-              (try? desktopUploadQueueService.localPlaybackURL(itemId: item.id)) != nil
+              (try? desktopUploadQueueService.localReviewAudioURL(itemId: item.id)) != nil
         else {
             return SystemAudioStatusLabels.captureFailureDetail(failureCode: failureCode, hasPlayableFragment: false)
         }
@@ -3802,14 +4441,20 @@ private struct MeetingDetectionPrompt: Identifiable, Equatable {
     let targetID: String
     let bundleID: String
     let displayName: String
+    let isHeuristic: Bool
+    let allowTimeoutAutoStart: Bool
     init(
         targetID: String,
         bundleID: String,
-        displayName: String
+        displayName: String,
+        isHeuristic: Bool = false,
+        allowTimeoutAutoStart: Bool = true
     ) {
         self.targetID = targetID
         self.bundleID = bundleID
         self.displayName = displayName
+        self.isHeuristic = isHeuristic
+        self.allowTimeoutAutoStart = allowTimeoutAutoStart
         id = "\(targetID):\(bundleID)"
     }
 }

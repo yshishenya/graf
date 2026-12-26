@@ -312,8 +312,9 @@
     const focusedLocal = focused?.closest("[data-graf-local-recording-row]")?.dataset.grafLocalRecordingId;
     const focusedControl = focused?.matches("[data-meeting-select]") ? "[data-meeting-select]:not(:disabled)"
       : focused?.matches("[data-row-delete]") ? "[data-row-delete]:not(:disabled)"
+      : focused?.dataset.grafLocalRecordingAction === "save" ? '[data-graf-local-recording-action="save"]:not(:disabled)'
       : focused?.dataset.grafLocalRecordingAction === "send" ? '[data-graf-local-recording-action="send"]:not(:disabled)'
-      : "[data-meeting-open]:not(:disabled)";
+      : '[data-meeting-open]:not(:disabled), [data-graf-local-recording-action="open"]:not(:disabled), [data-graf-local-recording-action="save"]:not(:disabled), [data-graf-local-recording-action="send"]:not(:disabled)';
     const existingRows = new Map([...host.querySelectorAll("[data-graf-local-recording-row]")].map(row => [row.dataset.grafLocalRecordingId, row]));
     let transferredFocus = null;
     const restoreLocalFocus = () => {
@@ -382,10 +383,13 @@
       const savedDuration = localRecordingDurationLabel(item.durationSeconds);
       row.dataset.sortDuration = savedDuration ? String(item.durationSeconds) : "";
 
+      const leading = document.createElement("span");
+      leading.className = "row-leading";
       const selection = document.createElement("label");
       selection.className = "row-select-hit";
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
+      if (item.canDelete) checkbox.className = "row-check";
       checkbox.dataset.meetingSelect = "";
       checkbox.disabled = !item.canDelete;
       checkbox.checked = selectedMeetingIds.has(`local:${item.id}`);
@@ -396,16 +400,19 @@
       icon.dataset.mediaKind = "recording";
       icon.setAttribute("aria-hidden", "true");
       icon.innerHTML = '<svg class="ui-icon" data-icon="audio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"></path><path d="M16 9a5 5 0 0 1 0 6"></path><path d="M19.364 18.364a9 9 0 0 0 0-12.728"></path></svg>';
+      leading.append(selection, icon);
       const content = document.createElement("div");
       content.className = "meeting-content";
       const heading = document.createElement("span");
       heading.className = "meeting-heading";
-      const title = document.createElement(item.canOpen ? "button" : "strong");
-      title.className = `meeting-title row-title${item.canOpen ? " local-recording-open" : ""}`;
+      const supportsSave = Boolean(item.canSave);
+      const supportsLegacyOpen = !supportsSave && Boolean(item.canOpen);
+      const title = document.createElement(supportsLegacyOpen ? "button" : "strong");
+      title.className = `meeting-title row-title${supportsLegacyOpen ? " local-recording-open" : ""}`;
       const displayTitle = localRecordingDisplayTitle(item);
       row.dataset.sortTitle = displayTitle;
       title.textContent = displayTitle;
-      if (item.canOpen) {
+      if (supportsLegacyOpen) {
         title.type = "button";
         title.dataset.meetingOpen = "";
         title.dataset.grafLocalRecordingAction = "open";
@@ -415,7 +422,7 @@
       const duration = document.createElement("span");
       duration.className = "meeting-duration muted";
       const sessionDuration = localRecordingDurationLabel(item.sessionDurationSeconds);
-      duration.textContent = item.showsPartialDuration && savedDuration && sessionDuration
+      duration.textContent = item.showsPartialDuration && savedDuration && sessionDuration && savedDuration !== sessionDuration
         ? `Сохранено ${savedDuration} из ${sessionDuration}`
         : savedDuration || "Длительность неизвестна";
       heading.append(title, duration);
@@ -423,8 +430,18 @@
       meta.className = "row-meta";
       meta.textContent = item.status;
       content.append(heading, meta);
-      const actions = document.createElement("span");
-      actions.className = "row-delete-form upload-activity-actions";
+      const actions = document.createElement("div");
+      actions.className = "local-recording-actions";
+      if (supportsSave) {
+        const save = document.createElement("button");
+        save.className = "button quiet upload-activity-action";
+        save.type = "button";
+        save.textContent = "Сохранить аудио";
+        save.setAttribute("aria-label", `Сохранить аудио ${displayTitle}`);
+        save.dataset.grafLocalRecordingAction = "save";
+        save.dataset.grafLocalRecordingId = item.id;
+        actions.append(save);
+      }
       if (item.canSend) {
         const send = document.createElement("button");
         send.className = "button quiet upload-activity-action";
@@ -435,7 +452,10 @@
         send.dataset.grafLocalRecordingId = item.id;
         actions.append(send);
       }
+      let deleteSlot = null;
       if (item.canDelete) {
+        deleteSlot = document.createElement("span");
+        deleteSlot.className = "row-delete-form";
         const remove = document.createElement("button");
         remove.className = "row-delete icon-button";
         remove.type = "button";
@@ -443,18 +463,23 @@
         remove.setAttribute("aria-label", `Удалить локальную запись ${displayTitle}`);
         remove.dataset.rowDelete = "";
         remove.dataset.grafLocalRecordingId = item.id;
-        actions.append(remove);
+        deleteSlot.append(remove);
       }
       const time = document.createElement("time");
       time.className = "meeting-date";
       time.id = `graf-local-time-${item.id}`;
-      if (item.canOpen) title.setAttribute("aria-describedby", time.id);
+      const primaryActionControl = supportsLegacyOpen ? title : actions.querySelector('[data-graf-local-recording-action="save"], [data-graf-local-recording-action="send"]');
+      if (primaryActionControl) primaryActionControl.setAttribute("aria-describedby", time.id);
       const timeValue = meetingListSort().startsWith("updated") ? item.updatedAt : item.startedAt;
       if (timeValue && Number.isFinite(Date.parse(timeValue))) time.dateTime = timeValue;
       time.textContent = timeValue && Number.isFinite(Date.parse(timeValue))
         ? `${meetingListSort().startsWith("updated") ? "Обновлено " : ""}${localRecordingDateLabel(timeValue)}`
         : localRecordingDateLabel(timeValue);
-      row.append(selection, icon, content, actions, time);
+      const rowChildren = [leading, content];
+      if (actions.childElementCount) rowChildren.push(actions);
+      if (deleteSlot) rowChildren.push(deleteSlot);
+      rowChildren.push(time);
+      row.append(...rowChildren);
       // Compare the complete rendered output, including localized dates and sort
       // context, while ignoring transient selection/focus mutations on the live row.
       const markup = row.outerHTML;
@@ -508,8 +533,8 @@
       details.append(summary, document.createElement("ul"));
       host.after(details);
     }
-    const list = details.querySelector("ul");
-    list.replaceChildren();
+      const list = details.querySelector("ul");
+      list.replaceChildren();
     for (const item of localPending) {
       const row = document.createElement("li");
       row.textContent = localRecordingDisplayTitle(item) + platformText(": очистка файлов на этом Mac еще не завершена. Повторим попытку автоматически.", ": очистка файлов на этом компьютере еще не завершена. Повторим попытку автоматически.");
@@ -537,7 +562,7 @@
     const detail = document.querySelector('main[data-meeting-id]');
     const existing = document.querySelector('[data-detail-local-playback]');
     const playback = detailPlayback(detail);
-    const row = localRecordingRows.find(item => item.canOpen && item.meetingId?.toLowerCase() === detail?.dataset.meetingId?.toLowerCase());
+    const row = localRecordingRows.find(item => !item.canSave && item.canOpen && item.meetingId?.toLowerCase() === detail?.dataset.meetingId?.toLowerCase());
     if (!row || !playback || ['deleted', 'deleting'].includes(playback.dataset.playbackState) || playback.dataset.playbackReason === 'access_denied') { existing?.remove(); return; }
     if (existing?.dataset.grafLocalRecordingId === row.id && existing.parentElement === playback) return;
     existing?.remove();
@@ -685,8 +710,9 @@
     if (version === 2) payload.localOnlyIds = localOnlyIds;
     window.webkit.messageHandlers.grafLocalRecording.postMessage(payload);
   });
-  const rowPrimaryFocusTarget = (row) => row?.querySelector("[data-meeting-open], [data-graf-local-recording-action=\"open\"]")
-    || row?.querySelector("[data-meeting-select]:not(:disabled)") || null;
+  const rowPrimaryFocusTarget = (row) => row?.querySelector('[data-meeting-open], [data-graf-local-recording-action="open"]:not(:disabled), [data-graf-local-recording-action="save"]:not(:disabled), [data-graf-local-recording-action="send"]:not(:disabled)')
+    || row?.querySelector("[data-meeting-select]:not(:disabled)")
+    || row?.querySelector("[data-row-delete]:not(:disabled)") || null;
   const selectableRows = () => allRows().filter((row) => row.querySelector("[data-meeting-select]:not(:disabled)"));
   const selectedRows = () => selectableRows().filter((row) => row.querySelector("[data-meeting-select]")?.checked);
   const deletingLabel = (value) => `Вы удаляете ${value} ${plural(value, "запись", "записи", "записей")}.`;
@@ -2877,6 +2903,40 @@
     if (status) status.textContent = label;
   };
 
+  const updateProcessingStepper = (recovery, { transcriptReady, summaryState, copyState }) => {
+    if (!recovery) return;
+    const setStep = (name, stepState) => {
+      const step = recovery.querySelector(`[data-processing-step="${name}"]`);
+      if (!step) return;
+      step.classList.toggle("is-ready", stepState === "ready");
+      step.classList.toggle("is-active", stepState === "active");
+      step.classList.toggle("is-paused", stepState === "paused");
+      step.classList.toggle("is-pending", stepState === "pending");
+      step.classList.toggle("is-unavailable", stepState === "unavailable");
+    };
+    setStep("upload", "ready");
+    const transcriptState = transcriptReady
+      ? "ready"
+      : copyState === "terminal"
+      ? "unavailable"
+      : copyState === "retryable" || copyState === "unknown"
+      ? "paused"
+      : "active";
+    setStep("transcript", transcriptState);
+    const summaryStepState = ["available", "partial"].includes(summaryState)
+      ? "ready"
+      : ["failed", "unavailable"].includes(summaryState)
+      ? "unavailable"
+      : transcriptReady && processingSummaryPending(summaryState)
+      ? "active"
+      : "pending";
+    setStep("summary", summaryStepState);
+    const skeleton = recovery.querySelector("[data-processing-skeleton]");
+    if (skeleton) {
+      skeleton.hidden = !(copyState === "active" && !transcriptReady);
+    }
+  };
+
   const processingSummaryCopy = (state, hasStoredOutput = false, transcriptReady = false) => ({
     available: ["Итоги готовы.", "success"],
     partial: [
@@ -3599,6 +3659,11 @@
     const showSurface = copy !== null;
     recovery.hidden = !showSurface;
     recovery.dataset.state = copy?.state || "ready";
+    updateProcessingStepper(recovery, {
+      transcriptReady,
+      summaryState,
+      copyState: copy?.state || "ready",
+    });
     const title = recovery.querySelector("[data-processing-recovery-title]");
     const message = recovery.querySelector("[data-processing-recovery-copy]");
     if (title) title.textContent = copy?.title || "Обработка завершена";
@@ -4331,8 +4396,25 @@
       : retryClass === "terminal"
       ? "Требует внимания"
       : transcriptReady
-      ? `Расшифровка готова · ${summaryState === "available" ? "итоги готовы" : summaryState === "partial" ? "итоги доступны частично" : processingSummaryPending(summaryState) ? "итоги готовятся" : "итоги недоступны"}`
-      : "Спикеры определяются · расшифровка готовится";
+      ? summaryState === "available"
+        ? "Расшифровка готова · итоги готовы"
+        : summaryState === "partial"
+        ? "Расшифровка готова · итоги доступны частично"
+        : processingSummaryPending(summaryState)
+        ? "Расшифровка готова · итоги…"
+        : "Расшифровка готова · итоги недоступны"
+      : "Расшифровка…";
+    const liveState = replacement && !processingTerminalFailure(projection)
+      ? "active"
+      : retryClass === "retryable"
+      ? "retryable"
+      : retryClass === "unknown_outcome"
+      ? "retryable"
+      : retryClass === "terminal"
+      ? "terminal"
+      : !transcriptReady || processingSummaryPending(summaryState)
+      ? "active"
+      : "";
     const node = row.querySelector(".meeting-content-readiness");
     if (node) node.dataset.processingListStatus = "true";
     if (!node) return;
@@ -4340,6 +4422,7 @@
     const previous = processingListProjectionStates.get(row.dataset.meetingId || "")?.signature;
     node.textContent = text;
     node.dataset.processingRetryClass = retryClass;
+    node.dataset.processingLiveState = liveState;
     row.dataset.processingTranscriptVisible = transcriptReady ? "true" : "false";
     processingListProjectionStates.set(row.dataset.meetingId || "", { signature, projection });
     if (previous && previous !== signature) {
@@ -4359,7 +4442,7 @@
       existing.controller?.abort();
       processingListProjectionRequests.delete(meetingId);
     }
-    if (now - (processingListProjectionLastFetchedAt.get(meetingId) || 0) < 15000) return;
+    if (now - (processingListProjectionLastFetchedAt.get(meetingId) || 0) < 5000) return;
     processingListProjectionLastFetchedAt.set(meetingId, now);
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     const request = fetch(`/api/v1/meetings/${encodeURIComponent(meetingId)}/processing`, {
@@ -4410,7 +4493,7 @@
       processingListProjectionPollTimer = window.setTimeout(() => {
         processingListProjectionPollTimer = null;
         initProcessingListProjection();
-      }, 15000);
+      }, 5000);
     }
   };
 
@@ -7497,6 +7580,113 @@
   };
   window.GRAFRecordingSettings={connect(nonce){recordingSettingsNonce=nonce;initRecordingSettings();this.refresh();},refresh(){document.querySelector('[data-recording-settings]')?.dispatchEvent(new Event('graf:recording-settings-refresh'));}};
 
+  let hotkeySettingsNonce = null;
+  const initHotkeySettings = () => {
+    const root=document.querySelector('[data-hotkey-settings]');if(!root||root.dataset.ready==='true')return;
+    root.dataset.ready='true';
+    const recordBtn=root.querySelector('[data-hotkey-record]');
+    const capsEl=root.querySelector('[data-hotkey-caps]');
+    const hintEl=root.querySelector('[data-hotkey-hint]');
+    const resetBtn=root.querySelector('[data-hotkey-reset]');
+    const toggleBtn=root.querySelector('[data-hotkey-toggle]');
+    const feedback=root.querySelector('[data-hotkey-feedback]');
+    const messageEl=root.querySelector('[data-hotkey-message]');
+    let capturing=false;let current=null;let busy=false;
+    const isModifierCode=code=>/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(code)||code==='CapsLock';
+    const post=async(action='read',extra={})=>{
+      const handler=window.webkit?.messageHandlers?.grafHotkeySettings;
+      if(!handler||!hotkeySettingsNonce)throw new Error('unavailable');
+      return await handler.postMessage({version:1,nonce:hotkeySettingsNonce,action,...extra});
+    };
+    const renderCaps=(list,disabled=false)=>{
+      capsEl.replaceChildren();
+      if(disabled||!Array.isArray(list)||!list.length){
+        const span=document.createElement('span');span.className='hotkey-recorder__empty';span.textContent='Не назначено';capsEl.append(span);return;
+      }
+      for(const cap of list){const kbd=document.createElement('kbd');kbd.className='hotkey-cap';kbd.textContent=cap;capsEl.append(kbd);}
+    };
+    const render=(snapshot,{persist=true}={})=>{
+      if(!snapshot||snapshot.version!==1)return;
+      if(persist&&!snapshot.rejected)current=snapshot;
+      root.hidden=false;
+      const isDisabled=snapshot.mode==='disabled';
+      renderCaps(snapshot.keyCaps,isDisabled);
+      capsEl.hidden=capturing;hintEl.hidden=!capturing;
+      recordBtn.classList.toggle('is-capturing',capturing);
+      recordBtn.classList.toggle('has-conflict',snapshot.conflict===true&&!capturing);
+      recordBtn.setAttribute('aria-pressed',capturing?'true':'false');
+      resetBtn.hidden=snapshot.mode==='default';
+      toggleBtn.textContent=isDisabled?'Включить':'Выключить';
+      const tone=['ok','info','warning','error','muted'].includes(snapshot.tone)?snapshot.tone:'ok';
+      const isAlert=tone==='error'||tone==='warning';
+      feedback.dataset.tone=tone;
+      feedback.setAttribute('role',isAlert?'alert':'status');
+      feedback.setAttribute('aria-live',isAlert?'assertive':'polite');
+      messageEl.textContent=snapshot.message||'';
+      feedback.hidden=!snapshot.message;
+    };
+    const showActionError=msg=>{
+      if(current)render({...current,tone:'error',conflict:true,message:msg},{persist:false});
+    };
+    const setCapturing=async next=>{
+      if(capturing===next)return;
+      capturing=next;
+      if(current)render(current,{persist:false});
+      try{await post('suspend',{active:next});}catch(_){}
+      if(next)recordBtn.focus();
+    };
+    const load=async()=>{
+      try{const snapshot=await post('read');render(snapshot);}catch(_){root.hidden=true;}
+    };
+    recordBtn.addEventListener('click',()=>{if(!busy)void setCapturing(!capturing);});
+    recordBtn.addEventListener('blur',()=>{if(capturing)void setCapturing(false);});
+    recordBtn.addEventListener('keydown',async event=>{
+      if(!capturing){
+        if(event.key==='Enter'||event.key===' '){event.preventDefault();await setCapturing(true);}
+        return;
+      }
+      event.preventDefault();event.stopPropagation();
+      if(event.code==='Escape'){await setCapturing(false);return;}
+      if(isModifierCode(event.code))return;
+      busy=true;
+      let snapshot=null;
+      try{
+        snapshot=await post('set',{code:event.code,ctrl:event.ctrlKey,alt:event.altKey,shift:event.shiftKey,meta:event.metaKey});
+        capturing=false;
+        let resumed=null;
+        try{resumed=await post('suspend',{active:false});}catch(_){}
+        render(snapshot.rejected?snapshot:(resumed||snapshot),{persist:!snapshot.rejected});
+      }catch(_){
+        capturing=false;
+        try{await post('suspend',{active:false});}catch(_){}
+        showActionError('Не удалось сохранить сочетание. Повторите попытку.');
+      }finally{busy=false;}
+    });
+    resetBtn.addEventListener('click',async()=>{
+      if(busy)return;busy=true;
+      try{
+        capturing=false;
+        try{await post('suspend',{active:false});}catch(_){}
+        render(await post('reset'));
+      }catch(_){
+        showActionError('Не удалось сбросить сочетание. Повторите попытку.');
+      }finally{busy=false;}
+    });
+    toggleBtn.addEventListener('click',async()=>{
+      if(busy||!current)return;busy=true;
+      try{
+        capturing=false;
+        try{await post('suspend',{active:false});}catch(_){}
+        render(await post(current.mode==='disabled'?'reset':'disable'));
+      }catch(_){
+        showActionError('Не удалось изменить состояние клавиши. Повторите попытку.');
+      }finally{busy=false;}
+    });
+    root.addEventListener('graf:hotkey-settings-refresh',load);
+    load();
+  };
+  window.GRAFHotkeySettings={connect(nonce){hotkeySettingsNonce=nonce;initHotkeySettings();this.refresh();},refresh(){document.querySelector('[data-hotkey-settings]')?.dispatchEvent(new Event('graf:hotkey-settings-refresh'));}};
+
   let notificationSettingsNonce = null;
   const initLocalNotificationSettings = () => {
     const root=document.querySelector('[data-local-notification-settings]');if(!root||root.dataset.ready==='true')return;
@@ -8951,21 +9141,12 @@
         showPlaybackRecoveryNotice(detail);
         return;
       }
-      const recoverySignature = (node) => {
-        // The native-only action is reconciled separately from the server fragment.
-        const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
-          acceptNode: child => child.parentElement?.closest("[data-detail-local-playback]")
-            ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-        });
-        let serverText = "";
-        while (text.nextNode()) serverText += text.currentNode.textContent;
-        return [
-          node.dataset.playbackState || "",
-          node.dataset.sourceMode || "",
-          ...["meetingId", "workspaceId", "mediaRevisionId", "processingResultId", "commentsAvailable", "commentsCanComment"].map(key => node.dataset[key] || ""),
-          serverText.trim()
-        ].join("\u001f");
-      };
+      const recoverySignature = (node) => [
+        node.dataset.playbackState || "",
+        node.dataset.sourceMode || "",
+        ...["meetingId", "workspaceId", "mediaRevisionId", "processingResultId", "commentsAvailable", "commentsCanComment"].map(key => node.dataset[key] || ""),
+        (node.textContent || "").trim(),
+      ].join("\u001f");
       const playbackUnchanged = recoverySignature(currentPlayback) === recoverySignature(nextPlayback);
       const playbackChanged = !playbackUnchanged;
       // Открытое у реплики окно имени спикера не считаем изменением расшифровки.
@@ -9006,7 +9187,6 @@
       }
       if (!playbackChanged && !transcriptChanged) {
         if (detail.dataset.shareMediaVersion !== nextDetail.dataset.shareMediaVersion) updateSharedLinkPosition(detail, nextDetail);
-        renderDetailLocalPlayback();
         initPlaybackRecoveryPolling();
         return;
       }
@@ -9016,7 +9196,6 @@
       }
       if (transcriptChanged) currentTranscript.replaceWith(nextTranscript);
       updateSharedLinkPosition(detail, nextDetail);
-      renderDetailLocalPlayback();
       initPlayback();
       initSpeakerTimelineResize();
       initSpeakerNameForms();
@@ -9720,7 +9899,12 @@
         const blob = await response.blob();
         if (!submit.isConnected || !available(selectedScope, selectedFormat)) throw new Error("export_unavailable");
         const disposition = response.headers.get("Content-Disposition") || "";
-        const filename = disposition.match(/filename="([^"]+)"/)?.[1] || "graf-export." + selectedFormat;
+        const utf8Match = disposition.match(/filename\*\s*=\s*UTF-8''([^;\s"]+)/i);
+        let decodedFilename = "";
+        if (utf8Match?.[1]) {
+          try { decodedFilename = decodeURIComponent(utf8Match[1]); } catch {}
+        }
+        const filename = decodedFilename || disposition.match(/filename="([^"]+)"/)?.[1] || "graf-export." + selectedFormat;
         const href = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = href;
@@ -9774,8 +9958,12 @@
               }
             } catch (_) {}
           }
-          if (!footerUrl) footerUrl = `${window.location.origin}/`;
-          text = `${text.trimEnd()}\n\n— Итоги подготовлены в GRAF: ${footerUrl}`;
+          const rawOrigin = window?.location?.origin || "";
+          const origin = rawOrigin && rawOrigin !== "null" ? rawOrigin : "";
+          if (!footerUrl && origin) footerUrl = `${origin}/`;
+          if (footerUrl) {
+            text = `${text.trimEnd()}\n\n— Итоги подготовлены в GRAF: ${footerUrl}`;
+          }
         }
         if (!trigger.isConnected || !available(selectedScope, "txt")) throw new Error("export_unavailable");
         await (typeof writeClipboardText === "function"
@@ -10666,7 +10854,6 @@
     initPlayback();
     initSpeakerTimelineResize();
     initMeetingDetailAuthorizationRecovery();
-    renderDetailLocalPlayback();
     initPlaybackRecoveryPolling();
     initSpeakerNameForms();
     initContentExport();
@@ -10744,7 +10931,6 @@
   });
 
   document.body.addEventListener("htmx:afterSwap", (event) => {
-    renderDetailLocalPlayback();
     const target = event.detail?.target;
     const copyRoot = event.detail?.elt || target;
     if (copyRoot instanceof Element) applyPlatformCopy(copyRoot);

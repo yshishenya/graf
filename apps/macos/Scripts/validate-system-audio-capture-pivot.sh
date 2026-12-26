@@ -70,11 +70,19 @@ latest_completed_artifact_directory() {
     for directory in "$root"/*; do
         [ -d "$directory" ] || continue
         [ -f "$directory/manifest.json" ] || continue
-        [ -f "$directory/meeting-transcription.wav" ] || continue
-        [ -f "$directory/meeting-review.m4a" ] || continue
+        wav_name=""
+        m4a_name=""
+        if command -v jq >/dev/null 2>&1; then
+            wav_name=$(jq -r '.tracks[] | select(.role=="mixed_meeting_audio") | .fileName // empty' "$directory/manifest.json" 2>/dev/null | head -n 1)
+            m4a_name=$(jq -r '.tracks[] | select(.role=="review_playback") | .fileName // empty' "$directory/manifest.json" 2>/dev/null | head -n 1)
+        fi
+        [ -n "$wav_name" ] || wav_name="meeting-transcription.wav"
+        [ -n "$m4a_name" ] || m4a_name="meeting-review.m4a"
+        [ -f "$directory/$wav_name" ] || continue
+        [ -f "$directory/$m4a_name" ] || continue
         manifest_mtime=$(file_mtime "$directory/manifest.json")
-        wav_mtime=$(file_mtime "$directory/meeting-transcription.wav")
-        m4a_mtime=$(file_mtime "$directory/meeting-review.m4a")
+        wav_mtime=$(file_mtime "$directory/$wav_name")
+        m4a_mtime=$(file_mtime "$directory/$m4a_name")
         [ "$manifest_mtime" -ge "$min_mtime" ] || continue
         [ "$wav_mtime" -ge "$min_mtime" ] || continue
         [ "$m4a_mtime" -ge "$min_mtime" ] || continue
@@ -150,7 +158,7 @@ validate_manifest_contract() {
             .role == "mixed_meeting_audio" and
             .sourceKind == "canonical_mix" and
             .mediaScribeField == "media_file" and
-            .fileName == "meeting-transcription.wav" and
+            (.fileName | (type == "string" and endswith(".wav") and (contains("/") | not) and (contains("..") | not))) and
             .format == "wav-pcm-s16le" and
             .sampleRate == 16000 and
             .channelCount == 1 and
@@ -163,7 +171,7 @@ validate_manifest_contract() {
             .role == "review_playback" and
             .sourceKind == "canonical_mix" and
             .mediaScribeField == "playback_file" and
-            .fileName == "meeting-review.m4a" and
+            (.fileName | (type == "string" and endswith(".m4a") and (contains("/") | not) and (contains("..") | not))) and
             .format == "m4a-aac-lc" and
             .sampleRate == 48000 and
             .channelCount == 1 and
@@ -188,20 +196,22 @@ validate_artifact_directory() {
     [ -d "$directory" ] || fail_invalid "artifact directory does not exist"
 
     manifest=$directory/manifest.json
-    wav=$directory/meeting-transcription.wav
-    review=$directory/meeting-review.m4a
     require_file "$manifest"
+    validate_manifest_contract "$manifest"
+
+    wav_name=$(jq -r '.tracks[] | select(.role=="mixed_meeting_audio") | .fileName' "$manifest")
+    review_name=$(jq -r '.tracks[] | select(.role=="review_playback") | .fileName' "$manifest")
+    wav=$directory/$wav_name
+    review=$directory/$review_name
     require_file "$wav"
     require_file "$review"
 
     unexpected_count=$(find "$directory" -mindepth 1 -maxdepth 1 \
         ! -name manifest.json \
-        ! -name meeting-transcription.wav \
-        ! -name meeting-review.m4a | wc -l | tr -d " ")
+        ! -name "$wav_name" \
+        ! -name "$review_name" | wc -l | tr -d " ")
     [ "$unexpected_count" = "0" ] ||
         fail_invalid "v5 package contains an unexpected or partial artifact"
-
-    validate_manifest_contract "$manifest"
     if [ "${GRAF_V5_SKIP_MEDIA_PROBE-0}" != "1" ]; then
         validate_wav_header "$wav"
         validate_review_m4a_metadata "$review"
@@ -257,6 +267,15 @@ Other metadata: Data format: 1 ch, 48000 Hz, aac
 Data format: broken
 
 INVALID_FORMATS
+    canonical_package=$temporary_root/canonical_nfc
+    canonical_stem="2026-12-21_12-00_Продуктовый_синк_a1b2c3"
+    mkdir -p "$canonical_package"
+    sed -e "s/meeting-transcription.wav/${canonical_stem}.wav/g" -e "s/meeting-review.m4a/${canonical_stem}.m4a/g" "$package/manifest.json" > "$canonical_package/manifest.json"
+    : > "$canonical_package/${canonical_stem}.wav"
+    : > "$canonical_package/${canonical_stem}.m4a"
+    if ! (GRAF_V5_SKIP_MEDIA_PROBE=1 validate_artifact_directory "$canonical_package") >/dev/null; then
+        fail_invalid "canonical NFC v5 package metadata did not validate"
+    fi
     passed "temporary v5 metadata rejects non-v5 members and invalid media formats"
 }
 

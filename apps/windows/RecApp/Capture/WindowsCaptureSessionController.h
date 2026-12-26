@@ -59,7 +59,8 @@ public:
     WindowsCaptureSessionController& operator=(const WindowsCaptureSessionController&) = delete;
 
     void setEndpoints(WasapiEndpointSnapshot render, WasapiEndpointSnapshot microphone,
-                      bool explicitlySelectedMicrophone = false);
+                      bool explicitlySelectedMicrophone = false,
+                      bool enableRouteRecovery = false);
     // Record returns starting; health polling promotes it only after both
     // endpoints are ready. Stop may return stopping while cancellation unwinds.
     // Continue polling until terminal: only the UI poll finalizes a pending Stop.

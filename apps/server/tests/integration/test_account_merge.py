@@ -38,6 +38,8 @@ from twobrain_rec_server.billing.fair_use import appeal_persisted_review
 from twobrain_rec_server.db.models import (
     AccountMergeIntent,
     AccountMergeJournal,
+    AgentConnection,
+    AgentOAuthClient,
     AuthCallbackState,
     AuthSession,
     AuthSessionDeviceBinding,
@@ -269,6 +271,17 @@ def test_personal_profiles_merge_into_one_workspace(client) -> None:
                 workspace_kind="personal",
                 workspace_name="Моё пространство",
             )
+            # The surviving profile gains the other one's meetings: its agents reconnect.
+            db.add(AgentOAuthClient(client_id="merge", client_name="Agent", redirect_uris=[]))
+            await db.flush()
+            connection = AgentConnection(
+                organization_id=primary.organization_id,
+                workspace_id=primary.id,
+                user_id=USER_ID,
+                client_id="merge",
+                client_name="Agent",
+            )
+            db.add(connection)
             await db.commit()
             proofs = await _seed_merge_proofs(db, source_user_id=source.user_id)
             intent, preview = await create_merge_intent(
@@ -290,6 +303,8 @@ def test_personal_profiles_merge_into_one_workspace(client) -> None:
                 idempotency_key="personal-merge",
             )
             await db.commit()
+            await db.refresh(connection)
+            assert connection.revoke_reason == "account_merge"
 
             primary_workspace = await db.get(Workspace, PERSONAL_WORKSPACE_ID)
             assert result.status == "completed"

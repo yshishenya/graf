@@ -568,7 +568,12 @@
         const blob = await response.blob();
         if (!submit.isConnected || !available(selectedScope, selectedFormat)) throw new Error("export_unavailable");
         const disposition = response.headers.get("Content-Disposition") || "";
-        const filename = disposition.match(/filename="([^"]+)"/)?.[1] || "graf-export." + selectedFormat;
+        const utf8Match = disposition.match(/filename\*\s*=\s*UTF-8''([^;\s"]+)/i);
+        let decodedFilename = "";
+        if (utf8Match?.[1]) {
+          try { decodedFilename = decodeURIComponent(utf8Match[1]); } catch {}
+        }
+        const filename = decodedFilename || disposition.match(/filename="([^"]+)"/)?.[1] || "graf-export." + selectedFormat;
         const href = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = href;
@@ -622,8 +627,12 @@
               }
             } catch (_) {}
           }
-          if (!footerUrl) footerUrl = `${window.location.origin}/`;
-          text = `${text.trimEnd()}\n\n— Итоги подготовлены в GRAF: ${footerUrl}`;
+          const rawOrigin = window?.location?.origin || "";
+          const origin = rawOrigin && rawOrigin !== "null" ? rawOrigin : "";
+          if (!footerUrl && origin) footerUrl = `${origin}/`;
+          if (footerUrl) {
+            text = `${text.trimEnd()}\n\n— Итоги подготовлены в GRAF: ${footerUrl}`;
+          }
         }
         if (!trigger.isConnected || !available(selectedScope, "txt")) throw new Error("export_unavailable");
         await (typeof writeClipboardText === "function"

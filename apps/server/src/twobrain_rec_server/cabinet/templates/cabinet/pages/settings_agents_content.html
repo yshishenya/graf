@@ -1,0 +1,44 @@
+{% import "cabinet/components/sections.html" as sections %}
+{% import "cabinet/components/primitives.html" as ui %}
+<main id="cabinet-main" class="cabinet-main" tabindex="-1">
+  <div class="cabinet-workspace settings-page">
+    <div class="settings-page__content">
+    {{ ui.settings_header("ИИ-агенты") }}
+    {% if revoked %}<p class="settings-status" role="status" aria-live="polite">Доступ отключен.</p>{% endif %}
+    <section class="settings-section cabinet-card" aria-labelledby="agent-connections-title">
+      <h2 id="agent-connections-title">Подключенные программы</h2>
+      {% if connections %}
+      <ul class="settings-list" aria-label="Подключенные программы">
+        {% for connection in connections %}
+        <li class="settings-list-item">
+          <div class="settings-list-item__content">
+            <span class="settings-list-item__title">{{ connection.name }}</span>
+            <span class="settings-list-item__desc">{{ connection.workspace }} · подключено {{ connection.created }}{% if connection.last_used %} · последний запрос {{ connection.last_used }}{% else %} · запросов не было{% endif %}</span>
+          </div>
+          <form action="{{ connection.revoke_action }}" method="post">
+            {{ sections.csrf_field(csrf_token) }}
+            <input type="hidden" name="connection_id" value="{{ connection.id }}">
+            <button class="button quiet" type="submit" aria-label="Отключить {{ connection.name }}" data-confirm="Отключить этой программе доступ к встречам?" data-confirm-label="Отключить" data-confirm-tone="danger">Отключить</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="settings-empty-state" role="status">Пока ни одна программа не подключена.</p>
+      {% endif %}
+    </section>
+    <section class="settings-section cabinet-card" aria-labelledby="agent-howto-title">
+      <h2 id="agent-howto-title">Как подключить</h2>
+      <p>Добавьте в программе сервер MCP с этим адресом. Программа откроет GRAF в браузере и попросит разрешение. Названия пунктов в чужих программах могут меняться.</p>
+      <label class="field-label" for="agent-server-url">Адрес сервера</label>
+      <input id="agent-server-url" type="text" value="{{ server_url }}" readonly>
+      <details class="settings-disclosure"><summary>Claude Code</summary><p><code>claude mcp add --transport http --scope user graf {{ server_url }}</code>, затем команда <code>/mcp</code> и вход.</p></details>
+      <details class="settings-disclosure"><summary>Claude (приложение и сайт)</summary><p>Откройте раздел коннекторов → Add → Add custom connector, вставьте адрес сервера и нажмите Connect.</p></details>
+      <details class="settings-disclosure"><summary>Codex</summary><p><code>codex mcp add graf --url {{ server_url }}</code>. Если браузер не открылся сам: <code>codex mcp login graf</code>.</p></details>
+      <details class="settings-disclosure"><summary>Gemini CLI</summary><p><code>gemini mcp add --scope user --transport http graf {{ server_url }}</code>, затем внутри программы <code>/mcp auth graf</code>.</p></details>
+      <details class="settings-disclosure"><summary>ChatGPT (сайт)</summary><p>Plugins → «+» → Add custom MCP server, вставьте адрес сервера, выберите OAuth, создайте и установите плагин. В рабочем пространстве ChatGPT это может разрешать только администратор.</p></details>
+      <details class="settings-disclosure"><summary>Другая программа</summary><p>Выберите подключение по HTTP (Streamable HTTP) с входом через OAuth. Ключ или пароль вводить в программу не нужно. Программа должна возвращать вас после входа по адресу <code>https</code> или на этот же компьютер (<code>localhost</code>).</p></details>
+    </section>
+    </div>
+  </div>
+</main>

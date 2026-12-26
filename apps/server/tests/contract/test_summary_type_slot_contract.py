@@ -23,6 +23,7 @@ SCRIPTS_ROOT = SERVER_ROOT / "scripts"
 MEETING_ID = UUID("50000000-0000-0000-0000-000000000001")
 
 QUERY_OWNER_CLASSES = {
+    "apps/server/src/twobrain_rec_server/agent_access/search.py": "agent_search_confirmed_read",
     "apps/server/scripts/cleanup_smoke_artifacts.py": "test_cleanup",
     "apps/server/src/twobrain_rec_server/cli/summary_slots.py": "operator_metadata_reconciliation",
     "apps/server/src/twobrain_rec_server/api/cabinet.py": "api_read_and_candidate_compatibility",

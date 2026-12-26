@@ -1,0 +1,18 @@
+[Unit]
+Description=Clean up expired GRAF agent authorization records
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=yan
+# Use the same lock as cd-remote.sh so cleanup never runs during a migration.
+ExecStart=/usr/bin/flock --timeout 600 /opt/projects/2brain-rec/.git/twobrain-rec-deploy.lock /usr/bin/docker exec twobrain-rec-rec-maintenance-1 python -m twobrain_rec_server.cli.agent_access cleanup
+TimeoutStartSec=15min
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+# The CLI emits counts only. Keep raw database errors out of the journal.
+StandardError=null

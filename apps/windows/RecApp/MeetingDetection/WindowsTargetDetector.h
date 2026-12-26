@@ -1,9 +1,11 @@
 #pragma once
 
 #include "VerifiedTargetRegistry.h"
+#include "MeetingDetectionTelemetrySync.h"
 
 #include <chrono>
 #include <optional>
+#include <vector>
 
 namespace graf::windows {
 
@@ -16,8 +18,14 @@ struct TargetObservation {
     bool hasRenderStream = false;
     bool hasCaptureStream = false;
     bool signatureVerified = false;
-    std::string executableName;
     std::string publisherSubject;
+    std::string executableName;
+    std::string detectedMeetingTitle;
+    std::string detectedTitleSource;
+    std::string detectedServiceFamily;
+    bool isPublisherVerified = false;
+    bool isBrowserTarget = false;
+    bool isHeuristic = false;
 };
 
 enum class TargetDetectionStatus { ready, noVerifiedTargets, platformUnavailable, enumerationFailed };
@@ -26,6 +34,9 @@ struct TargetDetectionSnapshot {
     TargetDetectionStatus status = TargetDetectionStatus::platformUnavailable;
     DetectionClock::time_point observedAt{};
     std::vector<TargetObservation> observations;
+    // Privacy-safe unknown candidate signals (never included in observations/prompts).
+    std::vector<UnknownWindowsPublisherSignal> unknownPublisherSignals;
+    std::vector<UnknownBrowserDomainSignal> unknownBrowserDomainSignals;
 };
 
 class WindowsTargetDetector final {

@@ -18,6 +18,7 @@ from twobrain_rec_server.cabinet.access import (
     hash_invitation_address,
     hash_share_token,
     lock_shareable_meeting,
+    narrow_summary_projection,
     normalize_invitation_address,
 )
 from twobrain_rec_server.cabinet.queries import shared_meeting_display_metadata
@@ -38,6 +39,7 @@ from twobrain_rec_server.db.models.summary_sharing import (
 from twobrain_rec_server.outcomes.service import (
     load_egress_default_outcome,
     load_meeting_default_slot,
+    load_pinned_egress_outcome,
     load_summary_slot,
 )
 
@@ -266,6 +268,60 @@ async def load_shared_summary_projection(db, *, workspace_id, meeting, grant):
     if snapshot is None or snapshot.schema_version != 1:
         fail("share_not_found", 404)
     return reader_projection(snapshot.projection_json)
+
+
+async def outcome_sections(db, *, meeting, outcome_set_id):
+    items = await db.scalars(
+        select(MeetingOutcomeItem)
+        .where(
+            MeetingOutcomeItem.workspace_id == meeting.workspace_id,
+            MeetingOutcomeItem.outcome_set_id == outcome_set_id,
+            MeetingOutcomeItem.state == "available",
+        )
+        .order_by(MeetingOutcomeItem.category, MeetingOutcomeItem.sequence)
+    )
+    return [{"category": item.category, "text": item.text or ""} for item in items]
+
+
+async def recipient_summary(db, *, meeting, grant):
+    """What a summary-only recipient reads: the sent snapshot, else the pinned revision,
+    else the current summary. Returns (projection, summary_id, generator_version, is_snapshot)."""
+    saved = await load_shared_summary_projection(
+        db, workspace_id=meeting.workspace_id, meeting=meeting, grant=grant
+    )
+    if saved is not None:
+        snapshot_id = getattr(grant, "_shared_publication_override", None)
+        return saved, snapshot_id or grant.published_summary_id, None, True
+    metadata = grant.metadata_json if grant is not None else None
+    pin = metadata.get("summary_revision") if isinstance(metadata, dict) else None
+    outcome = None
+    if isinstance(pin, dict):
+        try:
+            pinned_id = UUID(str(pin.get("outcome_set_id")))
+        except (TypeError, ValueError):
+            pinned_id = None
+        template_key = pin.get("template_key")
+        if isinstance(template_key, str) and pinned_id is not None:
+            outcome = await load_pinned_egress_outcome(
+                db, meeting=meeting, template_key=template_key, outcome_set_id=pinned_id
+            )
+    else:
+        slot = await load_meeting_default_slot(
+            db, workspace_id=meeting.workspace_id, meeting_id=meeting.id
+        )
+        outcome = await load_egress_default_outcome(db, meeting=meeting, slot=slot)
+    projection = narrow_summary_projection(
+        meeting_label=meeting.title or "Встреча",
+        occurred_at=meeting.started_at or meeting.created_at,
+        duration_seconds=meeting.duration_seconds,
+        summary_sections=await outcome_sections(db, meeting=meeting, outcome_set_id=outcome.id)
+        if outcome is not None
+        else [],
+        protocol=outcome.protocol_json if outcome is not None else None,
+    )
+    if outcome is None:
+        return projection, None, None, False
+    return projection, outcome.id, outcome.generator_version, False
 
 
 async def current_link(db, *, workspace_id, meeting_id):

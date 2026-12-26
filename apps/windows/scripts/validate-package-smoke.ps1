@@ -52,7 +52,8 @@ function Read-Package([IO.Compression.ZipArchive]$Archive, [switch]$ReadExecutab
     if ($entryPoint -ne 'GrafWindowsApp.exe') { throw "Unexpected entry point: $entryPoint" }
 
     $capabilities = @($manifest.SelectNodes('/a:Package/a:Capabilities/*/@Name', $ns) | ForEach-Object Value)
-    $allowedCapabilities = @('internetClient', 'microphone', 'runFullTrust')
+    # unvirtualizedResources is required so HKCU NativeMessagingHosts writes reach real browsers outside the MSIX bubble.
+    $allowedCapabilities = @('internetClient', 'microphone', 'runFullTrust', 'unvirtualizedResources')
     $unexpectedCapabilities = @($capabilities | Where-Object { $_ -notin $allowedCapabilities })
     if ($unexpectedCapabilities.Count -gt 0) { throw "Unexpected capabilities: $($unexpectedCapabilities -join ', ')" }
     foreach ($required in @('internetClient', 'microphone', 'runFullTrust')) {

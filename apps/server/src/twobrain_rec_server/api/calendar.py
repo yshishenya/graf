@@ -611,6 +611,7 @@ async def resolve_desktop_recording_calendar_context(
         recording_started_at=payload.recording_started_at,
         decision_intent=payload.decision_intent,
         selected_event_id=payload.event_id,
+        detected_provider_family=payload.detected_provider_family,
     )
     await commit_if_available(db)
     expires_at = (

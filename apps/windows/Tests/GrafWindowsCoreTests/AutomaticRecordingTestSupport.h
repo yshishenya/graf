@@ -34,7 +34,18 @@ inline AutomaticRecordingPrerequisites ready() {
 }
 
 inline TargetDetectionSnapshot snapshot(DetectionClock::time_point time, const VerifiedTargetIdentity& identity = target()) {
-    return {TargetDetectionStatus::ready, time, {{identity, 42, 1234, true, true, true, {}, {}}}};
+    TargetObservation obs;
+    obs.identity = identity;
+    obs.processId = 42;
+    obs.processCreatedAt = 1234;
+    obs.hasRenderStream = true;
+    obs.hasCaptureStream = true;
+    obs.signatureVerified = true;
+    TargetDetectionSnapshot snap;
+    snap.status = TargetDetectionStatus::ready;
+    snap.observedAt = time;
+    snap.observations.push_back(std::move(obs));
+    return snap;
 }
 
 struct Preferences {

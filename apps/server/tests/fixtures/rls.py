@@ -129,12 +129,21 @@ RLS_BILLING_TABLES = {
     "account_closure_requests",
 }
 
+# Migration 0123: the owner's rows in any workspace; checked in test_agent_access_rls.
+RLS_AGENT_ACCESS_TABLES = {
+    "agent_authorization_requests",
+    "agent_connections",
+    "agent_oauth_clients",
+    "agent_secrets",
+}
+
 RLS_COVERED_TABLES = (
     RLS_DIRECT_WORKSPACE_TABLES
     | RLS_INHERITED_WORKSPACE_TABLES
     | RLS_ORGANIZATION_TABLES
     | RLS_OPERATOR_TABLES
     | RLS_BILLING_TABLES
+    | RLS_AGENT_ACCESS_TABLES
 )
 
 RLS_ALLOWED_MAINTENANCE_OPERATIONS = {

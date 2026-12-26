@@ -8,6 +8,10 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
     private var mainWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var calendarTrayController: CalendarTrayController?
+    private var floatingPillController: FloatingRecordingPillController?
+    private var microphoneHotkeyController: GlobalMicrophoneHotkeyController?
+    private var controlSnapshotSubscription: AnyCancellable?
+    private var activeGlobalHotkeyLabel: String?
     private var trayRecordingState: GrafTrayRecordingState = .idle
     private let workspaceZoomStore = WorkspaceZoomStore()
     private let interfacePreferences = InterfacePreferencesStore()
@@ -70,8 +74,60 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             event: "app_launch_finished",
             detail: "activationPolicy=regular"
         )
+        SystemMicrophoneMuteController.shared.onLog = { event, detail in
+            AppLog.writeRaw(event: event, detail: detail)
+        }
+        _ = SystemMicrophoneMuteController.shared.recoverIfNeeded()
         NSApp.activate(ignoringOtherApps: true)
         presentMainWindow(reason: "launch")
+        floatingPillController = FloatingRecordingPillController(
+            preferences: interfacePreferences,
+            onToggleMicrophone: { [weak self] in self?.toggleMicrophoneFromFloatingSurface(source: "floating_pill") },
+            onStopRecording: { [weak self] in self?.stopRecordingFromMenu(nil) },
+            onOpenMainWindow: { [weak self] in self?.presentMainWindow(reason: "floating_pill") }
+        )
+        let hotkeyController = GlobalMicrophoneHotkeyController(
+            preference: interfacePreferences.micMuteHotkeyPreference
+        )
+        hotkeyController.onToggle = { [weak self] in
+            self?.toggleMicrophoneFromFloatingSurface(source: "global_hotkey")
+        }
+        hotkeyController.onStatusChanged = { [weak self] label in
+            guard let self else { return }
+            self.activeGlobalHotkeyLabel = label
+            AppLog.writeRaw(
+                event: "global_hotkey.mic_mute_state",
+                detail: "active=\(label != nil) binding=\(label ?? "none")"
+            )
+            self.floatingPillController?.updateGlobalHotkeyLabel(label)
+        }
+        hotkeyController.onDetailedStatusChanged = { status in
+            if status.conflict {
+                AppLog.writeRaw(
+                    event: "global_hotkey.mic_mute_conflict",
+                    detail: "mode=\(status.mode.rawValue) binding=\(status.conflictLabel ?? "none") fallback=\(status.fallbackUsed)"
+                )
+            }
+        }
+        microphoneHotkeyController = hotkeyController
+        GlobalHotkeyCoordinator.shared.attach(hotkeyController)
+        controlSnapshotSubscription = DesktopControlModel.shared.$snapshot
+            .sink { [weak self] snapshot in
+                guard let self else { return }
+                let recordingActive: Bool = {
+                    guard let state = snapshot.session?.state else { return false }
+                    return [.starting, .active, .paused, .degraded].contains(state)
+                }()
+                self.microphoneHotkeyController?.setRecordingActive(recordingActive)
+                var enriched = snapshot
+                if enriched.globalHotkeyLabel == nil {
+                    enriched.globalHotkeyLabel = self.activeGlobalHotkeyLabel
+                }
+                self.floatingPillController?.update(
+                    snapshot: enriched,
+                    canHideForSession: self.calendarTrayController?.isStatusItemVisible == true
+                )
+            }
         let trayModel = CalendarTrayModel {
             guard let client = DesktopUploadClient.configuredFromEnvironment() else {
                 throw DesktopUploadClientError.invalidBaseURL
@@ -291,6 +347,9 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
     }
 
     func applicationWillTerminate(_: Notification) {
+        microphoneHotkeyController?.deactivate()
+        floatingPillController?.tearDown()
+        SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: "app_will_terminate")
         AppLog.flush()
         if relaunchAfterTermination {
             relaunchAfterTermination = false
@@ -372,6 +431,9 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             defer: false
         )
         window.title = GrafAppChannel.current.displayName
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor = DesktopDesignTokens.backgroundNSColor
         window.minSize = NSSize(width: 1040, height: 680)
         window.isReleasedWhenClosed = false
         window.isRestorable = false
@@ -482,6 +544,16 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         _ = DesktopControlModel.shared.send(state.microphoneAction)
     }
 
+    private func toggleMicrophoneFromFloatingSurface(source: String) {
+        let state = RecordingMenuState.resolve(DesktopControlModel.shared.snapshot)
+        guard state.canToggleMicrophone else { return }
+        AppLog.writeRaw(
+            event: "capture_control.action_dispatched",
+            detail: "source=\(source) action=\(state.microphoneAction)"
+        )
+        _ = DesktopControlModel.shared.send(state.microphoneAction)
+    }
+
     @objc func openHelp(_: Any?) { openHelp(.help) }
 
     @objc func openOneSidedAudioHelp(_: Any?) { openHelp(.oneSidedAudio) }
@@ -563,7 +635,16 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         }
         if menuItem.action == #selector(toggleMicrophoneFromMenu(_:)) {
             let state = RecordingMenuState.resolve(DesktopControlModel.shared.snapshot)
-            menuItem.title = state.microphoneTitle
+            let suffix: String
+            if let activeGlobalHotkeyLabel {
+                suffix = " (\(activeGlobalHotkeyLabel))"
+            } else if !state.canToggleMicrophone,
+                      let configured = GlobalHotkeyCoordinator.shared.preference.effectiveDisplayBinding {
+                suffix = " (\(configured.displayLabel))"
+            } else {
+                suffix = ""
+            }
+            menuItem.title = state.microphoneTitle + suffix
             return state.canToggleMicrophone
         }
         guard menuItem.action == #selector(checkForUpdates(_:)) else { return true }

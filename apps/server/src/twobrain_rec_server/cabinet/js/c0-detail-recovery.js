@@ -251,21 +251,12 @@
         showPlaybackRecoveryNotice(detail);
         return;
       }
-      const recoverySignature = (node) => {
-        // The native-only action is reconciled separately from the server fragment.
-        const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
-          acceptNode: child => child.parentElement?.closest("[data-detail-local-playback]")
-            ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-        });
-        let serverText = "";
-        while (text.nextNode()) serverText += text.currentNode.textContent;
-        return [
-          node.dataset.playbackState || "",
-          node.dataset.sourceMode || "",
-          ...["meetingId", "workspaceId", "mediaRevisionId", "processingResultId", "commentsAvailable", "commentsCanComment"].map(key => node.dataset[key] || ""),
-          serverText.trim()
-        ].join("\u001f");
-      };
+      const recoverySignature = (node) => [
+        node.dataset.playbackState || "",
+        node.dataset.sourceMode || "",
+        ...["meetingId", "workspaceId", "mediaRevisionId", "processingResultId", "commentsAvailable", "commentsCanComment"].map(key => node.dataset[key] || ""),
+        (node.textContent || "").trim(),
+      ].join("\u001f");
       const playbackUnchanged = recoverySignature(currentPlayback) === recoverySignature(nextPlayback);
       const playbackChanged = !playbackUnchanged;
       // Открытое у реплики окно имени спикера не считаем изменением расшифровки.
@@ -306,7 +297,6 @@
       }
       if (!playbackChanged && !transcriptChanged) {
         if (detail.dataset.shareMediaVersion !== nextDetail.dataset.shareMediaVersion) updateSharedLinkPosition(detail, nextDetail);
-        renderDetailLocalPlayback();
         initPlaybackRecoveryPolling();
         return;
       }
@@ -316,7 +306,6 @@
       }
       if (transcriptChanged) currentTranscript.replaceWith(nextTranscript);
       updateSharedLinkPosition(detail, nextDetail);
-      renderDetailLocalPlayback();
       initPlayback();
       initSpeakerTimelineResize();
       initSpeakerNameForms();
