@@ -38,6 +38,7 @@ ConsentRequestQuery = Query(alias="request")
 ConsentRequestForm = Form(alias="request")
 DecisionForm = Form()
 WorkspaceForm = Form(default=None)
+ConnectionIdForm = Form()
 
 
 def _require_site_session(request: Request, principal: AuthenticatedPrincipal) -> None:
@@ -87,11 +88,12 @@ async def _page(
     title: str,
     template: str,
     status_code: int = 200,
+    embedded: bool = False,
     **context: object,
 ) -> HTMLResponse:
     html = _page_shell(
         title,
-        embedded=False,
+        embedded=embedded,
         active_nav="settings",
         settings_active="account",
         csrf_token=_csrf_token_for_principal(request, principal, tenant_scope=scope),
@@ -164,12 +166,27 @@ async def consent_decision(
     return RedirectResponse(destination, status_code=303, headers={"Cache-Control": "no-store"})
 
 
+# The app window reuses the account address: released Mac apps block new settings addresses.
+DESKTOP_AGENTS_HREF = "/desktop/settings/account?section=agents"
+
+
 @router.get("/settings/agents", response_class=HTMLResponse, include_in_schema=False)
 async def agents_page(
     request: Request,
     tenant_scope: TenantScope = WebTenantDependency,
     principal: AuthenticatedPrincipal = PrincipalDependency,
     db: AsyncSession = WebDbDependency,
+) -> HTMLResponse:
+    return await render_agents_page(request, db, tenant_scope, principal, embedded=False)
+
+
+async def render_agents_page(
+    request: Request,
+    db: AsyncSession,
+    tenant_scope: TenantScope,
+    principal: AuthenticatedPrincipal,
+    *,
+    embedded: bool,
 ) -> HTMLResponse:
     spaces = await _spaces(request, db, tenant_scope, principal)
     names = {space.id: space.name for space in spaces}
@@ -182,6 +199,9 @@ async def agents_page(
     connections = [
         {
             "id": row.id,
+            "revoke_action": DESKTOP_AGENTS_HREF
+            if embedded
+            else f"/settings/agents/{row.id}/revoke",
             "name": row.client_name,
             "workspace": names.get(row.workspace_id, "Пространство без доступа"),
             "created": format_user_datetime(row.created_at, date_only=True),
@@ -193,6 +213,7 @@ async def agents_page(
     return await _page(
         request, db, tenant_scope, principal,
         title="ИИ-агенты", template="settings_agents_content.html",
+        embedded=embedded,
         connections=connections,
         server_url=f"{base}/mcp",
         revoked=request.query_params.get("result") == "revoked",
@@ -210,6 +231,31 @@ async def revoke_agent(
     principal: AuthenticatedPrincipal = PrincipalDependency,
     db: AsyncSession = WebDbDependency,
 ) -> RedirectResponse:
+    await _revoke(request, db, principal, connection_id)
+    return RedirectResponse("/settings/agents?result=revoked", status_code=303)
+
+
+@router.post(
+    "/desktop/settings/account",
+    include_in_schema=False,
+    dependencies=[WebCSRFDependency],
+)
+async def revoke_agent_from_app(
+    request: Request,
+    connection_id: UUID = ConnectionIdForm,
+    principal: AuthenticatedPrincipal = PrincipalDependency,
+    db: AsyncSession = WebDbDependency,
+) -> RedirectResponse:
+    await _revoke(request, db, principal, connection_id)
+    return RedirectResponse(f"{DESKTOP_AGENTS_HREF}&result=revoked", status_code=303)
+
+
+async def _revoke(
+    request: Request,
+    db: AsyncSession,
+    principal: AuthenticatedPrincipal,
+    connection_id: UUID,
+) -> None:
     _require_site_session(request, principal)
     result = await db.execute(
         update(AgentConnection)
@@ -223,4 +269,3 @@ async def revoke_agent(
     if result.rowcount != 1:
         raise ProblemDetail(status=404, code="agent_connection_not_found", title="Нет подключения")
     await db.commit()
-    return RedirectResponse("/settings/agents?result=revoked", status_code=303)

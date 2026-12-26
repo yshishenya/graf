@@ -15,8 +15,9 @@
             <span class="settings-list-item__title">{{ connection.name }}</span>
             <span class="settings-list-item__desc">{{ connection.workspace }} · подключено {{ connection.created }}{% if connection.last_used %} · последний запрос {{ connection.last_used }}{% else %} · запросов не было{% endif %}</span>
           </div>
-          <form action="/settings/agents/{{ connection.id }}/revoke" method="post">
+          <form action="{{ connection.revoke_action }}" method="post">
             {{ sections.csrf_field(csrf_token) }}
+            <input type="hidden" name="connection_id" value="{{ connection.id }}">
             <button class="button quiet" type="submit" aria-label="Отключить {{ connection.name }}" data-confirm="Отключить этой программе доступ к встречам?" data-confirm-label="Отключить" data-confirm-tone="danger">Отключить</button>
           </form>
         </li>

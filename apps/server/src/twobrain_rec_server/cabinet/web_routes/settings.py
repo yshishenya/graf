@@ -62,6 +62,10 @@ from twobrain_rec_server.cabinet.queries import (
 from twobrain_rec_server.cabinet.rendering import render_settings_page
 from twobrain_rec_server.cabinet.templates import cabinet_html_response
 from twobrain_rec_server.cabinet.user_time import display_timezone_name, valid_timezone_choice
+from twobrain_rec_server.cabinet.web_routes.agent_access import (
+    DESKTOP_AGENTS_HREF,
+    render_agents_page,
+)
 from twobrain_rec_server.cabinet.web_routes.auth_email_flow import (
     EMAIL_LINK_PROVIDER,
     _create_email_login_state,
@@ -203,9 +207,8 @@ async def _render_settings(
             preferences_result=preferences,
             provider_unlink_result=provider_unlink,
             notification_preferences=notification_draft or notification_preferences,
-            # The desktop app window does not open this page yet: browser only.
-            agents_href="/settings/agents"
-            if request.app.state.settings.agent_access_enabled and not embedded
+            agents_href=(DESKTOP_AGENTS_HREF if embedded else "/settings/agents")
+            if request.app.state.settings.agent_access_enabled
             else None,
             billing_return_path=safe_billing_return_path(request.query_params.get("next"))
             if category == "account" and len(request.query_params.getlist("next")) == 1
@@ -1643,10 +1646,13 @@ async def embedded_settings_account_page(
     profile: str | None = ProfileResultQuery,
     preferences: str | None = PreferencesResultQuery,
     provider_unlink: str | None = ProviderUnlinkResultQuery,
+    section: str | None = None,
     tenant_scope: TenantScope = WebTenantDependency,
     principal: AuthenticatedPrincipal = PrincipalDependency,
     db: AsyncSession | None = WebDbDependency,
 ) -> HTMLResponse:
+    if section == "agents" and request.app.state.settings.agent_access_enabled:
+        return await render_agents_page(request, db, tenant_scope, principal, embedded=True)
     return await _render_settings(
         request,
         category="account",
