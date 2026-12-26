@@ -115,7 +115,7 @@
             <div class="agent-provider-row__head">
               <span class="settings-list-item__title">{{ connection.name }}</span>
               {% if connection.verified_host and connection.verified_label %}
-              <span class="agent-badge agent-badge--verified" title="Подтверждён домен {{ connection.verified_host }}">Проверен · {{ connection.verified_label }}</span>
+              <span class="agent-badge agent-badge--verified" title="Подтвержден домен {{ connection.verified_host }}">Проверен · {{ connection.verified_label }}</span>
               {% elif connection.verified_host %}
               <span class="agent-badge agent-badge--unverified" title="Сторонний домен {{ connection.verified_host }}">Домен · {{ connection.verified_host }}</span>
               {% else %}

@@ -69,9 +69,11 @@ public actor DefaultAgentConnectorProcessRunner: AgentConnectorProcessRunning {
         }
 
         let timedOutFlag = LockedFlag()
-        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
-        timer.schedule(deadline: .now() + timeoutSeconds)
-        timer.setEventHandler {
+        let timerBox = SendableTimer(
+            DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        )
+        timerBox.timer.schedule(deadline: .now() + timeoutSeconds)
+        timerBox.timer.setEventHandler {
             timedOutFlag.set()
             if process.isRunning {
                 let pid = process.processIdentifier
@@ -88,18 +90,18 @@ public actor DefaultAgentConnectorProcessRunner: AgentConnectorProcessRunning {
         let exitCode: Int32 = await withCheckedContinuation { continuation in
             let resumed = LockedFlag()
             process.terminationHandler = { finished in
-                timer.cancel()
+                timerBox.cancel()
                 if resumed.trySet() {
                     continuation.resume(returning: finished.terminationStatus)
                 }
             }
             do {
                 try process.run()
-                timer.resume()
+                timerBox.resume()
             } catch {
                 launchFailed.set()
                 process.terminationHandler = nil
-                timer.cancel()
+                timerBox.cancel()
                 if resumed.trySet() {
                     continuation.resume(returning: -1)
                 }
@@ -124,6 +126,22 @@ public actor DefaultAgentConnectorProcessRunner: AgentConnectorProcessRunning {
             timedOut: timedOutFlag.isSet,
             cancelled: wasCancelled
         )
+    }
+}
+
+private final class SendableTimer: @unchecked Sendable {
+    let timer: DispatchSourceTimer
+
+    init(_ timer: DispatchSourceTimer) {
+        self.timer = timer
+    }
+
+    func resume() {
+        timer.resume()
+    }
+
+    func cancel() {
+        timer.cancel()
     }
 }
 
