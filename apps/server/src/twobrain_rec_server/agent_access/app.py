@@ -13,10 +13,12 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from twobrain_rec_server.agent_access.cimd import ParsedCIMDUrl, fetch_cimd_document
 from twobrain_rec_server.agent_access.oauth import (
     SCOPE,
     AgentOAuthProvider,
     allow_stale_cimd_var,
+    redirect_uri_allowed,
     request_client_ip_var,
 )
 from twobrain_rec_server.agent_access.tools import DATA_NOTICE, register_tools
@@ -143,9 +145,19 @@ def mount_agent_access(app: FastAPI, settings: Settings) -> MCPServer | None:
         )
         return retry_after is None
 
+    cimd_proxy_url = settings.agent_access_cimd_proxy_url
+
+    async def cimd_fetcher(parsed_url: ParsedCIMDUrl):
+        return await fetch_cimd_document(
+            parsed_url,
+            redirect_uri_allowed=redirect_uri_allowed,
+            proxy_url=cimd_proxy_url,
+        )
+
     provider = AgentOAuthProvider(
         app.state.db_sessionmaker,
         base,
+        cimd_fetcher=cimd_fetcher if cimd_proxy_url else None,
         cimd_rate_limiter=cimd_rate_limiter,
     )
     registration = ClientRegistrationOptions(
