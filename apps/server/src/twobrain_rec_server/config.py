@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     api_port: int = 8080
     log_level: str = "INFO"
     web_runtime_enabled: bool = True
+    agent_access_enabled: bool = False
     calendar_allow_uncertified_yandex: bool = False
 
     database_url: str = (

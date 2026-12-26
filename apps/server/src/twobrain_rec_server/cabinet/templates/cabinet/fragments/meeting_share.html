@@ -14,6 +14,7 @@
             <label class="sharing-invitation-role"><span aria-hidden="true">Права</span><select data-sharing-invite-role aria-label="Права при приглашении" aria-describedby="sharing-invite-description-{{ meeting_id }}"><option value="viewer" selected>Просмотр встречи</option><option value="summary">Только итоги</option><option value="commenter">Комментирование</option><option value="editor">Редактирование</option></select></label>
             <label class="sharing-options__check"><input type="checkbox" data-sharing-invite-export> Разрешить скачивание</label>
           </div>
+          <p class="muted">Без права скачивания получатель все равно может прочитать и скопировать текст, в том числе своим ИИ-агентом.</p>
           <p class="sr-only sharing-description" id="sharing-invite-description-{{ meeting_id }}" data-sharing-invite-description>Итоги, расшифровка и доступная запись. Вход по почте.</p>
           <div id="sharing-people-{{ meeting_id }}" role="listbox" data-sharing-people hidden></div>
         </form>

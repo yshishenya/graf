@@ -113,6 +113,7 @@ from twobrain_rec_server.storage.strict_upload_keys import (
 )
 
 ALLOWED_AUDIT_KEYS = {
+    "connection_id",
     "artifact_class",
     "policy_reason",
     "viewer_access_state",

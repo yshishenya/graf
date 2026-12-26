@@ -6,6 +6,12 @@ from twobrain_rec_server.db.models.admin import (
     WorkspaceQuotaPolicy,
     WorkspaceUsageDaily,
 )
+from twobrain_rec_server.db.models.agent_access import (
+    AgentAuthorizationRequest,
+    AgentConnection,
+    AgentOAuthClient,
+    AgentSecret,
+)
 from twobrain_rec_server.db.models.billing import (
     BillingAcceptanceBudget,
     BillingAcceptanceReservation,
@@ -166,6 +172,10 @@ from twobrain_rec_server.db.models.summary_sharing import (
 from twobrain_rec_server.db.models.support import SupportIncident
 
 __all__ = [
+    "AgentAuthorizationRequest",
+    "AgentConnection",
+    "AgentOAuthClient",
+    "AgentSecret",
     "PublicAnalyticsChoice",
     "BillingRegistryGap",
     "BillingRegistryImport",

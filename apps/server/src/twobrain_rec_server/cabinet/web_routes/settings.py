@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from twobrain_rec_server.agent_access.revocation import revoke_user_connections
 from twobrain_rec_server.api.auth import revoke_device
 from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.auth import email_delivery
@@ -202,6 +203,10 @@ async def _render_settings(
             preferences_result=preferences,
             provider_unlink_result=provider_unlink,
             notification_preferences=notification_draft or notification_preferences,
+            # The desktop app window does not open this page yet: browser only.
+            agents_href="/settings/agents"
+            if request.app.state.settings.agent_access_enabled and not embedded
+            else None,
             billing_return_path=safe_billing_return_path(request.query_params.get("next"))
             if category == "account" and len(request.query_params.getlist("next")) == 1
             else None,
@@ -934,6 +939,7 @@ async def _unlink_account_provider(
     await apply_tenant_scope(db, tenant_scope)
     identity.is_active = False
     identity.is_verified = False
+    await revoke_user_connections(db, principal.user_id, "sign_in_method_unlinked")
     await write_auth_audit_event(
         db,
         workspace_id=tenant_scope.workspace_id,
@@ -1002,6 +1008,7 @@ async def _revoke_other_account_sessions(
         )
     )
     await revoke_auth_sessions(db, sessions)
+    await revoke_user_connections(db, principal.user_id, "other_sessions_revoked")
     if sessions:
         await write_auth_audit_event(
             db,
@@ -1033,6 +1040,7 @@ async def _revoke_other_account_devices(
         )
     )
     device_count, session_count = await revoke_registered_devices(db, devices, actor_user_id=principal.user_id)
+    await revoke_user_connections(db, principal.user_id, "other_devices_revoked")
     if device_count or session_count:
         await write_auth_audit_event(
             db, workspace_id=tenant_scope.workspace_id, actor_user_id=principal.user_id,

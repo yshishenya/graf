@@ -25,7 +25,6 @@ from twobrain_rec_server.cabinet.access import (
     decide_meeting_access,
     hash_share_token,
     invitation_address_hashes,
-    narrow_summary_projection,
     normalize_invitation_address,
     share_invitation_preview,
 )
@@ -49,7 +48,7 @@ from twobrain_rec_server.cabinet.rendering import (
     render_shared_with_me_page,
 )
 from twobrain_rec_server.cabinet.review_policy_rendering import render_meeting_share_fragment
-from twobrain_rec_server.cabinet.summary_sharing import load_shared_summary_projection
+from twobrain_rec_server.cabinet.summary_sharing import recipient_summary
 from twobrain_rec_server.cabinet.templates import (
     cabinet_html_response,
 )
@@ -73,18 +72,12 @@ from twobrain_rec_server.cabinet.web_routes.support import (
 from twobrain_rec_server.db.models import (
     ExternalIdentity,
     Meeting,
-    MeetingOutcomeItem,
     MeetingShareGrant,
     MeetingShareInvitation,
 )
 from twobrain_rec_server.db.tenant_context import (
     TenantDatabaseContext,
     apply_tenant_context,
-)
-from twobrain_rec_server.outcomes.service import (
-    load_egress_default_outcome,
-    load_meeting_default_slot,
-    load_pinned_egress_outcome,
 )
 from twobrain_rec_server.product_analytics.browser_context import (
     build_request_browser_provider_context,
@@ -139,68 +132,20 @@ async def _render_shared_summary_for_grant(
                 MeetingShareGrant.status == "active",
             )
         )
-    saved = await load_shared_summary_projection(session, workspace_id=workspace_id, meeting=meeting, grant=grant)
-    if saved is not None:
-        title, instant, uploaded = await shared_meeting_display_metadata(
-            session, meeting=meeting, published_projection=saved
-        )
-        return render_shared_meeting_summary_page(meeting_title=title,
-            occurred_at=instant, time_is_upload=uploaded, duration_seconds=saved["duration_seconds"],
-            summary_sections=saved["summary_sections"], protocol=saved["protocol"], authenticated=True, embedded=embedded)
-    metadata = grant.metadata_json if grant is not None and isinstance(grant.metadata_json, dict) else {}
-    pin = metadata.get("summary_revision")
-    outcome = None
-    if isinstance(pin, dict):
-        try:
-            pinned_id = UUID(str(pin.get("outcome_set_id")))
-        except (TypeError, ValueError):
-            pinned_id = None
-        template_key = pin.get("template_key")
-        if isinstance(template_key, str) and pinned_id is not None:
-            outcome = await load_pinned_egress_outcome(
-                session,
-                meeting=meeting,
-                template_key=template_key,
-                outcome_set_id=pinned_id,
-            )
-    else:
-        slot = await load_meeting_default_slot(
-            session,
-            workspace_id=workspace_id,
-            meeting_id=meeting.id,
-        )
-        outcome = await load_egress_default_outcome(session, meeting=meeting, slot=slot)
-    items = (
-        (
-            await session.scalars(
-                select(MeetingOutcomeItem)
-                .where(
-                    MeetingOutcomeItem.workspace_id == workspace_id,
-                    MeetingOutcomeItem.outcome_set_id == outcome.id,
-                    MeetingOutcomeItem.state == "available",
-                )
-                .order_by(MeetingOutcomeItem.category, MeetingOutcomeItem.sequence)
-            )
-        ).all()
-        if outcome is not None
-        else []
+    projection, _, generator_version, published = await recipient_summary(
+        session, meeting=meeting, grant=grant
     )
-    projection = narrow_summary_projection(
-        meeting_label=meeting.title or "Встреча",
-        occurred_at=meeting.started_at or meeting.created_at,
-        duration_seconds=meeting.duration_seconds,
-        summary_sections=[{"category": item.category, "text": item.text or ""} for item in items],
-        protocol=outcome.protocol_json if outcome is not None else None,
+    title, instant, uploaded = await shared_meeting_display_metadata(
+        session, meeting=meeting, published_projection=projection if published else None
     )
-    display_title, display_time, uploaded = await shared_meeting_display_metadata(session, meeting=meeting)
     return render_shared_meeting_summary_page(
-        meeting_title=display_title,
-        occurred_at=display_time,
+        meeting_title=title,
+        occurred_at=instant,
         time_is_upload=uploaded,
         duration_seconds=int(projection["duration_seconds"]),
         summary_sections=projection["summary_sections"],
         protocol=projection.get("protocol"),
-        generator_version=outcome.generator_version if outcome is not None else None,
+        generator_version=generator_version,
         authenticated=True,
         embedded=embedded,
     )

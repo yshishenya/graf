@@ -370,6 +370,7 @@ async def public_help(request: Request) -> HTMLResponse:
         page_title="Помощь с записью на Mac — GRAF",
         social_description="Что проверить, если в записи встречи на Mac отсутствует ваш голос или голос собеседника: источники звука, разрешения и границы диагностики.",
         help_pages=content_for_section(ContentSection.HELP),
+        agent_access_enabled=request.app.state.settings.agent_access_enabled,
     )
 
 

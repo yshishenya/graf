@@ -14,6 +14,7 @@ from twobrain_rec_server.config import Settings
 _forced_trace_id: ContextVar[int | None] = ContextVar("graf_langfuse_trace_id", default=None)
 _forced_span_ids: ContextVar[tuple[int, ...]] = ContextVar("graf_langfuse_span_ids", default=())
 _BLOCKED_INSTRUMENTATION_SCOPES = {
+    "mcp-python-sdk",
     "opentelemetry.instrumentation.fastapi",
     "opentelemetry.instrumentation.httpx",
     "opentelemetry.instrumentation.sqlalchemy",

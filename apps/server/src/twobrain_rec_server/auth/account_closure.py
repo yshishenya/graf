@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from twobrain_rec_server.agent_access.revocation import revoke_user_connections
 from twobrain_rec_server.api.problems import ProblemDetail
 from twobrain_rec_server.auth.account_closure_notifications import enqueue_account_close_notice
 from twobrain_rec_server.billing.storage import lock_storage_workspace
@@ -307,6 +308,8 @@ async def schedule_account_close(
         primary_workspace_id=workspace.id,
         user_id=user_id,
     )
+    # Agents stop when closing is requested, and again at the end of the cooling window.
+    await revoke_user_connections(db, user_id, "account_closure")
     now_utc = _utc(now)
     existing = await db.scalar(
         select(AccountClosureRequest)
@@ -424,6 +427,7 @@ async def finalize_account_close(
     ).all()
     for session in sessions:
         session.status = "revoked"
+    await revoke_user_connections(db, request.requested_by_user_id, "account_closure")
     devices = (
         await db.scalars(
             select(RegisteredDevice).where(RegisteredDevice.user_id == request.requested_by_user_id)

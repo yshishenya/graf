@@ -211,6 +211,7 @@ def test_rls_migration_covers_every_current_tenant_table() -> None:
         + RECEIPT_IDENTITIES_MIGRATION.with_name("0112_storage_notifications.py").read_text(encoding="utf-8")
         + RECEIPT_IDENTITIES_MIGRATION.with_name("0113_fair_use_operator_history.py").read_text(encoding="utf-8")
         + RETENTION_SCAN_MIGRATION.read_text(encoding="utf-8")
+        + RETENTION_SCAN_MIGRATION.with_name("0123_agent_access.py").read_text(encoding="utf-8")
     )
 
     for table_name in sorted(RLS_COVERED_TABLES):

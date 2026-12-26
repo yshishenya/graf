@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
+from twobrain_rec_server.agent_access.revocation import revoke_user_connections
 from twobrain_rec_server.auth.audit import write_auth_audit_event
 from twobrain_rec_server.billing.fair_use import fair_use_restricted_for_lineage
 from twobrain_rec_server.billing.operations import CHECKOUT_BLOCKING_STATES
@@ -1790,6 +1791,9 @@ async def confirm_merge_intent(
             )
             .values(device_state="blocked", revocation_reason="account_merge")
         )
+    # Both profiles reconnect: the merged account holds meetings neither program saw before.
+    for user_id in (intent.source_user_id, intent.survivor_user_id):
+        await revoke_user_connections(db, user_id, "account_merge")
 
     journal = AccountMergeJournal(
         merge_intent_id=intent.id,

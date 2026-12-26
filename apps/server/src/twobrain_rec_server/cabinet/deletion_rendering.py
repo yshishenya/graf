@@ -107,6 +107,8 @@ def _render_report_band(title: str, rows: list[ArtifactDeletionState]) -> str:
 
 def _render_report_artifact_row(row: ArtifactDeletionState) -> str:
     reason = row.safe_reason or row.label
+    if "agent_content_delivered" in reason:
+        reason = "Delivered copies are outside GRAF control, including texts read by AI agents"
     return f"""
       <div class="state-row">
         <span><strong>{escape(_ui_text(row.label))}</strong><br><span class="muted">{escape(_ui_text(reason))}</span></span>

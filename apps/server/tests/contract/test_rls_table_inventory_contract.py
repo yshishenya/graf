@@ -104,6 +104,9 @@ RECONCILIATION_OBSERVATIONS_MIGRATION = (
     REPO_ROOT
     / "apps/server/src/twobrain_rec_server/db/migrations/versions/0109_billing_reconciliation_observations.py"
 )
+AGENT_ACCESS_MIGRATION = (
+    REPO_ROOT / "apps/server/src/twobrain_rec_server/db/migrations/versions/0123_agent_access.py"
+)
 
 
 def _load_migration_module(path: Path, module_name: str) -> ModuleType:
@@ -214,8 +217,12 @@ def test_rls_validation_inventory_matches_031_migration_policy_maps() -> None:
     observations_migration = _load_migration_module(
         RECONCILIATION_OBSERVATIONS_MIGRATION, "reconciliation_observations_migration"
     )
+    agent_access_migration = _load_migration_module(
+        AGENT_ACCESS_MIGRATION, "agent_access_migration"
+    )
     migration_tables = (
         set(migration.AUTH_PUBLIC_WORKSPACE_POLICIES)
+        | set(agent_access_migration.TABLES)
         | set(migration.AUTH_REQUEST_WORKSPACE_POLICIES)
         | set(migration.CONTENT_WORKSPACE_POLICIES)
         | set(migration.ORGANIZATION_POLICIES)

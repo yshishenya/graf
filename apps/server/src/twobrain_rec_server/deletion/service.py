@@ -146,6 +146,7 @@ STORAGE_CALL_TIMEOUT_SECONDS = 30.0
 _COMPLETED_DELETION_STATES = {DeletionState.ACTIVE_PURGE_COMPLETE, DeletionState.COMPLETE}
 
 POST_EGRESS_REPORT_EVENT_TYPES = {
+    "agent_content_delivered",
     "download_completed",
     "download_stream_prepared",
     "export_completed",

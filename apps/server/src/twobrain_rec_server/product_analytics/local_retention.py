@@ -18,19 +18,20 @@ from .legal_basis_lifecycle import LEVEL_RETENTION_CATEGORIES, LOCAL_CATEGORY_TA
 from .retention import retention_rule
 
 TABLES = LOCAL_CATEGORY_TABLES
-# Ten exact trigger rows from a fresh PG17 database at packaged head 0122.
-# Migrations 0107, 0109, 0111, 0113 and 0117 add these billing triggers, including ALWAYS modes.
-BILLING_TRIGGER_CATALOG_SHA256 = "46ec6d3b8907d2a7c5ed3ae57f883506a4c3f2a60d1a40fb682e1ad890683dc7"
-# Clean PG17/Alembic head 0122, not a fingerprint supplied by the checked server.
+# Twelve exact trigger rows from a fresh PG17 database at packaged head 0123.
+# Migrations 0107, 0109, 0111, 0113 and 0117 add the billing triggers, including ALWAYS modes;
+# 0123 adds two that end agent access together with a workspace membership.
+BILLING_TRIGGER_CATALOG_SHA256 = "e941543b7624723c6feaeb580dd4aa2244b92f2a011e6c526fb137b09865ea1e"
+# Clean PG17/Alembic head 0123, not a fingerprint supplied by the checked server.
 # A newer migration must deliberately re-pin the three hashes below (a unit test enforces it).
-PINNED_MIGRATION_HEAD = "0122_canonical_file_stem"
-EXPECTED_ROUTINES_SHA256 = "d575332d4555c1b751b6698bcb1ac176b9d8f4bbe82b1c78d34a5a7abce1b438"
+PINNED_MIGRATION_HEAD = "0123_agent_access"
+EXPECTED_ROUTINES_SHA256 = "77f324183ff0121f544e5c1ae2e0ea997b57bfd4f696ab1d33a1f8a80dbc0326"
 ROUTINES_FROM = """FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
     JOIN pg_catalog.pg_language l ON l.oid=p.prolang
     WHERE p.oid>=16384 OR (n.nspname<>'information_schema' AND n.nspname !~ '^pg_')"""
-# Clean PG17/Alembic head 0122 plus standard runtime-role bootstrap.
-EXPECTED_ACCESS_SHA256 = "17923dfe3996cf85d03d866a79233f6595aa0b9381d2401202cc214735cb6c98"
+# Clean PG17/Alembic head 0123 plus standard runtime-role bootstrap.
+EXPECTED_ACCESS_SHA256 = "1c48e6ade82295b26acd9ea93ed5bb22b2f894cdf17e6b9adba5092343aa5a6a"
 # Fixed supported metadata only; no recursive schema framework or source-supplied expected.
 ACCESS_QUERY = """
 WITH tables AS (SELECT c.* FROM pg_catalog.pg_class c
@@ -358,7 +359,7 @@ async def local_retention_database_catalog(source):
         # Deparser rejects aggregates; refuse every unsupported kind before calling it.
         _require(
             await source.fetchval(
-                "SELECT count(*)=50 AND coalesce(bool_and(p.prokind='f'),false) " + ROUTINES_FROM
+                "SELECT count(*)=51 AND coalesce(bool_and(p.prokind='f'),false) " + ROUTINES_FROM
             )
             is True,
             "retention_catalog_routine_kind",
