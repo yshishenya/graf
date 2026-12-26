@@ -256,8 +256,14 @@ async def fetch_cimd_document(
     parsed_url: ParsedCIMDUrl,
     *,
     redirect_uri_allowed: Callable[[str], bool],
+    proxy_url: str | None = None,
 ) -> CIMDMetadata | None:
-    """Fetch a CIMD JSON document via IP-pinned HTTPS with strict SSRF, timeout, and size limits."""
+    """Fetch a CIMD JSON document with strict SSRF, timeout, and size limits.
+
+    When ``proxy_url`` is configured by the operator (e.g. an EU egress proxy for hosts
+    that geo-block direct fetches), DNS is still pre-validated against private/non-public
+    addresses before opening an HTTP CONNECT tunnel through the proxy.
+    """
     ips = await _resolve_public_ips(parsed_url.ascii_host)
     if not ips:
         return None
@@ -265,35 +271,54 @@ async def fetch_cimd_document(
     timeout = httpx.Timeout(CIMD_FETCH_TIMEOUT_SECONDS)
     chunks: bytearray | None = None
     cache_control: str | None = None
+    client_kwargs: dict[str, object] = {
+        "timeout": timeout,
+        "follow_redirects": False,
+        "trust_env": False,
+    }
+    if proxy_url:
+        client_kwargs["proxy"] = proxy_url
     try:
         async with (
             asyncio.timeout(CIMD_FETCH_TIMEOUT_SECONDS),
-            httpx.AsyncClient(
-                timeout=timeout,
-                follow_redirects=False,
-                trust_env=False,
-            ) as client,
+            httpx.AsyncClient(**client_kwargs) as client,
         ):
-            for pinned_ip in ips[:_MAX_CONNECT_ATTEMPTS]:
-                connect_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
-                connect_url = f"https://{connect_host}:443{parsed_url.target_path}"
-                request = client.build_request(
-                    "GET",
-                    connect_url,
-                    headers={
-                        "Host": parsed_url.ascii_host,
-                        "Accept": "application/json",
-                        "Accept-Encoding": "identity",
-                        "User-Agent": "GRAF-MCP-OAuth/1.0",
-                    },
-                    extensions={"sni_hostname": parsed_url.ascii_host},
-                )
+            if proxy_url:
+                targets: list[tuple[str, dict[str, str], dict[str, object]]] = [
+                    (
+                        parsed_url.url,
+                        {
+                            "Accept": "application/json",
+                            "Accept-Encoding": "identity",
+                            "User-Agent": "GRAF-MCP-OAuth/1.0",
+                        },
+                        {},
+                    )
+                ]
+            else:
+                targets = []
+                for pinned_ip in ips[:_MAX_CONNECT_ATTEMPTS]:
+                    connect_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+                    targets.append(
+                        (
+                            f"https://{connect_host}:443{parsed_url.target_path}",
+                            {
+                                "Host": parsed_url.ascii_host,
+                                "Accept": "application/json",
+                                "Accept-Encoding": "identity",
+                                "User-Agent": "GRAF-MCP-OAuth/1.0",
+                            },
+                            {"sni_hostname": parsed_url.ascii_host},
+                        )
+                    )
+
+            for connect_url, headers, extensions in targets:
                 try:
                     async with client.stream(
-                        request.method,
-                        request.url,
-                        headers=request.headers,
-                        extensions=request.extensions,
+                        "GET",
+                        connect_url,
+                        headers=headers,
+                        extensions=extensions or None,
                     ) as response:
                         if response.status_code != 200:
                             return None

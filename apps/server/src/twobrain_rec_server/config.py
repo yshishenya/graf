@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     agent_access_plugin_repo_url: AnyUrl = Field(
         default="https://github.com/yshishenya/graf-mcp-plugin"
     )
+    # Необязательный HTTP/HTTPS-прокси только для загрузки CIMD-метаданных MCP-клиентов
+    # (например, claude.ai и chatgpt.com с российского сервера ru-gpu: http://172.17.0.1:18081).
+    agent_access_cimd_proxy_url: str | None = None
     calendar_allow_uncertified_yandex: bool = False
 
     database_url: str = (
@@ -373,6 +376,7 @@ class Settings(BaseSettings):
         "product_analytics_yandex_counter_id",
         "product_analytics_yandex_oauth_token_file",
         "meeting_detection_alert_telegram_proxy_url",
+        "agent_access_cimd_proxy_url",
         mode="before",
     )
     @classmethod
@@ -380,6 +384,16 @@ class Settings(BaseSettings):
         if isinstance(value, str) and value.strip() == "":
             return None
         return value
+
+    @field_validator("agent_access_cimd_proxy_url")
+    @classmethod
+    def agent_access_cimd_proxy_url_requires_http_or_https(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parsed = urlsplit(value.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("agent_access_cimd_proxy_url must use http:// or https:// with a host")
+        return value.strip()
 
     @field_validator("database_url")
     @classmethod
