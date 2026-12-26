@@ -1003,6 +1003,54 @@ async def test_same_tenant_and_cross_tenant_reads_follow_workspace_context(
 
 
 @pytest.mark.asyncio
+async def test_transcript_policy_rechecks_context_for_each_execution(
+    rls_engine: AsyncEngine, app_rls_engine: AsyncEngine,
+) -> None:
+    ids = await _seed_probe_rows(rls_engine)
+    await _seed_content_export_rows(rls_engine, ids)
+    async with app_rls_engine.connect() as conn:
+        query = text("execute visible_transcript_spaces")
+        async with conn.begin():
+            await conn.execute(text("set local plan_cache_mode = force_generic_plan"))
+            await conn.execute(text(
+                "prepare visible_transcript_spaces as select distinct workspace_id from transcript_segments"
+            ))
+            assert not (await conn.execute(query)).all()
+            for label, kind in (("a", "request"), ("b", "worker"), ("a", "worker")):
+                await apply_tenant_context_to_connection(conn, _request_context(ids, label, context_kind=kind))
+                assert (await conn.execute(query)).scalars().all() == [ids[f"workspace_{label}"]]
+            plan = await conn.scalars(text("explain execute visible_transcript_spaces"))
+            assert "InitPlan" in "\n".join(plan)
+            assert await conn.scalar(text(
+                "select relrowsecurity and relforcerowsecurity from pg_class "
+                "where oid='public.transcript_segments'::regclass"
+            ))
+        async with conn.begin():
+            assert not (await conn.execute(query)).all()
+            await apply_tenant_context_to_connection(conn, MaintenanceTenantContext(
+                operation_name="migration_verification", actor_id="test_rls_postgres_policies",
+                reason_category="rls_probe", feature_area="security",
+            ))
+            assert not (await conn.execute(query)).all()
+            await conn.execute(text("deallocate visible_transcript_spaces"))
+            await apply_tenant_context_to_connection(conn, _request_context(ids, "a"))
+            update = text("update transcript_segments set text=text where meeting_id=:meeting")
+            assert (await conn.execute(update, {"meeting": ids["meeting_a"]})).rowcount == 1
+            assert (await conn.execute(update, {"meeting": ids["meeting_b"]})).rowcount == 0
+            for statement in (
+                "update transcript_segments set workspace_id=:foreign where meeting_id=:own",
+                "insert into transcript_segments (id, workspace_id, meeting_id, processing_result_id, "
+                "sequence, start_seconds, end_seconds, text, source_role) "
+                "select gen_random_uuid(), :foreign, meeting_id, processing_result_id, "
+                "sequence+100, start_seconds, end_seconds, text, source_role "
+                "from transcript_segments where meeting_id=:own",
+            ):
+                with pytest.raises(DBAPIError, match="row-level security"):
+                    async with conn.begin_nested():
+                        await conn.execute(text(statement), {"foreign": ids["workspace_b"], "own": ids["meeting_a"]})
+
+
+@pytest.mark.asyncio
 async def test_content_export_sources_and_audit_sink_are_tenant_isolated(
     rls_engine: AsyncEngine,
 ) -> None:
@@ -1799,7 +1847,7 @@ async def test_merged_billing_lineage_remains_visible_and_appealable_under_force
     assert await historical_snapshot() == before
     migration = import_module("twobrain_rec_server.db.migrations.versions.0113_fair_use_operator_history")
     async with case.owner.connect() as conn:
-        assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == "0123_agent_access"
+        assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == "0124_transcript_context"
         assert (await conn.execute(text("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid='public.fair_use_reviews'::regclass"))).one() == (True, True)
         assert (await conn.execute(text("SELECT tgname,tgenabled::text FROM pg_trigger WHERE tgrelid='public.fair_use_reviews'::regclass AND NOT tgisinternal ORDER BY tgname"))).all() == [
             ("fair_use_audit_append", "A"), ("fair_use_review_guard", "A"), ("fair_use_review_truncate_guard", "A"),

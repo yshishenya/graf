@@ -450,6 +450,7 @@ async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
         "0121_meeting_detection_feedback",
         "0122_canonical_file_stem",
         "0123_agent_access",
+        "0124_transcript_context",
     )
     if not installed:
         scripts = ScriptDirectory(str(Path(schema.__file__).resolve().parent.parent))
@@ -475,7 +476,8 @@ async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
                                                '0120_universal_meeting_catalog',
                                                '0121_meeting_detection_feedback',
                                                '0122_canonical_file_stem',
-                                               '0123_agent_access'))
+                                               '0123_agent_access',
+                                               '0124_transcript_context'))
         """)
         if installed or partial:
             raise RuntimeError("fair-use history schema is incomplete")
@@ -607,6 +609,7 @@ async def _verify_storage_cancel_history(connection: asyncpg.Connection) -> None
             "0121_meeting_detection_feedback",
             "0122_canonical_file_stem",
             "0123_agent_access",
+            "0124_transcript_context",
         ):
             raise RuntimeError("storage cancel history guard is missing")
         return  # Bootstrap also runs before 0117 is installed.

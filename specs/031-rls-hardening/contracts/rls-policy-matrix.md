@@ -17,6 +17,13 @@ Global rules:
 
 ## Direct Workspace Tables
 
+For `transcript_segments`, migration `0124_transcript_context` evaluates the stable
+context functions once per statement using uncorrelated scalar subqueries. The
+workspace comparison still runs for each row. Both `USING` and `WITH CHECK` retain
+the request/worker restriction and the approved maintenance exception. A prepared
+statement must see context changes on the same connection and deny access after
+transaction-local settings expire.
+
 Policy shape:
 
 ```text

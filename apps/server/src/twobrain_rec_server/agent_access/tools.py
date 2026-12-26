@@ -21,7 +21,7 @@ from mcp.types import ToolAnnotations
 from sqlalchemy import select
 
 from twobrain_rec_server.agent_access.access import AgentReader, Card, Readable, material_state
-from twobrain_rec_server.agent_access.search import candidates, confirmed
+from twobrain_rec_server.agent_access.search import HITS_PER_MEETING, candidates, confirmed
 from twobrain_rec_server.auth.rate_limit import enforce_auth_rate_limits
 from twobrain_rec_server.cabinet.egress import record_egress_audit_event
 from twobrain_rec_server.cabinet.meeting_protocol import protocol_lines
@@ -416,7 +416,7 @@ def register_tools(server: MCPServer, app: FastAPI) -> None:
             async with agent.open(meeting_id) as item:
                 if item is None:
                     continue
-                shown = (await confirmed(agent, item, found, wanted))[:3]
+                shown = (await confirmed(agent, item, found, wanted))[:HITS_PER_MEETING]
                 if not shown:
                     continue
                 card = shown[0].card
