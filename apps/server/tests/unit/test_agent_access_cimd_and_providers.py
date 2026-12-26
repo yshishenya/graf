@@ -243,3 +243,103 @@ def test_parse_cimd_url_rejects_backslash_obfuscated_ip_and_encoded_dot_segments
     bad_url: str,
 ) -> None:
     assert parse_cimd_url(bad_url) is None
+
+
+@pytest.mark.asyncio
+async def test_fetch_cimd_document_uses_operator_proxy_and_keeps_ssrf_guard(monkeypatch) -> None:
+    from contextlib import asynccontextmanager
+
+    import httpx
+
+    from twobrain_rec_server.agent_access import cimd as cimd_mod
+
+    parsed = parse_cimd_url("https://claude.ai/oauth/mcp-oauth-client-metadata")
+    assert parsed is not None
+
+    # 1. Private DNS target is still rejected before contacting the proxy.
+    proxy_called = False
+
+    async def fake_private_ips(_host: str) -> list[str]:
+        return []
+
+    class FakeClientShouldNotRun:
+        def __init__(self, **_kwargs):
+            nonlocal proxy_called
+            proxy_called = True
+
+    monkeypatch.setattr(cimd_mod, "_resolve_public_ips", fake_private_ips)
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClientShouldNotRun)
+    assert (
+        await cimd_mod.fetch_cimd_document(
+            parsed,
+            redirect_uri_allowed=redirect_uri_allowed,
+            proxy_url="http://172.17.0.1:18081",
+        )
+        is None
+    )
+    assert proxy_called is False
+
+    # 2. Public DNS target routes through the configured operator proxy with trust_env=False.
+    captured: dict[str, object] = {}
+
+    async def fake_public_ips(_host: str) -> list[str]:
+        return ["160.79.104.10"]
+
+    class FakeResponse:
+        status_code = 200
+        headers = {
+            "content-type": "application/json",
+            "cache-control": "public, max-age=300",
+        }
+
+        async def aiter_raw(self):
+            yield json.dumps(
+                {
+                    "client_id": "https://claude.ai/oauth/mcp-oauth-client-metadata",
+                    "client_name": "Claude",
+                    "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
+                    "grant_types": ["authorization_code", "refresh_token"],
+                    "response_types": ["code"],
+                    "token_endpoint_auth_method": "none",
+                }
+            ).encode("utf-8")
+
+    class FakeProxyClient:
+        def __init__(self, **kwargs):
+            captured["client_kwargs"] = kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        @asynccontextmanager
+        async def stream(self, method: str, url: str, headers=None, extensions=None):
+            captured["request"] = (method, url, headers, extensions)
+            yield FakeResponse()
+
+    monkeypatch.setattr(cimd_mod, "_resolve_public_ips", fake_public_ips)
+    monkeypatch.setattr(httpx, "AsyncClient", FakeProxyClient)
+    meta = await cimd_mod.fetch_cimd_document(
+        parsed,
+        redirect_uri_allowed=redirect_uri_allowed,
+        proxy_url="http://172.17.0.1:18081",
+    )
+    assert meta is not None
+    assert meta.client_name == "Claude"
+    assert meta.verified_host == "claude.ai"
+    assert captured["client_kwargs"]["proxy"] == "http://172.17.0.1:18081"
+    assert captured["client_kwargs"]["trust_env"] is False
+    assert captured["client_kwargs"]["follow_redirects"] is False
+    assert captured["request"][1] == "https://claude.ai/oauth/mcp-oauth-client-metadata"
+
+
+def test_agent_access_cimd_proxy_url_settings_validation() -> None:
+    assert Settings(agent_access_cimd_proxy_url="").agent_access_cimd_proxy_url is None
+    assert (
+        Settings(agent_access_cimd_proxy_url="http://172.17.0.1:18081").agent_access_cimd_proxy_url
+        == "http://172.17.0.1:18081"
+    )
+    with pytest.raises(ValueError, match="agent_access_cimd_proxy_url"):
+        Settings(agent_access_cimd_proxy_url="file:///etc/passwd")
