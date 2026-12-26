@@ -1,5 +1,6 @@
 import json
 import re
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -88,10 +89,12 @@ def test_guide_schema_matches_visible_article_and_has_no_executable_scripts(path
 def test_store_identity_is_only_on_the_published_app(monkeypatch, channel):
     store = WindowsStoreRelease(store_id=STORE_PRODUCT_ID)
     published = channel == "store"
-    monkeypatch.setattr("twobrain_rec_server.public.web.load_windows_store_release", lambda: store if published else None)
+    load_store = Mock(return_value=store if published else None)
+    monkeypatch.setattr("twobrain_rec_server.public.web.load_windows_store_release", load_store)
     monkeypatch.setattr("twobrain_rec_server.public.web.load_windows_release", lambda: True if channel == "installer" else None)
     with TestClient(create_app(Settings(public_base_url=BASE))) as client:
         html = client.get("/?utm_source=test", headers={"host": "untrusted.example"}).text
+        load_store.assert_called_once_with()
         facts = client.get("/llms.txt").text
         if channel != "installer":
             assert ("GRAF.REC" in client.get("/download").text) is published

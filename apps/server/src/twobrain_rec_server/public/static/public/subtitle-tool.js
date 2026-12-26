@@ -24,23 +24,31 @@
     return (hours || h ? pad(h) + ':' : '') + pad(Math.floor(total / 60) % 60) + ':' + pad(total % 60);
   }
 
+  const timing = /^((?:\d{1,3}:)?\d{1,2}:\d{2})[,.](\d{3})\s+-->\s+((?:\d{1,3}:)?\d{1,2}:\d{2})[,.](\d{3})(?:\s.*)?$/;
+
   function parse(source) {
     const rows = [];
+    const decoder = document.createElement('textarea');
+    function decodeReference(reference) {
+      // Only a single character reference reaches the HTML parser, never cue markup.
+      decoder.innerHTML = reference;
+      return decoder.value === '\u00a0' ? ' ' : decoder.value;
+    }
     for (const block of source.replace(/\r\n?/g, '\n').trim().split(/\n[ \t]*\n+/)) {
       const lines = block.trim().split('\n');
       if (/^(WEBVTT|NOTE|STYLE|REGION)(\s|$)/.test(lines[0])) {
-        if (block.includes('-->')) throw Error('Отделите заголовок или комментарий VTT пустой строкой от реплик.');
+        if (lines.some(line => timing.test(line.trim()))) throw Error('Отделите заголовок или комментарий VTT пустой строкой от реплик.');
         continue;
       }
-      if (!lines[0].includes('-->')) lines.shift(); // optional cue identifier
-      const match = /^(\S+)[,.](\d{3})\s+-->\s+(\S+)[,.](\d{3})(?:\s.*)?$/.exec(lines.shift());
-      if (!match || lines.some(line => line.includes('-->'))) throw Error('Проверьте формат меток и пустые строки между репликами.');
+      if (!timing.test(lines[0])) lines.shift(); // optional cue identifier
+      const match = timing.exec(lines.shift());
+      if (!match || lines.some(line => timing.test(line.trim()))) throw Error('Проверьте формат меток и пустые строки между репликами.');
       const start = seconds(match[1]);
       const end = seconds(match[3]);
       if (!(end * 1000 + Number(match[4]) > start * 1000 + Number(match[2]))) throw Error('Проверьте время начала и конца реплик.');
       const text = lines.join(' ').replace(/<v(?:\.[^ <>]+)? ([^<>]+)>/gi, '$1: ')
         .replace(/<\/?(?:b|i|u|font|c|v|ruby|rt|lang)\b[^<>]*>|<[\d:.]+>/gi, '')
-        .replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&nbsp;', ' ').replaceAll('&amp;', '&').trim();
+        .replace(/&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/g, decodeReference).trim();
       if (!text) continue;
       rows.push({start, text, title: text.slice(0, 120), selected: false});
       if (rows.length > 5000) throw Error('Разделите файл на части до 5 000 реплик.');

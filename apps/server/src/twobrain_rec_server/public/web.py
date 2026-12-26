@@ -215,7 +215,7 @@ async def public_landing_page(
     public_offer = await build_public_offer_view(db, settings)
     autorecord_apps = landing_autorecord_apps()
     row_split = (len(autorecord_apps) + 1) // 2
-    windows_available = bool(load_windows_release() or load_windows_store_release())
+    windows_store = load_windows_store_release()
     return await public_page_response(
         request,
         "public/landing.html",
@@ -227,7 +227,8 @@ async def public_landing_page(
         social_title="GRAF — запись звонков в любом приложении",
         social_description="Запишите разговор без бота и получите расшифровку по спикерам, итоги и следующие действия.",
         public_offer=public_offer,
-        windows_available=windows_available,
+        windows_store=windows_store,
+        windows_available=bool(windows_store or load_windows_release()),
         autorecord_app_count=len(autorecord_apps),
         autorecord_app_rows=(autorecord_apps[:row_split], autorecord_apps[row_split:]),
         autorecord_apps=autorecord_apps,
@@ -542,7 +543,8 @@ async def public_page_response(
       path through :func:`read_public_visit_attribution`.
     """
     # Every public page may link to the confirmed Store listing.
-    context.setdefault("windows_store", load_windows_store_release())
+    if "windows_store" not in context:
+        context["windows_store"] = load_windows_store_release()
     response = public_template_response(request, template_name, **context)
     if anonymous_only:
         attribution = normalize_public_campaign_attribution(
