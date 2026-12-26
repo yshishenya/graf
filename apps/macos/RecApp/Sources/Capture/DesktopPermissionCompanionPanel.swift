@@ -13,26 +13,98 @@ public enum DesktopAppInstallLocation {
 }
 
 /// Перетаскиваемая строка приложения (.copy only, никогда .move).
-/// В сочетании с .nonactivatingPanel позволяет перетащить иконку GRAF
-/// в Системные настройки или в окно выбора «+», не пряча окно настроек за GRAF.
+/// В сочетании с .nonactivatingPanel, mouseDownCanMoveWindow = false и acceptsFirstMouse = true
+/// позволяет сразу схватить иконку GRAF и перетащить ее в верхний список «Системных настроек»,
+/// не двигая саму панель подсказки и не пряча окно настроек за GRAF.
 @MainActor
 final class DraggableAppBundleNSView: NSView, NSDraggingSource {
-    private let bundleURL: URL
-    private let iconImage: NSImage
-    private let appName: String
+    private var bundleURL: URL
+    private var iconImage: NSImage
+    private var appName: String
     private var dragOrigin: NSPoint?
+    private var hasPushedDragCursor = false
+    private var isHovered = false
+    private var hoverTrackingArea: NSTrackingArea?
 
     init(bundleURL: URL, appName: String) {
         self.bundleURL = bundleURL
         self.appName = appName
         self.iconImage = NSWorkspace.shared.icon(forFile: bundleURL.path)
-        super.init(frame: NSRect(x: 0, y: 0, width: 244, height: 50))
+        super.init(frame: NSRect(x: 0, y: 0, width: 292, height: 56))
         wantsLayer = true
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    func update(bundleURL: URL, appName: String) {
+        guard self.bundleURL != bundleURL || self.appName != appName else { return }
+        self.bundleURL = bundleURL
+        self.appName = appName
+        self.iconImage = NSWorkspace.shared.icon(forFile: bundleURL.path)
+        needsDisplay = true
+    }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func isAccessibilityElement() -> Bool { true }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+
+    override func accessibilityLabel() -> String? {
+        "Схватите \(appName) здесь и бросьте в верхний список системных настроек"
+    }
+
+    static func makeDraggingPasteboardWriter(for bundleURL: URL) -> NSPasteboardWriting {
+        bundleURL as NSURL
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            popDragCursorIfNeeded()
+            if isHovered {
+                isHovered = false
+                needsDisplay = true
+            }
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    private func popDragCursorIfNeeded() {
+        dragOrigin = nil
+        if hasPushedDragCursor {
+            hasPushedDragCursor = false
+            NSCursor.pop()
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        needsDisplay = true
     }
 
     override func resetCursorRects() {
@@ -46,23 +118,40 @@ final class DraggableAppBundleNSView: NSView, NSDraggingSource {
             ? NSColor(srgbRed: 171 / 255, green: 153 / 255, blue: 1.0, alpha: 1.0)
             : NSColor(srgbRed: 98 / 255, green: 72 / 255, blue: 213 / 255, alpha: 1.0)
 
-        let cardPath = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 9, yRadius: 9)
-        accent.withAlphaComponent(isDark ? 0.14 : 0.08).setFill()
+        let cardPath = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 11, yRadius: 11)
+        let fillAlpha: CGFloat = isHovered ? (isDark ? 0.21 : 0.13) : (isDark ? 0.14 : 0.08)
+        accent.withAlphaComponent(fillAlpha).setFill()
         cardPath.fill()
 
-        accent.withAlphaComponent(0.48).setStroke()
-        cardPath.lineWidth = 1
-        let dash: [CGFloat] = [4, 3]
+        accent.withAlphaComponent(isHovered ? 0.85 : 0.50).setStroke()
+        cardPath.lineWidth = 1.4
+        let dash: [CGFloat] = [4.5, 3]
         cardPath.setLineDash(dash, count: dash.count, phase: 0)
         cardPath.stroke()
 
-        let iconRect = NSRect(x: 10, y: (bounds.height - 28) / 2, width: 28, height: 28)
+        // 6 точек захвата (⋮⋮), чтобы было сразу видно: «бери и тащи»
+        accent.withAlphaComponent(0.65).setFill()
+        let dotDiameter: CGFloat = 3.2
+        let gripStartX: CGFloat = 11
+        let gripCenterY = bounds.height / 2
+        for col in 0..<2 {
+            for row in -1...1 {
+                let cx = gripStartX + CGFloat(col) * 5.8
+                let cy = gripCenterY + CGFloat(row) * 5.8 - dotDiameter / 2
+                NSBezierPath(ovalIn: NSRect(x: cx, y: cy, width: dotDiameter, height: dotDiameter)).fill()
+            }
+        }
+
+        // Крупная иконка приложения
+        let iconSize: CGFloat = 34
+        let iconRect = NSRect(x: 26, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize)
         iconImage.draw(in: iconRect)
 
+        // Текст и стрелка справа
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         let titleAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+            .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
             .foregroundColor: NSColor.labelColor,
             .paragraphStyle: paragraph,
         ]
@@ -71,23 +160,32 @@ final class DraggableAppBundleNSView: NSView, NSDraggingSource {
             .foregroundColor: NSColor.secondaryLabelColor,
             .paragraphStyle: paragraph,
         ]
-        let textWidth = max(40, bounds.width - 56)
-        let title = NSAttributedString(string: "Перетащите \(appName) в настройки", attributes: titleAttrs)
-        let subtitle = NSAttributedString(string: "Если его еще нет в списке", attributes: subtitleAttrs)
-        title.draw(in: NSRect(x: 46, y: bounds.height - 23, width: textWidth, height: 16))
-        subtitle.draw(in: NSRect(x: 46, y: 8, width: textWidth, height: 14))
+        let arrowAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
+            .foregroundColor: accent,
+        ]
+
+        let textX: CGFloat = 68
+        let textWidth = max(40, bounds.width - textX - 28)
+        let title = NSAttributedString(string: "Схватите \(appName) здесь", attributes: titleAttrs)
+        let subtitle = NSAttributedString(string: "и бросьте в верхний список", attributes: subtitleAttrs)
+        title.draw(in: NSRect(x: textX, y: bounds.height - 25, width: textWidth, height: 16))
+        subtitle.draw(in: NSRect(x: textX, y: 10, width: textWidth, height: 14))
+
+        let arrow = NSAttributedString(string: "→", attributes: arrowAttrs)
+        let arrowSize = arrow.size()
+        arrow.draw(at: NSPoint(x: bounds.width - arrowSize.width - 11, y: (bounds.height - arrowSize.height) / 2))
     }
 
     override func mouseDown(with event: NSEvent) {
+        popDragCursorIfNeeded()
         dragOrigin = convert(event.locationInWindow, from: nil)
         NSCursor.closedHand.push()
+        hasPushedDragCursor = true
     }
 
     override func mouseUp(with event: NSEvent) {
-        if dragOrigin != nil {
-            dragOrigin = nil
-            NSCursor.pop()
-        }
+        popDragCursorIfNeeded()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -95,13 +193,14 @@ final class DraggableAppBundleNSView: NSView, NSDraggingSource {
         let current = convert(event.locationInWindow, from: nil)
         let distance = hypot(current.x - origin.x, current.y - origin.y)
         guard distance >= 4 else { return }
-        dragOrigin = nil
-        NSCursor.pop()
+        popDragCursorIfNeeded()
+        if isHovered {
+            isHovered = false
+            needsDisplay = true
+        }
 
-        let pasteboardItem = NSPasteboardItem()
-        pasteboardItem.setString(bundleURL.absoluteString, forType: .fileURL)
-        let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
-        let dragSize = NSSize(width: 52, height: 52)
+        let draggingItem = NSDraggingItem(pasteboardWriter: Self.makeDraggingPasteboardWriter(for: bundleURL))
+        let dragSize = NSSize(width: 56, height: 56)
         let dragRect = NSRect(
             x: current.x - dragSize.width / 2,
             y: current.y - dragSize.height / 2,
@@ -120,6 +219,21 @@ final class DraggableAppBundleNSView: NSView, NSDraggingSource {
         // Строго .copy, чтобы перетаскивание никогда не переместило .app из /Applications.
         .copy
     }
+
+    nonisolated func draggingSession(
+        _: NSDraggingSession,
+        endedAt _: NSPoint,
+        operation _: NSDragOperation
+    ) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.popDragCursorIfNeeded()
+            if self.isHovered {
+                self.isHovered = false
+                self.needsDisplay = true
+            }
+        }
+    }
 }
 
 struct DraggableAppBundleTile: NSViewRepresentable {
@@ -130,7 +244,9 @@ struct DraggableAppBundleTile: NSViewRepresentable {
         DraggableAppBundleNSView(bundleURL: bundleURL, appName: appName)
     }
 
-    func updateNSView(_ nsView: DraggableAppBundleNSView, context: Context) {}
+    func updateNSView(_ nsView: DraggableAppBundleNSView, context: Context) {
+        nsView.update(bundleURL: bundleURL, appName: appName)
+    }
 }
 
 public struct PermissionCompanionSnapshot: Equatable, Sendable {
@@ -155,11 +271,12 @@ public struct PermissionCompanionSnapshot: Equatable, Sendable {
     }
 }
 
-/// Компактный плавающий помощник (276 pt) рядом с окном «Системных настроек»
-/// в монохромно-фиолетовом стиле поповеров GRAF. Не забирает фокус (.nonactivatingPanel).
+/// Компактный плавающий помощник (324 pt) рядом с окном «Системных настроек»
+/// с живой графической схемой и перетаскиванием в стиле GRAF. Не забирает фокус (.nonactivatingPanel).
 @MainActor
 public final class DesktopPermissionCompanionController: ObservableObject {
     public static let shared = DesktopPermissionCompanionController()
+    public static let panelWidth: CGFloat = 324
 
     @Published public private(set) var snapshot: PermissionCompanionSnapshot?
     private var panel: NSPanel?
@@ -170,6 +287,21 @@ public final class DesktopPermissionCompanionController: ObservableObject {
 
     public var isVisible: Bool {
         panel?.isVisible == true
+    }
+
+    public static func panelHeight(for snapshot: PermissionCompanionSnapshot) -> CGFloat {
+        if snapshot.state == .granted {
+            return 140
+        }
+        if snapshot.state == .stale && snapshot.step == .systemAudio {
+            return 158
+        }
+        switch snapshot.step {
+        case .systemAudio:
+            return snapshot.inApplicationsFolder ? 360 : 332
+        case .microphone:
+            return 276
+        }
     }
 
     public func present(
@@ -200,8 +332,8 @@ public final class DesktopPermissionCompanionController: ObservableObject {
             )
         )
 
-        let width: CGFloat = 276
-        let height: CGFloat = snapshot.step == .systemAudio ? 230 : 156
+        let width = Self.panelWidth
+        let height = Self.panelHeight(for: snapshot)
         let screen = anchorScreen ?? NSApp.mainWindow?.screen ?? NSScreen.main
         let frame = Self.companionFrame(width: width, height: height, on: screen)
 
@@ -233,6 +365,18 @@ public final class DesktopPermissionCompanionController: ObservableObject {
 
     public func update(_ snapshot: PermissionCompanionSnapshot) {
         self.snapshot = snapshot
+        guard let panel else { return }
+        let targetHeight = Self.panelHeight(for: snapshot)
+        if abs(panel.frame.height - targetHeight) > 1 || abs(panel.frame.width - Self.panelWidth) > 1 {
+            let visible = (panel.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let nextFrame = Self.resizedFrame(
+                from: panel.frame,
+                width: Self.panelWidth,
+                height: targetHeight,
+                visibleFrame: visible
+            )
+            panel.setFrame(nextFrame, display: true, animate: true)
+        }
     }
 
     public func dismiss() {
@@ -242,11 +386,31 @@ public final class DesktopPermissionCompanionController: ObservableObject {
         snapshot = nil
     }
 
+    public static func resizedFrame(
+        from current: NSRect,
+        width: CGFloat,
+        height: CGFloat,
+        visibleFrame visible: NSRect
+    ) -> NSRect {
+        let margin: CGFloat = 16
+        let clampedX = min(
+            max(visible.minX + margin, current.origin.x),
+            max(visible.minX + margin, visible.maxX - width - margin)
+        )
+        let anchoredY = current.maxY - height
+        let clampedY = min(
+            max(visible.minY + margin, anchoredY),
+            max(visible.minY + margin, visible.maxY - height - margin)
+        )
+        return NSRect(x: clampedX, y: clampedY, width: width, height: height)
+    }
+
     public static func companionFrame(width: CGFloat, height: CGFloat, on screen: NSScreen?) -> NSRect {
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let x = max(visible.minX + 16, visible.maxX - width - 24)
-        let y = max(visible.minY + 24, visible.maxY - height - 64)
-        return NSRect(x: x, y: y, width: width, height: height)
+        let x = max(visible.minX + 16, visible.maxX - width - 28)
+        let preferredY = visible.midY - height / 2 + 32
+        let clampedY = min(max(visible.minY + 24, preferredY), max(visible.minY + 24, visible.maxY - height - 24))
+        return NSRect(x: x, y: clampedY, width: width, height: height)
     }
 }
 
@@ -261,7 +425,7 @@ private struct DesktopPermissionCompanionCardView: View {
 
     var body: some View {
         if let snapshot = controller.snapshot {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 8) {
                     Image(nsImage: NSApplication.shared.applicationIconImage)
                         .resizable()
@@ -298,14 +462,11 @@ private struct DesktopPermissionCompanionCardView: View {
                         .frame(maxWidth: .infinity)
                         .disabled(!snapshot.restartAvailable)
                 } else {
-                    Text(
-                        snapshot.step == .microphone
-                            ? "Включите переключатель рядом с «\(snapshot.applicationName)»."
-                            : "Включите переключатель рядом с «\(snapshot.applicationName)» в списке."
+                    DesktopPermissionVisualGuideView(
+                        step: snapshot.step,
+                        applicationName: snapshot.applicationName,
+                        sourceLabel: "Отсюда"
                     )
-                    .font(.system(size: 12))
-                    .foregroundStyle(DesktopDesignTokens.muted)
-                    .fixedSize(horizontal: false, vertical: true)
 
                     if snapshot.step == .systemAudio {
                         if !snapshot.inApplicationsFolder {
@@ -318,8 +479,18 @@ private struct DesktopPermissionCompanionCardView: View {
                                 bundleURL: Bundle.main.bundleURL,
                                 appName: snapshot.applicationName
                             )
-                            .frame(height: 50)
+                            .frame(height: 56)
                         }
+
+                        Text("\(snapshot.applicationName) уже есть в списке? Тогда просто включите тумблер справа от него.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(DesktopDesignTokens.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Найдите \(snapshot.applicationName) в списке и переведите переключатель вправо. Тащить ничего не нужно.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(DesktopDesignTokens.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     HStack(spacing: 8) {
@@ -345,7 +516,7 @@ private struct DesktopPermissionCompanionCardView: View {
                 }
             }
             .padding(16)
-            .frame(width: 276)
+            .frame(width: DesktopPermissionCompanionController.panelWidth)
             .background(DesktopDesignTokens.panel, in: RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.panel, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.panel, style: .continuous)
@@ -362,6 +533,9 @@ private struct DesktopPermissionCompanionCardView: View {
         if snapshot.state == .stale && snapshot.step == .systemAudio {
             return "Доступ выдан"
         }
-        return "Включите \(snapshot.applicationName)"
+        if snapshot.step == .microphone {
+            return "Включите микрофон для \(snapshot.applicationName)"
+        }
+        return "Включите \(snapshot.applicationName) в настройках"
     }
 }

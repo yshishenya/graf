@@ -121,4 +121,88 @@ final class DesktopOnboardingOverhaulTests: XCTestCase {
         XCTAssertNotNil(previewItem)
         XCTAssertEqual(previewItem?.isAlternate, true)
     }
+
+    @MainActor
+    func testPermissionVisualGuideFramesCoverDragDropAndReduceMotion() {
+        let start = PermissionVisualGuideFrame.systemAudio(phase: 0.05, reduceMotion: false)
+        XCTAssertEqual(start.iconOffset, .zero)
+        XCTAssertEqual(start.droppedRowOpacity, 0.0, accuracy: 0.001)
+        XCTAssertEqual(start.toggleProgress, 0.0, accuracy: 0.001)
+
+        let midDrag = PermissionVisualGuideFrame.systemAudio(phase: 0.42, reduceMotion: false)
+        XCTAssertGreaterThan(midDrag.iconOffset.width, 90)
+        XCTAssertGreaterThan(midDrag.targetHighlight, 0.5)
+
+        let toggledOn = PermissionVisualGuideFrame.systemAudio(phase: 0.85, reduceMotion: false)
+        XCTAssertEqual(toggledOn.droppedRowOpacity, 1.0, accuracy: 0.001)
+        XCTAssertEqual(toggledOn.toggleProgress, 1.0, accuracy: 0.001)
+        // Курсор в момент клика попадает в центр тумблера (234.5, 74)
+        XCTAssertEqual(37.0 + toggledOn.cursorOffset.width, 234.5, accuracy: 0.5)
+        XCTAssertEqual(63.0 + toggledOn.cursorOffset.height, 74.0, accuracy: 0.5)
+
+        let nanSafe = PermissionVisualGuideFrame.systemAudio(phase: .nan, reduceMotion: false)
+        XCTAssertTrue(nanSafe.iconOffset.width.isFinite)
+        XCTAssertTrue(nanSafe.toggleProgress.isFinite)
+        let infSafe = PermissionVisualGuideFrame.microphone(phase: .infinity, reduceMotion: false)
+        XCTAssertTrue(infSafe.toggleProgress.isFinite)
+
+        let reduced = PermissionVisualGuideFrame.systemAudio(phase: 0.0, reduceMotion: true)
+        XCTAssertEqual(reduced.droppedRowOpacity, 1.0, accuracy: 0.001)
+        XCTAssertEqual(reduced.toggleProgress, 1.0, accuracy: 0.001)
+        XCTAssertEqual(reduced.cursorOpacity, 0.0, accuracy: 0.001)
+
+        let micOff = PermissionVisualGuideFrame.microphone(phase: 0.20, reduceMotion: false)
+        XCTAssertEqual(micOff.toggleProgress, 0.0, accuracy: 0.001)
+        let micOn = PermissionVisualGuideFrame.microphone(phase: 0.70, reduceMotion: false)
+        XCTAssertEqual(micOn.toggleProgress, 1.0, accuracy: 0.001)
+        let micReduced = PermissionVisualGuideFrame.microphone(phase: 0.0, reduceMotion: true)
+        XCTAssertEqual(micReduced.toggleProgress, 1.0, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testDraggableAppBundleDoesNotMoveCompanionWindowAndUsesNSURL() {
+        let url = URL(fileURLWithPath: "/Applications/GRAF.app")
+        let view = DraggableAppBundleNSView(bundleURL: url, appName: "GRAF")
+        XCTAssertFalse(view.mouseDownCanMoveWindow)
+        XCTAssertTrue(view.acceptsFirstMouse(for: nil))
+        XCTAssertTrue(view.isAccessibilityElement())
+        XCTAssertEqual(view.accessibilityRole(), .button)
+        XCTAssertNotNil(view.accessibilityLabel())
+
+        let writer = DraggableAppBundleNSView.makeDraggingPasteboardWriter(for: url)
+        let nsURL = writer as? NSURL
+        XCTAssertNotNil(nsURL)
+        XCTAssertEqual(nsURL?.path, "/Applications/GRAF.app")
+
+        let sysAudioSnap = PermissionCompanionSnapshot(
+            step: .systemAudio,
+            state: .denied,
+            applicationName: "GRAF",
+            restartAvailable: true,
+            inApplicationsFolder: true
+        )
+        let grantedSnap = PermissionCompanionSnapshot(
+            step: .systemAudio,
+            state: .granted,
+            applicationName: "GRAF",
+            restartAvailable: true,
+            inApplicationsFolder: true
+        )
+        XCTAssertGreaterThan(
+            DesktopPermissionCompanionController.panelHeight(for: sysAudioSnap),
+            DesktopPermissionCompanionController.panelHeight(for: grantedSnap)
+        )
+
+        // При росте высоты вблизи нижнего края экрана карточка не уходит под Dock
+        let visible = NSRect(x: 0, y: 40, width: 1440, height: 860)
+        let nearBottom = NSRect(x: 1100, y: 60, width: 324, height: 158)
+        let expanded = DesktopPermissionCompanionController.resizedFrame(
+            from: nearBottom,
+            width: 324,
+            height: 360,
+            visibleFrame: visible
+        )
+        XCTAssertGreaterThanOrEqual(expanded.minY, visible.minY + 16)
+        XCTAssertLessThanOrEqual(expanded.maxY, visible.maxY - 16)
+    }
 }

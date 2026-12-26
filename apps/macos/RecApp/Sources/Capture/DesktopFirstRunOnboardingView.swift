@@ -318,13 +318,10 @@ public struct DesktopFirstRunOnboardingView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(permStep == .microphone ? "Доступ к микрофону" : "Доступ к звуку встреч")
                         .font(.system(size: DesktopDesignTokens.FontSize.headingSmall, weight: .semibold))
-                    Text(
-                        permStep == .microphone
-                            ? "Чтобы в записи был слышен ваш голос."
-                            : "Чтобы слышать собеседников. Видео экрана не сохраняем."
-                    )
-                    .font(.system(size: DesktopDesignTokens.FontSize.helper))
-                    .foregroundStyle(DesktopDesignTokens.muted)
+                    Text(permissionSubtitle(for: permStep, needsSettings: needsSettings))
+                        .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                        .foregroundStyle(DesktopDesignTokens.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if state == .restricted {
@@ -344,7 +341,11 @@ public struct DesktopFirstRunOnboardingView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 } else if needsSettings {
-                    settingsPreviewRow(for: permStep)
+                    DesktopPermissionVisualGuideView(
+                        step: permStep,
+                        applicationName: applicationName,
+                        sourceLabel: "Из подсказки"
+                    )
                 } else {
                     flatInfoRow(
                         icon: permStep == .microphone ? "mic" : "waveform",
@@ -512,41 +513,18 @@ public struct DesktopFirstRunOnboardingView: View {
         )
     }
 
-    private func settingsPreviewRow(for permStep: DesktopPermissionStep) -> some View {
-        HStack(spacing: 10) {
-            Image(nsImage: NSApplication.shared.applicationIconImage)
-                .resizable()
-                .frame(width: 26, height: 26)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(applicationName)
-                    .font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .medium))
-                Text(
-                    permStep == .microphone
-                        ? "Конфиденциальность → Микрофон"
-                        : "Запись экрана и системного звука"
-                )
-                .font(.system(size: DesktopDesignTokens.FontSize.caption))
-                .foregroundStyle(DesktopDesignTokens.muted)
+    private func permissionSubtitle(for permStep: DesktopPermissionStep, needsSettings: Bool) -> String {
+        if needsSettings {
+            switch permStep {
+            case .microphone:
+                return "Откройте настройки и включите переключатель рядом с \(applicationName)."
+            case .systemAudio:
+                return "Откройте настройки и перетащите иконку \(applicationName) в верхний список (или включите тумблер, если приложение уже там)."
             }
-            Spacer()
-            Capsule(style: .continuous)
-                .fill(DesktopDesignTokens.accentSolid)
-                .frame(width: 34, height: 20)
-                .overlay(alignment: .trailing) {
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 14, height: 14)
-                        .padding(.trailing, 3)
-                }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(DesktopDesignTokens.lineSoft, lineWidth: 1)
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Включите переключатель рядом с \(applicationName) в системных настройках")
+        return permStep == .microphone
+            ? "Чтобы в записи был слышен ваш голос."
+            : "Чтобы слышать собеседников. Видео экрана не сохраняем."
     }
 
     // MARK: - Step 1C: Live Sound Check
