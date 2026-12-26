@@ -108,6 +108,15 @@ struct ContentView: View {
     @State private var attributionHandoffs = ProductAttributionHandoffStore()
     @State private var permissionOnboardingStatus = DesktopPermissionOnboardingStatus.unknown
     @AppStorage("permissionOnboarding.active") private var permissionOnboardingPresented = false
+    @AppStorage("onboarding.firstRunCompleted.v1") private var firstRunOnboardingCompleted = false
+    @AppStorage("onboarding.firstRunDeferred.v1") private var firstRunOnboardingDeferred = false
+    @AppStorage("onboarding.firstRunStep.v1") private var firstRunOnboardingStepRaw = 0
+    @AppStorage("onboarding.soundTestPendingAfterRestart.v1") private var soundTestPendingAfterRestart = false
+    @AppStorage("onboarding.firstRecordingHintSeen.v1") private var firstRecordingHintSeen = false
+    @State private var firstRunWizardPresented = false
+    @StateObject private var launchAtLoginController = LaunchAtLoginController()
+    @StateObject private var onboardingSoundTest = OnboardingSoundTestService()
+    @State private var permissionLivePollTask: Task<Void, Never>?
     @State private var permissionOnboardingRequestInProgress = false
     @State private var permissionRecoverySuggested = false
     @AppStorage("permissionOnboarding.microphoneAttempted") private var microphonePermissionAttempted = false
@@ -133,6 +142,20 @@ struct ContentView: View {
         return route.decision == .allow && [.settings, .calendarSettings, .meetingDetectionSettings, .billing].contains(route.route.kind)
     }
 
+    private var isCabinetAuthRoute: Bool {
+        guard let configuration = desktopCabinetConfiguration, let url = selectedCabinetRoute else { return false }
+        let route = DesktopCabinetRoutePolicy(baseURL: configuration.baseURL).decision(for: url)
+        return route.decision == .allow && [.authLogin, .authSignup, .authProvider, .authCallback].contains(route.route.kind)
+    }
+
+    private var shouldHideInspectorForAuth: Bool {
+        isCabinetAuthRoute && captureSession == nil && uploadQueueItems.isEmpty
+    }
+
+    private var isOnboardingOverlayVisible: Bool {
+        permissionOnboardingPresented || firstRunWizardPresented
+    }
+
     private var meetingsShell: some View {
         DesktopMeetingShellView(
             session: captureSession,
@@ -140,6 +163,7 @@ struct ContentView: View {
             cabinetConfigured: desktopCabinetConfiguration != nil,
             cabinetState: desktopCabinetState,
             isSettingsSurface: cabinetSettingsVisible,
+            hideInspectorForAuth: shouldHideInspectorForAuth,
             startRecordingAvailable: CaptureControlView.shouldShowDirectRecordButton(
                 for: captureSession,
                 calendarPrompt: desktopCalendarPrompt
@@ -270,12 +294,103 @@ struct ContentView: View {
 
     private var contentBase: some View {
         meetingsShell
-        .opacity(permissionOnboardingPresented ? 0 : 1)
-        .disabled(permissionOnboardingPresented)
-        .allowsHitTesting(!permissionOnboardingPresented)
-        .accessibilityHidden(permissionOnboardingPresented)
+        .opacity(isOnboardingOverlayVisible ? 0 : 1)
+        .disabled(isOnboardingOverlayVisible)
+        .allowsHitTesting(!isOnboardingOverlayVisible)
+        .accessibilityHidden(isOnboardingOverlayVisible)
         .overlay {
-            if permissionOnboardingPresented {
+            if firstRunWizardPresented {
+                DesktopFirstRunOnboardingView(
+                    step: Binding(
+                        get: { DesktopOnboardingWizardStep(rawValue: firstRunOnboardingStepRaw) ?? .sound },
+                        set: { firstRunOnboardingStepRaw = $0.rawValue }
+                    ),
+                    permissionStatus: effectivePermissionOnboardingStatus,
+                    applicationName: currentApplicationDisplayName,
+                    isRequestingPermission: permissionOperationInProgress,
+                    isCheckingPermission: permissionFunctionalProbeInProgress,
+                    recoverySuggested: permissionRecoverySuggested,
+                    restartAvailable: !protectedUpdateWork.isProtected,
+                    microphoneAttempted: microphonePermissionAttempted,
+                    systemAudioAttempted: systemAudioPermissionAttempted,
+                    settingsError: permissionSettingsError,
+                    hasConnectedCalendar: desktopCalendarPrompt != nil,
+                    microphoneInputs: recordingMicrophoneInputs,
+                    selectedMicrophoneDeviceId: selectedRecordingMicrophoneDeviceId,
+                    systemAudioAuthorizer: systemAudioPermissionAuthorizer,
+                    launchAtLogin: launchAtLoginController,
+                    soundTest: onboardingSoundTest,
+                    onSelectMicrophone: { inputDeviceId in
+                        selectedRecordingMicrophoneDeviceId = inputDeviceId
+                        interfacePreferences.saveSelectedMicrophoneDeviceID(inputDeviceId)
+                        recordingMicrophoneSelection = microphoneCaptureService.resolveRecordingMicrophoneSelection(
+                            selectedInputDeviceId: inputDeviceId
+                        )
+                    },
+                    onRequestMicrophone: {
+                        Task { await requestStartupMicrophonePermission() }
+                    },
+                    onRequestSystemAudio: {
+                        Task { await requestStartupSystemAudioPermission() }
+                    },
+                    onOpenMicrophoneSettings: {
+                        openPermissionSettings(DesktopPermissionOnboardingSettings.microphoneURL, step: .microphone)
+                    },
+                    onOpenSystemAudioSettings: {
+                        openPermissionSettings(DesktopPermissionOnboardingSettings.screenAndSystemAudioURL, step: .systemAudio)
+                    },
+                    onRefreshPermissions: {
+                        refreshPermissionOnboarding(reason: "wizard_permission_recheck")
+                        Task { await refreshPermissionOnboardingWithFunctionalProbe(reason: "wizard_permission_recheck") }
+                    },
+                    onRestart: {
+                        firstRunOnboardingStepRaw = DesktopOnboardingWizardStep.sound.rawValue
+                        soundTestPendingAfterRestart = true
+                        stopPermissionLivePolling()
+                        DesktopPermissionCompanionController.shared.dismiss()
+                        restartGRAFAfterPermissionChange()
+                    },
+                    onApplyAutoRecordPreset: { preset in
+                        applyOnboardingAutoRecordPreset(preset)
+                    },
+                    onOpenCalendarSettings: {
+                        stopPermissionLivePolling()
+                        DesktopPermissionCompanionController.shared.dismiss()
+                        soundTestPendingAfterRestart = false
+                        if let baseURL = desktopCabinetConfiguration?.baseURL {
+                            selectedCabinetRoute = baseURL.appendingPathComponent("desktop/settings/integrations/calendar")
+                            firstRunWizardPresented = false
+                            firstRunOnboardingCompleted = true
+                        }
+                    },
+                    onOpenDemoMeeting: {
+                        stopPermissionLivePolling()
+                        DesktopPermissionCompanionController.shared.dismiss()
+                        soundTestPendingAfterRestart = false
+                        firstRunOnboardingCompleted = true
+                        firstRunWizardPresented = false
+                        if let baseURL = desktopCabinetConfiguration?.baseURL {
+                            selectedCabinetRoute = baseURL.appendingPathComponent("desktop/meetings/demo")
+                        }
+                    },
+                    onFinish: {
+                        stopPermissionLivePolling()
+                        DesktopPermissionCompanionController.shared.dismiss()
+                        soundTestPendingAfterRestart = false
+                        firstRunOnboardingCompleted = true
+                        firstRunWizardPresented = false
+                    },
+                    onDefer: {
+                        stopPermissionLivePolling()
+                        DesktopPermissionCompanionController.shared.dismiss()
+                        soundTestPendingAfterRestart = false
+                        firstRunOnboardingDeferred = true
+                        firstRunWizardPresented = false
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .windowBackgroundColor))
+            } else if permissionOnboardingPresented {
                 DesktopPermissionOnboardingView(
                     status: effectivePermissionOnboardingStatus,
                     applicationName: currentApplicationDisplayName,
@@ -293,10 +408,10 @@ struct ContentView: View {
                         Task { await requestStartupSystemAudioPermission() }
                     },
                     onOpenMicrophoneSettings: {
-                        openPermissionSettings(DesktopPermissionOnboardingSettings.microphoneURL)
+                        openPermissionSettings(DesktopPermissionOnboardingSettings.microphoneURL, step: .microphone)
                     },
                     onOpenSystemAudioSettings: {
-                        openPermissionSettings(DesktopPermissionOnboardingSettings.screenAndSystemAudioURL)
+                        openPermissionSettings(DesktopPermissionOnboardingSettings.screenAndSystemAudioURL, step: .systemAudio)
                     },
                     onRefresh: {
                         refreshPermissionOnboarding(reason: "permission_settings_recheck")
@@ -304,10 +419,14 @@ struct ContentView: View {
                     },
                     onDismiss: {
                         permissionOnboardingPresented = false
+                        stopPermissionLivePolling()
+                        DesktopPermissionCompanionController.shared.dismiss()
                     },
                     onFinish: {
                         guard effectivePermissionOnboardingStatus.isReady else { return }
                         permissionOnboardingPresented = false
+                        stopPermissionLivePolling()
+                        DesktopPermissionCompanionController.shared.dismiss()
                     },
                     onRestart: {
                         restartGRAFAfterPermissionChange()
@@ -343,6 +462,8 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             appIsActive = true
+            DesktopPermissionCompanionController.shared.dismiss()
+            stopPermissionLivePolling()
             microphoneCaptureService.invalidateAvailableRecordingMicrophoneInputs()
             Task { await refreshRecordingMicrophoneInputs() }
             Task { await refreshLocalFootprintRisk(force: true) }
@@ -411,6 +532,9 @@ struct ContentView: View {
             Task { await refreshMeetingDetectionRegistry(reason: "desktop_auth_session_changed") }
         }
         .onChange(of: desktopCabinetState) { _, state in
+            if state == .ready {
+                maybePresentFirstRunWizard(for: selectedCabinetRoute)
+            }
             guard let section = openingSettings, state != .loading else { return }
             openingSettings = nil
             if state == .ready {
@@ -431,6 +555,48 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .twoBrainRecOpenMeetingsFromTray)) { _ in
             openMeetingsFromTray()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .grafDesktopBrowserAuthDidComplete)) { event in
+            if let nextPath = event.userInfo?["nextPath"] as? String,
+               let baseURL = desktopCabinetConfiguration?.baseURL,
+               let target = URL(string: nextPath, relativeTo: baseURL)?.absoluteURL {
+                selectedCabinetRoute = target
+                cabinetReloadToken = UUID()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .grafOnboardingBridgeAction)) { event in
+            guard let action = event.userInfo?["action"] as? String else { return }
+            switch action {
+            case "openPermissionSetup":
+                presentPermissionSetup()
+            case "openAudioTest":
+                firstRunOnboardingStepRaw = DesktopOnboardingWizardStep.sound.rawValue
+                firstRunWizardPresented = true
+            case "openWizard":
+                firstRunOnboardingStepRaw = DesktopOnboardingWizardStep.sound.rawValue
+                firstRunWizardPresented = true
+            case "startManualRecording":
+                Task { await startManualRecording() }
+            default:
+                break
+            }
+        }
+        .onChange(of: selectedCabinetRoute) { _, newRoute in
+            maybePresentFirstRunWizard(for: newRoute)
+        }
+        .onChange(of: captureSession?.id) { _, newSessionId in
+            if newSessionId != nil, !firstRecordingHintSeen {
+                firstRecordingHintSeen = true
+                DesktopNotificationPresenter.shared.card.present(
+                    .preview(
+                        title: "Подсказка: приватность микрофона",
+                        message: "Выключение микрофона в Zoom или Meet не отключает его в GRAF. Нажмите «Выключить микрофон» (⌘⇧M), чтобы ваша речь не попала в запись."
+                    ),
+                    onAction: { _ in
+                        DesktopNotificationPresenter.shared.card.dismiss()
+                    }
+                )
+            }
         }
     }
 
@@ -882,6 +1048,17 @@ struct ContentView: View {
             event: "desktop.permission_onboarding_checked",
             detail: "\(currentApplicationIdentityDetail) reason=\(reason) microphone=\(effectivePermissionOnboardingStatus.microphone.rawValue) systemAudio=\(effectivePermissionOnboardingStatus.systemAudio.rawValue) ready=\(effectivePermissionOnboardingStatus.isReady)"
         )
+        NotificationCenter.default.post(
+            name: .grafOnboardingReadinessDidChange,
+            object: nil,
+            userInfo: [
+                "permissionsReady": effectivePermissionOnboardingStatus.isReady,
+                "microphoneReady": effectivePermissionOnboardingStatus.microphone == .granted,
+                "systemAudioReady": effectivePermissionOnboardingStatus.systemAudio == .granted,
+                "autoStartEnabled": launchAtLoginController.isEnabled,
+                "appDisplayName": currentApplicationDisplayName,
+            ]
+        )
     }
 
     @MainActor
@@ -931,10 +1108,128 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func openPermissionSettings(_ url: URL) {
+    private func openPermissionSettings(_ url: URL, step: DesktopPermissionStep? = nil) {
         guard !permissionOperationInProgress else { return }
         permissionSettingsError = NSWorkspace.shared.open(url) ? nil :
             "Не удалось открыть настройки. Откройте их через меню Apple → Системные настройки → Конфиденциальность и безопасность."
+        guard permissionSettingsError == nil, let step else { return }
+        presentPermissionCompanion(for: step)
+        startPermissionLivePolling(for: step)
+    }
+
+    @MainActor
+    private func presentPermissionCompanion(for step: DesktopPermissionStep) {
+        let state = step == .microphone
+            ? effectivePermissionOnboardingStatus.microphone
+            : effectivePermissionOnboardingStatus.systemAudio
+        DesktopPermissionCompanionController.shared.present(
+            snapshot: PermissionCompanionSnapshot(
+                step: step,
+                state: state,
+                applicationName: currentApplicationDisplayName,
+                restartAvailable: !protectedUpdateWork.isProtected
+            ),
+            anchorScreen: NSApp.mainWindow?.screen,
+            onOpenSettings: {
+                let url = step == .microphone
+                    ? DesktopPermissionOnboardingSettings.microphoneURL
+                    : DesktopPermissionOnboardingSettings.screenAndSystemAudioURL
+                _ = NSWorkspace.shared.open(url)
+            },
+            onRetryRequest: {
+                if step == .microphone {
+                    Task { await requestStartupMicrophonePermission() }
+                } else {
+                    Task { await requestStartupSystemAudioPermission() }
+                }
+            },
+            onRestart: {
+                restartGRAFAfterPermissionChange()
+            },
+            onReturnToApp: {
+                DesktopPermissionCompanionController.shared.dismiss()
+                NSApp.activate(ignoringOtherApps: true)
+                NSApp.mainWindow?.makeKeyAndOrderFront(nil)
+            }
+        )
+    }
+
+    @MainActor
+    private func startPermissionLivePolling(for step: DesktopPermissionStep) {
+        stopPermissionLivePolling()
+        permissionLivePollTask = Task { @MainActor in
+            for _ in 0..<180 {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                let previousSystemAudio = permissionOnboardingStatus.systemAudio
+                refreshPermissionOnboarding(reason: "companion_live_poll")
+                var observedState = step == .microphone
+                    ? effectivePermissionOnboardingStatus.microphone
+                    : effectivePermissionOnboardingStatus.systemAudio
+                if step == .systemAudio && previousSystemAudio != .granted && observedState == .granted {
+                    await refreshPermissionOnboardingWithFunctionalProbe(reason: "companion_live_poll_verify")
+                    observedState = effectivePermissionOnboardingStatus.systemAudio
+                }
+                DesktopPermissionCompanionController.shared.update(
+                    PermissionCompanionSnapshot(
+                        step: step,
+                        state: observedState,
+                        applicationName: currentApplicationDisplayName,
+                        restartAvailable: !protectedUpdateWork.isProtected
+                    )
+                )
+                if observedState == .granted {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    DesktopPermissionCompanionController.shared.dismiss()
+                    NSApp.activate(ignoringOtherApps: true)
+                    NSApp.mainWindow?.makeKeyAndOrderFront(nil)
+                    return
+                }
+                if observedState == .stale {
+                    return
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func stopPermissionLivePolling() {
+        permissionLivePollTask?.cancel()
+        permissionLivePollTask = nil
+    }
+
+    @MainActor
+    private func maybePresentFirstRunWizard(for route: URL?) {
+        guard !firstRunOnboardingCompleted,
+              !firstRunOnboardingDeferred,
+              !permissionOnboardingPresented,
+              !firstRunWizardPresented,
+              desktopCabinetState == .ready,
+              let configuration = desktopCabinetConfiguration,
+              let route else {
+            return
+        }
+        let decision = DesktopCabinetRoutePolicy(baseURL: configuration.baseURL).decision(for: route)
+        guard decision.decision == .allow, decision.route.kind == .meetingList else { return }
+        refreshPermissionOnboarding(reason: "first_run_wizard_check")
+        if soundTestPendingAfterRestart || !effectivePermissionOnboardingStatus.isReady {
+            firstRunOnboardingStepRaw = DesktopOnboardingWizardStep.sound.rawValue
+        } else {
+            firstRunOnboardingStepRaw = DesktopOnboardingWizardStep.workflow.rawValue
+        }
+        firstRunWizardPresented = true
+    }
+
+    @MainActor
+    private func applyOnboardingAutoRecordPreset(_ preset: DesktopOnboardingAutoRecordPreset) {
+        let targets = meetingDetectionRegistry?.targets ?? []
+        var updated = meetingDetectionSettings
+        for target in targets where target.mode == .promptEnabled {
+            updated.setRecordingRule(preset.rule, for: target.id)
+        }
+        meetingDetectionSettings = updated
+        try? meetingDetectionSettingsStore.save(updated)
+        NotificationCenter.default.post(name: .twoBrainRecMeetingDetectionSettingsDidChange, object: nil)
     }
 
     @MainActor

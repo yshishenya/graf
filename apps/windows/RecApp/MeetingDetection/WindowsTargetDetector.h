@@ -16,6 +16,8 @@ struct TargetObservation {
     bool hasRenderStream = false;
     bool hasCaptureStream = false;
     bool signatureVerified = false;
+    std::string executableName;
+    std::string publisherSubject;
 };
 
 enum class TargetDetectionStatus { ready, noVerifiedTargets, platformUnavailable, enumerationFailed };

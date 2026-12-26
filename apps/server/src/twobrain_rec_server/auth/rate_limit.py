@@ -25,6 +25,8 @@ AUTH_RATE_LIMITS: dict[str, tuple[int, int]] = {
     "provider_start_ip": (20, 15 * 60),
     "provider_callback_ip": (60, 15 * 60),
     "provider_callback_state": (5, 15 * 60),
+    "desktop_auth_exchange_ip": (20, 15 * 60),
+    "desktop_auth_exchange_challenge": (5, 15 * 60),
     "billing_checkout_start": (5, 15 * 60),
     "billing_status_refresh": (30, 15 * 60),
     "billing_promo_action": (20, 15 * 60),

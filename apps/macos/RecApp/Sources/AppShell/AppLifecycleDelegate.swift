@@ -134,9 +134,13 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         return true
     }
 
-    /// Ссылка со страницы загрузки: метки кампании попадают в приложение (FR-022).
+    /// Ссылка со страницы загрузки, входа из браузера или общей встречи.
     func application(_: NSApplication, open urls: [URL]) {
         for url in urls {
+            if DesktopBrowserAuthController.shared.handleIncomingURL(url) {
+                presentMainWindow(reason: "desktop_browser_auth")
+                continue
+            }
             if SharedMeetingHandoffInbox.shared.receive(url) {
                 presentMainWindow(reason: "shared_meeting_handoff")
                 NotificationCenter.default.post(name: .grafSharedMeetingHandoffDidArrive, object: nil)
@@ -170,9 +174,28 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             if allowed, let sender {
                 // Карточка не должна переживать закрытие окна GRAF: она принадлежит
                 // текущему процессу и не может оставаться самостоятельным баннером.
+                DesktopPermissionCompanionController.shared.dismiss()
                 DesktopNotificationPresenter.shared.dismissAllCards()
                 NotificationCenter.default.post(name: .twoBrainRecDismissMeetingDetectionPrompt, object: nil)
                 sender.close()
+                if sender === self?.mainWindow,
+                   !UserDefaults.standard.bool(forKey: "onboarding.firstCloseHintSeen.v1") {
+                    UserDefaults.standard.set(true, forKey: "onboarding.firstCloseHintSeen.v1")
+                    DesktopNotificationPresenter.shared.card.present(
+                        .preview(
+                            title: "GRAF остался в строке меню",
+                            message: "Автозапись и напоминания работают, пока значок GRAF виден наверху."
+                        ),
+                        onAction: { _ in
+                            DesktopNotificationPresenter.shared.card.dismiss()
+                        }
+                    )
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                        if DesktopNotificationPresenter.shared.card.presentedContent?.identifier == "graf.card.preview" {
+                            DesktopNotificationPresenter.shared.card.dismiss()
+                        }
+                    }
+                }
             }
         }
         return false
@@ -248,6 +271,7 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             }
             // Карточка живёт в отдельной панели и иначе остаётся поверх экрана,
             // пока асинхронное завершение приложения ещё не закончено.
+            DesktopPermissionCompanionController.shared.dismiss()
             DesktopNotificationPresenter.shared.dismissAllCards()
             NotificationCenter.default.post(name: .twoBrainRecDismissMeetingDetectionPrompt, object: nil)
             self.appUpdateController.updateProtectedWork(

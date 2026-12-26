@@ -429,8 +429,9 @@ final class AppControlAccessibilityTests: XCTestCase {
 
         XCTAssertTrue(content.contains("@AppStorage(\"permissionOnboarding.active\") private var permissionOnboardingPresented = false"))
         XCTAssertFalse(content.contains(".sheet(isPresented: $permissionOnboardingPresented)"))
-        XCTAssertTrue(content.contains(".disabled(permissionOnboardingPresented)"))
-        XCTAssertTrue(content.contains(".accessibilityHidden(permissionOnboardingPresented)"))
+        XCTAssertTrue(content.contains("permissionOnboardingPresented || firstRunWizardPresented"))
+        XCTAssertTrue(content.contains(".disabled(isOnboardingOverlayVisible)"))
+        XCTAssertTrue(content.contains(".accessibilityHidden(isOnboardingOverlayVisible)"))
         XCTAssertEqual(content.components(separatedBy: "permissionOnboardingPresented = false").count - 1, 3)
         let cleanupStart = try XCTUnwrap(content.range(of: ".onReceive(NotificationCenter.default.publisher(for: .twoBrainRecApplicationShouldTerminate))"))
         let cleanupEnd = try XCTUnwrap(content[cleanupStart.upperBound...].range(of: ".onReceive("))

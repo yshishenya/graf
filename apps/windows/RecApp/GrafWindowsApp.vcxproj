@@ -96,6 +96,8 @@
     <ClCompile Include="Diagnostics\MetadataSafeDiagnostics.cpp" />
     <ClCompile Include="Permissions\WindowsReadinessGate.cpp" />
     <ClCompile Include="Storage\AtomicFileStore.cpp" />
+    <ClCompile Include="Storage\LocalCacheCleanupPair.cpp" />
+    <ClCompile Include="Storage\LocalCacheCleanupCommand.cpp" />
     <ClCompile Include="Web\ExportSaveCommit.cpp" />
     <ClCompile Include="Web\ExportSavePanel.cpp" />
     <ClCompile Include="Storage\Sha256.cpp" />
@@ -145,6 +147,8 @@
     <ClCompile Include="Shell\CalendarNativeLauncher.cpp" />
     <ClCompile Include="Shell\MeetingReminderPresenter.cpp" />
     <ClCompile Include="Shell\WindowsTray.cpp" />
+    <ClCompile Include="Shell\WindowsOnboardingState.cpp" />
+    <ClCompile Include="Shell\WindowsPermissionCompanion.cpp" />
     <ClCompile Include="Shell\WindowsAppUpdateController.cpp" />
     <ClCompile Include="Web\WebView2Host.cpp" />
     <ClCompile Include="Web\WorkspaceZoom.cpp" />

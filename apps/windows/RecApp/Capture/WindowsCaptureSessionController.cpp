@@ -52,6 +52,11 @@ void WindowsCaptureSessionController::setEndpoints(WasapiEndpointSnapshot render
     // A second Record must not replace live workers before readiness rejects it.
     if (session_.state() != SessionState::idle) return;
     renderWorker_ = std::make_unique<WasapiCaptureWorker>(std::move(render), true);
+    systemAudioOnly_ = microphone.stableId.empty();
+    if (systemAudioOnly_) {
+        microphoneWorker_.reset();
+        return;
+    }
     microphoneWorker_ = std::make_unique<WasapiCaptureWorker>(std::move(microphone), false);
     microphoneWorker_->microphonePrivacyEpoch_ = &microphonePrivacyEpoch_;
     if (explicitlySelectedMicrophone) {
@@ -152,6 +157,9 @@ WindowsCaptureSessionController::privacyTime(std::chrono::system_clock::time_poi
 
 TransitionResult WindowsCaptureSessionController::requestPrivacy(bool pause) {
     (void)pollHealth();
+    if (systemAudioOnly_) {
+        return {TransitionStatus::rejected, session_.state(), ReasonCode::microphoneEndpointUnavailable};
+    }
     if (privacyPending_) return {TransitionStatus::idempotent, session_.state(), privacyError_};
     if (session_.state() != (pause ? SessionState::recording : SessionState::paused))
         return {TransitionStatus::rejected, session_.state(), session_.reason()};
@@ -291,7 +299,8 @@ TransitionResult WindowsCaptureSessionController::pollHealth() {
             (void)session_.markDegraded(ReasonCode::microphoneEndpointUnavailable);
             indicator_.publish(session_.state(), session_.reason());
         }
-        if (state == SessionState::starting && renderWorker_->ready() && microphoneWorker_->ready()) {
+        const bool micReady = systemAudioOnly_ || (microphoneWorker_ && microphoneWorker_->ready());
+        if (state == SessionState::starting && renderWorker_->ready() && micReady) {
             // The only transition that opens audio delivery, including polls
             // from pause/resume. Until this point even ready workers drop audio;
             // the writer has nothing to persist or recover after a crash.
@@ -352,7 +361,7 @@ TransitionResult WindowsCaptureSessionController::stop(RecordingStopReason reaso
     if (!sourceEndsEnqueued_) {
         if (dispatchThread_.joinable()) {
             const auto renderQueued = enqueueSourceEnd(AudioSource::systemRender);
-            const auto microphoneQueued = enqueueSourceEnd(AudioSource::microphone);
+            const auto microphoneQueued = systemAudioOnly_ ? true : enqueueSourceEnd(AudioSource::microphone);
             if (!renderQueued || !microphoneQueued) latchFault(ReasonCode::queueOverflow);
         }
         sourceEndsEnqueued_ = true;
@@ -452,7 +461,7 @@ TransitionResult WindowsCaptureSessionController::finishStop() {
 }
 
 bool WindowsCaptureSessionController::startWorkers() {
-    if (!renderWorker_ || !microphoneWorker_ || !batchSink_) {
+    if (!renderWorker_ || (!systemAudioOnly_ && !microphoneWorker_) || !batchSink_) {
         latchFault(ReasonCode::endpointInvalidated);
         return false;
     }
@@ -464,10 +473,10 @@ bool WindowsCaptureSessionController::startWorkers() {
         microphonePrivacyEpoch_.store(0, std::memory_order_release);
         dispatchStopRequested_ = false;
         sourceEndsEnqueued_ = false;
-        sourceEndsQueued_ = 0;
+        sourceEndsQueued_ = systemAudioOnly_ ? std::uint8_t{2} : std::uint8_t{0};
         microphoneLost_.store(false);
         microphoneLossAllowed_.store(false);
-        sourceEndsProcessed_.store(0, std::memory_order_release);
+        sourceEndsProcessed_.store(systemAudioOnly_ ? std::uint8_t{2} : std::uint8_t{0}, std::memory_order_release);
         dispatchCompletedAt_ = {};
         dispatchFinished_.store(false, std::memory_order_release);
         dispatchBusy_.store(false, std::memory_order_release);
@@ -483,6 +492,7 @@ bool WindowsCaptureSessionController::startWorkers() {
     const std::pair<WasapiCaptureWorker*, bool> workers[] = {
         {renderWorker_.get(), false}, {microphoneWorker_.get(), true}};
     for (const auto& [worker, isMicrophone] : workers) {
+        if (!worker) continue;
         const auto error = worker->start(callback);
         if (error != CaptureWorkerError::none) latchFault(reasonForWorkerError(error, isMicrophone));
         if (captureFault_.load() != ReasonCode::none) return false;

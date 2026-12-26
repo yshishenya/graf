@@ -865,6 +865,17 @@ async def meeting_list_page(
         tenant_scope,
         settings=request.app.state.settings,
     )
+    from twobrain_rec_server.cabinet.onboarding import build_onboarding_quickstart_view
+
+    onboarding_quickstart = await build_onboarding_quickstart_view(
+        request,
+        db,
+        workspace_id=tenant_scope.workspace_id,
+        user_id=principal.user_id,
+        has_real_meeting=response.total_count > 0,
+        has_calendar=bool(calendar_surface and calendar_surface.sources),
+        embedded=False,
+    )
     return cabinet_html_response(
         render_meeting_list_page(
             response,
@@ -876,6 +887,7 @@ async def meeting_list_page(
             poll_step=poll_step,
             upload_limits=manual_upload_limits_from_settings(request.app.state.settings),
             profile=profile,
+            onboarding_quickstart=onboarding_quickstart,
             product_analytics_provider=build_request_browser_provider_context(
                 request,
                 "recording_list",

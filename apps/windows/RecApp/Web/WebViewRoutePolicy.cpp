@@ -482,8 +482,12 @@ RouteEvaluation WebViewRoutePolicy::evaluate(std::string_view url, bool topLevel
             // Exact reviewed origins, not suffix matching and not Mac's blanket
             // HTTPS continuation. Never bridge or project native state here.
             if ((auth == AuthContinuation::yandex &&
-                 (origin == "https://oauth.yandex.ru" || origin == "https://passport.yandex.ru")) ||
-                (auth == AuthContinuation::vk && origin == "https://id.vk.ru")) {
+                 (origin == "https://oauth.yandex.ru" || origin == "https://passport.yandex.ru" ||
+                  origin == "https://oauth.yandex.com" || origin == "https://passport.yandex.com")) ||
+                (auth == AuthContinuation::vk &&
+                 (origin == "https://id.vk.ru" || origin == "https://id.vk.com" ||
+                  origin == "https://oauth.vk.com" || origin == "https://login.vk.com" ||
+                  origin == "https://account.mail.ru" || origin == "https://connect.ok.ru"))) {
                 result.decision = RouteDecision::allow;
                 result.kind = RouteKind::authProvider;
             }
@@ -511,7 +515,11 @@ RouteEvaluation WebViewRoutePolicy::evaluate(std::string_view url, bool topLevel
         result.normalizedUrl = trustedOrigin_ + std::string(path);
         return result;
     }
-    else if (path == "/desktop/meetings" || path == "/desktop/shared-with-me") result.kind = RouteKind::meetings;
+    else if (path == "/desktop/meetings" || path == "/desktop/shared-with-me" ||
+             path == "/desktop/onboarding/state" || path == "/onboarding/state" ||
+             path == "/onboarding/demo-audio.wav") result.kind = RouteKind::meetings;
+    else if (path == "/desktop/meetings/demo" || path == "/meetings/demo") result.kind = RouteKind::meetingDetail;
+    else if (exactOrChild(path, "/desktop/auth")) result.kind = RouteKind::authRecovery;
     // The cabinet sidebar and the settings pages link to the notification inbox
     // with an ordinary same-origin anchor, and the deletion page is the same kind
     // of route.  Mac admits both; denying them made the bell a dead link.

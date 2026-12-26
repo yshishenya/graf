@@ -34,7 +34,7 @@ inline AutomaticRecordingPrerequisites ready() {
 }
 
 inline TargetDetectionSnapshot snapshot(DetectionClock::time_point time, const VerifiedTargetIdentity& identity = target()) {
-    return {TargetDetectionStatus::ready, time, {{identity, 42, 1234, true, true, true}}};
+    return {TargetDetectionStatus::ready, time, {{identity, 42, 1234, true, true, true, {}, {}}}};
 }
 
 struct Preferences {

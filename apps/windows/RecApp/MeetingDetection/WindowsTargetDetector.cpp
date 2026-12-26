@@ -80,7 +80,28 @@ std::string executableDigest(HANDLE file) {
     return hexDigest(digest.data(), digest.size());
 }
 
-std::string verifiedSigner(HANDLE file, const wchar_t* path) {
+struct VerifiedSignerProof {
+    std::string certSha256;
+    std::string subjectName;
+};
+
+std::string narrowUtf8(std::wstring_view wide) {
+    if (wide.empty()) return {};
+    const int needed = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) return {};
+    std::string out(static_cast<std::size_t>(needed), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), out.data(), needed, nullptr, nullptr);
+    return out;
+}
+
+std::string executableBaseName(const wchar_t* fullPath) {
+    if (!fullPath) return {};
+    std::wstring_view view(fullPath);
+    const auto slash = view.find_last_of(L"\\/");
+    return narrowUtf8(slash == std::wstring_view::npos ? view : view.substr(slash + 1));
+}
+
+VerifiedSignerProof verifiedSigner(HANDLE file, const wchar_t* path) {
     LARGE_INTEGER beginning{};
     if (!SetFilePointerEx(file, beginning, nullptr, FILE_BEGIN)) return {};
     WINTRUST_FILE_INFO information{};
@@ -110,8 +131,16 @@ std::string verifiedSigner(HANDLE file, const wchar_t* path) {
     auto* certificate = signer ? WTHelperGetProvCertFromChain(signer, 0) : nullptr;
     if (!certificate || !certificate->pCert || certificate->pCert->cbCertEncoded == 0 ||
         certificate->pCert->cbCertEncoded > 64 * 1024) return {};
-    return sha256(std::string_view(reinterpret_cast<const char*>(certificate->pCert->pbCertEncoded),
-                                  certificate->pCert->cbCertEncoded));
+    VerifiedSignerProof proof;
+    proof.certSha256 = sha256(std::string_view(reinterpret_cast<const char*>(certificate->pCert->pbCertEncoded),
+                                               certificate->pCert->cbCertEncoded));
+    std::array<wchar_t, 512> subject{};
+    const DWORD chars = CertGetNameStringW(
+        certificate->pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nullptr, subject.data(), static_cast<DWORD>(subject.size()));
+    if (chars > 1) {
+        proof.subjectName = narrowUtf8(std::wstring_view(subject.data(), chars - 1));
+    }
+    return proof;
 }
 
 struct ActiveSession {
@@ -160,9 +189,15 @@ bool collectSessions(IMMDeviceEnumerator* enumerator, EDataFlow flow, std::vecto
 
 bool WindowsTargetDetector::isPromptCandidate(const TargetObservation& observation,
                                                const VerifiedTargetRegistry& registry) noexcept {
-    return observation.processId != 0 && observation.processCreatedAt != 0 && observation.signatureVerified &&
-        observation.hasRenderStream && observation.hasCaptureStream &&
-        registry.contains(observation.identity);
+    if (observation.processId == 0 || observation.processCreatedAt == 0 || !observation.signatureVerified ||
+        !observation.hasRenderStream || !observation.hasCaptureStream) {
+        return false;
+    }
+    return registry.contains(observation.identity) ||
+        registry.matchesPublisherRule(
+            observation.identity.targetKey,
+            observation.executableName,
+            observation.publisherSubject);
 }
 
 std::optional<TargetObservation> WindowsTargetDetector::inspectProcess(std::uint32_t processId) {
@@ -188,11 +223,13 @@ std::optional<TargetObservation> WindowsTargetDetector::inspectProcess(std::uint
         (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0) return std::nullopt;
     const auto executable = executableDigest(file.value);
     if (executable.empty()) return std::nullopt;
-    const auto publisher = verifiedSigner(file.value, path.data());
-    if (publisher.empty() || creationTime(process.value) != created) return std::nullopt;
+    const auto signer = verifiedSigner(file.value, path.data());
+    if (signer.certSha256.empty() || creationTime(process.value) != created) return std::nullopt;
     TargetObservation observation;
     observation.identity.executableFingerprint = executable;
-    observation.identity.publisherFingerprint = publisher;
+    observation.identity.publisherFingerprint = signer.certSha256;
+    observation.executableName = executableBaseName(path.data());
+    observation.publisherSubject = signer.subjectName;
     observation.processId = processId;
     observation.processCreatedAt = created;
     observation.signatureVerified = true;
@@ -203,7 +240,7 @@ std::optional<TargetObservation> WindowsTargetDetector::inspectProcess(std::uint
 TargetDetectionSnapshot WindowsTargetDetector::snapshot(const VerifiedTargetRegistry& registry) {
     TargetDetectionSnapshot result;
     result.observedAt = DetectionClock::now();
-    if (registry.targets().empty()) {
+    if (registry.targets().empty() && registry.publisherRules().empty()) {
         result.status = TargetDetectionStatus::noVerifiedTargets;
         return result;
     }
@@ -226,8 +263,17 @@ TargetDetectionSnapshot WindowsTargetDetector::snapshot(const VerifiedTargetRegi
         if (!observation) continue;
         const auto* approved = registry.find(observation->identity.executableFingerprint,
                                              observation->identity.publisherFingerprint);
-        if (!approved) continue;
-        observation->identity = *approved;
+        if (approved) {
+            observation->identity = *approved;
+        } else {
+            const auto publisherApproved = registry.matchPublisher(
+                observation->executableName,
+                observation->publisherSubject,
+                observation->identity.executableFingerprint,
+                observation->identity.publisherFingerprint);
+            if (!publisherApproved) continue;
+            observation->identity = *publisherApproved;
+        }
         // Recheck both sessions after potentially expensive signature work.
         for (const auto& session : sessions) {
             if (session.processId != pid || session.processCreatedAt != observation->processCreatedAt) continue;

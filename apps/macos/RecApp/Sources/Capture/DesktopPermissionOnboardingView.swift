@@ -185,6 +185,19 @@ public struct DesktopPermissionOnboardingView: View {
                 Text(Self.microphoneRestrictedDetail).font(.system(size: DesktopDesignTokens.FontSize.label)).foregroundStyle(supportingTextColor)
             } else if let step = visibleSettingsHelp {
                 settingsGuide(step)
+            } else if currentState == .stale && status.nextPermission == .systemAudio {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Доступ выдан — осталось перезапустить \(applicationName)")
+                        .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .semibold))
+                    Text("Так macOS применит новое разрешение. После перезапуска вы вернётесь прямо сюда.")
+                        .font(.system(size: DesktopDesignTokens.FontSize.label)).foregroundStyle(supportingTextColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !restartAvailable {
+                        Text("Сначала дождитесь окончания записи и сохранения файла.")
+                            .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                            .foregroundStyle(DesktopDesignTokens.amber)
+                    }
+                }
             } else if currentState == .stale {
                 Text("Пока не удалось проверить разрешение. Попробуем еще раз — повторно выдавать доступ не нужно.")
                     .font(.system(size: DesktopDesignTokens.FontSize.label)).foregroundStyle(supportingTextColor)
@@ -225,7 +238,7 @@ public struct DesktopPermissionOnboardingView: View {
                 }
                     .buttonStyle(DesktopWebButtonStyle(.primary))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(isRequesting)
+                    .disabled(isRequesting || (currentState == .stale && status.nextPermission == .systemAudio && !restartAvailable))
                     .accessibilityIdentifier(status.isReady ? DesktopPermissionOnboardingAccessibilityIdentifier.finishButton : (status.nextPermission == .microphone ? DesktopPermissionOnboardingAccessibilityIdentifier.microphoneButton : DesktopPermissionOnboardingAccessibilityIdentifier.systemAudioButton))
             }
             if !status.isReady {
@@ -242,6 +255,9 @@ public struct DesktopPermissionOnboardingView: View {
         if isRequesting { return isChecking ? "Проверяем…" : "Ожидаем ответа…" }
         if status.isReady { return "Готово" }
         if currentState == .restricted { return "Вернуться в GRAF" }
+        if currentState == .stale && status.nextPermission == .systemAudio {
+            return "Перезапустить \(applicationName)"
+        }
         if needsSettings { return Self.openSettingsTitle }
         return currentState == .unknown ? "Продолжить" : Self.retryTitle
     }
@@ -249,6 +265,7 @@ public struct DesktopPermissionOnboardingView: View {
     private func performPrimaryAction() {
         if status.isReady { onFinish() }
         else if currentState == .restricted { onDismiss() }
+        else if currentState == .stale && status.nextPermission == .systemAudio { onRestart() }
         else if needsSettings, let step = status.nextPermission { openSettings(step) }
         else if currentState == .unknown {
             if status.nextPermission == .microphone { onRequestMicrophone() } else { onRequestSystemAudio() }

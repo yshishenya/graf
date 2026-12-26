@@ -190,6 +190,24 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
                 reason: .allowedMeetingDeletionReport, userMessage: "Удаления"
             )
         }
+        if components == ["desktop", "onboarding", "state"]
+            || components == ["onboarding", "state"]
+            || components == ["onboarding", "demo-audio.wav"] {
+            return DesktopCabinetRouteDecision(
+                route: DesktopCabinetRoute(path: path, kind: .meetingList),
+                decision: .allow,
+                reason: .allowedMeetingList,
+                userMessage: "Онбординг"
+            )
+        }
+        if components == ["desktop", "meetings", "demo"] || components == ["meetings", "demo"] {
+            return DesktopCabinetRouteDecision(
+                route: DesktopCabinetRoute(path: path, meetingId: "demo", kind: .meetingDetail),
+                decision: .allow,
+                reason: .allowedMeetingDetail,
+                userMessage: "Пример встречи"
+            )
+        }
         if components == ["desktop", "meetings"] {
             return DesktopCabinetRouteDecision(
                 route: DesktopCabinetRoute(path: path, kind: .meetingList),

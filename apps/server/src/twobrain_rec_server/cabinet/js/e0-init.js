@@ -61,6 +61,7 @@
     initSettingsComboboxes();
     initSettingsConfirmations();
     initBillingCopyControls();
+    initOnboarding();
   };
 
   // Keep meeting-list fencing listeners ahead of feature-specific HTMX listeners.

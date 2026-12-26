@@ -50,6 +50,12 @@
     </aside>
     {% endfor %}
     {% if is_meeting_owner %}
+    <aside class="cabinet-banner cabinet-banner--subtle" data-first-result-hint hidden>
+      <span>Первые итоги готовы! Попробуйте другой формат, переименуйте спикеров или отправьте итоги участникам по почте.</span>
+      <div class="action-row">
+        <button type="button" class="button quiet" data-first-result-hint-dismiss>Понятно</button>
+      </div>
+    </aside>
     <div class="cabinet-banner" data-summary-send-all-banner hidden>
       <span data-summary-send-all-label></span>
       <div class="action-row">

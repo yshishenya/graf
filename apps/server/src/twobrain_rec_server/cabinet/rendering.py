@@ -313,10 +313,23 @@ def render_meeting_list_page(
     limit: int = MEETING_LIST_PAGE_SIZE,
     poll_step: int = 0,
     upload_limits: ManualUploadLimits | None = None,
+    onboarding_quickstart=None,
 ) -> str:
     query_value = " ".join((response.filters.q or "").split())
     sort_value = cabinet_view_models.normalize_meeting_list_sort(response.filters.sort)
     active_filter_count = int(bool(response.filters.status)) + int(bool(response.filters.access))
+    quickstart_html = (
+        trusted_component_html(
+            render_template(
+                "cabinet/fragments/onboarding_quickstart.html",
+                quickstart=onboarding_quickstart,
+                csrf_token=csrf_token,
+            ),
+            source="meeting_list.onboarding_quickstart",
+        )
+        if onboarding_quickstart is not None
+        else None
+    )
     return _page_shell(
         "Мои встречи",
         embedded=embedded,
@@ -326,6 +339,7 @@ def render_meeting_list_page(
         content_template="cabinet/pages/meeting_list_content.html",
         filter_action=_base_path(embedded),
         filter_reset_url=f"{_base_path(embedded)}?sort={sort_value}",
+        onboarding_quickstart=quickstart_html,
         list_region=trusted_component_html(
             _render_meeting_list_region(
                 response,
@@ -365,6 +379,25 @@ def render_meeting_list_page(
             ),
             source="meeting_list.upcoming_recurring",
         ),
+    )
+
+
+def render_demo_meeting_page(
+    demo: dict[str, object],
+    *,
+    embedded: bool = False,
+    csrf_token: str | None = None,
+    product_analytics_provider: dict[str, object] | None = None,
+    profile=None,
+) -> str:
+    return _page_shell(
+        str(demo.get("title") or "Пример встречи"),
+        embedded=embedded,
+        csrf_token=csrf_token,
+        product_analytics_provider=product_analytics_provider,
+        profile=profile,
+        content_template="cabinet/pages/demo_meeting_content.html",
+        demo=demo,
     )
 
 
@@ -1066,11 +1099,21 @@ def _render_meeting_list_empty(*, embedded: bool) -> str:
         f'{render_icon("upload")}<span>Загрузить запись</span></button>'
     )
     if embedded:
-        copy = "Начните запись в приложении или загрузите готовую запись."
-        actions = upload_button
+        copy = "Начните запись в приложении, посмотрите пример итогов или загрузите готовую запись."
+        actions = (
+            '<button class="button primary" type="button" data-onboarding-start-recording>'
+            '<span>Начать запись</span></button>'
+            '<button class="button" type="button" data-manual-upload-open>'
+            f'{render_icon("upload")}<span>Загрузить запись</span></button>'
+            '<a class="button quiet" href="/desktop/meetings/demo">Открыть пример</a>'
+        )
     else:
-        copy = "Загрузите готовую запись. Записывать встречи можно в приложении GRAF."
-        actions = upload_button + '<a class="button" href="/download">Скачать приложение</a>'
+        copy = "Загрузите готовую запись, посмотрите пример итогов или установите приложение GRAF."
+        actions = (
+            upload_button
+            + '<a class="button" href="/download">Скачать приложение</a>'
+            + '<a class="button quiet" href="/meetings/demo">Открыть пример</a>'
+        )
     return (
         '<div class="empty-state"><strong>Пока нет встреч</strong>'
         f"<span>{copy}</span>"
