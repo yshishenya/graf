@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ page_title }}</title>
+  {% set social_type = "article" %}
+  {% set social_image_filename = "covers/" ~ article.path.split('/')[-1] ~ ".png" %}
+  {% set social_image_alt = article.title ~ " — Редакция GRAF" %}
   {% include "public/_meta.html" %}
   <meta name="description" content="{{ social_description }}">
   <meta name="theme-color" content="#090b12">
@@ -20,13 +23,15 @@
       {
         "@type": "Article",
         "headline": article.title,
+        "image": site_origin ~ public_static_asset_url(social_image_filename),
+        "isPartOf": {"@id": site_origin ~ "/#website"},
         "description": article.description,
         "mainEntityOfPage": canonical_url,
         "inLanguage": "ru",
         "datePublished": article.published,
         "dateModified": article.modified,
         "author": {"@type": "Organization", "name": "Редакция GRAF", "url": site_origin ~ "/guides"},
-        "publisher": {"@type": "Organization", "name": "GRAF", "url": site_origin ~ "/", "logo": site_origin ~ public_static_asset_url("graf-app-icon-dark-512.png")}
+        "publisher": {"@type": "Organization", "@id": site_origin ~ "/#organization", "name": "GRAF", "url": site_origin ~ "/", "logo": site_origin ~ public_static_asset_url("graf-app-icon-dark-512.png")}
       },
       {
         "@type": "BreadcrumbList",

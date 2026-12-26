@@ -22,4 +22,9 @@
 @media(max-width:540px){.guides-page{--shell:calc(100vw - 36px)}.guides-header .header-inner{gap:16px}.guides-header .brand{width:80px}.guides-header .button{padding-inline:14px}.guides-intro{padding:48px 0 52px}.guides-intro .eyebrow{font-size:12px;letter-spacing:.1em;line-height:1.6;margin-bottom:20px}.guides-lead{font-size:18px;margin-top:24px}.guides-library{padding:28px 0 40px}.guide-cards{gap:18px}.guide-card{padding:26px}.guides-footer>.shell{flex-direction:column;gap:10px}.guides-footer nav{flex-direction:column;gap:0}.content-related{padding:18px}}
 @media(prefers-reduced-motion:reduce){.guides-page{scroll-behavior:auto}.guide-card{transition:none}}
 
-.guides-group{margin:56px 0 24px;font-size:clamp(26px,3vw,34px);line-height:1.25;letter-spacing:-.025em}
+.guide-picker{margin-bottom:28px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.guide-picker summary{padding:12px 0;font-size:20px;font-weight:600;cursor:pointer}
+.guide-picker summary::marker{color:#6944b4}
+.guide-topics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px 24px;margin:14px 0;line-height:1.5}
+.guide-topics a{color:#6944b4;text-decoration:underline;text-underline-offset:4px}
+.guides-group{scroll-margin-top:24px;margin:56px 0 24px;font-size:clamp(26px,3vw,34px);line-height:1.25;letter-spacing:-.025em}

@@ -105,6 +105,114 @@ def load_article(file: Path) -> PublicArticle:
 
 
 PUBLIC_ARTICLES = tuple(sorted((load_article(file) for file in ARTICLES_DIR.glob("*.html")), key=lambda article: article.order))
+PUBLIC_ARTICLES_BY_PATH = {article.path: article for article in PUBLIC_ARTICLES}
+
+# The catalogue and the related links share one editorial grouping.
+_ARTICLE_SLUGS = {
+    "Продажи и переговоры": (
+        "vozrazhenie-dorogo",
+        "skript-vhodyashchego-zvonka",
+        "spin-prodazhi",
+        "vstrecha-s-klientom",
+        "protokol-peregovorov",
+    ),
+    "Интервью и исследования": (
+        "kak-brat-intervyu",
+        "glubinnoe-intervyu",
+        "kastdev-voprosy",
+        "ekspertnoe-intervyu",
+        "fokus-gruppa",
+    ),
+    "Запись и расшифровка, подкасты и вебинары": (
+        "chto-takoe-transkribaciya",
+        "mozhno-li-zapisyvat-razgovor",
+        "scenarij-podkasta",
+        "tajmkody-dlya-video",
+        "scenarij-vebinara",
+        "konspekt-lekcii",
+    ),
+    "Собеседования и обратная связь": (
+        "kak-provodit-sobesedovanie",
+        "vstrecha-odin-na-odin",
+        "obratnaya-svyaz-sotrudniku",
+        "exit-intervyu",
+    ),
+    "Командные встречи и поиск идей": (
+        "fasilitaciya",
+        "retrospektiva-komandy",
+        "kak-provesti-mozgovoj-shturm",
+        "strategicheskaya-sessiya",
+    ),
+    "Как организовать совещание": (
+        "kak-provodit-soveshchanie",
+        "vidy-soveshchanij",
+        "planerka-kak-provodit",
+        "reglament-soveshchanij",
+        "povestka-soveshchaniya-obrazec",
+    ),
+    "Итоги встреч и поручения": (
+        "itogi-vstrechi-pismo-uchastnikam",
+        "poruchenie-rukovoditelya",
+        "kontrol-ispolneniya-poruchenij",
+        "soveshchanie-po-itogam-goda",
+    ),
+    "Протоколы рабочих совещаний": (
+        "kak-vesti-protokol",
+        "protokol-soveshchaniya-obrazec",
+        "protokol-operativnogo-soveshchaniya",
+        "protokol-rabochej-vstrechi",
+        "protokol-proizvodstvennogo-soveshchaniya",
+    ),
+    "Собрания учредителей и акционеров": (
+        "protokol-sobraniya-uchreditelej",
+        "protokol-obshchego-sobraniya-uchastnikov-ooo",
+        "protokol-obshchego-sobraniya-akcionerov",
+        "protokol-soveta-direktorov",
+    ),
+    "Собрания собственников, ТСЖ и СНТ": (
+        "protokol-obshchego-sobraniya-sobstvennikov",
+        "protokol-soveta-doma",
+        "protokol-obshchego-sobraniya-tszh",
+        "protokol-obshchego-sobraniya-snt",
+        "protokol-zasedaniya-pravleniya",
+        "povestka-dnya-sobraniya",
+    ),
+    "Трудовой коллектив и профсоюз": (
+        "protokol-sobraniya-trudovogo-kollektiva",
+        "protokol-profsoyuznogo-sobraniya",
+        "protokol-zasedaniya-profkoma",
+        "protokol-komissii-po-ohrane-truda",
+        "protokol-attestacionnoj-komissii",
+        "protokol-komissii-po-stimuliruyushchim-vyplatam",
+    ),
+    "Школьные собрания и советы": (
+        "protokol-roditelskogo-sobraniya",
+        "protokol-klassnogo-chasa",
+        "protokol-upravlyayushchego-soveta",
+        "protokol-soveta-profilaktiki",
+        "protokol-ppk",
+        "protokol-komissii-po-uregulirovaniyu-sporov",
+    ),
+    "Совещания педагогов": (
+        "protokol-pedsoveta",
+        "protokol-metodicheskogo-obedineniya",
+        "protokol-soveshchaniya-pri-direktore",
+        "protokol-zasedaniya-kafedry",
+    ),
+    "Заседания комиссий и выписки": (
+        "protokol-zasedaniya-komissii",
+        "vypiska-iz-protokola",
+        "protokol-inventarizacionnoj-komissii",
+        "protokol-komissii-po-spisaniyu",
+        "protokol-komissii-po-protivodejstviyu-korrupcii",
+        "protokol-ekspertnoj-komissii",
+    ),
+}
+ARTICLE_GROUPS = {
+    heading: tuple(PUBLIC_ARTICLES_BY_PATH[f"{GUIDES_PATH}/{slug}"] for slug in slugs)
+    for heading, slugs in _ARTICLE_SLUGS.items()
+}
+
 # Help is editorial-only: it is deliberately outside the measurement inventories.
 HELP_PATH = "/help"
 ONE_SIDED_AUDIO_PATH = "/help/na-mac-slyshno-tolko-odnu-storonu"

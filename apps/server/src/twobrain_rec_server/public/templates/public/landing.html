@@ -1,5 +1,6 @@
 <!doctype html>
 {% set show_windows = windows_available if windows_available is defined else true %}
+{% set store = windows_store | default(none) %}
 <html lang="ru">
   <head>
     <meta charset="utf-8">
@@ -28,6 +29,8 @@
       {
         "@context": "https://schema.org",
         "@type": "WebSite",
+        "@id": {{ (canonical_url ~ "#website") | tojson }},
+        "publisher": {"@id": {{ (canonical_url ~ "#organization") | tojson }}},
         "name": "GRAF",
         "alternateName": "ГРАФ",
         "url": {{ canonical_url | tojson }}
@@ -37,6 +40,7 @@
       {
         "@context": "https://schema.org",
         "@type": "Organization",
+        "@id": {{ (canonical_url ~ "#organization") | tojson }},
         "name": "GRAF",
         "alternateName": "ГРАФ",
         "url": {{ canonical_url | tojson }},
@@ -47,10 +51,14 @@
       {
         "@context": "https://schema.org",
         "@type": "SoftwareApplication",
+        "@id": {{ (canonical_url ~ "#app") | tojson }},
+        "publisher": {"@id": {{ (canonical_url ~ "#organization") | tojson }}},
         "name": "GRAF",
+        "alternateName": ["ГРАФ"{% if store %}, "GRAF.REC"{% endif %}],
+        {% if store %}"sameAs": {{ store.store_url | tojson }},{% endif %}
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "{% if show_windows %}macOS 14.5+, Windows 10/11{% else %}macOS 14.5+{% endif %}",
-        "description": "Приложение для записи звонков в любом сервисе, расшифровки со спикерами и таймкодами, саммари и следующих действий.",
+        "description": "GRAF записывает встречи без бота, готовит расшифровку по спикерам с таймкодами и выделяет решения и следующие действия.",
         "url": "{{ canonical_url }}",
         "downloadUrl": "{{ canonical_url }}download"{% if public_offer.sale_ready %},
         "offers": [
@@ -87,7 +95,7 @@
             "name": "На каких системах работает GRAF?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "{% if show_windows %}GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel), а также доступна бета-версия для Windows 10 и 11 (64-бит) через Microsoft Store.{% else %}GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel).{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства."
+              "text": "GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel).{% if show_windows %} Для Windows 10 и 11 (64-бит) доступна бета-версия.{% if store %} В Microsoft Store она называется GRAF.REC.{% endif %}{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства."
             }
           },
           {
@@ -381,7 +389,7 @@
             <details data-faq-id="calling_apps"><summary>С какими сервисами звонков работает GRAF?<span>+</span></summary><p>GRAF записывает системный звук и ваш микрофон {% if show_windows %}на Mac и в бета-версии для Windows{% else %}на Mac{% endif %}, поэтому отдельные интеграции и бот в звонке не нужны. Совместимость конкретного приложения зависит от того, разрешает ли система захват его системного звука.</p></details>
             <details data-faq-id="upload"><summary>Можно ли загрузить готовую запись?<span>+</span></summary><p>Да. Загрузите готовое аудио или видео — GRAF подготовит расшифровку и обработает встречу так же, как запись из приложения.</p></details>
             <details data-faq-id="results"><summary>Что можно сделать с результатами встречи?<span>+</span></summary><p>GRAF подготовит расшифровку по спикерам с таймкодами, краткий итог, принятые решения и следующие действия. Запись и результаты можно экспортировать и открыть для совместной работы.</p></details>
-            <details data-faq-id="platforms"><summary>На каких системах работает GRAF?<span>+</span></summary><p>{% if show_windows %}GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel), а также доступна бета-версия для Windows 10 и 11 (64-бит) через {% if windows_store is defined and windows_store %}<a href="{{ windows_store.store_url }}" rel="noopener">Microsoft Store</a>{% else %}Microsoft Store{% endif %}.{% else %}GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel).{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства.</p></details>
+            <details data-faq-id="platforms"><summary>На каких системах работает GRAF?<span>+</span></summary><p>GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel).{% if show_windows %} Для Windows 10 и 11 (64-бит) доступна бета-версия.{% if store %} В <a href="{{ store.store_url }}" rel="noopener">Microsoft Store</a> она называется GRAF.REC.{% endif %}{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства.</p></details>
             <details data-faq-id="offline"><summary>Нужен ли интернет во время звонка?<span>+</span></summary><p>Нет. Запись работает без интернета. Когда соединение появится, сохраненный разговор можно отправить на транскрибацию.</p></details>
             <details data-faq-id="storage"><summary>Где хранятся записи?<span>+</span></summary><p>Записи хранятся на серверах GRAF. В платной подписке 5 ГБ хранения, в пробном периоде 500 МБ. Занятый объем виден в приложении, а дополнительное место можно докупить в разделе «Тариф и оплата».</p></details>
             <details data-faq-id="google_calendar"><summary>Как GRAF использует Google Calendar?<span>+</span></summary><p>GRAF читает события только в тех календарях, которые вы выбрали, чтобы показывать ближайшие встречи, напоминать о них и предлагать контекст для записи. Доступ только для чтения: GRAF не создает, не изменяет и не удаляет события.</p><p>Вы можете отключить календарь от GRAF в настройках. Подключение не начинает запись и не подключает GRAF к звонку. Доступ для всех пользователей откроется после проверки Google. <a href="/privacy">Подробнее о работе с данными</a>.</p></details>
