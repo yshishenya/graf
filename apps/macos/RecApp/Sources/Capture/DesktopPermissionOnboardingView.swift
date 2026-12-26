@@ -189,7 +189,7 @@ public struct DesktopPermissionOnboardingView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Доступ выдан — осталось перезапустить \(applicationName)")
                         .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .semibold))
-                    Text("Так macOS применит новое разрешение. После перезапуска вы вернётесь прямо сюда.")
+                    Text("Так macOS применит новое разрешение. После перезапуска вы вернетесь прямо сюда.")
                         .font(.system(size: DesktopDesignTokens.FontSize.label)).foregroundStyle(supportingTextColor)
                         .fixedSize(horizontal: false, vertical: true)
                     if !restartAvailable {
@@ -314,19 +314,12 @@ public struct DesktopPermissionOnboardingView: View {
                 .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .medium))
             Text("Конфиденциальность и безопасность → \(step == .microphone ? "Микрофон" : "Запись экрана и системного звука")")
                 .font(.system(size: DesktopDesignTokens.FontSize.helper)).foregroundStyle(supportingTextColor)
-            HStack(spacing: 10) {
-                Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 28, height: 28)
-                Text(applicationName).font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .medium))
-                Spacer()
-                Circle().fill(.white).frame(width: 16, height: 16)
-                    .frame(width: 34, height: 22, alignment: .trailing).padding(.trailing, 3)
-                    .background(DesktopDesignTokens.accentSolid, in: Capsule())
-                Text("Вкл.").font(.system(size: DesktopDesignTokens.FontSize.caption))
-            }
-            .padding(12).background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.compact))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Пример: включите переключатель рядом с \(applicationName) в системных настройках")
-            Text("Пример в настройках macOS. Затем вернитесь сюда — мы проверим доступ автоматически.")
+            DesktopPermissionVisualGuideView(
+                step: step,
+                applicationName: applicationName,
+                sourceLabel: "Из подсказки"
+            )
+            Text("Затем вернитесь сюда — мы проверим доступ автоматически.")
                 .font(.system(size: DesktopDesignTokens.FontSize.helper)).foregroundStyle(supportingTextColor)
             if step == .systemAudio {
                 Text("macOS просит «Завершить и открыть снова»? Подтвердите — после запуска вы продолжите с этого места.")
