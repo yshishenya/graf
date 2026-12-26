@@ -46,7 +46,7 @@ const { chromium } = require('playwright');
     assert.equal(await copy('copy-chapters'), await page.textContent('#youtube-text pre'));
     await page.selectOption('#chapter-format', 'RUTUBE');
     assert.equal(await copy('copy-chapters'), await page.textContent('#rutube-text pre'));
-    await load('sample.srt','\uFEFF1\r\n00:00:00,000 --> 00:00:03,100\r\n<i>Пример</i>\r\nстроки\r\n\r\n2\r\n01:02:03,100 --> 01:02:06,900\r\n<img src="/unexpected">');
+    await load('sample.srt','\uFEFF1\r\n00:00:00,000 --> 00:00:03,100\r\n<font color="#ffcc00"><i>Пример</i></font>\r\n<FONT face="Arial">строки</FONT>\r\n\r\n2\r\n01:02:03,100 --> 01:02:06,900\r\n<img src="/unexpected">');
     await page.locator('#subtitle-cues label').nth(1).waitFor();
     assert.equal(await tool.locator('img').count(), 0);
     assert.equal(await copy('copy-text'), 'Пример строки\n<img src="/unexpected">');

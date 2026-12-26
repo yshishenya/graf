@@ -39,7 +39,7 @@
       const end = seconds(match[3]);
       if (!(end * 1000 + Number(match[4]) > start * 1000 + Number(match[2]))) throw Error('Проверьте время начала и конца реплик.');
       const text = lines.join(' ').replace(/<v(?:\.[^ <>]+)? ([^<>]+)>/gi, '$1: ')
-        .replace(/<\/?(?:b|i|u|c|v|ruby|rt|lang)\b[^<>]*>|<[\d:.]+>/gi, '')
+        .replace(/<\/?(?:b|i|u|font|c|v|ruby|rt|lang)\b[^<>]*>|<[\d:.]+>/gi, '')
         .replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&nbsp;', ' ').replaceAll('&amp;', '&').trim();
       if (!text) continue;
       rows.push({start, text, title: text.slice(0, 120), selected: false});
