@@ -269,7 +269,11 @@ public struct DesktopFirstRunOnboardingView: View {
     private func permissionSubstepView(_ permStep: DesktopPermissionStep) -> some View {
         let state = permStep == .microphone ? activePermissionStatus.microphone : activePermissionStatus.systemAudio
         let attempted = permStep == .microphone ? activeMicAttempted : activeSystemAudioAttempted
-        let needsSettings = DesktopPermissionOnboardingStatus.needsSettings(state: state, attempted: attempted)
+        let needsSettings = DesktopPermissionOnboardingStatus.needsSettings(
+            for: permStep,
+            state: state,
+            attempted: attempted
+        )
 
         return VStack(alignment: .leading, spacing: 16) {
             if state == .stale && permStep == .systemAudio {

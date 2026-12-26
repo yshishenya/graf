@@ -205,4 +205,76 @@ final class DesktopOnboardingOverhaulTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(expanded.minY, visible.minY + 16)
         XCTAssertLessThanOrEqual(expanded.maxY, visible.maxY - 16)
     }
+
+    @MainActor
+    func testMicrophoneCompanionCopyHasNoDragMentionAndSupportsUnknownFallback() {
+        let micDenied = PermissionCompanionSnapshot(
+            step: .microphone,
+            state: .denied,
+            applicationName: "GRAF",
+            restartAvailable: true,
+            inApplicationsFolder: true
+        )
+        let micUnknown = PermissionCompanionSnapshot(
+            step: .microphone,
+            state: .unknown,
+            applicationName: "GRAF",
+            restartAvailable: true,
+            inApplicationsFolder: true
+        )
+        let sysAudio = PermissionCompanionSnapshot(
+            step: .systemAudio,
+            state: .denied,
+            applicationName: "GRAF",
+            restartAvailable: true,
+            inApplicationsFolder: true
+        )
+
+        let deniedText = DesktopPermissionCompanionController.helperText(for: micDenied)
+        let unknownText = DesktopPermissionCompanionController.helperText(for: micUnknown)
+        let sysAudioText = DesktopPermissionCompanionController.helperText(for: sysAudio)
+
+        XCTAssertFalse(deniedText.localizedCaseInsensitiveContains("тащить"))
+        XCTAssertFalse(unknownText.localizedCaseInsensitiveContains("тащить"))
+        XCTAssertTrue(deniedText.contains("переключатель"))
+        XCTAssertTrue(unknownText.contains("Запросить доступ"))
+        XCTAssertFalse(DesktopPermissionCompanionController.showsRetryRequestMenuItem(for: micDenied))
+        XCTAssertTrue(DesktopPermissionCompanionController.showsRetryRequestMenuItem(for: micUnknown))
+        XCTAssertTrue(DesktopPermissionCompanionController.showsRetryRequestMenuItem(for: sysAudio))
+        for copy in [deniedText, unknownText, sysAudioText] {
+            XCTAssertFalse(copy.contains("ё") || copy.contains("Ё"))
+        }
+        XCTAssertGreaterThan(
+            DesktopPermissionCompanionController.panelHeight(for: micUnknown),
+            DesktopPermissionCompanionController.panelHeight(for: micDenied)
+        )
+
+        // Реальная высота NSHostingView не должна выходить за пределы panelHeight (в т.ч. для "GRAF Dev")
+        for appName in ["GRAF", "GRAF Dev"] {
+            let snapshots: [PermissionCompanionSnapshot] = [
+                PermissionCompanionSnapshot(step: .microphone, state: .denied, applicationName: appName, restartAvailable: true, inApplicationsFolder: true),
+                PermissionCompanionSnapshot(step: .microphone, state: .unknown, applicationName: appName, restartAvailable: true, inApplicationsFolder: true),
+                PermissionCompanionSnapshot(step: .microphone, state: .granted, applicationName: appName, restartAvailable: true, inApplicationsFolder: true),
+                PermissionCompanionSnapshot(step: .systemAudio, state: .denied, applicationName: appName, restartAvailable: true, inApplicationsFolder: true),
+                PermissionCompanionSnapshot(step: .systemAudio, state: .denied, applicationName: appName, restartAvailable: true, inApplicationsFolder: false),
+                PermissionCompanionSnapshot(step: .systemAudio, state: .stale, applicationName: appName, restartAvailable: true, inApplicationsFolder: true),
+                PermissionCompanionSnapshot(step: .systemAudio, state: .granted, applicationName: appName, restartAvailable: true, inApplicationsFolder: true),
+            ]
+            for snap in snapshots {
+                let measured = DesktopPermissionCompanionController.measuredCardHeight(for: snap)
+                let allocated = DesktopPermissionCompanionController.panelHeight(for: snap)
+                XCTAssertGreaterThanOrEqual(
+                    allocated,
+                    measured,
+                    "panelHeight (\(allocated)) smaller than fittingSize.height (\(measured)) for \(appName) step=\(snap.step) state=\(snap.state)"
+                )
+            }
+        }
+
+        // update(_:) после dismiss() не должен воскрешать snapshot при скрытой панели
+        let controller = DesktopPermissionCompanionController()
+        controller.update(micDenied)
+        XCTAssertNil(controller.snapshot)
+        XCTAssertFalse(controller.isVisible)
+    }
 }

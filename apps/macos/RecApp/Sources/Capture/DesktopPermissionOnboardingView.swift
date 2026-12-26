@@ -19,8 +19,26 @@ public struct DesktopPermissionOnboardingStatus: Equatable, Sendable {
         return systemAudio == .granted ? nil : .systemAudio
     }
 
+    public static func needsSettings(
+        for step: DesktopPermissionStep,
+        state: CapturePermissionState,
+        attempted: Bool
+    ) -> Bool {
+        switch step {
+        case .microphone:
+            // AVFoundation различает .notDetermined (.unknown) и .denied.
+            // Пока статус .unknown, приложения еще нет в «Системные настройки → Микрофон»,
+            // и добавить его туда может только системный запрос AVCaptureDevice.requestAccess.
+            return state == .denied
+        case .systemAudio:
+            // CoreGraphics возвращает только Bool (granted vs unknown),
+            // поэтому после первой попытки переходим к подсказке для Системных настроек.
+            return state == .denied || (state == .unknown && attempted)
+        }
+    }
+
     public static func needsSettings(state: CapturePermissionState, attempted: Bool) -> Bool {
-        state == .denied || (state == .unknown && attempted)
+        needsSettings(for: .systemAudio, state: state, attempted: attempted)
     }
 }
 
@@ -139,6 +157,11 @@ public struct DesktopPermissionOnboardingView: View {
         .onChange(of: status.nextPermission) { _, _ in
             helpExpanded = false
             settingsHelp = nil
+        }
+        .onChange(of: currentState) { _, newState in
+            if newState == .unknown && status.nextPermission == .microphone {
+                settingsHelp = nil
+            }
         }
     }
 
@@ -293,12 +316,20 @@ public struct DesktopPermissionOnboardingView: View {
     }
 
     private var needsSettings: Bool {
-        let attempted = status.nextPermission == .microphone ? microphoneAttempted : systemAudioAttempted
-        return DesktopPermissionOnboardingStatus.needsSettings(state: currentState, attempted: attempted)
+        guard let step = status.nextPermission else { return false }
+        let attempted = step == .microphone ? microphoneAttempted : systemAudioAttempted
+        return DesktopPermissionOnboardingStatus.needsSettings(
+            for: step,
+            state: currentState,
+            attempted: attempted
+        )
     }
 
     private var visibleSettingsHelp: DesktopPermissionStep? {
         guard let step = status.nextPermission else { return nil }
+        if step == .microphone && currentState == .unknown {
+            return nil
+        }
         return settingsHelp == step || needsSettings ? step : nil
     }
 
@@ -336,7 +367,7 @@ public struct DesktopPermissionOnboardingView: View {
                 .buttonStyle(DesktopWebButtonStyle(.secondary))
                 .frame(minHeight: 40)
                 .disabled(isRequesting)
-            if !needsSettings && currentState != .restricted {
+            if !needsSettings && currentState != .restricted && (step == .systemAudio || currentState != .unknown) {
                 Button(Self.openSettingsTitle) { openSettings(step) }
                     .buttonStyle(DesktopWebButtonStyle(.secondary))
                     .frame(minHeight: 40)

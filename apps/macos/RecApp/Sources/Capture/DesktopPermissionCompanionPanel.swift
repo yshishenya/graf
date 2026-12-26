@@ -284,6 +284,7 @@ public final class DesktopPermissionCompanionController: ObservableObject {
     private var onRetryRequest: (() -> Void)?
     private var onRestart: (() -> Void)?
     private var onReturnToApp: (() -> Void)?
+    private var onUserClose: (() -> Void)?
 
     public var isVisible: Bool {
         panel?.isVisible == true
@@ -300,8 +301,22 @@ public final class DesktopPermissionCompanionController: ObservableObject {
         case .systemAudio:
             return snapshot.inApplicationsFolder ? 360 : 332
         case .microphone:
-            return 276
+            return snapshot.state == .unknown ? 344 : 276
         }
+    }
+
+    public static func showsRetryRequestMenuItem(for snapshot: PermissionCompanionSnapshot) -> Bool {
+        snapshot.step == .systemAudio || snapshot.state == .unknown
+    }
+
+    public static func helperText(for snapshot: PermissionCompanionSnapshot) -> String {
+        if snapshot.step == .systemAudio {
+            return "\(snapshot.applicationName) уже есть в списке? Тогда просто включите тумблер справа от него."
+        }
+        if snapshot.state == .unknown {
+            return "Если \(snapshot.applicationName) еще нет в списке, нажмите «Запросить доступ» — macOS покажет окно разрешения."
+        }
+        return "Найдите \(snapshot.applicationName) в списке и переведите переключатель вправо."
     }
 
     public func present(
@@ -310,27 +325,17 @@ public final class DesktopPermissionCompanionController: ObservableObject {
         onOpenSettings: @escaping () -> Void,
         onRetryRequest: @escaping () -> Void,
         onRestart: @escaping () -> Void,
-        onReturnToApp: @escaping () -> Void
+        onReturnToApp: @escaping () -> Void,
+        onClose: (() -> Void)? = nil
     ) {
         self.snapshot = snapshot
         self.onOpenSettings = onOpenSettings
         self.onRetryRequest = onRetryRequest
         self.onRestart = onRestart
         self.onReturnToApp = onReturnToApp
+        self.onUserClose = onClose
 
-        let contentView = NSHostingView(
-            rootView: DesktopPermissionCompanionCardView(
-                controller: self,
-                onOpenSettings: { [weak self] in self?.onOpenSettings?() },
-                onRetryRequest: { [weak self] in self?.onRetryRequest?() },
-                onRevealInFinder: {
-                    NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-                },
-                onRestart: { [weak self] in self?.onRestart?() },
-                onReturnToApp: { [weak self] in self?.onReturnToApp?() },
-                onClose: { [weak self] in self?.dismiss() }
-            )
-        )
+        let contentView = makeContentHostingView()
 
         let width = Self.panelWidth
         let height = Self.panelHeight(for: snapshot)
@@ -363,9 +368,39 @@ public final class DesktopPermissionCompanionController: ObservableObject {
         self.panel = panel
     }
 
+    func makeContentHostingView() -> NSView {
+        NSHostingView(
+            rootView: DesktopPermissionCompanionCardView(
+                controller: self,
+                onOpenSettings: { [weak self] in self?.onOpenSettings?() },
+                onRetryRequest: { [weak self] in self?.onRetryRequest?() },
+                onRevealInFinder: {
+                    NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                },
+                onRestart: { [weak self] in self?.onRestart?() },
+                onReturnToApp: { [weak self] in self?.onReturnToApp?() },
+                onClose: { [weak self] in
+                    guard let self else { return }
+                    let closeHandler = self.onUserClose
+                    self.dismiss()
+                    closeHandler?()
+                }
+            )
+        )
+    }
+
+    static func measuredCardHeight(for snapshot: PermissionCompanionSnapshot) -> CGFloat {
+        let controller = DesktopPermissionCompanionController()
+        controller.snapshot = snapshot
+        let host = controller.makeContentHostingView()
+        host.frame = NSRect(x: 0, y: 0, width: panelWidth, height: 600)
+        host.layoutSubtreeIfNeeded()
+        return host.fittingSize.height
+    }
+
     public func update(_ snapshot: PermissionCompanionSnapshot) {
-        self.snapshot = snapshot
         guard let panel else { return }
+        self.snapshot = snapshot
         let targetHeight = Self.panelHeight(for: snapshot)
         if abs(panel.frame.height - targetHeight) > 1 || abs(panel.frame.width - Self.panelWidth) > 1 {
             let visible = (panel.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -384,6 +419,7 @@ public final class DesktopPermissionCompanionController: ObservableObject {
         panel?.close()
         panel = nil
         snapshot = nil
+        onUserClose = nil
     }
 
     public static func resizedFrame(
@@ -482,15 +518,20 @@ private struct DesktopPermissionCompanionCardView: View {
                             .frame(height: 56)
                         }
 
-                        Text("\(snapshot.applicationName) уже есть в списке? Тогда просто включите тумблер справа от него.")
+                        Text(DesktopPermissionCompanionController.helperText(for: snapshot))
                             .font(.system(size: 11.5))
                             .foregroundStyle(DesktopDesignTokens.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text("Найдите \(snapshot.applicationName) в списке и переведите переключатель вправо. Тащить ничего не нужно.")
+                        Text(DesktopPermissionCompanionController.helperText(for: snapshot))
                             .font(.system(size: 11.5))
                             .foregroundStyle(DesktopDesignTokens.muted)
                             .fixedSize(horizontal: false, vertical: true)
+                        if snapshot.state == .unknown {
+                            Button("Запросить доступ", action: onRetryRequest)
+                                .buttonStyle(DesktopWebButtonStyle(.primary))
+                                .frame(maxWidth: .infinity)
+                        }
                     }
 
                     HStack(spacing: 8) {
@@ -501,8 +542,10 @@ private struct DesktopPermissionCompanionCardView: View {
                         Spacer()
                         Menu {
                             Button("Открыть настройки", action: onOpenSettings)
-                            if snapshot.step == .systemAudio {
+                            if DesktopPermissionCompanionController.showsRetryRequestMenuItem(for: snapshot) {
                                 Button("Повторить запрос", action: onRetryRequest)
+                            }
+                            if snapshot.step == .systemAudio {
                                 Button("Показать в Finder", action: onRevealInFinder)
                             }
                         } label: {

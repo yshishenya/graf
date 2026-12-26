@@ -496,8 +496,10 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             appIsActive = true
-            DesktopPermissionCompanionController.shared.dismiss()
-            stopPermissionLivePolling()
+            if !permissionOnboardingRequestInProgress {
+                DesktopPermissionCompanionController.shared.dismiss()
+                stopPermissionLivePolling()
+            }
             microphoneCaptureService.invalidateAvailableRecordingMicrophoneInputs()
             Task { await refreshRecordingMicrophoneInputs() }
             Task { await refreshLocalFootprintRisk(force: true) }
@@ -1099,6 +1101,17 @@ struct ContentView: View {
             ).permissionState,
             systemAudio: systemAudioPermissionOverride ?? systemAudioPermissionAuthorizer.currentPermissionState()
         )
+        if microphonePermissionAttempted,
+           effectivePermissionOnboardingStatus.microphone == .granted
+            || effectivePermissionOnboardingStatus.microphone == .unknown
+        {
+            microphonePermissionAttempted = false
+        }
+        if systemAudioPermissionAttempted,
+           effectivePermissionOnboardingStatus.systemAudio == .granted
+        {
+            systemAudioPermissionAttempted = false
+        }
         AppLog.writeRaw(
             event: "desktop.permission_onboarding_checked",
             detail: "\(currentApplicationIdentityDetail) reason=\(reason) microphone=\(effectivePermissionOnboardingStatus.microphone.rawValue) systemAudio=\(effectivePermissionOnboardingStatus.systemAudio.rawValue) ready=\(effectivePermissionOnboardingStatus.isReady)"
@@ -1145,6 +1158,26 @@ struct ContentView: View {
         microphoneCaptureService.invalidateAvailableRecordingMicrophoneInputs()
         await refreshRecordingMicrophoneInputs()
         refreshPermissionOnboarding(reason: "microphone_permission_requested")
+        if DesktopPermissionCompanionController.shared.isVisible,
+           DesktopPermissionCompanionController.shared.snapshot?.step == .microphone
+        {
+            let observedState = effectivePermissionOnboardingStatus.microphone
+            if observedState == .granted {
+                stopPermissionLivePolling()
+                DesktopPermissionCompanionController.shared.dismiss()
+                NSApp.activate(ignoringOtherApps: true)
+                bringMainWindowForward()
+            } else {
+                DesktopPermissionCompanionController.shared.update(
+                    PermissionCompanionSnapshot(
+                        step: .microphone,
+                        state: observedState,
+                        applicationName: currentApplicationDisplayName,
+                        restartAvailable: !protectedUpdateWork.isProtected
+                    )
+                )
+            }
+        }
     }
 
     @MainActor
@@ -1202,11 +1235,22 @@ struct ContentView: View {
                 restartGRAFAfterPermissionChange()
             },
             onReturnToApp: {
+                stopPermissionLivePolling()
                 DesktopPermissionCompanionController.shared.dismiss()
                 NSApp.activate(ignoringOtherApps: true)
-                NSApp.mainWindow?.makeKeyAndOrderFront(nil)
+                bringMainWindowForward()
+            },
+            onClose: {
+                stopPermissionLivePolling()
             }
         )
+    }
+
+    @MainActor
+    private func bringMainWindowForward() {
+        let target = NSApp.mainWindow
+            ?? NSApp.windows.first(where: { $0.canBecomeMain && !($0 is NSPanel) })
+        target?.makeKeyAndOrderFront(nil)
     }
 
     @MainActor
@@ -1215,7 +1259,7 @@ struct ContentView: View {
         permissionLivePollTask = Task { @MainActor in
             for _ in 0..<180 {
                 try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, DesktopPermissionCompanionController.shared.isVisible else { return }
                 let previousSystemAudio = permissionOnboardingStatus.systemAudio
                 refreshPermissionOnboarding(reason: "companion_live_poll")
                 var observedState = step == .microphone
@@ -1225,6 +1269,7 @@ struct ContentView: View {
                     await refreshPermissionOnboardingWithFunctionalProbe(reason: "companion_live_poll_verify")
                     observedState = effectivePermissionOnboardingStatus.systemAudio
                 }
+                guard !Task.isCancelled, DesktopPermissionCompanionController.shared.isVisible else { return }
                 DesktopPermissionCompanionController.shared.update(
                     PermissionCompanionSnapshot(
                         step: step,
@@ -1235,9 +1280,10 @@ struct ContentView: View {
                 )
                 if observedState == .granted {
                     try? await Task.sleep(for: .milliseconds(600))
+                    guard !Task.isCancelled else { return }
                     DesktopPermissionCompanionController.shared.dismiss()
                     NSApp.activate(ignoringOtherApps: true)
-                    NSApp.mainWindow?.makeKeyAndOrderFront(nil)
+                    bringMainWindowForward()
                     return
                 }
                 if observedState == .stale {
