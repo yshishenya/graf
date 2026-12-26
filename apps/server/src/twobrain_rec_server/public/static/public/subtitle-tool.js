@@ -42,7 +42,8 @@
       }
       if (!timing.test(lines[0])) lines.shift(); // optional cue identifier
       const match = timing.exec(lines.shift());
-      if (!match || lines.some(line => timing.test(line.trim()))) throw Error('Проверьте формат меток и пустые строки между репликами.');
+      // Only the header sets the timing. Until the next blank line even a quoted range is text.
+      if (!match) throw Error('Проверьте формат меток и пустые строки между репликами.');
       const start = seconds(match[1]);
       const end = seconds(match[3]);
       if (!(end * 1000 + Number(match[4]) > start * 1000 + Number(match[2]))) throw Error('Проверьте время начала и конца реплик.');
