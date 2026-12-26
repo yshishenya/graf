@@ -123,8 +123,10 @@ WindowsOnboardingFlags WindowsOnboardingState::parseFlags(std::string_view seria
     const auto pos = serialized.find(stepNeedle);
     if (pos != std::string_view::npos && pos + stepNeedle.size() < serialized.size()) {
         const char ch = serialized[pos + stepNeedle.size()];
-        if (ch >= '0' && ch <= '3') {
+        if (ch >= '0' && ch <= '2') {
             flags.resumeStep = static_cast<WindowsOnboardingStep>(ch - '0');
+        } else if (ch == '3') {
+            flags.resumeStep = WindowsOnboardingStep::calendar;
         }
     }
     return flags;
@@ -217,18 +219,15 @@ WindowsWebViewFailureGuidance WindowsOnboardingState::classifyWebViewFailure(std
         return guidance;
     }
     guidance.title = "Не удалось открыть кабинет";
-    guidance.detail = "Запись на этом компьютере остаётся доступной. Проверьте интернет и повторите загрузку.";
+    guidance.detail = "Запись на этом компьютере остается доступной. Проверьте интернет и повторите загрузку.";
     guidance.actionLabel = "Повторить загрузку";
     return guidance;
 }
 
 std::string WindowsOnboardingState::formatMicrophoneGuide(std::string_view appDisplayName) {
     const std::string name = appDisplayName.empty() ? "GRAF" : std::string(appDisplayName);
-    return "Звук собеседников на Windows уже готов к записи. Включите микрофон, чтобы в запись попал и ваш голос:\n\n"
-           "1. Откройте «Параметры Windows → Конфиденциальность и защита → Микрофон».\n"
-           "2. Включите «Доступ к микрофону» и «Разрешить классическим приложениям доступ к микрофону».\n"
-           "3. Убедитесь, что переключатель включён рядом с «" + name + "».\n\n"
-           "Окно GRAF автоматически обновится, как только вы включите доступ.";
+    return "Параметры Windows → Конфиденциальность → Микрофон: включите доступ для «" + name +
+           "». Мы определим разрешение автоматически.";
 }
 
 std::string WindowsOnboardingState::readinessBridgeJson(

@@ -1,131 +1,177 @@
 {% import "cabinet/components/icons.html" as icons %}
-<main id="cabinet-main" class="cabinet-main" tabindex="-1">
-  <div class="cabinet-workspace demo-meeting-page" data-demo-meeting>
-    <div class="demo-meeting-banner" role="region" aria-label="Демонстрационная встреча">
-      <div class="demo-meeting-banner__copy">
-        <span class="demo-pill">Пример</span>
-        <div>
-          <strong>Интерактивный пример встречи</strong>
-          <p class="muted">Попробуйте переключить формат итогов, нажать на цитату со временем, переименовать спикера или открыть «Поделиться». Пример не тратит лимиты.</p>
-        </div>
-      </div>
-      <div class="demo-meeting-banner__actions">
-        <a class="button quiet" href="{{ demo.back_url }}">К списку встреч</a>
+<main id="cabinet-main" class="main detail-page-main demo-meeting-page" tabindex="-1" data-demo-meeting>
+  <div class="meeting-detail-header">
+    <div class="meeting-detail-actions">
+      <a class="meeting-detail-back" href="{{ demo.back_url }}" aria-label="К списку встреч" title="К списку встреч">
+        <span aria-hidden="true">{{ icons.icon("chevron-left") }}</span>
+      </a>
+      <div class="action-row demo-meeting-top-actions">
         <form method="post" action="{{ demo.state_action_url }}">
           {% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endif %}
           <input type="hidden" name="action" value="dismiss_demo">
           <button class="button quiet" type="submit" data-demo-dismiss>Удалить пример</button>
         </form>
+        <button class="button primary demo-share-trigger" type="button" data-demo-share-open>
+          <span aria-hidden="true">{{ icons.icon("lock") }}</span>
+          <span>Поделиться</span>
+        </button>
       </div>
     </div>
 
-    <header class="demo-meeting-header">
-      <div>
+    <div class="meeting-detail-identity">
+      <div class="page-title">
         <h1>{{ demo.title }}</h1>
-        <p class="muted">{{ demo.subtitle }}</p>
-      </div>
-      <div class="demo-meeting-header__actions">
-        <button class="button primary" type="button" data-demo-share-open>Поделиться</button>
-      </div>
-    </header>
-
-    <section class="demo-meeting-grid">
-      <article class="cabinet-card demo-summary-card" aria-labelledby="demo-summary-title">
-        <div class="demo-card-head">
-          <h2 id="demo-summary-title">Итоги встречи</h2>
-          <div class="demo-format-switcher" role="tablist" aria-label="Формат итогов">
-            {% for fmt in demo.formats %}
-            <button
-              class="button quiet demo-format-tab{% if loop.first %} is-active{% endif %}"
-              type="button"
-              role="tab"
-              aria-selected="{{ 'true' if loop.first else 'false' }}"
-              data-demo-format-btn="{{ fmt.id }}"
-            >{{ fmt.label }}</button>
-            {% endfor %}
-          </div>
+        <div class="row-meta">
+          <span class="row-meta__date">{{ icons.icon("calendar-days") }}<span>{{ demo.subtitle }}</span></span>
         </div>
-        <p class="demo-tip-inline">Подсказка: переключайте форматы выше или создайте свой шаблон в <a href="{{ demo.summaries_url }}">Настройках → Итоги</a>. Нажатие на время переводит к нужному месту в расшифровке и плеере.</p>
+      </div>
+    </div>
+
+    <div class="meeting-detail-navigation">
+      <div class="tabs meeting-detail-tabs" role="tablist" aria-label="Содержимое примера встречи">
+        <button
+          type="button"
+          class="tab active"
+          role="tab"
+          aria-selected="true"
+          data-demo-tab="notes"
+        >{{ icons.icon("sparkles") }}<span>Итоги</span></button>
+        <button
+          type="button"
+          class="tab"
+          role="tab"
+          aria-selected="false"
+          data-demo-tab="transcript"
+        >{{ icons.icon("audio") }}<span>Расшифровка</span></button>
+      </div>
+
+      <div class="demo-format-switcher" role="tablist" aria-label="Формат итогов" data-demo-format-controls>
         {% for fmt in demo.formats %}
-        <div class="demo-format-panel" data-demo-format-panel="{{ fmt.id }}"{% if not loop.first %} hidden{% endif %}>
+        <button
+          class="demo-format-tab{% if loop.first %} is-active{% endif %}"
+          type="button"
+          role="tab"
+          aria-selected="{{ 'true' if loop.first else 'false' }}"
+          data-demo-format-btn="{{ fmt.id }}"
+        >{{ fmt.label }}</button>
+        {% endfor %}
+      </div>
+
+      <div class="meeting-detail-utility">
+        <span class="meeting-detail-lang" title="Язык встречи: RU">{{ icons.icon("globe") }}<span>RU</span></span>
+        <button type="button" class="meeting-detail-copy" data-demo-copy>
+          <span aria-hidden="true">{{ icons.icon("copy") }}</span>
+          <span data-demo-copy-label>Копировать</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <section class="detail-main demo-detail-main">
+    <section class="tab-panel active demo-notes-panel" role="tabpanel" data-demo-panel="notes">
+      {% for fmt in demo.formats %}
+      <div class="demo-format-panel" data-demo-format-panel="{{ fmt.id }}"{% if not loop.first %} hidden{% endif %}>
+        <section class="demo-note-section">
+          <h2>Кратко</h2>
           <p class="demo-summary-lead">{{ fmt.summary }}</p>
-          <h3>Ключевые решения</h3>
-          <ul class="demo-bullets">
+        </section>
+
+        <section class="demo-note-section">
+          <h2>Ключевые решения</h2>
+          <ul class="demo-note-list">
             {% for item in fmt.decisions %}
             <li>
               <span>{{ item.text }}</span>
-              <button class="demo-ts-chip" type="button" data-demo-seek="{{ item.ts }}">{{ item.ts_label }}</button>
+              <button class="demo-ts-link" type="button" data-demo-seek="{{ item.ts }}">{{ item.ts_label }}</button>
             </li>
             {% endfor %}
           </ul>
-          <h3>Следующие шаги</h3>
-          <ul class="demo-bullets">
+        </section>
+
+        <section class="demo-note-section">
+          <h2>Следующие шаги</h2>
+          <ul class="demo-note-list">
             {% for item in fmt.actions %}
             <li>
-              <span><strong>{{ item.owner }}:</strong> {{ item.text }}</span>
-              <button class="demo-ts-chip" type="button" data-demo-seek="{{ item.ts }}">{{ item.ts_label }}</button>
+              <span><strong>{{ item.owner }}</strong> — {{ item.text }}</span>
+              <button class="demo-ts-link" type="button" data-demo-seek="{{ item.ts }}">{{ item.ts_label }}</button>
             </li>
             {% endfor %}
           </ul>
-        </div>
-        {% endfor %}
-      </article>
+        </section>
+      </div>
+      {% endfor %}
+    </section>
 
-      <article class="cabinet-card demo-transcript-card" aria-labelledby="demo-transcript-title">
-        <div class="demo-card-head">
-          <h2 id="demo-transcript-title">Расшифровка и спикеры</h2>
-          <span class="muted">Нажмите на имя спикера, чтобы переименовать</span>
-        </div>
-        <div class="demo-speakers-bar" aria-label="Спикеры встречи">
-          {% for spk in demo.speakers %}
-          <div class="demo-speaker-chip" data-demo-speaker-chip="{{ spk.id }}">
-            <span class="demo-speaker-dot demo-speaker-dot--{{ spk.color_index }}" aria-hidden="true"></span>
-            <button class="demo-speaker-rename-btn" type="button" data-demo-speaker-edit="{{ spk.id }}" title="Переименовать спикера">
-              <span data-demo-speaker-label="{{ spk.id }}">{{ spk.name }}</span>
-              <span class="muted">{{ spk.share }}</span>
-            </button>
+    <section class="tab-panel demo-transcript-panel" role="tabpanel" data-demo-panel="transcript" hidden>
+      <ol class="demo-turns">
+        {% for turn in demo.turns %}
+        <li class="demo-turn demo-turn--c{{ turn.color_index }}" data-demo-turn="{{ turn.id }}" data-demo-turn-start="{{ turn.start }}">
+          <div class="demo-turn__meta">
+            <span class="demo-speaker-dot demo-speaker-dot--{{ turn.color_index }}" aria-hidden="true"></span>
+            <button
+              class="demo-speaker-name-btn"
+              type="button"
+              data-demo-speaker-edit="{{ turn.speaker_id }}"
+              title="Нажмите, чтобы переименовать спикера"
+            ><span data-demo-speaker-label="{{ turn.speaker_id }}">{{ turn.speaker_name }}</span></button>
+            <button class="demo-ts-link" type="button" data-demo-seek="{{ turn.start }}">{{ turn.timestamp }}</button>
           </div>
-          {% endfor %}
-        </div>
-        <ol class="demo-turns">
-          {% for turn in demo.turns %}
-          <li class="demo-turn" data-demo-turn="{{ turn.id }}" data-demo-turn-start="{{ turn.start }}">
-            <div class="demo-turn__meta">
-              <span class="demo-speaker-dot demo-speaker-dot--{{ turn.color_index }}" aria-hidden="true"></span>
-              <strong data-demo-speaker-label="{{ turn.speaker_id }}">{{ turn.speaker_name }}</strong>
-              <button class="demo-ts-chip" type="button" data-demo-seek="{{ turn.start }}">{{ turn.timestamp }}</button>
-            </div>
-            <p>{{ turn.text }}</p>
-          </li>
-          {% endfor %}
-        </ol>
-      </article>
+          <p>{{ turn.text }}</p>
+          <form class="demo-inline-rename" data-demo-rename-form="{{ turn.speaker_id }}" hidden>
+            <input type="text" maxlength="60" aria-label="Имя спикера" data-demo-rename-input>
+            <button class="button primary" type="submit">Сохранить</button>
+            <button class="button quiet" type="button" data-demo-rename-cancel>Отмена</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ol>
     </section>
+  </section>
 
-    <section class="cabinet-card demo-player-dock" aria-label="Плеер примера встречи">
-      <div class="demo-player-row">
-        <button class="button primary" type="button" data-demo-play-toggle>Воспроизвести</button>
-        <span class="demo-player-time" data-demo-player-time>00:00 / {{ demo.duration_label }}</span>
-        <input class="demo-player-range" type="range" min="0" max="{{ demo.duration_seconds }}" value="0" step="1" aria-label="Позиция воспроизведения" data-demo-player-range>
+  <footer class="demo-player-dock" aria-label="Плеер примера встречи">
+    <div class="demo-player-top">
+      <span class="demo-player-time" data-demo-player-time>00:00 / {{ demo.duration_label }}</span>
+      <button class="demo-play-btn" type="button" data-demo-play-toggle aria-label="Воспроизвести">Воспроизвести</button>
+      <div class="demo-speaker-avatars" aria-label="Спикеры встречи">
+        {% for spk in demo.speakers %}
+        <button
+          class="demo-speaker-avatar demo-speaker-dot--{{ spk.color_index }}"
+          type="button"
+          data-demo-speaker-edit="{{ spk.id }}"
+          title="{{ spk.name }} ({{ spk.share }})"
+        ><span data-demo-speaker-initial="{{ spk.id }}">{{ spk.initial }}</span></button>
+        {% endfor %}
       </div>
-      <audio preload="metadata" src="{{ demo.audio_url }}" data-demo-audio></audio>
-    </section>
+    </div>
+    <div class="demo-player-track">
+      <input
+        class="demo-player-range"
+        type="range"
+        min="0"
+        max="{{ demo.duration_seconds }}"
+        value="0"
+        step="1"
+        aria-label="Позиция воспроизведения"
+        data-demo-player-range
+      >
+    </div>
+    <audio preload="metadata" src="{{ demo.audio_url }}" data-demo-audio></audio>
+  </footer>
 
-    <dialog class="cabinet-dialog demo-share-dialog" data-demo-share-dialog aria-labelledby="demo-share-title">
-      <div class="cabinet-dialog__head">
-        <h2 id="demo-share-title">Как работает отправка итогов</h2>
-        <button class="icon-button" type="button" data-demo-share-close aria-label="Закрыть">{{ icons.icon("x") }}</button>
-      </div>
-      <p class="muted">В реальной встрече здесь можно за секунду поделиться итогами с коллегами:</p>
-      <ul class="demo-bullets">
-        <li><strong>Публичная ссылка</strong> — откроется в браузере, со сроком действия 7, 30 или 90 дней.</li>
-        <li><strong>Отправка по почте</strong> — одним нажатием всем участникам из календаря или по выбранным адресам.</li>
-        <li><strong>Автоотправка</strong> — можно включить в «Настройках → Итоги», чтобы протокол уходил участникам через 5 минут после готовности.</li>
-      </ul>
-      <div class="cabinet-dialog__actions">
-        <a class="button quiet" href="{{ demo.summaries_url }}">Открыть настройки итогов</a>
-        <button class="button primary" type="button" data-demo-share-close>Понятно</button>
-      </div>
-    </dialog>
-  </div>
+  <dialog class="cabinet-dialog demo-share-dialog" data-demo-share-dialog aria-labelledby="demo-share-title">
+    <div class="cabinet-dialog__head">
+      <h2 id="demo-share-title">Поделиться встречей</h2>
+      <button class="icon-button" type="button" data-demo-share-close aria-label="Закрыть">{{ icons.icon("x") }}</button>
+    </div>
+    <div class="demo-share-list">
+      <div class="demo-share-row"><strong>Ссылка</strong> — откроется в браузере со сроком действия 7, 30 или 90 дней.</div>
+      <div class="demo-share-row"><strong>Почта</strong> — отправка участникам из календаря в один клик.</div>
+      <div class="demo-share-row"><strong>Автоотправка</strong> — включается в «Настройках → Итоги».</div>
+    </div>
+    <div class="cabinet-dialog__actions">
+      <a class="button quiet" href="{{ demo.summaries_url }}">Настройки итогов</a>
+      <button class="button primary" type="button" data-demo-share-close>Понятно</button>
+    </div>
+  </dialog>
 </main>

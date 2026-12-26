@@ -291,7 +291,8 @@ def test_onboarding_cookie_is_signed_and_isolated_per_user() -> None:
 
 def test_demo_meeting_payload_and_wav_audio() -> None:
     payload = build_demo_meeting_payload(embedded=True)
-    assert payload["title"].startswith("Пример:")
+    assert payload["title"] == "Планерка команды продукта"
+    assert "Пример" in payload["subtitle"]
     assert len(payload["formats"]) == 3
     assert len(payload["turns"]) >= 4
     assert payload["audio_url"] == "/onboarding/demo-audio.wav"
@@ -616,8 +617,9 @@ def test_web_quickstart_total_count_is_4_and_respects_unfiltered_meetings() -> N
             embedded=False,
         )
     )
-    assert view.total_count == 4
+    assert view.total_count == 3
     assert view.has_real_meeting is True
+    assert view.visible is False
     assert view.show_demo_row is False
 
 
@@ -655,15 +657,17 @@ def test_onboarding_quickstart_and_demo_meeting_templates_render_with_trusted_ht
         onboarding_quickstart=quickstart,
     )
     assert "Быстрый старт" in list_html
-    assert "Пример: Планёрка команды продукта" in list_html
+    assert "Планерка команды продукта" in list_html
+    assert "demo-pill--trial" not in list_html
 
     demo_html = render_demo_meeting_page(
         build_demo_meeting_payload(embedded=True),
         embedded=True,
         csrf_token="csrf-tok",
     )
-    assert "Пример: Планёрка команды продукта" in demo_html
+    assert "Планерка команды продукта" in demo_html
     assert "/onboarding/demo-audio.wav" in demo_html
+    assert "detail-page-main" in demo_html
 
 
 def test_meeting_list_and_demo_routes_return_200_with_real_meeting_list_response() -> None:
@@ -746,7 +750,7 @@ def test_meeting_list_and_demo_routes_return_200_with_real_meeting_list_response
         for path in ("/desktop/meetings", "/meetings", "/desktop/meetings/demo", "/meetings/demo"):
             r = client.get(path)
             assert r.status_code == 200, f"{path} failed with {r.status_code}"
-            assert "Пример: Планёрка команды продукта" in r.text
+            assert "Планерка команды продукта" in r.text
         wav = client.get("/onboarding/demo-audio.wav", headers={"Range": "bytes=0-43"})
         assert wav.status_code == 206
         assert wav.content.startswith(b"RIFF")
