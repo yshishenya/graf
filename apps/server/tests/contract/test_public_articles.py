@@ -8,6 +8,7 @@ from xml.etree import ElementTree
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.contract.test_public_guide_social_images import assert_public_png
 from twobrain_rec_server.main import create_app
 from twobrain_rec_server.product_analytics.anonymous_aggregate import (
     ANONYMOUS_PAGE_SURFACES,
@@ -76,6 +77,14 @@ def test_article_page_matches_its_header(client, article):
     graph = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', response.text, re.S).group(1))["@graph"]
     schema = graph[0]
     assert (schema["headline"], schema["datePublished"], schema["dateModified"]) == (article.title, article.published, article.modified)
+    assert schema["publisher"]["@id"] == "https://rec.2brain.pro/#organization"
+    assert schema["isPartOf"] == {"@id": "https://rec.2brain.pro/#website"}
+    assert page.meta["og:type"] == "article"
+    assert page.meta["twitter:card"] == "summary_large_image"
+    assert page.meta["og:image"] == page.meta["twitter:image"] == schema["image"]
+    assert page.meta["og:image:alt"] == page.meta["twitter:image:alt"] == article.title + " — Редакция GRAF"
+    assert (page.meta["og:image:width"], page.meta["og:image:height"]) == ("1200", "630")
+    assert_public_png(client, schema["image"], f"covers/{article.path.split('/')[-1]}.png", (1200, 630), 100000)
     assert graph[1]["itemListElement"][-1]["item"] == page.meta["og:url"]
     for href in set(page.links):
         if href.startswith("#"):
@@ -96,7 +105,7 @@ def test_articles_are_listed_and_mapped(client):
     }
     llms = client.get("/llms.txt").text
     for article in PUBLIC_ARTICLES:
-        assert f'href="{article.path}"' in guides
+        assert guides.count(f'href="{article.path}"') == 1
         assert entries["https://rec.2brain.pro" + article.path] == article.modified
         assert "https://rec.2brain.pro" + article.path in llms
         assert client.get(article.path + "/", follow_redirects=False).headers["location"] == article.path
@@ -132,3 +141,20 @@ def test_windows_is_named_only_while_a_release_is_confirmed(client, monkeypatch)
     assert "macOS и Windows (бета)" in client.get("/llms.txt").text
     for article in PUBLIC_ARTICLES:
         assert "на Mac или Windows без бота" in client.get(article.path).text
+
+
+def test_related_articles_are_short_reciprocal_topic_groups(client):
+    related = {}
+    for article in PUBLIC_ARTICLES:
+        html = client.get(article.path).text
+        section = html.split('<section class="content-related"', 1)[1].split("</section>", 1)[0]
+        links = re.findall(r'href="([^"]+)"', section)
+        assert 3 <= len(links) <= 5 and len(links) == len(set(links))
+        assert article.path not in links
+        related[article.path] = links
+    for path, links in related.items():
+        assert all(path in related[other] for other in links)
+    assert set(related["/guides/vozrazhenie-dorogo"]) == {
+        "/guides/spin-prodazhi", "/guides/skript-vhodyashchego-zvonka",
+        "/guides/vstrecha-s-klientom", "/guides/protokol-peregovorov",
+    }

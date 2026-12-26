@@ -1,0 +1,35 @@
+<section class="subtitle-tool" id="subtitles" aria-labelledby="subtitles-title" translate="no">
+  <h2 id="subtitles-title">Субтитры в текст и главы видео</h2>
+  <p>Откройте SRT или VTT в кодировке UTF-8 до 2 МБ. Файл остается в браузере. Вход не нужен.</p>
+  <noscript>Для конвертера нужен JavaScript. Ниже есть готовые списки глав и шаблон Word.</noscript>
+  <div id="subtitle-workspace" hidden>
+    <div class="tool-row">
+      <label class="tool-file">Выбрать файл<input id="subtitle-file" type="file" accept=".srt,.vtt" aria-label="Выбрать файл субтитров"></label>
+      <button id="subtitle-demo" type="button">Открыть пример</button>
+      <button id="subtitle-clear" type="button" hidden>Очистить</button>
+    </div>
+    <p id="subtitle-message" role="status"></p>
+    <div id="subtitle-result" hidden>
+      <div class="tool-row">
+        <button type="button" id="copy-text">Скопировать текст</button>
+        <button type="button" id="save-text">Скачать TXT</button>
+        <label><input type="checkbox" id="with-time"> С таймкодами</label>
+      </div>
+      <p id="cue-hint">Отметьте начало каждой темы. Названия глав можно изменить ниже.</p>
+      <div id="subtitle-cues" role="group" aria-labelledby="cue-hint"></div>
+      <div class="tool-row">
+        <label>Длина видео <input type="text" id="video-length" placeholder="ММ:СС" maxlength="12" autocomplete="off" spellcheck="false"></label>
+        <label>Формат <select id="chapter-format"><option>YouTube</option><option>RUTUBE</option></select></label>
+      </div>
+      <label for="chapter-list">Главы для описания видео</label>
+      <div id="chapter-list"></div>
+      <p id="chapter-check" role="status"></p>
+      <button type="button" id="copy-chapters">Скопировать главы</button>
+    </div>
+    <button type="button" id="share-tool">Скопировать ссылку на инструмент</button>
+    <p role="status" id="copy-result"></p>
+    <textarea id="manual-copy" aria-label="Выделенный текст для копирования" spellcheck="false" readonly hidden></textarea>
+  </div>
+  <p>Есть только аудио или видео? <a href="/transcription#example">Посмотрите пример расшифровки</a> или <a href="/login?next=/meetings">загрузите запись в GRAF</a>. Первые 7 дней бесплатно, карта не нужна.</p>
+</section>
+<script defer src="{{ public_static_asset_url('subtitle-tool.js') }}"></script>

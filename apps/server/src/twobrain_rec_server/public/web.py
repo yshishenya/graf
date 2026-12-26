@@ -37,14 +37,15 @@ from twobrain_rec_server.public.analytics import (
     record_public_page_visit,
 )
 from twobrain_rec_server.public.content import (
+    ARTICLE_GROUPS,
     GUIDE_PATH,
     GUIDES_PATH,
     HELP_PATH,
-    MEETING_PROTOCOL_GUIDE,
     ONE_SIDED_AUDIO_HELP,
     ONE_SIDED_AUDIO_PATH,
     PROTOCOL_GUIDE_PATH,
     PUBLIC_ARTICLES,
+    PUBLIC_ARTICLES_BY_PATH,
     PUBLIC_CONTENT_PAGES,
     PUBLISHED_CONTENT_PATHS,
     QUALITY_GUIDE_PATH,
@@ -92,19 +93,18 @@ PUBLIC_WEB_CONTEXT_ID = UUID(int=0)
 # Date of the last change of substance on each content page. Guides show the
 # same date in their text and Article markup; keep the three in step.
 PUBLIC_PAGE_LASTMOD = {
-    GUIDES_PATH: "2026-12-23",
+    GUIDES_PATH: "2026-12-26",
     GUIDE_PATH: "2026-10-10",
     PROTOCOL_GUIDE_PATH: "2026-11-01",
     QUALITY_GUIDE_PATH: "2026-10-02",
     ZOOM_GUIDE_PATH: "2026-10-27",
     HELP_PATH: "2026-10-07",
     ONE_SIDED_AUDIO_PATH: "2026-10-07",
-    "/transcription": "2026-12-23",
+    "/transcription": "2026-12-27",
     "/meeting-minutes": "2026-12-23",
     "/record-without-bot": "2026-12-23",
     **{article.path: article.modified for article in PUBLIC_ARTICLES},
 }
-PUBLIC_ARTICLES_BY_PATH = {article.path: article for article in PUBLIC_ARTICLES}
 RU_MONTHS = (
     "января", "февраля", "марта", "апреля", "мая", "июня",
     "июля", "августа", "сентября", "октября", "ноября", "декабря",
@@ -274,9 +274,9 @@ async def public_guides(
         "public/guides.html",
         db=db,
         page_title="Руководства по записи и итогам встреч — GRAF",
-        social_description="Практические руководства: запись встречи на Mac без бота, расшифровка и протокол с решениями и задачами. Подготовка, примеры и проверка результата.",
+        social_description="Как записать и расшифровать встречу, провести интервью или ответить клиенту. Примеры диалогов, сценарии звонков и шаблоны Word от редакции GRAF.",
         guides=content_for_section(ContentSection.GUIDES),
-        articles=PUBLIC_ARTICLES,
+        article_groups=ARTICLE_GROUPS,
     )
 
 
@@ -342,6 +342,7 @@ async def public_zoom_recording_guide(
 
 async def public_article(request: Request) -> HTMLResponse:
     article = PUBLIC_ARTICLES_BY_PATH[request.url.path]
+    group = next(group for group in ARTICLE_GROUPS.values() if article in group)
     return public_template_response(
         request,
         article.template,
@@ -351,8 +352,7 @@ async def public_article(request: Request) -> HTMLResponse:
         article=article,
         published_text=ru_date(article.published),
         modified_text=ru_date(article.modified),
-        # shortcut: every article links to all the others, trim to the same section once there are more than ten.
-        related_contents=(MEETING_PROTOCOL_GUIDE, *(other for other in PUBLIC_ARTICLES if other is not article)),
+        related_contents=tuple(other for other in group if other is not article),
         page_title=article.page_title,
         social_description=article.description,
     )
@@ -621,7 +621,7 @@ async def public_robots(request: Request) -> PlainTextResponse:
 
 LLMS_TXT_HEAD = """# GRAF
 
-> GRAF — приложение для {systems}, которое записывает рабочие звонки без бота в списке участников и готовит расшифровку по спикерам, краткий итог, решения и следующие действия.
+> GRAF («ГРАФ») — приложение для {systems}. Оно записывает встречи без бота и готовит расшифровку по спикерам с таймкодами, краткий итог, решения и следующие действия.
 {store_name}
 ## Факты
 - Системы: macOS 14.5 и новее (Apple Silicon и Intel){windows}.
@@ -639,6 +639,7 @@ LLMS_TXT_HEAD = """# GRAF
 async def public_llms_txt(request: Request) -> PlainTextResponse:
     base_url = _public_base_url(request)
     pages = [
+        ("Официальный сайт GRAF", "/"),
         ("Скачать GRAF", "/download"),
         ("Расшифровка аудио и видео", "/transcription"),
         ("Протокол встречи из записи", "/meeting-minutes"),
@@ -646,11 +647,12 @@ async def public_llms_txt(request: Request) -> PlainTextResponse:
         *((page.title, page.path) for page in (*PUBLIC_CONTENT_PAGES, *PUBLIC_ARTICLES)),
         ("Оплата и возврат", "/offer"),
     ]
-    windows = bool(load_windows_release() or load_windows_store_release())
+    store = load_windows_store_release()
+    windows = bool(store or load_windows_release())
     head = LLMS_TXT_HEAD.format(
         systems="macOS и Windows (бета)" if windows else "macOS",
-        store_name="\nВ Microsoft Store приложение называется GRAF.REC.\n" if windows else "",
-        windows="; бета для Windows 10 и 11, 64-бит, из Microsoft Store" if windows else "",
+        store_name=f"\nВ Microsoft Store приложение называется [GRAF.REC]({store.store_url}).\n" if store else "",
+        windows="; бета для Windows 10 и 11, 64-бит" if windows else "",
     )
     return PlainTextResponse(head + "".join(f"- [{title}]({base_url}{path})\n" for title, path in pages))
 
