@@ -336,3 +336,55 @@ def aggregate_signal_delivers_to_provider(event_name: str) -> bool:
         or definition.yandex_destination != "none"
         or definition.delivery_mode != ANONYMOUS_AGGREGATE_DELIVERY_MODE
     )
+
+
+ONBOARDING_FUNNEL_EVENT_NAMES = (
+    "onboarding_started",
+    "onboarding_auth_completed",
+    "onboarding_permission_mic_result",
+    "onboarding_permission_sysaudio_result",
+    "onboarding_sound_test_result",
+    "onboarding_autorecord_selected",
+    "onboarding_autostart_result",
+    "onboarding_calendar_result",
+    "onboarding_completed",
+    "onboarding_deferred",
+    "onboarding_demo_meeting_opened",
+    "onboarding_checklist_step_completed",
+)
+
+_ONBOARDING_COMMON_FIELDS = (
+    "stable_pseudonymous_user_id",
+    "platform",
+    "app_version_bucket",
+    "result_code",
+    "step_name",
+)
+
+ONBOARDING_EVENT_CATALOG: dict[str, ActivationEventDefinition] = {
+    event_name: ActivationEventDefinition(
+        event_name=event_name,
+        surface="onboarding",
+        owner="desktop_and_cabinet",
+        posthog_destination="identified_event",
+        yandex_destination="none",
+        allowed_fields=_ONBOARDING_COMMON_FIELDS,
+        delivery_mode="server_mediated",
+        identity_rule="link to stable pseudonymous user; metadata only, never audio or PII",
+        retention_category="posthog_product_events",
+        dashboard_owner="product_analytics_growth",
+        reason=f"Measure onboarding step conversion ({event_name}) across macOS, Windows, and web.",
+    )
+    for event_name in ONBOARDING_FUNNEL_EVENT_NAMES
+}
+
+
+def onboarding_funnel_event_names() -> tuple[str, ...]:
+    return ONBOARDING_FUNNEL_EVENT_NAMES
+
+
+def get_onboarding_event(event_name: str) -> ActivationEventDefinition:
+    try:
+        return ONBOARDING_EVENT_CATALOG[event_name]
+    except KeyError as exc:
+        raise ValueError(f"unknown onboarding event: {event_name}") from exc

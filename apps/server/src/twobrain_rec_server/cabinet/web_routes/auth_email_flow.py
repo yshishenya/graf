@@ -595,6 +595,24 @@ async def _consume_email_login_code(
             token=request.cookies.get("graf_referral_token"),
             now=now,
         )
+        from twobrain_rec_server.billing.trial import auto_activate_trial_for_new_user
+
+        await auto_activate_trial_for_new_user(
+            db,
+            organization_id=personal_workspace.organization_id,
+            workspace_id=personal_workspace.id,
+            user_id=user.id,
+            now=now,
+        )
+        await apply_tenant_context(
+            db,
+            WorkspaceAuthContext(
+                workspace_id=workspace.id,
+                organization_id=workspace.organization_id,
+                user_id=user.id,
+                context_kind="auth_bootstrap",
+            ),
+        )
     device = await _resolve_email_browser_device(
         db, workspace=workspace, user=user, now=now, user_agent=request.headers.get("user-agent"),
     )

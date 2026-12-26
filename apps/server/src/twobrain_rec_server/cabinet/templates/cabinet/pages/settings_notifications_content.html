@@ -6,7 +6,7 @@
       {{ ui.settings_header("Уведомления") }}
       <section class="settings-section" aria-labelledby="notification-mac-title">
         <div class="settings-section__heading">
-          <div><h2 id="notification-mac-title"{% if embedded %} data-platform-copy="На этом компьютере"{% endif %}>{{ 'На этом Mac' if embedded else 'В приложении на Mac' }}</h2></div>
+          <div><h2 id="notification-mac-title"{% if embedded %} data-platform-copy="На этом компьютере"{% endif %}>{{ 'На этом Mac' if embedded else 'В приложении GRAF' }}</h2></div>
         </div>
         {% if embedded %}
         <div data-local-notification-settings>
@@ -30,7 +30,7 @@
           <noscript><p>Откройте этот раздел в приложении GRAF, чтобы изменить уведомления Mac.</p></noscript>
         </div>
         {% else %}
-        <p class="muted">Откройте приложение GRAF на нужном Mac: Настройки → Уведомления.</p>
+        <p class="muted">Откройте приложение GRAF на вашем компьютере (Mac или Windows): Настройки → Уведомления.</p>
         {% endif %}
       </section>
       {% if notification_result %}<p class="settings-status" role="status" aria-live="polite">{{ notification_result }}</p>{% endif %}

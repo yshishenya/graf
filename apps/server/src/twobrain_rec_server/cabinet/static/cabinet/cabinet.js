@@ -7687,384 +7687,6 @@
   };
   window.GRAFHotkeySettings={connect(nonce){hotkeySettingsNonce=nonce;initHotkeySettings();this.refresh();},refresh(){document.querySelector('[data-hotkey-settings]')?.dispatchEvent(new Event('graf:hotkey-settings-refresh'));}};
 
-  let agentConnectorsNonce = null;
-  const initAgentConsentForm = () => {
-    const form = document.querySelector("[data-agent-consent-form]");
-    if (!form || form.dataset.ready === "true") return;
-    form.dataset.ready = "true";
-    form.addEventListener("submit", (event) => {
-      if (form.dataset.submitted === "true") {
-        event.preventDefault();
-        return;
-      }
-      form.dataset.submitted = "true";
-      const submitter = event.submitter;
-      if (submitter instanceof HTMLButtonElement && submitter.name) {
-        const hidden = document.createElement("input");
-        hidden.type = "hidden";
-        hidden.name = submitter.name;
-        hidden.value = submitter.value;
-        form.append(hidden);
-      }
-      form.querySelectorAll("[data-agent-consent-submit]").forEach((btn) => {
-        btn.disabled = true;
-      });
-    });
-  };
-
-  const initAgentConnectors = () => {
-    const root = document.querySelector("[data-agent-connectors-root]");
-    if (!root || root.dataset.ready === "true") return;
-    root.dataset.ready = "true";
-    const statusUrl = root.dataset.statusUrl || "";
-    const embedded = root.dataset.embedded === "true";
-    const liveBanner = root.querySelector("[data-agent-live-banner]");
-    const primaryList = root.querySelector("[data-agent-providers-primary]");
-    const secondaryList = root.querySelector("[data-agent-providers-secondary]");
-    const uninstalledGroup = root.querySelector("[data-agent-uninstalled-group]");
-    const connectionsList = root.querySelector("[data-agent-connections-list]");
-    const connectionsEmpty = root.querySelector("[data-agent-connections-empty]");
-    let knownIds = new Set(
-      [...root.querySelectorAll("[data-agent-connection-id]")].map((el) => el.dataset.agentConnectionId)
-    );
-    let lastCapabilities = new Map();
-    let busyProvider = null;
-    let refreshing = false;
-    if (window.__grafAgentsAbortController) {
-      window.__grafAgentsAbortController.abort();
-    }
-    const lifecycleController = new AbortController();
-    window.__grafAgentsAbortController = lifecycleController;
-
-    const showBanner = (text) => {
-      if (!liveBanner) return;
-      liveBanner.textContent = text;
-      liveBanner.hidden = !text;
-    };
-
-    const postNative = async (action, extra = {}) => {
-      const handler = window.webkit?.messageHandlers?.grafAgentConnectors;
-      if (!handler || !agentConnectorsNonce) throw new Error("bridge_unavailable");
-      return await handler.postMessage({
-        version: 1,
-        nonce: agentConnectorsNonce,
-        action,
-        ...extra,
-      });
-    };
-
-    const setRowMessage = (row, message, isError = false) => {
-      const el = row?.querySelector("[data-agent-provider-status]");
-      if (!el) return;
-      el.textContent = message || "";
-      el.hidden = !message;
-      el.classList.toggle("is-error", Boolean(isError));
-    };
-
-    const renderConnections = (items, { announceNew = false } = {}) => {
-      if (!connectionsList || !connectionsEmpty) return;
-      const prevIds = new Set(knownIds);
-      const nextIds = new Set(items.map((item) => item.id));
-      const added = items.filter((item) => !prevIds.has(item.id));
-      knownIds = nextIds;
-
-      const connectedProviders = new Set(items.map((item) => item.provider_id).filter(Boolean));
-      root.querySelectorAll("[data-agent-provider]").forEach((row) => {
-        const pid = row.dataset.agentProvider;
-        const isConn = connectedProviders.has(pid);
-        row.dataset.agentConnected = isConn ? "true" : "false";
-        const badge = row.querySelector("[data-agent-connected-badge]");
-        if (badge) badge.hidden = !isConn;
-      });
-
-      const changed = prevIds.size !== nextIds.size || [...nextIds].some((id) => !prevIds.has(id));
-      if (changed) {
-        connectionsList.replaceChildren();
-        for (const item of items) {
-          const li = document.createElement("li");
-          li.className = "settings-list-item";
-          li.dataset.agentConnectionId = item.id;
-          if (item.provider_id) li.dataset.agentConnectionProvider = item.provider_id;
-          const content = document.createElement("div");
-          content.className = "settings-list-item__content";
-          const head = document.createElement("div");
-          head.className = "agent-provider-row__head";
-          const title = document.createElement("span");
-          title.className = "settings-list-item__title";
-          title.textContent = item.name;
-          head.append(title);
-          const badge = document.createElement("span");
-          if (item.verified_host && item.verified_label) {
-            badge.className = "agent-badge agent-badge--verified";
-            badge.textContent = `Проверен · ${item.verified_label}`;
-          } else if (item.verified_host) {
-            badge.className = "agent-badge agent-badge--unverified";
-            badge.textContent = `Домен · ${item.verified_host}`;
-          } else {
-            badge.className = "agent-badge agent-badge--unverified";
-            badge.textContent = "Название не проверено";
-          }
-          head.append(badge);
-          const desc = document.createElement("span");
-          desc.className = "settings-list-item__desc";
-          desc.textContent = `${item.workspace} · подключено ${item.created}${item.last_used ? ` · последний запрос ${item.last_used}` : " · запросов не было"}`;
-          content.append(head, desc);
-
-          const actions = document.createElement("div");
-          actions.className = "agent-provider-row__actions";
-          if (embedded && item.provider_id && window.webkit?.messageHandlers?.grafAgentConnectors && agentConnectorsNonce) {
-            const cap = lastCapabilities.get(item.provider_id);
-            const localBtn = document.createElement("button");
-            localBtn.type = "button";
-            localBtn.className = "button quiet";
-            localBtn.dataset.agentDisconnectLocal = item.provider_id;
-            localBtn.hidden = !(cap && cap.canDisconnectLocal && cap.configured);
-            localBtn.textContent = "Убрать из программы";
-            actions.append(localBtn);
-          }
-          const form = document.createElement("form");
-          form.action = item.revoke_action;
-          form.method = "post";
-          if (csrfToken) {
-            const csrf = document.createElement("input");
-            csrf.type = "hidden";
-            csrf.name = "csrf_token";
-            csrf.value = csrfToken;
-            form.append(csrf);
-          }
-          const btn = document.createElement("button");
-          btn.type = "submit";
-          btn.className = "button quiet";
-          btn.setAttribute("aria-label", `Отключить ${item.name}`);
-          btn.dataset.confirm = "Отключить этой программе доступ к встречам?";
-          btn.dataset.confirmLabel = "Отключить";
-          btn.dataset.confirmTone = "danger";
-          btn.textContent = "Отключить";
-          form.append(btn);
-          actions.append(form);
-          li.append(content, actions);
-          connectionsList.append(li);
-        }
-        connectionsList.hidden = items.length === 0;
-        connectionsEmpty.hidden = items.length > 0;
-        initSettingsConfirmations();
-      }
-      if (announceNew && added.length > 0) {
-        const names = added.map((item) => item.name).join(", ");
-        showBanner(`Подключено: ${names}.`);
-      }
-    };
-
-    const refreshConnections = async (announceNew = true) => {
-      if (!statusUrl || refreshing) return;
-      refreshing = true;
-      try {
-        const response = await fetch(statusUrl, {
-          credentials: "same-origin",
-          headers: { Accept: "application/json" },
-        });
-        if (!response.ok) return;
-        const data = await response.json();
-        if (Array.isArray(data?.connections)) {
-          renderConnections(data.connections, { announceNew });
-        }
-      } catch {
-        // Игнорируем кратковременный сетевой сбой при фоновом обновлении.
-      } finally {
-        refreshing = false;
-      }
-    };
-
-    const applyDetection = (snapshot) => {
-      if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.providers)) return;
-      const byId = new Map(snapshot.providers.map((item) => [item.id, item]));
-      lastCapabilities = byId;
-      const allRows = [...root.querySelectorAll("[data-agent-provider]")];
-      const primaryRows = [];
-      const secondaryRows = [];
-      for (const row of allRows) {
-        const pid = row.dataset.agentProvider;
-        const kind = row.dataset.agentKind;
-        const cap = byId.get(pid);
-        const connectBtn = row.querySelector("[data-agent-connect-btn]");
-        const cancelBtn = row.querySelector("[data-agent-cancel-btn]");
-        const installedBadge = row.querySelector("[data-agent-installed-badge]");
-        const fallback = row.querySelector("[data-agent-fallback]");
-        if (!cap || !cap.supported) {
-          if (connectBtn) connectBtn.hidden = true;
-          if (fallback) fallback.hidden = false;
-          primaryRows.push(row);
-          continue;
-        }
-        const isLocal = kind === "local_cli" || kind === "local_config" || kind === "ide_deeplink";
-        if (installedBadge) installedBadge.hidden = !(isLocal && cap.installed);
-        if (connectBtn) {
-          connectBtn.hidden = isLocal && !cap.installed;
-          connectBtn.disabled = Boolean(busyProvider && busyProvider !== pid);
-          if (cap.busy) {
-            connectBtn.disabled = true;
-            connectBtn.textContent = "Ожидаем вход…";
-          } else {
-            connectBtn.textContent = connectBtn.dataset.defaultLabel || "Подключить";
-          }
-        }
-        if (cancelBtn) cancelBtn.hidden = !cap.busy;
-        if (fallback) fallback.hidden = !(isLocal && !cap.installed);
-        if (isLocal && !cap.installed && row.dataset.agentConnected !== "true") {
-          secondaryRows.push(row);
-        } else {
-          primaryRows.push(row);
-        }
-      }
-      if (primaryList) {
-        primaryRows.sort((a, b) => {
-          const aInst = a.querySelector("[data-agent-installed-badge]")?.hidden === false ? 0 : 1;
-          const bInst = b.querySelector("[data-agent-installed-badge]")?.hidden === false ? 0 : 1;
-          return aInst - bInst;
-        });
-        primaryRows.forEach((row) => primaryList.append(row));
-      }
-      if (secondaryList && uninstalledGroup) {
-        secondaryRows.forEach((row) => secondaryList.append(row));
-        uninstalledGroup.hidden = secondaryRows.length === 0;
-      }
-      root.querySelectorAll("[data-agent-disconnect-local]").forEach((btn) => {
-        const cap = byId.get(btn.dataset.agentDisconnectLocal);
-        btn.hidden = !(cap && cap.canDisconnectLocal && cap.configured);
-      });
-    };
-
-    const detectNative = async () => {
-      if (!embedded) return;
-      try {
-        const snapshot = await postNative("detect");
-        applyDetection(snapshot);
-      } catch {
-        root.querySelectorAll("[data-agent-connect-btn]").forEach((btn) => {
-          btn.hidden = true;
-        });
-        root.querySelectorAll("[data-agent-fallback]").forEach((el) => {
-          el.hidden = false;
-        });
-      }
-    };
-
-    root.addEventListener("click", async (event) => {
-      const target = event.target instanceof Element ? event.target : null;
-      const connectBtn = target?.closest("[data-agent-connect-btn]");
-      if (connectBtn) {
-        const pid = connectBtn.dataset.agentConnectBtn;
-        const row = connectBtn.closest("[data-agent-provider]");
-        const cancelBtn = row?.querySelector("[data-agent-cancel-btn]");
-        const followup = row?.querySelector("[data-agent-followup]");
-        if (!pid || busyProvider) return;
-        busyProvider = pid;
-        connectBtn.disabled = true;
-        connectBtn.textContent = "Подключаем…";
-        if (cancelBtn && row?.dataset.agentKind === "local_cli") cancelBtn.hidden = false;
-        setRowMessage(row, "Запускаем подключение…");
-        try {
-          const result = await postNative("connect", { provider: pid });
-          if (result?.status === "connected") {
-            setRowMessage(row, result.message || "Подключено.");
-            if (followup) followup.hidden = true;
-            await refreshConnections(true);
-          } else if (result?.status === "configured") {
-            setRowMessage(row, result.message || "Добавлено в настройки программы.");
-            if (followup) followup.hidden = false;
-          } else if (result?.status === "opened") {
-            setRowMessage(row, result.message || "Открыто в программе.");
-          } else if (result?.status === "cancelled") {
-            setRowMessage(row, "Подключение отменено.");
-          } else {
-            setRowMessage(row, result?.message || "Не удалось подключить автоматически.", true);
-            const fallback = row?.querySelector("[data-agent-fallback]");
-            if (fallback) fallback.hidden = false;
-          }
-        } catch {
-          setRowMessage(row, "Не удалось связаться с приложением. Используйте команду ниже.", true);
-          const fallback = row?.querySelector("[data-agent-fallback]");
-          if (fallback) fallback.hidden = false;
-        } finally {
-          busyProvider = null;
-          connectBtn.disabled = false;
-          connectBtn.textContent = connectBtn.dataset.defaultLabel || "Подключить";
-          if (cancelBtn) cancelBtn.hidden = true;
-          await detectNative();
-        }
-        return;
-      }
-
-      const cancelBtn = target?.closest("[data-agent-cancel-btn]");
-      if (cancelBtn) {
-        try {
-          await postNative("cancel");
-        } catch {
-          // Игнорируем ошибку отмены, если процесс уже завершился.
-        }
-        return;
-      }
-
-      const disconnectBtn = target?.closest("[data-agent-disconnect-local]");
-      if (disconnectBtn) {
-        const pid = disconnectBtn.dataset.agentDisconnectLocal;
-        if (!pid) return;
-        disconnectBtn.disabled = true;
-        try {
-          const result = await postNative("disconnect_local", { provider: pid });
-          showBanner(result?.message || "Запись удалена из локальной программы.");
-          await detectNative();
-        } catch {
-          showBanner("Не удалось удалить запись из локальной программы.");
-        } finally {
-          disconnectBtn.disabled = false;
-        }
-      }
-    });
-
-    window.addEventListener(
-      "focus",
-      () => {
-        if (!document.contains(root)) {
-          lifecycleController.abort();
-          return;
-        }
-        refreshConnections(true);
-      },
-      { signal: lifecycleController.signal }
-    );
-    document.addEventListener(
-      "visibilitychange",
-      () => {
-        if (!document.contains(root)) {
-          lifecycleController.abort();
-          return;
-        }
-        if (document.visibilityState === "visible") refreshConnections(true);
-      },
-      { signal: lifecycleController.signal }
-    );
-    root.addEventListener("graf:agent-connectors-refresh", () => {
-      detectNative();
-      refreshConnections(true);
-    });
-
-    if (embedded && agentConnectorsNonce) detectNative();
-  };
-
-  window.GRAFAgentConnectors = {
-    connect(nonce) {
-      agentConnectorsNonce = nonce;
-      initAgentConnectors();
-      this.refresh();
-    },
-    refresh() {
-      document
-        .querySelector("[data-agent-connectors-root]")
-        ?.dispatchEvent(new Event("graf:agent-connectors-refresh"));
-    },
-  };
-
   let notificationSettingsNonce = null;
   const initLocalNotificationSettings = () => {
     const root=document.querySelector('[data-local-notification-settings]');if(!root||root.dataset.ready==='true')return;
@@ -10841,6 +10463,727 @@
     event.returnValue = "";
   });
 
+  const onboardingBridgeState = {
+    nonce: "",
+    platform: window.GRAFDesktopPlatform === "windows" ? "windows" : "macos",
+    permissionsReady: false,
+    microphoneReady: false,
+    systemAudioReady: false,
+    autoStartEnabled: false,
+    appDisplayName: "GRAF",
+  };
+  let desktopBrowserAuthNonce = "";
+
+  const sendOnboardingBridge = (action, extra = {}) => {
+    const handler = window.webkit?.messageHandlers?.grafOnboarding;
+    if (!handler || typeof handler.postMessage !== "function" || !onboardingBridgeState.nonce) {
+      return false;
+    }
+    handler.postMessage({
+      version: 1,
+      nonce: onboardingBridgeState.nonce,
+      action,
+      ...extra,
+    });
+    return true;
+  };
+
+  const applyOnboardingBridgeToQuickstart = () => {
+    const card = document.querySelector("[data-onboarding-quickstart]");
+    if (!card || card.dataset.onboardingEmbedded !== "true") return;
+    const soundStep = card.querySelector('[data-onboarding-step="sound"]');
+    const soundCheck = card.querySelector('[data-onboarding-step-check="sound"]');
+    const soundStatus = card.querySelector("[data-onboarding-sound-status]");
+    const soundBtn = card.querySelector("[data-onboarding-open-permissions]");
+    const ready = Boolean(onboardingBridgeState.permissionsReady);
+    if (soundStep) soundStep.classList.toggle("is-done", ready);
+    if (soundCheck) soundCheck.textContent = ready ? "✓" : "1";
+    if (soundStatus) {
+      soundStatus.textContent = ready
+        ? "Микрофон и звук собеседников настроены."
+        : "Микрофон, звук собеседников и 10-секундная проверка.";
+    }
+    if (soundBtn) soundBtn.textContent = ready ? "Проверить звук" : "Настроить";
+    const baseCompleted = Number(card.dataset.onboardingBaseCompleted || "0");
+    const total = Number(card.dataset.onboardingTotal || "5");
+    const completed = Math.min(total, baseCompleted + (ready ? 1 : 0));
+    const counter = card.querySelector("[data-onboarding-counter]");
+    const bar = card.querySelector("[data-onboarding-progress-bar]");
+    if (counter) counter.textContent = `${completed} из ${total}`;
+    if (bar) bar.style.width = `${Math.round((completed * 100) / Math.max(1, total))}%`;
+  };
+
+  window.GRAFOnboarding = {
+    connect(nonce) {
+      onboardingBridgeState.nonce = typeof nonce === "string" ? nonce : "";
+      applyOnboardingBridgeToQuickstart();
+    },
+    update(state) {
+      if (!state || typeof state !== "object") return;
+      if (typeof state.platform === "string") onboardingBridgeState.platform = state.platform;
+      if (typeof state.permissionsReady === "boolean") {
+        onboardingBridgeState.permissionsReady = state.permissionsReady;
+      }
+      if (typeof state.microphoneReady === "boolean") {
+        onboardingBridgeState.microphoneReady = state.microphoneReady;
+      }
+      if (typeof state.systemAudioReady === "boolean") {
+        onboardingBridgeState.systemAudioReady = state.systemAudioReady;
+      }
+      if (typeof state.autoStartEnabled === "boolean") {
+        onboardingBridgeState.autoStartEnabled = state.autoStartEnabled;
+      }
+      if (typeof state.appDisplayName === "string" && state.appDisplayName) {
+        onboardingBridgeState.appDisplayName = state.appDisplayName;
+      }
+      applyOnboardingBridgeToQuickstart();
+    },
+    disconnect() {
+      onboardingBridgeState.nonce = "";
+    },
+  };
+
+  window.GRAFDesktopAuth = {
+    connect(nonce) {
+      desktopBrowserAuthNonce = typeof nonce === "string" ? nonce : "";
+    },
+    showWaiting(providerLabel) {
+      const panel = document.querySelector("[data-desktop-browser-auth-panel]");
+      const status = document.querySelector("[data-desktop-browser-auth-status]");
+      if (!panel) return;
+      if (status) {
+        status.textContent = providerLabel
+          ? `Мы открыли вход через ${providerLabel} в вашем браузере. После подтверждения GRAF откроется сам.`
+          : "Мы открыли страницу входа в вашем браузере. После подтверждения GRAF откроется сам.";
+      }
+      panel.hidden = false;
+    },
+    showError(message) {
+      const panel = document.querySelector("[data-desktop-browser-auth-panel]");
+      const status = document.querySelector("[data-desktop-browser-auth-status]");
+      if (!panel || !status) return;
+      panel.hidden = false;
+      status.textContent = message || "Не удалось подтвердить код. Попробуйте еще раз.";
+    },
+    hideWaiting() {
+      const panel = document.querySelector("[data-desktop-browser-auth-panel]");
+      if (panel) panel.hidden = true;
+    },
+  };
+
+  const initDesktopBrowserAuthLogin = () => {
+    const providerLinks = document.querySelectorAll("[data-desktop-oauth-provider]");
+    providerLinks.forEach((link) => {
+      if (link.dataset.desktopOauthBound === "true") return;
+      link.dataset.desktopOauthBound = "true";
+      link.addEventListener("click", (event) => {
+        const handler = window.webkit?.messageHandlers?.grafDesktopAuth;
+        if (!handler || typeof handler.postMessage !== "function" || !desktopBrowserAuthNonce) {
+          return;
+        }
+        event.preventDefault();
+        const provider = link.dataset.desktopOauthProvider || "";
+        const authProvider = link.dataset.desktopOauthAuthProvider || "";
+        const label = (link.textContent || "").trim();
+        window.GRAFDesktopAuth.showWaiting(label);
+        handler.postMessage({
+          version: 1,
+          nonce: desktopBrowserAuthNonce,
+          action: "startBrowserOAuth",
+          provider,
+          authProvider,
+        });
+      });
+    });
+
+    const manualForm = document.querySelector("[data-desktop-browser-auth-manual-form]");
+    if (manualForm && manualForm.dataset.bound !== "true") {
+      manualForm.dataset.bound = "true";
+      manualForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const handler = window.webkit?.messageHandlers?.grafDesktopAuth;
+        const input = manualForm.querySelector("[data-desktop-browser-auth-code-input]");
+        const code = (input?.value || "").replace(/[\s-]+/g, "");
+        if (!code || code.length !== 6) {
+          window.GRAFDesktopAuth.showError("Введите 6 цифр кода из браузера.");
+          return;
+        }
+        if (handler && typeof handler.postMessage === "function" && desktopBrowserAuthNonce) {
+          handler.postMessage({
+            version: 1,
+            nonce: desktopBrowserAuthNonce,
+            action: "submitManualCode",
+            manualCode: code,
+          });
+        }
+      });
+    }
+
+    const cancelBtn = document.querySelector("[data-desktop-browser-auth-cancel]");
+    if (cancelBtn && cancelBtn.dataset.bound !== "true") {
+      cancelBtn.dataset.bound = "true";
+      cancelBtn.addEventListener("click", () => {
+        window.GRAFDesktopAuth.hideWaiting();
+        const handler = window.webkit?.messageHandlers?.grafDesktopAuth;
+        if (handler && typeof handler.postMessage === "function" && desktopBrowserAuthNonce) {
+          handler.postMessage({
+            version: 1,
+            nonce: desktopBrowserAuthNonce,
+            action: "cancelBrowserOAuth",
+          });
+        }
+      });
+    }
+  };
+
+  const initDemoMeetingPage = () => {
+    const root = document.querySelector("[data-demo-meeting]");
+    if (!root || root.dataset.demoBound === "true") return;
+    root.dataset.demoBound = "true";
+
+    const audio = root.querySelector("[data-demo-audio]");
+    const playBtn = root.querySelector("[data-demo-play-toggle]");
+    const range = root.querySelector("[data-demo-player-range]");
+    const timeLabel = root.querySelector("[data-demo-player-time]");
+    const turns = Array.from(root.querySelectorAll("[data-demo-turn]"));
+
+    const fmtTime = (sec) => {
+      const s = Math.max(0, Math.floor(Number(sec) || 0));
+      const m = Math.floor(s / 60);
+      const rem = s % 60;
+      return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+    };
+
+    const highlightTurnAt = (seconds) => {
+      let active = null;
+      turns.forEach((turn) => {
+        const start = Number(turn.dataset.demoTurnStart || "0");
+        if (seconds >= start) active = turn;
+        turn.classList.remove("is-current");
+      });
+      if (active) active.classList.add("is-current");
+    };
+
+    const seekTo = (seconds) => {
+      const target = Math.max(0, Number(seconds) || 0);
+      if (audio) {
+        try {
+          audio.currentTime = target;
+        } catch (_) { /* ignore before metadata load */ }
+      }
+      if (range) range.value = String(Math.floor(target));
+      if (timeLabel) timeLabel.textContent = `${fmtTime(target)} / 00:36`;
+      highlightTurnAt(target);
+      const matched = turns.find((t) => Number(t.dataset.demoTurnStart || "0") === Math.floor(target));
+      if (matched) matched.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+
+    root.querySelectorAll("[data-demo-format-btn]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const formatId = btn.dataset.demoFormatBtn;
+        root.querySelectorAll("[data-demo-format-btn]").forEach((other) => {
+          const active = other.dataset.demoFormatBtn === formatId;
+          other.classList.toggle("is-active", active);
+          other.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        root.querySelectorAll("[data-demo-format-panel]").forEach((panel) => {
+          panel.hidden = panel.dataset.demoFormatPanel !== formatId;
+        });
+      });
+    });
+
+    root.querySelectorAll("[data-demo-seek]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        seekTo(btn.dataset.demoSeek);
+        if (audio && audio.paused) {
+          audio.play().catch(() => {});
+        }
+      });
+    });
+
+    root.querySelectorAll("[data-demo-speaker-edit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const speakerId = btn.dataset.demoSpeakerEdit;
+        if (!speakerId) return;
+        const firstLabel = root.querySelector(`[data-demo-speaker-label="${speakerId}"]`);
+        const current = (firstLabel?.textContent || "").trim();
+        const nextName = window.prompt("Новое имя спикера (только для этого примера):", current);
+        if (!nextName || !nextName.trim()) return;
+        const clean = nextName.trim().slice(0, 60);
+        root.querySelectorAll(`[data-demo-speaker-label="${speakerId}"]`).forEach((el) => {
+          el.textContent = clean;
+        });
+      });
+    });
+
+    if (playBtn && audio) {
+      playBtn.addEventListener("click", () => {
+        if (audio.paused) {
+          audio.play().catch(() => {});
+        } else {
+          audio.pause();
+        }
+      });
+      audio.addEventListener("play", () => { playBtn.textContent = "Пауза"; });
+      audio.addEventListener("pause", () => { playBtn.textContent = "Воспроизвести"; });
+      audio.addEventListener("timeupdate", () => {
+        if (range) range.value = String(Math.floor(audio.currentTime));
+        if (timeLabel) timeLabel.textContent = `${fmtTime(audio.currentTime)} / 00:36`;
+        highlightTurnAt(audio.currentTime);
+      });
+    }
+    if (range) {
+      range.addEventListener("input", () => seekTo(range.value));
+    }
+
+    const shareDialog = root.querySelector("[data-demo-share-dialog]");
+    const shareOpen = root.querySelector("[data-demo-share-open]");
+    if (shareDialog && shareOpen) {
+      shareOpen.addEventListener("click", () => {
+        if (typeof shareDialog.showModal === "function") shareDialog.showModal();
+        else shareDialog.setAttribute("open", "");
+      });
+      root.querySelectorAll("[data-demo-share-close]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (typeof shareDialog.close === "function") shareDialog.close();
+          else shareDialog.removeAttribute("open");
+        });
+      });
+      closeOnBackdropClick(shareDialog, () => {
+        if (typeof shareDialog.close === "function") shareDialog.close();
+      });
+    }
+  };
+
+  const initFirstResultHint = () => {
+    const main = document.querySelector("#cabinet-main[data-meeting-id]");
+    const hint = document.querySelector("[data-first-result-hint]");
+    if (!main || !hint) return;
+    const isReady = main.dataset.summaryRenderedState === "ready" || main.dataset.storedOutcomesAvailable === "true";
+    const key = "graf.onboarding.firstResultHintSeen.v1";
+    let seen = false;
+    try { seen = localStorage.getItem(key) === "1"; } catch (_) { seen = false; }
+    if (!isReady || seen) return;
+    hint.hidden = false;
+    const dismiss = hint.querySelector("[data-first-result-hint-dismiss]");
+    if (dismiss && dismiss.dataset.bound !== "true") {
+      dismiss.dataset.bound = "true";
+      dismiss.addEventListener("click", () => {
+        hint.hidden = true;
+        try { localStorage.setItem(key, "1"); } catch (_) { /* ignore */ }
+      });
+    }
+  };
+
+  const initOnboarding = () => {
+    applyOnboardingBridgeToQuickstart();
+    initDesktopBrowserAuthLogin();
+    initDemoMeetingPage();
+    initFirstResultHint();
+
+    document.querySelectorAll("[data-onboarding-open-permissions]").forEach((btn) => {
+      if (btn.dataset.onboardingBound === "true") return;
+      btn.dataset.onboardingBound = "true";
+      btn.addEventListener("click", () => {
+        const action = onboardingBridgeState.permissionsReady ? "openAudioTest" : "openPermissionSetup";
+        sendOnboardingBridge(action);
+      });
+    });
+
+    document.querySelectorAll("[data-onboarding-start-recording]").forEach((btn) => {
+      if (btn.dataset.onboardingBound === "true") return;
+      btn.dataset.onboardingBound = "true";
+      btn.addEventListener("click", () => {
+        sendOnboardingBridge("startManualRecording");
+      });
+    });
+
+    document.querySelectorAll("[data-onboarding-open-wizard]").forEach((btn) => {
+      if (btn.dataset.onboardingBound === "true") return;
+      btn.dataset.onboardingBound = "true";
+      btn.addEventListener("click", () => {
+        sendOnboardingBridge("openWizard");
+      });
+    });
+  };
+  let agentConnectorsNonce = null;
+  const initAgentConsentForm = () => {
+    const form = document.querySelector("[data-agent-consent-form]");
+    if (!form || form.dataset.ready === "true") return;
+    form.dataset.ready = "true";
+    form.addEventListener("submit", (event) => {
+      if (form.dataset.submitted === "true") {
+        event.preventDefault();
+        return;
+      }
+      form.dataset.submitted = "true";
+      const submitter = event.submitter;
+      if (submitter instanceof HTMLButtonElement && submitter.name) {
+        const hidden = document.createElement("input");
+        hidden.type = "hidden";
+        hidden.name = submitter.name;
+        hidden.value = submitter.value;
+        form.append(hidden);
+      }
+      form.querySelectorAll("[data-agent-consent-submit]").forEach((btn) => {
+        btn.disabled = true;
+      });
+    });
+  };
+
+  const initAgentConnectors = () => {
+    const root = document.querySelector("[data-agent-connectors-root]");
+    if (!root || root.dataset.ready === "true") return;
+    root.dataset.ready = "true";
+    const statusUrl = root.dataset.statusUrl || "";
+    const embedded = root.dataset.embedded === "true";
+    const liveBanner = root.querySelector("[data-agent-live-banner]");
+    const primaryList = root.querySelector("[data-agent-providers-primary]");
+    const secondaryList = root.querySelector("[data-agent-providers-secondary]");
+    const uninstalledGroup = root.querySelector("[data-agent-uninstalled-group]");
+    const connectionsList = root.querySelector("[data-agent-connections-list]");
+    const connectionsEmpty = root.querySelector("[data-agent-connections-empty]");
+    let knownIds = new Set(
+      [...root.querySelectorAll("[data-agent-connection-id]")].map((el) => el.dataset.agentConnectionId)
+    );
+    let lastCapabilities = new Map();
+    let busyProvider = null;
+    let refreshing = false;
+    if (window.__grafAgentsAbortController) {
+      window.__grafAgentsAbortController.abort();
+    }
+    const lifecycleController = new AbortController();
+    window.__grafAgentsAbortController = lifecycleController;
+
+    const showBanner = (text) => {
+      if (!liveBanner) return;
+      liveBanner.textContent = text;
+      liveBanner.hidden = !text;
+    };
+
+    const postNative = async (action, extra = {}) => {
+      const handler = window.webkit?.messageHandlers?.grafAgentConnectors;
+      if (!handler || !agentConnectorsNonce) throw new Error("bridge_unavailable");
+      return await handler.postMessage({
+        version: 1,
+        nonce: agentConnectorsNonce,
+        action,
+        ...extra,
+      });
+    };
+
+    const setRowMessage = (row, message, isError = false) => {
+      const el = row?.querySelector("[data-agent-provider-status]");
+      if (!el) return;
+      el.textContent = message || "";
+      el.hidden = !message;
+      el.classList.toggle("is-error", Boolean(isError));
+    };
+
+    const renderConnections = (items, { announceNew = false } = {}) => {
+      if (!connectionsList || !connectionsEmpty) return;
+      const prevIds = new Set(knownIds);
+      const nextIds = new Set(items.map((item) => item.id));
+      const added = items.filter((item) => !prevIds.has(item.id));
+      knownIds = nextIds;
+
+      const connectedProviders = new Set(items.map((item) => item.provider_id).filter(Boolean));
+      root.querySelectorAll("[data-agent-provider]").forEach((row) => {
+        const pid = row.dataset.agentProvider;
+        const isConn = connectedProviders.has(pid);
+        row.dataset.agentConnected = isConn ? "true" : "false";
+        const badge = row.querySelector("[data-agent-connected-badge]");
+        if (badge) badge.hidden = !isConn;
+      });
+
+      const changed = prevIds.size !== nextIds.size || [...nextIds].some((id) => !prevIds.has(id));
+      if (changed) {
+        connectionsList.replaceChildren();
+        for (const item of items) {
+          const li = document.createElement("li");
+          li.className = "settings-list-item";
+          li.dataset.agentConnectionId = item.id;
+          if (item.provider_id) li.dataset.agentConnectionProvider = item.provider_id;
+          const content = document.createElement("div");
+          content.className = "settings-list-item__content";
+          const head = document.createElement("div");
+          head.className = "agent-provider-row__head";
+          const title = document.createElement("span");
+          title.className = "settings-list-item__title";
+          title.textContent = item.name;
+          head.append(title);
+          const badge = document.createElement("span");
+          if (item.verified_host && item.verified_label) {
+            badge.className = "agent-badge agent-badge--verified";
+            badge.textContent = `Проверен · ${item.verified_label}`;
+          } else if (item.verified_host) {
+            badge.className = "agent-badge agent-badge--unverified";
+            badge.textContent = `Домен · ${item.verified_host}`;
+          } else {
+            badge.className = "agent-badge agent-badge--unverified";
+            badge.textContent = "Название не проверено";
+          }
+          head.append(badge);
+          const desc = document.createElement("span");
+          desc.className = "settings-list-item__desc";
+          desc.textContent = `${item.workspace} · подключено ${item.created}${item.last_used ? ` · последний запрос ${item.last_used}` : " · запросов не было"}`;
+          content.append(head, desc);
+
+          const actions = document.createElement("div");
+          actions.className = "agent-provider-row__actions";
+          if (embedded && item.provider_id && window.webkit?.messageHandlers?.grafAgentConnectors && agentConnectorsNonce) {
+            const cap = lastCapabilities.get(item.provider_id);
+            const localBtn = document.createElement("button");
+            localBtn.type = "button";
+            localBtn.className = "button quiet";
+            localBtn.dataset.agentDisconnectLocal = item.provider_id;
+            localBtn.hidden = !(cap && cap.canDisconnectLocal && cap.configured);
+            localBtn.textContent = "Убрать из программы";
+            actions.append(localBtn);
+          }
+          const form = document.createElement("form");
+          form.action = item.revoke_action;
+          form.method = "post";
+          if (csrfToken) {
+            const csrf = document.createElement("input");
+            csrf.type = "hidden";
+            csrf.name = "csrf_token";
+            csrf.value = csrfToken;
+            form.append(csrf);
+          }
+          const btn = document.createElement("button");
+          btn.type = "submit";
+          btn.className = "button quiet";
+          btn.setAttribute("aria-label", `Отключить ${item.name}`);
+          btn.dataset.confirm = "Отключить этой программе доступ к встречам?";
+          btn.dataset.confirmLabel = "Отключить";
+          btn.dataset.confirmTone = "danger";
+          btn.textContent = "Отключить";
+          form.append(btn);
+          actions.append(form);
+          li.append(content, actions);
+          connectionsList.append(li);
+        }
+        connectionsList.hidden = items.length === 0;
+        connectionsEmpty.hidden = items.length > 0;
+        initSettingsConfirmations();
+      }
+      if (announceNew && added.length > 0) {
+        const names = added.map((item) => item.name).join(", ");
+        showBanner(`Подключено: ${names}.`);
+      }
+    };
+
+    const refreshConnections = async (announceNew = true) => {
+      if (!statusUrl || refreshing) return;
+      refreshing = true;
+      try {
+        const response = await fetch(statusUrl, {
+          credentials: "same-origin",
+          headers: { Accept: "application/json" },
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (Array.isArray(data?.connections)) {
+          renderConnections(data.connections, { announceNew });
+        }
+      } catch {
+        // Игнорируем кратковременный сетевой сбой при фоновом обновлении.
+      } finally {
+        refreshing = false;
+      }
+    };
+
+    const applyDetection = (snapshot) => {
+      if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.providers)) return;
+      const byId = new Map(snapshot.providers.map((item) => [item.id, item]));
+      lastCapabilities = byId;
+      const allRows = [...root.querySelectorAll("[data-agent-provider]")];
+      const primaryRows = [];
+      const secondaryRows = [];
+      for (const row of allRows) {
+        const pid = row.dataset.agentProvider;
+        const kind = row.dataset.agentKind;
+        const cap = byId.get(pid);
+        const connectBtn = row.querySelector("[data-agent-connect-btn]");
+        const cancelBtn = row.querySelector("[data-agent-cancel-btn]");
+        const installedBadge = row.querySelector("[data-agent-installed-badge]");
+        const fallback = row.querySelector("[data-agent-fallback]");
+        if (!cap || !cap.supported) {
+          if (connectBtn) connectBtn.hidden = true;
+          if (fallback) fallback.hidden = false;
+          primaryRows.push(row);
+          continue;
+        }
+        const isLocal = kind === "local_cli" || kind === "local_config" || kind === "ide_deeplink";
+        if (installedBadge) installedBadge.hidden = !(isLocal && cap.installed);
+        if (connectBtn) {
+          connectBtn.hidden = isLocal && !cap.installed;
+          connectBtn.disabled = Boolean(busyProvider && busyProvider !== pid);
+          if (cap.busy) {
+            connectBtn.disabled = true;
+            connectBtn.textContent = "Ожидаем вход…";
+          } else {
+            connectBtn.textContent = connectBtn.dataset.defaultLabel || "Подключить";
+          }
+        }
+        if (cancelBtn) cancelBtn.hidden = !cap.busy;
+        if (fallback) fallback.hidden = !(isLocal && !cap.installed);
+        if (isLocal && !cap.installed && row.dataset.agentConnected !== "true") {
+          secondaryRows.push(row);
+        } else {
+          primaryRows.push(row);
+        }
+      }
+      if (primaryList) {
+        primaryRows.sort((a, b) => {
+          const aInst = a.querySelector("[data-agent-installed-badge]")?.hidden === false ? 0 : 1;
+          const bInst = b.querySelector("[data-agent-installed-badge]")?.hidden === false ? 0 : 1;
+          return aInst - bInst;
+        });
+        primaryRows.forEach((row) => primaryList.append(row));
+      }
+      if (secondaryList && uninstalledGroup) {
+        secondaryRows.forEach((row) => secondaryList.append(row));
+        uninstalledGroup.hidden = secondaryRows.length === 0;
+      }
+      root.querySelectorAll("[data-agent-disconnect-local]").forEach((btn) => {
+        const cap = byId.get(btn.dataset.agentDisconnectLocal);
+        btn.hidden = !(cap && cap.canDisconnectLocal && cap.configured);
+      });
+    };
+
+    const detectNative = async () => {
+      if (!embedded) return;
+      try {
+        const snapshot = await postNative("detect");
+        applyDetection(snapshot);
+      } catch {
+        root.querySelectorAll("[data-agent-connect-btn]").forEach((btn) => {
+          btn.hidden = true;
+        });
+        root.querySelectorAll("[data-agent-fallback]").forEach((el) => {
+          el.hidden = false;
+        });
+      }
+    };
+
+    root.addEventListener("click", async (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const connectBtn = target?.closest("[data-agent-connect-btn]");
+      if (connectBtn) {
+        const pid = connectBtn.dataset.agentConnectBtn;
+        const row = connectBtn.closest("[data-agent-provider]");
+        const cancelBtn = row?.querySelector("[data-agent-cancel-btn]");
+        const followup = row?.querySelector("[data-agent-followup]");
+        if (!pid || busyProvider) return;
+        busyProvider = pid;
+        connectBtn.disabled = true;
+        connectBtn.textContent = "Подключаем…";
+        if (cancelBtn && row?.dataset.agentKind === "local_cli") cancelBtn.hidden = false;
+        setRowMessage(row, "Запускаем подключение…");
+        try {
+          const result = await postNative("connect", { provider: pid });
+          if (result?.status === "connected") {
+            setRowMessage(row, result.message || "Подключено.");
+            if (followup) followup.hidden = true;
+            await refreshConnections(true);
+          } else if (result?.status === "configured") {
+            setRowMessage(row, result.message || "Добавлено в настройки программы.");
+            if (followup) followup.hidden = false;
+          } else if (result?.status === "opened") {
+            setRowMessage(row, result.message || "Открыто в программе.");
+          } else if (result?.status === "cancelled") {
+            setRowMessage(row, "Подключение отменено.");
+          } else {
+            setRowMessage(row, result?.message || "Не удалось подключить автоматически.", true);
+            const fallback = row?.querySelector("[data-agent-fallback]");
+            if (fallback) fallback.hidden = false;
+          }
+        } catch {
+          setRowMessage(row, "Не удалось связаться с приложением. Используйте команду ниже.", true);
+          const fallback = row?.querySelector("[data-agent-fallback]");
+          if (fallback) fallback.hidden = false;
+        } finally {
+          busyProvider = null;
+          connectBtn.disabled = false;
+          connectBtn.textContent = connectBtn.dataset.defaultLabel || "Подключить";
+          if (cancelBtn) cancelBtn.hidden = true;
+          await detectNative();
+        }
+        return;
+      }
+
+      const cancelBtn = target?.closest("[data-agent-cancel-btn]");
+      if (cancelBtn) {
+        try {
+          await postNative("cancel");
+        } catch {
+          // Игнорируем ошибку отмены, если процесс уже завершился.
+        }
+        return;
+      }
+
+      const disconnectBtn = target?.closest("[data-agent-disconnect-local]");
+      if (disconnectBtn) {
+        const pid = disconnectBtn.dataset.agentDisconnectLocal;
+        if (!pid) return;
+        disconnectBtn.disabled = true;
+        try {
+          const result = await postNative("disconnect_local", { provider: pid });
+          showBanner(result?.message || "Запись удалена из локальной программы.");
+          await detectNative();
+        } catch {
+          showBanner("Не удалось удалить запись из локальной программы.");
+        } finally {
+          disconnectBtn.disabled = false;
+        }
+      }
+    });
+
+    window.addEventListener(
+      "focus",
+      () => {
+        if (!document.contains(root)) {
+          lifecycleController.abort();
+          return;
+        }
+        refreshConnections(true);
+      },
+      { signal: lifecycleController.signal }
+    );
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (!document.contains(root)) {
+          lifecycleController.abort();
+          return;
+        }
+        if (document.visibilityState === "visible") refreshConnections(true);
+      },
+      { signal: lifecycleController.signal }
+    );
+    root.addEventListener("graf:agent-connectors-refresh", () => {
+      detectNative();
+      refreshConnections(true);
+    });
+
+    if (embedded && agentConnectorsNonce) detectNative();
+  };
+
+  window.GRAFAgentConnectors = {
+    connect(nonce) {
+      agentConnectorsNonce = nonce;
+      initAgentConnectors();
+      this.refresh();
+    },
+    refresh() {
+      document
+        .querySelector("[data-agent-connectors-root]")
+        ?.dispatchEvent(new Event("graf:agent-connectors-refresh"));
+    },
+  };
+
   // The list keeps its search, filters and sort in the URL; remember it so the
   // "back" arrow on a meeting returns to the same view instead of the bare list.
   const MEETING_LIST_RETURN_KEY = "graf-meeting-list-return";
@@ -10903,6 +11246,7 @@
     initSettingsComboboxes();
     initSettingsConfirmations();
     initBillingCopyControls();
+    initOnboarding();
     initAgentConnectors();
     initAgentConsentForm();
   };

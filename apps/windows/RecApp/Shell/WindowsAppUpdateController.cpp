@@ -31,6 +31,10 @@ public:
             }
             const auto info = package.GetAppInstallerInfo();
             if (!info || !info.Uri()) {
+                if (package.SignatureKind() == ApplicationModel::PackageSignatureKind::Store) {
+                    result_ = {AppUpdateState::unavailable, AppUpdateReason::storeManaged};
+                    return;
+                }
                 result_ = {AppUpdateState::unavailable, AppUpdateReason::noAssociation};
                 return;
             }
@@ -378,6 +382,7 @@ std::wstring appUpdateDetail(AppUpdateResult result, bool operationPending) {
     case AppUpdateReason::custodyUnhealthy: return L"Обновление не начато: сначала устраните ошибку локального хранилища.";
     case AppUpdateReason::notReady: return L"Условия установки изменились или приложение еще не готово. Обновление не начато.";
     case AppUpdateReason::restartFailed: return L"Не удалось подготовить перезапуск приложения. Обновление не начато.";
+    case AppUpdateReason::storeManaged: return L"Обновления GRAF приходят автоматически через Microsoft Store. Вы можете открыть страницу приложения в Microsoft Store, чтобы проверить новую версию.";
     case AppUpdateReason::none: break;
     }
     switch (result.state) {

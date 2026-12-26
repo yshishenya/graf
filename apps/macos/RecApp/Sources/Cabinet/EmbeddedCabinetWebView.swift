@@ -1562,6 +1562,14 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             context.coordinator.resultVisibilityBridge, contentWorld: .page,
             name: EmbeddedCabinetResultVisibilityBridge.handlerName
         )
+        configuration.userContentController.add(
+            context.coordinator.onboardingBridge,
+            name: EmbeddedCabinetOnboardingBridge.onboardingHandlerName
+        )
+        configuration.userContentController.add(
+            context.coordinator.onboardingBridge,
+            name: EmbeddedCabinetOnboardingBridge.desktopAuthHandlerName
+        )
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.wantsLayer = true
         webView.underPageBackgroundColor = DesktopMeetingShellChrome.webEmbeddedBackgroundNSColor
@@ -1699,6 +1707,12 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         container.webView.configuration.userContentController.removeScriptMessageHandler(
             forName: EmbeddedCabinetLocalRecordingBridge.messageHandlerName
         )
+        container.webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: EmbeddedCabinetOnboardingBridge.onboardingHandlerName
+        )
+        container.webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: EmbeddedCabinetOnboardingBridge.desktopAuthHandlerName
+        )
     }
 
     // macOS 14 imports these Objective-C delegate requirements as
@@ -1713,6 +1727,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         let agentConnectorsBridge: EmbeddedCabinetAgentConnectorsBridge
         let notificationSettingsBridge: EmbeddedCabinetNotificationSettingsBridge
         let resultVisibilityBridge: EmbeddedCabinetResultVisibilityBridge
+        let onboardingBridge: EmbeddedCabinetOnboardingBridge
         private let routePolicy: DesktopCabinetRoutePolicy
         private let desktopHeaders: [String: String]
         private let navigationRequestPolicy: DesktopCabinetNavigationRequestPolicy
@@ -1768,6 +1783,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             self.notificationPresenter = notificationPresenter
             notificationSettingsBridge = EmbeddedCabinetNotificationSettingsBridge(routePolicy: routePolicy, presenter: notificationPresenter)
             resultVisibilityBridge = EmbeddedCabinetResultVisibilityBridge(routePolicy: routePolicy)
+            onboardingBridge = EmbeddedCabinetOnboardingBridge(routePolicy: routePolicy)
             self.desktopHeaders = desktopHeaders
             navigationRequestPolicy = DesktopCabinetNavigationRequestPolicy(
                 routePolicy: routePolicy,
@@ -1978,6 +1994,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             agentConnectorsBridge.invalidate()
             notificationSettingsBridge.invalidate()
             resultVisibilityBridge.invalidate()
+            onboardingBridge.invalidate()
             navigationController.detach(webView: webView)
             return cleanup
         }
@@ -2652,6 +2669,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             }
             let synchronize: @MainActor () -> Void = { [weak self, weak webView] in
                 guard let self, let webView, isCurrentDocument() else { return }
+                self.onboardingBridge.activate(webView)
                 self.resultVisibilityBridge.activate(webView, isCurrentDocument: { [weak self, weak webView] in
                     guard let self, let webView else { return false }
                     return self.isActive && !self.webContentProcessTerminated

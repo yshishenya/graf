@@ -903,7 +903,7 @@ void testLocalNotificationSettingsWiring() {
     assert(refresh.find("toggle.IsEnabled(editable)") != std::string::npos);
     assert(refresh.find("localNotificationOffset_.IsEnabled(editable && preferences.reminders)") != std::string::npos);
     assert(refresh.find("localNotificationTest_.IsEnabled(editable)") != std::string::npos);
-    const auto answer = section(app, "    std::string answerNativeSettings(", "    const graf::windows::VerifiedTargetIdentity*");
+    const auto answer = section(app, "    std::string answerNativeSettings(", "    std::optional<graf::windows::VerifiedTargetIdentity>");
     assert(answer.find("refreshLocalNotificationSettings()") != std::string::npos);
     const auto status = section(app, "    void setLocalNotificationStatus(", "    void refreshLocalNotificationSettings()");
     expectBefore(status, "localNotificationStatus_.Text() == text", "RaiseAutomationEvent(");

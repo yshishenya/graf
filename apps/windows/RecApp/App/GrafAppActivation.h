@@ -25,6 +25,7 @@ struct PendingActivationSnapshot {
     bool bringForward = false;
     std::optional<graf::windows::ProductAttributionHandoff> handoff;
     std::optional<std::string> sharedRoute;
+    std::optional<std::string> authCode;
     std::uint64_t sharedRevision = 0;
 };
 

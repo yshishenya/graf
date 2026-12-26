@@ -396,3 +396,22 @@ img { display: block; max-width: 100%; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .reveal { opacity: 1; transform: none; }
 }
+.setup-path--compact { display: block; margin-top: 40px; padding: 20px 24px; }
+.setup-path--compact > summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+.setup-path--compact[open] > div { margin-top: 14px; }
+
+.platform-download-preferred {
+  border-color: var(--accent, #7056e9);
+  box-shadow: 0 0 0 1px rgba(112, 86, 233, 0.28);
+}
+
+.setup-path--post-click {
+  margin-top: 20px;
+  border: 1px solid rgba(112, 86, 233, 0.45);
+  border-radius: 14px;
+  padding: 20px 24px;
+}
+
+.setup-path--post-click[hidden] {
+  display: none;
+}

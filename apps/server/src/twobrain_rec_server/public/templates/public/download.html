@@ -5,6 +5,146 @@
 {# Версия и размер показываются только когда сервер прочитал их из самого
    установщика; без этого страница не называет цифр. #}
 {% set macos_installer = macos_installer|default(none) %}
+{% set preferred_platform = preferred_platform|default("macos") %}
+{% set visitor_platform = visitor_platform|default("other") %}
+{% set bridge = public_analytics.product_activation_bridge if public_analytics else None %}
+
+{% macro macos_card(index_label, is_preferred) -%}
+          <article class="platform-download platform-download-current{% if is_preferred %} platform-download-preferred{% endif %}" data-platform="macos"{% if is_preferred %} data-platform-preferred="true"{% endif %}>
+            <div class="platform-name">
+              <span class="platform-index" aria-hidden="true">{{ index_label }}</span>
+              <div>
+                <p class="eyebrow">{% if is_preferred and visitor_platform == 'macos' %}Для вашего компьютера · Доступно{% else %}Доступно{% endif %}</p>
+                <h3>macOS</h3>
+              </div>
+            </div>
+            <div class="platform-description">
+              <p>Для Mac с Apple Silicon или Intel и macOS 14.5 или новее.</p>
+              {% if macos_installer %}
+              <p class="platform-file-facts" data-installer-facts>
+                Версия <span data-installer-version>{{ macos_installer.version }}</span>
+                · <span data-installer-size>{{ macos_installer.size_label }}</span>
+              </p>
+              {% endif %}
+            </div>
+            <div class="platform-download-actions">
+              <a
+                class="primary-cta platform-download-action"
+                href="{{ public_static_asset_url('downloads/graf.pkg') }}"
+                download
+                data-download-trigger="macos"
+                data-analytics-cta="download_page_installer"
+                data-analytics-target="installer_package"
+              >Скачать для macOS</a>
+              {# Передача атрибуции: приложение открывается со ссылкой на кампанию
+                 визита, потому что вход и регистрация проходят внутри него. #}
+              {% if bridge and bridge.app_handoff_url %}
+              <a
+                class="button button-ghost platform-download-handoff"
+                href="{{ bridge.app_handoff_url }}"
+                data-analytics-cta="download_page_open_app"
+                data-analytics-target="desktop_app"
+                data-graf-attribution-id="{{ bridge.graf_attribution_id }}"
+                data-graf-attribution-reliability="{{ bridge.attribution_reliability }}"
+              >Открыть приложение</a>
+              <p class="platform-action-note">Уже установили GRAF на Mac? Эта кнопка откроет приложение. Если его еще нет, ничего не произойдет: сначала скачайте установщик.</p>
+              {% endif %}
+            </div>
+          </article>
+{%- endmacro %}
+
+{% macro windows_card(index_label, is_preferred) -%}
+          {% if windows_store %}
+          <article class="platform-download platform-download-current{% if is_preferred %} platform-download-preferred{% endif %}" data-platform="windows" data-platform-status="available" data-platform-channel="microsoft_store"{% if is_preferred %} data-platform-preferred="true"{% endif %}>
+            <div class="platform-name">
+              <span class="platform-index" aria-hidden="true">{{ index_label }}</span>
+              <div>
+                <p class="eyebrow">{% if is_preferred and visitor_platform == 'windows' %}Для вашего компьютера · Бета-версия{% else %}Бета-версия{% endif %}</p>
+                <h3>Windows (бета)</h3>
+              </div>
+            </div>
+            <p class="platform-description">
+              Для Windows 10 версии 22H2 или новее и Windows 11, 64-бит.
+              Бета-версия: установка и обновления через Microsoft Store.
+            </p>
+            <div class="platform-download-actions">
+              {# Официальный установщик Microsoft: маленький файл, который сам
+                 ставит GRAF из Microsoft Store. Ссылка ведет на сервер Microsoft. #}
+              <a
+                class="primary-cta platform-download-action"
+                href="{{ windows_store.installer_url }}"
+                rel="noopener"
+                data-download-trigger="windows"
+                data-analytics-cta="download_page_installer"
+                data-analytics-target="installer_package"
+              >Скачать для Windows</a>
+              <a
+                class="button button-ghost platform-download-handoff"
+                href="{{ windows_store.store_url }}"
+                rel="noopener"
+              >Открыть в Microsoft Store</a>
+              {% if bridge and bridge.app_handoff_url %}
+              <a
+                class="button button-ghost platform-download-handoff"
+                href="{{ bridge.app_handoff_url }}"
+                data-analytics-cta="download_page_open_app"
+                data-analytics-target="desktop_app"
+                data-graf-attribution-id="{{ bridge.graf_attribution_id }}"
+                data-graf-attribution-reliability="{{ bridge.attribution_reliability }}"
+              >Открыть приложение</a>
+              {% endif %}
+              <p class="platform-action-note">Скачается небольшой установщик Microsoft: он сам установит GRAF из Microsoft Store.</p>
+            </div>
+          </article>
+          {% elif windows_release %}
+          <article class="platform-download platform-download-current{% if is_preferred %} platform-download-preferred{% endif %}" data-platform="windows" data-platform-status="available"{% if is_preferred %} data-platform-preferred="true"{% endif %}>
+            <div class="platform-name">
+              <span class="platform-index" aria-hidden="true">{{ index_label }}</span>
+              <div>
+                <p class="eyebrow">{% if is_preferred and visitor_platform == 'windows' %}Для вашего компьютера · Доступно{% else %}Доступно{% endif %}</p>
+                <h3>Windows</h3>
+              </div>
+            </div>
+            <p class="platform-description">
+              Для Windows 10 версии 22H2 или новее и Windows 11, 64-бит.
+              Установка через App Installer. Версия {{ windows_release.version }}.
+            </p>
+            <div class="platform-download-actions">
+              <a
+                class="primary-cta platform-download-action"
+                href="{{ windows_release.appinstaller_url }}"
+                data-download-trigger="windows"
+                data-analytics-cta="download_page_installer"
+                data-analytics-target="installer_package"
+              >Скачать установщик GRAF для Windows</a>
+              {% if bridge and bridge.app_handoff_url %}
+              <a
+                class="button button-ghost platform-download-handoff"
+                href="{{ bridge.app_handoff_url }}"
+                data-analytics-cta="download_page_open_app"
+                data-analytics-target="desktop_app"
+                data-graf-attribution-id="{{ bridge.graf_attribution_id }}"
+                data-graf-attribution-reliability="{{ bridge.attribution_reliability }}"
+              >Открыть приложение</a>
+              {% endif %}
+            </div>
+          </article>
+          {% else %}
+          <article class="platform-download" data-platform="windows" data-platform-status="planned">
+            <div class="platform-name">
+              <span class="platform-index" aria-hidden="true">{{ index_label }}</span>
+              <div>
+                <p class="eyebrow">Пока недоступно</p>
+                <h3>Windows</h3>
+              </div>
+            </div>
+            <p class="platform-description">
+              Версию для Windows мы готовим к выпуску через Microsoft Store.
+              Сейчас скачать ее нельзя. Когда она станет доступна, здесь появится ссылка.
+            </p>
+          </article>
+          {% endif %}
+{%- endmacro %}
 <!doctype html>
 <html lang="ru">
   <head>
@@ -66,119 +206,26 @@
           <p>GRAF записывает рабочие звонки без бота в списке участников и готовит расшифровку по спикерам, краткий итог и следующие действия. Первые 7 дней бесплатно, карта не нужна.</p>
         </section>
 
-        <section class="platform-downloads" aria-labelledby="platforms-title">
+        <section class="platform-downloads" aria-labelledby="platforms-title" data-preferred-platform="{{ preferred_platform }}">
           <h2 id="platforms-title" class="sr-only">Доступность по платформам</h2>
 
-          <article class="platform-download platform-download-current" data-platform="macos">
-            <div class="platform-name">
-              <span class="platform-index" aria-hidden="true">01</span>
-              <div>
-                <p class="eyebrow">Доступно</p>
-                <h3>macOS</h3>
-              </div>
-            </div>
-            <div class="platform-description">
-              <p>Для Mac с Apple Silicon или Intel и macOS 14.5 или новее.</p>
-              {% if macos_installer %}
-              <p class="platform-file-facts" data-installer-facts>
-                Версия <span data-installer-version>{{ macos_installer.version }}</span>
-                · <span data-installer-size>{{ macos_installer.size_label }}</span>
-              </p>
-              {% endif %}
-            </div>
-            <div class="platform-download-actions">
-              <a
-                class="primary-cta platform-download-action"
-                href="{{ public_static_asset_url('downloads/graf.pkg') }}"
-                download
-                data-analytics-cta="download_page_installer"
-                data-analytics-target="installer_package"
-              >Скачать для macOS</a>
-              {# Передача атрибуции: приложение открывается со ссылкой на кампанию
-                 визита, потому что вход и регистрация проходят внутри него. #}
-              {% set bridge = public_analytics.product_activation_bridge if public_analytics else None %}
-              {% if bridge and bridge.app_handoff_url %}
-              <a
-                class="button button-ghost platform-download-handoff"
-                href="{{ bridge.app_handoff_url }}"
-                data-analytics-cta="download_page_open_app"
-                data-analytics-target="desktop_app"
-                data-graf-attribution-id="{{ bridge.graf_attribution_id }}"
-                data-graf-attribution-reliability="{{ bridge.attribution_reliability }}"
-              >Открыть приложение</a>
-              <p class="platform-action-note">Уже установили GRAF на Mac? Эта кнопка откроет приложение. Если его еще нет, ничего не произойдет: сначала скачайте установщик.</p>
-              {% endif %}
-            </div>
-          </article>
-
-          {% if windows_store %}
-          <article class="platform-download platform-download-current" data-platform="windows" data-platform-status="available" data-platform-channel="microsoft_store">
-            <div class="platform-name">
-              <span class="platform-index" aria-hidden="true">02</span>
-              <div>
-                <p class="eyebrow">Бета-версия</p>
-                <h3>Windows (бета)</h3>
-              </div>
-            </div>
-            <p class="platform-description">
-              Для Windows 10 версии 22H2 или новее и Windows 11, 64-бит.
-              Бета-версия: установка и обновления через Microsoft Store.
-            </p>
-            <div class="platform-download-actions">
-              {# Официальный установщик Microsoft: маленький файл, который сам
-                 ставит GRAF из Microsoft Store. Ссылка ведет на сервер Microsoft. #}
-              <a
-                class="primary-cta platform-download-action"
-                href="{{ windows_store.installer_url }}"
-                rel="noopener"
-                data-analytics-cta="download_page_installer"
-                data-analytics-target="installer_package"
-              >Скачать для Windows</a>
-              <a
-                class="button button-ghost platform-download-handoff"
-                href="{{ windows_store.store_url }}"
-                rel="noopener"
-              >Открыть в Microsoft Store</a>
-              <p class="platform-action-note">Скачается небольшой установщик Microsoft: он сам установит GRAF из Microsoft Store.</p>
-            </div>
-          </article>
-          {% elif windows_release %}
-          <article class="platform-download platform-download-current" data-platform="windows" data-platform-status="available">
-            <div class="platform-name">
-              <span class="platform-index" aria-hidden="true">02</span>
-              <div>
-                <p class="eyebrow">Доступно</p>
-                <h3>Windows</h3>
-              </div>
-            </div>
-            <p class="platform-description">
-              Для Windows 10 версии 22H2 или новее и Windows 11, 64-бит.
-              Установка через App Installer. Версия {{ windows_release.version }}.
-            </p>
-            <div class="platform-download-actions">
-              <a
-                class="primary-cta platform-download-action"
-                href="{{ windows_release.appinstaller_url }}"
-                data-analytics-cta="download_page_installer"
-                data-analytics-target="installer_package"
-              >Скачать установщик GRAF для Windows</a>
-            </div>
-          </article>
+          {% if preferred_platform == "windows" %}
+            {{ windows_card("01", true) }}
+            {{ macos_card("02", false) }}
           {% else %}
-          <article class="platform-download" data-platform="windows" data-platform-status="planned">
-            <div class="platform-name">
-              <span class="platform-index" aria-hidden="true">02</span>
-              <div>
-                <p class="eyebrow">Пока недоступно</p>
-                <h3>Windows</h3>
-              </div>
-            </div>
-            <p class="platform-description">
-              Версию для Windows мы готовим к выпуску через Microsoft Store.
-              Сейчас скачать ее нельзя. Когда она станет доступна, здесь появится ссылка.
-            </p>
-          </article>
+            {{ macos_card("01", preferred_platform == "macos") }}
+            {{ windows_card("02", false) }}
           {% endif %}
+        </section>
+
+        <section class="setup-path setup-path--post-click" data-download-next-steps hidden aria-live="polite">
+          <div>
+            <p class="eyebrow">Файл скачивается</p>
+            <h2 data-download-next-title>Что сделать дальше</h2>
+          </div>
+          <div>
+            <ol data-download-next-list></ol>
+          </div>
         </section>
 
         <section class="setup-path" aria-labelledby="setup-title">
@@ -188,23 +235,90 @@
           </div>
           <div>
             <ol>
-              <li><span>01</span><strong>Установите</strong><small>{% if windows_store %}На Mac откройте скачанный пакет, на Windows запустите скачанный установщик.{% elif windows_release %}На Mac откройте скачанный пакет, на Windows — файл App Installer.{% else %}Откройте скачанный пакет.{% endif %}</small></li>
-              <li><span>02</span><strong>Войдите</strong><small>Используйте аккаунт GRAF.</small></li>
-              <li><span>03</span><strong>Начните запись</strong><small>Ручной старт всегда доступен.</small></li>
+              <li><span>01</span><strong>Установите</strong><small>{% if windows_store %}На Mac откройте скачанный пакет (приложение откроется само), на Windows запустите скачанный установщик Microsoft.{% elif windows_release %}На Mac откройте скачанный пакет, на Windows — файл App Installer.{% else %}Откройте скачанный пакет.{% endif %}</small></li>
+              <li><span>02</span><strong>Войдите</strong><small>7 дней полного доступа включатся автоматически, без привязки карты.</small></li>
+              <li><span>03</span><strong>Проверьте звук и начните запись</strong><small>Короткий мастер настроит разрешения, автозапись и календарь за минуту.</small></li>
             </ol>
-            <div class="first-run">
+            {% if preferred_platform == "windows" %}
+            <div class="first-run" data-first-run-platform="windows">
+              <h3>Что произойдет при первом запуске на Windows</h3>
+              <p>Звук собеседников на Windows готов сразу. При первом запуске мастер проверит только доступ к микрофону и поможет:</p>
+              <ul>
+                <li>убедиться, что ваш голос и собеседники слышны (10-секундная проверка без сохранения файла);</li>
+                <li>включить автозапись звонков и автозапуск при старте Windows;</li>
+                <li>закрепить значок GRAF на панели задач Windows 11, чтобы он не прятался в меню «^».</li>
+              </ul>
+            </div>
+            {% endif %}
+            <div class="first-run" data-first-run-platform="macos">
               <h3>Что произойдет при первом запуске на Mac</h3>
               <p>macOS попросит два разрешения, чтобы GRAF сохранил обе стороны разговора без бота в звонке:</p>
               <ul>
-                <li>запись системного звука — голоса собеседников из звонка;</li>
-                <li>доступ к микрофону — ваш голос.</li>
+                <li>доступ к микрофону — ваш голос;</li>
+                <li>запись экрана и системного звука — голоса собеседников из звонка (сейчас GRAF записывает только звук и не сохраняет видео экрана).</li>
               </ul>
               <p>Если звук слышен только с одной стороны, откройте <a href="/help/na-mac-slyshno-tolko-odnu-storonu">проверку разрешений macOS</a>.</p>
             </div>
+            {% if preferred_platform != "windows" and (windows_store or windows_release) %}
+            <div class="first-run" data-first-run-platform="windows">
+              <h3>Что произойдет при первом запуске на Windows</h3>
+              <p>Звук собеседников на Windows готов сразу — достаточно доступа к микрофону. Мастер поможет проверить звук за 10 секунд, выбрать режим автозаписи и закрепить значок GRAF в трее Windows 11.</p>
+            </div>
+            {% endif %}
           </div>
         </section>
       </main>
     </div>
+    <script>
+      (function () {
+        var box = document.querySelector("[data-download-next-steps]");
+        var title = document.querySelector("[data-download-next-title]");
+        var list = document.querySelector("[data-download-next-list]");
+        if (!box || !title || !list) return;
+        var stepsByPlatform = {
+          macos: [
+            ["01", "Откройте graf.pkg", "Найдите файл в «Загрузках» и пройдите установщик (понадобится пароль Mac)."],
+            ["02", "Дождитесь запуска GRAF", "Приложение откроется само после установки. Войдите в аккаунт — 7 дней полного доступа уже включены."],
+            ["03", "Выдайте 2 разрешения", "Мастер проведет через микрофон и системный звук и проверит запись за 10 секунд."]
+          ],
+          windows: [
+            {% if windows_store %}
+            ["01", "Запустите установщик Microsoft", "Нажмите «Установить» — Windows сама скачает GRAF из Microsoft Store."],
+            {% elif windows_release %}
+            ["01", "Откройте файл App Installer", "Подтвердите установку GRAF для Windows в системном окне."],
+            {% else %}
+            ["01", "Установите GRAF для Windows", "Запустите скачанный установщик."],
+            {% endif %}
+            ["02", "Откройте GRAF и войдите", "7 дней полного доступа включатся автоматически, без привязки карты."],
+            ["03", "Проверьте микрофон и закрепите значок", "Звук собеседников работает сразу; мастер проверит микрофон и подскажет, как закрепить значок в трее Windows 11."]
+          ]
+        };
+        document.querySelectorAll("[data-download-trigger]").forEach(function (link) {
+          link.addEventListener("click", function () {
+            var platform = link.getAttribute("data-download-trigger");
+            var steps = stepsByPlatform[platform];
+            if (!steps) return;
+            title.textContent = platform === "windows" ? "Что сделать после скачивания на Windows" : "Что сделать после скачивания на Mac";
+            list.textContent = "";
+            steps.forEach(function (item) {
+              var li = document.createElement("li");
+              var num = document.createElement("span");
+              num.textContent = item[0];
+              var strong = document.createElement("strong");
+              strong.textContent = item[1];
+              var small = document.createElement("small");
+              small.textContent = item[2];
+              li.appendChild(num);
+              li.appendChild(strong);
+              li.appendChild(small);
+              list.appendChild(li);
+            });
+            box.hidden = false;
+            box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          });
+        });
+      })();
+    </script>
     {% include "public/_analytics.html" %}
   </body>
 </html>
