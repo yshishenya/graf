@@ -12277,3 +12277,116 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   font-size: var(--font-size-helper);
   color: var(--muted);
 }
+
+/* Настройки ИИ-агентов (MCP) */
+.agent-section-head {
+  margin-bottom: 12px;
+}
+.agent-providers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.agent-provider-row {
+  align-items: flex-start;
+  gap: 16px;
+}
+.agent-provider-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.agent-provider-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.agent-provider-row__status {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+.agent-provider-row__status.is-error {
+  color: var(--danger-text);
+}
+.agent-provider-row__hint {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+.agent-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.agent-badge--connected,
+.agent-badge--verified {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.agent-badge--installed {
+  background: var(--surface-subtle, rgba(128, 128, 128, 0.1));
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.agent-badge--unverified {
+  background: var(--warning-surface);
+  color: var(--amber);
+  border: 1px solid var(--warning-border);
+}
+.agent-command-block,
+.agent-copy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.agent-command-code {
+  flex: 1 1 240px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle, rgba(128, 128, 128, 0.08));
+  font-size: 12px;
+  overflow-x: auto;
+  word-break: break-all;
+}
+.agent-copy-row > input {
+  flex: 1 1 240px;
+}
+.agent-copy-btn--inline {
+  margin-left: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.agent-config-snippet {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle, rgba(128, 128, 128, 0.08));
+  font-size: 12px;
+  overflow-x: auto;
+}
+.agent-provider-details {
+  margin-top: 8px;
+}
+.agent-uninstalled-group {
+  margin-top: 14px;
+}
+.agent-help-note,
+.agent-footer-note,
+.agent-consent-local-note {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.agent-consent-workspace {
+  margin: 0 0 12px;
+}

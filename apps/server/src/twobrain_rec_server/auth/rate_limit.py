@@ -34,8 +34,13 @@ AUTH_RATE_LIMITS: dict[str, tuple[int, int]] = {
     "agent_register_ip": (5, 60),
     "agent_tool_connection": (60, 60),
     "agent_authorize_ip": (30, 60),
-    "agent_token_ip": (60, 60),
+    # Облачные ИИ-клиенты (Claude, ChatGPT) обновляют токены с общих исходящих IP,
+    # поэтому общий лимит выше, а перебор отсекает отдельный строгий лимит на ошибки.
+    "agent_token_ip": (300, 60),
+    "agent_token_fail_ip": (30, 60),
     "agent_revoke_ip": (30, 60),
+    "agent_cimd_fetch_ip": (10, 60),
+    "agent_cimd_fetch_host": (30, 60),
 }
 
 
@@ -174,3 +179,44 @@ async def _enforce_auth_rate_limits_in_session(
         bucket.last_attempt_at = resolved_now
     await db.flush()
     return retry_after
+
+
+async def auth_rate_limit_retry_after(
+    *,
+    workspace_id: UUID,
+    action_key: str,
+    raw_scope: str,
+    sessionmaker,
+    scope_secret: str | None = None,
+    now: datetime | None = None,
+) -> int | None:
+    """Check whether a bucket is currently blocked without consuming an attempt."""
+    if not raw_scope or action_key not in AUTH_RATE_LIMITS:
+        return None
+    limit, window_seconds = AUTH_RATE_LIMITS[action_key]
+    resolved_now = now or datetime.now(UTC)
+    scope_hash = _auth_rate_limit_scope_hash(action_key, raw_scope, scope_secret)
+    async with sessionmaker() as rate_db:
+        await apply_tenant_context(rate_db, WorkspaceAuthContext(workspace_id=workspace_id))
+        bucket = await rate_db.scalar(
+            select(AuthRateLimitBucket).where(
+                AuthRateLimitBucket.workspace_id == workspace_id,
+                AuthRateLimitBucket.scope_hash == scope_hash,
+                AuthRateLimitBucket.action_key == action_key,
+            )
+        )
+    if bucket is None:
+        return None
+    window_started_at = bucket.window_started_at
+    if window_started_at.tzinfo is None:
+        window_started_at = window_started_at.replace(tzinfo=UTC)
+    if resolved_now - window_started_at >= timedelta(seconds=window_seconds):
+        return None
+    blocked_until = bucket.blocked_until
+    if blocked_until is not None and blocked_until.tzinfo is None:
+        blocked_until = blocked_until.replace(tzinfo=UTC)
+    if blocked_until is not None and blocked_until > resolved_now:
+        return max(1, math.ceil((blocked_until - resolved_now).total_seconds()))
+    if bucket.attempt_count >= limit:
+        return window_seconds
+    return None

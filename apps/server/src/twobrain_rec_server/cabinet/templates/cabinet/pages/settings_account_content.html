@@ -151,16 +151,6 @@
       {% if session_confirmation and not confirmation.shown %}{{ confirm_session('session-revoke-others' if account_surface.has_other_sessions and session_confirmation.action == account_path ~ '/sessions/revoke-others' else 'account-sessions-title') }}{% endif %}
     </section>
 
-    {% if agents_href %}
-    <section class="settings-section settings-action-row" aria-labelledby="account-agents-title">
-      <div class="settings-action-row__copy">
-        <h2 id="account-agents-title">ИИ-агенты</h2>
-        <p class="muted">Программы, которым вы разрешили читать свои встречи.</p>
-      </div>
-      <a class="button quiet" href="{{ agents_href }}">Открыть</a>
-    </section>
-    {% endif %}
-
     <section class="settings-section settings-action-row" aria-labelledby="account-deletions-title">
       <div class="settings-action-row__copy">
         <h2 id="account-deletions-title">История удалений</h2>

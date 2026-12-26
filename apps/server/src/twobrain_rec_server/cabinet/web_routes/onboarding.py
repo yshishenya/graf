@@ -48,7 +48,7 @@ async def _render_demo_response(
         profile=profile,
         product_analytics_provider=build_request_browser_provider_context(
             request,
-            "meeting_detail",
+            "meeting_result_detail",
             principal=principal,
             tenant_scope=tenant_scope,
             device_class="desktop_webview" if embedded else "web_browser",

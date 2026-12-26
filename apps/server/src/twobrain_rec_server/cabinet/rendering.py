@@ -655,7 +655,6 @@ def render_settings_page(
     provider_unlink_result: str | None = None,
     notification_preferences: object | None = None,
     billing_return_path: str | None = None,
-    agents_href: str | None = None,
 ) -> str:
     billing_return_path = safe_billing_return_path(billing_return_path)
     account_path = "/desktop/settings/account" if embedded else "/settings/account"
@@ -787,7 +786,6 @@ def render_settings_page(
             preferences_result
         ),
         "notification_preferences": notification_preferences or NotificationPreferences(),
-        "agents_href": agents_href,
     }
     return _page_shell(
         titles[resolved_category],

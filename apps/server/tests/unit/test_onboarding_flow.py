@@ -664,3 +664,89 @@ def test_onboarding_quickstart_and_demo_meeting_templates_render_with_trusted_ht
     )
     assert "Пример: Планёрка команды продукта" in demo_html
     assert "/onboarding/demo-audio.wav" in demo_html
+
+
+def test_meeting_list_and_demo_routes_return_200_with_real_meeting_list_response() -> None:
+    """Сквозная проверка маршрутов /meetings, /desktop/meetings, /desktop/meetings/demo и WAV."""
+    from twobrain_rec_server.api.schemas import MeetingFilterState, MeetingListResponse
+    from twobrain_rec_server.auth.context import AuthenticatedPrincipal, TenantScope
+    from twobrain_rec_server.auth.dependencies import get_principal, get_web_owner_tenant_scope
+    from twobrain_rec_server.cabinet import web as cabinet_web
+    from twobrain_rec_server.cabinet.view_models import (
+        AccountProfileView,
+        CalendarSettingsPreferencesView,
+        CalendarSettingsSurfaceView,
+    )
+    from twobrain_rec_server.cabinet.web_routes import browser as browser_routes
+    from twobrain_rec_server.cabinet.web_routes import desktop as desktop_routes
+    from twobrain_rec_server.cabinet.web_routes import onboarding as onboarding_routes
+    from twobrain_rec_server.cabinet.web_routes.support import get_web_request_db_session
+
+    user_id = uuid4()
+    workspace_id = uuid4()
+    org_id = uuid4()
+    session_id = uuid4()
+    empty_list = MeetingListResponse(
+        items=[],
+        filters=MeetingFilterState(),
+        generated_at=datetime.now(UTC),
+    )
+    profile = AccountProfileView(
+        display_name="Тест Пользователь",
+        primary_email="test@example.com",
+        timezone="UTC",
+        theme="system",
+    )
+    cal_surface = CalendarSettingsSurfaceView(
+        breadcrumb=("Настройки", "Календари"),
+        title="Календари",
+        subtitle="",
+        read_only_boundary_copy="",
+        auto_context_boundary_copy="",
+        boundary_items=(),
+        forbidden_action_labels=(),
+        notices=(),
+        providers=(),
+        sources=(),
+        preferences=CalendarSettingsPreferencesView(),
+    )
+
+    fake_db = _make_async_db(scalar_results=[None] * 20)
+    app = FastAPI()
+    app.include_router(cabinet_web.router)
+    app.state.settings = Settings(public_base_url="https://rec.2brain.pro")
+    app.state.web_csrf_secret = "test-csrf-secret-value-for-route-smoke"
+    app.dependency_overrides[get_web_request_db_session] = lambda: fake_db
+    app.dependency_overrides[get_web_owner_tenant_scope] = lambda: TenantScope(
+        organization_id=org_id,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        device_id=None,
+    )
+    app.dependency_overrides[get_principal] = lambda: AuthenticatedPrincipal(
+        user_id=user_id,
+        organization_id=org_id,
+        workspace_ids=frozenset({workspace_id}),
+        subject=str(user_id),
+        session_id=session_id,
+        auth_via_session=True,
+        session_workspace_id=workspace_id,
+    )
+    client = TestClient(app)
+
+    with (
+        patch.object(desktop_routes, "list_cabinet_meetings", AsyncMock(return_value=empty_list)),
+        patch.object(desktop_routes, "get_account_profile_view", AsyncMock(return_value=profile)),
+        patch.object(desktop_routes, "get_calendar_settings_surface", AsyncMock(return_value=cal_surface)),
+        patch.object(browser_routes, "list_cabinet_meetings", AsyncMock(return_value=empty_list)),
+        patch.object(browser_routes, "get_account_profile_view", AsyncMock(return_value=profile)),
+        patch.object(browser_routes, "get_calendar_settings_surface", AsyncMock(return_value=cal_surface)),
+        patch.object(onboarding_routes, "get_account_profile_view", AsyncMock(return_value=profile)),
+    ):
+        for path in ("/desktop/meetings", "/meetings", "/desktop/meetings/demo", "/meetings/demo"):
+            r = client.get(path)
+            assert r.status_code == 200, f"{path} failed with {r.status_code}"
+            assert "Пример: Планёрка команды продукта" in r.text
+        wav = client.get("/onboarding/demo-audio.wav", headers={"Range": "bytes=0-43"})
+        assert wav.status_code == 206
+        assert wav.content.startswith(b"RIFF")

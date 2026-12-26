@@ -35,6 +35,10 @@ def test_only_read_tools_are_offered(graf) -> None:
     }
     for tool in tools.values():
         assert tool["annotations"]["readOnlyHint"] is True
+        assert tool["annotations"]["destructiveHint"] is False
+        assert tool["annotations"]["idempotentHint"] is True
+        assert tool["annotations"]["openWorldHint"] is False
+        assert tool.get("title")
         assert "workspace_id" not in tool["inputSchema"].get("properties", {})
         assert "user_id" not in tool["inputSchema"].get("properties", {})
 

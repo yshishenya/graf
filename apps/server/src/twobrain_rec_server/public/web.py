@@ -391,6 +391,22 @@ async def public_help(request: Request) -> HTMLResponse:
     )
 
 
+@router.get("/help/mcp", response_class=HTMLResponse, include_in_schema=False)
+async def public_mcp_help(request: Request) -> HTMLResponse:
+    settings = request.app.state.settings
+    base = str(settings.public_base_url or request.base_url).rstrip("/")
+    support_email = settings.billing_support_email or "support@2brain.pro"
+    return public_template_response(
+        request,
+        "public/mcp_help.html",
+        page_title="Подключение ИИ-агентов (MCP) — GRAF",
+        social_description="Как подключить GRAF к Claude, ChatGPT, Codex, Gemini CLI, Cursor, VS Code и Antigravity по протоколу MCP с входом через OAuth.",
+        server_url=f"{base}/mcp",
+        plugin_repo_url=str(settings.agent_access_plugin_repo_url),
+        support_email=support_email,
+    )
+
+
 @router.get(ONE_SIDED_AUDIO_PATH, response_class=HTMLResponse, include_in_schema=False)
 async def public_one_sided_audio_help(request: Request) -> HTMLResponse:
     return public_template_response(

@@ -240,17 +240,62 @@ async def _record_email_login_audit(
     )
 
 
+_EMAIL_LOGIN_PROVIDER = EMAIL_LOGIN_PROVIDER
+_REVIEW_DEMO_STATE_MARKER = "review_demo"
+
+
+def review_demo_code_active(
+    settings,
+    email: str | None,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Return True only when the isolated review demo login code is configured and not expired."""
+    demo_email = getattr(settings, "review_demo_email", None)
+    demo_hash = getattr(settings, "review_demo_code_hash", None)
+    expires_at = getattr(settings, "review_demo_expires_at", None)
+    if not (demo_email and demo_hash and expires_at and email):
+        return False
+    normalized_email = _normalize_email(email)
+    if not normalized_email or normalized_email != demo_email.strip().lower():
+        return False
+    if expires_at.tzinfo is None:
+        return False
+    resolved_now = now or datetime.now(UTC)
+    return resolved_now < expires_at
+
+
+def _verify_review_demo_code(
+    settings,
+    *,
+    email: str,
+    code: str,
+    now: datetime | None = None,
+) -> bool:
+    if not review_demo_code_active(settings, email, now=now):
+        return False
+    expected_hash = (getattr(settings, "review_demo_code_hash", None) or "").strip().lower()
+    if len(expected_hash) != 64:
+        return False
+    normalized_code = _normalize_email_code(code)
+    if not normalized_code:
+        return False
+    actual_hash = hashlib.sha256(normalized_code.encode("utf-8")).hexdigest()
+    return hmac.compare_digest(expected_hash, actual_hash)
+
+
 async def _create_email_login_state(
     db: AsyncSession,
     *,
     workspace_id: UUID,
     next_path: str,
     email: str,
-    code: str,
+    code: str | None,
     ttl_seconds: int,
     provider: str = EMAIL_LOGIN_PROVIDER,
     browser_nonce: str | None = None,
     secret: str | None = None,
+    review_demo: bool = False,
 ) -> AuthCallbackState:
     await apply_tenant_context(db, WorkspaceAuthContext(workspace_id=workspace_id))
     state_nonce = secrets.token_urlsafe(24)
@@ -258,14 +303,21 @@ async def _create_email_login_state(
         raise ValueError("Email authentication requires a server-keyed digest")
     if provider != EMAIL_LINK_PROVIDER and browser_nonce is None:
         raise ValueError("Public email authentication requires browser binding")
-    expected_state = _email_auth_expected_state(
-        secret=secret,
-        provider=provider,
-        state_nonce=state_nonce,
-        email=email,
-        code=code,
-        browser_nonce=browser_nonce or "",
-    )
+    if review_demo:
+        if provider != EMAIL_LOGIN_PROVIDER:
+            raise ValueError("Review demo code is allowed for standard email sign-in only")
+        expected_state = _REVIEW_DEMO_STATE_MARKER
+    else:
+        if code is None:
+            raise ValueError("Email authentication requires a code")
+        expected_state = _email_auth_expected_state(
+            secret=secret,
+            provider=provider,
+            state_nonce=state_nonce,
+            email=email,
+            code=code,
+            browser_nonce=browser_nonce or "",
+        )
     if provider != EMAIL_LINK_PROVIDER:
         expected_state = ".".join(
             (
@@ -414,7 +466,16 @@ async def _consume_email_login_code(
             ),
         )
     )
-    if not browser_binding_valid or not hmac.compare_digest(expected_code_digest, supplied_digest):
+    if expected_code_digest == _REVIEW_DEMO_STATE_MARKER and provider == EMAIL_LOGIN_PROVIDER:
+        code_valid = _verify_review_demo_code(
+            request.app.state.settings,
+            email=email,
+            code=code,
+            now=now,
+        )
+    else:
+        code_valid = hmac.compare_digest(expected_code_digest, supplied_digest)
+    if not browser_binding_valid or not code_valid:
         await apply_tenant_context(db, WorkspaceAuthContext(workspace_id=workspace_id))
         await _record_email_login_audit(
             db,

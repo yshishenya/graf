@@ -61,6 +61,8 @@
     initSettingsConfirmations();
     initBillingCopyControls();
     initOnboarding();
+    initAgentConnectors();
+    initAgentConsentForm();
   };
 
   // Keep meeting-list fencing listeners ahead of feature-specific HTMX listeners.

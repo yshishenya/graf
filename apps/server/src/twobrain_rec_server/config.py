@@ -1,6 +1,7 @@
 import ipaddress
 import os
 import re
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -46,6 +47,15 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     web_runtime_enabled: bool = True
     agent_access_enabled: bool = False
+    # Ограничения на одновременные вызовы MCP-инструментов (делят пул БД с веб-кабинетом).
+    agent_access_calls_at_once: PositiveInt = Field(default=8, le=64)
+    agent_access_calls_per_user: PositiveInt = Field(default=4, le=32)
+    # Ссылки на официальные каталоги (заполняются после одобрения заявок) и репозиторий плагина.
+    agent_access_claude_directory_url: AnyUrl | None = None
+    agent_access_chatgpt_directory_url: AnyUrl | None = None
+    agent_access_plugin_repo_url: AnyUrl = Field(
+        default="https://github.com/yshishenya/graf-mcp-plugin"
+    )
     calendar_allow_uncertified_yandex: bool = False
 
     database_url: str = (
@@ -98,6 +108,12 @@ class Settings(BaseSettings):
     email_login_delivery_enabled: bool = False
     local_http_auth_cookie_enabled: bool = False
     local_email_login_code: str | None = None
+    # Временный фиксированный 6-значный код только для одного изолированного демо-аккаунта
+    # модераторов каталогов (Anthropic / OpenAI / Store). По умолчанию выключен;
+    # без срока действия или после истечения review_demo_expires_at не работает.
+    review_demo_email: str | None = None
+    review_demo_code_hash: str | None = None
+    review_demo_expires_at: datetime | None = None
     email_login_from_address: str | None = None
     email_login_from_name: str = "GRAF"
     postal_api_url: AnyUrl | None = None
@@ -1062,6 +1078,39 @@ class Settings(BaseSettings):
             raise ValueError(
                 "production smoke identity/device must not reuse local development seed identifiers"
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_review_demo_settings(self) -> "Settings":
+        fields = (self.review_demo_email, self.review_demo_code_hash, self.review_demo_expires_at)
+        if not any(fields):
+            return self
+        if not all(fields):
+            raise ValueError(
+                "review_demo_email, review_demo_code_hash, and review_demo_expires_at must all be set together"
+            )
+        email = (self.review_demo_email or "").strip().lower()
+        local_part, sep, domain_part = email.partition("@")
+        if (
+            not sep
+            or "@" in domain_part
+            or not local_part
+            or "." not in domain_part
+            or any(ch.isspace() for ch in email)
+            or len(email) > 240
+        ):
+            raise ValueError("review_demo_email must be a valid email address")
+        code_hash = (self.review_demo_code_hash or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", code_hash):
+            raise ValueError("review_demo_code_hash must be a 64-character hex SHA-256 digest")
+        expires_at = self.review_demo_expires_at
+        if expires_at is None or expires_at.tzinfo is None:
+            raise ValueError("review_demo_expires_at must be timezone-aware (UTC)")
+        # Жёсткий верхний предел 14 дней, чтобы временный демо-код нельзя было задать «навсегда».
+        if expires_at - datetime.now(UTC) > timedelta(days=14, minutes=5):
+            raise ValueError("review_demo_expires_at must not exceed 14 days from startup")
+        self.review_demo_email = email
+        self.review_demo_code_hash = code_hash
         return self
 
     def product_analytics_local_only_configuration_valid(self) -> bool:

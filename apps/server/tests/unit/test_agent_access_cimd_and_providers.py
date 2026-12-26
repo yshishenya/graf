@@ -1,0 +1,245 @@
+"""Unit tests for CIMD SSRF guards, extensible provider registry, demo review code and CLI errors."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import pytest
+
+from twobrain_rec_server.agent_access.cimd import (
+    MAX_CACHE_TTL_SECONDS,
+    MIN_CACHE_TTL_SECONDS,
+    is_public_ip,
+    parse_cimd_url,
+    validate_cimd_payload,
+)
+from twobrain_rec_server.agent_access.oauth import redirect_uri_allowed
+from twobrain_rec_server.agent_access.providers import (
+    build_agent_providers,
+    build_cursor_deeplink,
+    build_vscode_deeplink,
+    known_verified_host_label,
+    match_connection_provider_id,
+)
+from twobrain_rec_server.cabinet.web_routes.auth_email_flow import (
+    _verify_review_demo_code,
+    review_demo_code_active,
+)
+from twobrain_rec_server.cli import agent_access as agent_cli
+from twobrain_rec_server.config import Settings
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://claude.ai/oauth/client.json",
+        "https://claude.ai",
+        "https://claude.ai/",
+        "https://claude.ai/a/../b.json",
+        "https://user@claude.ai/client.json",
+        "https://claude.ai/client.json#frag",
+        "https://127.0.0.1/client.json",
+        "https://[::1]/client.json",
+        "https://localhost/client.json",
+        "https://intranet.internal/client.json",
+        "https://printer.local/client.json",
+        "https://claude.ai:8443/client.json",
+    ],
+)
+def test_parse_cimd_url_rejects_unsafe_or_nonconforming_urls(bad_url: str) -> None:
+    assert parse_cimd_url(bad_url) is None
+
+
+def test_parse_cimd_url_accepts_standard_https_metadata_url() -> None:
+    parsed = parse_cimd_url("https://Claude.AI/oauth/client-metadata.json")
+    assert parsed is not None
+    assert parsed.ascii_host == "claude.ai"
+    assert parsed.target_path == "/oauth/client-metadata.json"
+
+
+@pytest.mark.parametrize(
+    ("ip", "expected"),
+    [
+        ("127.0.0.1", False),
+        ("10.0.0.1", False),
+        ("172.16.5.1", False),
+        ("192.168.1.10", False),
+        ("169.254.169.254", False),
+        ("100.64.0.1", False),
+        ("0.0.0.0", False),
+        ("::1", False),
+        ("fc00::1", False),
+        ("fe80::1", False),
+        ("::ffff:127.0.0.1", False),
+        ("::ffff:10.0.0.5", False),
+        ("1.1.1.1", True),
+        ("8.8.8.8", True),
+        ("2606:4700:4700::1111", True),
+    ],
+)
+def test_is_public_ip_blocks_private_loopback_cgnat_and_mapped_ipv4(
+    ip: str, expected: bool
+) -> None:
+    assert is_public_ip(ip) is expected
+
+
+def test_validate_cimd_payload_enforces_exact_id_public_auth_and_cache_clamp() -> None:
+    parsed = parse_cimd_url("https://claude.ai/oauth/client.json")
+    assert parsed is not None
+    now = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
+
+    ok = validate_cimd_payload(
+        parsed_url=parsed,
+        payload={
+            "client_id": "https://claude.ai/oauth/client.json",
+            "client_name": "Claude",
+            "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
+            "token_endpoint_auth_method": "none",
+        },
+        redirect_uri_allowed=redirect_uri_allowed,
+        cache_control="public, max-age=999999",
+        now=now,
+    )
+    assert ok is not None
+    assert ok.verified_host == "claude.ai"
+    assert ok.expires_at == now + timedelta(seconds=MAX_CACHE_TTL_SECONDS)
+
+    no_store = validate_cimd_payload(
+        parsed_url=parsed,
+        payload={
+            "client_id": "https://claude.ai/oauth/client.json",
+            "redirect_uris": ["http://127.0.0.1:8765/cb"],
+        },
+        redirect_uri_allowed=redirect_uri_allowed,
+        cache_control="no-store",
+        now=now,
+    )
+    assert no_store is not None
+    assert no_store.client_name == "claude.ai"
+    assert no_store.expires_at == now + timedelta(seconds=MIN_CACHE_TTL_SECONDS)
+
+    for bad in (
+        {"client_id": "https://other.example/client.json", "redirect_uris": ["https://claude.ai/cb"]},
+        {
+            "client_id": parsed.url,
+            "redirect_uris": ["https://claude.ai/cb"],
+            "token_endpoint_auth_method": "client_secret_post",
+        },
+        {"client_id": parsed.url, "redirect_uris": ["http://evil.example/cb"]},
+        {"client_id": parsed.url, "redirect_uris": []},
+        {"client_id": parsed.url, "redirect_uris": ["https://claude.ai/cb"], "client_name": "Bad\u202ename"},
+    ):
+        assert (
+            validate_cimd_payload(
+                parsed_url=parsed,
+                payload=bad,
+                redirect_uri_allowed=redirect_uri_allowed,
+                now=now,
+            )
+            is None
+        )
+
+
+def test_provider_registry_builds_exact_cursor_and_vscode_deeplinks() -> None:
+    server_url = "https://rec.2brain.pro/mcp"
+    providers = build_agent_providers(server_url)
+    assert [p.id for p in providers] == [
+        "claude_web",
+        "chatgpt_web",
+        "claude_code",
+        "codex",
+        "cursor",
+        "vscode",
+        "gemini_cli",
+        "antigravity",
+    ]
+
+    cursor_link = build_cursor_deeplink(server_url)
+    parsed_cursor = urlsplit(cursor_link)
+    assert parsed_cursor.scheme == "cursor"
+    params = parse_qs(parsed_cursor.query)
+    assert params["name"] == ["graf"]
+    decoded_cursor = json.loads(base64.b64decode(params["config"][0]).decode("utf-8"))
+    # По документации Cursor — внутренний объект сервера без обёртки mcpServers.
+    assert decoded_cursor == {"url": server_url}
+
+    vscode_link = build_vscode_deeplink(server_url)
+    assert vscode_link.startswith("vscode:mcp/install?")
+    decoded_vscode = json.loads(unquote(vscode_link.split("?", 1)[1]))
+    assert decoded_vscode == {"name": "graf", "type": "http", "url": server_url}
+
+    antigravity = next(p for p in providers if p.id == "antigravity")
+    assert antigravity.config_path == "~/.gemini/config/mcp_config.json"
+    assert json.loads(antigravity.config_snippet or "") == {"mcpServers": {"graf": {"url": server_url}}}
+
+    assert known_verified_host_label("claude.ai") == "Claude"
+    assert known_verified_host_label("auth.openai.com") == "OpenAI"
+    assert known_verified_host_label("unknown.example") is None
+    assert match_connection_provider_id(client_name="Claude Code", verified_host="claude.ai", providers=providers) == "claude_code"
+    assert match_connection_provider_id(client_name="Codex", verified_host="chatgpt.com", providers=providers) == "codex"
+    assert match_connection_provider_id(client_name="Custom", verified_host="claude.ai", providers=providers) == "claude_web"
+    # Foreign CIMD domain spoofing "Claude" must NEVER hijack the official Claude card.
+    assert match_connection_provider_id(client_name="Claude", verified_host="evil.example", providers=providers) is None
+    # DCR client without verified_host falls back to best-effort name match.
+    assert match_connection_provider_id(client_name="Claude Code", verified_host=None, providers=providers) == "claude_code"
+
+
+def test_review_demo_settings_validation_and_expiry() -> None:
+    code_hash = hashlib.sha256(b"482916").hexdigest()
+    now = datetime.now(UTC)
+
+    with pytest.raises(ValueError, match="must all be set together"):
+        Settings(review_demo_email="review@2brain.pro")
+
+    with pytest.raises(ValueError, match="must not exceed 14 days"):
+        Settings(
+            review_demo_email="review@2brain.pro",
+            review_demo_code_hash=code_hash,
+            review_demo_expires_at=now + timedelta(days=30),
+        )
+
+    valid = Settings(
+        review_demo_email="Review@2brain.pro",
+        review_demo_code_hash=code_hash,
+        review_demo_expires_at=now + timedelta(days=7),
+    )
+    assert review_demo_code_active(valid, "review@2brain.pro", now=now) is True
+    assert review_demo_code_active(valid, "other@2brain.pro", now=now) is False
+    assert _verify_review_demo_code(valid, email="review@2brain.pro", code="482916", now=now) is True
+    assert _verify_review_demo_code(valid, email="review@2brain.pro", code=" 482-916 ", now=now) is True
+    assert _verify_review_demo_code(valid, email="review@2brain.pro", code="000000", now=now) is False
+    assert review_demo_code_active(valid, "review@2brain.pro", now=now + timedelta(days=8)) is False
+
+
+def test_cleanup_cli_emits_only_safe_error_class(monkeypatch, capsys) -> None:
+    async def boom(_cmd: str):
+        raise RuntimeError("secret postgres connection string leak")
+
+    monkeypatch.setattr(agent_cli, "_run", boom)
+    monkeypatch.setattr("sys.argv", ["agent_access", "cleanup"])
+    with pytest.raises(SystemExit) as exc:
+        agent_cli.main()
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert "secret postgres" not in captured.err
+    assert json.loads(captured.err) == {"error": "RuntimeError"}
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        r"https://claude.ai\evil/client.json",
+        "https://0177.0.0.1/client.json",
+        "https://127.1/client.json",
+        "https://claude.ai/a/%2e%2e/b",
+        "https://claude.ai//client.json",
+    ],
+)
+def test_parse_cimd_url_rejects_backslash_obfuscated_ip_and_encoded_dot_segments(
+    bad_url: str,
+) -> None:
+    assert parse_cimd_url(bad_url) is None

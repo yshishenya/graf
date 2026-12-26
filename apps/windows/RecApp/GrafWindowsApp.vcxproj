@@ -166,6 +166,8 @@
     <ClCompile Include="Shell\WindowsOnboardingState.cpp" />
     <ClCompile Include="Shell\WindowsPermissionCompanion.cpp" />
     <ClCompile Include="Shell\WindowsAppUpdateController.cpp" />
+    <ClInclude Include="Web\AgentConnectorsService.h" />
+    <ClCompile Include="Web\AgentConnectorsService.cpp" />
     <ClCompile Include="Web\WebView2Host.cpp" />
     <ClCompile Include="Web\WorkspaceZoom.cpp" />
     <ClCompile Include="Web\RecordingDeletionBridge.cpp" />

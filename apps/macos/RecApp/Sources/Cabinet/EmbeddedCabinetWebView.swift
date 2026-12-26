@@ -1550,6 +1550,11 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             name: EmbeddedCabinetHotkeySettingsBridge.handlerName
         )
         configuration.userContentController.addScriptMessageHandler(
+            context.coordinator.agentConnectorsBridge,
+            contentWorld: .page,
+            name: EmbeddedCabinetAgentConnectorsBridge.handlerName
+        )
+        configuration.userContentController.addScriptMessageHandler(
             context.coordinator.notificationSettingsBridge, contentWorld: .page,
             name: EmbeddedCabinetNotificationSettingsBridge.handlerName
         )
@@ -1685,6 +1690,9 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             forName: EmbeddedCabinetHotkeySettingsBridge.handlerName, contentWorld: .page
         )
         container.webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: EmbeddedCabinetAgentConnectorsBridge.handlerName, contentWorld: .page
+        )
+        container.webView.configuration.userContentController.removeScriptMessageHandler(
             forName: EmbeddedCabinetNotificationSettingsBridge.handlerName, contentWorld: .page
         )
         container.webView.configuration.userContentController.removeScriptMessageHandler(
@@ -1716,6 +1724,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         let calendarJoinBridge = EmbeddedCabinetCalendarJoinBridge()
         let recordingSettingsBridge: EmbeddedCabinetRecordingSettingsBridge
         let hotkeySettingsBridge: EmbeddedCabinetHotkeySettingsBridge
+        let agentConnectorsBridge: EmbeddedCabinetAgentConnectorsBridge
         let notificationSettingsBridge: EmbeddedCabinetNotificationSettingsBridge
         let resultVisibilityBridge: EmbeddedCabinetResultVisibilityBridge
         let onboardingBridge: EmbeddedCabinetOnboardingBridge
@@ -1770,6 +1779,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             self.routePolicy = routePolicy
             recordingSettingsBridge = EmbeddedCabinetRecordingSettingsBridge(routePolicy: routePolicy)
             hotkeySettingsBridge = EmbeddedCabinetHotkeySettingsBridge(routePolicy: routePolicy)
+            agentConnectorsBridge = EmbeddedCabinetAgentConnectorsBridge(routePolicy: routePolicy)
             self.notificationPresenter = notificationPresenter
             notificationSettingsBridge = EmbeddedCabinetNotificationSettingsBridge(routePolicy: routePolicy, presenter: notificationPresenter)
             resultVisibilityBridge = EmbeddedCabinetResultVisibilityBridge(routePolicy: routePolicy)
@@ -1981,6 +1991,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             calendarJoinBridge.invalidate()
             recordingSettingsBridge.invalidate()
             hotkeySettingsBridge.invalidate()
+            agentConnectorsBridge.invalidate()
             notificationSettingsBridge.invalidate()
             resultVisibilityBridge.invalidate()
             onboardingBridge.invalidate()
@@ -2642,6 +2653,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             applyLocalRecordingRows(to: webView)
             recordingSettingsBridge.activate(webView)
             hotkeySettingsBridge.activate(webView)
+            agentConnectorsBridge.activate(webView)
             logNavigationEvent(
                 "cabinet_navigation_finished",
                 detail: "state=\(finishedState.rawValue) \(urlLogDetail(url))"
@@ -2802,6 +2814,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             calendarJoinBridge.invalidate()
             recordingSettingsBridge.invalidate()
             hotkeySettingsBridge.invalidate()
+            agentConnectorsBridge.invalidate()
             notificationSettingsBridge.invalidate()
             resultVisibilityBridge.invalidate()
             userTimeDocumentRevision &+= 1
@@ -2821,6 +2834,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             calendarJoinBridge.invalidate()
             recordingSettingsBridge.invalidate()
             hotkeySettingsBridge.invalidate()
+            agentConnectorsBridge.invalidate()
             notificationSettingsBridge.invalidate()
             resultVisibilityBridge.invalidate()
             paymentNavigation = paymentNavigation.stopped()
@@ -2851,6 +2865,7 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
             if restoresFinishedDocument, let url = webView.url {
                 recordingSettingsBridge.activate(webView)
                 hotkeySettingsBridge.activate(webView)
+                agentConnectorsBridge.activate(webView)
                 synchronizeUserTime(from: webView, url: url, after: authNavigation)
             }
             if nextState == .expiredSession || nextState == .workspaceReselectionRequired {
