@@ -164,7 +164,10 @@ def test_provider_registry_builds_exact_cursor_and_vscode_deeplinks() -> None:
     gemini_cli = next(p for p in providers if p.id == "gemini_cli")
     assert claude_code.plugin_command == "claude plugin marketplace add https://github.com/yshishenya/graf-mcp-plugin"
     assert codex.plugin_command is None
-    assert gemini_cli.plugin_command is None
+    assert (
+        gemini_cli.plugin_command
+        == "gemini extensions install https://github.com/yshishenya/graf-gemini-extension"
+    )
 
     cursor_link = build_cursor_deeplink(server_url)
     parsed_cursor = urlsplit(cursor_link)

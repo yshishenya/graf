@@ -181,6 +181,7 @@ def build_agent_providers(
             command=f"gemini mcp add --scope user --transport http graf {server_url}",
             followup_command="/mcp auth graf",
             followup_hint="После добавления откройте Gemini CLI и выполните команду входа:",
+            plugin_command="gemini extensions install https://github.com/yshishenya/graf-gemini-extension",
             name_markers=("gemini",),
         ),
         AgentProviderCard(
