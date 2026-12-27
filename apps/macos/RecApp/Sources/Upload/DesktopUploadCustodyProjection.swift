@@ -611,16 +611,20 @@ public struct DesktopUploadCustodySummary: Equatable, Sendable {
         case .productAutomatic:
             return "GRAF"
         case .meetingOwner:
-            return "Владелец встречи"
+            return GrafL10n.tr("custody.owner.meetingOwner")
         case .workspaceAdmin:
-            return "Администратор"
+            return GrafL10n.tr("custody.owner.workspaceAdmin")
         case .policyLifecycle:
-            return "Политика хранения"
+            return GrafL10n.tr("custody.owner.policyLifecycle")
         }
     }
 
     public var accessibilityLabel: String {
-        "Доверие записи: \(title). \(detail). Ответственный: \(ownerLabel)."
+        GrafL10n.format("custody.a11y", [
+            "title": title,
+            "detail": detail,
+            "owner": ownerLabel,
+        ])
     }
 
     public static func summary(
@@ -782,25 +786,25 @@ public enum DesktopUploadCustodyCopy {
     public static func title(copyKey: String, count: Int) -> String {
         switch copyKey {
         case "custody.uploading":
-            return count > 1 ? "Отправляем записи" : "Отправляем запись"
+            return count > 1 ? GrafL10n.tr("custody.title.uploadingMany") : GrafL10n.tr("custody.title.uploadingOne")
         case "custody.saved_will_send", "custody.saving_local":
-            return count > 1 ? "Записи сохранены" : "Запись сохранена"
+            return count > 1 ? GrafL10n.tr("custody.title.savedMany") : GrafL10n.tr("custody.title.savedOne")
         case "custody.needs_sign_in":
-            return "Нужен вход"
+            return GrafL10n.tr("custody.title.needsSignIn")
         case "custody.needs_workspace":
-            return "Нужно выбрать рабочее пространство"
+            return GrafL10n.tr("custody.title.needsWorkspace")
         case "custody.needs_admin":
-            return "Нужен администратор"
+            return GrafL10n.tr("custody.title.needsAdmin")
         case "custody.cannot_send":
-            return "Не можем отправить запись"
+            return GrafL10n.tr("custody.title.cannotSend")
         case "custody.retention_warning":
-            return "Срок хранения скоро закончится"
+            return GrafL10n.tr("custody.title.retentionWarning")
         case "custody.terminal_undelivered":
-            return "Запись не отправлена"
+            return GrafL10n.tr("custody.title.terminalUndelivered")
         case "custody.known_by_server":
-            return "Запись на сервере"
+            return GrafL10n.tr("custody.title.knownByServer")
         default:
-            return "Нужна проверка"
+            return GrafL10n.tr("custody.title.default")
         }
     }
 
@@ -808,29 +812,31 @@ public enum DesktopUploadCustodyCopy {
         switch copyKey {
         case "custody.uploading":
             return count > 1
-                ? "В очереди на отправку: \(RussianPlural.recordings(count)). Локальные копии сохранены на этом Mac."
-                : "Локальная копия сохранена на этом Mac."
+                ? GrafL10n.format("custody.detail.uploadingMany", ["count": RussianPlural.recordings(count)])
+                : GrafL10n.tr("custody.detail.savedOnMac")
         case "custody.saved_will_send", "custody.saving_local":
-            return "Отправим автоматически, когда сервер будет доступен."
+            return GrafL10n.tr("custody.detail.savedWillSend")
         case "custody.needs_sign_in":
-            return "Войдите, чтобы продолжить отправку. Локальные копии сохранены."
+            return GrafL10n.tr("custody.detail.needsSignIn")
         case "custody.needs_workspace":
-            return "Выберите, куда отправить записи. Локальные копии сохранены."
+            return GrafL10n.tr("custody.detail.needsWorkspace")
         case "custody.needs_admin":
-            return "Проверьте доступ к рабочему пространству или обратитесь к администратору."
+            return GrafL10n.tr("custody.detail.needsAdmin")
         case "custody.cannot_send":
-            return "Локальная копия сохранена на этом Mac. Проверьте подключение и попробуйте позже."
+            return GrafL10n.tr("custody.detail.cannotSend")
         case "custody.retention_warning":
             if let deadline {
-                return "Локальная копия сохранена до \(UserTime.format(deadline, showZone: true, timeZone: timeZone)) по политике хранения."
+                return GrafL10n.format("custody.detail.retentionDeadline", [
+                    "deadline": UserTime.format(deadline, showZone: true, timeZone: timeZone),
+                ])
             }
-            return "Локальная копия сохранена до срока политики хранения."
+            return GrafL10n.tr("custody.detail.retentionGeneric")
         case "custody.terminal_undelivered":
-            return "Автоматическая отправка не выполнится. Локальная копия сохранена на этом Mac."
+            return GrafL10n.tr("custody.detail.terminalUndelivered")
         case "custody.known_by_server":
-            return "Серверный список показывает актуальное состояние."
+            return GrafL10n.tr("custody.detail.knownByServer")
         default:
-            return "Локальная копия сохранена на этом Mac."
+            return GrafL10n.tr("custody.detail.savedOnMac")
         }
     }
 

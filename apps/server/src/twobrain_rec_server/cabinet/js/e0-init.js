@@ -75,10 +75,10 @@
     return document.querySelector("[data-share-dialog-open][data-share-request-pending='true']");
   };
   const shareRequestErrorMessage = (status) => {
-    if (status === 401 || status === 403) return "Сессия страницы устарела. Обновите страницу и войдите снова.";
-    if (status === 404) return "Встреча или доступ к ней больше недоступны.";
-    if (status === 429) return "Слишком много запросов. Попробуйте открыть окно позже.";
-    return "Не удалось открыть окно «Поделиться». Проверьте соединение и попробуйте еще раз.";
+    if (status === 401 || status === 403) return tr("detail.share_session_expired", "Сессия страницы устарела. Обновите страницу и войдите снова.");
+    if (status === 404) return tr("detail.share_unavailable", "Встреча или доступ к ней больше недоступны.");
+    if (status === 429) return tr("detail.share_rate_limited", "Слишком много запросов. Попробуйте открыть окно позже.");
+    return tr("detail.share_dialog_failed", "Не удалось открыть окно «Поделиться». Проверьте соединение и попробуйте еще раз.");
   };
   const resetShareRequestSource = (source) => {
     source.removeAttribute("aria-busy");
@@ -98,7 +98,7 @@
     message.textContent = shareRequestErrorMessage(status);
     const retry = document.createElement("button");
     retry.type = "button";
-    retry.textContent = "Повторить";
+    retry.textContent = tr("common.retry", "Повторить");
     retry.addEventListener("click", () => source.click());
     shell.append(message, retry);
     host.append(shell);

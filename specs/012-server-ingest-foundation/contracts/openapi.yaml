@@ -1441,8 +1441,14 @@ paths:
                 archive_audio:
                   type: boolean
                   default: true
-                  description: Keep playback audio in the server archive; false keeps
-                    it transient only.
+                  description: Keep playback audio in the server archive; false keeps it transient only.
+                language:
+                  anyOf:
+                  - type: string
+                    maxLength: 64
+                  - type: 'null'
+                  title: Transcription Language
+                  description: Optional transcription language code or subset (e.g. 'ru-en', 'ru', 'en', 'auto', 'ru-kk').
               required:
               - file
               - duration_seconds
@@ -1730,8 +1736,7 @@ paths:
                   anyOf:
                   - type: string
                   - type: integer
-                title: Response Get Notification Context Api V1 Desktop Notification
-                  Context Get
+                title: Response Get Notification Context Api V1 Desktop Notification Context Get
         '400':
           description: Bad request
           content:
@@ -2677,8 +2682,7 @@ paths:
                 anyOf:
                 - $ref: '#/components/schemas/DeletionRequestResponse'
                 - $ref: '#/components/schemas/OriginCancellationReceipt'
-                title: Response Cancel Desktop Recording Api V1 Desktop Recordings  Local
-                  Recording Id  Deletion Requests Post
+                title: Response Cancel Desktop Recording Api V1 Desktop Recordings  Local Recording Id  Deletion Requests Post
         '400':
           description: Bad request
           content:
@@ -2789,8 +2793,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/RecordingLifecycleEntry'
-                title: Response Recording Lifecycle Lookup Route Api V1 Desktop Recordings
-                  Lifecycle Post
+                title: Response Recording Lifecycle Lookup Route Api V1 Desktop Recordings Lifecycle Post
         '400':
           description: Bad request
           content:
@@ -3203,8 +3206,7 @@ paths:
       tags:
       - processing
       summary: Start New Processing Attempt
-      description: Create and dispatch one fresh attempt after a confirmed terminal
-        failure.
+      description: Create and dispatch one fresh attempt after a confirmed terminal failure.
       operationId: start_new_processing_attempt_api_v1_meetings__meeting_id__processing_attempt_post
       parameters:
       - name: meeting_id
@@ -3400,8 +3402,7 @@ paths:
               schema:
                 additionalProperties: true
                 type: object
-                title: Response Product Analytics Reports Api V1 Product Analytics
-                  Reports Get
+                title: Response Product Analytics Reports Api V1 Product Analytics Reports Get
         '400':
           description: Bad request
           content:
@@ -3434,8 +3435,7 @@ paths:
               schema:
                 additionalProperties: true
                 type: object
-                title: Response Product Analytics Catalog Api V1 Product Analytics
-                  Catalog Get
+                title: Response Product Analytics Catalog Api V1 Product Analytics Catalog Get
         '400':
           description: Bad request
           content:
@@ -3468,8 +3468,7 @@ paths:
               schema:
                 additionalProperties: true
                 type: object
-                title: Response Product Analytics Telemetry Gate Disclosure Api V1
-                  Product Analytics Telemetry Gate Disclosure Get
+                title: Response Product Analytics Telemetry Gate Disclosure Api V1 Product Analytics Telemetry Gate Disclosure Get
         '400':
           description: Bad request
           content:
@@ -3510,8 +3509,7 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
-                title: Response Product Analytics Telemetry Gate Access Api V1 Product
-                  Analytics Telemetry Gate Access Get
+                title: Response Product Analytics Telemetry Gate Access Api V1 Product Analytics Telemetry Gate Access Get
         '400':
           description: Bad request
           content:
@@ -3575,8 +3573,7 @@ paths:
               schema:
                 additionalProperties: true
                 type: object
-                title: Response Product Analytics Events Api V1 Product Analytics
-                  Events Post
+                title: Response Product Analytics Events Api V1 Product Analytics Events Post
         '400':
           description: Bad request
           content:
@@ -3615,8 +3612,7 @@ paths:
               schema:
                 additionalProperties: true
                 type: object
-                title: Response Product Analytics Posthog Web Capture Api V1 Product
-                  Analytics Posthog Web Capture Post
+                title: Response Product Analytics Posthog Web Capture Api V1 Product Analytics Posthog Web Capture Post
         '400':
           description: Bad request
           content:
@@ -3680,8 +3676,7 @@ paths:
               schema:
                 additionalProperties: true
                 type: object
-                title: Response Product Analytics Posthog Desktop Capture Api V1 Product
-                  Analytics Posthog Desktop Capture Post
+                title: Response Product Analytics Posthog Desktop Capture Api V1 Product Analytics Posthog Desktop Capture Post
         '400':
           description: Bad request
           content:
@@ -6810,8 +6805,14 @@ paths:
                 archive_audio:
                   type: boolean
                   default: true
-                  description: Keep playback audio in the server archive; false keeps
-                    it transient only.
+                  description: Keep playback audio in the server archive; false keeps it transient only.
+                language:
+                  anyOf:
+                  - type: string
+                    maxLength: 64
+                  - type: 'null'
+                  title: Transcription Language
+                  description: Optional transcription language code or subset (e.g. 'ru-en', 'ru', 'en', 'auto', 'ru-kk').
               required:
               - file
               - duration_seconds
@@ -12943,8 +12944,7 @@ paths:
       - cabinet-web
       - cabinet-web
       summary: Resume Public Meeting
-      description: A sealed short-lived first-party return route, never a login query
-        secret.
+      description: A sealed short-lived first-party return route, never a login query secret.
       operationId: resume_public_meeting_shared_meeting_continue_get
       responses:
         '200':
@@ -13462,6 +13462,559 @@ paths:
           - type: string
           - type: 'null'
           title: X-Device-Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/meetings/{meeting_id}/summary-sharing/attendees:
+    get:
+      tags:
+      - summary-sharing
+      summary: Meeting Attendees
+      operationId: meeting_attendees_api_v1_cabinet_meetings__meeting_id__summary_sharing_attendees_get
+      parameters:
+      - name: meeting_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Meeting Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/meetings/{meeting_id}/summary-sharing/send-all:
+    post:
+      tags:
+      - summary-sharing
+      summary: Send All Attendees
+      operationId: send_all_attendees_api_v1_cabinet_meetings__meeting_id__summary_sharing_send_all_post
+      parameters:
+      - name: meeting_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Meeting Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendAllRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/meetings/{meeting_id}/summary-sharing/suppress-auto:
+    post:
+      tags:
+      - summary-sharing
+      summary: Suppress Meeting Autosend
+      operationId: suppress_meeting_autosend_api_v1_cabinet_meetings__meeting_id__summary_sharing_suppress_auto_post
+      parameters:
+      - name: meeting_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Meeting Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/shared-with-me/{grant_id}/hide:
+    post:
+      tags:
+      - summary-sharing
+      summary: Hide Shared With Me
+      operationId: hide_shared_with_me_api_v1_cabinet_shared_with_me__grant_id__hide_post
+      parameters:
+      - name: grant_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Grant Id
+      - name: workspace_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Workspace Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/shared-with-me/opt-out-sender:
+    post:
+      tags:
+      - summary-sharing
+      summary: Opt Out Sender Autosend
+      operationId: opt_out_sender_autosend_api_v1_cabinet_shared_with_me_opt_out_sender_post
+      parameters:
+      - name: sender_user_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Sender User Id
+      - name: workspace_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Workspace Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/share-invitations/{share_token}/request-access:
+    post:
+      tags:
+      - summary-sharing
+      summary: Request Access For Mismatched Account
+      operationId: request_access_for_mismatched_account_api_v1_cabinet_share_invitations__share_token__request_access_post
+      parameters:
+      - name: share_token
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Share Token
+      - name: workspace_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Workspace Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/share-invitations/{share_token}/save-summary:
+    post:
+      tags:
+      - summary-sharing
+      summary: Save Summary Invitation To Shared With Me
+      operationId: save_summary_invitation_to_shared_with_me_api_v1_cabinet_share_invitations__share_token__save_summary_post
+      parameters:
+      - name: share_token
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Share Token
+      - name: workspace_id
+        in: query
+        required: true
+        schema:
+          type: string
+          format: uuid
+          title: Workspace Id
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/cabinet/summary-sharing/referral-url:
+    post:
+      tags:
+      - summary-sharing
+      summary: Ensure Summary Copy Referral Url
+      operationId: ensure_summary_copy_referral_url_api_v1_cabinet_summary_sharing_referral_url_post
+      parameters:
+      - name: X-User-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-User-Id
+      - name: X-Organization-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Organization-Id
+      - name: X-Workspace-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Workspace-Id
+      - name: X-Device-Id
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Device-Id
+      - name: X-Client-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Client-Version
       responses:
         '200':
           description: Successful Response
@@ -14967,6 +15520,13 @@ components:
           type: integer
           exclusiveMinimum: 0.0
           title: Duration Seconds
+        language:
+          anyOf:
+          - type: string
+            maxLength: 64
+            pattern: ^[^\x00-\x1f\x7f]+$
+          - type: 'null'
+          title: Language
       additionalProperties: false
       type: object
       required:
@@ -15098,6 +15658,15 @@ components:
             format: uuid
           - type: 'null'
           title: Request Intent Id
+        output_language:
+          anyOf:
+          - type: string
+            enum:
+            - auto
+            - ru
+            - en
+          - type: 'null'
+          title: Output Language
       additionalProperties: false
       type: object
       required:
@@ -15137,6 +15706,7 @@ components:
         output_language:
           type: string
           enum:
+          - auto
           - ru
           - en
           title: Output Language
@@ -15952,6 +16522,15 @@ components:
           maxLength: 200
           minLength: 16
           title: Idempotency Key
+        output_language:
+          anyOf:
+          - type: string
+            enum:
+            - auto
+            - ru
+            - en
+          - type: 'null'
+          title: Output Language
       additionalProperties: false
       type: object
       required:
@@ -18423,7 +19002,6 @@ components:
         label:
           type: string
           title: Label
-          default: Аудио недоступно
         automatic_recovery:
           type: boolean
           title: Automatic Recovery
@@ -18481,7 +19059,6 @@ components:
         label:
           type: string
           title: Label
-          default: Аудио недоступно
         automatic_recovery:
           type: boolean
           title: Automatic Recovery
@@ -18534,7 +19111,6 @@ components:
         policy_label:
           type: string
           title: Policy Label
-          default: Аудио недоступно
         source_mode:
           type: string
           enum:
@@ -18966,6 +19542,18 @@ components:
             minimum: 0.0
           - type: 'null'
           title: Schedule Generation
+        media_revision_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: Media Revision Id
+        attempt_ordinal:
+          anyOf:
+          - type: integer
+            minimum: 1.0
+          - type: 'null'
+          title: Attempt Ordinal
       additionalProperties: false
       type: object
       title: ProcessingCheckRequest
@@ -19710,6 +20298,15 @@ components:
           type: object
           maxProperties: 16
           title: Generation Options
+        output_language:
+          anyOf:
+          - type: string
+            enum:
+            - auto
+            - ru
+            - en
+          - type: 'null'
+          title: Output Language
       additionalProperties: false
       type: object
       required:
@@ -20007,7 +20604,6 @@ components:
         display_label:
           type: string
           title: Display Label
-          default: Приглашение
       type: object
       required:
       - invitation_id
@@ -20292,7 +20888,6 @@ components:
         talk_time_label:
           type: string
           title: Talk Time Label
-          default: Доля распознанной речи
       type: object
       required:
       - available
@@ -20607,6 +21202,7 @@ components:
         output_language:
           type: string
           enum:
+          - auto
           - ru
           - en
           title: Output Language
@@ -21415,6 +22011,7 @@ components:
         output_language:
           type: string
           enum:
+          - auto
           - ru
           - en
           title: Output Language
@@ -21806,6 +22403,20 @@ components:
           - type: boolean
           - type: 'null'
           title: Paused
+        auto_share_mode:
+          anyOf:
+          - type: string
+            enum:
+            - manual
+            - colleagues_only
+            - all_attendees
+          - type: 'null'
+          title: Auto Share Mode
+        viral_copy_footer_enabled:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Viral Copy Footer Enabled
       additionalProperties: false
       type: object
       required:
@@ -22342,6 +22953,13 @@ components:
           type: integer
           exclusiveMinimum: 0.0
           title: Duration Seconds
+        language:
+          anyOf:
+          - type: string
+            maxLength: 64
+            pattern: ^[^\x00-\x1f\x7f]+$
+          - type: 'null'
+          title: Language
       additionalProperties: false
       type: object
       required:
@@ -22350,3 +22968,29 @@ components:
       - started_at
       - duration_seconds
       title: StrictCalendarMeetingRequest
+    SendAllRequest:
+      properties:
+        template_key:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Template Key
+          default: graf-auto-v1
+        recipients:
+          anyOf:
+          - items:
+              type: string
+            type: array
+            maxItems: 50
+          - type: 'null'
+          title: Recipients
+        idempotency_key:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Idempotency Key
+      additionalProperties: false
+      type: object
+      required:
+      - idempotency_key
+      title: SendAllRequest

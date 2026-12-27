@@ -263,7 +263,7 @@ public struct DesktopCalendarPromptEvent: Codable, Equatable, Identifiable, Send
         guard let candidate = title,
               !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else {
-            return "Без названия"
+            return GrafL10n.tr("common.untitled")
         }
         return candidate
     }
@@ -284,6 +284,7 @@ public struct DesktopCalendarPrompt: Equatable, Identifiable, Sendable {
     public var accessibilityLabel: String
     public var openMeetingURL: URL?
     public var choices: [DesktopCalendarPromptChoice]
+    public var isJoinPending: Bool
 
     public var requiresExplicitCalendarChoice: Bool {
         choices.contains { $0.eventId != nil } &&
@@ -300,7 +301,8 @@ public struct DesktopCalendarPrompt: Equatable, Identifiable, Sendable {
         dismissActionTitle: String = SystemAudioStatusLabels.calendarPromptDismissActionTitle,
         accessibilityLabel: String,
         openMeetingURL: URL? = nil,
-        choices: [DesktopCalendarPromptChoice] = []
+        choices: [DesktopCalendarPromptChoice] = [],
+        isJoinPending: Bool = false
     ) {
         self.id = id
         self.kind = kind
@@ -312,5 +314,6 @@ public struct DesktopCalendarPrompt: Equatable, Identifiable, Sendable {
         self.accessibilityLabel = accessibilityLabel
         self.openMeetingURL = openMeetingURL
         self.choices = choices
+        self.isJoinPending = isJoinPending
     }
 }

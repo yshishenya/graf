@@ -1,4 +1,5 @@
 import Foundation
+import TwoBrainRecShared
 
 public enum DesktopCabinetRouteKind: String, Equatable, Sendable {
     case meetingList
@@ -142,14 +143,14 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
         if let route = publicSharedRoute(for: url) {
             return DesktopCabinetRouteDecision(route: route, decision: .allow,
                 reason: route.kind == .artifactDownload ? .allowedArtifactDownload : .allowedMeetingDetail,
-                userMessage: "Общая встреча")
+                userMessage: GrafL10n.tr("route.sharedMeeting"))
         }
         if let sharedRoute = sharedRoute(for: url, components: components) {
             return DesktopCabinetRouteDecision(
                 route: sharedRoute,
                 decision: .allow,
                 reason: sharedRoute.kind == .meetingDetail ? .allowedMeetingDetail : .allowedArtifactDownload,
-                userMessage: "Общая встреча"
+                userMessage: GrafL10n.tr("route.sharedMeeting")
             )
         }
         if isLoginRoute(components) {
@@ -158,6 +159,14 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
                 decision: .allow,
                 reason: .allowedAuthLogin,
                 userMessage: "Login"
+            )
+        }
+        if components == ["locale"] {
+            return DesktopCabinetRouteDecision(
+                route: DesktopCabinetRoute(path: path, kind: .authLogin),
+                decision: .allow,
+                reason: .allowedAuthLogin,
+                userMessage: "Language"
             )
         }
         if isSignupRoute(components) {
@@ -181,13 +190,13 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
            (components.count == 5 && Array(components.prefix(3)) == ["api", "v1", "notifications"] && UUID(uuidString: components[3]) != nil && components[4] == "read") {
             return DesktopCabinetRouteDecision(
                 route: DesktopCabinetRoute(path: path, kind: .meetingList),
-                decision: .allow, reason: .allowedMeetingList, userMessage: "Уведомления"
+                decision: .allow, reason: .allowedMeetingList, userMessage: GrafL10n.tr("route.notifications")
             )
         }
         if components == ["desktop", "deletions"] {
             return DesktopCabinetRouteDecision(
                 route: DesktopCabinetRoute(path: path, kind: .meetingDeletionReport), decision: .allow,
-                reason: .allowedMeetingDeletionReport, userMessage: "Удаления"
+                reason: .allowedMeetingDeletionReport, userMessage: GrafL10n.tr("route.deletions")
             )
         }
         if components == ["desktop", "meetings"] {
@@ -315,7 +324,7 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
                 route: DesktopCabinetRoute(path: path, kind: .billing),
                 decision: .allow,
                 reason: .allowedBilling,
-                userMessage: "Тарифы и оплата"
+                userMessage: GrafL10n.tr("route.billing")
             )
         }
         if scheme == "https",
@@ -325,7 +334,7 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
                 route: DesktopCabinetRoute(path: path, kind: .external),
                 decision: .openExternally,
                 reason: .openExternalSafeLink,
-                userMessage: "Открыть документ в браузере."
+                userMessage: GrafL10n.tr("route.openDocumentInBrowser")
             )
         }
         if isBrowserOwnedAccountRoute(components) {
@@ -333,7 +342,7 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
                 route: DesktopCabinetRoute(path: path, kind: .external),
                 decision: .openExternally,
                 reason: .openBrowserOwnedAccount,
-                userMessage: "Откройте раздел аккаунта в браузере."
+                userMessage: GrafL10n.tr("route.openAccountInBrowser")
             )
         }
         if isFutureGovernanceRoute(components) {
@@ -457,7 +466,7 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
                 route: DesktopCabinetRoute(path: normalizedPath(url.path), kind: .external),
                 decision: .allow,
                 reason: .openExternalSafeLink,
-                userMessage: "Платежная страница"
+                userMessage: GrafL10n.tr("route.paymentPage")
             )
         }
         if allowExternalPaymentProviderHandoff,
@@ -466,7 +475,7 @@ public struct DesktopCabinetRoutePolicy: Equatable, Sendable {
                 route: DesktopCabinetRoute(path: normalizedPath(url.path), kind: .external),
                 decision: .allow,
                 reason: .openExternalSafeLink,
-                userMessage: "Платежная страница"
+                userMessage: GrafL10n.tr("route.paymentPage")
             )
         }
         if host == "docs.2brain.dev" || host == "help.2brain.dev" {

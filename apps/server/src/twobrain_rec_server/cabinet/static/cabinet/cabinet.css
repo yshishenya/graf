@@ -10218,7 +10218,7 @@ html[data-theme="light"] :is(.settings-page, .calendar-settings) .calendar-disco
   font-weight: 600;
 }
 .account-close-card .settings-disclosure > summary h2::after {
-  content: "Удаление профиля и всех записей через 7 дней с возможностью отмены.";
+  content: attr(data-close-subtitle);
   display: block;
   margin-top: 4px;
   color: var(--muted);
@@ -10227,7 +10227,7 @@ html[data-theme="light"] :is(.settings-page, .calendar-settings) .calendar-disco
   line-height: 1.45;
 }
 .account-close-card .settings-disclosure > summary::after {
-  content: "Закрыть аккаунт";
+  content: attr(data-close-label);
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
@@ -10259,7 +10259,7 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
   }
 }
 .account-close-card .settings-disclosure[open] > summary::after {
-  content: "Скрыть";
+  content: attr(data-close-open-label);
   background: transparent;
   border-color: color-mix(in srgb, var(--line) 46%, transparent);
   color: var(--text);

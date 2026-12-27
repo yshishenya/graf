@@ -36,6 +36,7 @@ public struct CaptureControlView: View {
     private let onMeetingDetectionSettings: () -> Void
     private let onPermissionRecovery: () -> Void
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
 
     public init(
         session: CaptureSession?,
@@ -92,6 +93,7 @@ public struct CaptureControlView: View {
     }
 
     public var body: some View {
+        let _ = localeObserver.locale
         VStack(alignment: .leading, spacing: DesktopMeetingShellChrome.spacingMedium) {
             VStack(alignment: .leading, spacing: DesktopMeetingShellChrome.spacingMedium) {
                 if let session, Self.shouldShowSessionStatus(for: session, blockedReason: blockedReason) {
@@ -121,7 +123,7 @@ public struct CaptureControlView: View {
 
                 if Self.shouldShowDirectRecordButton(for: session, calendarPrompt: calendarPrompt) {
                     Button(action: readinessStatus.isReady ? onRecord : onPermissionRecovery) {
-                        Label(readinessStatus.isReady ? SystemAudioStatusLabels.recordButtonTitle : "Подготовить запись", systemImage: readinessStatus.isReady ? "record.circle" : "slider.horizontal.3")
+                        Label(readinessStatus.isReady ? SystemAudioStatusLabels.recordButtonTitle : GrafL10n.tr("captureControl.prepareRecording"), systemImage: readinessStatus.isReady ? "record.circle" : "slider.horizontal.3")
                             .lineLimit(1)
                             .frame(maxWidth: .infinity)
                     }
@@ -129,9 +131,9 @@ public struct CaptureControlView: View {
                     .frame(maxWidth: .infinity, minHeight: DesktopMeetingShellChrome.controlHeight)
                     .disabled(!Self.shouldEnableRecordButton(for: session, recordDisabled: recordDisabled))
                     .keyboardShortcut("r", modifiers: [.command, .shift])
-                    .accessibilityLabel(readinessStatus.isReady ? SystemAudioStatusLabels.recordButtonAccessibilityLabel : "Подготовить запись: настроить микрофон и звук собеседников")
+                    .accessibilityLabel(readinessStatus.isReady ? SystemAudioStatusLabels.recordButtonAccessibilityLabel : GrafL10n.tr("captureControl.prepareRecordingA11y"))
                     .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.recordButton)
-                    .help(readinessStatus.isReady ? SystemAudioStatusLabels.recordButtonAccessibilityLabel : "Настроить разрешения macOS для записи")
+                    .help(readinessStatus.isReady ? SystemAudioStatusLabels.recordButtonAccessibilityLabel : GrafL10n.tr("captureControl.prepareRecordingHelp"))
                 }
 
                 if let readinessSummary = Self.visibleReadinessSummary(for: readinessStatus, session: session) {
@@ -146,9 +148,9 @@ public struct CaptureControlView: View {
 
                         if !readinessStatus.isReady && !Self.shouldShowDirectRecordButton(for: session, calendarPrompt: calendarPrompt) {
                             Spacer(minLength: 4)
-                            Button("Настроить доступы", action: onPermissionRecovery)
+                            Button(GrafL10n.tr("captureControl.configureAccess"), action: onPermissionRecovery)
                                 .buttonStyle(DesktopWebButtonStyle(.secondary))
-                                .accessibilityLabel("Настроить доступы к микрофону и системному звуку")
+                                .accessibilityLabel(GrafL10n.tr("captureControl.configureAccessA11y"))
                         }
                     }
                 }
@@ -166,11 +168,11 @@ public struct CaptureControlView: View {
             } else if let storageWarning, !storageWarning.isEmpty {
                 StatusNoteView(
                     icon: "internaldrive",
-                    title: "Мало места на Mac",
+                    title: GrafL10n.tr("captureControl.lowSpaceTitle"),
                     detail: storageWarning,
                     iconColor: DesktopDesignTokens.amber
                 )
-                    .accessibilityLabel("Мало места на Mac. \(storageWarning)")
+                    .accessibilityLabel(GrafL10n.format("tray.lowSpaceA11y", ["warning": storageWarning]))
                     .accessibilityIdentifier(SystemAudioAccessibilityIdentifier.storageWarning)
             }
 
@@ -178,7 +180,7 @@ public struct CaptureControlView: View {
                let degradedRecovery = Self.degradedSourceRecovery(for: session) {
                 StatusNoteView(
                     icon: "exclamationmark.triangle.fill",
-                    title: "Источник записи недоступен",
+                    title: GrafL10n.tr("captureControl.degradedSourceTitle"),
                     detail: degradedRecovery,
                     iconColor: DesktopDesignTokens.amber
                 )
@@ -199,7 +201,7 @@ public struct CaptureControlView: View {
                     StatusNoteView(
                         icon: "dot.radiowaves.left.and.right",
                         title: meetingDetectionSummary,
-                        detail: meetingDetectionStatus == .configured ? nil : "Настройте, когда GRAF должен предлагать запись.",
+                        detail: meetingDetectionStatus == .configured ? nil : GrafL10n.tr("captureControl.meetingDetectionDetail"),
                         iconColor: secondaryTextColor
                     )
                     .accessibilityLabel(meetingDetectionSummary)
@@ -222,7 +224,7 @@ public struct CaptureControlView: View {
                 DisclosureGroup {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Menu {
-                            Button("По умолчанию macOS") {
+                            Button(GrafL10n.tr("captureControl.macOSDefault")) {
                                 onSelectRecordingMicrophone(nil)
                             }
                             ForEach(recordingMicrophoneInputs, id: \.id) { input in
@@ -248,7 +250,7 @@ public struct CaptureControlView: View {
                     }
                     .padding(.top, 8)
                 } label: {
-                    Label("Микрофон", systemImage: "mic")
+                    Label(GrafL10n.tr("capture.microphoneTitle"), systemImage: "mic")
                         .font(.caption.weight(.semibold))
                 }
             }
@@ -279,7 +281,7 @@ public struct CaptureControlView: View {
                 if session?.state == .paused {
                     StatusNoteView(
                         icon: "shield.lefthalf.filled.badge.checkmark",
-                        title: "Не удалось проверить микрофон во встрече",
+                        title: GrafL10n.tr("captureControl.muteCheckFailedTitle"),
                         detail: muteTruthWarning,
                         iconColor: secondaryTextColor
                     )
@@ -319,11 +321,11 @@ public struct CaptureControlView: View {
     public static func storageWarningText(for risk: LocalBufferRiskState?) -> String? {
         switch risk {
         case .warning:
-            return "Запись разрешена, но старые локальные записи скоро нужно будет удалить. Освободите место на Mac."
+            return GrafL10n.tr("captureControl.storageWarning.warning")
         case .critical:
-            return "На Mac почти не осталось места. Освободите диск, чтобы новая запись могла начаться."
+            return GrafL10n.tr("captureControl.storageWarning.critical")
         case .mustDegradeOrStop:
-            return "Недостаточно безопасного места на Mac для новой записи. Освободите диск."
+            return GrafL10n.tr("captureControl.storageWarning.mustStop")
         case .healthy, .none:
             return nil
         }
@@ -332,13 +334,13 @@ public struct CaptureControlView: View {
     public static func readinessSummary(for status: DesktopPermissionOnboardingStatus) -> String? {
         switch (status.microphone, status.systemAudio) {
         case (.granted, .granted):
-            return "Микрофон и системный звук готовы"
+            return GrafL10n.tr("captureControl.readiness.ready")
         case (.granted, _):
-            return "Нужен доступ к системному звуку"
+            return GrafL10n.tr("captureControl.readiness.needSystemAudio")
         case (_, .granted):
-            return "Нужен доступ к микрофону"
+            return GrafL10n.tr("captureControl.readiness.needMic")
         default:
-            return "Нужен доступ к микрофону и системному звуку"
+            return GrafL10n.tr("captureControl.readiness.needBoth")
         }
     }
 
@@ -369,16 +371,16 @@ public struct CaptureControlView: View {
         }
         let sourceTitle = switch session.triggerEvidence["degradedSource"] {
         case "microphone":
-            "Микрофон"
+            GrafL10n.tr("capture.microphoneTitle")
         case "system_audio":
-            "Системный звук"
+            GrafL10n.tr("capture.sourceSystemAudio")
         case "echo_processing":
-            "Модуль подавления эха"
+            GrafL10n.tr("captureControl.degradedSource.echo")
         default:
-            "Один из источников"
+            GrafL10n.tr("captureControl.degradedSource.other")
         }
-        let recovery = session.triggerEvidence["recoveryAction"] ?? "Остановите запись и проверьте источник."
-        return "\(sourceTitle) недоступен. \(recovery)"
+        let recovery = session.triggerEvidence["recoveryAction"] ?? GrafL10n.tr("captureControl.degradedSource.defaultRecovery")
+        return GrafL10n.format("captureControl.degradedSource.message", ["source": sourceTitle, "recovery": recovery])
     }
 
     public static func shouldEnableRecordButton(
@@ -487,18 +489,18 @@ public struct CaptureControlView: View {
         if name == SystemAudioStatusLabels.legacyEnglishDefaultMicrophoneName {
             name = SystemAudioStatusLabels.defaultMicrophoneName
         }
-        let displayName = (name?.isEmpty == false ? name : nil) ?? "текущий микрофон macOS"
+        let displayName = (name?.isEmpty == false ? name : nil) ?? GrafL10n.tr("captureControl.micStatus.currentFallback")
 
         switch selection.selectionResult {
         case .accepted:
             if selection.mode == .macOSDefaultFallback {
-                return "Микрофон записи: \(displayName) (по умолчанию macOS)"
+                return GrafL10n.format("captureControl.micStatus.acceptedDefault", ["name": displayName])
             }
-            return "Микрофон записи: \(displayName)"
+            return GrafL10n.format("captureControl.micStatus.accepted", ["name": displayName])
         case .rejected:
-            return "Микрофон записи не подходит: \(displayName)"
+            return GrafL10n.format("captureControl.micStatus.rejected", ["name": displayName])
         case .unavailable:
-            return "Микрофон записи недоступен: \(displayName)"
+            return GrafL10n.format("captureControl.micStatus.unavailable", ["name": displayName])
         }
     }
 
@@ -508,11 +510,11 @@ public struct CaptureControlView: View {
         guard let selection else { return nil }
         switch selection.rejectionReason {
         case .unsupportedVirtualInput:
-            return "Выберите встроенный, USB, проводной или Bluetooth-микрофон для записи."
+            return GrafL10n.tr("captureControl.micRecovery.virtual")
         case .deviceUnavailable:
-            return "Выбранный микрофон недоступен. Подключите его снова или выберите другой вход."
+            return GrafL10n.tr("captureControl.micRecovery.unavailable")
         case .inputIdentityUnproven:
-            return "Не удалось надежно определить микрофон записи. Выберите другой вход."
+            return GrafL10n.tr("captureControl.micRecovery.unproven")
         case .none:
             return nil
         }
@@ -523,7 +525,7 @@ public struct CaptureControlView: View {
            let input = recordingMicrophoneInputs.first(where: { $0.id == selectedRecordingMicrophoneDeviceId }) {
             return input.displayName
         }
-        return "По умолчанию macOS"
+        return GrafL10n.tr("captureControl.macOSDefault")
     }
 
     private var secondaryTextColor: Color {

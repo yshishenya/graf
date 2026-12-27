@@ -125,19 +125,24 @@
   };
 
   const processingCountdownCopy = (seconds, source, nextAttemptAt = null, replacement = false) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     if (replacement && Number.isFinite(seconds) && processingTimestamp(nextAttemptAt) !== null) {
       const time = window.GRAFTime.format(nextAttemptAt, { showZone: true });
-      return `GRAF повторит попытку автоматически в ${time} (через ${processingCountdownDuration(seconds)}).`;
+      return tr("processing.countdown_replacement", "GRAF повторит попытку автоматически в {time} (через {duration}).", { time, duration: processingCountdownDuration(seconds) });
     }
-    const prefix = source === "server_fallback" ? "Примерно через" : "Следующая проверка через";
-    if (!Number.isFinite(seconds) || seconds <= 0) return "Следующая проверка доступна сейчас.";
+    const prefix = source === "server_fallback"
+      ? tr("processing.countdown_approx", "Примерно через")
+      : tr("processing.countdown_next", "Следующая проверка через");
+    if (!Number.isFinite(seconds) || seconds <= 0) return tr("processing.countdown_now", "Следующая проверка доступна сейчас.");
     if (seconds >= 3600) {
       const hours = Math.floor(seconds / 3600);
       const minutes = Math.floor((seconds % 3600) / 60);
-      return `${prefix} ${hours} ч${minutes ? ` ${minutes} мин` : ""}.`;
+      return minutes
+        ? tr("processing.countdown_hm", "{prefix} {hours} ч {minutes} мин.", { prefix, hours, minutes })
+        : tr("processing.countdown_h", "{prefix} {hours} ч.", { prefix, hours });
     }
-    if (seconds >= 60) return `${prefix} ${Math.floor(seconds / 60)} мин.`;
-    return `${prefix} ${seconds} сек.`;
+    if (seconds >= 60) return tr("processing.countdown_m", "{prefix} {minutes} мин.", { prefix, minutes: Math.floor(seconds / 60) });
+    return tr("processing.countdown_s", "{prefix} {seconds} сек.", { prefix, seconds });
   };
 
   const processingSummaryState = (projection) => {
@@ -279,40 +284,60 @@
     if (status) status.textContent = label;
   };
 
-  const processingSummaryCopy = (state, hasStoredOutput = false, transcriptReady = false) => ({
-    available: ["Итоги готовы.", "success"],
-    partial: [
-      transcriptReady ? "Итоги доступны частично. Расшифровка остается доступной." : "Итоги доступны частично.",
-      "warning",
-    ],
-    queued: ["Итоги готовятся отдельно. Расшифровка может быть доступна раньше.", "pending"],
-    pending: ["Итоги готовятся отдельно. Расшифровка может быть доступна раньше.", "pending"],
-    processing: ["Итоги готовятся отдельно. Расшифровка может быть доступна раньше.", "pending"],
-    running: ["Итоги готовятся отдельно. Расшифровка может быть доступна раньше.", "pending"],
-    generating: ["Итоги готовятся отдельно. Расшифровка может быть доступна раньше.", "pending"],
-    blocked_dependency: ["Подготовка итогов задерживается. Продолжим автоматически.", "pending"],
-    submitted: ["Итоги готовятся отдельно. Расшифровка может быть доступна раньше.", "pending"],
-    failed: [transcriptReady ? "Не удалось подготовить итоги. Расшифровка сохранена." : "Не удалось подготовить итоги.", "failed"],
-    unavailable: [transcriptReady ? "Итоги пока недоступны. Расшифровка сохранена." : "Итоги пока недоступны.", "warning"],
-    not_requested: [
-      hasStoredOutput
-        ? "Сохраненные итоги доступны. Новые итоги еще не запрошены."
-        : transcriptReady
-        ? "Итоги еще не запрошены. Расшифровка остается доступной."
-        : "Итоги еще не запрошены.",
-      "warning",
-    ],
-  }[String(state || "").toLowerCase()] || null);
-
-  const processingTerminalReasonCopy = {
-    invalid_audio_payload: "Файл записи не является декодируемым аудио или поврежден.",
-    mediascribe_validation_failed: "Сервис транскрипции отклонил файл: проверьте формат и повторите обработку.",
-    mediascribe_payload_too_large: "Файл записи превышает допустимый размер.",
-    mediascribe_auth_failed: "Сервис транскрипции отклонил доступ; повторить можно после проверки настройки сервера.",
-    mediascribe_malformed_response: "Сервис транскрипции вернул некорректный ответ. Повторите обработку; если ошибка повторится, напишите в поддержку.",
+  const processingSummaryCopy = (state, hasStoredOutput = false, transcriptReady = false) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+    const pendingCopy = tr("processing.summary_pending", "Итоги готовятся отдельно. Расшифровка может быть доступна раньше.");
+    return {
+      available: [tr("processing.summary_available", "Итоги готовы."), "success"],
+      partial: [
+        transcriptReady
+          ? tr("processing.summary_partial_with_transcript", "Итоги доступны частично. Расшифровка остается доступной.")
+          : tr("processing.summary_partial", "Итоги доступны частично."),
+        "warning",
+      ],
+      queued: [pendingCopy, "pending"],
+      pending: [pendingCopy, "pending"],
+      processing: [pendingCopy, "pending"],
+      running: [pendingCopy, "pending"],
+      generating: [pendingCopy, "pending"],
+      blocked_dependency: [tr("processing.summary_delayed", "Подготовка итогов задерживается. Продолжим автоматически."), "pending"],
+      submitted: [pendingCopy, "pending"],
+      failed: [
+        transcriptReady
+          ? tr("processing.summary_failed_with_transcript", "Не удалось подготовить итоги. Расшифровка сохранена.")
+          : tr("processing.summary_failed", "Не удалось подготовить итоги."),
+        "failed",
+      ],
+      unavailable: [
+        transcriptReady
+          ? tr("processing.summary_unavailable_with_transcript", "Итоги пока недоступны. Расшифровка сохранена.")
+          : tr("processing.summary_unavailable", "Итоги пока недоступны."),
+        "warning",
+      ],
+      not_requested: [
+        hasStoredOutput
+          ? tr("processing.summary_not_requested_stored", "Сохраненные итоги доступны. Новые итоги еще не запрошены.")
+          : transcriptReady
+          ? tr("processing.summary_not_requested_with_transcript", "Итоги еще не запрошены. Расшифровка остается доступной.")
+          : tr("processing.summary_not_requested", "Итоги еще не запрошены."),
+        "warning",
+      ],
+    }[String(state || "").toLowerCase()] || null;
   };
 
+  const processingTerminalReasonCopy = (() => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+    return {
+      invalid_audio_payload: tr("processing.reason.invalid_audio_payload", "Файл записи не является декодируемым аудио или поврежден."),
+      mediascribe_validation_failed: tr("processing.reason.mediascribe_validation_failed", "Сервис транскрипции отклонил файл: проверьте формат и повторите обработку."),
+      mediascribe_payload_too_large: tr("processing.reason.mediascribe_payload_too_large", "Файл записи превышает допустимый размер."),
+      mediascribe_auth_failed: tr("processing.reason.mediascribe_auth_failed", "Сервис транскрипции отклонил доступ; повторить можно после проверки настройки сервера."),
+      mediascribe_malformed_response: tr("processing.reason.mediascribe_malformed_response", "Сервис транскрипции вернул некорректный ответ. Повторите обработку; если ошибка повторится, напишите в поддержку."),
+    };
+  })();
+
   const processingRecoveryCopy = (projection, transcriptReady, replacementPublished = false) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const retryClass = String(projection?.retry_class || "none");
     const reason = String(projection?.reason_code || "").toLowerCase();
     const reasonCopy = processingTerminalReasonCopy[reason] || "";
@@ -325,12 +350,12 @@
     if (replacement && processingTerminalFailure(projection)) {
       return {
         state: "terminal",
-        title: "Не удалось подготовить новую версию",
-        copy: "Текущая версия не изменилась.",
+        title: tr("processing.replacement_failed_title", "Не удалось подготовить новую версию"),
+        copy: tr("processing.replacement_failed_copy", "Текущая версия не изменилась."),
         canCheck: false,
         canStartNewAttempt: false,
         canReprocess: true,
-        reprocessLabel: "Попробовать снова",
+        reprocessLabel: tr("processing.try_again", "Попробовать снова"),
         showRefresh: false,
         showCountdown: false,
       };
@@ -338,7 +363,7 @@
     if (replacement && (!replacementPublished || inFlight || projectionState !== "processed")) {
       return {
         state: "active",
-        title: "Готовим новую версию",
+        title: tr("processing.replacement_active_title", "Готовим новую версию"),
         copy: "",
         canCheck: false,
         showRefresh: false,
@@ -348,11 +373,11 @@
     if (projection?.manual_action === "retry_preparation") {
       return {
         state: "retryable",
-        title: "Подготовка записи временно приостановлена",
-        copy: "GRAF повторит подготовку автоматически. Можно запустить попытку раньше — параллельная обработка не создастся.",
+        title: tr("processing.prep_paused_title", "Подготовка записи временно приостановлена"),
+        copy: tr("processing.prep_paused_copy", "GRAF повторит подготовку автоматически. Можно запустить попытку раньше — параллельная обработка не создастся."),
         canCheck: !inFlight,
-        checkLabel: "Повторить подготовку",
-        busyLabel: "Запускаем подготовку…",
+        checkLabel: tr("processing.retry_prep", "Повторить подготовку"),
+        busyLabel: tr("processing.starting_prep", "Запускаем подготовку…"),
         showRefresh: false,
         showCountdown: true,
       };
@@ -361,12 +386,14 @@
       const storageFull = reason === "storage_capacity_exceeded";
       return {
         state: "terminal",
-        title: storageFull ? "Недостаточно места для аудио" : "Не удалось подготовить запись",
+        title: storageFull
+          ? tr("processing.storage_full_title", "Недостаточно места для аудио")
+          : tr("processing.prep_failed_title", "Не удалось подготовить запись"),
         copy: storageFull
-          ? "Загрузите запись без сохранения аудио — расшифровка и итоги останутся доступны. Освободить или увеличить хранилище можно позже."
+          ? tr("processing.storage_full_copy", "Загрузите запись без сохранения аудио — расшифровка и итоги останутся доступны. Освободить или увеличить хранилище можно позже.")
           : reasonCopy
-          ? `${reasonCopy} Загрузите другую копию или файл в другом формате.`
-          : "Этот файл не удалось обработать. Загрузите другую копию или файл в другом формате.",
+          ? `${reasonCopy} ${tr("processing.upload_another_hint", "Загрузите другую копию или файл в другом формате.")}`
+          : tr("processing.upload_another_copy", "Этот файл не удалось обработать. Загрузите другую копию или файл в другом формате."),
         canCheck: false,
         canStartNewAttempt: false,
         canUploadAnother: true,
@@ -382,10 +409,12 @@
       ].includes(reason);
       return {
         state: "terminal",
-        title: accessFailure ? "Сервис расшифровки временно недоступен" : "Нужна помощь с обработкой",
+        title: accessFailure
+          ? tr("processing.asr_unavailable_title", "Сервис расшифровки временно недоступен")
+          : tr("processing.need_help_title", "Нужна помощь с обработкой"),
         copy: reasonCopy || (accessFailure
-          ? "GRAF не может продолжить из-за настройки доступа к сервису расшифровки. Запись сохранена; вернитесь позже или к списку встреч."
-          : "Автоматическое продолжение недоступно. Запись сохранена; обновите статус позже или вернитесь к списку встреч."),
+          ? tr("processing.asr_unavailable_copy", "GRAF не может продолжить из-за настройки доступа к сервису расшифровки. Запись сохранена; вернитесь позже или к списку встреч.")
+          : tr("processing.need_help_copy", "Автоматическое продолжение недоступно. Запись сохранена; обновите статус позже или вернитесь к списку встреч.")),
         canCheck: false,
         canStartNewAttempt: false,
         showRefresh: true,
@@ -397,8 +426,8 @@
     ) {
       return {
         state: "terminal",
-        title: "Лимит расшифровки исчерпан",
-        copy: "Для этой записи не хватило доступного времени расшифровки. После обновления лимита запустите обработку заново.",
+        title: tr("processing.quota_exhausted_title", "Лимит расшифровки исчерпан"),
+        copy: tr("processing.quota_exhausted_copy", "Для этой записи не хватило доступного времени расшифровки. После обновления лимита запустите обработку заново."),
         canCheck: false,
         canStartNewAttempt: processingNewAttemptAllowed(projection),
         showRefresh: false,
@@ -407,8 +436,8 @@
     if (projectionState === "canceled") {
       return {
         state: "terminal",
-        title: "Обработка отменена",
-        copy: "Обработка этой записи остановлена. Вернитесь к списку встреч, чтобы продолжить работу.",
+        title: tr("processing.canceled_title", "Обработка отменена"),
+        copy: tr("processing.canceled_copy", "Обработка этой записи остановлена. Вернитесь к списку встреч, чтобы продолжить работу."),
         canCheck: false,
         canStartNewAttempt: false,
         showRefresh: false,
@@ -417,8 +446,8 @@
     if (projectionState === "blocked" || (projectionState === "failed_terminal" && retryClass !== "terminal")) {
       return {
         state: "terminal",
-        title: "Обработка остановлена",
-        copy: reasonCopy || "Автоматическое продолжение недоступно. Обновите страницу или вернитесь к списку встреч.",
+        title: tr("processing.stopped_title", "Обработка остановлена"),
+        copy: reasonCopy || tr("processing.stopped_copy", "Автоматическое продолжение недоступно. Обновите страницу или вернитесь к списку встреч."),
         canCheck: false,
         canStartNewAttempt: false,
         showRefresh: true,
@@ -427,8 +456,8 @@
     if (retryClass === "unknown_outcome") {
       return {
         state: "unknown",
-        title: "Проверяем исходную попытку",
-        copy: "Не удалось подтвердить отправку, поэтому GRAF проверяет исходную попытку и не создает дубликат.",
+        title: tr("processing.unknown_title", "Проверяем исходную попытку"),
+        copy: tr("processing.unknown_copy", "Не удалось подтвердить отправку, поэтому GRAF проверяет исходную попытку и не создает дубликат."),
         canCheck: projection?.manual_action === "check_now" && !inFlight,
         showRefresh: projection?.manual_action !== "check_now",
         showCountdown: projection?.next_attempt_at != null,
@@ -438,8 +467,8 @@
       if (reason === "no_recognizable_speech") {
         return {
           state: "terminal",
-          title: "Речь не распознана",
-          copy: "В записи не найдено распознаваемой речи. Доступные результаты сохранены; при необходимости можно начать обработку заново.",
+          title: tr("processing.no_speech_title", "Речь не распознана"),
+          copy: tr("processing.no_speech_retry_copy", "В записи не найдено распознаваемой речи. Доступные результаты сохранены; при необходимости можно начать обработку заново."),
           canCheck: false,
           canStartNewAttempt: processingNewAttemptAllowed(projection),
           showRefresh: true,
@@ -448,12 +477,12 @@
       const canStartNewAttempt = processingNewAttemptAllowed(projection);
       return {
         state: "terminal",
-        title: "Обработка завершилась без результата",
+        title: tr("processing.no_result_title", "Обработка завершилась без результата"),
         copy: reasonCopy
-          ? `${reasonCopy}${canStartNewAttempt ? " Если нужно, начните обработку заново кнопкой ниже." : ""}`
+          ? `${reasonCopy}${canStartNewAttempt ? ` ${tr("processing.start_over_button_hint", "Если нужно, начните обработку заново кнопкой ниже.")}` : ""}`
           : canStartNewAttempt
-          ? "Доступные результаты сохранены. Если нужно, начните обработку заново кнопкой ниже."
-          : "Автоматический перезапуск недоступен. Обновите страницу позже или вернитесь к списку встреч.",
+          ? tr("processing.no_result_retry_copy", "Доступные результаты сохранены. Если нужно, начните обработку заново кнопкой ниже.")
+          : tr("processing.no_result_auto_unavailable", "Автоматический перезапуск недоступен. Обновите страницу позже или вернитесь к списку встреч."),
         canCheck: false,
         canStartNewAttempt,
         showRefresh: true,
@@ -463,8 +492,8 @@
       if (inFlight) {
         return {
           state: "active",
-          title: "Обработка продолжается",
-          copy: "GRAF уже проверяет запись. Дождитесь результата или обновите страницу позже.",
+          title: tr("processing.in_progress_title", "Обработка продолжается"),
+          copy: tr("processing.in_progress_checking_copy", "GRAF уже проверяет запись. Дождитесь результата или обновите страницу позже."),
           canCheck: false,
           canStartNewAttempt: false,
           showRefresh: false,
@@ -474,8 +503,8 @@
       if (["processing_retry_deadline_exceeded", "mediascribe_poll_limit_exceeded"].includes(reason)) {
         return {
           state: "retryable",
-          title: "Результат еще не подтвержден",
-          copy: reasonCopy || "Сервис расшифровки не сообщил об ошибке. Автоматическое ожидание остановлено; проверьте обработку вручную.",
+          title: tr("processing.unconfirmed_title", "Результат еще не подтвержден"),
+          copy: reasonCopy || tr("processing.unconfirmed_copy", "Сервис расшифровки не сообщил об ошибке. Автоматическое ожидание остановлено; проверьте обработку вручную."),
           canCheck: projection?.manual_action === "check_now" && !inFlight,
           canStartNewAttempt: false,
           showRefresh: true,
@@ -486,8 +515,8 @@
       if (!canCheck) {
         return {
           state: "terminal",
-          title: "Обработка требует внимания",
-          copy: "GRAF не может безопасно повторить эту операцию автоматически. Обновите страницу позже или вернитесь к списку встреч.",
+          title: tr("processing.needs_attention_title", "Обработка требует внимания"),
+          copy: tr("processing.needs_attention_copy", "GRAF не может безопасно повторить эту операцию автоматически. Обновите страницу позже или вернитесь к списку встреч."),
           canCheck: false,
           canStartNewAttempt: false,
           showRefresh: true,
@@ -496,8 +525,8 @@
       }
       return {
         state: "retryable",
-        title: "Обработка временно приостановлена",
-        copy: "Запись сохранена. GRAF попробует проверить ее автоматически.",
+        title: tr("processing.paused_title", "Обработка временно приостановлена"),
+        copy: tr("processing.paused_copy", "Запись сохранена. GRAF попробует проверить ее автоматически."),
         canCheck,
         canStartNewAttempt: false,
         showRefresh: projection?.manual_action !== "check_now",
@@ -507,8 +536,8 @@
     if (inFlight) {
       return {
         state: "active",
-        title: "Обработка продолжается",
-        copy: "GRAF проверяет запись. Спикеры и итог могут появиться по отдельности.",
+        title: tr("processing.in_progress_title", "Обработка продолжается"),
+        copy: tr("processing.in_progress_speakers_copy", "GRAF проверяет запись. Спикеры и итог могут появиться по отдельности."),
         canCheck: false,
         showRefresh: false,
       };
@@ -516,18 +545,18 @@
     if (transcriptReady) return null;
     if (reason === "no_recognizable_speech") {
       return {
-          state: "terminal",
-          title: "Речь не распознана",
-          copy: "В записи не найдено распознаваемой речи. Доступные результаты сохранены.",
-          canCheck: false,
-          canStartNewAttempt: processingNewAttemptAllowed(projection),
-          showRefresh: true,
-        };
+        state: "terminal",
+        title: tr("processing.no_speech_title", "Речь не распознана"),
+        copy: tr("processing.no_speech_copy", "В записи не найдено распознаваемой речи. Доступные результаты сохранены."),
+        canCheck: false,
+        canStartNewAttempt: processingNewAttemptAllowed(projection),
+        showRefresh: true,
+      };
     }
     return {
       state: "active",
-      title: "Обработка записи",
-      copy: "Мы еще определяем, кто говорит. Расшифровка появится, когда это закончится.",
+      title: tr("processing.active_title", "Обработка записи"),
+      copy: tr("processing.active_speakers_copy", "Мы еще определяем, кто говорит. Расшифровка появится, когда это закончится."),
       canCheck: false,
       canStartNewAttempt: false,
       showRefresh: false,
@@ -873,6 +902,7 @@
   };
 
   const renderProcessingProjection = (detail, projection) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     if (!processingProjectionMatchesDetail(detail, projection) || processingProjectionIsStale(detail, projection)) return false;
     const updatedAt = processingTimestamp(projection?.updated_at);
     if (updatedAt !== null) detail.dataset.processingProjectionUpdatedAt = projection.updated_at;
@@ -905,10 +935,12 @@
     if (statusLabel) {
       statusLabel.textContent = retryClass === "terminal"
         || ["failed_terminal", "blocked", "canceled"].includes(projectionState)
-        ? "Нужна помощь"
+        ? tr("processing.badge_need_help", "Нужна помощь")
         : ["processing_retry_deadline_exceeded", "mediascribe_poll_limit_exceeded"].includes(reason)
-        ? "Нужна проверка"
-        : transcriptReady && projectionState === "processed" ? "Готово" : "Обрабатывается";
+        ? tr("processing.badge_need_check", "Нужна проверка")
+        : transcriptReady && projectionState === "processed"
+        ? tr("processing.badge_ready", "Готово")
+        : tr("processing.badge_processing", "Обрабатывается");
     }
     const transcriptState = processingArtifactState(projection, "transcript");
     const transcriptVisible = transcriptReady;
@@ -949,12 +981,21 @@
     const sourceState = String(projection?.state || "").toLowerCase() === "not_submitted"
       ? "active"
       : "ready";
-    updateProcessingStage(detail, "source", sourceState, sourceState === "ready" ? "Сохранено" : "Ожидаем отправку");
+    updateProcessingStage(
+      detail,
+      "source",
+      sourceState,
+      sourceState === "ready" ? tr("common.saved", "Сохранено") : tr("processing.stage_awaiting_send", "Ожидаем отправку"),
+    );
     updateProcessingStage(
       detail,
       "transcript",
       transcriptReady ? "ready" : ["failed", "unavailable"].includes(transcriptState) ? "unavailable" : "active",
-      transcriptReady ? "Готово" : ["failed", "unavailable"].includes(transcriptState) ? "Недоступно" : "Готовится",
+      transcriptReady
+        ? tr("processing.stage_ready", "Готово")
+        : ["failed", "unavailable"].includes(transcriptState)
+        ? tr("processing.stage_unavailable", "Недоступно")
+        : tr("processing.stage_preparing_singular", "Готовится"),
     );
     const diarizationState = processingArtifactState(projection, "diarization");
     updateProcessingStage(
@@ -964,8 +1005,10 @@
         ? "ready"
         : ["failed", "unavailable"].includes(diarizationState) ? "unavailable" : "active",
       processingArtifactVisible(projection, "diarization")
-        ? "Готово"
-        : ["failed", "unavailable"].includes(diarizationState) ? "Недоступно" : "Определяются",
+        ? tr("processing.stage_ready", "Готово")
+        : ["failed", "unavailable"].includes(diarizationState)
+        ? tr("processing.stage_unavailable", "Недоступно")
+        : tr("processing.stage_diarizing", "Определяются"),
     );
     const summaryState = processingSummaryState(projection);
     const summaryCopy = processingSummaryCopy(
@@ -985,10 +1028,10 @@
       ["available", "partial"].includes(summaryState) ? "ready"
         : ["failed", "unavailable"].includes(summaryState) ? "unavailable"
         : "active",
-      summaryState === "available" ? "Готово"
-        : summaryState === "partial" ? "Доступно частично"
-        : ["failed", "unavailable"].includes(summaryState) ? "Недоступно"
-        : summaryState === "not_requested" ? "Не запрошены" : "Готовятся",
+      summaryState === "available" ? tr("processing.stage_ready", "Готово")
+        : summaryState === "partial" ? tr("processing.stage_partial", "Доступно частично")
+        : ["failed", "unavailable"].includes(summaryState) ? tr("processing.stage_unavailable", "Недоступно")
+        : summaryState === "not_requested" ? tr("processing.stage_not_requested", "Не запрошены") : tr("processing.stage_preparing_plural", "Готовятся"),
     );
 
     const recovery = detail.querySelector("[data-processing-recovery]");
@@ -1003,7 +1046,7 @@
     recovery.dataset.state = copy?.state || "ready";
     const title = recovery.querySelector("[data-processing-recovery-title]");
     const message = recovery.querySelector("[data-processing-recovery-copy]");
-    if (title) title.textContent = copy?.title || "Обработка завершена";
+    if (title) title.textContent = copy?.title || tr("processing.complete_title", "Обработка завершена");
     if (message) message.textContent = copy?.copy || "";
     const countdownSeconds = processingRecoveryActionRequest !== null || copy?.showCountdown !== true
       ? null
@@ -1026,14 +1069,16 @@
       check.disabled = busy || !copy?.canCheck;
       check.setAttribute("aria-busy", busy && busyAction === "check" ? "true" : "false");
       check.textContent = busy && busyAction === "check"
-        ? copy?.busyLabel || "Проверяем…"
-        : copy?.checkLabel || "Проверить обработку";
+        ? copy?.busyLabel || tr("processing.checking", "Проверяем…")
+        : copy?.checkLabel || tr("processing.check_action", "Проверить обработку");
     }
     if (newAttempt) {
       newAttempt.hidden = !copy?.canStartNewAttempt && !(busy && busyAction === "new_attempt");
       newAttempt.disabled = busy || !copy?.canStartNewAttempt;
       newAttempt.setAttribute("aria-busy", busy && busyAction === "new_attempt" ? "true" : "false");
-      newAttempt.textContent = busy && busyAction === "new_attempt" ? "Запускаем…" : "Начать обработку заново";
+      newAttempt.textContent = busy && busyAction === "new_attempt"
+        ? tr("processing.starting", "Запускаем…")
+        : tr("processing.start_over", "Начать обработку заново");
     }
     if (reprocess) {
       const canReprocess = copy?.canReprocess === true
@@ -1041,7 +1086,7 @@
       reprocess.hidden = !canReprocess && !(busy && busyAction === "reprocess");
       reprocess.disabled = busy || !canReprocess;
       reprocess.setAttribute("aria-busy", busy && busyAction === "reprocess" ? "true" : "false");
-      reprocess.textContent = copy?.reprocessLabel || "Повторно обработать запись";
+      reprocess.textContent = copy?.reprocessLabel || tr("processing.reprocess_action", "Повторно обработать запись");
     }
     if (uploadAnother) {
       uploadAnother.hidden = !copy?.canUploadAnother;
@@ -1049,18 +1094,18 @@
         ? uploadAnother.dataset.noArchiveHref
         : uploadAnother.dataset.defaultHref;
       uploadAnother.textContent = copy?.uploadWithoutArchive
-        ? "Загрузить без сохранения аудио"
-        : "Загрузить другой файл";
+        ? tr("processing.upload_without_audio", "Загрузить без сохранения аудио")
+        : tr("processing.upload_another_file", "Загрузить другой файл");
     }
     if (refresh) refresh.hidden = !copy?.showRefresh;
     const summaryAnnouncement = summaryCopy?.[0] || "";
     const announcement = replacementActive
-      ? "Готовим новую версию."
+      ? tr("processing.announce_replacement_active", "Готовим новую версию.")
       : replacementAttempt && terminalProcessing
-      ? "Не удалось подготовить новую версию. Текущая версия не изменилась."
+      ? tr("processing.announce_replacement_failed", "Не удалось подготовить новую версию. Текущая версия не изменилась.")
       : transcriptReady
-      ? `Расшифровка и спикеры готовы.${summaryAnnouncement ? ` ${summaryAnnouncement}` : ""}`
-      : `${copy?.title || "Обработка записи"}. ${copy?.copy || ""}`;
+      ? `${tr("processing.announce_transcript_ready", "Расшифровка и спикеры готовы.")}${summaryAnnouncement ? ` ${summaryAnnouncement}` : ""}`
+      : `${copy?.title || tr("processing.active_title", "Обработка записи")}. ${copy?.copy || ""}`;
     const signature = replacementActive
       ? "replacement-active"
       : [
@@ -1104,6 +1149,7 @@
   };
 
   const setProcessingRecoveryBusy = (detail, busy, action = "check") => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const recovery = detail.querySelector("[data-processing-recovery]");
     if (!recovery) return;
     recovery.setAttribute("aria-busy", busy ? "true" : "false");
@@ -1118,56 +1164,67 @@
       check.setAttribute("aria-busy", busy && action === "check" ? "true" : "false");
       const preparing = detail.dataset.processingManualAction === "retry_preparation";
       check.textContent = busy && action === "check"
-        ? preparing ? "Запускаем подготовку…" : "Проверяем…"
-        : preparing ? "Повторить подготовку" : "Проверить обработку";
+        ? preparing ? tr("processing.starting_prep", "Запускаем подготовку…") : tr("processing.checking", "Проверяем…")
+        : preparing ? tr("processing.retry_prep", "Повторить подготовку") : tr("processing.check_action", "Проверить обработку");
     }
     if (newAttempt) {
       if (busy && action === "new_attempt") newAttempt.hidden = false;
       newAttempt.disabled = busy;
       newAttempt.setAttribute("aria-busy", busy && action === "new_attempt" ? "true" : "false");
-      newAttempt.textContent = busy && action === "new_attempt" ? "Запускаем…" : "Начать обработку заново";
+      newAttempt.textContent = busy && action === "new_attempt"
+        ? tr("processing.starting", "Запускаем…")
+        : tr("processing.start_over", "Начать обработку заново");
     }
     if (reprocess) {
       if (busy && action === "reprocess") reprocess.hidden = false;
       reprocess.disabled = busy;
       reprocess.setAttribute("aria-busy", busy && action === "reprocess" ? "true" : "false");
-      reprocess.textContent = "Повторно обработать запись";
+      reprocess.textContent = tr("processing.reprocess_action", "Повторно обработать запись");
     }
   };
 
   const processingRecoveryActionFailureCopy = (status, manualAction) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const preparation = manualAction === "retry_preparation";
     if (status === 401 || status === 403) {
       return [
-        preparation ? "Не удалось повторить подготовку" : "Не удалось проверить обработку",
-        "Сессия больше не подтверждена. Обновите страницу и войдите снова.",
+        preparation
+          ? tr("processing.prep_retry_failed_title", "Не удалось повторить подготовку")
+          : tr("processing.check_failed_title", "Не удалось проверить обработку"),
+        tr("processing.session_unconfirmed", "Сессия больше не подтверждена. Обновите страницу и войдите снова."),
       ];
     }
     if (status >= 500) {
       return [
-        preparation ? "Подготовка временно недоступна" : "Сервис обработки временно недоступен",
         preparation
-          ? "Новая попытка подготовки не запущена. Попробуйте еще раз позже."
-          : "Проверка не запущена. Попробуйте еще раз позже или обновите страницу.",
+          ? tr("processing.prep_unavailable_title", "Подготовка временно недоступна")
+          : tr("processing.service_unavailable_title", "Сервис обработки временно недоступен"),
+        preparation
+          ? tr("processing.prep_not_started_later", "Новая попытка подготовки не запущена. Попробуйте еще раз позже.")
+          : tr("processing.check_not_started_later", "Проверка не запущена. Попробуйте еще раз позже или обновите страницу."),
       ];
     }
     return [
-      preparation ? "Не удалось повторить подготовку" : "Не удалось проверить обработку",
       preparation
-        ? "Новая попытка не запущена. Нажмите «Повторить подготовку» еще раз позже."
-        : "Проверка не завершилась. Нажмите «Проверить обработку» еще раз или обновите страницу.",
+        ? tr("processing.prep_retry_failed_title", "Не удалось повторить подготовку")
+        : tr("processing.check_failed_title", "Не удалось проверить обработку"),
+      preparation
+        ? tr("processing.prep_retry_hint", "Новая попытка не запущена. Нажмите «Повторить подготовку» еще раз позже.")
+        : tr("processing.check_retry_hint", "Проверка не завершилась. Нажмите «Проверить обработку» еще раз или обновите страницу."),
     ];
   };
 
   const renderProcessingRecoveryFailure = (
     detail,
     {
-      title = "Не удалось обновить статус обработки",
+      title = null,
       message = null,
       signature = "status-fetch-failed",
       failedAction = "check",
     } = {},
   ) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+    const resolvedTitle = title ?? tr("processing.status_update_failed", "Не удалось обновить статус обработки");
     resetProcessingRecoveryCountdown(detail);
     stopProcessingRecoveryPolling();
     const recovery = detail.querySelector("[data-processing-recovery]");
@@ -1188,11 +1245,11 @@
     recovery.setAttribute("aria-busy", "false");
     const titleNode = recovery.querySelector("[data-processing-recovery-title]");
     const messageNode = recovery.querySelector("[data-processing-recovery-copy]");
-    if (titleNode) titleNode.textContent = title;
+    if (titleNode) titleNode.textContent = resolvedTitle;
     const resolvedMessage = message || (
       transcriptWasVisible
-        ? "Проверка временно недоступна. Расшифровка и спикеры остаются доступны; попробуйте проверить статус еще раз позже."
-        : "Обновите страницу или нажмите «Проверить обработку» еще раз. Расшифровка появится после подтверждения готовности спикеров."
+        ? tr("processing.status_check_temp_unavailable", "Проверка временно недоступна. Расшифровка и спикеры остаются доступны; попробуйте проверить статус еще раз позже.")
+        : tr("processing.status_check_refresh_hint", "Обновите страницу или нажмите «Проверить обработку» еще раз. Расшифровка появится после подтверждения готовности спикеров.")
     );
     if (messageNode) messageNode.textContent = resolvedMessage;
     const check = recovery.querySelector("[data-processing-check]");
@@ -1201,8 +1258,8 @@
       check.disabled = failedAction !== "check";
       check.setAttribute("aria-busy", "false");
       check.textContent = detail.dataset.processingManualAction === "retry_preparation"
-        ? "Повторить подготовку"
-        : "Проверить обработку";
+        ? tr("processing.retry_prep", "Повторить подготовку")
+        : tr("processing.check_action", "Проверить обработку");
     }
     const newAttempt = recovery.querySelector("[data-processing-new-attempt]");
     if (newAttempt) {
@@ -1216,7 +1273,7 @@
       newAttempt.hidden = !canStartNewAttempt;
       newAttempt.disabled = false;
       newAttempt.setAttribute("aria-busy", "false");
-      newAttempt.textContent = "Начать обработку заново";
+      newAttempt.textContent = tr("processing.start_over", "Начать обработку заново");
     }
     const uploadAnother = recovery.querySelector("[data-processing-upload-another]");
     if (uploadAnother) {
@@ -1224,7 +1281,7 @@
     }
     const refresh = recovery.querySelector("[data-processing-refresh]");
     if (refresh) refresh.hidden = false;
-    announceProcessingChange(detail, `${title}. ${resolvedMessage}`, signature);
+    announceProcessingChange(detail, `${resolvedTitle}. ${resolvedMessage}`, signature);
   };
 
   const abortProcessingRecoveryStatusRequest = () => {
@@ -1330,7 +1387,7 @@
     const countdown = recovery.querySelector("[data-processing-countdown]");
     if (countdown) countdown.hidden = true;
     setProcessingRecoveryBusy(detail, true);
-    announceProcessingChange(detail, "Проверяем статус обработки.", `manual-check-${generation}`);
+    announceProcessingChange(detail, tr("processing.checking_status", "Проверяем статус обработки."), `manual-check-${generation}`);
     const checkUrl = detail.dataset.processingCheckUrl
       || `/api/v1/meetings/${encodeURIComponent(detail.dataset.meetingId || "")}/processing/check`;
     if (!csrfToken || !detail.dataset.meetingId || !checkUrl) {
@@ -1340,7 +1397,7 @@
       );
       renderProcessingRecoveryFailure(detail, {
         title,
-        message: "Сессия не подтверждена. Обновите страницу и войдите снова.",
+        message: tr("processing.session_not_confirmed", "Сессия не подтверждена. Обновите страницу и войдите снова."),
         signature: `manual-check-failed-${generation}`,
       });
       scheduleProcessingStatusRetry(generation, 1000);
@@ -1415,13 +1472,13 @@
     stopProcessingRecoveryPolling();
     abortProcessingRecoveryStatusRequest();
     setProcessingRecoveryBusy(detail, true, "new_attempt");
-    announceProcessingChange(detail, "Запускаем новую обработку записи.", `new-attempt-${generation}`);
+    announceProcessingChange(detail, tr("processing.starting_new_attempt", "Запускаем новую обработку записи."), `new-attempt-${generation}`);
     const attemptUrl = detail.dataset.processingAttemptUrl
       || `/api/v1/meetings/${encodeURIComponent(detail.dataset.meetingId || "")}/processing/attempt`;
     if (!csrfToken || !detail.dataset.meetingId || !attemptUrl) {
       renderProcessingRecoveryFailure(detail, {
-        title: "Не удалось начать обработку заново",
-        message: "Сессия не подтверждена. Обновите страницу и войдите снова.",
+        title: tr("processing.new_attempt_failed_title", "Не удалось начать обработку заново"),
+        message: tr("processing.session_not_confirmed", "Сессия не подтверждена. Обновите страницу и войдите снова."),
         signature: `new-attempt-failed-${generation}`,
         failedAction: "new_attempt",
       });
@@ -1453,8 +1510,8 @@
           if (payload?.code === "processing_quota_exceeded") {
             processingRecoveryActionRequest = null;
             renderProcessingRecoveryFailure(detail, {
-              title: "Лимит расшифровки еще не обновился",
-              message: "Новая попытка не запущена. Дождитесь обновления лимита и нажмите «Начать обработку заново» еще раз.",
+              title: tr("processing.quota_not_refreshed_title", "Лимит расшифровки еще не обновился"),
+              message: tr("processing.quota_not_refreshed_copy", "Новая попытка не запущена. Дождитесь обновления лимита и нажмите «Начать обработку заново» еще раз."),
               signature: `new-attempt-quota-${generation}`,
               failedAction: "new_attempt",
             });
@@ -1476,10 +1533,10 @@
       if (generation !== processingRecoveryGeneration || processingRecoveryActionRequest !== request) return;
       processingRecoveryActionRequest = null;
       renderProcessingRecoveryFailure(detail, {
-        title: "Не удалось начать обработку заново",
+        title: tr("processing.new_attempt_failed_title", "Не удалось начать обработку заново"),
         message: Number(error?.status || 0) === 409
-          ? "Новая попытка сейчас недоступна. Обновите страницу, чтобы увидеть актуальный статус."
-          : "Новая попытка не запущена. Обновите страницу и попробуйте еще раз позже.",
+          ? tr("processing.new_attempt_unavailable_copy", "Новая попытка сейчас недоступна. Обновите страницу, чтобы увидеть актуальный статус.")
+          : tr("processing.new_attempt_retry_later_copy", "Новая попытка не запущена. Обновите страницу и попробуйте еще раз позже."),
         signature: `new-attempt-failed-${generation}`,
         failedAction: "new_attempt",
       });
@@ -1514,7 +1571,9 @@
     form?.setAttribute("aria-busy", busy ? "true" : "false");
     if (submit) {
       submit.disabled = busy;
-      submit.textContent = busy ? "Готовим…" : "Подготовить";
+      submit.textContent = busy
+        ? tr("processing.reprocess_busy", "Готовим…")
+        : tr("processing.reprocess_submit", "Подготовить");
     }
     dialog.querySelectorAll("[data-processing-reprocess-cancel]").forEach((button) => {
       button.disabled = busy;
@@ -1541,7 +1600,7 @@
     ) {
       setProcessingReprocessError(
         dialog,
-        "Не удалось подтвердить актуальную версию встречи. Обновите страницу и попробуйте снова.",
+        tr("processing.reprocess_version_unconfirmed", "Не удалось подтвердить актуальную версию встречи. Обновите страницу и попробуйте снова."),
       );
       return;
     }
@@ -1552,6 +1611,15 @@
     setProcessingRecoveryBusy(detail, true, "reprocess");
     setProcessingReprocessDialogBusy(dialog, true);
     setProcessingReprocessError(dialog);
+    const languageSelect = dialog.querySelector("[data-reprocess-language]")
+      || detail.querySelector("[data-reprocess-language]")
+      || document.querySelector("[data-reprocess-language]");
+    const reprocessLanguage = languageSelect?.value?.trim() || "";
+    const requestBody = {
+      expected_workflow_id: detail.dataset.processingWorkflowId,
+      expected_media_revision_id: detail.dataset.mediaRevisionId,
+    };
+    if (reprocessLanguage) requestBody.language = reprocessLanguage;
     const request = fetch(reprocessUrl, {
       method: "POST",
       credentials: "same-origin",
@@ -1561,10 +1629,7 @@
         "Content-Type": "application/json",
         "X-CSRF-Token": csrfToken,
       },
-      body: JSON.stringify({
-        expected_workflow_id: detail.dataset.processingWorkflowId,
-        expected_media_revision_id: detail.dataset.mediaRevisionId,
-      }),
+      body: JSON.stringify(requestBody),
     });
     processingRecoveryActionRequest = request;
     let recoveryHandled = false;
@@ -1597,10 +1662,10 @@
       setProcessingReprocessError(
         dialog,
         Number(error?.status || 0) === 409
-          ? "Страница встречи устарела. Закройте окно, обновите статус и подтвердите запуск снова."
+          ? tr("processing.reprocess_stale", "Страница встречи устарела. Закройте окно, обновите статус и подтвердите запуск снова.")
           : Number(error?.status || 0) === 401 || Number(error?.status || 0) === 403
-          ? "Сессия больше не подтверждена. Обновите страницу и войдите снова."
-          : "Повторная обработка не запущена. Попробуйте еще раз позже.",
+          ? tr("processing.session_unconfirmed", "Сессия больше не подтверждена. Обновите страницу и войдите снова.")
+          : tr("processing.reprocess_failed", "Повторная обработка не запущена. Попробуйте еще раз позже."),
       );
       submit?.focus({ preventScroll: true });
       scheduleProcessingStatusRetry(generation);
@@ -1699,6 +1764,7 @@
   };
 
   const renderProcessingListProjection = (row, projection, generation) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const rowMeetingId = String(row?.dataset.meetingId || "");
     if (
       !row?.isConnected
@@ -1724,17 +1790,24 @@
     }
     const replacement = Number(projection?.attempt_ordinal ?? 0) > 1
       && projection?.content_available === true;
+    const summaryListLabel = summaryState === "available"
+      ? tr("processing.list_summary_ready", "итоги готовы")
+      : summaryState === "partial"
+      ? tr("processing.list_summary_partial", "итоги доступны частично")
+      : processingSummaryPending(summaryState)
+      ? tr("processing.list_summary_preparing", "итоги готовятся")
+      : tr("processing.list_summary_unavailable", "итоги недоступны");
     const text = replacement && !processingTerminalFailure(projection)
-      ? "Готовится новая версия"
+      ? tr("processing.list_replacement_active", "Готовится новая версия")
       : retryClass === "retryable"
-      ? "Обработка временно приостановлена"
+      ? tr("processing.paused_title", "Обработка временно приостановлена")
       : retryClass === "unknown_outcome"
-      ? "Проверяем исходную попытку"
+      ? tr("processing.unknown_title", "Проверяем исходную попытку")
       : retryClass === "terminal"
-      ? "Требует внимания"
+      ? tr("processing.list_needs_attention", "Требует внимания")
       : transcriptReady
-      ? `Расшифровка готова · ${summaryState === "available" ? "итоги готовы" : summaryState === "partial" ? "итоги доступны частично" : processingSummaryPending(summaryState) ? "итоги готовятся" : "итоги недоступны"}`
-      : "Спикеры определяются · расшифровка готовится";
+      ? tr("processing.list_transcript_ready", "Расшифровка готова · {summary}", { summary: summaryListLabel })
+      : tr("processing.list_diarizing_transcript", "Спикеры определяются · расшифровка готовится");
     const node = row.querySelector(".meeting-content-readiness");
     if (node) node.dataset.processingListStatus = "true";
     if (!node) return;
@@ -1746,7 +1819,7 @@
     processingListProjectionStates.set(row.dataset.meetingId || "", { signature, projection });
     if (previous && previous !== signature) {
       const announcer = document.querySelector("[data-processing-list-announcer]");
-      if (announcer) announcer.textContent = "Статусы обработки встреч обновлены.";
+      if (announcer) announcer.textContent = tr("processing.list_updated", "Статусы обработки встреч обновлены.");
     }
   };
 

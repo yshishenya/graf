@@ -2,6 +2,7 @@
 (() => {
   const queues = new Map();
   let composingInput = null;
+  const tr = (key, fallback) => (window.grafT ? window.grafT(key, null, fallback) : fallback);
   const meta = (name, doc = document) => doc.querySelector(`meta[name="${name}"]`)?.content || '';
   const actor = meta('graf-time-user'), workspace = meta('graf-workspace');
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -67,10 +68,10 @@
       if (active) { await active; return failure ? false : run(); }
       if (failure) return false;
       if (!dirty()) return true;
-      if (!scopeOK()) {failure='scope';publish('error','Аккаунт изменился. Откройте настройки заново.');return false;}
-      if (adapter.valid && !adapter.valid()) {publish('invalid','Проверьте выделенное поле.');return false;}
+      if (!scopeOK()) {failure='scope';publish('error',tr('autosave.scope_changed','Аккаунт изменился. Откройте настройки заново.'));return false;}
+      if (adapter.valid && !adapter.valid()) {publish('invalid',tr('autosave.check_field','Проверьте выделенное поле.'));return false;}
       const sent = {...draft}, fields = changed();
-      publish('saving','Сохраняем…');
+      publish('saving',tr('common.saving','Сохраняем…'));
       active = (async () => {
         try {
           const result = await adapter.save(fields, sent, confirmed, revision);
@@ -80,15 +81,16 @@
             confirmed[key] = value;
           }
           revision = result.version ?? revision;
-          publish(dirty() ? 'dirty' : 'saved', dirty() ? '' : 'Сохранено');
-        } catch (error) {Object.keys(fields).forEach(k=>uncertain.add(k));failure=error.message.endsWith('_conflict')?'conflict':error.message;publish('error', failure === 'conflict' ? 'Настройка изменена на другом устройстве.' : 'Не удалось сохранить. Ваш выбор остался здесь.');}
+          publish(dirty() ? 'dirty' : 'saved', dirty() ? '' : tr('common.saved','Сохранено'));
+          if (result.reload && !dirty()) { location.reload(); }
+        } catch (error) {Object.keys(fields).forEach(k=>uncertain.add(k));failure=error.message.endsWith('_conflict')?'conflict':error.message;publish('error', failure === 'conflict' ? tr('autosave.conflict','Настройка изменена на другом устройстве.') : tr('autosave.save_failed','Не удалось сохранить. Ваш выбор остался здесь.'));}
         finally {active=null;}
       })();
       await active;
       return failure ? false : run();
     };
     const queue = {
-      edit(values, delay=0) { if(disposed)return;if(!dirty()&&Object.entries(values).every(([k,v])=>same(draft[k],v)))return;Object.assign(draft,values); publish(failure?'error':'dirty',failure?'Не удалось сохранить. Ваш выбор остался здесь.':'');clearTimeout(timer);if(!failure)timer=setTimeout(run,delay); },
+      edit(values, delay=0) { if(disposed)return;if(!dirty()&&Object.entries(values).every(([k,v])=>same(draft[k],v)))return;Object.assign(draft,values); publish(failure?'error':'dirty',failure?tr('autosave.save_failed','Не удалось сохранить. Ваш выбор остался здесь.'):'');clearTimeout(timer);if(!failure)timer=setTimeout(run,delay); },
       attach(values) { for(const [k,v] of Object.entries(values)) if(!(k in confirmed)){confirmed[k]=v;draft[k]=v;} return {...draft}; },
       refresh(values) { if(!dirty()&&!active){confirmed={...values};draft={...values};} },
       pending: () => dirty() || !!active || !!recovery || !!failure,
@@ -110,7 +112,7 @@
             if (conflict && !force) {
               remote = current;
               failure = 'conflict';
-              publish('conflict', 'Настройка изменена на другом устройстве.');
+              publish('conflict', tr('autosave.conflict','Настройка изменена на другом устройстве.'));
               return;
             }
             confirmed = {...current.values};
@@ -119,11 +121,11 @@
             failure = '';
             remote = null;
             uncertain.clear();
-            if (!dirty()) publish('saved', 'Сохранено');
+            if (!dirty()) publish('saved', tr('common.saved','Сохранено'));
             await run();
           } catch (_) {
             failure = 'unavailable';
-            publish('error', 'Не удалось проверить сохранение. Повторите позже.');
+            publish('error', tr('autosave.verify_failed','Не удалось проверить сохранение. Повторите позже.'));
           }
         })();
         try { await recovery; } finally { recovery = null; }
@@ -142,7 +144,7 @@
   const offerRemote = (element, queue, state) => {
     if(state!=='conflict')return;
     const button=document.createElement('button');button.type='button';button.className='button quiet';
-    button.textContent='Загрузить сохраненное';button.onclick=()=>queue.acceptRemote();element.append(' ',button);
+    button.textContent=tr('autosave.load_saved','Загрузить сохраненное');button.onclick=()=>queue.acceptRemote();element.append(' ',button);
   };
   function init() {
     document.querySelectorAll('form[data-settings-autosave]').forEach((form, index) => {
@@ -167,7 +169,7 @@
             const status=f.querySelector('[data-settings-form-status]');if(!status)continue;
             status.hidden=!message;status.setAttribute('role',state==='error'||state==='conflict'?'alert':'status');status.replaceChildren(document.createTextNode(message));
             if(['error','conflict'].includes(state)) {
-              const button=document.createElement('button');button.type='button';button.className='button quiet';button.textContent=state==='conflict'?'Применить мой выбор':'Повторить';button.onclick=()=>queue.retry(state==='conflict');status.append(' ',button);
+              const button=document.createElement('button');button.type='button';button.className='button quiet';button.textContent=state==='conflict'?tr('autosave.apply_mine','Применить мой выбор'):tr('common.retry','Повторить');button.onclick=()=>queue.retry(state==='conflict');status.append(' ',button);
               offerRemote(status,queue,state);
             }
           }
@@ -216,7 +218,7 @@
   const prepareToLeave=async()=>{
     if(composingInput){composingInput.blur();if(composingInput)return false;}
     if(!pending()||await flushAll())return true;
-    if(!await confirmAction({title:'Выйти без сохранения?',message:'Изменения не сохранены.',confirmLabel:'Выйти',cancelLabel:'Остаться',tone:'danger'}))return false;
+    if(!await confirmAction({title:tr('autosave.leave_title','Выйти без сохранения?'),message:tr('autosave.leave_message','Изменения не сохранены.'),confirmLabel:tr('common.leave','Выйти'),cancelLabel:tr('common.stay','Остаться'),tone:'danger'}))return false;
     await Promise.all(Array.from(queues.values(),q=>q.discard()));return true;
   };
   window.GRAFSettings={init,create,request,headers,write,offerRemote,pending,flushAll,prepareToLeave};

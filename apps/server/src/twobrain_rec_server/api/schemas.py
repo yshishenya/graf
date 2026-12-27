@@ -15,6 +15,11 @@ from pydantic import (
 )
 
 from twobrain_rec_server.api.problems import ProblemDetail
+from twobrain_rec_server.domain.languages import (
+    current_ui_lang,
+    normalize_transcription_language,
+)
+from twobrain_rec_server.domain.speaker_turns import talk_time_label as _default_talk_time_label
 from twobrain_rec_server.domain.statuses import (
     CustodyMetadataSafety,
     CustodyNormalUserAction,
@@ -838,6 +843,14 @@ class CreateMeetingRequest(BaseModel):
         default=None, ge=-14 * 60, le=14 * 60
     )
     duration_seconds: int = Field(gt=0)
+    language: Annotated[SafeClientText, Field(max_length=64)] | None = None
+
+    @field_validator("language")
+    @classmethod
+    def validate_transcription_language(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_transcription_language(value)
 
 
 class StrictCalendarMeetingRequest(CreateMeetingRequest):
@@ -1258,6 +1271,14 @@ class ProcessingReprocessRequest(BaseModel):
         ),
     ]
     expected_media_revision_id: UUID
+    language: Annotated[SafeClientText, Field(max_length=64)] | None = None
+
+    @field_validator("language")
+    @classmethod
+    def validate_reprocess_language(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return normalize_transcription_language(value)
 
 
 class ProcessingReprocessResponse(ProcessingStatusResponse):
@@ -1455,7 +1476,7 @@ ExportPackageStatus = Literal["requested", "ready", "failed", "expired"]
 SummaryTemplateKind = Literal["builtin", "personal"]
 SummaryTemplateStatus = Literal["active", "archived", "deleted"]
 SummaryDetailLevel = Literal["brief", "standard", "detailed"]
-SummaryOutputLanguage = Literal["ru", "en"]
+SummaryOutputLanguage = Literal["auto", "ru", "en"]
 SummaryTypeCatalogGroup = Literal["personal", "built_in", "additional"]
 SummaryTypeCategory = Literal[
     "personal",
@@ -1720,6 +1741,7 @@ class EnsureSummaryTypeRequest(BaseModel):
 
     schema_version: Literal[1] = 1
     idempotency_key: str = Field(min_length=16, max_length=200)
+    output_language: SummaryOutputLanguage | None = None
 
     @field_validator("idempotency_key")
     @classmethod
@@ -1850,6 +1872,7 @@ class CreateSummaryCandidateRequest(BaseModel):
     expected_current_outcome_set_id: UUID | None = None
     request_intent: Annotated[SafeClientText, Field(max_length=64)] = "manual_format"
     request_intent_id: UUID | None = None
+    output_language: SummaryOutputLanguage | None = None
 
     @field_validator("request_intent")
     @classmethod
@@ -2034,7 +2057,9 @@ class ShareInvitationView(BaseModel):
     created_at: datetime
     expires_at: datetime
     content_scope: ShareContentScope = "summary_only"
-    display_label: str = "Приглашение"
+    display_label: str = Field(
+        default_factory=lambda: "Invitation" if current_ui_lang() == "en" else "Приглашение"
+    )
 
 
 class SharePanelState(BaseModel):
@@ -2336,7 +2361,9 @@ class MeetingUploadProgressState(BaseModel):
 class PlaybackPreparationState(BaseModel):
     state: PlaybackPreparationStateValue = "unavailable"
     reason_code: PlaybackPreparationReasonCode = "no_audio"
-    label: str = "Аудио недоступно"
+    label: str = Field(
+        default_factory=lambda: "Audio is unavailable" if current_ui_lang() == "en" else "Аудио недоступно"
+    )
     automatic_recovery: bool = False
     can_play: bool = False
     action: Literal["disabled"] = "disabled"
@@ -2486,7 +2513,7 @@ class SpeakerReviewState(BaseModel):
     speakers: list[SpeakerLane] = Field(default_factory=list)
     can_rename: bool = False
     result_state: Literal["accepted", "degraded_provider_result"] = "accepted"
-    talk_time_label: str = "Доля распознанной речи"
+    talk_time_label: str = Field(default_factory=_default_talk_time_label)
 
 
 class CalendarRosterParticipantView(CalendarRosterSnapshotItem):
@@ -2522,7 +2549,9 @@ class PlaybackReviewState(PlaybackPreparationState):
     speed_options: list[float] = Field(default_factory=lambda: [0.75, 1.0, 1.25, 1.5, 2.0])
     unavailable_reason: PlaybackUnavailableReason = "none"
     playback_path: str | None = None
-    policy_label: str = "Аудио недоступно"
+    policy_label: str = Field(
+        default_factory=lambda: "Audio is unavailable" if current_ui_lang() == "en" else "Аудио недоступно"
+    )
     source_mode: PlaybackSourceMode = "none"
     included_sources: list[SourceRoleView] = Field(default_factory=list)
 
@@ -2536,7 +2565,8 @@ class PlaybackReviewState(PlaybackPreparationState):
             self.reason_code = "canonical_ready"
         elif self.can_play and not self.available:
             self.available = True
-        if self.policy_label != "Аудио недоступно" and self.label == "Аудио недоступно":
+        default_labels = {"Аудио недоступно", "Audio is unavailable"}
+        if self.policy_label not in default_labels and self.label in default_labels:
             self.label = self.policy_label
         return self
 

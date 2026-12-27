@@ -48,6 +48,7 @@ from twobrain_rec_server.db.tenant_context import (
     apply_tenant_context,
     apply_tenant_scope,
 )
+from twobrain_rec_server.i18n import current_ui_lang, t
 from twobrain_rec_server.product_analytics.browser_context import (
     build_request_browser_provider_context,
 )
@@ -222,6 +223,20 @@ async def referrals_page(
                 "rejected": "Бонус отклонен по правилам кампании",
                 "reversed": "Бонус отменен после проверки платежа",
             }
+            status_labels_en = {
+                "issued": "Link created",
+                "registered": "Account registered",
+                "bound": "Account registered",
+                "attributed": "Eligible for first payment",
+                "paid": "Payment confirmed, bonus unlocks in 14 days",
+                "pending_maturity": "Payment confirmed, bonus unlocks in 14 days",
+                "available": "Bonus available",
+                "applied": "Bonus applied",
+                "expired": "Bonus expired",
+                "rejected": "Bonus declined under campaign rules",
+                "reversed": "Bonus reversed after payment review",
+            }
+            active_status_labels = status_labels_en if current_ui_lang() == "en" else status_labels
             for index, row in enumerate(attributions, start=1):
                 ledger = ledger_by_attribution.get(row.id)
                 if ledger is not None and ledger.state == "applied":
@@ -231,12 +246,14 @@ async def referrals_page(
                 referral_history.append(
                     {
                         "number": index,
-                        "status_label": status_labels.get(row.state, "Статус уточняется"),
+                        "status_label": active_status_labels.get(
+                            row.state, t("Статус уточняется", "Checking status")
+                        ),
                         "reward_days": ledger.days if ledger is not None and ledger.days > 0 else None,
                         "updated_label": (
                             format_user_datetime(row.bound_at, date_only=True)
                             if row.bound_at is not None
-                            else "дата уточняется"
+                            else t("дата уточняется", "date pending")
                         ),
                         "risk_review": row.risk_signal == "review",
                     }
@@ -250,7 +267,7 @@ async def referrals_page(
         else ""
     )
     content = _page_shell(
-        "Пригласить друзей",
+        t("Пригласить друзей", "Invite friends"),
         embedded=embedded,
         profile=await get_account_profile_view(db, tenant_scope) if db is not None else None,
         active_nav="settings",
@@ -309,7 +326,10 @@ async def issue_referral_link(
         scope_secret=request.app.state.settings.share_identity_hash_secret,
     )
     if retry_after is not None:
-        response = HTMLResponse("Слишком много попыток. Попробуйте позже.", status_code=429)
+        response = HTMLResponse(
+            t("Слишком много попыток. Попробуйте позже.", "Too many attempts. Please try again later."),
+            status_code=429,
+        )
         response.headers["Retry-After"] = str(retry_after)
         response.headers["Cache-Control"] = "private, no-store"
         return response
@@ -351,7 +371,7 @@ def _referral_landing_html(
     )
     return render_template(
         "cabinet/base.html",
-        title="Приглашение в GRAF",
+        title=t("Приглашение в GRAF", "Invitation to GRAF"),
         surface_mode="auth",
         public_analytics=public_analytics,
         content=trusted_component_html(content, source="auth.shell"),

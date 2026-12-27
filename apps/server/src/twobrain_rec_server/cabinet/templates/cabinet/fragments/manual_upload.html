@@ -11,10 +11,10 @@
   <form class="manual-upload-sheet" method="dialog" data-manual-upload-form novalidate>
     <div class="manual-upload-head">
       <div class="manual-upload-title">
-        <h2 id="manual-upload-heading">Загрузить запись</h2>
-        <p>Аудио или видео с аудиодорожкой.</p>
+        <h2 id="manual-upload-heading">{{ _("Загрузить запись", "Upload recording") }}</h2>
+        <p>{{ _("Аудио или видео с аудиодорожкой.", "Audio or video file with an audio track.") }}</p>
       </div>
-      <button class="icon-button" type="button" data-manual-upload-close aria-label="Закрыть">{{ icons.icon("x") }}</button>
+      <button class="icon-button" type="button" data-manual-upload-close aria-label="{{ _('Закрыть', 'Close') }}">{{ icons.icon("x") }}</button>
     </div>
 
     {% if upload_available %}
@@ -23,41 +23,54 @@
       <label class="manual-upload-dropzone" for="manual-upload-file-input" data-manual-upload-dropzone>
         <span class="manual-upload-dropzone__icon" aria-hidden="true">{{ icons.icon("upload") }}</span>
         <span class="manual-upload-dropzone__copy">
-          <strong data-manual-upload-drop-title>Перетащите файл</strong>
-          <span id="manual-upload-drop-hint" data-manual-upload-drop-hint>или выберите на компьютере</span>
-          <span class="manual-upload-dropzone__types">WAV, MP3, M4A, MP4 и другие</span>
+          <strong data-manual-upload-drop-title>{{ _("Перетащите файл", "Drop a file here") }}</strong>
+          <span id="manual-upload-drop-hint" data-manual-upload-drop-hint>{{ _("или выберите на компьютере", "or choose from your computer") }}</span>
+          <span class="manual-upload-dropzone__types">{{ _("WAV, MP3, M4A, MP4 и другие", "WAV, MP3, M4A, MP4, and more") }}</span>
           {%- if upload_limits_label %}
           <span class="manual-upload-dropzone__limits" data-manual-upload-limits>{{ upload_limits_label }}</span>
           {%- endif %}
         </span>
-        <span class="manual-upload-browse" data-manual-upload-browse>Выбрать</span>
+        <span class="manual-upload-browse" data-manual-upload-browse>{{ _("Выбрать", "Browse") }}</span>
       </label>
     </div>
     <div class="manual-upload-file-card" data-manual-upload-file-card hidden>
       <span class="manual-upload-file-card__icon" aria-hidden="true">{{ icons.icon("audio") }}</span>
       <div class="manual-upload-file-card__copy">
-        <strong data-manual-upload-file-name>Файл не выбран</strong>
+        <strong data-manual-upload-file-name>{{ _("Файл не выбран", "No file selected") }}</strong>
         <span data-manual-upload-file-meta></span>
       </div>
       <span class="manual-upload-file-card__duration" data-manual-upload-file-duration></span>
     </div>
     <div class="manual-upload-fields">
       <label>
-        <span>Название</span>
-        <input type="text" name="title" maxlength="500" autocomplete="off" placeholder="Например, созвон по продукту" data-manual-upload-title>
+        <span>{{ _("Название", "Title") }}</span>
+        <input type="text" name="title" maxlength="500" autocomplete="off" placeholder="{{ _('Например, созвон по продукту', 'e.g., Product sync') }}" data-manual-upload-title>
       </label>
+      <label>
+        <span>{{ _("Язык записи", "Recording language") }}</span>
+        <select name="language" data-manual-upload-language>
+          <option value="" selected>{{ _("По умолчанию из настроек аккаунта", "Account default") }}</option>
+          {% for option in transcription_language_options(locale=current_locale()) %}
+          <option value="{{ option.value }}">{{ option.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      {% if current_lang() == 'en' %}
+      {{ ui.switch("archive_audio", "Keep audio", checked=True, value="true", hint="Without audio, the transcript and AI Notes remain saved. Plan minutes still apply.", hint_id="manual-upload-archive-help", data_manual_upload_archive=True) }}
+      {% else %}
       {{ ui.switch("archive_audio", "Сохранить аудио", checked=True, value="true", hint="Без аудио останутся расшифровка и итоги. Минуты тарифа спишутся.", hint_id="manual-upload-archive-help", data_manual_upload_archive=True) }}
+      {% endif %}
     </div>
     <input type="hidden" name="duration_seconds" data-manual-upload-duration>
     <input type="hidden" name="local_recording_id" data-manual-upload-local-id>
     <div class="manual-upload-validation" data-manual-upload-validation aria-live="polite" hidden></div>
     <div class="manual-upload-actions">
-      <button class="button primary" type="button" data-manual-upload-submit disabled>Загрузить</button>
+      <button class="button primary" type="button" data-manual-upload-submit disabled>{{ _("Загрузить", "Upload") }}</button>
     </div>
     {% else %}
     <div class="manual-upload-unavailable" data-manual-upload-unavailable>
-      <p>Сессия закончилась. Войдите снова, чтобы загрузить запись.</p>
-      <a class="button primary" href="{{ login_href }}">Войти</a>
+      <p>{{ _("Сессия закончилась. Войдите снова, чтобы загрузить запись.", "Your session expired. Sign in again to upload a recording.") }}</p>
+      <a class="button primary" href="{{ login_href }}">{{ _("Войти", "Sign in") }}</a>
     </div>
     {% endif %}
   </form>

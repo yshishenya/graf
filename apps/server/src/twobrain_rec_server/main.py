@@ -86,8 +86,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.storage = storage
     app.state.web_csrf_secret = settings.web_csrf_secret
     from twobrain_rec_server.cabinet.user_time import user_time_middleware
+    from twobrain_rec_server.i18n import locale_middleware
 
     app.middleware("http")(user_time_middleware)
+    app.middleware("http")(locale_middleware)
     app.middleware("http")(session_renewal_middleware)
     app.middleware("http")(request_logging_middleware)
     app.add_middleware(ProductAnalyticsIngressGuard)

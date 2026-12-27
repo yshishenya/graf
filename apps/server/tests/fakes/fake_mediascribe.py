@@ -28,6 +28,7 @@ class FakeMediaScribeClient:
         summarize: bool,
         num_speakers: int | None = None,
         speaker_count_mode: str | None = None,
+        language: str | None = None,
         media_content_type: str | None = None,
         media_filename: str | None = None,
         idempotency_key: str | None = None,
@@ -44,6 +45,8 @@ class FakeMediaScribeClient:
             "speaker_count_mode": speaker_count_mode,
             "idempotency_key": idempotency_key,
         }
+        if language is not None:
+            submission["language"] = language
         if media_filename is not None:
             submission["media_filename"] = media_filename
         self.submissions.append(submission)

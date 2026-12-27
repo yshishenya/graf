@@ -1,5 +1,6 @@
 #pragma once
 #include "../Contracts/WindowsDesktopContracts.h"
+#include "../Support/AppStrings.h"
 #include "InteractionPermit.h"
 #include "MeetingReminderModel.h"
 #include <chrono>
@@ -107,8 +108,8 @@ public:
     [[nodiscard]] const std::string& id() const noexcept { return content_.id; }
     [[nodiscard]] const NoticeContent& content() const noexcept { return content_; }
     [[nodiscard]] bool expired(Clock::time_point now) const noexcept { return visible_ && !holdStarted_ && now >= deadline_; }
-    [[nodiscard]] static std::wstring_view message() noexcept { return L"Запись не сохранена — короче 30 секунд"; }
-    [[nodiscard]] static std::wstring_view shortBody() noexcept { return L"Записи короче 30 секунд не сохраняются."; }
+    [[nodiscard]] static std::wstring_view message() noexcept { return AppStrings::Text(StringId::NoticeShortHistory); }
+    [[nodiscard]] static std::wstring_view shortBody() noexcept { return AppStrings::Text(StringId::NoticeShortBody); }
     [[nodiscard]] bool showShortRecordings() const noexcept { return showShortRecordings_; }
     [[nodiscard]] bool showSummaryReady() const noexcept { return showSummaryReady_; }
 private:

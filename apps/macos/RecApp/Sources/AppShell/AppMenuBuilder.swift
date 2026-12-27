@@ -3,14 +3,17 @@ import TwoBrainRecShared
 
 @MainActor
 enum AppMenuBuilder {
+    static let windowMenuIdentifier = NSUserInterfaceItemIdentifier("graf.menu.window")
+    static let helpMenuIdentifier = NSUserInterfaceItemIdentifier("graf.menu.help")
+
     static func install(on app: NSApplication, zoomTarget: AnyObject) {
         let menu = makeMenu(zoomTarget: zoomTarget)
         app.mainMenu = menu
-        app.windowsMenu = menu.items.first { $0.submenu?.title == "Окно" }?.submenu
-        app.helpMenu = menu.items.first { $0.submenu?.title == helpMenuTitle }?.submenu
+        app.windowsMenu = menu.items.first { $0.identifier == windowMenuIdentifier }?.submenu
+        app.helpMenu = menu.items.first { $0.identifier == helpMenuIdentifier }?.submenu
     }
 
-    static let helpMenuTitle = "Справка"
+    static var helpMenuTitle: String { GrafL10n.tr("menu.help") }
 
     /// Меню значка в Dock: те же действия, что в меню «Запись». Состояние пунктов
     /// берется из `RecordingMenuState`, поэтому остановка доступна, только пока идет запись.
@@ -51,27 +54,27 @@ enum AppMenuBuilder {
         appMenuItem.submenu = appMenu
 
         appMenu.addItem(
-            withTitle: "О \(displayName)",
+            withTitle: GrafL10n.format("menu.about", ["app": displayName]),
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: ""
         )
         addItem(
             to: appMenu,
-            title: "Проверить обновления…",
+            title: GrafL10n.tr("menu.checkForUpdates"),
             action: #selector(AppLifecycleDelegate.checkForUpdates(_:)),
             target: zoomTarget
         )
         appMenu.addItem(.separator())
         addItem(
             to: appMenu,
-            title: "Настройки…",
+            title: GrafL10n.tr("common.settingsEllipsis"),
             action: #selector(AppLifecycleDelegate.openSettings(_:)),
             target: zoomTarget,
             keyEquivalent: ","
         )
         addItem(
             to: appMenu,
-            title: "Перейти к уведомлению",
+            title: GrafL10n.tr("menu.focusNotification"),
             action: #selector(AppLifecycleDelegate.focusNotification(_:)),
             target: zoomTarget,
             keyEquivalent: "n",
@@ -80,33 +83,33 @@ enum AppMenuBuilder {
         appMenu.addItem(.separator())
         addItem(
             to: appMenu,
-            title: "Скрыть \(displayName)",
+            title: GrafL10n.format("menu.hideApp", ["app": displayName]),
             action: #selector(NSApplication.hide(_:)),
             keyEquivalent: "h"
         )
         addItem(
             to: appMenu,
-            title: "Скрыть остальные",
+            title: GrafL10n.tr("menu.hideOthers"),
             action: #selector(NSApplication.hideOtherApplications(_:)),
             keyEquivalent: "h",
             modifiers: [.command, .option]
         )
         addItem(
             to: appMenu,
-            title: "Показать все",
+            title: GrafL10n.tr("menu.showAll"),
             action: #selector(NSApplication.unhideAllApplications(_:))
         )
         appMenu.addItem(.separator())
         addItem(
             to: appMenu,
-            title: "Закрыть \(displayName)",
+            title: GrafL10n.format("menu.quitApp", ["app": displayName]),
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )
 
         let recordingMenuItem = NSMenuItem()
         mainMenu.addItem(recordingMenuItem)
-        let recordingMenu = NSMenu(title: "Запись")
+        let recordingMenu = NSMenu(title: GrafL10n.tr("menu.recording"))
         recordingMenuItem.submenu = recordingMenu
         addItem(
             to: recordingMenu,
@@ -136,34 +139,34 @@ enum AppMenuBuilder {
 
         let editMenuItem = NSMenuItem()
         mainMenu.addItem(editMenuItem)
-        let editMenu = NSMenu(title: "Правка")
+        let editMenu = NSMenu(title: GrafL10n.tr("menu.edit"))
         editMenuItem.submenu = editMenu
-        editMenu.addItem(withTitle: "Отменить", action: NSSelectorFromString("undo:"), keyEquivalent: "z")
+        editMenu.addItem(withTitle: GrafL10n.tr("menu.edit.undo"), action: NSSelectorFromString("undo:"), keyEquivalent: "z")
         addItem(
             to: editMenu,
-            title: "Повторить",
+            title: GrafL10n.tr("menu.edit.redo"),
             action: NSSelectorFromString("redo:"),
             keyEquivalent: "z",
             modifiers: [.command, .shift]
         )
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Вырезать", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Копировать", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Вставить", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: GrafL10n.tr("menu.edit.cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: GrafL10n.tr("menu.edit.copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: GrafL10n.tr("menu.edit.paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         addItem(
             to: editMenu,
-            title: "Вставить и согласовать стиль",
+            title: GrafL10n.tr("menu.edit.pasteAndMatchStyle"),
             action: #selector(NSTextView.pasteAsPlainText(_:)),
             keyEquivalent: "v",
             modifiers: [.command, .option, .shift]
         )
-        editMenu.addItem(withTitle: "Удалить", action: #selector(NSText.delete(_:)), keyEquivalent: "")
+        editMenu.addItem(withTitle: GrafL10n.tr("menu.edit.delete"), action: #selector(NSText.delete(_:)), keyEquivalent: "")
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Выбрать все", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(withTitle: GrafL10n.tr("menu.edit.selectAll"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
 
         let viewMenuItem = NSMenuItem()
         mainMenu.addItem(viewMenuItem)
-        let viewMenu = NSMenu(title: "Вид")
+        let viewMenu = NSMenu(title: GrafL10n.tr("menu.view"))
         viewMenuItem.submenu = viewMenu
         for item in WorkspaceZoomMenu.items {
             addItem(
@@ -176,28 +179,30 @@ enum AppMenuBuilder {
         }
 
         let windowMenuItem = NSMenuItem()
+        windowMenuItem.identifier = windowMenuIdentifier
         mainMenu.addItem(windowMenuItem)
-        let windowMenu = NSMenu(title: "Окно")
+        let windowMenu = NSMenu(title: GrafL10n.tr("menu.window"))
         windowMenuItem.submenu = windowMenu
         // Закрывает только окно: запись и приложение продолжают работать.
         windowMenu.addItem(
-            withTitle: "Закрыть",
+            withTitle: GrafL10n.tr("menu.window.close"),
             action: #selector(NSWindow.performClose(_:)),
             keyEquivalent: "w"
         )
         windowMenu.addItem(
-            withTitle: "Свернуть",
+            withTitle: GrafL10n.tr("menu.window.minimize"),
             action: #selector(NSWindow.miniaturize(_:)),
             keyEquivalent: "m"
         )
         windowMenu.addItem(
-            withTitle: "Масштаб",
+            withTitle: GrafL10n.tr("menu.window.zoom"),
             action: #selector(NSWindow.zoom(_:)),
             keyEquivalent: ""
         )
 
         // Справка ведет только на страницы, которые уже есть на сайте GRAF.
         let helpMenuItem = NSMenuItem()
+        helpMenuItem.identifier = helpMenuIdentifier
         mainMenu.addItem(helpMenuItem)
         let helpMenu = NSMenu(title: helpMenuTitle)
         helpMenuItem.submenu = helpMenu

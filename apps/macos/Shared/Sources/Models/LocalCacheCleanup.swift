@@ -107,12 +107,25 @@ public enum LocalCacheCleanupOutcome: Equatable, Sendable {
 
 public enum LocalCacheByteFormat {
     public static func string(from bytes: Int64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .decimal
-        formatter.allowedUnits = [.useGB, .useMB, .useKB]
-        formatter.includesUnit = true
-        formatter.isAdaptive = true
-        return formatter.string(fromByteCount: max(0, bytes))
+        let clamped = Double(max(0, bytes))
+        let locale = GrafL10n.currentLocale
+        let formatter = NumberFormatter()
+        formatter.locale = locale.foundationLocale
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = 0
+        if clamped >= 1_000_000_000 {
+            formatter.maximumFractionDigits = 2
+            let number = formatter.string(from: NSNumber(value: clamped / 1_000_000_000)) ?? "0"
+            return GrafL10n.format("bytes.gb", ["value": number], locale: locale)
+        }
+        if clamped >= 1_000_000 {
+            formatter.maximumFractionDigits = 1
+            let number = formatter.string(from: NSNumber(value: clamped / 1_000_000)) ?? "0"
+            return GrafL10n.format("bytes.mb", ["value": number], locale: locale)
+        }
+        formatter.maximumFractionDigits = 0
+        let number = formatter.string(from: NSNumber(value: (clamped / 1_000).rounded())) ?? "0"
+        return GrafL10n.format("bytes.kb", ["value": number], locale: locale)
     }
 }
 
@@ -183,95 +196,80 @@ public enum LocalCacheCleanupCandidatePolicy {
 }
 
 public enum LocalCacheCleanupCopy {
-    public static let actionTitle = "Освободить место"
-    public static let confirmationTitle = "Удалить временную аудиокопию для расшифровки?"
-    public static let confirmationBody =
-        "Будет удалена только временная аудиокопия для расшифровки. Запись для прослушивания и описание " +
-        "останутся на Mac. Встреча на сервере не удалится."
-    public static let cancelTitle = "Отмена"
-    public static let success =
-        "Временная аудиокопия для расшифровки удалена. Запись для прослушивания осталась."
-    public static let noop = "Эта запись уже очищена."
-    public static let unexpectedMissing =
-        "Файл уже отсутствует. Проверьте запись перед повторной очисткой."
-    public static let scopeChanged =
-        "Аккаунт или состояние удаления изменились. Запись оставлена на Mac."
-    public static let localFileChanged =
-        "Локальный файл изменился во время проверки. Очистка отменена."
-    public static let defaultUnavailable =
-        "Очистка сейчас недоступна. Запись оставлена на Mac."
+    public static var actionTitle: String { GrafL10n.tr("localCache.actionTitle") }
+    public static var confirmationTitle: String { GrafL10n.tr("localCache.confirmationTitle") }
+    public static var confirmationBody: String { GrafL10n.tr("localCache.confirmationBody") }
+    public static var cancelTitle: String { GrafL10n.tr("common.cancel") }
+    public static var success: String { GrafL10n.tr("localCache.success") }
+    public static var noop: String { GrafL10n.tr("localCache.noop") }
+    public static var unexpectedMissing: String { GrafL10n.tr("localCache.unexpectedMissing") }
+    public static var scopeChanged: String { GrafL10n.tr("localCache.scopeChanged") }
+    public static var localFileChanged: String { GrafL10n.tr("localCache.localFileChanged") }
+    public static var defaultUnavailable: String { GrafL10n.tr("localCache.defaultUnavailable") }
 
-    public static let accessibilityAction =
-        "Освободить место. Будет удалена только временная аудиокопия для расшифровки. Запись и описание останутся."
-    public static let accessibilityConfirmation =
-        "Подтвердите удаление временной аудиокопии для расшифровки. Серверная встреча не удаляется."
+    public static var accessibilityAction: String { GrafL10n.tr("localCache.accessibilityAction") }
+    public static var accessibilityConfirmation: String { GrafL10n.tr("localCache.accessibilityConfirmation") }
 
-    public static let cacheTitle = "Локальные копии"
-    public static let cacheExplanation =
-        "GRAF автоматически удаляет только временные аудиокопии подтвержденных записей. " +
-        "Запись для прослушивания и итоги остаются."
-    public static let autoEvictionToggle = "Автоматически освобождать место"
-    public static let autoEvictionToggleDetail =
-        "Удаляются только временные аудиокопии записей, которые уже доступны на сервере."
-    public static let autoEvictionDisabled =
-        "Автоматическая очистка выключена. Новые файлы не удаляются."
-    public static let autoEvictionOperatorOverride =
-        "Автоматическая очистка временно отключена администратором."
-    public static let cacheWarning =
-        "Локальные копии занимают много места. Старые подтвержденные аудиокопии будут удалены автоматически."
+    public static var cacheTitle: String { GrafL10n.tr("localCache.title") }
+    public static var cacheExplanation: String { GrafL10n.tr("localCache.explanation") }
+    public static var autoEvictionToggle: String { GrafL10n.tr("localCache.autoEvictionToggle") }
+    public static var autoEvictionToggleDetail: String { GrafL10n.tr("localCache.autoEvictionDetail") }
+    public static var autoEvictionDisabled: String { GrafL10n.tr("localCache.autoEvictionDisabled") }
+    public static var autoEvictionOperatorOverride: String { GrafL10n.tr("localCache.autoEvictionOperatorOverride") }
+    public static var cacheWarning: String { GrafL10n.tr("localCache.warning") }
 
     public static func spaceLine(size: String) -> String {
-        "Освободится: \(size)."
+        GrafL10n.format("localCache.spaceLine", ["size": size])
     }
 
     public static func confirmButtonTitle(size: String) -> String {
-        "Удалить копию, освободить \(size)"
+        GrafL10n.format("localCache.confirmButton", ["size": size])
     }
 
     public static func evictionResult(size: String) -> String {
-        "Освобождено \(size). Аудио для прослушивания осталось."
+        GrafL10n.format("localCache.evictionResult", ["size": size])
     }
 
     public static func statusLine(used: String, budget: String) -> String {
-        "Занято \(used) из \(budget)."
+        GrafL10n.format("localCache.statusLine", ["used": used, "budget": budget])
     }
 
     public static func accessibilityStatus(used: String, budget: String) -> String {
-        "Локальные копии: занято \(used) из \(budget)."
+        GrafL10n.format("localCache.accessibilityStatus", ["used": used, "budget": budget])
     }
 
     public static func accessibilityToggle(detail: String) -> String {
-        "Автоматически освобождать место. \(detail)"
+        GrafL10n.format("localCache.accessibilityToggle", ["detail": detail])
     }
 
     public static func reason(_ code: LocalCacheEligibilityReason) -> String {
         switch code {
         case .proofMissing:
-            return "Серверная копия еще не подтверждена. Запись оставлена на Mac."
+            return GrafL10n.tr("localCache.reason.proofMissing")
         case .proofStale:
-            return "Данные о серверной копии устарели. Повторите проверку позже."
+            return GrafL10n.tr("localCache.reason.proofStale")
         case .revisionMismatch:
-            return "Серверная копия относится к другой версии записи. Запись оставлена на Mac."
+            return GrafL10n.tr("localCache.reason.revisionMismatch")
         case .playbackNotAvailable:
-            return "Сервер пока не может воспроизвести запись. Запись оставлена на Mac."
+            return GrafL10n.tr("localCache.reason.playbackNotAvailable")
         case .playbackNotVerified:
-            return "Сервер не подтвердил сохранность аудио. Запись оставлена на Mac."
+            return GrafL10n.tr("localCache.reason.playbackNotVerified")
         case .archiveAudioFalse, .archiveAudioUnknown:
-            return "Сервер не сохранил аудио для этой записи. Запись оставлена на Mac."
+            return GrafL10n.tr("localCache.reason.archiveAudioFalse")
         case .retentionUnsafe, .retentionUnknown, .retentionExpired, .retentionTooClose:
-            return "Срок хранения на сервере скоро истечет. Запись оставлена на Mac."
+            return GrafL10n.tr("localCache.reason.retentionUnsafe")
         case .deletionOperationOpen:
-            return "Встреча удаляется. Дождитесь завершения удаления."
+            return GrafL10n.tr("localCache.reason.deletionOpen")
         case .confirmedDeletion:
-            return "Встреча уже удаляется на сервере. Запись оставлена на Mac."
+            return GrafL10n.tr("localCache.reason.confirmedDeletion")
         case .accountScopeMismatch:
-            return "Запись относится к другому аккаунту. Переключитесь на нужный аккаунт."
+            return GrafL10n.tr("localCache.reason.accountScopeMismatch")
         case .localArtifactsMissing, .localArtifactsOutsideRoot:
-            return "Локальные файлы записи неполные. Очистка недоступна."
+            return GrafL10n.tr("localCache.reason.localArtifactsMissing")
         case .localIntegrityUnverified:
-            return "Локальные файлы не прошли проверку. Очистка недоступна."
+            return GrafL10n.tr("localCache.reason.localIntegrityUnverified")
         case .dependencyUnavailable:
-            return "Не удалось проверить серверную копию. Попробуйте позже."
+            return GrafL10n.tr("localCache.reason.dependencyUnavailable")
         default:
             return defaultUnavailable
         }

@@ -1,11 +1,11 @@
 {% if public_analytics|default({}) and public_analytics.get('consent_ui_enabled', false) %}
-  <footer class="auth-legal-footer" aria-label="Юридическая информация">
-    <a href="/privacy">Конфиденциальность</a>
+  <footer class="auth-legal-footer" aria-label="{{ _('Юридическая информация', 'Legal information') }}">
+    <a href="/privacy">{{ _("Конфиденциальность", "Privacy") }}</a>
     <a href="/cookies">Cookies</a>
-    <a href="/terms">Условия</a>
-    <a href="/analytics-consent">Об аналитике</a>
+    <a href="/terms">{{ _("Условия", "Terms") }}</a>
+    <a href="/analytics-consent">{{ _("Об аналитике", "About analytics") }}</a>
     <button class="cookie-settings-link" type="button" data-cc="show-preferencesModal">
-      Настройки cookies
+      {{ _("Настройки cookies", "Cookie settings") }}
     </button>
   </footer>
   <div id="graf-public-consent-status" role="status" aria-live="polite" hidden>

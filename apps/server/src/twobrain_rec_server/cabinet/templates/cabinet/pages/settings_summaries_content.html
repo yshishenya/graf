@@ -3,28 +3,28 @@
 <main id="cabinet-main" class="cabinet-main" tabindex="-1">
   <div class="cabinet-workspace settings-page">
     <div class="settings-page__content">
-    {{ ui.settings_header("Итоги") }}
-    <section class="settings-section summary-format-settings" id="summary-formats" aria-label="Форматы итогов" data-summary-template-settings data-template-endpoint="/api/v1/cabinet/summary-templates" data-summary-default-endpoint="/api/v1/cabinet/summary-templates/default">
+    {{ ui.settings_header(_("Итоги", "AI Notes")) }}
+    <section class="settings-section summary-format-settings" id="summary-formats" aria-label="{{ _('Форматы итогов', 'AI Notes formats') }}" data-summary-template-settings data-template-endpoint="/api/v1/cabinet/summary-templates" data-summary-default-endpoint="/api/v1/cabinet/summary-templates/default">
       <div class="summary-templates-intro">
-        <strong>Настройте внешний вид и структуру итогов встреч.</strong>
-        <span class="muted">Выберите готовый формат GRAF или создайте свой под задачи команды.</span>
+        <strong>{{ _("Настройте внешний вид и структуру итогов встреч.", "Customize the look and structure of your meeting AI Notes.") }}</strong>
+        <span class="muted">{{ _("Выберите готовый формат GRAF или создайте свой под задачи команды.", "Choose a built-in GRAF format or create your own for your team.") }}</span>
       </div>
-      <div class="settings-control-row summary-default-template"><span class="settings-control-row__copy"><span class="settings-control-row__title"><label for="summary-default-template">Формат по умолчанию</label>{{ ui.tooltip("summary-default-scope", "Для новых итогов, если во встрече не выбран другой формат.", "Где применяется формат") }}</span><span class="settings-control-row__description" id="summary-default-help" data-summary-default-help>Загружаем доступные форматы…</span></span>
-        <select id="summary-default-template" aria-label="Формат по умолчанию" data-settings-combobox aria-describedby="summary-default-help" data-summary-default-template disabled>
+      <div class="settings-control-row summary-default-template"><span class="settings-control-row__copy"><span class="settings-control-row__title"><label for="summary-default-template">{{ _("Формат по умолчанию", "Default format") }}</label>{{ ui.tooltip("summary-default-scope", _("Для новых итогов, если во встрече не выбран другой формат.", "Used for new AI Notes unless another format is selected on the meeting."), _("Где применяется формат", "Where this format applies")) }}</span><span class="settings-control-row__description" id="summary-default-help" data-summary-default-help>{{ _("Загружаем доступные форматы…", "Loading available formats…") }}</span></span>
+        <select id="summary-default-template" aria-label="{{ _('Формат по умолчанию', 'Default format') }}" data-settings-combobox aria-describedby="summary-default-help" data-summary-default-template disabled>
           {% for format in summary_formats %}<option value="{{ format.key }}" data-template-version="{{ format.version }}">{{ format.name }}</option>{% endfor %}
         </select>
       </div>
       <div class="summary-template-library" data-summary-template-library>
         <div class="summary-template-group">
-          <div class="settings-section__heading"><div class="settings-heading-label"><span class="summary-group-avatar summary-group-avatar--personal" aria-hidden="true">{{ icons.icon("user") }}</span><h2>Ваши форматы</h2>{{ ui.tooltip("summary-personal-scope", "Доступны только вам в этом пространстве.", "Кто видит личные форматы") }}</div></div>
+          <div class="settings-section__heading"><div class="settings-heading-label"><span class="summary-group-avatar summary-group-avatar--personal" aria-hidden="true">{{ icons.icon("user") }}</span><h2>{{ _("Ваши форматы", "Your formats") }}</h2>{{ ui.tooltip("summary-personal-scope", _("Доступны только вам в этом пространстве.", "Visible only to you in this workspace."), _("Кто видит личные форматы", "Who can see personal formats")) }}</div></div>
           <div class="summary-template-list summary-template-list--personal">
             <div class="summary-template-personal-items" data-summary-personal-template-list role="status" aria-live="polite" aria-atomic="true"></div>
-            <button class="summary-template-create-tile" type="button" data-summary-template-create aria-haspopup="dialog" aria-controls="summary-template-dialog"><span class="summary-template-create-tile__plus" aria-hidden="true">+</span><span>Создать формат</span></button>
+            <button class="summary-template-create-tile" type="button" data-summary-template-create aria-haspopup="dialog" aria-controls="summary-template-dialog"><span class="summary-template-create-tile__plus" aria-hidden="true">+</span><span>{{ _("Создать формат", "Create format") }}</span></button>
           </div>
         </div>
 
         <div class="summary-template-group">
-          <div class="settings-section__heading"><div class="settings-heading-label"><span class="summary-group-avatar summary-group-avatar--graf" aria-hidden="true">G</span><h2>Форматы GRAF</h2></div></div>
+          <div class="settings-section__heading"><div class="settings-heading-label"><span class="summary-group-avatar summary-group-avatar--graf" aria-hidden="true">G</span><h2>{{ _("Форматы GRAF", "GRAF formats") }}</h2></div></div>
           <div class="summary-template-list">
             {% for format in summary_formats %}
             <article class="summary-template-row" data-summary-template-built-in data-template-key="{{ format.key }}" data-template-name="{{ format.name }}" data-template-purpose="{{ format.purpose }}" data-template-sections="{{ format.sections|join(',') }}">
@@ -33,14 +33,14 @@
                 <span class="settings-list-item__desc">{{ format.purpose }}</span>
               </div>
               <div class="summary-template-row__footer">
-                <span class="summary-template-row__scope">{{ icons.icon("eye") }}<span>Встроенный</span></span>
+                <span class="summary-template-row__scope">{{ icons.icon("eye") }}<span>{{ _("Встроенный", "Built-in") }}</span></span>
                 <span class="summary-template-row__end">
-                  <span class="summary-template-default-badge" data-summary-default-badge{% if not loop.first %} hidden{% endif %}>{{ icons.icon("sparkles") }}<span>По умолчанию</span></span>
+                  <span class="summary-template-default-badge" data-summary-default-badge{% if not loop.first %} hidden{% endif %}>{{ icons.icon("sparkles") }}<span>{{ _("По умолчанию", "Default") }}</span></span>
                   <details class="summary-template-actions">
-                    <summary aria-label="Опции встроенного формата «{{ format.name }}»">⋯</summary>
+                    <summary aria-label="{{ _('Опции встроенного формата «{name}»', 'Options for built-in format \"{name}\"', name=format.name) }}">⋯</summary>
                     <div class="summary-template-actions__menu">
-                      <button type="button" class="button quiet" data-summary-template-copy aria-label="Создать копию формата «{{ format.name }}»">{{ icons.icon("copy") }}<span>Создать копию</span></button>
-                      <button type="button" class="button quiet" data-summary-template-set-default data-template-key="{{ format.key }}">{{ icons.icon("sparkles") }}<span>Сделать по умолчанию</span></button>
+                      <button type="button" class="button quiet" data-summary-template-copy aria-label="{{ _('Создать копию формата «{name}»', 'Duplicate format \"{name}\"', name=format.name) }}">{{ icons.icon("copy") }}<span>{{ _("Создать копию", "Duplicate") }}</span></button>
+                      <button type="button" class="button quiet" data-summary-template-set-default data-template-key="{{ format.key }}">{{ icons.icon("sparkles") }}<span>{{ _("Сделать по умолчанию", "Set as default") }}</span></button>
                     </div>
                   </details>
                 </span>
@@ -54,52 +54,52 @@
       <dialog id="summary-template-dialog" class="summary-template-dialog" data-summary-template-dialog aria-labelledby="summary-template-dialog-title">
         <form data-summary-template-form>
           <div class="summary-format-dialog__header">
-            <div><h2 id="summary-template-dialog-title" data-summary-template-dialog-title>Новый формат</h2></div>
-            <button type="button" class="icon-button" data-summary-template-dialog-close aria-label="Закрыть">{{ icons.icon("x") }}</button>
+            <div><h2 id="summary-template-dialog-title" data-summary-template-dialog-title>{{ _("Новый формат", "New format") }}</h2></div>
+            <button type="button" class="icon-button" data-summary-template-dialog-close aria-label="{{ _('Закрыть', 'Close') }}">{{ icons.icon("x") }}</button>
           </div>
-          <label>Название<input name="name" maxlength="80" required autocomplete="off"></label>
-          <label>Что включить в итоги<textarea name="purpose" maxlength="240" required rows="2" placeholder="Например, решения команды и задачи на следующую неделю"></textarea></label>
+          <label>{{ _("Название", "Name") }}<input name="name" maxlength="80" required autocomplete="off"></label>
+          <label>{{ _("Что включить в итоги", "What to include") }}<textarea name="purpose" maxlength="240" required rows="2" placeholder="{{ _('Например, решения команды и задачи на следующую неделю', 'e.g., team decisions and action items for next week') }}"></textarea></label>
           <fieldset>
-            <legend>Разделы</legend>
-            <label><input type="checkbox" name="sections" value="summary" checked> Кратко</label>
-            <label><input type="checkbox" name="sections" value="key_points"> Ключевое</label>
-            <label><input type="checkbox" name="sections" value="decisions"> Решения</label>
-            <label><input type="checkbox" name="sections" value="action_items" checked> Задачи</label>
-            <label><input type="checkbox" name="sections" value="followups"> Следующие шаги</label>
-            <label><input type="checkbox" name="sections" value="risks"> Риски</label>
-            <label><input type="checkbox" name="sections" value="questions"> Вопросы</label>
-            <label><input type="checkbox" name="sections" value="evidence"> Цитаты из встречи</label>
+            <legend>{{ _("Разделы", "Sections") }}</legend>
+            <label><input type="checkbox" name="sections" value="summary" checked> {{ _("Кратко", "Summary") }}</label>
+            <label><input type="checkbox" name="sections" value="key_points"> {{ _("Ключевое", "Key points") }}</label>
+            <label><input type="checkbox" name="sections" value="decisions"> {{ _("Решения", "Decisions") }}</label>
+            <label><input type="checkbox" name="sections" value="action_items" checked> {{ _("Задачи", "Action Items") }}</label>
+            <label><input type="checkbox" name="sections" value="followups"> {{ _("Следующие шаги", "Follow-ups") }}</label>
+            <label><input type="checkbox" name="sections" value="risks"> {{ _("Риски", "Risks") }}</label>
+            <label><input type="checkbox" name="sections" value="questions"> {{ _("Вопросы", "Questions") }}</label>
+            <label><input type="checkbox" name="sections" value="evidence"> {{ _("Цитаты из встречи", "Evidence") }}</label>
           </fieldset>
           <div class="summary-template-options">
-            <label>Язык<select data-settings-combobox name="output_language"><option value="ru">Русский</option><option value="en">English</option></select></label>
-            <label>Подробность<select data-settings-combobox name="detail_level"><option value="brief">Кратко</option><option value="standard" selected>Обычно</option><option value="detailed">Подробно</option></select></label>
+            <label>{{ _("Язык", "Language") }}<select data-settings-combobox name="output_language"><option value="auto">{{ _("Авто (как в расшифровке)", "Auto (match transcript)") }}</option><option value="ru" selected>{{ _("Русский", "Russian") }}</option><option value="en">{{ _("Английский", "English") }}</option></select></label>
+            <label>{{ _("Подробность", "Detail level") }}<select data-settings-combobox name="detail_level"><option value="brief">{{ _("Кратко", "Brief") }}</option><option value="standard" selected>{{ _("Обычно", "Standard") }}</option><option value="detailed">{{ _("Подробно", "Detailed") }}</option></select></label>
           </div>
           <p class="summary-template-form-error" data-summary-template-form-error role="alert" tabindex="-1" hidden></p>
-          <div class="dialog-actions"><button class="button quiet" type="button" data-summary-template-dialog-cancel>Отмена</button><button class="button primary" type="submit" data-summary-template-submit>Создать</button></div>
+          <div class="dialog-actions"><button class="button quiet" type="button" data-summary-template-dialog-cancel>{{ _("Отмена", "Cancel") }}</button><button class="button primary" type="submit" data-summary-template-submit>{{ _("Создать", "Create") }}</button></div>
         </form>
       </dialog>
     </section>
     <section class="settings-section summary-sharing-settings" data-summary-sharing-settings aria-labelledby="summary-sharing-settings-title">
-      <h2 id="summary-sharing-settings-title">Отправка итогов</h2>
+      <h2 id="summary-sharing-settings-title">{{ _("Отправка итогов", "Sending AI Notes") }}</h2>
       <div class="settings-control-row">
         <span class="settings-control-row__copy">
-          <label for="summary-auto-share-mode"><strong>Автоматическая отправка</strong></label>
-          <span class="settings-control-row__description">Кому отправлять итоги через 5 минут после звонка. Всегда отправляются только итоги без записи и расшифровки.</span>
+          <label for="summary-auto-share-mode"><strong>{{ _("Автоматическая отправка", "Automatic sending") }}</strong></label>
+          <span class="settings-control-row__description">{{ _("Кому отправлять итоги через 5 минут после звонка. Всегда отправляются только итоги без записи и расшифровки.", "Who receives AI Notes 5 minutes after a call. Only AI Notes are ever sent—never audio or transcripts.") }}</span>
         </span>
         <select id="summary-auto-share-mode" data-settings-combobox data-summary-pref-auto-mode disabled>
-          <option value="manual">Вручную одной кнопкой</option>
-          <option value="colleagues_only">Только коллегам</option>
-          <option value="all_attendees">Всем участникам из календаря</option>
+          <option value="manual">{{ _("Вручную одной кнопкой", "Manual (one click)") }}</option>
+          <option value="colleagues_only">{{ _("Только коллегам", "Colleagues only") }}</option>
+          <option value="all_attendees">{{ _("Всем участникам из календаря", "All calendar attendees") }}</option>
         </select>
       </div>
-      <label class="settings-control-row"><span class="settings-control-row__copy"><strong>Предлагать отправить итоги</strong><span class="settings-control-row__description">Когда итоги готовы, покажем действие «Отправить итоги».</span></span><input type="checkbox" data-summary-pref-ask disabled></label>
-      <label class="settings-control-row"><span class="settings-control-row__copy"><strong>Приостановить автоотправку</strong><span class="settings-control-row__description">Новые автоматические письма не отправятся. После возобновления отмененные отправки останутся отмененными.</span></span><input type="checkbox" data-summary-pref-pause disabled></label>
-      <label class="settings-control-row"><span class="settings-control-row__copy"><strong>Подпись GRAF при копировании</strong><span class="settings-control-row__description">Добавлять в конец скопированных итогов короткую ссылку на GRAF.</span></span><input type="checkbox" data-summary-pref-viral-footer disabled></label>
-      <p class="muted">Закрытые и крупные встречи (&gt;15 участников) автоматически переключаются в ручной режим. Точечные правила для отдельных встреч и серий также доступны в окне «Поделиться встречей».</p>
-      <h3 data-summary-pref-rules-heading hidden>Автоотправка включена</h3><ul data-summary-pref-rules hidden></ul>
-      <h3 data-summary-pref-queue-heading hidden>Ожидают отправки</h3><ul data-summary-pref-queue hidden></ul>
+      <label class="settings-control-row"><span class="settings-control-row__copy"><strong>{{ _("Предлагать отправить итоги", "Prompt to send AI Notes") }}</strong><span class="settings-control-row__description">{{ _("Когда итоги готовы, покажем действие «Отправить итоги».", 'Show a "Send AI Notes" action when notes are ready.') }}</span></span><input type="checkbox" data-summary-pref-ask disabled></label>
+      <label class="settings-control-row"><span class="settings-control-row__copy"><strong>{{ _("Приостановить автоотправку", "Pause auto-send") }}</strong><span class="settings-control-row__description">{{ _("Новые автоматические письма не отправятся. После возобновления отмененные отправки останутся отмененными.", "New automatic emails will not be sent. Previously canceled sends remain canceled after resuming.") }}</span></span><input type="checkbox" data-summary-pref-pause disabled></label>
+      <label class="settings-control-row"><span class="settings-control-row__copy"><strong>{{ _("Подпись GRAF при копировании", "Include GRAF signature when copying") }}</strong><span class="settings-control-row__description">{{ _("Добавлять в конец скопированных итогов короткую ссылку на GRAF.", "Append a short link to GRAF at the end of copied AI Notes.") }}</span></span><input type="checkbox" data-summary-pref-viral-footer disabled></label>
+      <p class="muted">{{ _("Закрытые и крупные встречи (>15 участников) автоматически переключаются в ручной режим. Точечные правила для отдельных встреч и серий также доступны в окне «Поделиться встречей».", 'Private and large meetings (>15 attendees) stay manual automatically. Per-meeting and series rules are also available in "Share meeting".') }}</p>
+      <h3 data-summary-pref-rules-heading hidden>{{ _("Автоотправка включена", "Auto-send enabled") }}</h3><ul data-summary-pref-rules hidden></ul>
+      <h3 data-summary-pref-queue-heading hidden>{{ _("Ожидают отправки", "Queued to send") }}</h3><ul data-summary-pref-queue hidden></ul>
       <p data-summary-pref-status role="status" aria-live="polite" aria-atomic="true"></p>
-      <noscript><a href="/api/v1/cabinet/summary-sharing/preferences/form">Изменить отправку итогов</a></noscript>
+      <noscript><a href="/api/v1/cabinet/summary-sharing/preferences/form">{{ _("Изменить отправку итогов", "Change AI Notes sending settings") }}</a></noscript>
     </section>
     </div>
   </div>

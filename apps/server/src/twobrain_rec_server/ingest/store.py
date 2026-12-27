@@ -70,6 +70,7 @@ class MeetingRecord:
     started_at: datetime | None = None
     ended_at: datetime | None = None
     recording_display_timezone_offset_minutes: int | None = None
+    requested_language: str | None = None
     status: MeetingStatus = MeetingStatus.DRAFT
     processing_status: ProcessingStatus = ProcessingStatus.NOT_SUBMITTED
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
@@ -357,6 +358,7 @@ async def persist_meeting(db: AsyncSession | None, meeting: MeetingRecord, *, co
             started_at=meeting.started_at,
             ended_at=meeting.ended_at,
             recording_display_timezone_offset_minutes=meeting.recording_display_timezone_offset_minutes,
+            requested_language=meeting.requested_language,
             duration_seconds=meeting.duration_seconds,
             status=meeting.status.value,
             processing_status=meeting.processing_status.value,
@@ -432,6 +434,8 @@ async def persist_meeting(db: AsyncSession | None, meeting: MeetingRecord, *, co
         existing.started_at = meeting.started_at
         existing.ended_at = meeting.ended_at
         existing.recording_display_timezone_offset_minutes = meeting.recording_display_timezone_offset_minutes
+        if meeting.requested_language is not None:
+            existing.requested_language = meeting.requested_language
         placeholder = await db.scalar(select(ProcessingPlaceholder).where(ProcessingPlaceholder.meeting_id == meeting.id))
         if placeholder is not None:
             placeholder.status = meeting.processing_status.value
@@ -535,6 +539,7 @@ async def load_meeting_record(
         started_at=model.started_at,
         ended_at=model.ended_at,
         recording_display_timezone_offset_minutes=model.recording_display_timezone_offset_minutes,
+        requested_language=model.requested_language,
         status=MeetingStatus(model.status),
         processing_status=ProcessingStatus(model.processing_status),
         created_at=model.created_at,

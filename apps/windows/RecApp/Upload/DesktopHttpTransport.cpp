@@ -5,6 +5,7 @@
 #include "../Storage/Sha256.h"
 #include "../Storage/CalendarMatchEnvelope.h"
 #include "../Contracts/JsonReader.h"
+#include "../Support/AppStrings.h"
 
 #include <algorithm>
 #include <array>
@@ -410,6 +411,9 @@ Response request(const Config& config, const CustodyWideString& method, const Cu
         headers.append(wide.data(), wide.size()); headers.append(L"\r\n");
     };
     appendHeader(L"X-Client-Version", config.clientVersion);
+    const auto effectiveLocale = AppStrings::EffectiveLocaleTagUtf8();
+    appendHeader(L"Accept-Language", effectiveLocale);
+    appendHeader(L"X-GRAF-Locale", effectiveLocale);
     if (!config.workspaceId.empty()) {
         appendHeader(L"X-Workspace-Id", config.workspaceId);
     }

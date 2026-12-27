@@ -7,6 +7,7 @@ from fastapi import Request
 from python_multipart.multipart import MultipartParseError, MultipartParser, parse_options_header
 
 from twobrain_rec_server.api.problems import ProblemDetail
+from twobrain_rec_server.domain.languages import normalize_transcription_language
 
 MAX_MANUAL_MULTIPART_PARTS = 8
 MAX_MANUAL_MULTIPART_HEADERS = 32
@@ -53,6 +54,11 @@ MANUAL_MEDIA_UPLOAD_OPENAPI_EXTRA: dict[str, object] = {
                             "default": True,
                             "description": "Keep playback audio in the server archive; false keeps it transient only.",
                         },
+                        "language": {
+                            "anyOf": [{"type": "string", "maxLength": 64}, {"type": "null"}],
+                            "title": "Transcription Language",
+                            "description": "Optional transcription language code or subset (e.g. 'ru-en', 'ru', 'en', 'auto', 'ru-kk').",
+                        },
                     },
                     "required": ["file", "duration_seconds"],
                 }
@@ -78,6 +84,7 @@ class ManualMediaUploadBody:
     title: str | None
     local_recording_id: str | None
     archive_audio: bool = True
+    language: str | None = None
 
 
 async def read_bounded_upload_body(
@@ -170,7 +177,7 @@ def _decode_form_value(value: bytes) -> str:
 
 def _validate_manual_media_form(
     fields: dict[str, str], file_seen: bool
-) -> tuple[int, str | None, str | None, bool]:
+) -> tuple[int, str | None, str | None, bool, str | None]:
     if not file_seen:
         raise ProblemDetail(
             status=422, code="request_validation_error", title="Request validation error"
@@ -207,7 +214,14 @@ def _validate_manual_media_form(
             status=422, code="request_validation_error", title="Request validation error"
         )
     archive_audio = raw_archive in {"true", "1"}
-    return duration_seconds, title, local_recording_id, archive_audio
+    raw_language = fields.get("language")
+    try:
+        language = normalize_transcription_language(raw_language) if raw_language else None
+    except ValueError:
+        raise ProblemDetail(
+            status=422, code="request_validation_error", title="Request validation error"
+        ) from None
+    return duration_seconds, title, local_recording_id, archive_audio, language
 
 
 async def read_manual_media_upload_body(
@@ -340,7 +354,7 @@ async def read_manual_media_upload_body(
                 )
             file_digest.update(chunk)
             file_spool.write(chunk)
-        elif current_name in {"duration_seconds", "title", "local_recording_id", "archive_audio"}:
+        elif current_name in {"duration_seconds", "title", "local_recording_id", "archive_audio", "language"}:
             current_field.extend(chunk)
             if len(current_field) > 1024:
                 raise ProblemDetail(
@@ -353,6 +367,7 @@ async def read_manual_media_upload_body(
             "title",
             "local_recording_id",
             "archive_audio",
+            "language",
         }:
             fields[current_name] = _decode_form_value(bytes(current_field))
 
@@ -381,8 +396,8 @@ async def read_manual_media_upload_body(
                 )
             parser.write(chunk)
         parser.finalize()
-        duration_seconds, title, local_recording_id, archive_audio = _validate_manual_media_form(
-            fields, file_seen
+        duration_seconds, title, local_recording_id, archive_audio, language = (
+            _validate_manual_media_form(fields, file_seen)
         )
         if file_spool is None:
             raise ProblemDetail(
@@ -399,6 +414,7 @@ async def read_manual_media_upload_body(
             title=title,
             local_recording_id=local_recording_id,
             archive_audio=archive_audio,
+            language=language,
         )
     except ProblemDetail:
         if file_spool is not None:

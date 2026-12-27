@@ -138,8 +138,10 @@ def reader_protocol(value):
 
 
 def reader_projection(value):
+    from twobrain_rec_server.i18n import t
+
     return {
-        "meeting_label": str(value.get("meeting_label") or "Встреча")[:160],
+        "meeting_label": str(value.get("meeting_label") or t("Встреча", "Meeting"))[:160],
         "occurred_at": value["occurred_at"],
         "duration_seconds": max(0, int(value.get("duration_seconds") or 0)),
         "summary_sections": [

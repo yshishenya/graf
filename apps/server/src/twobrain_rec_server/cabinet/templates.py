@@ -18,6 +18,15 @@ from twobrain_rec_server.cabinet.user_time import (
     viewer_time_context,
 )
 from twobrain_rec_server.cabinet.view_models import format_duration
+from twobrain_rec_server.domain.languages import (
+    current_ui_lang,
+    current_ui_locale,
+    current_ui_locale_mode,
+    summary_language_options,
+    transcription_language_label,
+    transcription_language_options,
+)
+from twobrain_rec_server.i18n import js_i18n_json, t, t_plural
 from twobrain_rec_server.templates import (
     html_response,
     package_path,
@@ -88,24 +97,42 @@ def public_static_asset_url(filename: str) -> str:
     return f"{PUBLIC_STATIC_URL}/{filename}?v={version}"
 
 
+def _cabinet_template_globals() -> dict[str, Any]:
+    return {
+        "_": t,
+        "t": t,
+        "t_plural": t_plural,
+        "current_locale": current_ui_locale,
+        "current_lang": current_ui_lang,
+        "current_locale_mode": current_ui_locale_mode,
+        "js_i18n_json": js_i18n_json,
+        "transcription_language_options": transcription_language_options,
+        "transcription_language_label": transcription_language_label,
+        "summary_language_options": summary_language_options,
+        "format_user_datetime": format_user_datetime,
+        "format_duration": format_duration,
+        "user_time_element": user_time_element,
+        "display_timezone_name": display_timezone_name,
+        "time_reload_allowed": time_reload_allowed,
+        "viewer_time_context": viewer_time_context,
+        "timezone_options": timezone_options,
+        "cabinet_static_asset_url": cabinet_static_asset_url,
+        "cabinet_static_url": CABINET_STATIC_URL,
+        "public_static_asset_url": public_static_asset_url,
+    }
+
+
 def get_cabinet_templates() -> Environment:
-    return template_environment(cabinet_template_dir())
+    env = template_environment(cabinet_template_dir())
+    if "_" not in env.globals:
+        env.globals.update(_cabinet_template_globals())
+    return env
 
 
 def render_template(template_name: str, **context: Any) -> str:
     return render_template_from(
         get_cabinet_templates(),
         template_name,
-        format_user_datetime=format_user_datetime,
-        format_duration=format_duration,
-        user_time_element=user_time_element,
-        display_timezone_name=display_timezone_name,
-        time_reload_allowed=time_reload_allowed,
-        viewer_time_context=viewer_time_context,
-        timezone_options=timezone_options,
-        cabinet_static_asset_url=cabinet_static_asset_url,
-        cabinet_static_url=CABINET_STATIC_URL,
-        public_static_asset_url=public_static_asset_url,
         **context,
     )
 

@@ -1,5 +1,7 @@
 #include "RecordingOutcomeText.h"
 
+#include "../Support/AppStrings.h"
+
 namespace graf::windows {
 
 ReasonCode effectiveFailureReason(ReasonCode reason, bool microphonePermissionGranted) noexcept {
@@ -17,41 +19,35 @@ ReasonCode effectiveFailureReason(ReasonCode reason, bool microphonePermissionGr
 std::wstring recordingFailureText(ReasonCode reason, bool trustedPrefixRetained) {
     switch (reason) {
         case ReasonCode::microphonePermissionDenied:
-            return L"Нет доступа к микрофону. Откройте «Разрешения Windows» и разрешите доступ к микрофону, "
-                   L"затем повторите запись.";
+            return std::wstring(AppStrings::Text(StringId::OutcomeMicPermissionDenied));
         case ReasonCode::microphoneEndpointUnavailable:
-            return L"Микрофон недоступен. Выберите другое устройство записи в панели «Запись».";
+            return std::wstring(AppStrings::Text(StringId::OutcomeMicEndpointUnavailable));
         case ReasonCode::renderEndpointUnavailable:
-            return L"Системный звук недоступен. Проверьте устройство воспроизведения в параметрах Windows.";
+            return std::wstring(AppStrings::Text(StringId::OutcomeRenderEndpointUnavailable));
         case ReasonCode::formatNormalizationUnavailable:
-            return L"Не удалось подготовить звук к записи. Проверьте устройство и повторите попытку.";
+            return std::wstring(AppStrings::Text(StringId::OutcomeFormatNormalizationUnavailable));
         case ReasonCode::aecUnavailable:
-            if (trustedPrefixRetained) {
-                return L"Сбой обработки эха. Подтвержденный фрагмент сохранен локально, но не отправлен. "
-                       L"Повторите запись.";
-            }
-            return L"Сбой обработки эха. Фрагмент записи не сохранен. Повторите запись.";
+            return std::wstring(AppStrings::Text(trustedPrefixRetained
+                ? StringId::OutcomeAecUnavailableRetained
+                : StringId::OutcomeAecUnavailableNotRetained));
         case ReasonCode::aacEncoderUnavailable:
-            return L"Не удалось запустить кодирование звука. Перезапустите GRAF и повторите запись.";
+            return std::wstring(AppStrings::Text(StringId::OutcomeAacEncoderUnavailable));
         case ReasonCode::storageUnavailable:
-            return L"Не хватает места для записи. Освободите место на диске и повторите попытку.";
+            return std::wstring(AppStrings::Text(StringId::OutcomeStorageUnavailable));
         case ReasonCode::queueOverflow:
-            return L"Очередь отправки переполнена. Дождитесь отправки записей и повторите попытку.";
+            return std::wstring(AppStrings::Text(StringId::OutcomeQueueOverflow));
         case ReasonCode::endpointInvalidated:
-            return L"Устройство звука отключилось во время записи. Подключите его и повторите запись.";
+            return std::wstring(AppStrings::Text(StringId::OutcomeEndpointInvalidated));
         case ReasonCode::clockDiscontinuity:
-            return L"Нарушилась синхронизация звука. Скопируйте диагностику, "
-                   L"проверьте устройство звука и повторите запись.";
+            return std::wstring(AppStrings::Text(StringId::OutcomeClockDiscontinuity));
         case ReasonCode::activeSessionExists:
-            return L"Запись уже идет. Остановите текущую запись перед новой.";
+            return std::wstring(AppStrings::Text(StringId::OutcomeActiveSessionExists));
         default:
             break;
     }
-    if (trustedPrefixRetained) {
-        return L"Запись прервана. Подтвержденный фрагмент сохранен локально, но не отправлен. "
-               L"Проверьте устройство перед новой записью.";
-    }
-    return L"Не удалось сохранить запись. Проверьте устройство и свободное место перед новой попыткой.";
+    return std::wstring(AppStrings::Text(trustedPrefixRetained
+        ? StringId::OutcomeInterruptedRetained
+        : StringId::OutcomeSaveFailed));
 }
 
 } // namespace graf::windows

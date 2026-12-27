@@ -525,7 +525,8 @@ RouteEvaluation WebViewRoutePolicy::evaluate(std::string_view url, bool topLevel
     else if (authContinuationForStart(url) != AuthContinuation::none) result.kind = RouteKind::authRecovery;
     else if (exactOrChild(path, "/desktop/settings")) result.kind = RouteKind::settings;
     else if (exactOrChild(path, "/auth") || exactOrChild(path, "/login") || path == "/logout" ||
-             exactOrChild(path, "/signup") || exactOrChild(path, "/sign-up") || authCallback(path)) {
+             exactOrChild(path, "/signup") || exactOrChild(path, "/sign-up") || path == "/locale" ||
+             authCallback(path)) {
         result.kind = RouteKind::authRecovery;
     }
     else if (exactOrChild(path, "/desktop/review")) result.kind = RouteKind::review;

@@ -110,6 +110,8 @@
     <ClCompile Include="Storage\ProtectedCustodyReader.cpp" />
     <ClCompile Include="Storage\ProtectedCustodyMetadata.cpp" />
     <ClCompile Include="Storage\ProtectedCustodyWriter.cpp" />
+    <ClCompile Include="Support\AppStrings.cpp" />
+    <ClInclude Include="Support\AppStrings.h" />
     <ClCompile Include="Upload\DesktopApiClient.cpp" />
     <ClCompile Include="Upload\ProductAttributionHandoff.cpp" />
     <ClCompile Include="Upload\DesktopHttpTransport.cpp" />

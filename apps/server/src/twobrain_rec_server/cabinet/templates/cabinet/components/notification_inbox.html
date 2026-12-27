@@ -1,30 +1,30 @@
 {% import "cabinet/components/icons.html" as icons %}
 <div class="notification-entry" data-notification-inbox>
-  <a class="notification-bell cabinet-sidebar-nav__item" href="{{ '/desktop/notifications' if embedded else '/notifications' }}" aria-label="Уведомления" title="Уведомления"{% if navigation is defined and navigation.active == "notifications" %} aria-current="page"{% endif %} data-notification-bell>
+  <a class="notification-bell cabinet-sidebar-nav__item" href="{{ '/desktop/notifications' if embedded else '/notifications' }}" aria-label="{{ _('Уведомления', 'Notifications') }}" title="{{ _('Уведомления', 'Notifications') }}"{% if navigation is defined and navigation.active == "notifications" %} aria-current="page"{% endif %} data-notification-bell>
     <span class="notification-icon">
     {{ icons.icon("bell") }}
     <span class="notification-badge" data-notification-dot hidden></span>
     </span>
-    <span class="cabinet-sidebar-nav__label">Уведомления</span>
+    <span class="cabinet-sidebar-nav__label">{{ _("Уведомления", "Notifications") }}</span>
   </a>
   <section class="notification-panel" id="notification-panel" aria-labelledby="notification-heading" data-notification-panel hidden>
     <header class="notification-panel__header">
-      <h2 id="notification-heading" tabindex="-1">Уведомления</h2>
+      <h2 id="notification-heading" tabindex="-1">{{ _("Уведомления", "Notifications") }}</h2>
       <div class="notification-panel__header-actions">
-        <button type="button" class="notification-panel__read-all" data-notification-read-all hidden>Прочитать все</button>
-        <button type="button" class="icon-button notification-panel__close" aria-label="Закрыть уведомления" data-notification-close>{{ icons.icon("x") }}</button>
+        <button type="button" class="notification-panel__read-all" data-notification-read-all hidden>{{ _("Прочитать все", "Mark all as read") }}</button>
+        <button type="button" class="icon-button notification-panel__close" aria-label="{{ _('Закрыть уведомления', 'Close notifications') }}" data-notification-close>{{ icons.icon("x") }}</button>
       </div>
     </header>
-    <nav class="notification-panel__tabs" aria-label="Раздел уведомлений">
-      <button type="button" data-notification-filter="unread" aria-pressed="true"><span>Непрочитанные</span><span class="notification-tab__count" data-notification-unread-count hidden></span></button>
-      <button type="button" data-notification-filter="all" aria-pressed="false"><span>Все</span></button>
+    <nav class="notification-panel__tabs" aria-label="{{ _('Раздел уведомлений', 'Notification filter') }}">
+      <button type="button" data-notification-filter="unread" aria-pressed="true"><span>{{ _("Непрочитанные", "Unread") }}</span><span class="notification-tab__count" data-notification-unread-count hidden></span></button>
+      <button type="button" data-notification-filter="all" aria-pressed="false"><span>{{ _("Все", "All") }}</span></button>
     </nav>
     <div class="notification-panel__list" data-notification-items></div>
     <p class="notification-panel__status" role="status" aria-live="polite" data-notification-status></p>
-    <button type="button" class="button quiet notification-panel__more" data-notification-more hidden>Показать еще</button>
+    <button type="button" class="button quiet notification-panel__more" data-notification-more hidden>{{ _("Показать еще", "Show more") }}</button>
     <footer class="notification-panel__footer">
-      <a href="{{ '/desktop/settings/notifications' if embedded else '/settings/notifications' }}">Настройки</a>
-      <a href="{{ '/desktop/notifications' if embedded else '/notifications' }}">Открыть все</a>
+      <a href="{{ '/desktop/settings/notifications' if embedded else '/settings/notifications' }}">{{ _("Настройки", "Settings") }}</a>
+      <a href="{{ '/desktop/notifications' if embedded else '/notifications' }}">{{ _("Открыть все", "View all") }}</a>
     </footer>
     <template data-notification-icon="action">{{ icons.icon("info") }}</template>
     <template data-notification-icon="resolved">{{ icons.icon("check") }}</template>

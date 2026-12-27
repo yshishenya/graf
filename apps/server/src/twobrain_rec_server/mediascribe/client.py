@@ -145,6 +145,7 @@ class MediaScribeClient:
         summarize: bool,
         num_speakers: int | None = None,
         speaker_count_mode: str | None = None,
+        language: str | None = None,
         media_content_type: str | None = None,
         media_filename: str | None = None,
         idempotency_key: str | None = None,
@@ -155,6 +156,7 @@ class MediaScribeClient:
             summarize=summarize,
             num_speakers=num_speakers,
             speaker_count_mode=speaker_count_mode,
+            language=language,
         )
         media_type = _safe_media_content_type(media_content_type, _read_media_probe(media_file))
         files = {
@@ -558,12 +560,15 @@ def _upload_form_fields(
     summarize: bool,
     num_speakers: int | None,
     speaker_count_mode: str | None,
+    language: str | None = None,
 ) -> dict[str, str]:
     fields = {"diarize": str(diarize).lower(), "summarize": str(summarize).lower()}
     if num_speakers is not None:
         fields["num_speakers"] = str(num_speakers)
     if speaker_count_mode is not None:
         fields["speaker_count_mode"] = speaker_count_mode
+    if language is not None and language.strip():
+        fields["language"] = language.strip()
     return fields
 
 
@@ -736,11 +741,35 @@ def _normalize_result_payload(data: dict[str, Any], *, external_job_id: str) -> 
     summary_payload = data.get("summary")
     summary_status = _summary_status_for_payload(summary_payload)
 
+    raw_detected_languages = data.get("detected_languages")
+    detected_languages: dict[str, float] | None = None
+    if isinstance(raw_detected_languages, dict):
+        parsed_langs: dict[str, float] = {}
+        for raw_code, raw_share in raw_detected_languages.items():
+            if (
+                isinstance(raw_code, str)
+                and raw_code.strip()
+                and isinstance(raw_share, (int, float))
+                and not isinstance(raw_share, bool)
+                and math.isfinite(float(raw_share))
+                and 0.0 <= float(raw_share) <= 1.0
+            ):
+                parsed_langs[raw_code.strip().lower()[:16]] = round(float(raw_share), 4)
+        if parsed_langs:
+            detected_languages = parsed_langs
+    requested_language = _safe_text(
+        data.get("requested_language")
+        or normalized_job.get("requested_language")
+        or normalized_job.get("language")
+    )
+
     normalized = dict(data)
     normalized.update(
         {
             "external_job_id": external_job_id,
             "job": normalized_job,
+            "requested_language": requested_language,
+            "detected_languages": detected_languages,
             "transcript_status": transcript_status,
             "transcript_reason": transcript_reason,
             "failure_reason": transcript_reason if transcript_status == "unavailable" else None,

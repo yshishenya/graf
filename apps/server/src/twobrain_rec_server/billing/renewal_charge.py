@@ -73,6 +73,7 @@ from twobrain_rec_server.db.models import (
     WorkspaceMembership,
     WorkspaceSubscription,
 )
+from twobrain_rec_server.i18n import t
 
 RENEWAL_REMINDER_HOURS = 72
 RENEWAL_PROVIDER_WINDOW = timedelta(hours=24)
@@ -1217,7 +1218,7 @@ async def charge_renewal_operation(
         current_base = await _approved_catalog(db, cycle=subscription.cycle, now=current)
         try:
             if current_base is None:
-                raise PurchaseError("Цена недоступна")
+                raise PurchaseError(t("Цена недоступна", "Price is unavailable"))
             current_catalog, current_storage = await compose_personal_catalog(
                 db, base=current_base, subscription=subscription, now=current
             )

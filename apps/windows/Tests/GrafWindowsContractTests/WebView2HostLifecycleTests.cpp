@@ -339,8 +339,8 @@ void testProtectedPlaybackWindowCallbackWiring() {
     const auto poll = text.substr(end, text.find("void handleLocalRecording(", end) - end);
     assert(poll.find("const bool retry = !pendingPlayback_ && state.terminal && FAILED(state.media.error)") != std::string::npos);
     assert(poll.find("playbackButton_.IsEnabled(usable || retry)") != std::string::npos);
-    assert(poll.find("L\"Повторить\"") != std::string::npos);
-    assert(poll.find("L\"Повторить открытие локальной записи\"") != std::string::npos);
+    assert(poll.find("StringId::CommonRetry") != std::string::npos);
+    assert(poll.find("StringId::PlaybackRetryA11y") != std::string::npos);
     const auto dismiss = text.find("void dismissPlaybackWindow()");
     const auto invalidate = text.find("++playbackWindowGeneration_", dismiss);
     const auto close = text.find("closing.Close()", dismiss);

@@ -994,10 +994,10 @@ def test_deletion_feedback_precedes_list_and_client_focus_recovery_is_determinis
         "captureDeletionFocusFallback",
         "nextRow",
         "previousRow",
-        "const failureMessage = `Не удалось удалить ${failures}",
+        'const failureMessage = tr("list.delete_partial_failed", "Не удалось удалить {count} {unit}. Попробуйте еще раз."',
         "error.textContent = failureMessage",
         'publishDeletionFeedback(failureMessage, "error")',
-        'confirm.textContent = "Повторить"',
+        'confirm.textContent = tr("common.retry", "Повторить")',
         "pendingDeleteRows = failedRows",
         "requestMeetingListRefresh",
         "form.requestSubmit();",
@@ -2266,10 +2266,10 @@ def test_detail_shell_renders_playback_player_and_seekable_timestamps() -> None:
     script = _cabinet_js()
     assert "player.currentTime = Math.max(0, seconds);" in script
     assert "void player.play().catch(() => reportPlaybackFailure(player));" in script
-    assert 'toggle.setAttribute("aria-label", "Воспроизвести");' in script
+    assert 'toggle.setAttribute("aria-label", tr("detail.playback_play", "Воспроизвести"));' in script
     assert "syncTime();" in script
     assert (
-        'toggle?.setAttribute("aria-label", playing ? "Приостановить" : "Воспроизвести")' in script
+        'toggle?.setAttribute("aria-label", playing ? tr("detail.playback_pause", "Приостановить") : tr("detail.playback_play", "Воспроизвести"))' in script
     )
     assert 'player.addEventListener("error", () => reportPlaybackFailure(player))' in script
     assert "recoverySignature(currentPlayback) === recoverySignature(nextPlayback)" in script

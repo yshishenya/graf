@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import TwoBrainRecShared
 import WebKit
 
 /// Account-scoped local preferences only. No identity or arbitrary URL crosses this boundary.
@@ -115,15 +116,15 @@ final class EmbeddedCabinetNotificationSettingsBridge: NSObject, @preconcurrency
             default: throw CocoaError(.validationMissingMandatoryProperty)
             }
             guard presenter.canEdit else {
-                return snapshot(error: "Настройки недоступны. Обновите окно настроек после входа в GRAF.")
+                return snapshot(error: GrafL10n.tr("webview.notifSettings.unavailable"))
             }
             presenter.draft = value
             if !presenter.saveDraft() {
-                error = presenter.message.isEmpty ? "Не удалось сохранить настройки этого Mac." : presenter.message
+                error = presenter.message.isEmpty ? GrafL10n.tr("webview.notifSettings.saveFailed") : presenter.message
             }
         case "test":
             guard presenter.canEdit else {
-                return snapshot(error: "Проверка недоступна. Обновите окно настроек после входа в GRAF.")
+                return snapshot(error: GrafL10n.tr("webview.notifSettings.testUnavailable"))
             }
             await presenter.testNotification(isCurrent: isCurrent)
         default: throw CocoaError(.validationMissingMandatoryProperty)
@@ -145,10 +146,10 @@ final class EmbeddedCabinetNotificationSettingsBridge: NSObject, @preconcurrency
               let request = Self.allowedRequest(message.body, sourceURL: message.frameInfo.documentRequestURL,
                 currentURL: webView.url, isMainFrame: message.frameInfo.isMainFrame, isLoading: webView.isLoading,
                 nonce: nonce, routePolicy: routePolicy) else {
-            replyHandler(nil, "Обновите окно настроек после входа в GRAF."); return
+            replyHandler(nil, GrafL10n.tr("webview.notifSettings.refreshAfterSignIn")); return
         }
         Task { @MainActor [weak self, weak webView] in
-            guard let self else { replyHandler(nil, "Настройки закрыты."); return }
+            guard let self else { replyHandler(nil, GrafL10n.tr("webview.notifSettings.closed")); return }
             do {
                 let result = try await self.response(to: request, epoch: epoch, isCurrent: {
                     guard let webView else { return false }
@@ -156,7 +157,7 @@ final class EmbeddedCabinetNotificationSettingsBridge: NSObject, @preconcurrency
                         && Self.isSettingsURL(webView.url, policy: self.routePolicy)
                 })
                 replyHandler(result, nil)
-            } catch { replyHandler(nil, "Не удалось подтвердить изменение. Обновите страницу настроек.") }
+            } catch { replyHandler(nil, GrafL10n.tr("webview.notifSettings.confirmFailed")) }
         }
     }
 }

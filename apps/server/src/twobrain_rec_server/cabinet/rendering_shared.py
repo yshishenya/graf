@@ -4,7 +4,8 @@ import re
 
 from twobrain_rec_server.cabinet import view_models as cabinet_view_models
 from twobrain_rec_server.cabinet.templates import render_template, trusted_component_html
-from twobrain_rec_server.domain.speaker_turns import UNKNOWN_SPEAKER_LABEL
+from twobrain_rec_server.domain.languages import current_ui_lang
+from twobrain_rec_server.domain.speaker_turns import UNKNOWN_SPEAKER_LABEL, unknown_speaker_label
 
 
 def _page_shell(
@@ -257,6 +258,62 @@ UI_TEXT: dict[str, str] = {
 }
 
 
+UI_TEXT_EN: dict[str, str] = {
+    "auth_required": "sign-in required",
+    "auth required": "sign-in required",
+    "backup_expiry_pending": "waiting for backup expiry",
+    "backup expiry pending": "waiting for backup expiry",
+    "Backup expiry pending": "Waiting for backup expiry",
+    "policy_snapshot_recorded": "retention policy recorded",
+    "policy_snapshot_missing": "retention policy not recorded",
+    "delete_requested": "deletion requested",
+    "delete requested": "deletion requested",
+    "deletion_requested": "deletion requested",
+    "deletion requested": "deletion requested",
+    "dependency_unconfirmed": "dependency unconfirmed",
+    "disabled_by_default": "disabled by default",
+    "disabled by default": "disabled by default",
+    "local_purge_acknowledged": "local purge confirmed",
+    "local purge acknowledged": "local purge confirmed",
+    "local_buffers_purged": "local buffers purged",
+    "local buffers purged": "local buffers purged",
+    "outside_control": "outside GRAF control",
+    "outside graf control": "outside GRAF control",
+    "policy_blocked": "blocked by policy",
+    "policy blocked": "blocked by policy",
+    "purge_local_buffers": "local buffers",
+    "purge_local_exports": "local exports",
+    "confirm_local_expiry": "confirm local expiry",
+    "artifact lifecycle state": "file lifecycle state",
+    "Outcomes blocked": "AI Notes blocked",
+    "Outcomes deferred": "AI Notes deferred",
+    "Outcomes not requested": "AI Notes not requested",
+    "Outcomes processing": "AI Notes generating",
+    "Outcomes unavailable": "AI Notes unavailable",
+    "Outcome source": "AI Notes source",
+    "Post-egress limits remain": "Copies remain outside GRAF",
+    "Workspace policy disables this artifact egress.": "Workspace policy disables exporting this file.",
+    "none": "not requested",
+    "active purge complete": "server data deleted",
+    "pending backup expiry": "waiting for backup expiry",
+    "retryable failed": "retry needed",
+    "terminal failed": "deletion failed",
+    "post egress limit": "copies remain outside GRAF",
+    "local purge unverified": "device purge unverified",
+    "metadata retained": "metadata only retained",
+    "observability retained": "audit records only retained",
+    "pending expiry": "waiting for retention expiry",
+    "unknown": "status unknown",
+    "local pending": "waiting for device purge",
+    "local acknowledged": "purged on device",
+    "local unreachable": "device unreachable",
+    "local expiry relied upon": "waiting for device retention expiry",
+    "outside 2brain control": "copies outside GRAF",
+    "Спикер не определен": "Unknown speaker",
+    UNKNOWN_SPEAKER_LABEL: "Unknown speaker",
+}
+
+
 def _copy_convention(value: str) -> str:
     """Presentation-only convention: user-visible strings carry no U+0451."""
     return value.replace(chr(0x451), chr(0x435)).replace(chr(0x401), chr(0x415))
@@ -270,6 +327,21 @@ def _ui_text(value: str | None) -> str:
     if value is None:
         return ""
     normalized = value.replace("_", " ")
+    if current_ui_lang() == "en":
+        if value in UI_TEXT_EN:
+            return UI_TEXT_EN[value]
+        if normalized in UI_TEXT_EN:
+            return UI_TEXT_EN[normalized]
+        underscored = value.lower().replace(" ", "_")
+        if underscored in UI_TEXT_EN:
+            return UI_TEXT_EN[underscored]
+        if value in UI_TEXT:
+            return normalized if "_" in value else value
+        if normalized in UI_TEXT:
+            return normalized
+        if value in PRODUCT_COPY or normalized in PRODUCT_COPY:
+            return unknown_speaker_label("en-US")
+        return normalized
     mapped = UI_TEXT.get(value)
     if mapped is None:
         mapped = UI_TEXT.get(normalized)
@@ -283,16 +355,26 @@ def _ui_text(value: str | None) -> str:
 
 
 UI_UNKNOWN_STATE = "Состояние неизвестно"
+UI_UNKNOWN_STATE_EN = "Status unknown"
 _INTERNAL_IDENTIFIER = re.compile(r"^[A-Za-z0-9_.:/ \-]+$")
 
 
 def _ui_state_text(value: str | None) -> str:
-    """Подпись внутреннего состояния; неизвестное английское значение не показываем."""
+    """Подпись внутреннего состояния; неизвестное значение не показываем как сырой код."""
+    is_en = current_ui_lang() == "en"
+    unknown_label = UI_UNKNOWN_STATE_EN if is_en else UI_UNKNOWN_STATE
     if value is None or value == "":
-        return UI_UNKNOWN_STATE
+        return unknown_label
+    normalized = value.replace("_", " ")
+    if is_en:
+        if value in UI_TEXT_EN or normalized in UI_TEXT_EN or value in UI_TEXT or normalized in UI_TEXT:
+            return _ui_text(value)
+        if _INTERNAL_IDENTIFIER.match(normalized):
+            return unknown_label
+        return _ui_text(value)
     text = _ui_text(value)
-    if _INTERNAL_IDENTIFIER.match(text) and text.casefold() == value.replace("_", " ").casefold():
-        return UI_UNKNOWN_STATE
+    if _INTERNAL_IDENTIFIER.match(text) and text.casefold() == normalized.casefold():
+        return unknown_label
     return text
 
 

@@ -2,6 +2,7 @@
 
 #ifdef _WIN32
 #include "ExportSaveCommit.h"
+#include "../Support/AppStrings.h"
 
 #include <knownfolders.h>
 #include <shlobj.h>
@@ -116,16 +117,16 @@ struct ExportSavePanel::State : std::enable_shared_from_this<State> {
             if (pathText.empty() || !localAddress(pathText) || !validExportFilename(name)) {
                 const HWND parent = locked->dialogWindow ? locked->dialogWindow : locked->owner;
                 MessageBoxW(parent,
-                    L"Выберите папку на этом компьютере и укажите допустимое имя файла.",
-                    L"Сохранение файла",
+                    std::wstring(AppStrings::Text(StringId::ExportSaveInvalidPath)).c_str(),
+                    std::wstring(AppStrings::Text(StringId::ExportSaveMessageTitle)).c_str(),
                     MB_OK | MB_ICONWARNING);
                 return S_FALSE;
             }
             if (GetFileAttributesW(pathText.c_str()) != INVALID_FILE_ATTRIBUTES) {
                 const HWND parent = locked->dialogWindow ? locked->dialogWindow : locked->owner;
                 MessageBoxW(parent,
-                    L"Файл с таким именем уже существует. Укажите другое имя или папку.",
-                    L"Сохранение файла",
+                    std::wstring(AppStrings::Text(StringId::ExportSaveFileExists)).c_str(),
+                    std::wstring(AppStrings::Text(StringId::ExportSaveMessageTitle)).c_str(),
                     MB_OK | MB_ICONWARNING);
                 return S_FALSE;
             }
@@ -210,7 +211,9 @@ struct ExportSavePanel::State : std::enable_shared_from_this<State> {
         showing = true;
         if (retrying && !retryMessage.empty()) {
             const auto text = std::exchange(retryMessage, L"");
-            MessageBoxW(owner, text.c_str(), L"Сохранение файла", MB_OK | MB_ICONWARNING);
+            MessageBoxW(owner, text.c_str(),
+                std::wstring(AppStrings::Text(StringId::ExportSaveMessageTitle)).c_str(),
+                MB_OK | MB_ICONWARNING);
             if (!active()) {
                 showing = false;
                 if (!closing) invokeResult(std::nullopt, false);
@@ -229,7 +232,7 @@ struct ExportSavePanel::State : std::enable_shared_from_this<State> {
                 (void)dialog->SetOptions((options & ~static_cast<DWORD>(FOS_OVERWRITEPROMPT)) |
                     FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_NOREADONLYRETURN);
             }
-            (void)dialog->SetTitle(L"Сохранить файл");
+            (void)dialog->SetTitle(std::wstring(AppStrings::Text(StringId::ExportSaveDialogTitle)).c_str());
             (void)dialog->SetFileName(suggestedName.c_str());
             const auto extPos = suggestedName.rfind(L'.');
             if (extPos != std::wstring::npos && extPos + 1 < suggestedName.size()) {
@@ -286,9 +289,9 @@ struct ExportSavePanel::State : std::enable_shared_from_this<State> {
         }
         waitingResult = false;
         retrying = true;
-        retryMessage = outcome == ExportSaveResult::nameConflict
-            ? L"Файл с таким именем не удалось сохранить. Выберите другое имя или папку."
-            : L"Выбранная папка недоступна. Укажите другую папку на этом компьютере.";
+        retryMessage = std::wstring(AppStrings::Text(outcome == ExportSaveResult::nameConflict
+            ? StringId::ExportSaveConflictRetry
+            : StringId::ExportSaveFolderUnavailable));
         return PostMessageW(hostWindow, kShowDialogMsg, 0, 0) != FALSE;
     }
 

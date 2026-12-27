@@ -1,5 +1,7 @@
 #include "AutomaticRecordingPolicy.h"
 
+#include "../Support/AppStrings.h"
+
 #include <algorithm>
 #include <sstream>
 #include <utility>
@@ -32,11 +34,11 @@ bool sameProcess(const TargetObservation& first, const TargetObservation& second
 
 std::string_view automaticRecordingPreferenceLabel(AutomaticRecordingPreference value) noexcept {
     switch (value) {
-        case AutomaticRecordingPreference::always: return "Всегда";
-        case AutomaticRecordingPreference::ask: return "Спрашивать";
-        case AutomaticRecordingPreference::never: return "Никогда";
+        case AutomaticRecordingPreference::always: return AppStrings::TextUtf8(StringId::AutoPrefAlways);
+        case AutomaticRecordingPreference::ask: return AppStrings::TextUtf8(StringId::AutoPrefAsk);
+        case AutomaticRecordingPreference::never: return AppStrings::TextUtf8(StringId::AutoPrefNever);
     }
-    return "Спрашивать";
+    return AppStrings::TextUtf8(StringId::AutoPrefAsk);
 }
 
 std::string_view automaticRecordingPreferenceToken(AutomaticRecordingPreference value) noexcept {

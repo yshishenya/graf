@@ -54,13 +54,13 @@ def test_feature_104_main_window_has_responsive_accessible_dom_contract() -> Non
     assert 'width="34" height="34" alt=""' in sections
     assert 'width="243" height="90" alt="{{ name }}"' in sections
     for marker in [
-        'aria-label="Поиск встреч"',
-        'placeholder="Поиск встреч"',
+        "aria-label=\"{{ _('Поиск встреч', 'Search meetings') }}\"",
+        "placeholder=\"{{ _('Поиск встреч', 'Search meetings') }}\"",
         'aria-label="{{ filter_label }}"',
-        'aria-label="Сортировка: {{ sort_label }}"',
-        'aria-label="Загрузить запись"',
-        "<span>Загрузить запись</span>",
-        'aria-label="Действия с выбранными встречами"',
+        "aria-label=\"{{ _('Сортировка: {label}', 'Sort: {label}', label=sort_label) }}\"",
+        "aria-label=\"{{ _('Загрузить запись', 'Upload recording') }}\"",
+        '<span>{{ _("Загрузить запись", "Upload recording") }}</span>',
+        "aria-label=\"{{ _('Действия с выбранными встречами', 'Actions for selected meetings') }}\"",
     ]:
         assert marker in meeting_list
 

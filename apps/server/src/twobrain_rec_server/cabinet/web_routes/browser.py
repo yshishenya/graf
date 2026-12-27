@@ -81,6 +81,7 @@ from twobrain_rec_server.db.tenant_context import (
     TenantDatabaseContext,
     apply_tenant_context,
 )
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.outcomes.service import (
     load_egress_default_outcome,
     load_meeting_default_slot,
@@ -186,7 +187,7 @@ async def _render_shared_summary_for_grant(
         else []
     )
     projection = narrow_summary_projection(
-        meeting_label=meeting.title or "Встреча",
+        meeting_label=meeting.title or t("Встреча", "Meeting"),
         occurred_at=meeting.started_at or meeting.created_at,
         duration_seconds=meeting.duration_seconds,
         summary_sections=[{"category": item.category, "text": item.text or ""} for item in items],

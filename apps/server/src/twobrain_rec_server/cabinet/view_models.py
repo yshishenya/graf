@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Literal, cast
@@ -78,6 +78,7 @@ from twobrain_rec_server.db.models import (
     RegisteredDevice,
     TranscriptSegment,
 )
+from twobrain_rec_server.domain.languages import current_ui_lang
 from twobrain_rec_server.domain.media_filenames import (
     LEGACY_SERIALIZED_MEDIA_FILENAME_EXTENSION_RE,
     MEDIA_FILENAME_EXTENSION_RE,
@@ -87,11 +88,11 @@ from twobrain_rec_server.domain.media_filenames import (
 )
 from twobrain_rec_server.domain.metadata_text import safe_metadata_text
 from twobrain_rec_server.domain.speaker_turns import (
-    UNKNOWN_SPEAKER_LABEL,
     CanonicalSpeakerModel,
     CanonicalSpeakerTurn,
     canonical_speaker_model,
     canonical_speech_available,
+    unknown_speaker_label,
 )
 from twobrain_rec_server.domain.statuses import (
     MediaRevisionSourceKind,
@@ -101,7 +102,11 @@ from twobrain_rec_server.domain.statuses import (
     ProcessingStatus,
     SummaryStatus,
 )
-from twobrain_rec_server.outcomes.templates import built_in_template_for_version
+from twobrain_rec_server.i18n import t, t_plural
+from twobrain_rec_server.outcomes.templates import (
+    built_in_template_for_version,
+    localized_template_name,
+)
 from twobrain_rec_server.processing.fences import meeting_is_deleted_or_deleting
 from twobrain_rec_server.processing.reasons import MEDIASCRIBE_MALFORMED_RESPONSE
 from twobrain_rec_server.processing.results import (
@@ -124,6 +129,22 @@ PROVIDER_LINK_LABELS = {
     "telegram": "Telegram",
 }
 
+PROVIDER_LINK_LABELS_EN = {
+    "email": "Email",
+    "email_link": "Email",
+    "email_magic_link": "Email",
+    "yandex": "Yandex ID",
+    "vk": "VK ID",
+    "telegram": "Telegram",
+}
+
+
+def provider_link_label(provider: str | None, *, fallback: str | None = None) -> str:
+    key = provider or ""
+    if current_ui_lang() == "en":
+        return PROVIDER_LINK_LABELS_EN.get(key, fallback or "Sign-in method")
+    return PROVIDER_LINK_LABELS.get(key, fallback or "Способ входа")
+
 
 @dataclass(frozen=True, slots=True)
 class ProviderLinkStartOption:
@@ -144,19 +165,24 @@ class ProviderLinkSettingsSurface:
 
 def provider_link_settings_surface(link: WorkspaceProviderLinkState) -> ProviderLinkSettingsSurface:
     status_labels = {
-        "initiated": "Ожидаем подтверждения входа",
-        "callback_verified": "Вход подтвержден — добавьте этот способ в GRAF",
-        "confirmed": "Способ входа подключен",
-        "expired": "Срок подключения истек. Начните заново.",
-        "rejected": "Подключение не завершено. Начните заново.",
-        "unavailable": "Подключение временно недоступно. Попробуйте заново.",
+        "initiated": t("Ожидаем подтверждения входа", "Waiting for sign-in confirmation"),
+        "callback_verified": t("Вход подтвержден — добавьте этот способ в GRAF", "Sign-in verified — confirm adding this method to GRAF"),
+        "confirmed": t("Способ входа подключен", "Sign-in method connected"),
+        "expired": t("Срок подключения истек. Начните заново.", "Connection expired. Please start again."),
+        "rejected": t("Подключение не завершено. Начните заново.", "Connection was not completed. Please start again."),
+        "unavailable": t("Подключение временно недоступно. Попробуйте заново.", "Connection is temporarily unavailable. Please try again."),
     }
     return ProviderLinkSettingsSurface(
         link_state_id=link.id,
         provider=link.candidate_provider,
-        provider_label=PROVIDER_LINK_LABELS.get(link.candidate_provider or "", "Сервис входа"),
+        provider_label=provider_link_label(
+            link.candidate_provider, fallback=t("Сервис входа", "Sign-in provider")
+        ),
         status=link.status,
-        status_label=status_labels.get(link.status, "Подключение недоступно. Начните заново."),
+        status_label=status_labels.get(
+            link.status,
+            t("Подключение недоступно. Начните заново.", "Connection unavailable. Please start again."),
+        ),
         can_confirm=link.status == "callback_verified",
         can_restart=link.status in {"rejected", "expired", "unavailable"},
     )
@@ -194,12 +220,12 @@ class AccountSessionView:
     current: bool
     can_revoke: bool
 
-    client_label: str = "Неизвестный вход"
+    client_label: str = field(default_factory=lambda: t("Неизвестный вход", "Unknown sign-in"))
     client_detail: str = ""
-    issued_label: str = "Нет данных"
-    last_seen_label: str = "Нет данных"
-    expires_label: str = "Нет данных"
-    last_seen_short: str = "Нет данных"
+    issued_label: str = field(default_factory=lambda: t("Нет данных", "No data"))
+    last_seen_label: str = field(default_factory=lambda: t("Нет данных", "No data"))
+    expires_label: str = field(default_factory=lambda: t("Нет данных", "No data"))
+    last_seen_short: str = field(default_factory=lambda: t("Нет данных", "No data"))
     active: bool = False
 
 
@@ -210,6 +236,13 @@ class AccountProfileView:
     locale: str = "ru-RU"
     timezone: str | None = None
     theme: str = "system"
+    locale_mode: str = "manual"
+    transcription_language: str = "ru-en"
+    summary_output_language: str = "auto"
+
+    @property
+    def interface_language_choice(self) -> str:
+        return "auto" if self.locale_mode == "auto" else self.locale
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,8 +275,12 @@ def account_provider_view(
 ) -> AccountProviderView:
     return AccountProviderView(
         provider=identity.provider,
-        label=PROVIDER_LINK_LABELS.get(identity.provider, "Способ входа"),
-        status_label="Подключен" if identity.is_verified else "Проверка не завершена",
+        label=provider_link_label(identity.provider, fallback=t("Способ входа", "Sign-in method")),
+        status_label=(
+            t("Подключен", "Connected")
+            if identity.is_verified
+            else t("Проверка не завершена", "Verification incomplete")
+        ),
         primary=primary,
         connected_at=identity.last_seen_at or identity.created_at,
         can_unlink=can_unlink,
@@ -259,19 +296,19 @@ def account_device_view(
     platform_labels = {
         "macos": "Mac",
         "windows": "Windows",
-        "web": "Браузер",
-        "browser": "Браузер",
+        "web": t("Браузер", "Browser"),
+        "browser": t("Браузер", "Browser"),
     }
     status_labels = {
-        "active": "Активно",
-        "revoked": "Отозвано",
+        "active": t("Активно", "Active"),
+        "revoked": t("Отозвано", "Revoked"),
     }
     is_current = device.id == current_device_id
     return AccountDeviceView(
         device_id=device.id,
-        platform_label=platform_labels.get(device.platform, "Устройство"),
-        version_label=device.client_version or "Версия неизвестна",
-        status_label=status_labels.get(device.status, "Состояние неизвестно"),
+        platform_label=platform_labels.get(device.platform, t("Устройство", "Device")),
+        version_label=device.client_version or t("Версия неизвестна", "Unknown version"),
+        status_label=status_labels.get(device.status, t("Состояние неизвестно", "Unknown status")),
         last_seen_at=device.last_seen_at,
         current=is_current,
         can_revoke=device.status == "active" and not is_current,
@@ -280,41 +317,76 @@ def account_device_view(
 
 def _session_time(value: datetime | None, timezone_name: str, *, relative_to: datetime | None = None) -> str:
     if value is None:
-        return "Нет данных"
+        return t("Нет данных", "No data")
     try:
         zone = ZoneInfo(timezone_name)
     except (ValueError, ZoneInfoNotFoundError):
         zone = ZoneInfo("UTC")
     aware = value.replace(tzinfo=UTC) if value.tzinfo is None else value
     local = aware.astimezone(zone)
+    is_en = current_ui_lang() == "en"
     if relative_to is not None:
         reference = relative_to.replace(tzinfo=UTC) if relative_to.tzinfo is None else relative_to
         days = (reference.astimezone(zone).date() - local.date()).days
         if days in (0, 1) and aware <= reference:
-            return f"{'сегодня' if days == 0 else 'вчера'}, {local:%H:%M}"
-        return f"{local:%d.%m.%Y, %H:%M}"
+            day_word = (
+                ("today" if days == 0 else "yesterday")
+                if is_en
+                else ("сегодня" if days == 0 else "вчера")
+            )
+            return f"{day_word}, {local:%H:%M}"
+        return f"{local:%Y-%m-%d, %H:%M}" if is_en else f"{local:%d.%m.%Y, %H:%M}"
     offset = local.strftime("%z")
     suffix = "UTC" if offset == "+0000" else f"UTC{offset[:3]}:{offset[3:]}"
-    return f"{local:%d.%m.%Y, %H:%M} ({suffix})"
+    return (
+        f"{local:%Y-%m-%d, %H:%M} ({suffix})"
+        if is_en
+        else f"{local:%d.%m.%Y, %H:%M} ({suffix})"
+    )
 
 
 def _session_client(device: RegisteredDevice | None) -> tuple[str, str]:
     if device is None:
-        return "Устройство не подключено", "Вы вошли в аккаунт, но устройство еще не подключено. Доступ к данным ограничен."
+        return (
+            t("Устройство не подключено", "Device not connected"),
+            t(
+                "Вы вошли в аккаунт, но устройство еще не подключено. Доступ к данным ограничен.",
+                "You are signed in, but this device is not registered yet. Access to data is limited.",
+            ),
+        )
     if device.platform in ("macos", "windows"):
         version = device.client_version or ""
-        detail = f"Версия {version}" if re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", version) else "Версия приложения неизвестна"
+        detail = (
+            t("Версия {version}", "Version {version}", version=version)
+            if re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", version)
+            else t("Версия приложения неизвестна", "Unknown app version")
+        )
         os_name = "macOS" if device.platform == "macos" else "Windows"
-        return f"GRAF для {os_name}", detail
+        return t("GRAF для {os_name}", "GRAF for {os_name}", os_name=os_name), detail
     metadata = (device.client_version or "").split(":")
-    browsers = {"chrome": "Chrome", "edge": "Edge", "firefox": "Firefox", "safari": "Safari", "unknown": "Неизвестный вход"}
+    browsers = {
+        "chrome": "Chrome",
+        "edge": "Edge",
+        "firefox": "Firefox",
+        "safari": "Safari",
+        "unknown": t("Неизвестный вход", "Unknown sign-in"),
+    }
     systems = {"macos": "macOS", "windows": "Windows", "linux": "Linux", "ios": "iOS", "android": "Android", "unknown": ""}
     if (device.platform == "web" and (device.device_public_id or "").startswith("login:")
             and len(metadata) == 3 and metadata[0] == "browser"
             and metadata[1] in browsers and metadata[2] in systems):
         system = systems[metadata[2]]
-        return browsers[metadata[1]] + (f" на {system}" if system else ""), ""
-    return "Неизвестный вход", "Для этого входа сведения о приложении или браузере не сохранились"
+        browser_name = browsers[metadata[1]]
+        if system:
+            return t("{browser} на {system}", "{browser} on {system}", browser=browser_name, system=system), ""
+        return browser_name, ""
+    return (
+        t("Неизвестный вход", "Unknown sign-in"),
+        t(
+            "Для этого входа сведения о приложении или браузере не сохранились",
+            "App or browser details were not recorded for this sign-in",
+        ),
+    )
 
 
 def account_session_view(
@@ -330,16 +402,31 @@ def account_session_view(
 
     now = now or datetime.now(UTC)
     active = is_session_token_valid(session, now) and access_allowed
-    status_label = {"revoked": "Завершен", "expired": "Срок истек", "replaced": "Заменен новым входом"}.get(session.status, "Состояние неизвестно")
+    status_label = {
+        "revoked": t("Завершен", "Signed out"),
+        "expired": t("Срок истек", "Expired"),
+        "replaced": t("Заменен новым входом", "Replaced by newer sign-in"),
+    }.get(session.status, t("Состояние неизвестно", "Unknown status"))
     if session.status == "active":
-        status_label = "Действует" if active else ("Доступ заблокирован" if not access_allowed else "Срок истек")
+        status_label = (
+            t("Действует", "Active")
+            if active
+            else (
+                t("Доступ заблокирован", "Access blocked")
+                if not access_allowed
+                else t("Срок истек", "Expired")
+            )
+        )
     client_label, client_detail = _session_client(device)
     if not access_allowed and device is None:
-        client_label, client_detail = "Неизвестный вход", "Связь с устройством недоступна"
+        client_label = t("Неизвестный вход", "Unknown sign-in")
+        client_detail = t("Связь с устройством недоступна", "Device link unavailable")
     current = session.id == current_session_id
     return AccountSessionView(
         session_id=session.id,
-        provider_label=PROVIDER_LINK_LABELS.get(session.provider, "Способ входа неизвестен"),
+        provider_label=provider_link_label(
+            session.provider, fallback=t("Способ входа неизвестен", "Unknown sign-in method")
+        ),
         status_label=status_label,
         last_seen_at=session.last_seen_at,
         expires_at=session.expires_at,
@@ -428,6 +515,26 @@ STATUS_LABELS: dict[str, str] = {
     "deleted_future": "Удаляется",
 }
 
+STATUS_LABELS_EN: dict[str, str] = {
+    "local_only": "Saved on Mac",
+    "uploading": "Uploading",
+    "submitted": "Processing",
+    "processing": "Processing",
+    "ready": "Ready",
+    "partial": "Ready with notes",
+    "blocked": "Needs attention",
+    "failed": "Needs attention",
+    "unavailable": "Needs attention",
+    "deleted_future": "Deleting",
+}
+
+
+def localized_status_label(status: str) -> str:
+    if current_ui_lang() == "en":
+        return STATUS_LABELS_EN.get(status, STATUS_LABELS.get(status, status))
+    return STATUS_LABELS.get(status, status)
+
+
 SORT_LABELS: dict[str, str] = {
     "updated_desc": "Недавно обновленные",
     "updated_asc": "Давно обновленные",
@@ -436,6 +543,16 @@ SORT_LABELS: dict[str, str] = {
     "duration_desc": "Сначала длинные",
     "duration_asc": "Сначала короткие",
     "title_asc": "По названию",
+}
+
+SORT_LABELS_EN: dict[str, str] = {
+    "updated_desc": "Recently updated",
+    "updated_asc": "Least recently updated",
+    "started_desc": "Newest first",
+    "started_asc": "Oldest first",
+    "duration_desc": "Longest first",
+    "duration_asc": "Shortest first",
+    "title_asc": "By title",
 }
 MeetingListTimeBasis = Literal["meeting", "updated", "upload"]
 
@@ -470,6 +587,31 @@ CALENDAR_CONTEXT_OWNER_REASON_LABELS: dict[str, str] = {
     "user_declined": "Вы начали запись без календарного контекста",
     "user_cleared": "Контекст убран вами",
 }
+
+CALENDAR_CONTEXT_OWNER_REASON_LABELS_EN: dict[str, str] = {
+    "private_free_busy_skipped": "Private event skipped",
+    "all_day_skipped": "All-day event skipped",
+    "selected_source_stale": "Calendar data is stale",
+    "latest_sync_failed": "Calendar data is stale",
+    "calendar_not_connected": "Calendar unavailable",
+    "calendar_not_selected": "Calendar unavailable",
+    "calendar_unavailable": "Calendar unavailable",
+    "manual_upload_skipped": "Manual uploads are not matched to calendar events",
+    "offline_or_unknown_skipped": "Offline recordings are not matched to calendar events",
+    "no_matching_event": "No matching event found",
+    "weak_event_signal": "No matching event found",
+    "prestart_not_reached": "Recording ended before the meeting started",
+    "user_declined": "You started recording without calendar context",
+    "user_cleared": "Context removed by you",
+}
+
+
+def calendar_context_owner_reason_label(code: str | None) -> str | None:
+    if not code:
+        return None
+    if current_ui_lang() == "en":
+        return CALENDAR_CONTEXT_OWNER_REASON_LABELS_EN.get(code)
+    return CALENDAR_CONTEXT_OWNER_REASON_LABELS.get(code)
 
 CALENDAR_CONTEXT_STATE_COPY: dict[str, dict[str, str]] = {
     "ru": {
@@ -564,8 +706,9 @@ PLAYBACK_REASON_COPY: dict[str, dict[str, str]] = {
 }
 
 
-def calendar_context_state_copy(state: str, *, locale: str = "ru") -> str:
-    language = locale if locale in CALENDAR_CONTEXT_STATE_COPY else "ru"
+def calendar_context_state_copy(state: str, *, locale: str | None = None) -> str:
+    resolved = (locale or current_ui_lang()).lower()
+    language = "en" if resolved.startswith("en") else "ru"
     return CALENDAR_CONTEXT_STATE_COPY[language].get(
         state,
         CALENDAR_CONTEXT_STATE_COPY[language]["no_context"],
@@ -576,8 +719,9 @@ def playback_terminal_reason(reason_code: str | None) -> PlaybackPreparationReas
     return PLAYBACK_TERMINAL_REASON.get(reason_code or "", "unsupported_media")
 
 
-def playback_reason_copy(reason_code: str, *, locale: str = "ru") -> str:
-    language = locale if locale in PLAYBACK_REASON_COPY else "ru"
+def playback_reason_copy(reason_code: str, *, locale: str | None = None) -> str:
+    resolved = (locale or current_ui_lang()).lower()
+    language = "en" if resolved.startswith("en") else "ru"
     copy = PLAYBACK_REASON_COPY[language]
     return copy.get(reason_code, copy["fallback"])
 
@@ -669,11 +813,81 @@ CALENDAR_PROVIDER_UI: dict[str, tuple[str, str, str]] = {
     ),
 }
 
+CALENDAR_PROVIDER_UI_EN: dict[str, tuple[str, str, str]] = {
+    "caldav_yandex": (
+        "Yandex Calendar",
+        "app_password",
+        "Enter your Yandex username and app password from your Yandex account settings.",
+    ),
+    "caldav_mail_ru": (
+        "Mail.ru Calendar",
+        "app_password",
+        "Enter your Mail.ru username and app password from your Mail.ru account settings.",
+    ),
+    "exchange_ews": (
+        "Exchange / Exchange Server / EWS",
+        "provider_specific_limited",
+        "Connection may require organization or administrator configuration.",
+    ),
+    "bitrix24": (
+        "Bitrix24",
+        "provider_specific_limited",
+        "Access depends on user permissions and portal policies.",
+    ),
+    "custom_caldav_vk_workspace": (
+        "VK WorkSpace / Custom CalDAV",
+        "manual_url",
+        "CalDAV URL from your workspace settings.",
+    ),
+    "caldav_mailion_myoffice": (
+        "Mailion / MyOffice",
+        "manual_url",
+        "Calendar URL from your organization settings.",
+    ),
+    "caldav_r7_office": (
+        "R7-Office",
+        "manual_url",
+        "CalDAV URL from your portal or organization settings.",
+    ),
+    "caldav_communigate_pro": (
+        "CommuniGate Pro",
+        "manual_url",
+        "CalDAV access depends on mailbox and server permissions.",
+    ),
+    "caldav_rupost": (
+        "RuPost",
+        "manual_url",
+        "CalDAV sync depends on your organization's configuration.",
+    ),
+    "caldav_nextcloud_sogo": (
+        "Nextcloud / SOGo via CalDAV",
+        "manual_url",
+        "Server CalDAV URL and selected calendars.",
+    ),
+    "custom_caldav": (
+        "Other CalDAV",
+        "manual_url",
+        "Enter your server URL; sync is read-only as supported by the server.",
+    ),
+    "google_calendar": (
+        "Google Calendar",
+        "oauth",
+        "Connect via your Google account with read-only access.",
+    ),
+}
+
 CALENDAR_METHOD_LABELS = {
     "app_password": "Пароль приложения",
     "manual_url": "Ручной CalDAV URL",
     "provider_specific_limited": "Может требовать администратора",
     "oauth": "Вход через Google",
+}
+
+CALENDAR_METHOD_LABELS_EN = {
+    "app_password": "App password",
+    "manual_url": "Manual CalDAV URL",
+    "provider_specific_limited": "May require admin setup",
+    "oauth": "Sign in with Google",
 }
 
 CALENDAR_PROVIDER_MARKS = {
@@ -698,10 +912,22 @@ CALENDAR_BOUNDARY_COPY = (
     "Данные для подключения хранятся на сервере GRAF; приложение на Mac не хранит пароль календаря."
 )
 
+CALENDAR_BOUNDARY_COPY_EN = (
+    "GRAF reads selected upcoming calendar events to show your schedule and prompt you to start recording. "
+    "GRAF does not modify calendar events, send emails, or distribute AI Notes on its own. "
+    "Calendar attendees do not automatically receive access to recordings. "
+    "Connection credentials stay on the GRAF server; the desktop app does not store your calendar password."
+)
+
 CALENDAR_AUTO_CONTEXT_BOUNDARY_COPY = (
     "Эти фильтры управляют подсказками и списком ближайших встреч. "
     "Приватные события и события на весь день не используются для "
     "автоматического контекста записи."
+)
+
+CALENDAR_AUTO_CONTEXT_BOUNDARY_COPY_EN = (
+    "These filters control prompts and your upcoming meetings list. "
+    "Private and all-day events are never used for automatic recording context."
 )
 
 CALENDAR_BOUNDARY_ITEMS: tuple[tuple[str, str], ...] = (
@@ -723,12 +949,39 @@ CALENDAR_BOUNDARY_ITEMS: tuple[tuple[str, str], ...] = (
     ),
 )
 
+CALENDAR_BOUNDARY_ITEMS_EN: tuple[tuple[str, str], ...] = (
+    (
+        "Read-only access",
+        "We only read selected upcoming events. Calendar events are never edited and invites are never changed.",
+    ),
+    (
+        "You stay in control of access",
+        "Meeting attendees do not automatically receive AI Notes or access to recordings.",
+    ),
+    (
+        "Passwords never live on your device",
+        "App passwords and CalDAV credentials stay on the GRAF server. The desktop app does not store them.",
+    ),
+    (
+        "Recording stays in your hands",
+        "Connecting a calendar does not enable recording by itself. Auto-record per app is configured separately.",
+    ),
+)
+
 CALENDAR_FORBIDDEN_ACTION_LABELS: tuple[str, ...] = (
     "не меняет события календаря",
     "не отправляет письма",
     "не рассылает итоги",
     "не выдает доступ участникам",
     "подключение календаря само по себе не включает запись",
+)
+
+CALENDAR_FORBIDDEN_ACTION_LABELS_EN: tuple[str, ...] = (
+    "does not modify calendar events",
+    "does not send emails",
+    "does not distribute AI Notes",
+    "does not grant access to attendees",
+    "connecting a calendar does not start recording automatically",
 )
 
 CALENDAR_NOTICE_COPY: dict[str, tuple[str, str, str]] = {
@@ -849,6 +1102,124 @@ CALENDAR_NOTICE_COPY: dict[str, tuple[str, str, str]] = {
     ),
 }
 
+CALENDAR_NOTICE_COPY_EN: dict[str, tuple[str, str, str]] = {
+    "connect_success": (
+        "Calendar connected",
+        "Select which calendars you want to see in GRAF.",
+        "success",
+    ),
+    "connect_cancelled": (
+        "Connection canceled",
+        "Calendar was not connected. You can try again or continue manual recording without a calendar.",
+        "warning",
+    ),
+    "connect_invalid_credentials": (
+        "Invalid Yandex credentials",
+        "Check your username and app password. Calendar was not connected.",
+        "warning",
+    ),
+    "connect_denied": (
+        "Calendar not connected",
+        "The provider did not grant read-only access. Check permissions or choose another connection method.",
+        "warning",
+    ),
+    "connect_failed": (
+        "Could not connect calendar",
+        "Check your connection details or try again later.",
+        "error",
+    ),
+    "dependency_missing": (
+        "Google Calendar is not available yet",
+        "Google Calendar integration is not configured yet. Contact your GRAF administrator or choose another service.",
+        "warning",
+    ),
+    "no_readable_calendars": (
+        "No readable calendars found",
+        "The connection succeeded, but no readable calendars were found. Check account permissions.",
+        "warning",
+    ),
+    "policy_limited": (
+        "Restricted by organization policy",
+        "Some connection methods or calendars can only be enabled by your organization administrator.",
+        "warning",
+    ),
+    "provider_limited": (
+        "Provider setup required",
+        "Contact your organization administrator to configure this connection.",
+        "warning",
+    ),
+    "selection_saved": (
+        "Calendar selection saved",
+        "Upcoming meetings and prompts will only use the selected calendars.",
+        "success",
+    ),
+    "selection_empty": (
+        "No calendars selected",
+        "Connection saved. Select at least one calendar to see its meetings and prompts.",
+        "warning",
+    ),
+    "selection_limit": (
+        "You can select up to 20 calendars",
+        "Uncheck extra calendars and save your selection again.",
+        "warning",
+    ),
+    "preferences_saved": (
+        "Settings saved",
+        "Upcoming prompts and meetings will follow your selected event filters. Manual recording remains available.",
+        "success",
+    ),
+    "sync_completed": (
+        "Sync complete",
+        "Your calendar is up to date. GRAF only reads selected events and never edits your calendar.",
+        "success",
+    ),
+    "sync_catalog_updated": (
+        "Calendars loaded",
+        "Select one or more calendars so GRAF can sync meetings. Access remains read-only.",
+        "success",
+    ),
+    "sync_accepted": (
+        "Sync queued",
+        "Updating your calendars. You can continue using GRAF.",
+        "success",
+    ),
+    "sync_already_running": (
+        "Sync already in progress",
+        "No need to start it again. The current sync will continue.",
+        "warning",
+    ),
+    "sync_reconnect_required": (
+        "Action needed",
+        "Reconnect your calendar or refresh access.",
+        "warning",
+    ),
+    "sync_unavailable": (
+        "Sync unavailable",
+        "The calendar is disconnected or restricted by organization policy. Manual recording remains available.",
+        "warning",
+    ),
+    "sync_failed": (
+        "Sync did not start",
+        "Could not start sync safely. Try again later or reconnect your calendar.",
+        "error",
+    ),
+    "disconnect_success": (
+        "Calendar disconnected from GRAF.",
+        "",
+        "success",
+    ),
+    "disconnect_partial": (
+        "Partially disconnected",
+        "Could not confirm full local cleanup. Please try again.",
+        "warning",
+    ),
+    "disconnect_failed": (
+        "Could not disconnect calendar",
+        "Technical error details were hidden. Try again later or contact your administrator.",
+        "error",
+    ),
+}
+
 
 @dataclass(frozen=True)
 class CalendarBoundaryItemView:
@@ -866,14 +1237,17 @@ class CalendarSettingsNoticeView:
 
 @dataclass(frozen=True)
 class CalendarDisconnectConfirmationView:
-    title: str = "Отключить календарь?"
-    future_sync_copy: str = (
-        "Новые встречи перестанут появляться в GRAF. Уже созданные встречи останутся."
+    title: str = field(default_factory=lambda: t("Отключить календарь?", "Disconnect calendar?"))
+    future_sync_copy: str = field(
+        default_factory=lambda: t(
+            "Новые встречи перестанут появляться в GRAF. Уже созданные встречи останутся.",
+            "New events will stop appearing in GRAF. Existing meetings will remain.",
+        )
     )
     credential_copy: str = ""
     retention_copy: str = ""
-    confirm_label: str = "Отключить"
-    cancel_label: str = "Отмена"
+    confirm_label: str = field(default_factory=lambda: t("Отключить", "Disconnect"))
+    cancel_label: str = field(default_factory=lambda: t("Отмена", "Cancel"))
 
 
 @dataclass(frozen=True)
@@ -904,19 +1278,50 @@ class CalendarSettingsPreferencesView:
     include_events_without_link_or_location: bool = False
     include_all_day_events: bool = False
     include_private_free_busy_prompt_candidates: bool = False
-    join_prompt_label: str = "Напоминать за 1 минуту до встречи с предложением подключиться"
-    record_prompt_label: str = "Предлагать начать запись в момент старта встречи"
-    disabled_auto_record_label: str = "Больше не спрашивать и записывать автоматически"
-    disabled_auto_record_copy: str = (
-        "Автоматическая запись пока недоступна. Если такое поведение понадобится, "
-        "его нужно включать отдельной безопасной настройкой."
+    join_prompt_label: str = field(
+        default_factory=lambda: t(
+            "Напоминать за 1 минуту до встречи с предложением подключиться",
+            "Remind 1 minute before a meeting with a join prompt",
+        )
     )
-    prompt_policy_copy: str = "Если политика организации ограничит подсказки, настройка останется видимой и объяснит ограничение."
-    overlap_prompt_copy: str = (
-        "Если несколько выбранных событий идут одновременно, GRAF попросит выбрать событие "
-        "или продолжить без календарного контекста."
+    record_prompt_label: str = field(
+        default_factory=lambda: t(
+            "Предлагать начать запись в момент старта встречи",
+            "Prompt to start recording when a meeting begins",
+        )
     )
-    manual_recording_copy: str = "Ручной старт и стоп записи остаются доступны всегда."
+    disabled_auto_record_label: str = field(
+        default_factory=lambda: t(
+            "Больше не спрашивать и записывать автоматически",
+            "Don't ask again and record automatically",
+        )
+    )
+    disabled_auto_record_copy: str = field(
+        default_factory=lambda: t(
+            "Автоматическая запись пока недоступна. Если такое поведение понадобится, "
+            "его нужно включать отдельной безопасной настройкой.",
+            "Automatic recording from calendar is not available here. Auto-record per app is configured separately.",
+        )
+    )
+    prompt_policy_copy: str = field(
+        default_factory=lambda: t(
+            "Если политика организации ограничит подсказки, настройка останется видимой и объяснит ограничение.",
+            "If organization policy restricts prompts, this setting remains visible and explains the limit.",
+        )
+    )
+    overlap_prompt_copy: str = field(
+        default_factory=lambda: t(
+            "Если несколько выбранных событий идут одновременно, GRAF попросит выбрать событие "
+            "или продолжить без календарного контекста.",
+            "If multiple selected events overlap, GRAF will ask you to choose one or continue without calendar context.",
+        )
+    )
+    manual_recording_copy: str = field(
+        default_factory=lambda: t(
+            "Ручной старт и стоп записи остаются доступны всегда.",
+            "Manual start and stop recording always remain available.",
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -998,23 +1403,65 @@ class CalendarSettingsSurfaceView:
     overview_loaded: bool = False
     overview_partial: bool = False
     conflicts: tuple[OverlapConflictGroupView, ...] = ()
-    preview_empty_reason: str = "Пока нет ближайших событий из выбранных календарей."
-    loading_state_copy: str = "Во время загрузки настроек ручная запись остается доступной."
-    unavailable_state_copy: str = "Если настройки календарей временно недоступны, секреты не показываются, ручная запись остается доступной."
-    policy_constrained_copy: str = "Если настройка ограничена политикой организации, интерфейс покажет причину и безопасное следующее действие."
-    no_readable_calendars_copy: str = (
-        "Подключение готово, но доступных календарей пока нет."
+    preview_empty_reason: str = field(
+        default_factory=lambda: t(
+            "Пока нет ближайших событий из выбранных календарей.",
+            "No upcoming events from selected calendars yet.",
+        )
     )
-    no_selected_calendars_copy: str = (
-        "Выберите хотя бы один календарь, чтобы увидеть его встречи."
+    loading_state_copy: str = field(
+        default_factory=lambda: t(
+            "Во время загрузки настроек ручная запись остается доступной.",
+            "Manual recording remains available while settings load.",
+        )
     )
-    no_matching_events_copy: str = "Нет будущих событий, которые подходят под выбранные настройки."
-    private_free_busy_copy: str = (
-        "GRAF показывает сведения, к которым у вас есть доступ, в том числе для приватных событий. "
-        "Если доступна только занятость, название и другие отсутствующие сведения не добавляются."
+    unavailable_state_copy: str = field(
+        default_factory=lambda: t(
+            "Если настройки календарей временно недоступны, секреты не показываются, ручная запись остается доступной.",
+            "If calendar settings are temporarily unavailable, credentials remain hidden and manual recording stays available.",
+        )
     )
-    empty_state_title: str = "Календари пока не подключены"
-    empty_state_body: str = "Подключите календарь, чтобы видеть ближайшие встречи и вовремя к ним присоединяться."
+    policy_constrained_copy: str = field(
+        default_factory=lambda: t(
+            "Если настройка ограничена политикой организации, интерфейс покажет причину и безопасное следующее действие.",
+            "If a setting is restricted by organization policy, GRAF explains why and shows a safe next step.",
+        )
+    )
+    no_readable_calendars_copy: str = field(
+        default_factory=lambda: t(
+            "Подключение готово, но доступных календарей пока нет.",
+            "Connected, but no readable calendars are available yet.",
+        )
+    )
+    no_selected_calendars_copy: str = field(
+        default_factory=lambda: t(
+            "Выберите хотя бы один календарь, чтобы увидеть его встречи.",
+            "Select at least one calendar to see its meetings.",
+        )
+    )
+    no_matching_events_copy: str = field(
+        default_factory=lambda: t(
+            "Нет будущих событий, которые подходят под выбранные настройки.",
+            "No upcoming events match your current filters.",
+        )
+    )
+    private_free_busy_copy: str = field(
+        default_factory=lambda: t(
+            "GRAF показывает сведения, к которым у вас есть доступ, в том числе для приватных событий. "
+            "Если доступна только занятость, название и другие отсутствующие сведения не добавляются.",
+            "GRAF shows only event details you can access, including for private events. "
+            "If only free/busy status is shared, missing titles and details are never inferred.",
+        )
+    )
+    empty_state_title: str = field(
+        default_factory=lambda: t("Календари пока не подключены", "No calendars connected yet")
+    )
+    empty_state_body: str = field(
+        default_factory=lambda: t(
+            "Подключите календарь, чтобы видеть ближайшие встречи и вовремя к ним присоединяться.",
+            "Connect a calendar to see upcoming meetings and join on time.",
+        )
+    )
 
 
 def calendar_provider_presets(
@@ -1023,23 +1470,28 @@ def calendar_provider_presets(
     connected_provider_counts: dict[str, int] | None = None,
 ) -> tuple[CalendarSettingsProviderPreset, ...]:
     connected_provider_counts = connected_provider_counts or {}
+    is_en = current_ui_lang() == "en"
+    provider_ui_map = CALENDAR_PROVIDER_UI_EN if is_en else CALENDAR_PROVIDER_UI
+    method_labels_map = CALENDAR_METHOD_LABELS_EN if is_en else CALENDAR_METHOD_LABELS
     presets = []
     for payload in provider_payloads:
         family = str(payload.get("provider_family") or "")
-        provider_copy = CALENDAR_PROVIDER_UI.get(family)
+        provider_copy = provider_ui_map.get(family) or CALENDAR_PROVIDER_UI.get(family)
         if provider_copy is None:
             continue
         label, method, explanation = provider_copy
         runtime_available = bool(payload.get("runtime_available", payload.get("supported", False)))
         connected_source_count = connected_provider_counts.get(family, 0)
+        mark = "Y" if (is_en and family == "caldav_yandex") else CALENDAR_PROVIDER_MARKS.get(family, label[:2])
         presets.append(
             CalendarSettingsProviderPreset(
                 provider_family=family,
                 label=label,
-                mark=CALENDAR_PROVIDER_MARKS.get(family, label[:2]),
+                mark=mark,
                 method_category=method,
-                method_label=CALENDAR_METHOD_LABELS.get(
-                    method, "Способ подключения зависит от сервиса"
+                method_label=method_labels_map.get(
+                    method,
+                    t("Способ подключения зависит от сервиса", "Connection method depends on provider"),
                 ),
                 action_label=calendar_provider_action_label(method),
                 credential_label=calendar_provider_credential_label(method),
@@ -1051,10 +1503,14 @@ def calendar_provider_presets(
                 ),
                 explanation=explanation,
                 runtime_available=runtime_available,
-                availability_label=("Доступно" if runtime_available else "Скоро"),
+                availability_label=(
+                    t("Доступно", "Available") if runtime_available else t("Скоро", "Coming soon")
+                ),
                 connected_source_count=connected_source_count,
                 trigger_label=(
-                    f"Добавить еще · {label}" if connected_source_count else f"Подключить {label}"
+                    t("Добавить еще · {label}", "Add another · {label}", label=label)
+                    if connected_source_count
+                    else t("Подключить {label}", "Connect {label}", label=label)
                 ),
             )
         )
@@ -1136,19 +1592,28 @@ def calendar_settings_surface(
         source.id: calendar_sync_health_state(source, now=now) for source in source_rows
     }
     calendar_labels_by_id = {
-        calendar.id: safe_calendar_label(calendar.display_label, fallback="Календарь")
+        calendar.id: safe_calendar_label(calendar.display_label, fallback=t("Календарь", "Calendar"))
         for calendars in calendars_by_source.values()
         for calendar in calendars
     }
     has_selected_calendar = any(source.selected_calendar_count > 0 for source in rendered_sources)
+    is_en = current_ui_lang() == "en"
     return CalendarSettingsSurfaceView(
-        breadcrumb=("Настройки", "Интеграции", "Календари"),
-        title="Календари",
-        subtitle="Ближайшие встречи из ваших календарей.",
-        read_only_boundary_copy=CALENDAR_BOUNDARY_COPY,
-        auto_context_boundary_copy=CALENDAR_AUTO_CONTEXT_BOUNDARY_COPY,
+        breadcrumb=(
+            ("Settings", "Integrations", "Calendars")
+            if is_en
+            else ("Настройки", "Интеграции", "Календари")
+        ),
+        title=t("Календари", "Calendars"),
+        subtitle=t("Ближайшие встречи из ваших календарей.", "Upcoming meetings from your calendars."),
+        read_only_boundary_copy=(CALENDAR_BOUNDARY_COPY_EN if is_en else CALENDAR_BOUNDARY_COPY),
+        auto_context_boundary_copy=(
+            CALENDAR_AUTO_CONTEXT_BOUNDARY_COPY_EN if is_en else CALENDAR_AUTO_CONTEXT_BOUNDARY_COPY
+        ),
         boundary_items=calendar_boundary_items(),
-        forbidden_action_labels=CALENDAR_FORBIDDEN_ACTION_LABELS,
+        forbidden_action_labels=(
+            CALENDAR_FORBIDDEN_ACTION_LABELS_EN if is_en else CALENDAR_FORBIDDEN_ACTION_LABELS
+        ),
         notices=calendar_settings_notices(notice_codes),
         providers=calendar_provider_presets(
             provider_payloads,
@@ -1182,7 +1647,7 @@ def calendar_source_settings_view(
 ) -> CalendarSourceSettingsView:
     calendar_rows = list(calendars)
     safe_labels = [
-        safe_calendar_label(calendar.display_label, fallback="Календарь")
+        safe_calendar_label(calendar.display_label, fallback=t("Календарь", "Calendar"))
         for calendar in calendar_rows
     ]
     duplicate_labels = {label for label in safe_labels if safe_labels.count(label) > 1}
@@ -1190,7 +1655,9 @@ def calendar_source_settings_view(
         selectable_calendar_view(calendar, duplicate_label=safe_label in duplicate_labels)
         for calendar, safe_label in zip(calendar_rows, safe_labels, strict=True)
     )
-    provider_label = CALENDAR_PROVIDER_UI.get(
+    is_en = current_ui_lang() == "en"
+    provider_ui_map = CALENDAR_PROVIDER_UI_EN if is_en else CALENDAR_PROVIDER_UI
+    provider_label = provider_ui_map.get(
         source.provider_family, (source.provider_label or source.provider_family, "", "")
     )[0]
     readable_count = sum(1 for calendar in calendar_views if calendar.selectable)
@@ -1201,11 +1668,16 @@ def calendar_source_settings_view(
     connection_state = calendar_connection_state(
         source, selected_count=selected_count, readable_count=readable_count
     )
+    mark = (
+        "Y"
+        if (is_en and source.provider_family == "caldav_yandex")
+        else CALENDAR_PROVIDER_MARKS.get(source.provider_family, provider_label[:2])
+    )
     return CalendarSourceSettingsView(
         source_id=str(source.id),
         provider_family=source.provider_family,
         provider_label=provider_label,
-        provider_mark=CALENDAR_PROVIDER_MARKS.get(source.provider_family, provider_label[:2]),
+        provider_mark=mark,
         safe_account_label=safe_calendar_label(
             source.provider_label or provider_label, fallback=provider_label
         ),
@@ -1224,11 +1696,11 @@ def calendar_source_settings_view(
         disconnect_confirmation=CalendarDisconnectConfirmationView(),
         sync_action_enabled=sync_health_state not in {"queued", "syncing", "disconnected"},
         sync_action_label=(
-            "Синхронизация идет…"
+            t("Синхронизация идет…", "Syncing…")
             if sync_health_state == "syncing"
-            else "Синхронизация в очереди…"
+            else t("Синхронизация в очереди…", "Sync queued…")
             if sync_health_state == "queued"
-            else "Синхронизировать"
+            else t("Синхронизировать", "Sync now")
         ),
         reconnect_recommended=sync_health_state in {"credential_failed", "failed_closed"},
     )
@@ -1239,14 +1711,15 @@ def selectable_calendar_view(
 ) -> SelectableCalendarView:
     selectable = calendar.visibility in SELECTABLE_CALENDAR_VISIBILITIES
     selected = calendar.selected and selectable
-    label = safe_calendar_label(calendar.display_label, fallback="Календарь")
+    label = safe_calendar_label(calendar.display_label, fallback=t("Календарь", "Calendar"))
     if duplicate_label:
+        other_fallback = t("другой календарь", "another calendar")
         detail = safe_calendar_label(
             calendar.owner_display_name or calendar.provider_calendar_id,
-            fallback="другой календарь",
+            fallback=other_fallback,
         )
         if detail == label:
-            detail = "другой календарь"
+            detail = other_fallback
         label = f"{label} - {detail}"
     return SelectableCalendarView(
         calendar_id=calendar.provider_calendar_id,
@@ -1261,17 +1734,17 @@ def selectable_calendar_view(
 
 def calendar_visibility_label(visibility: str) -> str:
     labels = {
-        "available": "доступен",
-        "selected": "выбран",
-        "hidden": "скрыт сервисом",
-        "unavailable": "недоступен",
-        "private": "приватный календарь",
-        "shared": "общий календарь",
-        "delegated": "делегированный календарь",
-        "removed": "удален в календаре",
-        "disconnected": "календарь отключен",
+        "available": t("доступен", "available"),
+        "selected": t("выбран", "selected"),
+        "hidden": t("скрыт сервисом", "hidden by provider"),
+        "unavailable": t("недоступен", "unavailable"),
+        "private": t("приватный календарь", "private calendar"),
+        "shared": t("общий календарь", "shared calendar"),
+        "delegated": t("делегированный календарь", "delegated calendar"),
+        "removed": t("удален в календаре", "removed from calendar"),
+        "disconnected": t("календарь отключен", "calendar disconnected"),
     }
-    return labels.get(visibility, "состояние неизвестно")
+    return labels.get(visibility, t("состояние неизвестно", "status unknown"))
 
 
 def calendar_connection_state(
@@ -1292,17 +1765,17 @@ def calendar_connection_state(
 
 def calendar_connection_state_label(state: str) -> str:
     labels = {
-        "connected": "Подключено",
-        "connected_selection_needed": "Нужно выбрать календари",
-        "connecting": "Подключаем",
-        "needs_action": "Нужно действие",
-        "error": "Ошибка подключения",
-        "disabled_by_policy": "Отключено политикой",
-        "disconnecting": "Отключаем",
-        "disconnected": "Отключено",
-        "no_readable_calendars": "Нет календарей для чтения",
+        "connected": t("Подключено", "Connected"),
+        "connected_selection_needed": t("Нужно выбрать календари", "Select calendars"),
+        "connecting": t("Подключаем", "Connecting"),
+        "needs_action": t("Нужно действие", "Action needed"),
+        "error": t("Ошибка подключения", "Connection error"),
+        "disabled_by_policy": t("Отключено политикой", "Disabled by policy"),
+        "disconnecting": t("Отключаем", "Disconnecting"),
+        "disconnected": t("Отключено", "Disconnected"),
+        "no_readable_calendars": t("Нет календарей для чтения", "No readable calendars"),
     }
-    return labels.get(state, "Состояние неизвестно")
+    return labels.get(state, t("Состояние неизвестно", "Unknown status"))
 
 
 def calendar_sync_health_state(source: CalendarSource, *, now: datetime | None = None) -> str:
@@ -1332,54 +1805,58 @@ def calendar_sync_health_state(source: CalendarSource, *, now: datetime | None =
 
 def calendar_sync_time_label(value: datetime | None, *, now: datetime | None = None) -> str:
     if value is None:
-        return "успешной синхронизации еще не было"
+        return t("успешной синхронизации еще не было", "no successful sync yet")
     synced_at = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
     current = now or datetime.now(UTC)
     elapsed_seconds = max(0, int((current - synced_at).total_seconds()))
     if elapsed_seconds < 60:
-        return "только что"
+        return t("только что", "just now")
     if elapsed_seconds < 3600:
         minutes = elapsed_seconds // 60
-        return f"{minutes} {_russian_count_word(minutes, 'минуту', 'минуты', 'минут')} назад"
+        return f"{minutes} {t_plural(minutes, 'минуту назад', 'минуты назад', 'минут назад', 'minute ago', 'minutes ago')}"
     if elapsed_seconds < 86400:
         hours = elapsed_seconds // 3600
-        return f"{hours} {_russian_count_word(hours, 'час', 'часа', 'часов')} назад"
+        return f"{hours} {t_plural(hours, 'час назад', 'часа назад', 'часов назад', 'hour ago', 'hours ago')}"
     days = elapsed_seconds // 86400
-    return f"{days} {_russian_count_word(days, 'день', 'дня', 'дней')} назад"
+    return f"{days} {t_plural(days, 'день назад', 'дня назад', 'дней назад', 'day ago', 'days ago')}"
 
 
 def calendar_sync_health_label(state: str) -> str:
     labels = {
-        "never_synced": "успешной синхронизации еще не было",
-        "queued": "синхронизация в очереди",
-        "syncing": "синхронизация идет",
-        "synced": "синхронизация актуальна",
-        "partial_sync": "синхронизация частичная",
-        "stale": "синхронизация устарела",
-        "provider_unavailable": "сервис недоступен",
-        "rate_limited": "сервис просит подождать перед обновлением",
-        "credential_failed": "нужно переподключить",
-        "failed_closed": "синхронизация остановлена безопасно",
-        "disconnected": "календарь отключен",
+        "never_synced": t("успешной синхронизации еще не было", "no successful sync yet"),
+        "queued": t("синхронизация в очереди", "sync queued"),
+        "syncing": t("синхронизация идет", "syncing"),
+        "synced": t("синхронизация актуальна", "up to date"),
+        "partial_sync": t("синхронизация частичная", "partially synced"),
+        "stale": t("синхронизация устарела", "sync is stale"),
+        "provider_unavailable": t("сервис недоступен", "provider unavailable"),
+        "rate_limited": t("сервис просит подождать перед обновлением", "provider requested a brief wait"),
+        "credential_failed": t("нужно переподключить", "reconnection needed"),
+        "failed_closed": t("синхронизация остановлена безопасно", "sync paused safely"),
+        "disconnected": t("календарь отключен", "calendar disconnected"),
     }
-    return labels.get(state, "состояние синхронизации неизвестно")
+    return labels.get(state, t("состояние синхронизации неизвестно", "sync status unknown"))
 
 
 def calendar_sync_recovery_label(state: str) -> str:
     labels = {
-        "never_synced": "Запустите синхронизацию после выбора календарей.",
-        "queued": "Дождитесь текущей синхронизации.",
-        "syncing": "Дождитесь текущей синхронизации.",
-        "partial_sync": "Запустите синхронизацию еще раз или проверьте подключение.",
-        "stale": "Запустите синхронизацию вручную.",
-        "provider_unavailable": "Попробуйте позже.",
-        "rate_limited": "Попробуйте позже.",
-        "credential_failed": "Переподключите календарь.",
-        "failed_closed": "Проверьте подключение или переподключите календарь.",
-        "disconnected": "Подключите календарь заново.",
+        "never_synced": t("Запустите синхронизацию после выбора календарей.", "Run sync after selecting calendars."),
+        "queued": t("Дождитесь текущей синхронизации.", "Wait for the current sync to finish."),
+        "syncing": t("Дождитесь текущей синхронизации.", "Wait for the current sync to finish."),
+        "partial_sync": t("Запустите синхронизацию еще раз или проверьте подключение.", "Run sync again or check your connection."),
+        "stale": t("Запустите синхронизацию вручную.", "Run a manual sync."),
+        "provider_unavailable": t("Попробуйте позже.", "Please try again later."),
+        "rate_limited": t("Попробуйте позже.", "Please try again later."),
+        "credential_failed": t("Переподключите календарь.", "Reconnect your calendar."),
+        "failed_closed": t("Проверьте подключение или переподключите календарь.", "Check your connection or reconnect your calendar."),
+        "disconnected": t("Подключите календарь заново.", "Connect your calendar again."),
     }
     return labels.get(
-        state, "Если встреч не видно, запустите синхронизацию или переподключите календарь."
+        state,
+        t(
+            "Если встреч не видно, запустите синхронизацию или переподключите календарь.",
+            "If meetings are missing, run sync or reconnect your calendar.",
+        ),
     )
 
 
@@ -1387,32 +1864,38 @@ def safe_calendar_error_message(code: str | None) -> str | None:
     if not code:
         return None
     messages = {
-        "credential_failed": "Нужно переподключить календарь.",
-        "invalid_credentials": "Нужно переподключить календарь.",
-        "tenant_policy_denied": "Подключение ограничено политикой организации.",
-        "provider_timeout": "Сервис календаря не ответил вовремя. Попробуйте позже.",
-        "rate_limited": "Сервис временно ограничил синхронизацию. Попробуйте позже.",
-        "provider_unavailable": "Сервис календаря временно недоступен.",
-        "calendar_sync_stale": "Синхронизация устарела; встречи могут быть неактуальны.",
+        "credential_failed": t("Нужно переподключить календарь.", "Please reconnect your calendar."),
+        "invalid_credentials": t("Нужно переподключить календарь.", "Please reconnect your calendar."),
+        "tenant_policy_denied": t("Подключение ограничено политикой организации.", "Connection is restricted by organization policy."),
+        "provider_timeout": t("Сервис календаря не ответил вовремя. Попробуйте позже.", "The calendar provider timed out. Please try again later."),
+        "rate_limited": t("Сервис временно ограничил синхронизацию. Попробуйте позже.", "The provider temporarily rate-limited sync. Please try again later."),
+        "provider_unavailable": t("Сервис календаря временно недоступен.", "The calendar provider is temporarily unavailable."),
+        "calendar_sync_stale": t("Синхронизация устарела; встречи могут быть неактуальны.", "Sync is stale; meetings may be out of date."),
     }
-    return messages.get(code, "Синхронизация не прошла. Проверьте подключение или повторите позже.")
+    return messages.get(
+        code,
+        t(
+            "Синхронизация не прошла. Проверьте подключение или повторите позже.",
+            "Sync failed. Check your connection or try again later.",
+        ),
+    )
 
 
 def calendar_provider_action_label(method_category: str) -> str:
     labels = {
-        "app_password": "Подключить",
-        "manual_url": "Подключить",
-        "provider_specific_limited": "Проверить подключение",
-        "oauth": "Продолжить в Google",
+        "app_password": t("Подключить", "Connect"),
+        "manual_url": t("Подключить", "Connect"),
+        "provider_specific_limited": t("Проверить подключение", "Check connection"),
+        "oauth": t("Продолжить в Google", "Continue with Google"),
     }
-    return labels.get(method_category, "Подключить календарь")
+    return labels.get(method_category, t("Подключить календарь", "Connect calendar"))
 
 
 def calendar_provider_credential_label(method_category: str) -> str | None:
     if method_category == "app_password":
-        return "Пароль приложения"
+        return t("Пароль приложения", "App password")
     if method_category == "manual_url":
-        return "Пароль приложения или секрет CalDAV"
+        return t("Пароль приложения или секрет CalDAV", "App password or CalDAV secret")
     return None
 
 
@@ -1423,26 +1906,25 @@ def calendar_provider_limitation_copy(
     runtime_available: object = None,
 ) -> str | None:
     if runtime_available is False and method_category != "oauth":
-        return "Подключение появится после полной проверки."
+        return t("Подключение появится после полной проверки.", "Connection will be available soon.")
     if method_category == "provider_specific_limited":
-        return "Может понадобиться настройка организации или администратор."
+        return t("Может понадобиться настройка организации или администратор.", "Organization or administrator setup may be required.")
     if isinstance(capability_state, dict) and "admin_policy_dependent" in set(
         capability_state.values()
     ):
-        return "Часть возможностей зависит от политики организации."
+        return t("Часть возможностей зависит от политики организации.", "Some capabilities depend on organization policy.")
     if method_category == "manual_url":
-        return "Для подключения нужны адрес календаря и пароль приложения."
+        return t("Для подключения нужны адрес календаря и пароль приложения.", "Requires a calendar URL and app password.")
     if method_category == "oauth":
         if runtime_available is True:
             return None
-        return "Подключение появится после полной проверки."
+        return t("Подключение появится после полной проверки.", "Connection will be available soon.")
     return None
 
 
 def calendar_boundary_items() -> tuple[CalendarBoundaryItemView, ...]:
-    return tuple(
-        CalendarBoundaryItemView(label=label, body=body) for label, body in CALENDAR_BOUNDARY_ITEMS
-    )
+    items = CALENDAR_BOUNDARY_ITEMS_EN if current_ui_lang() == "en" else CALENDAR_BOUNDARY_ITEMS
+    return tuple(CalendarBoundaryItemView(label=label, body=body) for label, body in items)
 
 
 def calendar_settings_notices(
@@ -1450,10 +1932,11 @@ def calendar_settings_notices(
 ) -> tuple[CalendarSettingsNoticeView, ...]:
     notices = []
     seen: set[str] = set()
+    copy_map = CALENDAR_NOTICE_COPY_EN if current_ui_lang() == "en" else CALENDAR_NOTICE_COPY
     for code in notice_codes:
         if code in seen:
             continue
-        copy = CALENDAR_NOTICE_COPY.get(code)
+        copy = copy_map.get(code) or CALENDAR_NOTICE_COPY.get(code)
         if copy is None:
             continue
         title, body, tone = copy
@@ -1481,10 +1964,10 @@ def preview_items(
             group[0],
             source_ids=tuple(str(event.calendar_source_id) for event in group),
             source_labels=tuple(
-                source_labels_by_id.get(event.calendar_source_id, "Календарь") for event in group
+                source_labels_by_id.get(event.calendar_source_id, t("Календарь", "Calendar")) for event in group
             ),
             calendar_labels=tuple(
-                calendar_labels_by_id.get(event.external_calendar_id, "Календарь")
+                calendar_labels_by_id.get(event.external_calendar_id, t("Календарь", "Calendar"))
                 for event in group
             ),
             duplicate_source_count=len(group),
@@ -1529,12 +2012,15 @@ def calendar_preview_empty_reason(
     has_matching_events: bool,
 ) -> str:
     if not has_sources:
-        return "Подключите календарь, чтобы увидеть ближайшие встречи."
+        return t("Подключите календарь, чтобы увидеть ближайшие встречи.", "Connect a calendar to see upcoming meetings.")
     if not has_selected_calendar:
-        return "Выберите хотя бы один календарь: без выбора будущие встречи и подсказки не подтягиваются."
+        return t(
+            "Выберите хотя бы один календарь: без выбора будущие встречи и подсказки не подтягиваются.",
+            "Select at least one calendar to load upcoming meetings and prompts.",
+        )
     if not has_matching_events:
-        return "Нет будущих событий, которые подходят под выбранные настройки."
-    return "Пока нет ближайших событий из выбранных календарей."
+        return t("Нет будущих событий, которые подходят под выбранные настройки.", "No upcoming events match your current filters.")
+    return t("Пока нет ближайших событий из выбранных календарей.", "No upcoming events from selected calendars yet.")
 
 
 def upcoming_preview_item(
@@ -1549,7 +2035,7 @@ def upcoming_preview_item(
     from twobrain_rec_server.calendar.owner_content import owner_event_title
 
     raw_title = owner_event_title(event)
-    title = safe_calendar_label(raw_title, fallback="Без названия")
+    title = safe_calendar_label(raw_title, fallback=t("Без названия", "Untitled"))
     title_state = "available" if raw_title and raw_title.strip() else "missing"
     meeting_link_present = bool((event.conference_summary_json or {}).get("meeting_link_present"))
     return UpcomingPreviewItemView(
@@ -1636,11 +2122,11 @@ def cabinet_navigation(
     shared_with_me_href = "/desktop/shared-with-me" if embedded else "/shared-with-me"
     settings_href = "/desktop/settings" if embedded else "/settings"
     items = (
-        CabinetNavigationItem("meetings", "Мои встречи", meetings_href, "calendar-days"),
+        CabinetNavigationItem("meetings", t("Мои встречи", "My meetings"), meetings_href, "calendar-days"),
         CabinetNavigationItem(
-            "shared-with-me", "Поделились со мной", shared_with_me_href, "users-round"
+            "shared-with-me", t("Поделились со мной", "Shared with me"), shared_with_me_href, "users-round"
         ),
-        CabinetNavigationItem("settings", "Настройки", settings_href, "settings"),
+        CabinetNavigationItem("settings", t("Настройки", "Settings"), settings_href, "settings"),
     )
     item_ids = {item.id for item in items}
     # «notifications» — раздел без собственного пункта основного меню: он
@@ -1686,15 +2172,15 @@ def settings_category_navigation(
 ) -> tuple[SettingsCategoryView, ...]:
     base = "/desktop/settings" if embedded else "/settings"
     definitions = (
-        ("account", "Аккаунт", "Профиль, интерфейс и безопасность.", "Личная настройка", "/account", "Личное", "settings"),
-        ("referrals", "Пригласить друзей", "Ссылка для друзей и бонусные дни.", "Личная настройка", "/referrals", "Личное", "bookmark"),
-        ("billing", "Тариф и оплата", "Тариф, хранилище и платежи.", "В этом пространстве", "/billing", "Рабочее пространство", "activity"),
-        ("workspace", "Пространства", "Новые встречи и приглашения.", "В этом пространстве", "/workspace", "Рабочее пространство", "users-round"),
-        ("recording", "Запись", "Правила автозаписи встреч.", "На этом устройстве", "/recording", "Встречи", "video"),
-        ("summaries", "Итоги", "Форматы и структура итогов.", "В этом пространстве", "/summaries", "Встречи", "transcript"),
-        ("calendar", "Календари", "Подключения, календари и подсказки.", "Личная настройка", "/integrations/calendar", "Встречи", "calendar-days"),
-        ("notifications", "Уведомления", "Подсказки и системные сообщения.", "Личная настройка", "/notifications", "Приложение", "bell"),
-        ("fair-use", "Лимиты и проверки", "Проверки лимитов и апелляции.", "В этом пространстве", "/account/fair-use", "Приложение", "check"),
+        ("account", t("Аккаунт", "Account"), t("Профиль, интерфейс и безопасность.", "Profile, language, and security."), t("Личная настройка", "Personal"), "/account", t("Личное", "Personal"), "settings"),
+        ("referrals", t("Пригласить друзей", "Invite friends"), t("Ссылка для друзей и бонусные дни.", "Referral link and bonus days."), t("Личная настройка", "Personal"), "/referrals", t("Личное", "Personal"), "bookmark"),
+        ("billing", t("Тариф и оплата", "Plan & billing"), t("Тариф, хранилище и платежи.", "Plan, storage, and payments."), t("В этом пространстве", "This workspace"), "/billing", t("Рабочее пространство", "Workspace"), "activity"),
+        ("workspace", t("Пространства", "Workspaces"), t("Новые встречи и приглашения.", "New meetings and invitations."), t("В этом пространстве", "This workspace"), "/workspace", t("Рабочее пространство", "Workspace"), "users-round"),
+        ("recording", t("Запись", "Recording"), t("Правила автозаписи встреч.", "Meeting auto-record rules."), t("На этом устройстве", "This device"), "/recording", t("Встречи", "Meetings"), "video"),
+        ("summaries", t("Итоги", "AI Notes"), t("Форматы и структура итогов.", "AI Notes templates and structure."), t("В этом пространстве", "This workspace"), "/summaries", t("Встречи", "Meetings"), "transcript"),
+        ("calendar", t("Календари", "Calendars"), t("Подключения, календари и подсказки.", "Connections, calendars, and prompts."), t("Личная настройка", "Personal"), "/integrations/calendar", t("Встречи", "Meetings"), "calendar-days"),
+        ("notifications", t("Уведомления", "Notifications"), t("Подсказки и системные сообщения.", "Prompts and system messages."), t("Личная настройка", "Personal"), "/notifications", t("Приложение", "App"), "bell"),
+        ("fair-use", t("Лимиты и проверки", "Limits & reviews"), t("Проверки лимитов и апелляции.", "Usage limit checks and appeals."), t("В этом пространстве", "This workspace"), "/account/fair-use", t("Приложение", "App"), "check"),
     )
     # These pages live outside the settings tree; the sidebar still lists them as settings sections.
     standalone_hrefs = {
@@ -1741,6 +2227,12 @@ def format_timestamp(seconds: Decimal | float | int) -> str:
 def format_duration(seconds: int) -> str:
     minutes, second = divmod(max(0, seconds), 60)
     hours, minutes = divmod(minutes, 60)
+    if current_ui_lang() == "en":
+        if hours:
+            return f"{hours} h {minutes} min" if minutes else f"{hours} h"
+        if minutes:
+            return f"{minutes} min"
+        return f"{second} s"
     if hours:
         return f"{hours} ч {minutes} мин" if minutes else f"{hours} ч"
     if minutes:
@@ -1759,9 +2251,13 @@ def meeting_list_time_label(
     time_basis: MeetingListTimeBasis,
 ) -> str:
     if value is None:
-        return "Без даты"
+        return t("Без даты", "No date")
     prefix = (
-        "Обновлено " if time_basis == "updated" else "Загружено " if time_basis == "upload" else ""
+        t("Обновлено ", "Updated ")
+        if time_basis == "updated"
+        else t("Загружено ", "Uploaded ")
+        if time_basis == "upload"
+        else ""
     )
     return f"{prefix}{format_user_datetime(value)}"
 
@@ -1805,6 +2301,8 @@ def normalize_meeting_list_sort(
 
 
 def sort_label(sort: str) -> str:
+    if current_ui_lang() == "en":
+        return SORT_LABELS_EN.get(sort, SORT_LABELS_EN["updated_desc"])
     return SORT_LABELS.get(sort, SORT_LABELS["updated_desc"])
 
 
@@ -1816,9 +2314,9 @@ def meeting_list_row_presentation(
     time = meeting_time_label(item, time_basis=time_basis)
     status_kind, status_copy, progress = _meeting_list_compact_status(item)
     source_title = item.title.strip()
-    title = source_title or "Запись"
-    open_name = f"Открыть встречу {title}"
-    if title in {"Запись", "Загруженная запись"}:
+    title = source_title or t("Запись", "Recording")
+    open_name = t("Открыть встречу {title}", "Open meeting {title}", title=title)
+    if title in {"Запись", "Загруженная запись", "Recording", "Uploaded recording"}:
         open_name = f"{open_name}, {time}"
     return MeetingListRowPresentation(
         display_title=title,
@@ -1836,33 +2334,61 @@ def meeting_list_row_presentation(
 
 def _meeting_list_content_readiness(item: MeetingListItem) -> str | None:
     presentation_status = meeting_list_presentation_status(item)
-    if presentation_status == "processing" and item.status_label == "Нужна проверка":
-        return "Результат еще не подтвержден · откройте встречу для проверки"
+    if presentation_status == "processing" and (
+        item.status_reason in PROCESSING_WATCHDOG_REASONS
+        or item.status_label in {"Нужна проверка", "Needs review"}
+    ):
+        return t(
+            "Результат еще не подтвержден · откройте встречу для проверки",
+            "Result not confirmed yet · open meeting to review",
+        )
     if presentation_status in {"submitted", "processing"}:
-        return "Спикеры определяются · расшифровка готовится"
+        return t(
+            "Спикеры определяются · расшифровка готовится",
+            "Detecting speakers · preparing transcript",
+        )
     if item.primary_action != "open" and presentation_status not in {"ready", "partial"}:
         return None
     transcript_ready = item.transcript_available
     outcomes_ready = item.notes_action_truth.source_basis == "stored_output"
     if outcomes_ready and item.summary_status == "partial":
-        return "Расшифровка готова · итоги доступны частично" if transcript_ready else "Итоги доступны частично · расшифровка недоступна"
+        return (
+            t(
+                "Расшифровка готова · итоги доступны частично",
+                "Transcript ready · AI Notes partially available",
+            )
+            if transcript_ready
+            else t(
+                "Итоги доступны частично · расшифровка недоступна",
+                "AI Notes partially available · transcript unavailable",
+            )
+        )
     if transcript_ready and outcomes_ready:
-        return "Расшифровка и итоги готовы"
+        return t("Расшифровка и итоги готовы", "Transcript and AI Notes ready")
     if transcript_ready:
         outcome_copy = (
-            "итоги не удалось подготовить"
+            t("итоги не удалось подготовить", "AI Notes could not be generated")
             if item.notes_action_truth.summary.state == "unavailable"
-            else
-            "итоги не запрошены"
+            else t("итоги не запрошены", "AI Notes not requested")
             if item.notes_action_truth.source_basis == "transcript_only"
-            else "итоги готовятся"
+            else t("итоги готовятся", "preparing AI Notes")
             if item.notes_action_truth.source_basis in {"processing_status", "policy_deferral"}
-            else "итоги недоступны"
+            else t("итоги недоступны", "AI Notes unavailable")
         )
-        return f"Расшифровка готова · {outcome_copy}"
+        return t(
+            "Расшифровка готова · {outcome}",
+            "Transcript ready · {outcome}",
+            outcome=outcome_copy,
+        )
     if outcomes_ready:
-        return "Итоги готовы · расшифровка недоступна"
-    return "Расшифровка и итоги пока недоступны"
+        return t(
+            "Итоги готовы · расшифровка недоступна",
+            "AI Notes ready · transcript unavailable",
+        )
+    return t(
+        "Расшифровка и итоги пока недоступны",
+        "Transcript and AI Notes are not available yet",
+    )
 
 
 def _meeting_list_compact_status(
@@ -1874,14 +2400,14 @@ def _meeting_list_compact_status(
 ]:
     presentation_status = meeting_list_presentation_status(item)
     if presentation_status == "deleted_future":
-        return "deleting", "Удаляется", None
+        return "deleting", t("Удаляется", "Deleting"), None
     if presentation_status in {"blocked", "failed", "unavailable"}:
-        return "failed", "Не удалось обработать", None
+        return "failed", t("Не удалось обработать", "Processing failed"), None
     upload = item.upload
     if item.calendar_context is not None and item.calendar_context.needs_owner_action:
-        return "calendar_choice", "Нужен выбор", None
+        return "calendar_choice", t("Нужен выбор", "Needs selection"), None
     if presentation_status == "local_only":
-        return "saved_local", "Сохранено на Mac", None
+        return "saved_local", t("Сохранено на Mac", "Saved on Mac"), None
 
     if upload is not None and upload.is_active:
         progress = upload.progress_percent
@@ -1894,24 +2420,24 @@ def _meeting_list_compact_status(
         if trustworthy:
             return (
                 "uploading_measured",
-                f"Отправляем {progress}%",
+                t("Отправляем {progress}%", "Uploading {progress}%", progress=progress),
                 progress,
             )
-        return "uploading", "Отправляем", None
+        return "uploading", t("Отправляем", "Uploading"), None
     if presentation_status == "uploading":
-        return "uploading", "Отправляем", None
+        return "uploading", t("Отправляем", "Uploading"), None
     if presentation_status in {"submitted", "processing"}:
-        return "processing", "Обрабатывается", None
+        return "processing", t("Обрабатывается", "Processing"), None
     if item.notes_action_truth.summary.state == "processing":
-        return "processing", "Готовим итоги", None
+        return "processing", t("Готовим итоги", "Preparing AI Notes"), None
 
     openable = item.primary_action == "open" or presentation_status in {"ready", "partial"}
     if openable and item.playback.state == "preparing":
-        return "audio_preparing", "Аудио готовится", None
+        return "audio_preparing", t("Аудио готовится", "Preparing audio"), None
     if openable and item.playback.state in {"unavailable", "deleting", "deleted"}:
-        return "without_audio", "Без аудио", None
+        return "without_audio", t("Без аудио", "No audio"), None
     if presentation_status == "partial" or item.summary_status == "partial":
-        return "limited", "Готово с ограничениями", None
+        return "limited", t("Готово с ограничениями", "Ready with limits"), None
     return None, None, None
 
 
@@ -1948,10 +2474,10 @@ def meeting_media_kind(item: MeetingListItem) -> str:
 
 def meeting_media_label(item: MeetingListItem) -> str:
     return {
-        "audio": "аудио",
-        "video": "видео",
-        "transcript": "расшифровка",
-        "upload": "медиа",
+        "audio": t("аудио", "audio"),
+        "video": t("видео", "video"),
+        "transcript": t("расшифровка", "transcript"),
+        "upload": t("медиа", "media"),
     }[meeting_media_kind(item)]
 
 
@@ -1969,10 +2495,10 @@ def meeting_list_title(
         meeting, source=source, include_recording_time=include_recording_time
     )
     if (
-        projected == "Запись без названия"
+        projected in {"Запись без названия", "Untitled recording"}
         and meeting.title_source not in AUTHORITATIVE_TITLE_SOURCES
     ):
-        return "Запись"
+        return t("Запись", "Recording")
     return projected
 
 
@@ -1996,6 +2522,8 @@ def recording_display_title(
     include_recording_time: bool = True,
 ) -> str:
     title = safe_title_candidate(meeting.title)
+    untitled = t("Запись без названия", "Untitled recording")
+    uploaded = t("Загруженная запись", "Uploaded recording")
     if title:
         if meeting.title_source in AUTHORITATIVE_TITLE_SOURCES:
             if meeting.title_source == "calendar":
@@ -2003,57 +2531,58 @@ def recording_display_title(
                 return _with_recording_time(title, meeting) if include_recording_time else title
             return _authoritative_title(title)
         if GENERATED_MANUAL_UPLOAD_RE.fullmatch(title):
-            return "Загруженная запись"
+            return uploaded
         if meeting.title_source == "app_context":
             app_title = GENERATED_CAPTURE_TITLE_SUFFIX_RE.sub("", title).strip()
             app_title = _authoritative_title(app_title)
             return _with_recording_time(app_title, meeting) if include_recording_time else app_title
         if GENERATED_CAPTURE_TITLE_RE.fullmatch(title):
             return (
-                _generated_recording_title(meeting) or "Запись без названия"
+                _generated_recording_title(meeting) or untitled
                 if include_recording_time
-                else "Запись без названия"
+                else untitled
             )
         if LEGACY_SERIALIZED_MEDIA_FILENAME_EXTENSION_RE.search(title):
             return _clean_legacy_file_title(title)
-        return media_filename_leaf(title) or "Запись без названия"
+        return media_filename_leaf(title) or untitled
 
     if source == "manual_upload" or GENERATED_MANUAL_UPLOAD_RE.fullmatch(
         meeting.local_recording_id or ""
     ):
-        return "Загруженная запись"
+        return uploaded
     return (
-        _generated_recording_title(meeting) or "Запись без названия"
+        _generated_recording_title(meeting) or untitled
         if include_recording_time
-        else "Запись без названия"
+        else untitled
     )
 
 
 def _authoritative_title(title: str) -> str:
     if title.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:[/\\]", title):
-        return re.split(r"[/\\]", title)[-1].strip() or "Запись без названия"
+        return re.split(r"[/\\]", title)[-1].strip() or t("Запись без названия", "Untitled recording")
     return title
 
 
 def _clean_file_title(title: str) -> str:
-    return clean_media_filename_title(title) or "Загруженная запись"
+    return clean_media_filename_title(title) or t("Загруженная запись", "Uploaded recording")
 
 
 def _clean_legacy_file_title(title: str) -> str:
-    return clean_legacy_serialized_media_filename_title(title) or "Загруженная запись"
+    return clean_legacy_serialized_media_filename_title(title) or t("Загруженная запись", "Uploaded recording")
 
 
 def _generated_recording_title(meeting: Meeting) -> str | None:
     started_at = meeting.started_at
     if started_at is None:
         return None
-    return _recording_time_label(meeting, prefix="Запись")
+    return _recording_time_label(meeting, prefix=t("Запись", "Recording"))
 
 
 def _with_recording_time(title: str, meeting: Meeting) -> str:
+    fallback = t("Запись", "Recording")
     if meeting.started_at is None:
-        return title or "Запись"
-    return _recording_time_label(meeting, prefix=title or "Запись", separator=" — ")
+        return title or fallback
+    return _recording_time_label(meeting, prefix=title or fallback, separator=" — ")
 
 
 def _recording_time_label(
@@ -2308,7 +2837,7 @@ def governance_summary(
         ),
         export=GovernanceActionState(
             state="available" if export_available and access.can_export else "disabled",
-            label="Экспортировать…" if canonical_export_available else "Export package",
+            label=t("Экспортировать…", "Export…") if canonical_export_available else "Export package",
             reason="Canonical revision-pinned export is available."
             if canonical_export_available and access.can_export
             else "A policy-allowed export package is available."
@@ -2332,7 +2861,7 @@ def governance_summary(
         ),
         delete=GovernanceActionState(
             state="available" if can_delete and access.state == "owner" else "disabled",
-            label="Удалить встречу…",
+            label=t("Удалить встречу…", "Delete meeting…"),
             reason="Deletes meeting artifacts everywhere GRAF controls; retained observability remains."
             if can_delete and access.state == "owner"
             else "Deletion is available in the authorized meeting detail with the GRAF-controlled scope."
@@ -2377,9 +2906,9 @@ def summary_template_slot(
     return SlotState(
         state="available",
         label=(
-            definition.name
+            localized_template_name(definition)
             if definition is not None
-            else personal_name or default_template_name or "Личный формат"
+            else personal_name or default_template_name or t("Личный формат", "Custom template")
         ),
         reason=template_key,
         template_id=outcome_set.template_id if outcome_set is not None else None,
@@ -2444,11 +2973,11 @@ def build_list_item(
         source=source,
         status=status,
         status_label=(
-            "Нужна проверка"
+            t("Нужна проверка", "Needs review")
             if status == "processing"
             and workflow is not None
             and workflow.last_reason_code in PROCESSING_WATCHDOG_REASONS
-            else STATUS_LABELS[status]
+            else localized_status_label(status)
         ),
         status_reason=workflow.last_reason_code
         if workflow is not None
@@ -2522,17 +3051,17 @@ def calendar_context_summary(
     }
     title_source = meeting_title_source if meeting_title_source in accepted_title_sources else None
     label = (
-        "Подобрано автоматически"
+        t("Подобрано автоматически", "Matched automatically")
         if owner_detail and context_state == "matched_auto"
         else calendar_context_state_copy(context_state)
         if context_state in CALENDAR_CONTEXT_STATE_COPY["ru"]
-        else "Без контекста календаря"
+        else t("Без контекста календаря", "No calendar context")
     )
     return MeetingCalendarContextSummary(
         state=context_state,
         label=label,
         reason_label=(
-            CALENDAR_CONTEXT_OWNER_REASON_LABELS.get(context.safe_reason_code)
+            calendar_context_owner_reason_label(context.safe_reason_code)
             if owner_detail
             else None
         ),
@@ -2683,29 +3212,95 @@ def reason_label(reason_code: str | None) -> str | None:
     if reason_code is None:
         return None
     return {
-        "unsupported_recording_source": "Запись сохранена в старом формате. Повторная отправка на расшифровку недоступна; сохраненные результаты и удаление записи остаются доступны.",
-        "no_recognizable_speech": "Сервис расшифровки обработал запись, но распознаваемая речь не найдена.",
-        "invalid_audio_payload": "Файл записи не является декодируемым аудио или поврежден.",
-        "mediascribe_validation_failed": "Сервис транскрипции отклонил файл: проверьте формат и повторите обработку.",
-        "mediascribe_payload_too_large": "Файл записи превышает допустимый размер.",
-        "mediascribe_auth_failed": "Сервис транскрипции отклонил доступ; повторить можно после проверки настройки сервера.",
-        "mediascribe_malformed_response": "Сервис транскрипции вернул некорректный ответ. Повторите обработку; если ошибка повторится, напишите в поддержку.",
-        "mediascribe_timeout": "Сервис транскрипции не ответил вовремя. Повторная попытка будет выполнена автоматически.",
-        "mediascribe_rate_limited": "Сервис транскрипции временно ограничил запросы. Повторите позже.",
-        "mediascribe_server_error": "Сервис транскрипции временно недоступен. Повторите позже.",
-        "mediascribe_retries_exhausted": "Сервис транскрипции не восстановился после нескольких попыток. Повторите позже или напишите в поддержку.",
-        "mediascribe_poll_limit_exceeded": "Сервис транскрипции не завершил обработку в отведенное время. Повторите позже или напишите в поддержку.",
-        "mediascribe_submission_in_progress": "Предыдущая отправка еще выполняется. Подождите завершения и обновите страницу.",
-        "mediascribe_result_not_ready": "Сервис транскрипции еще готовит результат. Повторная проверка будет выполнена автоматически.",
-        "provider_result_not_ready": "Запись сохранена. GRAF проверит обработку автоматически; расшифровка появится, когда мы определим, кто говорит.",
-        "processing_retry_deadline_exceeded": "Автоматические попытки закончились. Проверьте обработку или напишите в поддержку.",
-        "manual_processing_check": "GRAF проверяет текущую попытку обработки.",
-        "blocked_mediascribe_submission_outcome_unknown": "Не удалось подтвердить результат отправки записи. Повторная отправка остановлена во избежание дубликата; напишите в поддержку.",
-        "blocked_missing_artifacts": "Исходный файл записи недоступен. Повторите синхронизацию или загрузите запись заново.",
-        "blocked_config": "Обработка заблокирована настройкой сервера. Напишите в поддержку.",
-        "processing_temp_storage_unavailable": "На сервере временно недоступно место для обработки. Повторите позже.",
-        "unknown_dependency_status": "Сервис транскрипции вернул неизвестный статус. Повторите позже.",
-    }.get(reason_code, "Обработка требует проверки поддержкой.")
+        "unsupported_recording_source": t(
+            "Запись сохранена в старом формате. Повторная отправка на расшифровку недоступна; сохраненные результаты и удаление записи остаются доступны.",
+            "This recording was saved in a legacy format. Re-transcribing is unavailable, while existing results and deletion remain available.",
+        ),
+        "no_recognizable_speech": t(
+            "Сервис расшифровки обработал запись, но распознаваемая речь не найдена.",
+            "The transcription service processed this recording, but no recognizable speech was found.",
+        ),
+        "invalid_audio_payload": t(
+            "Файл записи не является декодируемым аудио или поврежден.",
+            "The recording file is corrupted or cannot be decoded as audio.",
+        ),
+        "mediascribe_validation_failed": t(
+            "Сервис транскрипции отклонил файл: проверьте формат и повторите обработку.",
+            "The transcription service rejected the file: check the format and try again.",
+        ),
+        "mediascribe_payload_too_large": t(
+            "Файл записи превышает допустимый размер.",
+            "The recording file exceeds the maximum allowed size.",
+        ),
+        "mediascribe_auth_failed": t(
+            "Сервис транскрипции отклонил доступ; повторить можно после проверки настройки сервера.",
+            "The transcription service rejected server authentication; retry after checking server settings.",
+        ),
+        "mediascribe_malformed_response": t(
+            "Сервис транскрипции вернул некорректный ответ. Повторите обработку; если ошибка повторится, напишите в поддержку.",
+            "The transcription service returned an invalid response. Retry processing; contact support if this continues.",
+        ),
+        "mediascribe_timeout": t(
+            "Сервис транскрипции не ответил вовремя. Повторная попытка будет выполнена автоматически.",
+            "The transcription service timed out. GRAF will retry automatically.",
+        ),
+        "mediascribe_rate_limited": t(
+            "Сервис транскрипции временно ограничил запросы. Повторите позже.",
+            "The transcription service temporarily rate-limited requests. Please try again later.",
+        ),
+        "mediascribe_server_error": t(
+            "Сервис транскрипции временно недоступен. Повторите позже.",
+            "The transcription service is temporarily unavailable. Please try again later.",
+        ),
+        "mediascribe_retries_exhausted": t(
+            "Сервис транскрипции не восстановился после нескольких попыток. Повторите позже или напишите в поддержку.",
+            "The transcription service did not recover after multiple retries. Try again later or contact support.",
+        ),
+        "mediascribe_poll_limit_exceeded": t(
+            "Сервис транскрипции не завершил обработку в отведенное время. Повторите позже или напишите в поддержку.",
+            "The transcription service did not finish within the expected time. Try again later or contact support.",
+        ),
+        "mediascribe_submission_in_progress": t(
+            "Предыдущая отправка еще выполняется. Подождите завершения и обновите страницу.",
+            "A previous submission is still in progress. Wait for it to finish and refresh the page.",
+        ),
+        "mediascribe_result_not_ready": t(
+            "Сервис транскрипции еще готовит результат. Повторная проверка будет выполнена автоматически.",
+            "The transcription service is still preparing the result. GRAF will check again automatically.",
+        ),
+        "provider_result_not_ready": t(
+            "Запись сохранена. GRAF проверит обработку автоматически; расшифровка появится, когда мы определим, кто говорит.",
+            "Recording saved. GRAF will check processing automatically; the transcript will appear once speakers are identified.",
+        ),
+        "processing_retry_deadline_exceeded": t(
+            "Автоматические попытки закончились. Проверьте обработку или напишите в поддержку.",
+            "Automatic retries have been exhausted. Check processing or contact support.",
+        ),
+        "manual_processing_check": t(
+            "GRAF проверяет текущую попытку обработки.",
+            "GRAF is checking the current processing attempt.",
+        ),
+        "blocked_mediascribe_submission_outcome_unknown": t(
+            "Не удалось подтвердить результат отправки записи. Повторная отправка остановлена во избежание дубликата; напишите в поддержку.",
+            "Could not confirm whether submission succeeded. Retrying was paused to avoid duplicates; contact support.",
+        ),
+        "blocked_missing_artifacts": t(
+            "Исходный файл записи недоступен. Повторите синхронизацию или загрузите запись заново.",
+            "The source recording file is unavailable. Sync again or re-upload the recording.",
+        ),
+        "blocked_config": t(
+            "Обработка заблокирована настройкой сервера. Напишите в поддержку.",
+            "Processing is blocked by server configuration. Contact support.",
+        ),
+        "processing_temp_storage_unavailable": t(
+            "На сервере временно недоступно место для обработки. Повторите позже.",
+            "Temporary server storage for processing is unavailable. Please try again later.",
+        ),
+        "unknown_dependency_status": t(
+            "Сервис транскрипции вернул неизвестный статус. Повторите позже.",
+            "The transcription service returned an unknown status. Please try again later.",
+        ),
+    }.get(reason_code, t("Обработка требует проверки поддержкой.", "Processing requires support review."))
 
 
 def _same_result_transcript_rows(
@@ -2818,7 +3413,7 @@ def transcript_state(
                 start_seconds=float(row.start_seconds),
                 end_seconds=float(row.end_seconds),
                 timestamp_label=format_timestamp(row.start_seconds),
-                speaker_label=UNKNOWN_SPEAKER_LABEL,
+                speaker_label=unknown_speaker_label(),
                 speaker_key=f"evidence:{processing_result_id.hex}",
                 provider_speaker_key=None,
                 attribution_state="uncertain",
@@ -3107,10 +3702,19 @@ def notes_action_truth_state(
     summary_status = summary_progress_state or (result.summary_status if result is not None else None)
     if summary_status in {"queued", "generating", "blocked_dependency"} and status in {"ready", "partial"}:
         category = _notes_action_category(
-            state="processing", label="Готовим итоги",
-            reason=("Подготовка итогов задерживается. Продолжим автоматически."
-                    if summary_status == "blocked_dependency"
-                    else "Расшифровка готова. Итоги появятся здесь автоматически."),
+            state="processing",
+            label=t("Готовим итоги", "Preparing AI Notes"),
+            reason=(
+                t(
+                    "Подготовка итогов задерживается. Продолжим автоматически.",
+                    "AI Notes generation is delayed. GRAF will continue automatically.",
+                )
+                if summary_status == "blocked_dependency"
+                else t(
+                    "Расшифровка готова. Итоги появятся здесь автоматически.",
+                    "Transcript is ready. AI Notes will appear here automatically.",
+                )
+            ),
             readiness_impact="non_blocking", copy_key="notes.outcomes.processing",
         )
         return NotesActionTruthState(
@@ -3166,14 +3770,20 @@ def notes_action_truth_state(
             summary = _notes_action_category(
                 state="unavailable",
                 label="Outcomes unavailable",
-                reason="Итоги не удалось подготовить. Расшифровка остается доступной независимо от этого сбоя.",
+                reason=t(
+                    "Итоги не удалось подготовить. Расшифровка остается доступной независимо от этого сбоя.",
+                    "AI Notes could not be generated. Your transcript remains available.",
+                ),
                 readiness_impact="non_blocking",
                 copy_key="notes.summary.unavailable",
             )
             deferred = _notes_action_category(
                 state="deferred",
                 label="Outcome deferred",
-                reason="Эта категория появится после отдельной подготовки итогов.",
+                reason=t(
+                    "Эта категория появится после отдельной подготовки итогов.",
+                    "This section will appear once AI Notes are generated.",
+                ),
                 readiness_impact="keeps_gap_open",
                 copy_key="notes.outcomes.deferred",
             )
@@ -3218,7 +3828,10 @@ def notes_action_truth_state(
             category = _notes_action_category(
                 state="deferred",
                 label="Outcomes not requested",
-                reason="Расшифровка готова. Выберите формат, чтобы подготовить итоги.",
+                reason=t(
+                    "Расшифровка готова. Выберите формат, чтобы подготовить итоги.",
+                    "Transcript is ready. Choose a template to generate AI Notes.",
+                ),
                 readiness_impact="keeps_gap_open",
                 copy_key="notes.outcomes.not_requested",
             )
@@ -3279,8 +3892,14 @@ def stored_outcome_truth_state(
         return _notes_action_category(
             state=state,
             label=_outcome_state_label(state, label),
-            reason=("Риски отражены в обсуждениях полного протокола; отдельный список не создается"
-                    if projection_only else _outcome_state_reason(state)),
+            reason=(
+                t(
+                    "Риски отражены в обсуждениях полного протокола; отдельный список не создается",
+                    "Risks are covered in the full protocol discussions; no separate list is created",
+                )
+                if projection_only
+                else _outcome_state_reason(state)
+            ),
             readiness_impact="non_blocking" if projection_only else "closes_gap"
             if state in {"available", "not_found", "not_inferable"}
             else "keeps_gap_open",
@@ -3290,13 +3909,13 @@ def stored_outcome_truth_state(
 
     return NotesActionTruthState(
         protocol=outcome_set.protocol_json if outcome_set.status in {"available", "partial"} else None,
-        summary=category_state("summary", "Итоги готовы"),
-        key_points=category_state("key_points", "Ключевые пункты"),
-        decisions=category_state("decisions", "Решения"),
-        action_items=category_state("action_items", "Действия"),
+        summary=category_state("summary", t("Итоги готовы", "AI Notes ready")),
+        key_points=category_state("key_points", t("Ключевые пункты", "Key points")),
+        decisions=category_state("decisions", t("Решения", "Decisions")),
+        action_items=category_state("action_items", t("Действия", "Action Items")),
         followups=category_state("followups", "Follow-ups"),
-        risks=category_state("risks", "Риски"),
-        questions=category_state("questions", "Вопросы"),
+        risks=category_state("risks", t("Риски", "Risks")),
+        questions=category_state("questions", t("Вопросы", "Questions")),
         evidence=category_state("evidence", "Evidence"),
         source_basis=_outcome_source_basis(outcome_set),
         provenance=OutcomeProvenanceView(
@@ -3342,25 +3961,34 @@ def _outcome_item_view(item: MeetingOutcomeItem) -> OutcomeItemView:
 def _outcome_state_label(state: str, available_label: str) -> str:
     return {
         "available": available_label,
-        "not_found": "Не найдено",
-        "not_inferable": "Не удалось надежно определить",
-        "processing": "Готовится",
-        "blocked": "Заблокировано",
-        "unsafe": "Нужна проверка",
-        "unavailable": "Недоступно",
+        "not_found": t("Не найдено", "Not found"),
+        "not_inferable": t("Не удалось надежно определить", "Could not reliably determine"),
+        "processing": t("Готовится", "Preparing"),
+        "blocked": t("Заблокировано", "Blocked"),
+        "unsafe": t("Нужна проверка", "Needs review"),
+        "unavailable": t("Недоступно", "Unavailable"),
     }.get(state, state)
 
 
 def _outcome_state_reason(state: str) -> str:
     return {
-        "available": "Сохраненный итог доступен и связан с расшифровкой.",
-        "not_found": "В расшифровке нет надежной опоры для этой категории.",
-        "not_inferable": "Эту категорию нельзя надежно вывести из расшифровки.",
-        "processing": "Итоги еще формируются.",
-        "blocked": "Итоги заблокированы безопасной проверкой.",
-        "unsafe": "Итоги требуют проверки перед показом.",
-        "unavailable": "Итоги недоступны.",
-    }.get(state, "Состояние итогов неизвестно.")
+        "available": t(
+            "Сохраненный итог доступен и связан с расшифровкой.",
+            "Saved AI Notes are available and linked to the transcript.",
+        ),
+        "not_found": t(
+            "В расшифровке нет надежной опоры для этой категории.",
+            "No reliable evidence for this section was found in the transcript.",
+        ),
+        "not_inferable": t(
+            "Эту категорию нельзя надежно вывести из расшифровки.",
+            "This section could not be reliably inferred from the transcript.",
+        ),
+        "processing": t("Итоги еще формируются.", "AI Notes are still being generated."),
+        "blocked": t("Итоги заблокированы безопасной проверкой.", "AI Notes were blocked by a safety check."),
+        "unsafe": t("Итоги требуют проверки перед показом.", "AI Notes require review before display."),
+        "unavailable": t("Итоги недоступны.", "AI Notes are unavailable."),
+    }.get(state, t("Состояние итогов неизвестно.", "AI Notes status is unknown."))
 
 
 def playback_state(

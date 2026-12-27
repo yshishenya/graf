@@ -470,9 +470,9 @@ def test_settings_accessibility_contract_preserves_dialog_focus_and_form_state()
 def test_product_settings_hide_new_destructive_form_and_preserve_locale() -> None:
     profile = AccountProfileView("Тест", "owner@example.test", locale="en-US")
     page = render_settings_page(category="account", account_surface=AccountSettingsSurface(profile=profile))
-    assert '<select id="account-locale"' not in page
-    assert 'name="locale" value="en-US"' in page
-    assert re.search(r'<details[^>]*>\s*<summary><h2 id="account-close-title">Закрыть аккаунт</h2></summary>.*?name="confirm_close".*?</details>', page, re.DOTALL)
+    assert '<select id="account-locale" name="locale"' in page
+    assert '<option value="en-US" selected>English</option>' in page
+    assert re.search(r'<details[^>]*>\s*<summary[^>]*><h2 id="account-close-title"[^>]*>Закрыть аккаунт</h2></summary>.*?name="confirm_close".*?</details>', page, re.DOTALL)
     assert 'IANA' not in page
 
 

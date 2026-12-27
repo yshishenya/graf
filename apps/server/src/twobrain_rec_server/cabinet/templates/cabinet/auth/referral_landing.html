@@ -6,34 +6,34 @@
       </picture>
     </div>
     {% if state == "valid" %}
-    <h1 id="referral-landing-title">Вас пригласили в GRAF</h1>
-    <p class="auth-subtitle">Создайте личный аккаунт и попробуйте запись встреч, расшифровку и заметки.</p>
+    <h1 id="referral-landing-title">{{ _("Вас пригласили в GRAF", "You're invited to GRAF") }}</h1>
+    <p class="auth-subtitle">{{ _("Создайте личный аккаунт и попробуйте запись встреч, расшифровку и заметки.", "Create a personal account and try meeting recording, transcription, and AI Notes.") }}</p>
     <ul class="truth-copy">
-      <li>10% скидки на первую платную подписку.</li>
-      <li>Пригласившему начислят 7 дней за месячную или 30 дней за годовую оплату после подтверждения платежа и 14 дней ожидания.</li>
+      <li>{{ _("10% скидки на первую платную подписку.", "10% off your first paid subscription.") }}</li>
+      <li>{{ _("Пригласившему начислят 7 дней за месячную или 30 дней за годовую оплату после подтверждения платежа и 14 дней ожидания.", "Your referrer receives 7 bonus days for a monthly plan or 30 days for an annual plan after payment confirmation and a 14-day holding period.") }}</li>
     </ul>
-    {% if expires_at_label %}<p class="muted">Ссылка действует до {{ expires_at_label }}.</p>{% endif %}
+    {% if expires_at_label %}<p class="muted">{{ _("Ссылка действует до {date}.", "Link valid until {date}.", date=expires_at_label) }}</p>{% endif %}
     <div class="auth-actions">
-      <a class="primary" href="/sign-up?next=/meetings">Создать аккаунт</a>
-      <a class="auth-provider" href="/login?next=/meetings">Войти</a>
-      <a class="mini-link" href="/referral/skip">Продолжить без бонуса</a>
+      <a class="primary" href="/sign-up?next=/meetings">{{ _("Создать аккаунт", "Create account") }}</a>
+      <a class="auth-provider" href="/login?next=/meetings">{{ _("Войти", "Sign in") }}</a>
+      <a class="mini-link" href="/referral/skip">{{ _("Продолжить без бонуса", "Continue without bonus") }}</a>
     </div>
-    <p class="auth-legal">Скидка применяется только к первой оплате. Денежного вознаграждения нет; условия могут измениться для новых кампаний.</p>
+    <p class="auth-legal">{{ _("Скидка применяется только к первой оплате. Денежного вознаграждения нет; условия могут измениться для новых кампаний.", "Discount applies to the first payment only. No cash value; terms may change for future campaigns.") }}</p>
     {% elif state == "unavailable" %}
-    <h1 id="referral-landing-title">Приглашение временно недоступно</h1>
-    <p class="auth-subtitle" role="alert">Не удалось проверить ссылку. Попробуйте обновить страницу позже или продолжите без бонуса.</p>
+    <h1 id="referral-landing-title">{{ _("Приглашение временно недоступно", "Invitation temporarily unavailable") }}</h1>
+    <p class="auth-subtitle" role="alert">{{ _("Не удалось проверить ссылку. Попробуйте обновить страницу позже или продолжите без бонуса.", "Could not verify the link. Refresh the page later or continue without the bonus.") }}</p>
     <div class="auth-actions">
-      <a class="primary" href="/sign-up?next=/meetings">Создать аккаунт</a>
-      <a class="auth-provider" href="/login?next=/meetings">Войти</a>
+      <a class="primary" href="/sign-up?next=/meetings">{{ _("Создать аккаунт", "Create account") }}</a>
+      <a class="auth-provider" href="/login?next=/meetings">{{ _("Войти", "Sign in") }}</a>
     </div>
     {% else %}
-    <h1 id="referral-landing-title">Ссылка недействительна</h1>
-    <p class="auth-subtitle" role="alert">Ссылка истекла, была отключена или уже недоступна. Это не мешает создать обычный аккаунт.</p>
+    <h1 id="referral-landing-title">{{ _("Ссылка недействительна", "Invalid link") }}</h1>
+    <p class="auth-subtitle" role="alert">{{ _("Ссылка истекла, была отключена или уже недоступна. Это не мешает создать обычный аккаунт.", "This link has expired, been disabled, or is no longer available. You can still create a regular account.") }}</p>
     <div class="auth-actions">
-      <a class="primary" href="/sign-up?next=/meetings">Создать аккаунт</a>
-      <a class="auth-provider" href="/login?next=/meetings">Войти</a>
+      <a class="primary" href="/sign-up?next=/meetings">{{ _("Создать аккаунт", "Create account") }}</a>
+      <a class="auth-provider" href="/login?next=/meetings">{{ _("Войти", "Sign in") }}</a>
     </div>
     {% endif %}
-    <p class="auth-download"><span>Приложение нужно для записи встреч.</span> <a href="/download">Скачать GRAF</a></p>
+    <p class="auth-download"><span>{{ _("Приложение нужно для записи встреч.", "Install the app to record meetings.") }}</span> <a href="/download">{{ _("Скачать GRAF", "Download GRAF") }}</a></p>
   </section>
 </main>

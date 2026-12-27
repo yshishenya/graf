@@ -2,6 +2,7 @@
   const settingsCombos = new WeakMap();
   const normalizeSettingSearch = value => value.toLowerCase().normalize('NFKC').replace(/[−–]/g, '-').replace(/\s+/g, ' ').trim();
   const createSettingsCombobox = (source, getOptions, onChoose, filterInput = false) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     if (settingsCombos.has(source)) return settingsCombos.get(source);
     const wrapper = document.createElement('span');
     wrapper.className = 'settings-combobox';
@@ -17,7 +18,7 @@
         const copy = label.cloneNode(true);
         copy.querySelectorAll('select, input, .settings-combobox').forEach(control => control.remove());
         return copy.textContent.trim();
-      }).join(' ') || 'Выберите вариант');
+      }).join(' ') || tr('settings.choose_option', 'Выберите вариант'));
       for (const attr of ['aria-labelledby', 'aria-describedby']) {
         if (source.hasAttribute(attr)) input.setAttribute(attr, source.getAttribute(attr));
       }
@@ -35,7 +36,7 @@
     const toggle = document.createElement('button');
     toggle.type = 'button'; toggle.tabIndex = -1;
     toggle.className = 'settings-combobox__toggle';
-    toggle.setAttribute('aria-label', 'Показать варианты');
+    toggle.setAttribute('aria-label', tr('settings.show_options', 'Показать варианты'));
     const toggleIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     toggleIcon.setAttribute('class', 'ui-icon');
     toggleIcon.setAttribute('viewBox', '0 0 24 24');
@@ -106,7 +107,7 @@
         item.addEventListener('click', event => { event.preventDefault(); choose(index); });
         list.append(item);
       });
-      status.textContent = matches.length ? '' : 'Совпадений нет. Измените запрос.';
+      status.textContent = matches.length ? '' : tr('settings.no_matches', 'Совпадений нет. Измените запрос.');
       status.hidden = matches.length > 0;
       popup.scrollTop = 0;
     };
@@ -239,6 +240,7 @@
 
   // Native settings use the same draft/confirmation queue as server preferences.
   const nativeSettingsQueue = (root, handler, nonce, snapshotValues, render, status, retry) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     let queue = null, snapshot = null, loading = null, queueIdentity = null;
     status.id ||= `${handler}-status`;
     root.querySelectorAll('input, select').forEach(input=>input.setAttribute('aria-describedby',status.id));
@@ -274,7 +276,7 @@
               if(nonce()!==queueNonce)return;
               render({...snapshot, ... (handler==='grafRecordingSettings'?{targets:snapshot.targets.map(t=>({...t,rule:draft[t.id]}))}:{preferences:draft})});
               root.dataset.state=state;status.textContent=message;retry.hidden=!['error','conflict'].includes(state);window.GRAFSettings.offerRemote(status,queue,state);
-              retry.textContent=state==='conflict'?'Применить мой выбор':'Повторить';
+              retry.textContent=state==='conflict'?tr('autosave.apply_mine','Применить мой выбор'):tr('common.retry','Повторить');
             },
             async save(fields,all){
               if(nonce()!==queueNonce)throw new Error('scope');
@@ -291,7 +293,7 @@
             async load(){if(nonce()!==queueNonce)throw new Error('scope');const current=await post();if(current.error)throw new Error('unavailable');return {values:snapshotValues(current)};}
           });
           queue.refresh(values);render(current);status.textContent=current.error||'';retry.hidden=!current.error;
-        }catch(_){if(nonce()===owner){status.textContent=platformText('Не удалось загрузить настройки этого Mac.', 'Не удалось загрузить настройки этого компьютера.');retry.hidden=false;}}
+        }catch(_){if(nonce()===owner){status.textContent=platformText(tr('settings.native_load_failed_mac','Не удалось загрузить настройки этого Mac.'), tr('settings.native_load_failed_pc','Не удалось загрузить настройки этого компьютера.'));retry.hidden=false;}}
         finally{if(nonce()===owner)loading=null;}
       })();await loading;
     };
@@ -299,7 +301,7 @@
     return {load,disconnect,edit:values=>queue?.edit(values),async action(action){
       if(queue?.pending()&&!await queue.flush())return;
       try{const current=await post(action);render(current);status.textContent=current.error||current.message||'';}
-      catch(_){status.textContent='Не удалось выполнить действие. Повторите попытку.';}
+      catch(_){status.textContent=tr('settings.native_action_failed','Не удалось выполнить действие. Повторите попытку.');}
     }};
   };
 
@@ -328,7 +330,7 @@
         if(list.children[index]!==row)list.insertBefore(row,list.children[index]||null);
         row.dataset.rule=target.rule;
         const appTitle=row.firstElementChild;appTitle.textContent=target.name;appTitle.dataset.appInitial=([...target.name.trim()][0]||'•').toUpperCase();
-        const select=row.querySelector('select');select.setAttribute('aria-label',`Автозапись: ${target.name}`);select.value=target.rule;
+        const select=row.querySelector('select');select.setAttribute('aria-label',tr('settings.autorecord_aria','Автозапись: {name}',{name:target.name}));select.value=target.rule;
       }
       const rules=new Set(targets.map(t=>t.rule));all.value=rules.size===1?targets[0].rule:'';all.disabled=!targets.length;controls.hidden=false;filter();appCombo.sync();initSettingsComboboxes();
     };
@@ -341,6 +343,7 @@
 
   let notificationSettingsNonce = null;
   const initLocalNotificationSettings = () => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const root=document.querySelector('[data-local-notification-settings]');if(!root||root.dataset.ready==='true')return;
     root.dataset.ready='true';
     const controls=root.querySelector('[data-local-notification-controls]'),status=root.querySelector('[data-local-notification-status]');
@@ -411,7 +414,7 @@
               if(!current(owner,epoch))return;
               render({...snapshot,preferences:draft});root.dataset.state=state;
               status.textContent=message;retry.hidden=!['error','conflict'].includes(state);
-              retry.textContent=state==='conflict'?'Применить мой выбор':'Повторить';
+              retry.textContent=state==='conflict'?tr('autosave.apply_mine','Применить мой выбор'):tr('common.retry','Повторить');
               window.GRAFSettings.offerRemote(status,queue,state);
             },
             async save(changes){
@@ -431,9 +434,9 @@
             }
           });
           if(!renderRemote(response))return;
-          status.textContent=response.error||response.message||(!response.canEdit?'Настройки недоступны. Обновите окно настроек после входа в GRAF.':'');
+          status.textContent=response.error||response.message||(!response.canEdit?tr('settings.notifications_unavailable','Настройки недоступны. Обновите окно настроек после входа в GRAF.'):'');
           retry.hidden=!response.error;
-        }catch(_){if(current(owner,epoch)){controls.disabled=true;initSettingsComboboxes();status.textContent=platformText('Не удалось загрузить настройки этого Mac. Обновите окно настроек или повторите попытку.', 'Не удалось загрузить настройки этого компьютера. Обновите окно настроек или повторите попытку.');retry.hidden=false;}}
+        }catch(_){if(current(owner,epoch)){controls.disabled=true;initSettingsComboboxes();status.textContent=platformText(tr('settings.notifications_load_failed_mac','Не удалось загрузить настройки этого Mac. Обновите окно настроек или повторите попытку.'), tr('settings.notifications_load_failed_pc','Не удалось загрузить настройки этого компьютера. Обновите окно настроек или повторите попытку.'));retry.hidden=false;}}
         finally{if(current(owner,epoch)){loading=null;if(refreshPending){refreshPending=false;void load();}}}
       })();return loading;
     };
@@ -442,13 +445,13 @@
       if(queue?.pending()&&!await queue.flush())return;
       if(!current(owner,epoch)||!snapshot?.canEdit)return;
       try{const result=await post('test');if(renderRemote(result))status.textContent=result.error||result.message;}
-      catch(_){if(current(owner,epoch))status.textContent='Не удалось показать проверочное уведомление. Повторите попытку.';}
+      catch(_){if(current(owner,epoch))status.textContent=tr('settings.notifications_test_failed','Не удалось показать проверочное уведомление. Повторите попытку.');}
     };
     retry.addEventListener('click',()=>queue?.pending()?queue.retry(root.dataset.state==='conflict'):load());
     root.addEventListener('change',event=>{const input=event.target,field=input.dataset.localNotificationField;if(fields.includes(input)&&snapshot?.canEdit)queue?.edit({[field]:input.type==='checkbox'?input.checked:Number(input.value)});});
     controls.querySelectorAll('[data-local-notification-action="test"]').forEach(button=>button.addEventListener('click',preview));
     root.addEventListener('graf:notification-settings-refresh',load);
-    root.addEventListener('graf:notification-settings-disconnect',()=>{disconnect();controls.disabled=true;fields.forEach(input=>{if(input.type==='checkbox')input.checked=false;else input.value='';settingsCombos.get(input)?.close();});initSettingsComboboxes();status.textContent='Аккаунт изменился. Обновите страницу настроек.';reload.hidden=false;retry.hidden=true;});
+    root.addEventListener('graf:notification-settings-disconnect',()=>{disconnect();controls.disabled=true;fields.forEach(input=>{if(input.type==='checkbox')input.checked=false;else input.value='';settingsCombos.get(input)?.close();});initSettingsComboboxes();status.textContent=tr('settings.account_changed_reload','Аккаунт изменился. Обновите страницу настроек.');reload.hidden=false;retry.hidden=true;});
     window.addEventListener('focus',()=>{if(root.isConnected)load();});load();
   };
   window.GRAFNotificationSettings={connect(nonce){notificationSettingsNonce=nonce;initLocalNotificationSettings();this.refresh();},refresh(){document.querySelector('[data-local-notification-settings]')?.dispatchEvent(new Event('graf:notification-settings-refresh'));},disconnect(){notificationSettingsNonce=null;document.querySelector('[data-local-notification-settings]')?.dispatchEvent(new Event('graf:notification-settings-disconnect'));}};
@@ -464,7 +467,9 @@
       const updateTimezonePreview = () => {
         if (!timezoneSelect || !preview) return;
         preview.hidden = false;
-        preview.textContent = `Сейчас: ${window.GRAFTime.format(new Date(), { timeZone: timezoneSelect.value, showZone: true })}`;
+        preview.textContent = tr("settings.timezone_now", "Сейчас: {time}", {
+          time: window.GRAFTime.format(new Date(), { timeZone: timezoneSelect.value, showZone: true }),
+        });
       };
       timezoneSelect?.addEventListener("change", updateTimezonePreview);
       updateTimezonePreview();
@@ -504,9 +509,9 @@
         }
         event.preventDefault();
         const confirmed = await askToConfirm({
-          title: button.dataset.confirm || "Подтвердить действие?",
+          title: button.dataset.confirm || tr("confirm.default_title_q", "Подтвердить действие?"),
           message: button.dataset.confirmDetail || "",
-          confirmLabel: button.dataset.confirmLabel || "Подтвердить",
+          confirmLabel: button.dataset.confirmLabel || tr("common.confirm", "Подтвердить"),
           tone: button.dataset.confirmTone || "default"
         });
         if (!confirmed || !button.isConnected) return;

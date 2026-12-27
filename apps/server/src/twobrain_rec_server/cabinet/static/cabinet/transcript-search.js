@@ -8,6 +8,7 @@
  * Видимые строки без буквы «ё» (правило кабинета).
  */
 (() => {
+  const tr = (key, fallback, vars) => (window.grafT ? window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
   const HIGHLIGHT_ALL = 'transcript-search';
   const HIGHLIGHT_CURRENT = 'transcript-search-current';
 
@@ -79,8 +80,8 @@
       const query = input.value.trim();
       previous.disabled = next.disabled = matches.length < 2;
       if (!query) count.textContent = '';
-      else if (!matches.length) count.textContent = 'Ничего не найдено';
-      else count.textContent = `${index + 1} из ${matches.length}`;
+      else if (!matches.length) count.textContent = tr('common.search_nothing', 'Ничего не найдено');
+      else count.textContent = tr('common.search_match_of', '{current} из {total}', { current: index + 1, total: matches.length });
       input.setAttribute('aria-invalid', String(!!query && !matches.length));
     };
 

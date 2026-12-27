@@ -17,7 +17,7 @@ public final class LocalRecordingPlayer: NSObject, NSWindowDelegate {
         view.player = player
         view.controlsStyle = .floating
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "Локальная запись"
+        window.title = GrafL10n.tr("localPlayer.windowTitle")
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentView = view

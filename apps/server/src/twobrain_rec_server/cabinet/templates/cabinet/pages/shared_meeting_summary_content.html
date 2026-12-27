@@ -1,46 +1,46 @@
 <main id="cabinet-main" class="main" tabindex="-1">
   <section class="panel shared-summary" aria-labelledby="shared-summary-title">
-    <p class="eyebrow">Итоги через GRAF</p>
+    <p class="eyebrow">{{ _("Итоги через GRAF", "AI Notes via GRAF") }}</p>
     <h1 id="shared-summary-title">{{ meeting_title }}</h1>
     {% if protocol %}
-    <p class="meeting-about"><span class="meeting-meta-label">{{ 'О чем встреча' if protocol_about else 'Тип встречи' }}:</span> {{ protocol.meeting_type }}</p>
+    <p class="meeting-about"><span class="meeting-meta-label">{{ _('О чем встреча', 'About this meeting') if protocol_about else _('Тип встречи', 'Meeting type') }}:</span> {{ protocol.meeting_type }}</p>
     {% endif %}
     <p class="muted">
-      {% if time_is_upload %}Загружено {% endif %}{{ user_time_element(occurred_at, show_zone=True) }} · {{ format_duration(duration_seconds) }}
+      {% if time_is_upload %}{{ _("Загружено ", "Uploaded ") }}{% endif %}{{ user_time_element(occurred_at, show_zone=True) }} · {{ format_duration(duration_seconds) }}
     </p>
     {% if protocol %}
-    <p class="meeting-participants"><span class="meeting-meta-label">Участники:</span> {{ protocol.participants | join(', ') or 'Не определено' }}</p>
+    <p class="meeting-participants"><span class="meeting-meta-label">{{ _("Участники:", "Participants:") }}</span> {{ protocol.participants | join(', ') or _('Не определено', 'Not detected') }}</p>
     {% endif %}
-    <p class="shared-summary__notice">Вам открыли только итоги этой встречи. Аудио, расшифровка и внутренние данные недоступны.</p>
+    <p class="shared-summary__notice">{{ _("Вам открыли только итоги этой встречи. Аудио, расшифровка и внутренние данные недоступны.", "Only AI Notes were shared for this meeting. Audio, transcript, and internal data are not available.") }}</p>
     {% if not authenticated %}
-    <aside class="shared-summary__top-bar" aria-label="Сохранить итоги в GRAF">
-      <span>{% if pending_shared_count and pending_shared_count > 1 %}С вами поделились уже {{ pending_shared_count }} встречами в GRAF.{% else %}Сохраните эти итоги в свой кабинет GRAF, чтобы не искать письмо в почте.{% endif %}</span>
-      <a class="button primary" href="{{ referral_signup_url or '/sign-up?next=%2Fshared-with-me' }}">{% if save_email_hint %}Сохранить как {{ save_email_hint }}{% else %}Сохранить в GRAF{% endif %}</a>
+    <aside class="shared-summary__top-bar" aria-label="{{ _('Сохранить итоги в GRAF', 'Save AI Notes in GRAF') }}">
+      <span>{% if pending_shared_count and pending_shared_count > 1 %}{{ _("С вами поделились уже {count} {unit} в GRAF.", "{count} {unit} have been shared with you in GRAF.", count=pending_shared_count, unit=t_plural(pending_shared_count, "встречей", "встречами", "встречами", "meeting", "meetings")) }}{% else %}{{ _("Сохраните эти итоги в свой кабинет GRAF, чтобы не искать письмо в почте.", "Save these AI Notes to your GRAF workspace so you do not have to search your inbox.") }}{% endif %}</span>
+      <a class="button primary" href="{{ referral_signup_url or '/sign-up?next=%2Fshared-with-me' }}">{% if save_email_hint %}{{ _("Сохранить как {email}", "Save as {email}", email=save_email_hint) }}{% else %}{{ _("Сохранить в GRAF", "Save to GRAF") }}{% endif %}</a>
     </aside>
     {% elif save_summary_action %}
-    <aside class="shared-summary__top-bar" aria-label="Сохранить в Поделились со мной">
-      <span>Сохраните эти итоги в раздел «Поделились со мной» вашего кабинета GRAF.</span>
-      <button type="button" class="button primary" data-share-save-summary="{{ save_summary_action }}">Сохранить в «Поделились со мной»</button>
+    <aside class="shared-summary__top-bar" aria-label="{{ _('Сохранить в Поделились со мной', 'Save to Shared with me') }}">
+      <span>{{ _("Сохраните эти итоги в раздел «Поделились со мной» вашего кабинета GRAF.", "Save these AI Notes to the Shared with me section of your GRAF workspace.") }}</span>
+      <button type="button" class="button primary" data-share-save-summary="{{ save_summary_action }}">{{ _("Сохранить в «Поделились со мной»", "Save to Shared with me") }}</button>
     </aside>
     {% endif %}
     {% if email_mismatch %}
     <aside class="cabinet-banner" role="status" data-email-mismatch-banner>
-      <p>Письмо отправлено на <strong>{{ save_email_hint or 'другую почту' }}</strong>, а вы вошли как <strong>{{ current_email or 'другой аккаунт' }}</strong>.</p>
+      <p>{{ _("Письмо отправлено на", "This email was sent to") }} <strong>{{ save_email_hint or _('другую почту', 'a different email') }}</strong>{{ _(", а вы вошли как", ", but you are signed in as") }} <strong>{{ current_email or _('другой аккаунт', 'another account') }}</strong>.</p>
       <div class="action-row">
         {% if save_email_hint %}
         <form method="post" action="/settings/account/email-link/start" class="inline-action-form">
           <input type="hidden" name="csrf_token" value="{{ csrf_token or '' }}">
           <input type="hidden" name="email" value="{{ save_email_hint }}">
           <input type="hidden" name="next" value="{{ current_share_path or '' }}">
-          <button type="submit" class="button primary">Привязать {{ save_email_hint }} к аккаунту</button>
+          <button type="submit" class="button primary">{{ _("Привязать {email} к аккаунту", "Link {email} to account", email=save_email_hint) }}</button>
         </form>
         {% elif link_email_href %}
-        <a class="button primary" href="{{ link_email_href }}">Привязать почту к аккаунту</a>
+        <a class="button primary" href="{{ link_email_href }}">{{ _("Привязать почту к аккаунту", "Link email to account") }}</a>
         {% endif %}
         {% if request_access_action and current_email %}
-        <button type="button" class="button quiet" data-share-request-access="{{ request_access_action }}">Запросить доступ для {{ current_email }}</button>
+        <button type="button" class="button quiet" data-share-request-access="{{ request_access_action }}">{{ _("Запросить доступ для {email}", "Request access for {email}", email=current_email) }}</button>
         {% endif %}
-        {% if switch_account_href %}<a class="button quiet" href="{{ switch_account_href }}">Войти в другой аккаунт</a>{% endif %}
+        {% if switch_account_href %}<a class="button quiet" href="{{ switch_account_href }}">{{ _("Войти в другой аккаунт", "Sign in to another account") }}</a>{% endif %}
       </div>
       <p class="muted" data-share-request-access-status role="status" aria-live="polite" hidden></p>
     </aside>
@@ -52,14 +52,14 @@
       <div class="shared-summary__sections">
         {% for section in summary_sections %}
           <article class="shared-summary__section">
-            <h2>{{ section.get("label") or "Итоги" }}</h2>
+            <h2>{{ section.get("label") or _("Итоги", "AI Notes") }}</h2>
             {% for item in section.get("items", []) %}
               <div class="shared-summary__item">
                 <p>{{ item.get("text") or "" }}</p>
                 {% if item.get("owner_text") or item.get("due_date_text") %}
                   <p class="muted shared-summary__meta">
-                    {% if item.get("owner_text") %}<span>Ответственный: {{ item.get("owner_text") }}</span>{% endif %}
-                    {% if item.get("due_date_text") %}<span>Срок: {{ item.get("due_date_text") }}</span>{% endif %}
+                    {% if item.get("owner_text") %}<span>{{ _("Ответственный:", "Owner:") }} {{ item.get("owner_text") }}</span>{% endif %}
+                    {% if item.get("due_date_text") %}<span>{{ _("Срок:", "Due date:") }} {{ item.get("due_date_text") }}</span>{% endif %}
                   </p>
                 {% endif %}
               </div>
@@ -68,21 +68,21 @@
         {% endfor %}
       </div>
     {% else %}
-      <p class="muted">Итоги пока не подготовлены.</p>
+      <p class="muted">{{ _("Итоги пока не подготовлены.", "AI Notes are not ready yet.") }}</p>
     {% endif %}
 
-    <aside class="shared-summary__cta" aria-label="Начать со своей встречи">
+    <aside class="shared-summary__cta" aria-label="{{ _('Начать со своей встречи', 'Record your own meeting') }}">
       {% if not authenticated and pending_shared_count and pending_shared_count > 1 %}
-      <strong>С вами поделились уже {{ pending_shared_count }} встречами в GRAF</strong>
-      <p class="muted">Сохраните их все в свой личный кабинет за один клик и получайте итоги своих звонков без ботов.</p>
+      <strong>{{ _("С вами поделились уже {count} {unit} в GRAF", "{count} {unit} have been shared with you in GRAF", count=pending_shared_count, unit=t_plural(pending_shared_count, "встречей", "встречами", "встречами", "meeting", "meetings")) }}</strong>
+      <p class="muted">{{ _("Сохраните их все в свой личный кабинет за один клик и получайте итоги своих звонков без ботов.", "Save them all to your workspace in one click and get AI Notes for your calls without meeting bots.") }}</p>
       {% else %}
-      <strong>Получайте такие итоги своих встреч</strong>
-      <p class="muted">GRAF сохранит решения и задачи, чтобы к ним было легко вернуться.</p>
+      <strong>{{ _("Получайте такие итоги своих встреч", "Get AI Notes like this for your own meetings") }}</strong>
+      <p class="muted">{{ _("GRAF сохранит решения и задачи, чтобы к ним было легко вернуться.", "GRAF captures decisions and action items so you can always find them later.") }}</p>
       {% endif %}
       {% if authenticated %}
-      <a class="button" href="{{ meeting_list_href }}">Начать со своей встречи</a>
+      <a class="button" href="{{ meeting_list_href }}">{{ _("Начать со своей встречи", "Record your own meeting") }}</a>
       {% else %}
-      <a class="button primary" href="{{ referral_signup_url or '/sign-up?next=%2Fmeetings' }}">{% if save_email_hint %}Сохранить как {{ save_email_hint }}{% else %}Начать со своей встречи{% endif %}</a>
+      <a class="button primary" href="{{ referral_signup_url or '/sign-up?next=%2Fmeetings' }}">{% if save_email_hint %}{{ _("Сохранить как {email}", "Save as {email}", email=save_email_hint) }}{% else %}{{ _("Начать со своей встречи", "Record your own meeting") }}{% endif %}</a>
       {% endif %}
     </aside>
   </section>

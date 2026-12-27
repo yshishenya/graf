@@ -1,11 +1,14 @@
 <div class="public-summary-shell">
-  <a class="skip-link" href="#cabinet-main">К содержимому</a>
+  <a class="skip-link" href="#cabinet-main">{{ _("К содержимому", "Skip to content") }}</a>
   <header class="public-reader__header">
-    <a href="/" class="public-reader__brand" aria-label="GRAF — главная">
+    <a href="/" class="public-reader__brand" aria-label="{{ _('GRAF — главная', 'GRAF — home') }}">
       <img src="{{ cabinet_static_url }}/graf-icon.png" alt="" width="32" height="32">
       <strong>GRAF</strong>
-      <span>Запись, расшифровка и итоги встреч</span>
+      <span>{{ _("Запись, расшифровка и итоги встреч", "Meeting recording, transcripts, and AI Notes") }}</span>
     </a>
+    <form class="public-locale-switch" method="post" action="/locale" aria-label="{{ _('Язык интерфейса', 'Interface language') }}">
+      <button class="mini-link" type="submit" name="locale" value="{{ 'ru-RU' if current_lang() == 'en' else 'en-US' }}">{{ 'Русский' if current_lang() == 'en' else 'English' }}</button>
+    </form>
   </header>
   {{ content }}
 </div>

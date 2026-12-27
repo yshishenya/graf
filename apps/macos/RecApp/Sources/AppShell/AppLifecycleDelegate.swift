@@ -29,6 +29,19 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             name: .twoBrainRecApplicationTerminationCleanupFinished,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleLocaleDidChange),
+            name: GrafL10n.didChangeNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleLocaleDidChange() {
+        AppMenuBuilder.install(on: NSApp, zoomTarget: self)
+        calendarTrayController?.refreshLocale()
+        NSApp.dockTile.badgeLabel = DockRecordingIndicator.badgeLabel(for: trayRecordingState)
+        settingsWindow?.title = MeetingDetectionSettingsView.windowTitle
     }
 
     deinit {
@@ -486,9 +499,9 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             // Never queue a Start that might unexpectedly run after initialization.
             presentMainWindow(reason: "capture_control_unavailable")
             let alert = NSAlert()
-            alert.messageText = "Управление записью еще не готово"
-            alert.informativeText = "Команда не выполнена. Подождите несколько секунд и повторите."
-            alert.addButton(withTitle: "Понятно")
+            alert.messageText = GrafL10n.tr("lifecycle.captureNotReady.title")
+            alert.informativeText = GrafL10n.tr("lifecycle.captureNotReady.body")
+            alert.addButton(withTitle: GrafL10n.tr("common.understood"))
             if let mainWindow { alert.beginSheetModal(for: mainWindow) }
             return
         }
@@ -513,10 +526,10 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             presentMainWindow(reason: "update_check_unavailable")
             let alert = NSAlert()
             alert.alertStyle = .informational
-            alert.messageText = "Проверка обновлений недоступна"
+            alert.messageText = GrafL10n.tr("lifecycle.updateUnavailable.title")
             alert.informativeText = appUpdateController.presentation.message
-                ?? "Эта сборка GRAF не умеет проверять обновления. Установите свежую версию GRAF вручную."
-            alert.addButton(withTitle: "Понятно")
+                ?? GrafL10n.tr("lifecycle.updateUnavailable.body")
+            alert.addButton(withTitle: GrafL10n.tr("common.understood"))
             if let mainWindow {
                 alert.beginSheetModal(for: mainWindow)
             } else {

@@ -5,7 +5,9 @@ import base64
 import hashlib
 import hmac
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
@@ -13,8 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from twobrain_rec_server.db.models import Meeting
 from twobrain_rec_server.db.models.notifications import ServerNotification
+from twobrain_rec_server.domain.languages import current_ui_locale, locale_to_lang
 
-COPY = {
+COPY: dict[str, tuple[str, str]] = {
     'transcript_ready': ('Расшифровка готова', 'Итоги еще не подготовлены.'),
     'result_ready': ('Итоги готовы', 'Можно прочитать и поделиться.'),
     'summary_failed': ('Не удалось собрать итоги', 'Расшифровка на месте — можно повторить.'),
@@ -23,7 +26,115 @@ COPY = {
     'mentioned': ('Упоминание в комментарии', 'Вас отметили в обсуждении встречи.'),
     'shared': ('Доступ к встрече', 'С вами поделились материалами.'),
 }
+COPY_RU = COPY
+COPY_EN: dict[str, tuple[str, str]] = {
+    'transcript_ready': ('Transcript ready', 'AI Notes are not generated yet.'),
+    'result_ready': ('AI Notes ready', 'Ready to read and share.'),
+    'summary_failed': ('Could not generate AI Notes', 'The transcript is saved — you can try again.'),
+    'processing_failed': ('Could not process recording', 'Check the recording and try processing again.'),
+    'no_speech': ('No speech detected', 'Check the audio or upload another file.'),
+    'mentioned': ('Mentioned in a comment', 'You were mentioned in a meeting discussion.'),
+    'shared': ('Meeting shared with you', 'Meeting materials were shared with you.'),
+}
+ACTION_LABELS_RU: dict[str, str] = {
+    'transcript_ready': 'Открыть встречу',
+    'result_ready': 'Открыть встречу',
+    'summary_failed': 'Повторить итоги',
+    'processing_failed': 'Повторить обработку',
+    'no_speech': 'Проверить запись',
+    'mentioned': 'Открыть комментарий',
+    'shared': 'Открыть встречу',
+}
+ACTION_LABELS_EN: dict[str, str] = {
+    'transcript_ready': 'Open meeting',
+    'result_ready': 'Open meeting',
+    'summary_failed': 'Retry AI Notes',
+    'processing_failed': 'Retry processing',
+    'no_speech': 'Review recording',
+    'mentioned': 'Open comment',
+    'shared': 'Open meeting',
+}
+CATEGORY_LABELS_RU: dict[str, str] = {
+    'result': 'Обработка',
+    'share': 'Общий доступ',
+    'comment': 'Комментарии',
+}
+CATEGORY_LABELS_EN: dict[str, str] = {
+    'result': 'Processing',
+    'share': 'Sharing',
+    'comment': 'Comments',
+}
+_RU_TITLE_TO_KIND: dict[str, str] = {title: kind for kind, (title, _body) in COPY_RU.items()}
+_RU_BODY_TO_KIND: dict[str, str] = {body: kind for kind, (_title, body) in COPY_RU.items()}
 ACTION_KINDS = frozenset({'summary_failed', 'processing_failed', 'no_speech'})
+
+
+def _resolve_inbox_lang(locale: str | None) -> str:
+    resolved = locale if isinstance(locale, str) and locale.strip() else current_ui_locale()
+    return locale_to_lang(resolved)
+
+
+def notification_inbox_copy(kind: str, *, locale: str | None = None) -> tuple[str, str]:
+    table = COPY_EN if _resolve_inbox_lang(locale) == 'en' else COPY_RU
+    if kind not in table:
+        raise ValueError('unsupported notification event')
+    return table[kind]
+
+
+def notification_action_label(kind: str, *, locale: str | None = None) -> str:
+    lang = _resolve_inbox_lang(locale)
+    table = ACTION_LABELS_EN if lang == 'en' else ACTION_LABELS_RU
+    return table.get(kind, 'Open meeting' if lang == 'en' else 'Открыть встречу')
+
+
+def notification_category_label(family: str, *, locale: str | None = None) -> str:
+    lang = _resolve_inbox_lang(locale)
+    table = CATEGORY_LABELS_EN if lang == 'en' else CATEGORY_LABELS_RU
+    return table.get(family, 'Notifications' if lang == 'en' else 'Уведомления')
+
+
+def default_meeting_title(*, locale: str | None = None) -> str:
+    return 'Meeting' if _resolve_inbox_lang(locale) == 'en' else 'Встреча'
+
+
+def localize_notification_card(
+    card: Mapping[str, Any],
+    *,
+    locale: str | None = None,
+) -> dict[str, Any]:
+    """Resolve localized title, body, action, and category labels for an inbox card."""
+    lang = _resolve_inbox_lang(locale)
+    result = dict(card)
+    kind = result.get('kind')
+    if not isinstance(kind, str) or kind not in COPY_RU:
+        raw_title = result.get('title')
+        raw_body = result.get('body')
+        kind = (
+            _RU_TITLE_TO_KIND.get(raw_title) if isinstance(raw_title, str) else None
+        ) or (
+            _RU_BODY_TO_KIND.get(raw_body) if isinstance(raw_body, str) else None
+        )
+    if isinstance(kind, str) and kind in COPY_RU:
+        title, body = notification_inbox_copy(kind, locale=locale)
+        result['title'] = title
+        result['body'] = body
+        result['action_label'] = notification_action_label(kind, locale=locale)
+    family = result.get('family')
+    if not isinstance(family, str) or family not in CATEGORY_LABELS_RU:
+        if kind == 'shared':
+            family = 'share'
+        elif kind == 'mentioned':
+            family = 'comment'
+        elif isinstance(kind, str) and kind in COPY_RU:
+            family = 'result'
+    if isinstance(family, str):
+        result['category_label'] = notification_category_label(family, locale=locale)
+    meeting_title = result.get('meeting_title')
+    if lang == 'en' and (not meeting_title or meeting_title == 'Встреча'):
+        result['meeting_title'] = 'Meeting'
+    elif lang != 'en' and not meeting_title:
+        result['meeting_title'] = 'Встреча'
+    return result
 
 
 def apply_event(row: ServerNotification, *, kind: str, source_revision: str, now: datetime) -> None:
@@ -103,7 +214,7 @@ def decode_cursor(cursor: str, *, binding: str, secret: str, now: datetime) -> t
         raise ValueError('invalid cursor') from exc
 
 
-async def authorized_card(db, row, *, tenant_scope, sessionmaker):
+async def authorized_card(db, row, *, tenant_scope, sessionmaker, locale: str | None = None):
     """Revalidate the object; an inbox row itself never grants meeting access."""
     from twobrain_rec_server.cabinet.access import (
         decide_meeting_access,
@@ -168,9 +279,11 @@ async def authorized_card(db, row, *, tenant_scope, sessionmaker):
         path = f'/shared-meetings/{meeting.id}?workspace_id={row.workspace_id}'
     if meeting.deleted_at or meeting.deletion_state not in {None, 'none'}:
         return None
-    title, body = COPY[row.kind]
+    title, body = notification_inbox_copy(row.kind, locale=locale)
     return dict(id=str(row.id), revision=row.revision, kind=row.kind, title=title, body=body,
-                meeting_title=meeting.title or 'Встреча', href=path,
+                action_label=notification_action_label(row.kind, locale=locale),
+                category_label=notification_category_label(row.family, locale=locale),
+                meeting_title=meeting.title or default_meeting_title(locale=locale), href=path,
                 requires_action=row.requires_action, unseen=row.read_revision < row.revision,
                 personal=row.family in {'share', 'comment'}, created_at=row.created_at.isoformat(),
                 updated_at=row.updated_at.isoformat(), resolved=row.resolved_at is not None)

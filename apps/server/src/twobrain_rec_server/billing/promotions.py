@@ -23,6 +23,7 @@ from twobrain_rec_server.db.models import (
     PromotionCampaign,
     PromotionRedemption,
 )
+from twobrain_rec_server.i18n import t
 
 
 class PromoError(ValueError):
@@ -74,12 +75,12 @@ _DASH_TRANSLATION = str.maketrans({char: "-" for char in "‐‑‒–—﹘﹣�
 def normalize_promo(value: str) -> str:
     """Normalize a code while rejecting Unicode confusables and whitespace."""
     if not isinstance(value, str):
-        raise PromoError("Промокод не распознан")
+        raise PromoError(t("Промокод не распознан", "Promo code not recognized"))
     normalized = unicodedata.normalize("NFKC", value).translate(_DASH_TRANSLATION).strip().upper()
     if not 3 <= len(normalized) <= 48 or not all(
         char.isascii() and (char.isalnum() or char in "-_") for char in normalized
     ):
-        raise PromoError("Промокод не распознан")
+        raise PromoError(t("Промокод не распознан", "Promo code not recognized"))
     return normalized
 
 
@@ -90,7 +91,10 @@ def promo_code_hash(value: str) -> str:
 
 def _aware(now: datetime) -> datetime:
     if now.tzinfo is None or now.utcoffset() is None:
-        raise PromoError("Промокод временно недоступен", code="promo_unavailable")
+        raise PromoError(
+            t("Промокод временно недоступен", "Promo code is temporarily unavailable"),
+            code="promo_unavailable",
+        )
     return now.astimezone(UTC)
 
 
@@ -106,18 +110,36 @@ def check_eligibility(
     """Validate scope, window and caps before an invoice is created."""
     normalized = normalize_promo(promo.code)
     if promo.plan_code != plan_code or (promo.cycle is not None and promo.cycle != cycle):
-        raise PromoError("Промокод недоступен для этого тарифа", code="promo_not_eligible")
+        raise PromoError(
+            t("Промокод недоступен для этого тарифа", "Promo code is not eligible for this plan"),
+            code="promo_not_eligible",
+        )
     if not 1 <= promo.discount_percent <= 99 or promo.max_redemptions < 1:
-        raise PromoError("Промокод имеет неверные условия", code="promo_invalid")
+        raise PromoError(
+            t("Промокод имеет неверные условия", "Promo code has invalid terms"),
+            code="promo_invalid",
+        )
     if promo.redeemed >= promo.max_redemptions or workspace_redemptions >= promo.max_per_workspace:
-        raise PromoError("Лимит промокода уже исчерпан", code="promo_exhausted")
+        raise PromoError(
+            t("Лимит промокода уже исчерпан", "Promo code redemption limit has been reached"),
+            code="promo_exhausted",
+        )
     if active_reservations >= promo.max_redemptions - promo.redeemed:
-        raise PromoError("Промокод временно занят, повторите позже", code="promo_reserved")
+        raise PromoError(
+            t("Промокод временно занят, повторите позже", "Promo code is temporarily reserved; please try again later"),
+            code="promo_reserved",
+        )
     current = _aware(now)
     if promo.starts_at is not None and current < _aware(promo.starts_at):
-        raise PromoError("Промокод еще не действует", code="promo_not_started")
+        raise PromoError(
+            t("Промокод еще не действует", "Promo code is not active yet"),
+            code="promo_not_started",
+        )
     if promo.ends_at is not None and current >= _aware(promo.ends_at):
-        raise PromoError("Срок действия промокода закончился", code="promo_expired")
+        raise PromoError(
+            t("Срок действия промокода закончился", "Promo code has expired"),
+            code="promo_expired",
+        )
     return PromoEligibility(normalized, promo_code_hash(normalized), promo.discount_percent, promo.campaign_version)
 
 
@@ -130,7 +152,10 @@ def apply_promo(
     cycle: str | None = None,
 ) -> int:
     if amount_minor <= 0 or provider_floor_minor <= 0:
-        raise PromoError("Сумма платежа недоступна", code="promo_invalid")
+        raise PromoError(
+            t("Сумма платежа недоступна", "Payment amount is unavailable"),
+            code="promo_invalid",
+        )
     # Keep the historical helper deterministic; window/cap checks belong to
     # check_eligibility where the authoritative clock and counters are known.
     if (
@@ -138,12 +163,24 @@ def apply_promo(
         or promo.redeemed >= promo.max_redemptions
         or (promo.cycle is not None and cycle is not None and promo.cycle != cycle)
     ):
-        raise PromoError("Промокод недоступен для этого тарифа", code="promo_not_eligible")
+        raise PromoError(
+            t("Промокод недоступен для этого тарифа", "Promo code is not eligible for this plan"),
+            code="promo_not_eligible",
+        )
     if not 1 <= promo.discount_percent <= 99:
-        raise PromoError("Промокод имеет неверные условия", code="promo_invalid")
+        raise PromoError(
+            t("Промокод имеет неверные условия", "Promo code has invalid terms"),
+            code="promo_invalid",
+        )
     discounted = amount_minor * (100 - promo.discount_percent) // 100
     if discounted < provider_floor_minor:
-        raise PromoError("Скидка не может примениться к минимальной сумме платежа", code="provider_floor")
+        raise PromoError(
+            t(
+                "Скидка не может примениться к минимальной сумме платежа",
+                "Discount cannot be applied below the minimum payment amount",
+            ),
+            code="provider_floor",
+        )
     return discounted
 
 
@@ -168,7 +205,10 @@ def choose_best_discount(
     invalid code from silently turning into a full-price checkout.
     """
     if amount_minor <= 0:
-        raise PromoError("Сумма платежа недоступна", code="promo_invalid")
+        raise PromoError(
+            t("Сумма платежа недоступна", "Payment amount is unavailable"),
+            code="promo_invalid",
+        )
     best: tuple[PromoCode, int] | None = None
     for index, candidate in enumerate(candidates):
         try:
@@ -199,7 +239,10 @@ def reserve_promo(
 ) -> PromoReservation:
     """Create an immutable invoice snapshot; persistence/uniqueness is DB-owned."""
     if not reservation_key.strip() or len(reservation_key) > 240:
-        raise PromoError("Идентификатор оплаты недействителен", code="promo_invalid")
+        raise PromoError(
+            t("Идентификатор оплаты недействителен", "Payment identifier is invalid"),
+            code="promo_invalid",
+        )
     payable = apply_promo(
         amount_minor=list_amount_minor,
         promo=promo,

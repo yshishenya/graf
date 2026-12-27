@@ -7,6 +7,7 @@
   };
 
   const renderMeetingDetailRecovery = (detail, kind) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     stopPlaybackRecoveryPolling();
     const playback = detail.closest("[data-cabinet-shell]")?.querySelector(".playback-bar");
     const player = playback?.querySelector("[data-playback-player]");
@@ -17,13 +18,35 @@
     const listPath = location.pathname.startsWith("/desktop/") || document.body?.dataset?.surfaceMode === "desktop_embedded"
       ? "/desktop/meetings"
       : "/meetings";
+    const backToList = tr("detail.recovery.back_to_list", "К списку встреч");
+    const unavailableCopy = [
+      tr("detail.recovery.unavailable_title", "Встреча больше недоступна"),
+      tr("detail.recovery.unavailable_desc", "Запись удалена или доступ закрыт."),
+      backToList,
+    ];
     const copy = {
-      session: ["Нужно войти снова", "Сессия завершилась.", "Войти"],
-      workspace: ["Нужно выбрать пространство", "Доступ к выбранному пространству больше не подтвержден.", "Войти и выбрать пространство"],
-      deleting: ["Удаление ожидает подтверждения", "Запрос сохранен в приложении. Состояние доступно в разделе «Удаления».", "К списку встреч"],
-      deleted: ["Запись удалена из списка", "Состояние очистки доступно в разделе «Удаления».", "К списку встреч"],
-      unavailable: ["Встреча больше недоступна", "Запись удалена или доступ закрыт.", "К списку встреч"],
-    }[kind] || ["Встреча больше недоступна", "Запись удалена или доступ закрыт.", "К списку встреч"];
+      session: [
+        tr("list.recovery.session_title", "Нужно войти снова"),
+        tr("list.recovery.session_desc", "Сессия завершилась."),
+        tr("common.sign_in", "Войти"),
+      ],
+      workspace: [
+        tr("list.recovery.workspace_title", "Нужно выбрать пространство"),
+        tr("list.recovery.workspace_desc", "Доступ к выбранному пространству больше не подтвержден."),
+        tr("list.recovery.workspace_action", "Войти и выбрать пространство"),
+      ],
+      deleting: [
+        tr("local.deletion_pending_confirm", "Удаление ожидает подтверждения"),
+        tr("detail.recovery.deleting_desc", "Запрос сохранен в приложении. Состояние доступно в разделе «Удаления»."),
+        backToList,
+      ],
+      deleted: [
+        tr("detail.recovery.deleted_title", "Запись удалена из списка"),
+        tr("list.delete_cleanup_hint", "Состояние очистки доступно в разделе «Удаления»."),
+        backToList,
+      ],
+      unavailable: unavailableCopy,
+    }[kind] || unavailableCopy;
     const recoveryTemplate = document.querySelector("[data-meeting-detail-recovery-template]");
     const recovery = recoveryTemplate?.content?.firstElementChild?.cloneNode(true);
     const state = recovery?.querySelector("[data-cabinet-state]");
@@ -64,13 +87,14 @@
   };
 
   const renderShareRequestError = (detail) => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const host = detail.querySelector("#meeting-share-host");
     if (!host) return;
     const status = document.createElement("p");
     status.className = "truth-copy meeting-share-action-error";
     status.setAttribute("role", "status");
     status.setAttribute("aria-live", "polite");
-    status.textContent = "Не удалось открыть настройки доступа. Проверьте разрешения и попробуйте еще раз.";
+    status.textContent = tr("detail.share_open_failed", "Не удалось открыть настройки доступа. Проверьте разрешения и попробуйте еще раз.");
     host.replaceChildren(status);
   };
 
@@ -168,7 +192,10 @@
     document.body.addEventListener("htmx:responseError", recoverFromHtmx);
   };
 
-  const playbackRecoveryCopy = "Не удалось обновить статус. GRAF попробует снова автоматически.";
+  const playbackRecoveryCopy = (() => {
+    const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+    return tr("detail.playback_recovery_copy", "Не удалось обновить статус. GRAF попробует снова автоматически.");
+  })();
 
   const detailPlayback = (detail) => {
     const playback = detail?.nextElementSibling;

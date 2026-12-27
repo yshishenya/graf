@@ -1,9 +1,11 @@
 import SwiftUI
+import TwoBrainRecShared
 
 @MainActor
 struct AppContentRoot: View {
     @ObservedObject private var workspaceZoomStore: WorkspaceZoomStore
     @ObservedObject private var appUpdateController: AppUpdateController
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
 
     init(
         workspaceZoomStore: WorkspaceZoomStore,
@@ -14,6 +16,7 @@ struct AppContentRoot: View {
     }
 
     var body: some View {
+        let _ = localeObserver.locale
         ContentView(
             appUpdateController: appUpdateController,
             workspaceZoom: workspaceZoomStore.preference

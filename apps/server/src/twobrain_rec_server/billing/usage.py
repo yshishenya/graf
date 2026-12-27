@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from twobrain_rec_server.billing.catalog import FREE_PROCESSING_SECONDS, classify_free_processing
 from twobrain_rec_server.db.models import FreeUsageWindow, UsageLedgerEntry, Workspace
 from twobrain_rec_server.db.models import UsageReservation as UsageReservationRow
+from twobrain_rec_server.i18n import t
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 
@@ -18,7 +19,12 @@ MOSCOW = ZoneInfo("Europe/Moscow")
 def format_duration(seconds: int) -> str:
     if seconds < 0:
         raise ValueError("duration cannot be negative")
-    return f"{seconds // 60} мин {seconds % 60} сек"
+    return t(
+        "{minutes} мин {seconds} сек",
+        "{minutes} min {seconds} sec",
+        minutes=seconds // 60,
+        seconds=seconds % 60,
+    )
 
 
 def moscow_window_for(moment: datetime) -> tuple[datetime, datetime]:

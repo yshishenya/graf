@@ -375,7 +375,12 @@ if [ -n "$UPDATE_APPCAST" ]; then
   APPCAST_MINIMUM_SYSTEM=$(xmllint --xpath "string(($ITEM_XPATH)/*[local-name()='minimumSystemVersion'])" "$UPDATE_APPCAST")
   APPCAST_HARDWARE=$(xmllint --xpath "string(($ITEM_XPATH)/*[local-name()='hardwareRequirements'])" "$UPDATE_APPCAST")
   APPCAST_PUB_DATE=$(xmllint --xpath "normalize-space(string(($ITEM_XPATH)/*[local-name()='pubDate']))" "$UPDATE_APPCAST")
-  APPCAST_RELEASE_NOTES=$(xmllint --xpath "normalize-space(string(($ITEM_XPATH)/*[local-name()='description']))" "$UPDATE_APPCAST")
+  APPCAST_RELEASE_NOTES=$(xmllint --xpath "normalize-space(string(($ITEM_XPATH)/*[local-name()='description' and (not(@*[local-name()='lang']) or @*[local-name()='lang']='ru')]))" "$UPDATE_APPCAST")
+  APPCAST_RELEASE_NOTES_EN_COUNT=$(xmllint --xpath "count(($ITEM_XPATH)/*[local-name()='description' and @*[local-name()='lang']='en'])" "$UPDATE_APPCAST")
+  if [ "$APPCAST_RELEASE_NOTES_EN_COUNT" != "0" ]; then
+    APPCAST_RELEASE_NOTES_EN=$(xmllint --xpath "normalize-space(string(($ITEM_XPATH)/*[local-name()='description' and @*[local-name()='lang']='en']))" "$UPDATE_APPCAST")
+    [ -n "$APPCAST_RELEASE_NOTES_EN" ] || fail "English appcast release notes are empty"
+  fi
   case "$APPCAST_URL" in
     https://*) ;;
     *) fail "appcast enclosure URL must use HTTPS" ;;

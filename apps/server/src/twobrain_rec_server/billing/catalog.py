@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from twobrain_rec_server.db.models.billing import BillingPlanVersion
+from twobrain_rec_server.i18n import t
 
 PlanCode = Literal["free", "trial", "personal"]
 CatalogCycle = Literal["none", "month", "year"]
@@ -24,16 +25,21 @@ ADDON_CAPACITY_BYTES = tuple(
 
 def storage_package_capacity(package_count: int) -> int:
     if type(package_count) is not int or not 0 <= package_count <= MAX_STORAGE_PACKAGES:
-        raise ValueError("Количество пакетов должно быть целым числом от 0 до 99")
+        raise ValueError(
+            t(
+                "Количество пакетов должно быть целым числом от 0 до 99",
+                "Storage package count must be an integer between 0 and 99",
+            )
+        )
     return PERSONAL_STORAGE_BYTES + package_count * STORAGE_PACKAGE_BYTES
 
 
 def storage_package_count(capacity_bytes: int) -> int:
     if type(capacity_bytes) is not int or capacity_bytes < PERSONAL_STORAGE_BYTES:
-        raise ValueError("Неверный объём хранения")
+        raise ValueError(t("Неверный объём хранения", "Invalid storage capacity"))
     count, remainder = divmod(capacity_bytes - PERSONAL_STORAGE_BYTES, STORAGE_PACKAGE_BYTES)
     if remainder or count > MAX_STORAGE_PACKAGES:
-        raise ValueError("Неверный объём хранения")
+        raise ValueError(t("Неверный объём хранения", "Invalid storage capacity"))
     return count
 
 
@@ -159,12 +165,17 @@ def plan_descriptor(code: PlanCode) -> PlanDescriptor:
     if code == "free":
         return PlanDescriptor("free", "Free", FREE_STORAGE_BYTES, "quota")
     if code == "trial":
-        return PlanDescriptor("trial", "Trial Личного", TRIAL_STORAGE_BYTES, "unlimited")
+        return PlanDescriptor(
+            "trial",
+            t("Trial Личного", "Personal Trial"),
+            TRIAL_STORAGE_BYTES,
+            "unlimited",
+        )
     if code != "personal":
         raise ValueError("unknown plan")
     return PlanDescriptor(
         "personal",
-        "Личный",
+        t("Личный", "Personal"),
         PERSONAL_STORAGE_BYTES,
         "unlimited",
         monthly_amount_minor=100_000,

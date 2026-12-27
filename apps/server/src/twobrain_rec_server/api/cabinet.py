@@ -147,6 +147,7 @@ from twobrain_rec_server.deletion.service import (
     request_meeting_deletion,
     retry_meeting_deletion,
 )
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.ingest.manual_media_upload import accept_manual_media_upload
 from twobrain_rec_server.outcomes.service import (
     load_egress_default_outcome,
@@ -593,6 +594,7 @@ async def create_cabinet_manual_media_upload_route(
         local_recording_id=upload.local_recording_id,
         temporal_client=await get_app_temporal_client(request.app),
         archive_audio=upload.archive_audio,
+        requested_language=upload.language,
     )
     await commit_if_available(db)
     return ManualMediaUploadResponse(
@@ -694,7 +696,7 @@ async def get_shared_meeting_summary_route(
     return PublicShareSummaryResponse.model_validate(
         narrow_summary_projection(
             protocol=outcome_set.protocol_json if outcome_set else None,
-            meeting_label=meeting.title or "Встреча",
+            meeting_label=meeting.title or t("Встреча", "Meeting"),
             occurred_at=meeting.started_at or meeting.created_at,
             duration_seconds=meeting.duration_seconds,
             summary_sections=[
@@ -1131,7 +1133,7 @@ async def rotate_meeting_share_link_route(
     await db.commit()
     _mark_share_secret_response(response)
     return ShareGrantResponse(
-        grant=grant_view(grant, display_name="Ссылка"),
+        grant=grant_view(grant, display_name=t("Ссылка", "Link")),
         share_url=(
             (f"/api/v1/cabinet/public-shares/{raw_token}?workspace_id={db.info.get('share_owner_workspace', tenant_scope.workspace_id)}")
             if grant.audience_type == "link"
@@ -1381,7 +1383,7 @@ async def resolve_login_required_share_link_route(
             ).all()
         projection = narrow_summary_projection(
             protocol=outcome_set.protocol_json if outcome_set else None,
-            meeting_label=meeting.title or "Встреча",
+            meeting_label=meeting.title or t("Встреча", "Meeting"),
             occurred_at=meeting.started_at or meeting.created_at,
             duration_seconds=meeting.duration_seconds,
             summary_sections=[
@@ -1459,7 +1461,7 @@ async def resolve_public_meeting_share_route(
         ).all()
     projection = narrow_summary_projection(
         protocol=outcome_set.protocol_json if outcome_set else None,
-        meeting_label=meeting.title or "Встреча",
+        meeting_label=meeting.title or t("Встреча", "Meeting"),
         occurred_at=meeting.started_at or meeting.created_at,
         duration_seconds=meeting.duration_seconds,
         summary_sections=[{"category": item.category, "text": item.text or ""} for item in items],
@@ -1577,7 +1579,7 @@ async def accept_meeting_share_invitation_route(
             ).all()
         projection = narrow_summary_projection(
             protocol=outcome_set.protocol_json if outcome_set else None,
-            meeting_label=meeting.title or "Встреча",
+            meeting_label=meeting.title or t("Встреча", "Meeting"),
             occurred_at=meeting.started_at or meeting.created_at,
             duration_seconds=meeting.duration_seconds,
             summary_sections=[
@@ -2610,7 +2612,11 @@ async def continue_public_meeting(request: Request, share_token: str,
     from twobrain_rec_server.cabinet.summary_sharing import encryption_key, seal
     await resolve_public_share(db, settings=request.app.state.settings, workspace_id=workspace_id, token=share_token)
     if position_ms is not None and tab != "recording":
-        raise ProblemDetail(status=422, code="invalid_share_position", title="Некорректная позиция записи")
+        raise ProblemDetail(
+            status=422,
+            code="invalid_share_position",
+            title=t("Некорректная позиция записи", "Invalid playback position"),
+        )
     query = {"workspace_id":str(workspace_id)}
     if media_version:
         query["media_version"] = media_version

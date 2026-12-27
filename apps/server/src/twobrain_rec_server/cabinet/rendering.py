@@ -77,11 +77,19 @@ from twobrain_rec_server.cabinet.user_time import (
     user_time_element,
 )
 from twobrain_rec_server.deletion.report import BOUNDED_DELETE_COPY
+from twobrain_rec_server.domain.languages import (
+    current_ui_lang,
+    current_ui_locale,
+    protocol_display_lang,
+)
 from twobrain_rec_server.domain.media_filenames import MANUAL_MEDIA_UPLOAD_ACCEPT
+from twobrain_rec_server.i18n import t, t_plural
 from twobrain_rec_server.outcomes.models import PROTOCOL_ABOUT_GENERATOR_VERSION
 from twobrain_rec_server.outcomes.templates import (
     BUILT_IN_BY_KEY,
     BUILT_IN_TEMPLATES,
+    localized_template_name,
+    localized_template_purpose,
 )
 
 MEETING_LIST_PAGE_SIZE = 50
@@ -121,12 +129,16 @@ def manual_upload_limits_from_settings(settings: object) -> ManualUploadLimits:
 def format_decimal_bytes(value: int) -> str:
     """Размер в байтах, КБ, МБ, ГБ, ТБ по основанию 1000, как в остальном кабинете."""
     amount = float(max(0, value))
-    unit = "байт"
-    for unit in ("байт", "КБ", "МБ", "ГБ", "ТБ"):
-        if round(amount, 2) < 1000 or unit == "ТБ":
+    is_en = current_ui_lang() == "en"
+    units = ("B", "KB", "MB", "GB", "TB") if is_en else ("байт", "КБ", "МБ", "ГБ", "ТБ")
+    unit = units[0]
+    for unit in units:
+        if round(amount, 2) < 1000 or unit == units[-1]:
             break
         amount /= 1000
-    label = f"{amount:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+    label = f"{amount:.2f}".rstrip("0").rstrip(".")
+    if not is_en:
+        label = label.replace(".", ",")
     return f"{label} {unit}"
 
 
@@ -227,6 +239,93 @@ _PROVIDER_UNLINK_OUTCOMES = {
 }
 
 
+_PROVIDER_LINK_OUTCOMES_EN = {
+    "callback_verified": {
+        "title": "Sign-in verified",
+        "detail": "The provider confirmed your sign-in. Complete connecting this method in GRAF.",
+        "kind": "success",
+    },
+    "confirmed": {
+        "title": "Sign-in method connected",
+        "detail": "This sign-in method has been connected to your current account.",
+        "kind": "success",
+    },
+    "provider_link_denied": {
+        "title": "Connection declined",
+        "detail": "The provider did not approve the connection. Your account was not changed.",
+        "kind": "error",
+    },
+    "provider_link_invalid": {
+        "title": "Invalid link",
+        "detail": "Start connecting again: the previous link is no longer valid.",
+        "kind": "error",
+    },
+    "provider_link_expired": {
+        "title": "Connection expired",
+        "detail": "Your account was not changed. Please start connecting again.",
+        "kind": "error",
+    },
+    "provider_link_reused": {
+        "title": "Verification already used",
+        "detail": "For security, this confirmation cannot be reused. Please start connecting again.",
+        "kind": "error",
+    },
+    "provider_link_unavailable": {
+        "title": "Connection temporarily unavailable",
+        "detail": "Your account was not changed. Choose another sign-in method or try again later.",
+        "kind": "error",
+    },
+    "provider_link_conflict": {
+        "title": "Check your accounts",
+        "detail": "This sign-in method is already linked to another account.",
+        "kind": "error",
+    },
+    "merge_blocked": {
+        "title": "Connection paused",
+        "detail": "These accounts require a separate step before linking. No data was changed.",
+        "kind": "error",
+    },
+    "merge_cancelled": {
+        "title": "Accounts kept separate",
+        "detail": "Your accounts remain separate. This sign-in method was not linked to your current account.",
+        "kind": "success",
+    },
+    "reauth_required": {
+        "title": "Sign in again",
+        "detail": "Sign in again, then retry connecting this method. Your account was not changed.",
+        "kind": "error",
+    },
+}
+
+_PROVIDER_UNLINK_OUTCOMES_EN = {
+    "success": {
+        "title": "Sign-in method disconnected",
+        "detail": "Your other verified sign-in methods remain connected.",
+        "kind": "success",
+    },
+    "reauth_required": {
+        "title": "Sign in again",
+        "detail": "Sign in again, then retry disconnecting. Your sign-in methods were not changed.",
+        "kind": "error",
+    },
+    "recovery_path_required": {
+        "title": "Connect another sign-in method first",
+        "detail": "This method cannot be disconnected until you have another verified recovery method.",
+        "kind": "error",
+    },
+    "not_found": {
+        "title": "Sign-in method no longer available",
+        "detail": "Refresh the page: this sign-in method may already be disconnected.",
+        "kind": "error",
+    },
+    "unavailable": {
+        "title": "Could not disconnect sign-in method",
+        "detail": "No changes were made. Please try again later.",
+        "kind": "error",
+    },
+}
+
+
 def _provider_link_outcome(result: str | None) -> dict[str, str] | None:
     aliases = {
         "verified": "callback_verified",
@@ -236,16 +335,27 @@ def _provider_link_outcome(result: str | None) -> dict[str, str] | None:
         "reused": "provider_link_reused",
         "unavailable": "provider_link_unavailable",
     }
-    return _PROVIDER_LINK_OUTCOMES.get(aliases.get(result or "", result or ""))
+    key = aliases.get(result or "", result or "")
+    outcomes = _PROVIDER_LINK_OUTCOMES_EN if current_ui_lang() == "en" else _PROVIDER_LINK_OUTCOMES
+    return outcomes.get(key)
 
 
-def _count_label(value: int, one: str, few: str, many: str) -> str:
+def _provider_unlink_outcome(result: str | None) -> dict[str, str] | None:
+    outcomes = _PROVIDER_UNLINK_OUTCOMES_EN if current_ui_lang() == "en" else _PROVIDER_UNLINK_OUTCOMES
+    return outcomes.get(result or "")
+
+
+def _count_label(value: int, one: str, few: str, many: str, en_one: str | None = None, en_other: str | None = None) -> str:
+    if current_ui_lang() == "en" and en_one is not None and en_other is not None:
+        return f"{value} {t_plural(value, one, few, many, en_one, en_other)}"
     return f"{value} {cabinet_view_models._russian_count_word(value, one, few, many)}"
 
 
 def _account_merge_provider_labels(provider_ids: tuple[str, ...]) -> tuple[str, ...]:
     labels = (
-        cabinet_view_models.PROVIDER_LINK_LABELS.get(provider_id, "Способ входа")
+        cabinet_view_models.provider_link_label(
+            provider_id, fallback=t("Способ входа", "Sign-in method")
+        )
         for provider_id in provider_ids
     )
     return tuple(dict.fromkeys(labels))
@@ -254,7 +364,9 @@ def _account_merge_provider_labels(provider_ids: tuple[str, ...]) -> tuple[str, 
 def account_merge_provider_label(provider_id: str | None) -> str:
     if provider_id in {"email", "email_link", "email_magic_link"}:
         return "Email"
-    return cabinet_view_models.PROVIDER_LINK_LABELS.get(provider_id or "", "способ входа")
+    return cabinet_view_models.provider_link_label(
+        provider_id, fallback=t("способ входа", "sign-in method")
+    )
 
 
 def account_merge_presentation(preview: MergePreview | None) -> AccountMergePresentation | None:
@@ -266,29 +378,40 @@ def account_merge_presentation(preview: MergePreview | None) -> AccountMergePres
         dict.fromkeys((*current_provider_labels, *other_provider_labels))
     )
     counts = preview.counts
-    workspace_summary = (
+    workspace_summary = t(
         "Одно личное пространство. Корпоративные пространства останутся доступными "
-        "по приглашению или участию."
+        "по приглашению или участию.",
+        "One personal workspace. Organization workspaces remain accessible "
+        "by invitation or membership.",
     )
     preserved_counts = tuple(
-        _count_label(int(value), one, few, many)
-        for value, one, few, many in (
-            (counts.meetings, "встреча", "встречи", "встреч"),
-            (counts.recordings, "запись", "записи", "записей"),
-            (counts.artifacts, "файл", "файла", "файлов"),
+        _count_label(int(value), one, few, many, en_one, en_other)
+        for value, one, few, many, en_one, en_other in (
+            (counts.meetings, "встреча", "встречи", "встреч", "meeting", "meetings"),
+            (counts.recordings, "запись", "записи", "записей", "recording", "recordings"),
+            (counts.artifacts, "файл", "файла", "файлов", "file", "files"),
             (
                 counts.processing,
                 "результат обработки",
                 "результата обработки",
                 "результатов обработки",
+                "processing result",
+                "processing results",
             ),
         )
         if value
     )
     data_summary = (
-        f"Сохранятся: {', '.join(preserved_counts)}."
+        t(
+            "Сохранятся: {items}.",
+            "Will be preserved: {items}.",
+            items=", ".join(preserved_counts),
+        )
         if preserved_counts
-        else "Во втором профиле нет встреч, записей и файлов."
+        else t(
+            "Во втором профиле нет встреч, записей и файлов.",
+            "The other account has no meetings, recordings, or files.",
+        )
     )
     return AccountMergePresentation(
         current_provider_labels=current_provider_labels,
@@ -318,7 +441,7 @@ def render_meeting_list_page(
     sort_value = cabinet_view_models.normalize_meeting_list_sort(response.filters.sort)
     active_filter_count = int(bool(response.filters.status)) + int(bool(response.filters.access))
     return _page_shell(
-        "Мои встречи",
+        t("Мои встречи", "My meetings"),
         embedded=embedded,
         csrf_token=csrf_token,
         product_analytics_provider=product_analytics_provider,
@@ -348,14 +471,18 @@ def render_meeting_list_page(
             ),
             source="meeting_list.manual_upload",
         ),
-        sort_label=cabinet_view_models.SORT_LABELS[sort_value],
+        sort_label=cabinet_view_models.sort_label(sort_value),
         query_value=query_value,
         status_value=response.filters.status or "",
         access_value=response.filters.access or "",
         sort_value=sort_value,
         filters_active=bool(query_value or active_filter_count),
         active_filter_count=active_filter_count,
-        filter_label=(f"Фильтры: {active_filter_count}" if active_filter_count else "Фильтры"),
+        filter_label=(
+            t("Фильтры: {count}", "Filters: {count}", count=active_filter_count)
+            if active_filter_count
+            else t("Фильтры", "Filters")
+        ),
         upcoming_content=trusted_component_html(
             _render_home_upcoming(
                 response,
@@ -377,7 +504,7 @@ def render_shared_with_me_page(
     profile=None,
 ) -> str:
     return _page_shell(
-        "Поделились со мной",
+        t("Поделились со мной", "Shared with me"),
         embedded=embedded,
         csrf_token=csrf_token,
         product_analytics_provider=product_analytics_provider,
@@ -396,7 +523,7 @@ def render_meeting_unavailable_page(
     profile=None,
 ) -> str:
     return _page_shell(
-        "Встреча больше недоступна",
+        t("Встреча больше недоступна", "Meeting is no longer available"),
         embedded=embedded,
         csrf_token=csrf_token,
         product_analytics_provider=product_analytics_provider,
@@ -408,7 +535,7 @@ def render_meeting_unavailable_page(
 
 def render_shared_summary_unavailable_page(*, temporary: bool = False) -> str:
     return _page_shell(
-        "Итоги недоступны", embedded=False,
+        t("Итоги недоступны", "AI Notes unavailable"), embedded=False,
         content_template="cabinet/pages/shared_summary_unavailable_content.html",
         temporary=temporary,
     )
@@ -416,7 +543,7 @@ def render_shared_summary_unavailable_page(*, temporary: bool = False) -> str:
 
 def render_share_invitation_unavailable_page() -> str:
     return _page_shell(
-        "Приглашение недоступно",
+        t("Приглашение недоступно", "Invitation unavailable"),
         embedded=False,
         content_template="cabinet/pages/share_invitation_content.html",
         invitation_available=False,
@@ -448,7 +575,7 @@ def render_share_invitation_accept_page(
     current_share_path: str | None = None,
 ) -> str:
     return _page_shell(
-        "Приглашение на встречу",
+        t("Приглашение на встречу", "Meeting invitation"),
         embedded=False,
         csrf_token=csrf_token,
         content_template="cabinet/pages/share_invitation_content.html",
@@ -490,7 +617,7 @@ def render_summary_sharing_form(*, meeting_id, csrf_token, template_key, share_w
     if share_workspace_id is not None:
         action += f"?workspace_id={share_workspace_id}"
     return _page_shell(
-        "Поделиться встречей", embedded=False, csrf_token=csrf_token,
+        t("Поделиться встречей", "Share meeting"), embedded=False, csrf_token=csrf_token,
         content_template="cabinet/pages/summary_sharing_form_content.html",
         meeting_id=meeting_id, template_key=template_key, form_action=action,
         link=link, batch=batch, error=error, idempotency_key=idempotency_key or str(uuid4()),
@@ -532,7 +659,7 @@ def render_shared_meeting_summary_page(
         else None
     )
     return _page_shell(
-        "Итоги встречи",
+        t("Итоги встречи", "AI Notes"),
         embedded=embedded,
         csrf_token=csrf_token,
         page_template="cabinet/pages/shell.html" if authenticated else "cabinet/pages/public_summary_shell.html",
@@ -573,11 +700,27 @@ SUMMARY_SECTION_LABELS = {
     "evidence": "Подтверждения",
 }
 
+SUMMARY_SECTION_LABELS_EN = {
+    "summary": "Summary",
+    "action_items": "Action Items",
+    "decisions": "Decisions",
+    "key_points": "Key points",
+    "followups": "Follow-ups",
+    "risks": "Risks",
+    "questions": "Questions",
+    "evidence": "Evidence",
+}
+
+
+def _summary_section_labels() -> dict[str, str]:
+    return SUMMARY_SECTION_LABELS_EN if current_ui_lang() == "en" else SUMMARY_SECTION_LABELS
+
 
 def _localized_shared_summary_sections(
     rows: list[dict[str, object]],
 ) -> list[dict[str, object]]:
-    grouped: dict[str, list[dict[str, str]]] = {key: [] for key in SUMMARY_SECTION_LABELS}
+    labels = _summary_section_labels()
+    grouped: dict[str, list[dict[str, str]]] = {key: [] for key in labels}
     for row in rows[:100]:
         category = str(row.get("category") or "")
         text = str(row.get("text") or "").strip()
@@ -593,7 +736,7 @@ def _localized_shared_summary_sections(
         )
     return [
         {"label": label, "items": grouped[category]}
-        for category, label in SUMMARY_SECTION_LABELS.items()
+        for category, label in labels.items()
         if grouped[category]
     ]
 
@@ -627,15 +770,27 @@ def render_settings_page(
     account_path = "/desktop/settings/account" if embedded else "/settings/account"
     billing_query = "?" + urlencode({"next": billing_return_path}) if billing_return_path else ""
     offer_result_copy = {
-        "accepted": "Рабочее пространство добавлено. Текущее пространство не изменилось.",
-        "rejected": "Приглашение отклонено. Текущее пространство не изменилось.",
-        "unavailable": "Приглашение больше недоступно. Текущее пространство не изменилось.",
+        "accepted": t(
+            "Рабочее пространство добавлено. Текущее пространство не изменилось.",
+            "Workspace added. Your active workspace has not changed.",
+        ),
+        "rejected": t(
+            "Приглашение отклонено. Текущее пространство не изменилось.",
+            "Invitation declined. Your active workspace has not changed.",
+        ),
+        "unavailable": t(
+            "Приглашение больше недоступно. Текущее пространство не изменилось.",
+            "Invitation is no longer available. Your active workspace has not changed.",
+        ),
     }.get(workspace_offer_result)
     switch_result_copy = {
-        "activated": "Текущее пространство изменено. Новые встречи сохранятся здесь.",
+        "activated": t(
+            "Текущее пространство изменено. Новые встречи сохранятся здесь.",
+            "Active workspace changed. New meetings will be saved here.",
+        ),
     }.get(workspace_switch_result)
     provider_link_outcome = _provider_link_outcome(provider_link_result)
-    provider_unlink_outcome = _PROVIDER_UNLINK_OUTCOMES.get(provider_unlink_result or "")
+    provider_unlink_outcome = _provider_unlink_outcome(provider_unlink_result)
     requires_account_reauth = "reauth_required" in (
         provider_link_result,
         provider_unlink_result,
@@ -648,25 +803,55 @@ def render_settings_page(
     if provider_unlink_result == "reauth_required":
         provider_unlink_outcome = {**provider_unlink_outcome, "kind": "warning"}
     device_revoke_result_copy = {
-        "revoked": "Устройство отозвано. Его активные сессии больше не действуют.",
-        "others_revoked": "Доступ на остальных устройствах завершен. Текущее устройство остается активным.",
-        "reauth_required": "Для этого действия войдите через подтвержденную веб-сессию и повторите попытку.",
-        "failed": "Не удалось отозвать устройство. Попробуйте еще раз.",
+        "revoked": t(
+            "Устройство отозвано. Его активные сессии больше не действуют.",
+            "Device revoked. Its active sessions are no longer valid.",
+        ),
+        "others_revoked": t(
+            "Доступ на остальных устройствах завершен. Текущее устройство остается активным.",
+            "Access on other devices has been revoked. This device remains active.",
+        ),
+        "reauth_required": t(
+            "Для этого действия войдите через подтвержденную веб-сессию и повторите попытку.",
+            "Sign in through a verified web session and try again.",
+        ),
+        "failed": t(
+            "Не удалось отозвать устройство. Попробуйте еще раз.",
+            "Could not revoke this device. Please try again.",
+        ),
     }.get(device_revoke_result)
     other_account_result = " ".join(
         message
         for message in (
             device_revoke_result_copy,
             {
-                "revoked": "В том приложении или браузере потребуется войти снова. Здесь вы остались в аккаунте.",
-                "failed": "Не удалось завершить вход. Попробуйте еще раз.",
-                "others_revoked": "Другие входы в этом рабочем пространстве завершены. Здесь вы остались в аккаунте.",
-                "reauth_required": "Чтобы управлять входами, войдите в GRAF снова и повторите попытку.",
+                "revoked": t(
+                    "В том приложении или браузере потребуется войти снова. Здесь вы остались в аккаунте.",
+                    "That app or browser will need to sign in again. You remain signed in here.",
+                ),
+                "failed": t(
+                    "Не удалось завершить вход. Попробуйте еще раз.",
+                    "Could not end this session. Please try again.",
+                ),
+                "others_revoked": t(
+                    "Другие входы в этом рабочем пространстве завершены. Здесь вы остались в аккаунте.",
+                    "Other sessions in this workspace have been signed out. You remain signed in here.",
+                ),
+                "reauth_required": t(
+                    "Чтобы управлять входами, войдите в GRAF снова и повторите попытку.",
+                    "Sign in to GRAF again to manage sessions.",
+                ),
             }.get(session_result),
             {
-                "scheduled": "Закрытие аккаунта запланировано. До даты отмены доступ и данные сохраняются, будущие списания отключены.",
-                "canceled": "Закрытие аккаунта отменено.",
-                "reauth_required": "Для закрытия аккаунта войдите через подтвержденную веб-сессию и повторите попытку.",
+                "scheduled": t(
+                    "Закрытие аккаунта запланировано. До даты отмены доступ и данные сохраняются, будущие списания отключены.",
+                    "Account closure scheduled. Access and data remain available until the scheduled date, and future renewals are turned off.",
+                ),
+                "canceled": t("Закрытие аккаунта отменено.", "Account closure canceled."),
+                "reauth_required": t(
+                    "Для закрытия аккаунта войдите через подтвержденную веб-сессию и повторите попытку.",
+                    "Sign in through a verified web session to close your account.",
+                ),
             }.get(account_close_result),
         )
         if message
@@ -684,9 +869,9 @@ def render_settings_page(
         (
             {
                 "title": {
-                    "error": "Не удалось изменить настройки",
-                    "warning": "Нужно войти снова",
-                    "success": "Настройки обновлены",
+                    "error": t("Не удалось изменить настройки", "Could not update settings"),
+                    "warning": t("Нужно войти снова", "Sign in again"),
+                    "success": t("Настройки обновлены", "Settings updated"),
                 }[other_account_kind],
                 "detail": other_account_result,
                 "kind": other_account_kind,
@@ -708,11 +893,11 @@ def render_settings_page(
         "notifications": "cabinet/pages/settings_notifications_content.html",
     }
     titles = {
-        "recording": "Запись встреч",
-        "summaries": "Итоги",
-        "workspace": "Пространства",
-        "account": "Аккаунт и безопасность",
-        "notifications": "Уведомления",
+        "recording": t("Запись встреч", "Meeting recording"),
+        "summaries": t("Итоги", "AI Notes"),
+        "workspace": t("Пространства", "Workspaces"),
+        "account": t("Аккаунт и безопасность", "Account & security"),
+        "notifications": t("Уведомления", "Notifications"),
     }
     resolved_category = category if category in content_templates else "account"
     settings_context = {
@@ -742,14 +927,25 @@ def render_settings_page(
         "billing_return_path": billing_return_path,
         "account_email_start_action": account_path + "/email-link/start" + billing_query,
         "notification_result": {
-            "saved": "Настройки уведомлений сохранены.",
-            "conflict": "Настройки изменились. Ваш выбор сохранен в форме. Загрузите актуальные настройки перед повторным сохранением.",
-            "invalid": "Не удалось сохранить настройки: некорректное значение. Проверьте форму и попробуйте еще раз.",
+            "saved": t("Настройки уведомлений сохранены.", "Notification settings saved."),
+            "conflict": t(
+                "Настройки изменились. Ваш выбор сохранен в форме. Загрузите актуальные настройки перед повторным сохранением.",
+                "Settings changed elsewhere. Your choices are kept in the form — reload the latest settings before saving again.",
+            ),
+            "invalid": t(
+                "Не удалось сохранить настройки: некорректное значение. Проверьте форму и попробуйте еще раз.",
+                "Could not save settings: invalid value. Check the form and try again.",
+            ),
         }.get(
             notification_result
         ),
-        "profile_result": {"saved": "Профиль сохранен."}.get(profile_result),
-        "preferences_result": {"saved": "Настройки языка, часового пояса и темы сохранены."}.get(
+        "profile_result": {"saved": t("Профиль сохранен.", "Profile saved.")}.get(profile_result),
+        "preferences_result": {
+            "saved": t(
+                "Настройки языка, часового пояса и темы сохранены.",
+                "Language, time zone, and theme settings saved.",
+            )
+        }.get(
             preferences_result
         ),
         "notification_preferences": notification_preferences or NotificationPreferences(),
@@ -778,7 +974,7 @@ def render_provider_link_settings_page(
 ) -> str:
     base_path = "/desktop/settings/provider-links" if embedded else "/settings/provider-links"
     return _page_shell(
-        "Способ входа",
+        t("Способ входа", "Sign-in method"),
         embedded=embedded,
         active_nav="settings",
         settings_active="account",
@@ -821,11 +1017,16 @@ def render_account_merge_page(
     provider_sentence_label = {
         "Email": "Email",
         "способ входа": "Этот способ входа",
+        "sign-in method": "This sign-in method",
     }.get(provider_label, provider_label)
     restart_provider = provider_id if provider_id in {"yandex", "vk"} else None
     restart_requires_email = provider_id in {"email", "email_link", "email_magic_link"}
     return _page_shell(
-        f"Подключить {provider_label} к текущему профилю",
+        t(
+            "Подключить {provider} к текущему профилю",
+            "Connect {provider} to your current account",
+            provider=provider_label,
+        ),
         embedded=embedded,
         active_nav="settings",
         settings_active="account",
@@ -841,7 +1042,7 @@ def render_account_merge_page(
         billing_return_path=billing_return_path,
         provider_label=provider_label,
         provider_sentence_label=provider_sentence_label,
-        connect_action_label=f"Подключить {provider_label}",
+        connect_action_label=t("Подключить {provider}", "Connect {provider}", provider=provider_label),
         restart_action=(
             f"{'/desktop' if embedded else ''}/settings/provider-links/{restart_provider}/start"
             if restart_provider is not None
@@ -850,9 +1051,9 @@ def render_account_merge_page(
             else None
         ),
         restart_label=(
-            "Получить новый код"
+            t("Получить новый код", "Get a new code")
             if restart_requires_email
-            else f"Подключить {provider_label} заново"
+            else t("Подключить {provider} заново", "Connect {provider} again", provider=provider_label)
         ),
         restart_requires_email=restart_requires_email,
         reauth_action="/logout",
@@ -1036,7 +1237,13 @@ def _render_meeting_list_more(
     if limit >= MEETING_LIST_MAX_LIMIT:
         return (
             '<p class="meeting-list-more muted" data-meeting-list-more>'
-            "Показаны не все встречи. Уточните поиск или фильтры, чтобы найти остальные.</p>"
+            + escape(
+                t(
+                    "Показаны не все встречи. Уточните поиск или фильтры, чтобы найти остальные.",
+                    "Not all meetings are shown. Refine your search or filters to find the rest.",
+                )
+            )
+            + "</p>"
         )
     next_limit = min(max(limit, MEETING_LIST_PAGE_SIZE) + MEETING_LIST_PAGE_SIZE, MEETING_LIST_MAX_LIMIT)
     href = escape(_meeting_list_more_url(embedded=embedded, poll_url=poll_url, next_limit=next_limit))
@@ -1044,7 +1251,7 @@ def _render_meeting_list_more(
     return (
         '<p class="meeting-list-more" data-meeting-list-more>'
         '<span class="meeting-list-more__skeleton" aria-hidden="true"><span></span><span></span><span></span></span>'
-        f'<a class="button" data-meeting-list-more-link href="{href}">Показать еще</a></p>'
+        f'<a class="button" data-meeting-list-more-link href="{href}">{escape(t("Показать еще", "Show more"))}</a></p>'
     )
 
 
@@ -1063,16 +1270,29 @@ def _mark_first_new_meeting_row(rows: list[str], *, limit: int) -> list[str]:
 def _render_meeting_list_empty(*, embedded: bool) -> str:
     upload_button = (
         '<button class="button primary" type="button" data-manual-upload-open>'
-        f'{render_icon("upload")}<span>Загрузить запись</span></button>'
+        f'{render_icon("upload")}<span>{escape(t("Загрузить запись", "Upload recording"))}</span></button>'
     )
     if embedded:
-        copy = "Начните запись в приложении или загрузите готовую запись."
+        copy = escape(
+            t(
+                "Начните запись в приложении или загрузите готовую запись.",
+                "Start recording in the app or upload an existing recording.",
+            )
+        )
         actions = upload_button
     else:
-        copy = "Загрузите готовую запись. Записывать встречи можно в приложении GRAF."
-        actions = upload_button + '<a class="button" href="/download">Скачать приложение</a>'
+        copy = escape(
+            t(
+                "Загрузите готовую запись. Записывать встречи можно в приложении GRAF.",
+                "Upload an existing recording. You can record live meetings in the GRAF desktop app.",
+            )
+        )
+        actions = (
+            upload_button
+            + f'<a class="button" href="/download">{escape(t("Скачать приложение", "Download app"))}</a>'
+        )
     return (
-        '<div class="empty-state"><strong>Пока нет встреч</strong>'
+        f'<div class="empty-state"><strong>{escape(t("Пока нет встреч", "No meetings yet"))}</strong>'
         f"<span>{copy}</span>"
         f'<span class="empty-state__actions">{actions}</span></div>'
     )
@@ -1106,13 +1326,14 @@ def _render_meeting_list_region(
         limit=limit,
     )
     rows = "\n".join(row_markup)
+    meetings_aria = escape(t("Встречи", "Meetings"))
     if rows:
-        list_content = f'<ol class="meeting-list" role="list" aria-label="Встречи">{rows}</ol>'
+        list_content = f'<ol class="meeting-list" role="list" aria-label="{meetings_aria}">{rows}</ol>'
     else:
         if has_refinement:
             list_content = (
-                '<div class="empty-state"><strong>Ничего не найдено</strong>'
-                "<span>Измените запрос или сбросьте фильтры.</span></div>"
+                f'<div class="empty-state"><strong>{escape(t("Ничего не найдено", "No meetings found"))}</strong>'
+                f'<span>{escape(t("Измените запрос или сбросьте фильтры.", "Try a different query or reset filters."))}</span></div>'
             )
         else:
             list_content = _render_meeting_list_empty(embedded=embedded)
@@ -1123,26 +1344,26 @@ def _render_meeting_list_region(
         response, poll_url=poll_url, poll_empty=embedded, poll_step=poll_step
     )
     result_count_copy = (
-        f"Найдено: больше {len(response.items)}"
+        t("Найдено: больше {count}", "Found: more than {count}", count=len(response.items))
         if response._has_more
-        else f"Найдено: {len(response.items)}"
+        else t("Найдено: {count}", "Found: {count}", count=len(response.items))
     )
     result_count = (
-        f'<div class="meeting-result-count" data-meeting-result-count>{result_count_copy}</div>'
+        f'<div class="meeting-result-count" data-meeting-result-count>{escape(result_count_copy)}</div>'
         if has_refinement
         else ""
     )
     result_complete = "false" if response._has_more else "true"
     content = f"""
       <div class="list-loading-state" data-list-loading-state role="status" aria-live="polite" hidden>
-        <span>Загружаем встречи…</span>
+        <span>{escape(t("Загружаем встречи…", "Loading meetings…"))}</span>
         <div class="list-loading-skeleton" aria-hidden="true">
           <span></span><span></span><span></span>
         </div>
       </div>
       <div data-list-current-content data-meeting-result-complete="{result_complete}">
         {result_count}
-        <section class="list-card cabinet-card" aria-label="Встречи" data-meeting-list{poll_attrs}>
+        <section class="list-card cabinet-card" aria-label="{meetings_aria}" data-meeting-list{poll_attrs}>
           {list_content}
         </section>
         {more_content}
@@ -1164,10 +1385,16 @@ def _render_manual_upload_fragment(
     limits = upload_limits or ManualUploadLimits()
     limit_parts = []
     if limits.max_bytes:
-        limit_parts.append(f"размер до {format_decimal_bytes(limits.max_bytes)}")
+        limit_parts.append(
+            t("размер до {size}", "up to {size}", size=format_decimal_bytes(limits.max_bytes))
+        )
     if limits.max_duration_seconds:
         limit_parts.append(
-            f"длительность до {cabinet_view_models.format_duration(limits.max_duration_seconds)}"
+            t(
+                "длительность до {duration}",
+                "up to {duration}",
+                duration=cabinet_view_models.format_duration(limits.max_duration_seconds),
+            )
         )
     return render_template(
         "cabinet/fragments/manual_upload.html",
@@ -1340,7 +1567,14 @@ def _render_meeting_detail_content(
     )
     if "source_result_id" in parse_qs(urlsplit(poll_url or "").query):
         transcript = trusted_component_html(
-            '<div class="muted" role="status">Показана сохраненная редакция расшифровки из ссылки на источник.</div>'
+            '<div class="muted" role="status">'
+            + escape(
+                t(
+                    "Показана сохраненная редакция расшифровки из ссылки на источник.",
+                    "Showing the saved transcript version referenced by this source link.",
+                )
+            )
+            + "</div>"
             + str(transcript), source="meeting_detail.transcript",
         )
     if not review.transcript.available:
@@ -1440,7 +1674,7 @@ def _render_meeting_detail_content(
         title_edit=title_edit or {},
         title_csrf_token=csrf_token or "",
         meeting_date=(
-            "Загружено "
+            t("Загружено ", "Uploaded ")
             if review.meeting.started_at is None
             and review.meeting.source == "manual_upload"
             and review.meeting.uploaded_at is not None
@@ -1500,7 +1734,11 @@ def _render_meeting_detail_content(
         content_export_available=content_export_available,
         no_script_downloads=[
             {
-                "label": "Скачать расшифровку" if artifact.artifact_class == "transcript" else "Скачать итоги",
+                "label": (
+                    t("Скачать расшифровку", "Download transcript")
+                    if artifact.artifact_class == "transcript"
+                    else t("Скачать итоги", "Download AI Notes")
+                ),
                 "href": (
                     f"{shared_api_root}/downloads/{artifact.artifact_class}{shared_query}"
                     if shared_workspace_id is not None
@@ -1518,7 +1756,7 @@ def _render_meeting_detail_content(
         meeting_id=review.meeting.meeting_id,
         summary_lifecycle=summary_lifecycle,
         summary_source_stale=summary_source_stale,
-        summary_section_labels=SUMMARY_SECTION_LABELS,
+        summary_section_labels=_summary_section_labels(),
         summary_controls_available=bool(
             review.access is not None
             and review.access.state == "owner"
@@ -1532,9 +1770,9 @@ def _render_meeting_detail_content(
         ),
         current_summary_format_id=str(review.template.template_id or ""),
         current_summary_format=(
-            current_summary_format.name
+            localized_template_name(current_summary_format)
             if current_summary_format is not None
-            else ("Авто" if review.template.label == "Template" else review.template.label)
+            else (t("Авто", "Auto") if review.template.label == "Template" else review.template.label)
         ),
         current_outcome_set_id=(
             str(review.template.outcome_set_id or "")
@@ -1722,7 +1960,8 @@ def _render_meeting_workspace_actions(
         ""
         if share_available
         else '<span class="sr-only" id="meeting-share-disabled-reason">'
-        "Поделиться пока недоступно по политике встречи</span>"
+        + escape(t("Поделиться пока недоступно по политике встречи", "Sharing is currently unavailable under meeting policy"))
+        + "</span>"
     )
     share_url = f"{_base_path(embedded)}/{review.meeting.meeting_id}/share"
     if shared_workspace_id is not None:
@@ -1732,7 +1971,11 @@ def _render_meeting_workspace_actions(
     if shared_workspace_id is not None:
         form_query["workspace_id"] = str(shared_workspace_id)
     form_url += "?" + urlencode(form_query)
-    form_link = f'<noscript><a href="{escape(form_url)}">Поделиться встречей</a></noscript>' if share_available else ""
+    form_link = (
+        f'<noscript><a href="{escape(form_url)}">{escape(t("Поделиться встречей", "Share meeting"))}</a></noscript>'
+        if share_available
+        else ""
+    )
     share_state = review.share
     access_state = (review.access or review.meeting.access).state
     is_shared = (
@@ -1755,17 +1998,18 @@ def _render_meeting_workspace_actions(
         else f"/meetings/{review.meeting.meeting_id}"
     )
     quick_link_disabled = "" if share_available else ' disabled aria-disabled="true"'
+    more_label = escape(t("Еще", "More"))
     more_action = ""
     if more_actions_available:
         more_action = f"""
       <button type="button" id="meeting-actions-trigger" class="icon-button" data-meeting-panel-open="more"
               aria-haspopup="menu" aria-controls="meeting-context-more"
-              aria-expanded="false" aria-label="Еще" title="Еще">{render_icon("more-vertical")}</button>
+              aria-expanded="false" aria-label="{more_label}" title="{more_label}">{render_icon("more-vertical")}</button>
         """
     return f"""
       <div class="detail-share-split" data-share-state="{share_tone}">
-        <button type="button" class="detail-share-button" data-share-dialog-open aria-controls="meeting-share-dialog" hx-get="{share_url}" hx-target="#meeting-share-host" hx-swap="innerHTML"{share_attributes}>{share_icon}<span>Поделиться</span></button>
-        <button type="button" class="detail-share-quick-link" data-detail-quick-link data-quick-link-path="{escape(quick_link_path)}" aria-label="Скопировать ссылку на встречу" title="Скопировать ссылку"{quick_link_disabled}><span data-quick-link-icon>{render_icon("link")}</span><span data-quick-link-check hidden>{render_icon("check")}</span></button>
+        <button type="button" class="detail-share-button" data-share-dialog-open aria-controls="meeting-share-dialog" hx-get="{share_url}" hx-target="#meeting-share-host" hx-swap="innerHTML"{share_attributes}>{share_icon}<span>{escape(t("Поделиться", "Share"))}</span></button>
+        <button type="button" class="detail-share-quick-link" data-detail-quick-link data-quick-link-path="{escape(quick_link_path)}" aria-label="{escape(t("Скопировать ссылку на встречу", "Copy meeting link"))}" title="{escape(t("Скопировать ссылку", "Copy link"))}"{quick_link_disabled}><span data-quick-link-icon>{render_icon("link")}</span><span data-quick-link-check hidden>{render_icon("check")}</span></button>
       </div>
       <span class="sr-only" data-detail-quick-link-status role="status" aria-live="polite"></span>
       {share_reason}
@@ -1803,19 +2047,19 @@ def _render_content_export_dialog(
         "combined": capability.combined if review.transcript.available else hidden_combined,
     }
     scope_labels = {
-        "transcript": "Расшифровка",
-        "summary": "Итоги",
-        "combined": "Расшифровка и итоги",
+        "transcript": t("Расшифровка", "Transcript"),
+        "summary": t("Итоги", "AI Notes"),
+        "combined": t("Расшифровка и итоги", "Transcript & AI Notes"),
     }
     state_labels = {
-        "available": "доступно",
-        "partial": "частично готово",
-        "processing": "обрабатывается",
-        "missing": "недоступно",
-        "denied": "запрещено политикой",
-        "deletion_in_progress": "встреча удаляется",
-        "failed": "ошибка подготовки",
-        "audit_unavailable": "аудит недоступен",
+        "available": t("доступно", "available"),
+        "partial": t("частично готово", "partially ready"),
+        "processing": t("обрабатывается", "processing"),
+        "missing": t("недоступно", "unavailable"),
+        "denied": t("запрещено политикой", "disabled by policy"),
+        "deletion_in_progress": t("встреча удаляется", "meeting is being deleted"),
+        "failed": t("ошибка подготовки", "preparation failed"),
+        "audit_unavailable": t("аудит недоступен", "audit unavailable"),
     }
     initial_scope = next(
         (
@@ -1840,18 +2084,18 @@ def _render_content_export_dialog(
         for scope, formats in capability.formats.items()
     )
     format_groups = (
-        ("Текст", ("txt", "md")),
-        ("Таблицы", ("csv", "xlsx")),
-        ("Данные", ("json",)),
-        ("Субтитры", ("srt", "vtt")),
+        (t("Текст", "Text"), ("txt", "md")),
+        (t("Таблицы", "Spreadsheets"), ("csv", "xlsx")),
+        (t("Данные", "Data"), ("json",)),
+        (t("Субтитры", "Subtitles"), ("srt", "vtt")),
     )
     format_labels = {
-        "txt": "Текст (.txt)",
+        "txt": t("Текст (.txt)", "Plain text (.txt)"),
         "md": "Markdown (.md)",
-        "csv": "Таблица CSV (.csv)",
+        "csv": t("Таблица CSV (.csv)", "CSV spreadsheet (.csv)"),
         "xlsx": "Excel (.xlsx)",
         "json": "JSON (.json)",
-        "srt": "Субтитры (.srt)",
+        "srt": t("Субтитры (.srt)", "Subtitles (.srt)"),
         "vtt": "WebVTT (.vtt)",
     }
     initial_formats = set(capability.formats[initial_scope])
@@ -1867,9 +2111,9 @@ def _render_content_export_dialog(
         if any(format_name in initial_formats for format_name in group_formats)
     )
     pill_scope_order = (
-        ("summary", "Итоги"),
-        ("transcript", "Расшифровка"),
-        ("combined", "Все вместе"),
+        ("summary", t("Итоги", "AI Notes")),
+        ("transcript", t("Расшифровка", "Transcript")),
+        ("combined", t("Все вместе", "Everything")),
     )
     scope_pills_html = "".join(
         (
@@ -1890,9 +2134,9 @@ def _render_content_export_dialog(
         for scope_key, pill_label in pill_scope_order
     )
     pill_format_meta = (
-        ("txt", "Текст", ".txt"),
+        ("txt", t("Текст", "Text"), ".txt"),
         ("md", "Markdown", ".md"),
-        ("srt", "Субтитры", ".srt"),
+        ("srt", t("Субтитры", "Subtitles"), ".srt"),
         ("vtt", "WebVTT", ".vtt"),
         ("json", "JSON", ".json"),
         ("csv", "CSV", ".csv"),
@@ -1916,16 +2160,20 @@ def _render_content_export_dialog(
     )
     result_id = str(capability.processing_result_id or "")
     outcome_id = str(capability.outcome_set_id or "")
-    submit_label = "Сохранить…" if embedded else "Скачать файл"
+    submit_label = (
+        t("Сохранить…", "Save…") if embedded else t("Скачать файл", "Download file")
+    )
     delivery_mode = "save" if embedded else "download"
     audio_row = (
         '<div class="content-export-file-row">'
-        f'<span class="content-export-file-row__label">{_ui_icon("audio")}<span>Аудиозапись</span></span>'
+        f'<span class="content-export-file-row__label">{_ui_icon("audio")}<span>{escape(t("Аудиозапись", "Audio recording"))}</span></span>'
         f'<a class="content-export-audio-btn" href="{escape(audio_download_href)}">'
-        f'{_ui_icon("download")}<span>Скачать запись</span></a></div>'
+        f'{_ui_icon("download")}<span>{escape(t("Скачать запись", "Download audio"))}</span></a></div>'
         if audio_download_href
         else ""
     )
+    what_to_save = escape(t("Что сохранить", "What to export"))
+    format_heading = escape(t("Формат", "Format"))
     return f"""
       <dialog id="content-export-dialog" class="content-export-dialog" data-content-export-dialog aria-labelledby="content-export-title">
         <form
@@ -1939,27 +2187,27 @@ def _render_content_export_dialog(
           {format_data}
         >
           <header class="content-export-header">
-            <h2 id="content-export-title" tabindex="-1" data-export-dialog-title>Экспорт и файлы</h2>
-            <button type="button" class="icon-button content-export-close" aria-label="Закрыть экспорт" data-export-dialog-close>{_ui_icon("x")}</button>
+            <h2 id="content-export-title" tabindex="-1" data-export-dialog-title>{escape(t("Экспорт и файлы", "Export & files"))}</h2>
+            <button type="button" class="icon-button content-export-close" aria-label="{escape(t("Закрыть экспорт", "Close export"))}" data-export-dialog-close>{_ui_icon("x")}</button>
           </header>
           <div class="content-export-body">
             <div class="sr-only" aria-hidden="true">
-              <label>Что сохранить<select name="content_scope" data-export-scope>{scope_options}</select></label>
-              <label>Формат<select name="format" data-export-format>{format_options}</select></label>
+              <label>{what_to_save}<select name="content_scope" data-export-scope>{scope_options}</select></label>
+              <label>{format_heading}<select name="format" data-export-format>{format_options}</select></label>
             </div>
-            <div class="content-export-scope-pills" data-export-scope-pills role="group" aria-label="Что сохранить">{scope_pills_html}</div>
+            <div class="content-export-scope-pills" data-export-scope-pills role="group" aria-label="{what_to_save}">{scope_pills_html}</div>
             <div class="content-export-format-section">
-              <span class="content-export-section-label">Формат</span>
-              <div class="content-export-format-pills" data-export-format-pills role="group" aria-label="Формат файла">{format_pills_html}</div>
+              <span class="content-export-section-label">{format_heading}</span>
+              <div class="content-export-format-pills" data-export-format-pills role="group" aria-label="{escape(t("Формат файла", "File format"))}">{format_pills_html}</div>
             </div>
             <div class="content-export-options" data-export-options-row{options_hidden}>
-              <label data-export-option-speakers><input type="checkbox" name="include_speaker_labels" checked><span>Спикеры</span></label>
-              <label data-export-option-timestamps><input type="checkbox" name="include_timestamps" checked><span>Таймкоды</span></label>
+              <label data-export-option-speakers><input type="checkbox" name="include_speaker_labels" checked><span>{escape(t("Спикеры", "Speakers"))}</span></label>
+              <label data-export-option-timestamps><input type="checkbox" name="include_timestamps" checked><span>{escape(t("Таймкоды", "Timestamps"))}</span></label>
             </div>
             <p class="content-export-status" data-export-status role="status" aria-live="polite" aria-atomic="true"></p>
             <div class="content-export-actions">
-              <button type="button" class="quiet content-export-copy" data-export-copy>{_ui_icon("copy")}<span>Скопировать</span></button>
-              <button type="submit" class="primary" data-export-submit>{submit_label}</button>
+              <button type="button" class="quiet content-export-copy" data-export-copy>{_ui_icon("copy")}<span>{escape(t("Скопировать", "Copy"))}</span></button>
+              <button type="submit" class="primary" data-export-submit>{escape(submit_label)}</button>
             </div>
           </div>
           {f'<footer class="content-export-footer">{audio_row}</footer>' if audio_row else ""}
@@ -1970,10 +2218,12 @@ def _render_content_export_dialog(
 
 def _format_for_display(format_view):
     """Каталог версии 1 неизменяем; конвенция текста применяется к показу."""
+    name = localized_template_name(format_view)
+    purpose = localized_template_purpose(format_view)
     return replace(
         format_view,
-        name=_copy_convention(format_view.name),
-        purpose=_copy_convention(format_view.purpose),
+        name=_copy_convention(name) if current_ui_lang() != "en" else name,
+        purpose=_copy_convention(purpose) if current_ui_lang() != "en" else purpose,
     )
 
 def _speaker_display_label(label: str) -> str:
@@ -1981,6 +2231,8 @@ def _speaker_display_label(label: str) -> str:
         return label
     if label.startswith("Speaker "):
         suffix = label.removeprefix("Speaker ").strip()
+        if current_ui_lang() == "en":
+            return f"Speaker {suffix}" if suffix else "Speaker"
         return f"Спикер {suffix}" if suffix else "Спикер"
     return _ui_text(label)
 
@@ -2004,32 +2256,43 @@ def _speaker_attribution_notice(review: MeetingReviewResponse) -> tuple[str, str
     unconfirmed = any(not speaker.confirmed for speaker in review.speakers.speakers)
     if confirmed and unconfirmed:
         return (
-            "Часть речи без имени",
-            "Этот фрагмент сохранен как «Спикер не определен». Остальные реплики и имена не изменены.",
+            t("Часть речи без имени", "Some speech is unattributed"),
+            t(
+                "Этот фрагмент сохранен как «Спикер не определен». Остальные реплики и имена не изменены.",
+                "This segment was saved as Unknown speaker. Other turns and speaker names remain unchanged.",
+            ),
         )
     if confirmed:
         return (
-            "Спикеры показаны",
-            "Реплики и имена показаны по доступным данным. Текст записи сохранен.",
+            t("Спикеры показаны", "Speakers shown"),
+            t(
+                "Реплики и имена показаны по доступным данным. Текст записи сохранен.",
+                "Turns and names are shown from available data. The transcript text is preserved.",
+            ),
         )
     return (
-        "Текст записи сохранен",
-        "Надежно разделить голоса не удалось, поэтому реплики показаны без имен.",
+        t("Текст записи сохранен", "Transcript saved"),
+        t(
+            "Надежно разделить голоса не удалось, поэтому реплики показаны без имен.",
+            "Voices could not be reliably separated, so turns are shown without speaker names.",
+        ),
     )
 
 
 def _notes_source_label(source_basis: str) -> str:
     return {
-        "blocked": "заблокировано",
-        "not_supported": "не поддерживается",
-        "policy_deferral": "отложено политикой",
-        "transcript_only": "только расшифровка",
-        "processing_status": "итоги еще готовятся",
-        "stored_output": "сохраненные итоги",
+        "blocked": t("заблокировано", "blocked"),
+        "not_supported": t("не поддерживается", "not supported"),
+        "policy_deferral": t("отложено политикой", "deferred by policy"),
+        "transcript_only": t("только расшифровка", "transcript only"),
+        "processing_status": t("итоги еще готовятся", "AI Notes still generating"),
+        "stored_output": t("сохраненные итоги", "saved AI Notes"),
     }.get(source_basis, _ui_text(source_basis))
 
 
 def _notes_title(title: str) -> str:
+    if current_ui_lang() == "en":
+        return title
     return {
         "Summary": "Кратко",
         "Key points": "Ключевое",
@@ -2047,7 +2310,10 @@ def _ui_icon(name: str) -> str:
 
 
 def _row_shows_readiness(label: str | None) -> bool:
-    return label is not None and label != "Расшифровка и итоги готовы"
+    return label is not None and label not in {
+        "Расшифровка и итоги готовы",
+        "Transcript and AI Notes ready",
+    }
 
 
 def _render_meeting_row(
@@ -2072,7 +2338,6 @@ def _render_meeting_row(
     source_icon = render_icon(presentation.media_kind)
     source_label = presentation.media_label
     title = escape(presentation.display_title)
-    action_context = escape(f"{presentation.display_title}, {presentation.time_label}")
     id_base = f"meeting-{item.meeting_id}"
     duration_id = f"{id_base}-duration"
     status_id = f"{id_base}-status"
@@ -2086,7 +2351,7 @@ def _render_meeting_row(
     described_by.append(time_id)
     link_described_by_value = " ".join(
         described_by[:-1]
-        if presentation.display_title in {"Запись", "Загруженная запись"}
+        if presentation.display_title in {"Запись", "Загруженная запись", "Recording", "Uploaded recording"}
         else described_by
     )
     row_meta = _render_meeting_row_meta(
@@ -2099,7 +2364,7 @@ def _render_meeting_row(
     can_manage_lifecycle = item.access.state == "owner" or item.access.can_manage_team_visibility
     selection_control = (
         f'<label class="row-select-hit"><input class="row-check" type="checkbox" '
-        f'data-meeting-select aria-label="Выбрать встречу {action_context}"></label>'
+        f'data-meeting-select aria-label="{escape(t("Выбрать встречу {ctx}", "Select meeting {ctx}", ctx=f"{presentation.display_title}, {presentation.time_label}"))}"></label>'
         if can_manage_lifecycle
         else '<span class="row-select-hit row-contextual-placeholder" aria-hidden="true"></span>'
     )
@@ -2108,13 +2373,14 @@ def _render_meeting_row(
         if csrf_token
         else ""
     )
+    delete_label = escape(t("Удалить", "Delete"))
     delete_control = (
         f"""
         <form class="row-delete-form" method="post" action="{delete_action}" data-row-delete-form>
           {csrf_field}
           <input type="hidden" name="confirmation_boundary" value="{escape(BOUNDED_DELETE_COPY)}">
-          <button class="row-delete icon-button" type="button" data-row-delete aria-label="Удалить встречу {action_context}" title="Удалить">{render_icon("trash")}</button>
-          <noscript><button class="row-delete-noscript" type="submit">Удалить</button></noscript>
+          <button class="row-delete icon-button" type="button" data-row-delete aria-label="{escape(t("Удалить встречу {ctx}", "Delete meeting {ctx}", ctx=f"{presentation.display_title}, {presentation.time_label}"))}" title="{delete_label}">{render_icon("trash")}</button>
+          <noscript><button class="row-delete-noscript" type="submit">{delete_label}</button></noscript>
         </form>
         """
         if can_manage_lifecycle
@@ -2127,11 +2393,15 @@ def _render_meeting_row(
         return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat() if value else ""
 
     time_prefix = (
-        "Обновлено "
+        t("Обновлено ", "Updated ")
         if time_basis == "updated"
-        else ("Загружено " if item.started_at is None and item.source == "manual_upload" else "")
+        else (t("Загружено ", "Uploaded ") if item.started_at is None and item.source == "manual_upload" else "")
     )
-    time_markup = f"{time_prefix}{user_time_element(time_value)}" if time_value else "Без даты"
+    time_markup = (
+        f"{time_prefix}{user_time_element(time_value)}"
+        if time_value
+        else escape(t("Без даты", "No date"))
+    )
     if item.access.state in {"team", "shared"}:
         access_icon = (
             f'<span class="row-access-icon row-access-icon--shared" title="{escape(item.access.label)}" aria-hidden="true">'
@@ -2186,18 +2456,17 @@ def _render_meeting_row_meta(
     if presentation.progress_percent is not None:
         percent = presentation.progress_percent
         progress = f"""
-          <span class="upload-progress-meter" role="progressbar" aria-label="Прогресс отправки записи" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{percent}">
+          <span class="upload-progress-meter" role="progressbar" aria-label="{escape(t("Прогресс отправки записи", "Recording upload progress"))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{percent}">
             <span class="upload-progress-meter__bar" style="width: {percent}%"></span>
           </span>
         """
     action = ""
     if presentation.status_kind == "calendar_choice":
-        action_context = escape(f"{presentation.display_title}, {presentation.time_label}")
         action = (
             f'<a class="mini-link calendar-context-list-action" '
             f'href="{meeting_path}#calendar-context-chooser" '
-            f'aria-label="Выбрать встречу {action_context}">'
-            "Выбрать встречу</a>"
+            f'aria-label="{escape(t("Выбрать встречу {ctx}", "Choose meeting {ctx}", ctx=f"{presentation.display_title}, {presentation.time_label}"))}">'
+            f'{escape(t("Выбрать встречу", "Choose meeting"))}</a>'
         )
     retry_class = {
         "failed": "terminal",
@@ -2217,24 +2486,25 @@ def _render_meeting_row_meta(
 def _render_calendar_series(key: str, *, embedded: bool) -> str:
     return f"""
       <details class="calendar-series" data-calendar-series="{escape(key)}">
-        <summary>{_ui_icon("chevron-right")}<span>Даты и записи</span></summary>
+        <summary>{_ui_icon("chevron-right")}<span>{escape(t("Даты и записи", "Dates & recordings"))}</span></summary>
         <div class="calendar-series__body">
           <div class="calendar-series__toolbar">
-            <div class="calendar-series__views" role="group" aria-label="Период встреч">
-              <button type="button" data-calendar-series-view="upcoming" aria-pressed="true">Ближайшие даты</button>
-              <button type="button" data-calendar-series-view="history" aria-pressed="false">История</button>
+            <div class="calendar-series__views" role="group" aria-label="{escape(t("Период встреч", "Meeting range"))}">
+              <button type="button" data-calendar-series-view="upcoming" aria-pressed="true">{escape(t("Ближайшие даты", "Upcoming dates"))}</button>
+              <button type="button" data-calendar-series-view="history" aria-pressed="false">{escape(t("История", "History"))}</button>
             </div>
-            <span class="calendar-series__scope" data-calendar-series-scope>Ближайшие 30 дней</span>
+            <span class="calendar-series__scope" data-calendar-series-scope>{escape(t("Ближайшие 30 дней", "Next 30 days"))}</span>
           </div>
           <div data-calendar-series-rows></div>
           <p class="calendar-series__status" role="status" aria-live="polite" data-calendar-series-status></p>
-          <button type="button" class="calendar-series__more" data-calendar-series-more hidden>Еще даты</button>
+          <button type="button" class="calendar-series__more" data-calendar-series-more hidden>{escape(t("Еще даты", "More dates"))}</button>
           <details class="calendar-series__help">
-            <summary>{_ui_icon("info")}<span>О данных календаря</span></summary>
-            <p>Здесь доступны сохраненные даты за последние 180 дней и ближайшие 30 дней.
-              Полная история календаря может быть недоступна. Показаны найденные связанные записи;
-              отсутствие ссылки не означает, что записи нет.</p>
-            <a href="{'/desktop' if embedded else ''}/meetings">Ко всем встречам</a>
+            <summary>{_ui_icon("info")}<span>{escape(t("О данных календаря", "About calendar data"))}</span></summary>
+            <p>{escape(t(
+                "Здесь доступны сохраненные даты за последние 180 дней и ближайшие 30 дней. Полная история календаря может быть недоступна. Показаны найденные связанные записи; отсутствие ссылки не означает, что записи нет.",
+                "Saved dates from the past 180 days and next 30 days are shown here. Full calendar history may be unavailable. Linked recordings are shown when matched; a missing link does not mean no recording exists.",
+            ))}</p>
+            <a href="{'/desktop' if embedded else ''}/meetings">{escape(t("Ко всем встречам", "All meetings"))}</a>
           </details>
         </div>
       </details>
@@ -2294,16 +2564,33 @@ _SHORT_MONTHS_RU = (
     "Дек",
 )
 
+_SHORT_MONTHS_EN = (
+    "",
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
+
 
 def _render_calendar_date_badge(target_date: date, today: date) -> str:
     if target_date == today:
         return (
             '<span class="calendar-date-badge is-today" aria-hidden="true">'
-            '<span class="calendar-date-badge__month">Сегодня</span>'
+            f'<span class="calendar-date-badge__month">{escape(t("Сегодня", "Today"))}</span>'
             f'<span class="calendar-date-badge__day">{target_date.day}</span>'
             "</span>"
         )
-    month_label = _SHORT_MONTHS_RU[target_date.month]
+    months = _SHORT_MONTHS_EN if current_ui_lang() == "en" else _SHORT_MONTHS_RU
+    month_label = months[target_date.month]
     return (
         '<span class="calendar-date-badge" aria-hidden="true">'
         f'<span class="calendar-date-badge__month">{month_label}</span>'
@@ -2348,9 +2635,9 @@ def _render_home_upcoming(
             '<div class="calendar-home-upcoming__list">'
             '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
             f"{today_badge}"
-            '<div class="calendar-home-upcoming__empty"><strong>Календарь нужно переподключить</strong>'
-            "<p>Откройте настройки и восстановите доступ. Ручная запись по-прежнему доступна.</p></div>"
-            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">Настроить</a>'
+            f'<div class="calendar-home-upcoming__empty"><strong>{escape(t("Календарь нужно переподключить", "Calendar needs reconnection"))}</strong>'
+            f'<p>{escape(t("Откройте настройки и восстановите доступ. Ручная запись по-прежнему доступна.", "Open settings to restore access. Manual recording remains available."))}</p></div>'
+            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">{escape(t("Настроить", "Configure"))}</a>'
             "</div></div>"
         )
     elif provider_issue and not preview:
@@ -2358,31 +2645,40 @@ def _render_home_upcoming(
             '<div class="calendar-home-upcoming__list">'
             '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
             f"{today_badge}"
-            '<div class="calendar-home-upcoming__empty"><strong>Календарный сервис недоступен</strong>'
-            "<p>Попробуйте позже. GRAF не показывает устаревшее событие как актуальное.</p></div>"
-            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">Настроить</a>'
+            f'<div class="calendar-home-upcoming__empty"><strong>{escape(t("Календарный сервис недоступен", "Calendar service unavailable"))}</strong>'
+            f'<p>{escape(t("Попробуйте позже. GRAF не показывает устаревшее событие как актуальное.", "Try again later. GRAF does not display stale events as current."))}</p></div>'
+            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">{escape(t("Настроить", "Configure"))}</a>'
             "</div></div>"
         )
     elif preview:
         def _upcoming_meta(item: cabinet_view_models.UpcomingPreviewItemView) -> str:
             parts: list[str] = []
             if item.series_key:
+                repeat_label = escape(t("Повторяющаяся встреча", "Recurring meeting"))
                 parts.append(
-                    "<span class=calendar-series__repeat role='img' title='Повторяющаяся встреча' aria-label='Повторяющаяся встреча'>↻</span>"
+                    f"<span class=calendar-series__repeat role='img' title='{repeat_label}' aria-label='{repeat_label}'>↻</span>"
                 )
             if not item.meeting_link_present:
-                parts.append("без ссылки" if parts else "Без ссылки")
+                parts.append(
+                    t("без ссылки", "no link") if parts else t("Без ссылки", "No link")
+                )
             if item.sync_confidence_state == "stale":
-                parts.append("данные могут быть устаревшими" if parts else "Данные могут быть устаревшими")
+                parts.append(
+                    t("данные могут быть устаревшими", "data may be stale")
+                    if parts
+                    else t("Данные могут быть устаревшими", "Data may be stale")
+                )
             elif item.sync_confidence_state == "updating":
-                parts.append("обновляется" if parts else "Обновляется")
+                parts.append(
+                    t("обновляется", "updating") if parts else t("Обновляется", "Updating")
+                )
             return f'<small>{" · ".join(parts)}</small>' if parts else ""
 
         def _upcoming_time_range(item: cabinet_view_models.UpcomingPreviewItemView) -> str:
             if not calendar_surface.preferences.show_upcoming_time:
-                return '<span class="calendar-home-upcoming__time-hidden">Время скрыто настройкой</span>'
+                return f'<span class="calendar-home-upcoming__time-hidden">{escape(t("Время скрыто настройкой", "Time hidden by settings"))}</span>'
             if item.all_day:
-                label = "Весь день"
+                label = t("Весь день", "All day")
             else:
                 start_t = format_user_datetime(item.starts_at, time_only=True)
                 end_t = format_user_datetime(item.ends_at, time_only=True)
@@ -2399,7 +2695,7 @@ def _render_home_upcoming(
         today_empty_row = (
             '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--today-empty">'
             f"{today_badge}"
-            '<div class="calendar-home-upcoming__today-copy"><span class="muted">На сегодня встреч нет</span></div>'
+            f'<div class="calendar-home-upcoming__today-copy"><span class="muted">{escape(t("На сегодня встреч нет", "No meetings today"))}</span></div>'
             "</div>"
             if not has_today
             else ""
@@ -2409,14 +2705,14 @@ def _render_home_upcoming(
             <article class="calendar-home-upcoming__row">
               {_render_calendar_date_badge(local_datetime(item.starts_at).date(), today)}
               <div class="calendar-home-upcoming__body">
-                <strong>{escape(item.title if calendar_surface.preferences.show_upcoming_title else "Название скрыто настройкой")}</strong>
+                <strong>{escape(item.title if calendar_surface.preferences.show_upcoming_title else t("Название скрыто настройкой", "Title hidden by settings"))}</strong>
                 <div class="calendar-home-upcoming__sub">
                   {_upcoming_time_range(item)}
                   {_upcoming_meta(item)}
                 </div>
               </div>
               <div class="calendar-home-upcoming__actions">
-                {f'<a class="button quiet calendar-home-upcoming__join" data-calendar-join="{escape(item.event_id)}" target="_blank" rel="noopener noreferrer" href="/api/v1/calendar/events/{escape(item.event_id)}/open">Подключиться</a>' if item.open_meeting_available else ""}
+                {f'<a class="button quiet calendar-home-upcoming__join" data-calendar-join="{escape(item.event_id)}" target="_blank" rel="noopener noreferrer" href="/api/v1/calendar/events/{escape(item.event_id)}/open">{escape(t("Подключиться", "Join"))}</a>' if item.open_meeting_available else ""}
                 <span data-calendar-join-status role="status" aria-live="polite"></span>
               </div>
               {_render_calendar_series(item.series_key, embedded=embedded) if item.series_key else ''}
@@ -2430,9 +2726,9 @@ def _render_home_upcoming(
             '<div class="calendar-home-upcoming__list">'
             '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
             f"{today_badge}"
-            '<div class="calendar-home-upcoming__empty"><strong>Подключите календарь</strong>'
-            '<p data-platform-copy="GRAF покажет ближайшие встречи здесь и в меню приложения, но не начнет запись автоматически.">GRAF покажет ближайшие встречи здесь и в строке меню macOS, но не начнет запись автоматически.</p></div>'
-            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">Настроить</a>'
+            f'<div class="calendar-home-upcoming__empty"><strong>{escape(t("Подключите календарь", "Connect a calendar"))}</strong>'
+            f'<p data-platform-copy="{escape(t("GRAF покажет ближайшие встречи здесь и в меню приложения, но не начнет запись автоматически.", "GRAF will show upcoming meetings here and in the app menu, without starting recording automatically."))}">{escape(t("GRAF покажет ближайшие встречи здесь и в строке меню macOS, но не начнет запись автоматически.", "GRAF will show upcoming meetings here and in the macOS menu bar, without starting recording automatically."))}</p></div>'
+            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">{escape(t("Настроить", "Configure"))}</a>'
             "</div></div>"
         )
     elif calendar_surface.selected_calendar_count_total == 0:
@@ -2440,9 +2736,9 @@ def _render_home_upcoming(
             '<div class="calendar-home-upcoming__list">'
             '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
             f"{today_badge}"
-            '<div class="calendar-home-upcoming__empty"><strong>Выберите календари внутри источника</strong>'
-            "<p>До выбора календарей встречи и подсказки не появляются.</p></div>"
-            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">Выбрать</a>'
+            f'<div class="calendar-home-upcoming__empty"><strong>{escape(t("Выберите календари внутри источника", "Select calendars to display"))}</strong>'
+            f'<p>{escape(t("До выбора календарей встречи и подсказки не появляются.", "Meetings and prompts will not appear until you select at least one calendar."))}</p></div>'
+            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">{escape(t("Выбрать", "Select"))}</a>'
             "</div></div>"
         )
     else:
@@ -2450,16 +2746,17 @@ def _render_home_upcoming(
             '<div class="calendar-home-upcoming__list">'
             '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--today-empty">'
             f"{today_badge}"
-            '<div class="calendar-home-upcoming__today-copy"><span class="muted">На сегодня встреч нет</span></div>'
-            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">Календарь</a>'
+            f'<div class="calendar-home-upcoming__today-copy"><span class="muted">{escape(t("На сегодня встреч нет", "No meetings today"))}</span></div>'
+            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">{escape(t("Календарь", "Calendar"))}</a>'
             "</div></div>"
         )
 
+    cal_settings_aria = escape(t("Настроить календарь", "Calendar settings"))
     return f"""
       <details class="calendar-home-upcoming" data-calendar-live="upcoming" data-calendar-show-title="{str(calendar_surface.preferences.show_upcoming_title).lower()}" data-calendar-show-time="{str(calendar_surface.preferences.show_upcoming_time).lower()}" open{f' data-calendar-upcoming-refresh-at="{escape(upcoming_refresh_at.isoformat())}"' if upcoming_refresh_at is not None else ''}>
         <summary class="calendar-home-upcoming__header">
-          <span class="calendar-home-upcoming__title">Ближайшие{render_icon("chevron-down")}</span>
-          <a class="calendar-home-upcoming__gear" href="{settings_href}" aria-label="Настроить календарь" title="Настроить календарь">{render_icon("settings")}</a>
+          <span class="calendar-home-upcoming__title">{escape(t("Ближайшие", "Upcoming"))}{render_icon("chevron-down")}</span>
+          <a class="calendar-home-upcoming__gear" href="{settings_href}" aria-label="{cal_settings_aria}" title="{cal_settings_aria}">{render_icon("settings")}</a>
         </summary>
         <div class="calendar-home-upcoming__card">
           {body}
@@ -2472,13 +2769,17 @@ def _render_home_upcoming(
 
 def _home_upcoming_time_label(value: datetime, timezone_name: str, *, all_day: bool = False) -> str:
     if all_day:
-        return f"{format_user_datetime(value.date())}, весь день"
+        return t(
+            "{date}, весь день",
+            "{date}, all day",
+            date=format_user_datetime(value.date()),
+        )
     localized = local_datetime(value)
     today = local_datetime(datetime.now(UTC)).date()
     day_label = (
-        "Сегодня"
+        t("Сегодня", "Today")
         if localized.date() == today
-        else "Завтра"
+        else t("Завтра", "Tomorrow")
         if localized.date() == today + timedelta(days=1)
         else ""
     )
@@ -2500,9 +2801,9 @@ def _render_previous_recurring_pointer(
         timezone_offset_minutes=timezone_offset_minutes,
     )
     readiness = {
-        "notes_ready": "Итоги готовы",
-        "transcript_ready": "Расшифровка готова",
-        "processing": "Обрабатывается",
+        "notes_ready": t("Итоги готовы", "AI Notes ready"),
+        "transcript_ready": t("Расшифровка готова", "Transcript ready"),
+        "processing": t("Обрабатывается", "Processing"),
         "unavailable": "",
     }[previous.readiness_state]
     href = f"{_base_path(embedded)}/{previous.meeting_id}"
@@ -2517,18 +2818,18 @@ def _render_previous_recurring_pointer(
             if readiness
             else ""
         )
-        aria_label = f"Открыть запись серии за {date}"
+        aria_label = t("Открыть запись серии за {date}", "Open previous series recording from {date}", date=date)
     else:
         title = ""
         readiness_copy = ""
         aria_label = ", ".join(
-            value for value in (previous.safe_title or "Запись серии", date, readiness) if value
+            value for value in (previous.safe_title or t("Запись серии", "Series recording"), date, readiness) if value
         )
     return f"""
       <div class="calendar-recurring-pointer" data-previous-recurring-meeting>
-        <div class="section-title">В серии</div>
+        <div class="section-title">{escape(t("В серии", "In series"))}</div>
         {title}
-        <a class="mini-link" href="{href}" aria-label="{escape(aria_label)}">Предыдущая встреча · {date}</a>
+        <a class="mini-link" href="{href}" aria-label="{escape(aria_label)}">{escape(t("Предыдущая встреча · {date}", "Previous meeting · {date}", date=date))}</a>
         {readiness_copy}
       </div>
     """
@@ -2556,11 +2857,17 @@ def _render_calendar_context_chooser(
     mode = "ambiguity" if is_ambiguity else "correction"
     reason = "ambiguity_resolution" if is_ambiguity else "correction"
     helper_copy = (
-        "Несколько встреч подходят по времени. GRAF ничего не выбрал."
+        t(
+            "Несколько встреч подходят по времени. GRAF ничего не выбрал.",
+            "Multiple events overlap this time. GRAF did not choose one automatically.",
+        )
         if is_ambiguity
-        else "Выберите правильную встречу. Текущий контекст изменится только после сохранения."
+        else t(
+            "Выберите правильную встречу. Текущий контекст изменится только после сохранения.",
+            "Choose the matching meeting. The current context will only change after you save.",
+        )
     )
-    chip_copy = "Нужен выбор" if is_ambiguity else "Изменение"
+    chip_copy = t("Нужен выбор", "Selection needed") if is_ambiguity else t("Изменение", "Change")
     meeting_path = f"{_base_path(embedded)}/{review.meeting.meeting_id}"
     choose_action = f"{meeting_path}/calendar-context/choose"
     continue_action = f"{meeting_path}/calendar-context/continue-without"
@@ -2568,7 +2875,7 @@ def _render_calendar_context_chooser(
     timezone_offset = review.meeting.recording_display_timezone_offset_minutes or 0
     choices: list[str] = []
     for candidate in candidates:
-        title = candidate.safe_title or "Встреча без названия"
+        title = candidate.safe_title or t("Встреча без названия", "Untitled meeting")
         starts_at = _calendar_context_time(candidate.starts_at, timezone_offset)
         ends_at = _calendar_context_time(candidate.ends_at, timezone_offset)
         choices.append(
@@ -2588,7 +2895,7 @@ def _render_calendar_context_chooser(
           data-hx-post="{continue_action}" data-hx-target="#cabinet-main"
           data-hx-select="#cabinet-main" data-hx-swap="outerHTML">
           {csrf_field}
-          <button type="submit" class="secondary">Продолжить без календаря</button>
+          <button type="submit" class="secondary">{escape(t("Продолжить без календаря", "Continue without calendar"))}</button>
         </form>
         """
         if is_ambiguity
@@ -2599,21 +2906,21 @@ def _render_calendar_context_chooser(
         data-calendar-context-chooser data-calendar-context-mode="{mode}"
         aria-labelledby="calendar-context-chooser-heading" tabindex="-1" autofocus>
         <div class="panel-head">
-          <h2 id="calendar-context-chooser-heading">Календарный контекст</h2>
-          <span class="chip warning">{chip_copy}</span>
+          <h2 id="calendar-context-chooser-heading">{escape(t("Календарный контекст", "Calendar context"))}</h2>
+          <span class="chip warning">{escape(chip_copy)}</span>
         </div>
-        <p class="truth-copy" id="calendar-context-choice-help">{helper_copy}</p>
+        <p class="truth-copy" id="calendar-context-choice-help">{escape(helper_copy)}</p>
         <form method="post" action="{choose_action}"
           data-hx-post="{choose_action}" data-hx-target="#cabinet-main"
           data-hx-select="#cabinet-main" data-hx-swap="outerHTML">
           {csrf_field}
           <input type="hidden" name="context_reason" value="{reason}">
           <fieldset aria-describedby="calendar-context-choice-help">
-            <legend>Выберите встречу</legend>
+            <legend>{escape(t("Выберите встречу", "Choose a meeting"))}</legend>
             <div class="calendar-context-choices">{"".join(choices)}</div>
           </fieldset>
           <div class="row-actions">
-            <button type="submit">Сохранить выбор</button>
+            <button type="submit">{escape(t("Сохранить выбор", "Save selection"))}</button>
           </div>
         </form>
         {continue_without}
@@ -2638,30 +2945,36 @@ def _render_calendar_context(
     roster_copy = ""
     if roster is not None and roster.available:
         roster_heading = (
-            f'<div class="section-title">Участники из календаря · {roster.participant_count}</div>'
+            f'<div class="section-title">{escape(t("Участники из календаря · {count}", "Calendar attendees · {count}", count=roster.participant_count))}</div>'
         )
         roster_rows = "".join(
-            f'<div class="state-row"><span>{escape(participant.display_name or "Участник")}</span>'
+            f'<div class="state-row"><span>{escape(participant.display_name or t("Участник", "Participant"))}</span>'
             f'<span class="muted">{escape(_calendar_participant_label(participant.participant_kind))}</span></div>'
             for participant in roster.participants
         )
-        roster_copy = "Приглашенные участники, не подтвержденные спикеры"
+        roster_copy = t(
+            "Приглашенные участники, не подтвержденные спикеры",
+            "Invited attendees, not verified speakers",
+        )
     elif context.state in {"matched_auto", "matched_user"}:
-        roster_copy = "Список участников недоступен. Спикеры определяются отдельно по записи."
+        roster_copy = t(
+            "Список участников недоступен. Спикеры определяются отдельно по записи.",
+            "Attendee list is unavailable. Speakers are detected separately from the recording.",
+        )
     elif context.reason_label is not None:
         roster_copy = context.reason_label
     chip_state = "ready" if context.state in {"matched_auto", "matched_user"} else "disabled"
     chip_label = (
-        "Автоматически"
+        t("Автоматически", "Automatic")
         if context.state == "matched_auto"
-        else "Выбрано"
+        else t("Выбрано", "Selected")
         if context.state == "matched_user"
-        else "Без контекста"
+        else t("Без контекста", "No context")
     )
     detail = review.calendar_context_detail
     matched_event = ""
     if detail is not None and context.state in {"matched_auto", "matched_user", "legacy_linked"}:
-        title = detail.matched_title or "Событие календаря"
+        title = detail.matched_title or t("Событие календаря", "Calendar event")
         event_time = ""
         if detail.matched_event_starts_at is not None and detail.matched_event_ends_at is not None:
             starts_at = _calendar_context_time(
@@ -2694,7 +3007,7 @@ def _render_calendar_context(
     )
     change_action = ""
     if detail is not None and detail.can_change and context.state != "ambiguous":
-        change_action = f'<a class="button quiet" href="{change_href}">Изменить</a>'
+        change_action = f'<a class="button quiet" href="{change_href}">{escape(t("Изменить", "Change"))}</a>'
     clear_confirmation = ""
     if (
         context.state in {"matched_auto", "matched_user", "legacy_linked"}
@@ -2706,14 +3019,14 @@ def _render_calendar_context(
             data-hx-post="{clear_action}" data-hx-target="#cabinet-main"
             data-hx-select="#cabinet-main" data-hx-swap="outerHTML">
             {_calendar_context_csrf_field(csrf_token)}
-            <p class="truth-copy">Контекст и список приглашенных исчезнут. Название записи останется прежним.</p>
-            <button type="submit" class="secondary">Убрать контекст</button>
+            <p class="truth-copy">{escape(t("Контекст и список приглашенных исчезнут. Название записи останется прежним.", "Calendar context and attendees will be removed. The recording title will stay the same."))}</p>
+            <button type="submit" class="secondary">{escape(t("Убрать контекст", "Remove context"))}</button>
           </form>
         """
     heading_focus = ' tabindex="-1" autofocus' if focus_heading else ""
     return f"""
       <section class="calendar-context" aria-labelledby="calendar-context-heading" data-calendar-context-state="{escape(context.state)}">
-        <h3 id="calendar-context-heading"{heading_focus}>Контекст встречи</h3>
+        <h3 id="calendar-context-heading"{heading_focus}>{escape(t("Контекст встречи", "Meeting context"))}</h3>
         <div class="state-row">
           <strong>{escape(context.label)}</strong>
           <span class="chip {chip_state}">{escape(chip_label)}</span>
@@ -2741,27 +3054,32 @@ def _calendar_context_csrf_field(csrf_token: str | None) -> str:
 
 def _calendar_participant_label(kind: str) -> str:
     return {
-        "organizer": "Организатор",
-        "required_attendee": "Участник",
-        "optional_attendee": "Необязательный участник",
-        "resource": "Ресурс",
-        "room": "Комната",
-        "group": "Группа",
-    }.get(kind, "Участник")
+        "organizer": t("Организатор", "Organizer"),
+        "required_attendee": t("Участник", "Attendee"),
+        "optional_attendee": t("Необязательный участник", "Optional attendee"),
+        "resource": t("Ресурс", "Resource"),
+        "room": t("Комната", "Room"),
+        "group": t("Группа", "Group"),
+    }.get(kind, t("Участник", "Attendee"))
 
 
 def _render_list_delete_dialog() -> str:
-    bounded_copy = "Запись будет удалена везде, где ее контролирует GRAF. Уже скачанные или экспортированные копии могут оставаться вне контроля GRAF."
+    bounded_copy = t(
+        "Запись будет удалена везде, где ее контролирует GRAF. Уже скачанные или экспортированные копии могут оставаться вне контроля GRAF.",
+        "This recording will be deleted everywhere GRAF controls. Previously downloaded or exported copies remain outside GRAF control.",
+    )
+    title_one = escape(t("Удалить запись?", "Delete recording?"))
+    title_many = escape(t("Удалить записи?", "Delete recordings?"))
     return f"""
-      <dialog class="delete-dialog" data-delete-dialog data-title-one="Удалить запись?" data-title-many="Удалить записи?">
-        <h2 data-delete-title>Удалить запись?</h2>
-        <p><span data-delete-count>Вы удаляете 1 запись.</span> Это действие нельзя отменить.</p>
+      <dialog class="delete-dialog" data-delete-dialog data-title-one="{title_one}" data-title-many="{title_many}">
+        <h2 data-delete-title>{title_one}</h2>
+        <p><span data-delete-count>{escape(t("Вы удаляете 1 запись.", "You are deleting 1 recording."))}</span> {escape(t("Это действие нельзя отменить.", "This action cannot be undone."))}</p>
         <p class="truth-copy" data-bounded-delete-copy="{escape(BOUNDED_DELETE_COPY)}">{escape(bounded_copy)}</p>
         <div class="dialog-actions">
-          <button type="button" class="quiet" data-delete-cancel>Отмена</button>
-          <button type="button" class="danger-button" data-delete-confirm>Удалить</button>
+          <button type="button" class="quiet" data-delete-cancel>{escape(t("Отмена", "Cancel"))}</button>
+          <button type="button" class="danger-button" data-delete-confirm>{escape(t("Удалить", "Delete"))}</button>
         </div>
-        <div class="dialog-error" data-delete-error hidden>Не удалось удалить запись. Попробуйте еще раз.</div>
+        <div class="dialog-error" data-delete-error hidden>{escape(t("Не удалось удалить запись. Попробуйте еще раз.", "Could not delete the recording. Please try again."))}</div>
       </dialog>
     """
 
@@ -2825,9 +3143,9 @@ def _render_transcript_speaker_label(
     return (
         f'<button type="button" class="speaker-rename" data-speaker-rename-open '
         f'data-speaker-rename-action="{escape(action)}" data-speaker-name-value="{escape(display_name)}" '
-        f'aria-expanded="false" title="Переименовать спикера">'
+        f'aria-expanded="false" title="{escape(t("Переименовать спикера", "Rename speaker"))}">'
         f'<span class="speaker-label">{label}</span>'
-        f'<span class="sr-only"> — переименовать спикера</span></button>'
+        f'<span class="sr-only"> — {escape(t("переименовать спикера", "rename speaker"))}</span></button>'
     )
 
 
@@ -2884,10 +3202,10 @@ def _render_playback(
             comment_attrs=comment_attrs, comments_available=comments_available,
         )
     storage_action = (
-        '<span>Освободите место или обратитесь к владельцу пространства. '
-        '<a href="/billing">Объем хранилища</a></span>'
+        f'<span>{escape(t("Освободите место или обратитесь к владельцу пространства.", "Free up space or contact the workspace owner."))} '
+        f'<a href="/billing">{escape(t("Объем хранилища", "Storage usage"))}</a></span>'
         if review.playback.reason_code == "storage_capacity_exceeded" and shared_workspace_id is None
-        else '<span>Обратитесь к владельцу пространства, чтобы освободить место для аудио.</span>'
+        else f'<span>{escape(t("Обратитесь к владельцу пространства, чтобы освободить место для аудио.", "Contact the workspace owner to free up audio storage space."))}</span>'
         if review.playback.reason_code == "storage_capacity_exceeded"
         else ""
     )
@@ -2896,7 +3214,7 @@ def _render_playback(
     if review.playback.state != "unavailable":
         state_classes += f" is-{escape(review.playback.state)}"
     return f"""
-      <section class="playback-bar detail-playback {state_classes}" data-playback-state="{escape(review.playback.state)}" data-playback-reason="{escape(review.playback.reason_code)}" data-source-mode="{escape(review.playback.source_mode)}" aria-label="Воспроизведение записи" aria-describedby="playback-live-status"{focus_attribute}>
+      <section class="playback-bar detail-playback {state_classes}" data-playback-state="{escape(review.playback.state)}" data-playback-reason="{escape(review.playback.reason_code)}" data-source-mode="{escape(review.playback.source_mode)}" aria-label="{escape(t("Воспроизведение записи", "Audio playback"))}" aria-describedby="playback-live-status"{focus_attribute}>
         <span>{escape(review.playback.label)}</span>
         {storage_action}
         <span>{cabinet_view_models.format_duration(review.playback.duration_seconds)}</span>
@@ -2913,7 +3231,7 @@ def _render_available_playback(*, playback: PlaybackReviewState, speakers_state:
     listen_rows = ''.join(
         f'<label class="playback-listen-row {"speaker-color-" + str(speaker_palette.get(speaker.speaker_key, 0))}" data-speaker-key="{escape(speaker.speaker_key)}">'
         f'<span class="speaker-manager-dot" aria-hidden="true"></span><span class="speaker-manager-name">{escape(_speaker_display_label(speaker.label))}</span>'
-        f'<input type="checkbox" data-listen-speaker="{escape(speaker.speaker_key)}" aria-label="Слушать: {escape(_speaker_display_label(speaker.label))}"></label>'
+        f'<input type="checkbox" data-listen-speaker="{escape(speaker.speaker_key)}" aria-label="{escape(t("Слушать: {speaker}", "Listen: {speaker}", speaker=_speaker_display_label(speaker.label)))}"></label>'
         for speaker in speakers
     )
     speed_items = ''.join(
@@ -2923,74 +3241,78 @@ def _render_available_playback(*, playback: PlaybackReviewState, speakers_state:
     avatars = ''.join(
         f'<button type="button" class="playback-avatar speaker-color-{speaker_palette.get(speaker.speaker_key, 0)}" '
         f'data-playback-avatar="{escape(speaker.speaker_key)}" data-speaker-key="{escape(speaker.speaker_key)}" '
-        f'aria-label="Следующая реплика: {escape(_speaker_display_label(speaker.label))}" title="{escape(_speaker_display_label(speaker.label))}">'
+        f'aria-label="{escape(t("Следующая реплика: {speaker}", "Next turn: {speaker}", speaker=_speaker_display_label(speaker.label)))}" title="{escape(_speaker_display_label(speaker.label))}">'
         f'<span data-speaker-initials aria-hidden="true">{escape(_speaker_display_label(speaker.label)[:1].upper())}</span></button>'
         for speaker in speakers
     )
+    listen_speakers_label = escape(t("Слушать спикеров", "Filter speakers"))
+    shortcuts_label = escape(t("Горячие клавиши плеера", "Player shortcuts"))
+    speed_label = escape(t("Скорость воспроизведения", "Playback speed"))
+    close_label = escape(t("Закрыть", "Close"))
     return f"""
-      <section class="playback-bar detail-playback" data-playback-shell data-playback-state="available" data-playback-reason="{escape(playback.reason_code)}" data-source-mode="{escape(playback.source_mode)}" {comment_attrs} aria-label="Воспроизведение записи" aria-describedby="playback-live-status">
+      <section class="playback-bar detail-playback" data-playback-shell data-playback-state="available" data-playback-reason="{escape(playback.reason_code)}" data-source-mode="{escape(playback.source_mode)}" {comment_attrs} aria-label="{escape(t("Воспроизведение записи", "Audio playback"))}" aria-describedby="playback-live-status">
         <audio class="playback-audio" data-playback-player preload="metadata" controls src="{escape(playback_path)}"></audio>
         <div class="speaker-timeline-resize-row" hidden>
-          <div class="speaker-timeline-resize" data-speaker-timeline-resize role="separator" aria-orientation="horizontal" aria-controls="speaker-timeline" aria-label="Изменить высоту дорожек спикеров" aria-valuemin="48" aria-valuemax="120" aria-valuenow="120" tabindex="0"></div>
+          <div class="speaker-timeline-resize" data-speaker-timeline-resize role="separator" aria-orientation="horizontal" aria-controls="speaker-timeline" aria-label="{escape(t("Изменить высоту дорожек спикеров", "Resize speaker tracks height"))}" aria-valuemin="48" aria-valuemax="120" aria-valuenow="120" tabindex="0"></div>
         </div>
         <div class="playback-toolbar">
           <div class="playback-tools">
-            <button type="button" class="playback-round" data-playback-timeline-toggle aria-expanded="false" aria-controls="speaker-timeline" aria-label="Показать дорожки" title="Показать или скрыть дорожки"{' disabled' if not has_speakers else ''}>{_ui_icon("timeline")}</button>
+            <button type="button" class="playback-round" data-playback-timeline-toggle aria-expanded="false" aria-controls="speaker-timeline" aria-label="{escape(t("Показать дорожки", "Show speaker tracks"))}" title="{escape(t("Показать или скрыть дорожки", "Show or hide speaker tracks"))}"{' disabled' if not has_speakers else ''}>{_ui_icon("timeline")}</button>
             <span class="playback-divider" aria-hidden="true"></span>
             <div class="playback-menu-anchor"{' hidden' if len(speakers) <= 1 else ''}>
-              <button type="button" class="playback-round" data-playback-listen-toggle aria-expanded="false" aria-controls="playback-listen-menu" aria-label="Слушать спикеров" title="Слушать спикеров">{_ui_icon("audio")}<span data-listen-count class="playback-listen-count" hidden></span></button>
-              <div id="playback-listen-menu" class="playback-menu playback-listen-menu" data-playback-listen-menu role="group" aria-label="Слушать спикеров" hidden>
-                <label class="playback-listen-row"><span>Все спикеры</span><input type="checkbox" data-listen-all checked></label>
+              <button type="button" class="playback-round" data-playback-listen-toggle aria-expanded="false" aria-controls="playback-listen-menu" aria-label="{listen_speakers_label}" title="{listen_speakers_label}">{_ui_icon("audio")}<span data-listen-count class="playback-listen-count" hidden></span></button>
+              <div id="playback-listen-menu" class="playback-menu playback-listen-menu" data-playback-listen-menu role="group" aria-label="{listen_speakers_label}" hidden>
+                <label class="playback-listen-row"><span>{escape(t("Все спикеры", "All speakers"))}</span><input type="checkbox" data-listen-all checked></label>
                 {listen_rows}
               </div>
             </div>
-            <button type="button" class="playback-round" data-playback-comment aria-label="Комментарии" title="Комментарий"{' hidden' if not comments_available else ''}>{_ui_icon("comment")}</button>
+            <button type="button" class="playback-round" data-playback-comment aria-label="{escape(t("Комментарии", "Comments"))}" title="{escape(t("Комментарий", "Comment"))}"{' hidden' if not comments_available else ''}>{_ui_icon("comment")}</button>
             {speaker_manager}
-            <button type="button" class="playback-round" data-detail-find-open aria-label="Найти в расшифровке" title="Найти в расшифровке (⌘F)">{_ui_icon("search")}</button>
-            <button type="button" class="playback-round" data-playback-shortcuts-open aria-haspopup="dialog" aria-label="Горячие клавиши плеера" title="Горячие клавиши плеера">{_ui_icon("keyboard")}</button>
+            <button type="button" class="playback-round" data-detail-find-open aria-label="{escape(t("Найти в расшифровке", "Search transcript"))}" title="{escape(t("Найти в расшифровке (⌘F)", "Search transcript (⌘F)"))}">{_ui_icon("search")}</button>
+            <button type="button" class="playback-round" data-playback-shortcuts-open aria-haspopup="dialog" aria-label="{shortcuts_label}" title="{shortcuts_label}">{_ui_icon("keyboard")}</button>
           </div>
-          <div class="playback-controls" aria-label="Управление воспроизведением">
-            <button type="button" class="playback-round" data-playback-skip="-15" aria-label="Назад на 15 секунд" title="Назад на 15 секунд (←)">{_ui_icon("back-15")}</button>
-            <button type="button" class="playback-round primary-play" data-playback-toggle aria-label="Воспроизвести" title="Воспроизвести / пауза (Пробел)"><span data-playback-play-icon>{_ui_icon("play")}</span><span data-playback-pause-icon hidden>{_ui_icon("pause")}</span></button>
-            <button type="button" class="playback-round" data-playback-skip="15" aria-label="Вперед на 15 секунд" title="Вперед на 15 секунд (→)">{_ui_icon("forward-15")}</button>
-            <button type="button" class="playback-round" data-playback-next aria-label="Следующая реплика" title="Следующая реплика (Shift+→)"{' disabled' if not has_speakers else ''}>{_ui_icon("skip-next")}</button>
+          <div class="playback-controls" aria-label="{escape(t("Управление воспроизведением", "Playback controls"))}">
+            <button type="button" class="playback-round" data-playback-skip="-15" aria-label="{escape(t("Назад на 15 секунд", "Back 15 seconds"))}" title="{escape(t("Назад на 15 секунд (←)", "Back 15 seconds (←)"))}">{_ui_icon("back-15")}</button>
+            <button type="button" class="playback-round primary-play" data-playback-toggle aria-label="{escape(t("Воспроизвести", "Play"))}" title="{escape(t("Воспроизвести / пауза (Пробел)", "Play / Pause (Space)"))}"><span data-playback-play-icon>{_ui_icon("play")}</span><span data-playback-pause-icon hidden>{_ui_icon("pause")}</span></button>
+            <button type="button" class="playback-round" data-playback-skip="15" aria-label="{escape(t("Вперед на 15 секунд", "Forward 15 seconds"))}" title="{escape(t("Вперед на 15 секунд (→)", "Forward 15 seconds (→)"))}">{_ui_icon("forward-15")}</button>
+            <button type="button" class="playback-round" data-playback-next aria-label="{escape(t("Следующая реплика", "Next turn"))}" title="{escape(t("Следующая реплика (Shift+→)", "Next turn (Shift+→)"))}"{' disabled' if not has_speakers else ''}>{_ui_icon("skip-next")}</button>
             <div class="playback-menu-anchor">
-              <button type="button" class="playback-speed" data-playback-speed-toggle aria-label="Скорость воспроизведения" aria-haspopup="menu" aria-expanded="false" aria-controls="playback-speed-menu">1×</button>
-              <div id="playback-speed-menu" class="playback-menu playback-speed-menu" data-playback-speed-menu role="menu" aria-label="Скорость воспроизведения" hidden>{speed_items}</div>
+              <button type="button" class="playback-speed" data-playback-speed-toggle aria-label="{speed_label}" aria-haspopup="menu" aria-expanded="false" aria-controls="playback-speed-menu">1×</button>
+              <div id="playback-speed-menu" class="playback-menu playback-speed-menu" data-playback-speed-menu role="menu" aria-label="{speed_label}" hidden>{speed_items}</div>
             </div>
           </div>
           <div class="playback-speaker-carousel" data-playback-carousel{' hidden' if not has_speakers else ''}>
             <span class="playback-active-speaker" data-playback-active-speaker aria-hidden="true">{_ui_icon("audio")}</span>
-            <button type="button" class="playback-round" data-avatar-scroll="-1" aria-label="Предыдущие спикеры" disabled>{_ui_icon("chevron-left")}</button>
+            <button type="button" class="playback-round" data-avatar-scroll="-1" aria-label="{escape(t("Предыдущие спикеры", "Previous speakers"))}" disabled>{_ui_icon("chevron-left")}</button>
             <div class="playback-avatars" data-playback-avatars>{avatars}</div>
-            <button type="button" class="playback-round" data-avatar-scroll="1" aria-label="Следующие спикеры" disabled>{_ui_icon("chevron-right")}</button>
+            <button type="button" class="playback-round" data-avatar-scroll="1" aria-label="{escape(t("Следующие спикеры", "Next speakers"))}" disabled>{_ui_icon("chevron-right")}</button>
           </div>
         </div>
-        <p class="playback-error" data-playback-error role="status" aria-live="polite" hidden>Воспроизведение временно недоступно.</p>
+        <p class="playback-error" data-playback-error role="status" aria-live="polite" hidden>{escape(t("Воспроизведение временно недоступно.", "Playback is temporarily unavailable."))}</p>
         <div class="playback-progress-row">
           <span class="playback-time" data-playback-current>00:00</span>
           <span class="timeline-scale playback-scale">
-            <input class="playback-progress" data-playback-progress type="range" min="0" max="{playback.duration_seconds}" step="0.01" value="0" aria-label="Позиция записи">
+            <input class="playback-progress" data-playback-progress type="range" min="0" max="{playback.duration_seconds}" step="0.01" value="0" aria-label="{escape(t("Позиция записи", "Playback position"))}">
             <span class="playback-range-track" aria-hidden="true"><span class="playback-speaker-overview">{speaker_overview}</span><span class="playback-range-thumb"></span></span>
           </span>
           <span class="playback-time" data-playback-duration>{_timecode(playback.duration_seconds)}</span>
         </div>
         {speaker_timeline}
-        <dialog class="playback-interval-dialog" data-timeline-interval-dialog aria-label="Интервалы речи">
-          <form method="dialog"><button class="button quiet" type="submit" autofocus>Закрыть</button></form>
+        <dialog class="playback-interval-dialog" data-timeline-interval-dialog aria-label="{escape(t("Интервалы речи", "Speech intervals"))}">
+          <form method="dialog"><button class="button quiet" type="submit" autofocus>{close_label}</button></form>
           <div data-timeline-interval-list></div>
         </dialog>
         <dialog class="playback-shortcuts-dialog" data-playback-shortcuts-dialog aria-labelledby="playback-shortcuts-title">
-          <h2 id="playback-shortcuts-title">Горячие клавиши плеера</h2>
+          <h2 id="playback-shortcuts-title">{shortcuts_label}</h2>
           <dl class="playback-shortcuts-list">
-            <dt><kbd>Пробел</kbd></dt><dd>Воспроизвести или поставить на паузу</dd>
-            <dt><kbd>←</kbd></dt><dd>Назад на 15 секунд</dd>
-            <dt><kbd>→</kbd></dt><dd>Вперед на 15 секунд</dd>
-            <dt><kbd>Shift</kbd> + <kbd>←</kbd></dt><dd>К предыдущей реплике</dd>
-            <dt><kbd>Shift</kbd> + <kbd>→</kbd></dt><dd>К следующей реплике</dd>
+            <dt><kbd>{escape(t("Пробел", "Space"))}</kbd></dt><dd>{escape(t("Воспроизвести или поставить на паузу", "Play or pause"))}</dd>
+            <dt><kbd>←</kbd></dt><dd>{escape(t("Назад на 15 секунд", "Back 15 seconds"))}</dd>
+            <dt><kbd>→</kbd></dt><dd>{escape(t("Вперед на 15 секунд", "Forward 15 seconds"))}</dd>
+            <dt><kbd>Shift</kbd> + <kbd>←</kbd></dt><dd>{escape(t("К предыдущей реплике", "Previous speaker turn"))}</dd>
+            <dt><kbd>Shift</kbd> + <kbd>→</kbd></dt><dd>{escape(t("К следующей реплике", "Next speaker turn"))}</dd>
           </dl>
-          <p class="playback-shortcuts-note">Клавиши не работают, пока курсор в поле ввода или открыто меню.</p>
-          <form method="dialog" class="dialog-actions"><button class="button primary" type="submit" autofocus>Закрыть</button></form>
+          <p class="playback-shortcuts-note">{escape(t("Клавиши не работают, пока курсор в поле ввода или открыто меню.", "Shortcuts are inactive while typing in a field or while a menu is open."))}</p>
+          <form method="dialog" class="dialog-actions"><button class="button primary" type="submit" autofocus>{close_label}</button></form>
         </dialog>
         <span class="sr-only" data-playback-listen-status role="status"></span>
       </section>
@@ -3033,14 +3355,14 @@ def _render_playback_speaker_timeline(
             )
         interval_button = (
             f'<button type="button" class="timeline-intervals" data-timeline-intervals '
-            f'aria-haspopup="dialog" aria-label="Интервалы речи: {escape(speaker_label)}">Интервалы</button>'
+            f'aria-haspopup="dialog" aria-label="{escape(t("Интервалы речи: {speaker}", "Speech intervals: {speaker}", speaker=speaker_label))}">{escape(t("Интервалы", "Intervals"))}</button>'
             if segments else ""
         )
         lanes.append(f"""
             <div class="timeline-lane {color_class}" data-speaker-lane="{escape(speaker.speaker_key)}" data-speaker-key="{escape(speaker.speaker_key)}">
               <span class="timeline-avatar" aria-hidden="true" data-speaker-initials>{escape(speaker_label[:1].upper())}</span>
               <span class="timeline-speaker" title="{escape(speaker_label)}"><span class="timeline-label">{escape(speaker_label)}</span>{interval_button}</span>
-              <span class="timeline-scale lane-scale"><span class="timeline-track" data-timeline-track role="group" tabindex="0" aria-label="Дорожка {escape(speaker_label)}: стрелки перемещают позицию">{"".join(segments)}<span class="timeline-playhead" data-timeline-playhead aria-hidden="true"></span></span></span>
+              <span class="timeline-scale lane-scale"><span class="timeline-track" data-timeline-track role="group" tabindex="0" aria-label="{escape(t("Дорожка {speaker}: стрелки перемещают позицию", "{speaker} track: use arrow keys to seek", speaker=speaker_label))}">{"".join(segments)}<span class="timeline-playhead" data-timeline-playhead aria-hidden="true"></span></span></span>
               <span class="timeline-share" title="{escape(speakers_state.talk_time_label)}">{speaker.talk_time_percent}%</span>
             </div>
         """)
@@ -3074,7 +3396,7 @@ def _render_speaker_manager(
         action = ""
         if review.speakers.can_rename and speaker.can_rename:
             form_id = f"speaker-manager-form-{speaker.speaker_key}"
-            action = f'<button class="speaker-manager-edit" type="button" data-speaker-name-open aria-expanded="false" aria-controls="{escape(form_id)}">Изменить</button>'
+            action = f'<button class="speaker-manager-edit" type="button" data-speaker-name-open aria-expanded="false" aria-controls="{escape(form_id)}">{escape(t("Изменить", "Edit"))}</button>'
             editor = _render_speaker_name_form(
                 review,
                 speaker,
@@ -3099,7 +3421,7 @@ def _render_speaker_manager(
     return f"""
       <div class="speaker-manager" data-speaker-manager>
         <button class="speaker-manager-trigger" type="button" data-speaker-manager-toggle aria-expanded="false" aria-controls="speaker-manager-popover">
-          {_ui_icon("users-round")}<span class="sr-only">Спикеры · {confirmed_count}</span><span class="speaker-manager-markers sr-only" aria-hidden="true">{markers}</span>
+          {_ui_icon("users-round")}<span class="sr-only">{escape(t("Спикеры · {count}", "Speakers · {count}", count=confirmed_count))}</span><span class="speaker-manager-markers sr-only" aria-hidden="true">{markers}</span>
         </button>
         <div id="speaker-manager-popover" class="speaker-manager-popover" hidden>{"".join(rows)}</div>
       </div>
@@ -3158,7 +3480,7 @@ def _render_speaker_name_form(
         else ""
     )
     cancel = (
-        '<button type="button" class="quiet" data-speaker-name-cancel>Отмена</button>'
+        f'<button type="button" class="quiet" data-speaker-name-cancel>{escape(t("Отмена", "Cancel"))}</button>'
         if hidden
         else ""
     )
@@ -3166,11 +3488,11 @@ def _render_speaker_name_form(
     return f"""
       <form id="{escape(form_id)}" class="speaker-name-form {escape(extra_class)}" data-speaker-name-form data-speaker-key="{escape(speaker.speaker_key)}" method="post" action="{_base_path(embedded)}/{review.meeting.meeting_id}/speakers/{escape(speaker.speaker_key)}{shared_query}"{" hidden" if hidden else ""}>
         {csrf}
-        <label class="sr-only" for="speaker-name-{escape(speaker.speaker_key)}">Имя для {escape(speaker_label)}</label>
-        <input id="speaker-name-{escape(speaker.speaker_key)}" name="display_name" value="{escape(speaker.display_name or "")}" placeholder="Имя спикера" maxlength="80" autocomplete="off">
-        <button type="submit" class="quiet">Сохранить</button>
+        <label class="sr-only" for="speaker-name-{escape(speaker.speaker_key)}">{escape(t("Имя для {speaker}", "Name for {speaker}", speaker=speaker_label))}</label>
+        <input id="speaker-name-{escape(speaker.speaker_key)}" name="display_name" value="{escape(speaker.display_name or "")}" placeholder="{escape(t("Имя спикера", "Speaker name"))}" maxlength="80" autocomplete="off">
+        <button type="submit" class="quiet">{escape(t("Сохранить", "Save"))}</button>
         {cancel}
-        <span class="speaker-name-error" data-speaker-name-error role="status" aria-live="polite" hidden>Не удалось сохранить имя. Проверьте имя и попробуйте еще раз.</span>
+        <span class="speaker-name-error" data-speaker-name-error role="status" aria-live="polite" hidden>{escape(t("Не удалось сохранить имя. Проверьте имя и попробуйте еще раз.", "Could not save name. Check the input and try again."))}</span>
       </form>
     """
 
@@ -3181,18 +3503,21 @@ def _render_revision_status(review: MeetingReviewResponse) -> str:
     label = escape(_ui_text(review.meeting.status_label))
     reason = escape(
         _ui_text(review.processing.reason_label or review.processing.reason_code)
-        or "Текущая версия записи"
+        or t("Текущая версия записи", "Current recording version")
     )
     return f"""
-      <section class="revision-status" aria-label="Статус версии записи" data-media-revision-id="{media_revision_id}" data-local-media-revision-id="{local_media_revision_id}">
+      <section class="revision-status" aria-label="{escape(t("Статус версии записи", "Recording version status"))}" data-media-revision-id="{media_revision_id}" data-local-media-revision-id="{local_media_revision_id}">
         <span class="chip {escape(review.meeting.status)}">{label}</span>
-        <span class="row-meta"><span>Версия записи</span><span>{reason}</span></span>
+        <span class="row-meta"><span>{escape(t("Версия записи", "Recording version"))}</span><span>{reason}</span></span>
       </section>
     """
 
 
 def _render_full_protocol(document, *, source_destination_available: bool, base_heading_level: int = 3, source_targets: frozenset[tuple[str, str]] = frozenset(), public_sources: bool = False, result_view_proofs: Mapping[str, str] | None = None) -> str:
     proofs = result_view_proofs or {}
+    doc_lang = document.get("output_language") if isinstance(document, dict) else None
+    lang = protocol_display_lang(doc_lang, fallback_locale=current_ui_locale())
+    is_en = lang == "en"
 
     def render_row(row, key):
         item = OutcomeItemView(
@@ -3212,19 +3537,25 @@ def _render_full_protocol(document, *, source_destination_available: bool, base_
 
     heading = base_heading_level
     blocks = []
-    for key, title, empty, rows in protocol_sections(document):
+    for key, title, empty, rows in protocol_sections(document, language=lang):
         body = "".join(render_row(row, f"protocol:{key}:{index}") for index, row in enumerate(rows))
         if key == "action_items" and rows:
+            caption = "Meeting action items" if is_en else "Задачи встречи"
+            headers = ("Task", "Owner", "Due date") if is_en else ("Задача", "Ответственный", "Срок")
+            owner_prefix = "Owner: " if is_en else "Ответственный: "
+            due_prefix = "Due date: " if is_en else "Срок: "
+            owner_fallback = "Unassigned" if is_en else "Не назначен"
+            due_fallback = "Not specified" if is_en else "Не указан"
             # Explicit table roles preserve semantics when narrow layouts stack cells (including WebKit).
-            body = '<table class="notes-action-table" role="table"><caption class="sr-only">Задачи встречи</caption><thead role="rowgroup"><tr role="row">'
-            body += ''.join(f'<th role="columnheader" scope="col">{name}</th>' for name in ("Задача", "Ответственный", "Срок"))
+            body = f'<table class="notes-action-table" role="table"><caption class="sr-only">{caption}</caption><thead role="rowgroup"><tr role="row">'
+            body += ''.join(f'<th role="columnheader" scope="col">{name}</th>' for name in headers)
             body += '</tr></thead><tbody role="rowgroup">'
             for index, row in enumerate(rows):
                 body += (f'<tr role="row"><td role="cell">{render_row(row, f"protocol:{key}:{index}")}</td>'
-                         '<td role="cell"><span class="notes-task-label" aria-hidden="true">Ответственный: </span>'
-                         f'{escape(row["owner_text"] or "Не назначен")}</td>'
-                         '<td role="cell"><span class="notes-task-label" aria-hidden="true">Срок: </span>'
-                         f'{escape(row["due_date_text"] or "Не указан")}</td></tr>')
+                         f'<td role="cell"><span class="notes-task-label" aria-hidden="true">{owner_prefix}</span>'
+                         f'{escape(row["owner_text"] or owner_fallback)}</td>'
+                         f'<td role="cell"><span class="notes-task-label" aria-hidden="true">{due_prefix}</span>'
+                         f'{escape(row["due_date_text"] or due_fallback)}</td></tr>')
             body += '</tbody></table>'
         elif not rows:
             body = f'<p class="muted">{escape(empty)}</p>'
@@ -3232,20 +3563,23 @@ def _render_full_protocol(document, *, source_destination_available: bool, base_
     topics = []
     for topic_index, topic in enumerate(document["topics"]):
         body = ""
-        for key, title, rows in protocol_topic_parts(topic):
+        for key, title, rows in protocol_topic_parts(topic, language=lang):
             body += (f'<section class="notes-topic-part"><h{heading + 2}>{title}</h{heading + 2}>'
                      + ''.join(render_row(row, f"protocol:topic:{topic_index}:{key}:{index}") for index, row in enumerate(rows)) + '</section>')
         topics.append(
             f'<details class="notes-topic"><summary><h{heading + 1}>{escape(topic["title"])}</h{heading + 1}>'
             f'</summary><div class="notes-topic-content">{body}</div></details>'
         )
+    discussions_heading = "Key discussions" if is_en else "Ключевые обсуждения"
+    discussions_empty = "No discussion topics recorded." if is_en else "Темы обсуждений не зафиксированы."
     blocks.append(
-        f'<section class="notes-section"><h{heading}>Ключевые обсуждения</h{heading}>'
-        + (''.join(topics) or '<p class="muted">Темы обсуждений не зафиксированы.</p>') + '</section>'
+        f'<section class="notes-section"><h{heading}>{discussions_heading}</h{heading}>'
+        + (''.join(topics) or f'<p class="muted">{discussions_empty}</p>') + '</section>'
     )
     if document["notes"]:
+        notes_heading = "Notes" if is_en else "Примечания"
         blocks.append(
-            f'<details class="notes-section notes-protocol-notes"><summary><h{heading}>Примечания</h{heading}>'
+            f'<details class="notes-section notes-protocol-notes"><summary><h{heading}>{notes_heading}</h{heading}>'
             '</summary>' + ''.join(render_row(row, f"protocol:notes:{index}") for index, row in enumerate(document["notes"])) + '</details>'
         )
     return '<div class="notes-full-protocol">' + ''.join(blocks) + '</div>'
@@ -3332,22 +3666,24 @@ def _render_notes_outcomes(
         state.state == "available" and any(item.text for item in state.items)
         for _, _, state in secondary
     )
-    secondary_label = "Дополнительные разделы"
+    secondary_label = t("Дополнительные разделы", "Additional sections")
+    secondary_aria = escape(secondary_label)
     if secondary_count:
         secondary_label += f" ({secondary_count})"
     aggregate_html = ""
     if fully_empty:
         aggregate_html = (
             '<div class="notes-aggregate-state" data-outcome-state="empty" role="status">'
-            "<strong>Полезных итогов не найдено</strong>"
-            "<p>В разговоре нет достаточно подтвержденных решений, действий "
-            "или других результатов для выбранного формата.</p>"
+            f'<strong>{escape(t("Полезных итогов не найдено", "No actionable notes found"))}</strong>'
+            f'<p>{escape(t("В разговоре нет достаточно подтвержденных решений, действий или других результатов для выбранного формата.", "This conversation does not contain enough confirmed decisions, action items, or findings for the selected template."))}</p>'
             "</div>"
         )
     elif aggregate is not None:
         reason = _ui_text(aggregate.reason)
-        label = "Итоги готовятся" if aggregate.state == "processing" else _ui_text(
-            aggregate.label
+        label = (
+            t("Итоги готовятся", "Preparing AI Notes")
+            if aggregate.state == "processing"
+            else _ui_text(aggregate.label)
         )
         aggregate_html = (
             f'<div class="notes-aggregate-state" data-outcome-state="{escape(aggregate.state)}" '
@@ -3359,8 +3695,8 @@ def _render_notes_outcomes(
     secondary_html = (
         f"""
         <details class="notes-more" open>
-          <summary>{secondary_label}</summary>
-          <div class="notes-outcomes notes-secondary-outcomes" aria-label="Дополнительные разделы">
+          <summary>{escape(secondary_label)}</summary>
+          <div class="notes-outcomes notes-secondary-outcomes" aria-label="{secondary_aria}">
             {secondary_rows}
           </div>
         </details>
@@ -3372,8 +3708,8 @@ def _render_notes_outcomes(
       <section class="notes" data-outcome-source-basis="{source_basis}" aria-labelledby="meeting-outcomes-title">
         <div class="notes-header">
           <div class="notes-header-copy">
-            <h3 id="meeting-outcomes-title" class="sr-only">{escape(_ui_text("Итоги встречи"))}</h3>
-            {f'<p class="notes-source-line">Источник: {source}</p>' if source_basis != "stored_output" else ''}
+            <h3 id="meeting-outcomes-title" class="sr-only">{escape(t("Итоги встречи", "Meeting AI Notes"))}</h3>
+            {f'<p class="notes-source-line">{escape(t("Источник:", "Source:"))} {source}</p>' if source_basis != "stored_output" else ''}
           </div>
         </div>
         {aggregate_html}
@@ -3437,17 +3773,17 @@ def _render_outcome_item(
     due_date = escape((item.due_date_text or "").strip())
     metadata = []
     if owner:
-        metadata.append(f'<span class="notes-item-meta">Ответственный: {owner}</span>')
+        metadata.append(f'<span class="notes-item-meta">{escape(t("Ответственный:", "Owner:"))} {owner}</span>')
     if due_date:
-        metadata.append(f'<span class="notes-item-meta">Срок: {due_date}</span>')
+        metadata.append(f'<span class="notes-item-meta">{escape(t("Срок:", "Due date:"))} {due_date}</span>')
 
     truth_label = getattr(item, "truth_label", "")
     truth_copy = {
-        "supported": "Подтверждено расшифровкой",
-        "not_found": "Не найдено",
-        "not_inferable": "Не удалось определить",
-        "unsafe": "Нужна проверка",
-        "blocked": "Заблокировано",
+        "supported": t("Подтверждено расшифровкой", "Confirmed by transcript"),
+        "not_found": t("Не найдено", "Not found"),
+        "not_inferable": t("Не удалось определить", "Could not determine"),
+        "unsafe": t("Нужна проверка", "Needs review"),
+        "blocked": t("Заблокировано", "Blocked"),
     }.get(truth_label, _ui_text(truth_label))
     if truth_copy and truth_label != "supported":
         metadata.append(
@@ -3460,25 +3796,25 @@ def _render_outcome_item(
             continue
         seconds = escape(str(ref.start_seconds))
         timestamp = _timecode(int(ref.start_seconds))
-        source_label = f"Источник: {timestamp}"
+        source_label = t("Источник: {time}", "Source: {time}", time=timestamp)
         segment_id = escape(str(ref.transcript_segment_id or ""))
         source_controls.append(
             f'<button type="button" class="notes-source-link" data-seek-seconds="{seconds}" '
             f'data-source-segment="{segment_id}" '
             f'data-source-label="{escape(source_label)}" '
-            f'aria-label="Открыть источник {escape(timestamp)} в расшифровке">{escape(timestamp)}</button>'
+            f'aria-label="{escape(t("Открыть источник {time} в расшифровке", "Jump to source {time} in transcript", time=timestamp))}">{escape(timestamp)}</button>'
         )
     if source_controls:
         overflow_count = len(source_controls) - 1
         overflow_html = (
-            f'<details class="notes-source-more"><summary aria-label="Другие источники: {overflow_count}">'
-            f'Еще {overflow_count}</summary><div class="notes-source-list">'
+            f'<details class="notes-source-more"><summary aria-label="{escape(t("Другие источники: {count}", "More sources: {count}", count=overflow_count))}">'
+            f'{escape(t("Еще {count}", "+{count} more", count=overflow_count))}</summary><div class="notes-source-list">'
             f"{''.join(source_controls[1:])}</div></details>"
             if overflow_count
             else ""
         )
         source_html = (
-            ' <div class="notes-item-sources"><span class="notes-source-label">Источник:</span>'
+            f' <div class="notes-item-sources"><span class="notes-source-label">{escape(t("Источник:", "Source:"))}</span>'
             + source_controls[0]
             + overflow_html
             + "</div>"
@@ -3497,24 +3833,30 @@ def _render_outcome_item(
 
 def _empty_title(review: MeetingReviewResponse) -> str:
     if review.transcript.degraded_reason == "diarization_pending":
-        return "Спикеры еще определяются"
+        return t("Спикеры еще определяются", "Identifying speakers")
     if review.processing.state in {"processing", "submitted"}:
-        return "Расшифровка готовится"
+        return t("Расшифровка готовится", "Preparing transcript")
     if review.processing.state == "failed":
-        return "Обработка остановилась"
+        return t("Обработка остановилась", "Processing stopped")
     if review.processing.state == "blocked":
-        return "Обработка требует проверки"
-    return "Расшифровка недоступна"
+        return t("Обработка требует проверки", "Processing needs review")
+    return t("Расшифровка недоступна", "Transcript unavailable")
 
 
 def _empty_body(review: MeetingReviewResponse) -> str:
     if review.transcript.degraded_reason == "diarization_pending":
-        return "Расшифровка появится, когда мы определим, кто говорит. Промежуточный текст не показываем."
+        return t(
+            "Расшифровка появится, когда мы определим, кто говорит. Промежуточный текст не показываем.",
+            "The transcript will appear once speakers are identified. Unverified draft text is not shown.",
+        )
     if review.processing.reason_label:
         return _ui_text(review.processing.reason_label)
     if review.processing.state in {"processing", "submitted"}:
-        return "Мы показываем только подтвержденные данные и не создаем фальшивый текст."
-    return "Проверьте статус обработки позже."
+        return t(
+            "Мы показываем только подтвержденные данные и не создаем фальшивый текст.",
+            "We only show verified results and never generate placeholder text.",
+        )
+    return t("Проверьте статус обработки позже.", "Check processing status again later.")
 
 
 def _timecode(seconds: int) -> str:

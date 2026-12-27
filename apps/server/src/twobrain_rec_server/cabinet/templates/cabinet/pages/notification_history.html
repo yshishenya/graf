@@ -3,18 +3,18 @@
   <div class="cabinet-workspace notification-history-page">
     <header class="cabinet-topbar notification-history-page__topbar">
       <div class="page-title">
-        <h1>Уведомления</h1>
+        <h1>{{ _("Уведомления", "Notifications") }}</h1>
       </div>
       <div class="notification-history-page__controls">
-        <nav class="notification-history-page__filters" aria-label="Раздел уведомлений">
-          <a class="button quiet" href="?filter=unread"{% if filter == 'unread' %} aria-current="page"{% endif %}>Непрочитанные{% if unread_count %} <span class="notification-tab__count">{{ '9+' if unread_count >= 10 else unread_count }}</span>{% endif %}</a>
-          <a class="button quiet" href="?filter=all"{% if filter == 'all' %} aria-current="page"{% endif %}>Все</a>
+        <nav class="notification-history-page__filters" aria-label="{{ _('Раздел уведомлений', 'Notification filter') }}">
+          <a class="button quiet" href="?filter=unread"{% if filter == 'unread' %} aria-current="page"{% endif %}>{{ _("Непрочитанные", "Unread") }}{% if unread_count %} <span class="notification-tab__count">{{ '9+' if unread_count >= 10 else unread_count }}</span>{% endif %}</a>
+          <a class="button quiet" href="?filter=all"{% if filter == 'all' %} aria-current="page"{% endif %}>{{ _("Все", "All") }}</a>
         </nav>
         {% if unread_count %}
         <form method="post" action="/api/v1/notifications/read-all">
           <input type="hidden" name="csrf_token" value="{{ csrf_token or '' }}">
           <input type="hidden" name="embedded" value="{{ '1' if embedded else '0' }}">
-          <button type="submit" class="notification-panel__read-all">Прочитать все</button>
+          <button type="submit" class="notification-panel__read-all">{{ _("Прочитать все", "Mark all as read") }}</button>
         </form>
         {% endif %}
       </div>
@@ -22,13 +22,14 @@
     <div class="notification-history-page__list">
       {% set ns = namespace(group='') %}
       {% for item in items %}
-      {% set current_group = item.get('date_group') or 'Ранее' %}
+      {% set raw_group = item.get('date_group') or _('Ранее', 'Earlier') %}
+      {% set current_group = {'Сегодня': 'Today', 'Вчера': 'Yesterday', 'Ранее': 'Earlier'}.get(raw_group, raw_group) if current_lang() == 'en' else raw_group %}
       {% if current_group != ns.group %}
         {% set ns.group = current_group %}
         <h2 class="notification-group__label">{{ current_group }}</h2>
       {% endif %}
       {% set item_kind = item.get('kind') or '' %}
-      {% set has_comment = item_kind == 'mentioned' or (item.personal and ('comment_id=' in item.href or 'упомян' in item.title|lower)) %}
+      {% set has_comment = item_kind == 'mentioned' or (item.personal and ('comment_id=' in item.href or 'упомян' in item.title|lower or 'mention' in item.title|lower)) %}
       {% set tone = 'action' if (item.requires_action and not item.resolved) else ('resolved' if (item.resolved or item_kind == 'result_ready') else ('personal' if item.personal else 'ready')) %}
       {% set icon_name = 'info' if (item.requires_action and not item.resolved) else ('check' if (item.resolved or item_kind == 'result_ready') else ('comment' if has_comment else ('users-round' if item.personal else 'transcript'))) %}
       {% set row_href = ('/desktop' if embedded and item.href.startswith('/meetings/') else '') ~ item.href %}
@@ -38,7 +39,7 @@
           <span class="notification-row__content">
             <span class="notification-row__head">
               <strong class="notification-row__title">{{ item.title }}</strong>
-              <span class="notification-row__meta">{{ user_time_element(item.updated_at) }}{% if item.unseen %}<span class="notification-row__dot" aria-label="Непрочитанное"></span>{% endif %}</span>
+              <span class="notification-row__meta">{{ user_time_element(item.updated_at) }}{% if item.unseen %}<span class="notification-row__dot" aria-label="{{ _('Непрочитанное', 'Unread') }}"></span>{% endif %}</span>
             </span>
             <span class="notification-row__sub">{{ item.meeting_title }}{% if item.requires_action and not item.resolved %} · {{ item.body }}{% endif %}</span>
           </span>
@@ -48,7 +49,7 @@
           <input type="hidden" name="csrf_token" value="{{ csrf_token or '' }}">
           <input type="hidden" name="revision" value="{{ item.revision }}">
           <input type="hidden" name="embedded" value="{{ '1' if embedded else '0' }}">
-          <button class="notification-row__ack" type="submit" aria-label="Отметить прочитанным" title="Отметить прочитанным">{{ icons.icon("check") }}</button>
+          <button class="notification-row__ack" type="submit" aria-label="{{ _('Отметить прочитанным', 'Mark as read') }}" title="{{ _('Отметить прочитанным', 'Mark as read') }}">{{ icons.icon("check") }}</button>
         </form>
         {% endif %}
       </article>
@@ -56,23 +57,23 @@
       <div class="notification-empty empty-state" role="status">
         {% if filter == 'unread' %}
         <span class="notification-empty__icon" aria-hidden="true">{{ icons.icon("check") }}</span>
-        <strong>Все прочитано</strong>
-        <p>Новые итоги, упоминания и сбои появятся здесь.</p>
+        <strong>{{ _("Все прочитано", "All caught up") }}</strong>
+        <p>{{ _("Новые итоги, упоминания и сбои появятся здесь.", "New AI Notes, mentions, and processing issues will appear here.") }}</p>
         {% else %}
-        <strong>Пока нет уведомлений</strong>
-        <p>Здесь появятся готовые итоги, упоминания и встречи, которыми с вами поделились.</p>
+        <strong>{{ _("Пока нет уведомлений", "No notifications yet") }}</strong>
+        <p>{{ _("Здесь появятся готовые итоги, упоминания и встречи, которыми с вами поделились.", "Ready AI Notes, mentions, and meetings shared with you will appear here.") }}</p>
         {% endif %}
       </div>
       {% endfor %}
     </div>
     {% if next_cursor %}
-    <nav class="notification-history-page__pagination" aria-label="Страницы уведомлений">
-      <a class="button quiet" href="?filter={{ filter }}&amp;cursor={{ next_cursor|urlencode }}">Показать еще</a>
+    <nav class="notification-history-page__pagination" aria-label="{{ _('Страницы уведомлений', 'Notification pagination') }}">
+      <a class="button quiet" href="?filter={{ filter }}&amp;cursor={{ next_cursor|urlencode }}">{{ _("Показать еще", "Show more") }}</a>
     </nav>
     {% endif %}
     <p class="notification-history-page__links">
-      <a class="cabinet-link cabinet-link--quiet" href="{{ '/desktop/meetings' if embedded else '/meetings' }}">Мои встречи</a>
-      <a class="cabinet-link cabinet-link--quiet" href="{{ '/desktop/settings/notifications' if embedded else '/settings/notifications' }}">Настройки уведомлений</a>
+      <a class="cabinet-link cabinet-link--quiet" href="{{ '/desktop/meetings' if embedded else '/meetings' }}">{{ _("Мои встречи", "My meetings") }}</a>
+      <a class="cabinet-link cabinet-link--quiet" href="{{ '/desktop/settings/notifications' if embedded else '/settings/notifications' }}">{{ _("Настройки уведомлений", "Notification settings") }}</a>
     </p>
   </div>
 </main>

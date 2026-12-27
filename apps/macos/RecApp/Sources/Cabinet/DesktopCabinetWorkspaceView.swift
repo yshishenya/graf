@@ -4,8 +4,8 @@ import TwoBrainRecShared
 
 @MainActor
 public struct DesktopCabinetWorkspaceView: View {
-    public static let workspaceAccessibilityLabel = "Встречи и обзор записей"
-    public static let loadingTitle = "Загружаем встречи…"
+    public static var workspaceAccessibilityLabel: String { GrafL10n.tr("cabinet.workspaceA11y") }
+    public static var loadingTitle: String { GrafL10n.tr("cabinet.loadingTitle") }
     public static let shellEmbeddedSurfaceMinHeight: CGFloat = 520
 
     private let configuration: DesktopCabinetConfiguration?
@@ -25,6 +25,7 @@ public struct DesktopCabinetWorkspaceView: View {
     private let onVisibleRecordings: EmbeddedCabinetWebView.VisibleRecordingsAction
     private let externalCabinetState: Binding<DesktopCabinetState>?
     @StateObject private var navigationController = EmbeddedCabinetNavigationController()
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
     @State private var internalCabinetState: DesktopCabinetState
     @State private var hasFinishedFirstLoad = false
     @Binding private var currentRoute: URL?
@@ -71,6 +72,7 @@ public struct DesktopCabinetWorkspaceView: View {
     }
 
     public var body: some View {
+        let _ = localeObserver.locale
         content
             .accessibilitySortPriority(1)
             .accessibilityElement(children: .contain)
@@ -173,7 +175,7 @@ public struct DesktopCabinetWorkspaceView: View {
                     if let homeRecoveryTarget {
                         recoveryButton(
                             target: homeRecoveryTarget,
-                            title: "К списку встреч",
+                            title: GrafL10n.tr("cabinet.action.backToMeetings"),
                             systemImage: "house",
                             prominent: false
                         )
@@ -209,7 +211,7 @@ public struct DesktopCabinetWorkspaceView: View {
                for: activeCabinetState,
                configuration: configuration
            ) {
-            return "Войти в кабинет"
+            return GrafL10n.tr("cabinet.action.signIn")
         }
         guard activeCabinetState == .blockedRoute else {
             return activeCabinetState.recoveryActionTitle
@@ -220,7 +222,7 @@ public struct DesktopCabinetWorkspaceView: View {
         else {
             return activeCabinetState.recoveryActionTitle
         }
-        return "Вернуться"
+        return GrafL10n.tr("common.back")
     }
 
     private var recoveryURL: URL? {
@@ -420,36 +422,38 @@ private struct DesktopCabinetNavigationControls: View {
     static let preferredHeight: CGFloat = 40
 
     @ObservedObject var controller: EmbeddedCabinetNavigationController
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
 
     var body: some View {
+        let _ = localeObserver.locale
         HStack(spacing: 0) {
             navigationButton(
-                title: "Домой",
-                hint: "Открыть список встреч",
+                title: GrafL10n.tr("cabinet.nav.home"),
+                hint: GrafL10n.tr("cabinet.nav.homeHint"),
                 symbol: "house",
                 enabled: controller.canGoHome && !controller.isLoading,
                 shortcut: .home,
                 action: controller.goHome
             )
             navigationButton(
-                title: "Назад",
-                hint: "Вернуться к предыдущему экрану",
+                title: GrafL10n.tr("cabinet.nav.back"),
+                hint: GrafL10n.tr("cabinet.nav.backHint"),
                 symbol: "chevron.left",
                 enabled: controller.canGoBack && !controller.isLoading,
                 shortcut: .back,
                 action: controller.goBack
             )
             navigationButton(
-                title: "Вперед",
-                hint: "Перейти к следующему экрану",
+                title: GrafL10n.tr("cabinet.nav.forward"),
+                hint: GrafL10n.tr("cabinet.nav.forwardHint"),
                 symbol: "chevron.right",
                 enabled: controller.canGoForward && !controller.isLoading,
                 shortcut: .forward,
                 action: controller.goForward
             )
             navigationButton(
-                title: "Обновить",
-                hint: "Обновить текущий экран",
+                title: GrafL10n.tr("cabinet.nav.reload"),
+                hint: GrafL10n.tr("cabinet.nav.reloadHint"),
                 symbol: "arrow.clockwise",
                 enabled: controller.canReload && !controller.isLoading,
                 shortcut: .reload,
@@ -485,24 +489,28 @@ private struct DesktopCabinetNavigationControls: View {
         .keyboardShortcut(shortcut.key, modifiers: shortcut.modifiers)
         .help(
             controller.isLoading
-                ? "Загрузка…"
+                ? GrafL10n.tr("common.loadingEllipsis")
                 : "\(title) (\(shortcut.hint))"
         )
         .accessibilityLabel(title)
-        .accessibilityHint(controller.isLoading ? "Загрузка выполняется" : hint)
-        .accessibilityValue(controller.isLoading ? "Загрузка" : enabled ? "Доступно" : "Недоступно")
-        .accessibilityIdentifier(accessibilityIdentifier(for: title))
+        .accessibilityHint(controller.isLoading ? GrafL10n.tr("cabinet.nav.loadingHint") : hint)
+        .accessibilityValue(
+            controller.isLoading
+                ? GrafL10n.tr("common.loading")
+                : enabled ? GrafL10n.tr("common.available") : GrafL10n.tr("common.unavailable")
+        )
+        .accessibilityIdentifier(accessibilityIdentifier(for: shortcut))
     }
 
-    private func accessibilityIdentifier(for title: String) -> String {
-        switch title {
-        case "Домой":
+    private func accessibilityIdentifier(for shortcut: DesktopCabinetNavigationShortcut) -> String {
+        switch shortcut {
+        case .home:
             return DesktopCabinetAccessibilityIdentifier.navigationHome
-        case "Назад":
+        case .back:
             return DesktopCabinetAccessibilityIdentifier.navigationBack
-        case "Вперед":
+        case .forward:
             return DesktopCabinetAccessibilityIdentifier.navigationForward
-        default:
+        case .reload:
             return DesktopCabinetAccessibilityIdentifier.navigationReload
         }
     }

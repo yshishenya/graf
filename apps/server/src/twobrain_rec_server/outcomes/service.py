@@ -35,6 +35,7 @@ from twobrain_rec_server.domain.statuses import (
     OutcomeSetStatus,
     ProcessingResultStatus,
 )
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.ingest.media_revisions import source_fingerprint_for_revision
 from twobrain_rec_server.outcomes.models import OutcomeTranscriptSegment
 from twobrain_rec_server.outcomes.store import (
@@ -384,7 +385,7 @@ async def ensure_outcomes_for_processing_result(
             source_fingerprint=outcome_set.source_fingerprint,
             generator_config_hash=generator_config_hash,
             deletion_epoch_at_start=int(meeting.deletion_epoch or 0),
-            display_format_name="Базовые итоги",
+            display_format_name=t("Базовые итоги", "Basic AI Notes"),
             template_key=template_key,
             template_version=template_version,
             metadata_json={

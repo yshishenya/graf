@@ -61,9 +61,10 @@ def test_help_metadata_links_and_section_without_measurement(path, monkeypatch):
 
 def test_help_has_concrete_audio_branches_and_code_grounded_labels():
     root = Path(__file__).resolve().parents[4]
-    labels = (root / "apps/macos/Shared/Sources/Models/SystemAudioCaptureCoreModels.swift").read_text()
-    controls = (root / "apps/macos/RecApp/Sources/Capture/CaptureControlViewCore.swift").read_text()
-    onboarding = (root / "apps/macos/RecApp/Sources/Capture/DesktopPermissionOnboardingView.swift").read_text()
+    catalog = (root / "apps/macos/Shared/Sources/GrafL10nCatalog.swift").read_text()
+    labels = (root / "apps/macos/Shared/Sources/Models/SystemAudioCaptureCoreModels.swift").read_text() + "\n" + catalog
+    controls = (root / "apps/macos/RecApp/Sources/Capture/CaptureControlViewCore.swift").read_text() + "\n" + catalog
+    onboarding = (root / "apps/macos/RecApp/Sources/Capture/DesktopPermissionOnboardingView.swift").read_text() + "\n" + catalog
     with TestClient(create_app(Settings())) as client:
         text = client.get(ONE_SIDED_AUDIO_PATH).text
         for label in (

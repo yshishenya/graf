@@ -462,12 +462,52 @@ def test_category_erasure_requires_separate_deadline(postgres_seeded_database_ur
     run(postgres_seeded_database_url, scenario)
 
 
+async def _seed_0106_identity_rows(url: str, *, extra_user_id=None) -> None:
+    from tests.fakes.auth_contexts import ORG_ID
+
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO organizations (id, slug, name) VALUES (:id, :slug, :name) "
+                    "ON CONFLICT (id) DO NOTHING"
+                ),
+                {"id": ORG_ID, "slug": "test-org", "name": "Test Organization"},
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO user_identities (id, organization_id, external_subject, display_name) "
+                    "VALUES (:id, :org_id, :subject, :name) ON CONFLICT (id) DO NOTHING"
+                ),
+                {
+                    "id": USER_ID,
+                    "org_id": ORG_ID,
+                    "subject": str(USER_ID),
+                    "name": "Test User",
+                },
+            )
+            if extra_user_id is not None:
+                await conn.execute(
+                    text(
+                        "INSERT INTO user_identities (id, organization_id, external_subject) "
+                        "VALUES (:id, :org_id, :subject) ON CONFLICT (id) DO NOTHING"
+                    ),
+                    {
+                        "id": extra_user_id,
+                        "org_id": ORG_ID,
+                        "subject": "synthetic-rls-other",
+                    },
+                )
+    finally:
+        await engine.dispose()
+
+
 def test_empty_migration_round_trip_and_populated_downgrade_guard(
     postgres_clean_database_url,
 ):
     from sqlalchemy.exc import DBAPIError
 
-    from tests.conftest import _seed_database
     from tests.contract.test_product_analytics_anonymous_aggregate_contract import _run_alembic
 
     empty = postgres_clean_database_url
@@ -478,7 +518,7 @@ def test_empty_migration_round_trip_and_populated_downgrade_guard(
         downgrade_to="0105_anonymous_aggregate_region",
     )
     _run_alembic(empty, upgrade_to="0106_activation_milestones")
-    asyncio.run(_seed_database(empty))
+    asyncio.run(_seed_0106_identity_rows(empty))
 
     async def scenario(sessions):
         async with sessions() as db:
@@ -515,7 +555,6 @@ def test_real_runtime_logins_and_rls_owner_cannot_erase_hidden_history(
     from sqlalchemy.engine import make_url
     from sqlalchemy.exc import DBAPIError
 
-    from tests.conftest import _seed_database
     from tests.contract.test_product_analytics_anonymous_aggregate_contract import _run_alembic
 
     url = postgres_isolated_cluster_database_url
@@ -524,10 +563,10 @@ def test_real_runtime_logins_and_rls_owner_cannot_erase_hidden_history(
         upgrade_to="0106_activation_milestones",
         downgrade_to="0106_activation_milestones",
     )
-    asyncio.run(_seed_database(url))
     password = uuid4().hex
     owner_role = "graf_ledger_owner_" + uuid4().hex
     other_id = uuid4()
+    asyncio.run(_seed_0106_identity_rows(url, extra_user_id=other_id))
 
     async def setup(sessions):
         async with sessions() as db:
@@ -537,15 +576,6 @@ def test_real_runtime_logins_and_rls_owner_cannot_erase_hidden_history(
             )
         await admit(sessions)
         async with sessions() as db:
-            from tests.fakes.auth_contexts import ORG_ID
-            from twobrain_rec_server.db.models import UserIdentity
-
-            db.add(
-                UserIdentity(
-                    id=other_id, organization_id=ORG_ID, external_subject="synthetic-rls-other"
-                )
-            )
-            await db.flush()
             await admit_account_milestone(
                 db,
                 build_activation_event(

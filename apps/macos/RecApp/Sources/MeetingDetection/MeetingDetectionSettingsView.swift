@@ -3,20 +3,20 @@ import SwiftUI
 import TwoBrainRecShared
 
 public struct MeetingDetectionSettingsView: View {
-    public static let windowTitle = "Настройки"
+    public static var windowTitle: String { GrafL10n.tr("common.settings") }
     public static let windowSize = NSSize(width: 1040, height: 800)
-    public static let pageTitle = "Запись встреч"
-    public static let autoRecordSectionTitle = "Автозапись для приложений"
-    public static let applyToAllTitle = "Для всех приложений"
+    public static var pageTitle: String { GrafL10n.tr("meetingDetection.settings.pageTitle") }
+    public static var autoRecordSectionTitle: String { GrafL10n.tr("meetingDetection.settings.autoRecordSection") }
+    public static var applyToAllTitle: String { GrafL10n.tr("meetingDetection.settings.applyToAll") }
     /// Что значит выбранное правило. Нужно, чтобы «Всегда» не включало автозапись молча.
     public static func ruleExplanation(for rule: AutomaticRecordingRule?) -> String? {
         switch rule {
         case .always:
-            return "«Всегда»: GRAF начинает запись сразу, как находит встречу в этих приложениях, без карточки и отсчета."
+            return GrafL10n.tr("meetingDetection.settings.ruleAlwaysHelp")
         case .ask:
-            return "«Спрашивать»: GRAF покажет карточку на 8 секунд, и запись начнется сама, если вы не откажетесь."
+            return GrafL10n.tr("meetingDetection.settings.ruleAskHelp")
         case .never:
-            return "«Никогда»: GRAF не записывает встречи в этих приложениях сам. Начать запись можно вручную."
+            return GrafL10n.tr("meetingDetection.settings.ruleNeverHelp")
         case nil:
             return nil
         }
@@ -32,6 +32,7 @@ public struct MeetingDetectionSettingsView: View {
     @State private var pendingRules: [String: AutomaticRecordingRule] = [:]
     @State private var search = ""
     @State private var settingsAvailable: Bool
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
 
     public init(
         store: MeetingDetectionSettingsStore = MeetingDetectionSettingsStore(),
@@ -51,6 +52,7 @@ public struct MeetingDetectionSettingsView: View {
     }
 
     public var body: some View {
+        let _ = localeObserver.locale
         content
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
@@ -89,7 +91,7 @@ public struct MeetingDetectionSettingsView: View {
                     Text(Self.pageTitle)
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(.primary)
-                    Text("Выберите, что делать, когда начинается встреча.")
+                    Text(GrafL10n.tr("meetingDetection.settings.subtitle"))
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -98,7 +100,7 @@ public struct MeetingDetectionSettingsView: View {
                 if let saveError {
                     HStack {
                         Text(saveError).foregroundStyle(DesktopDesignTokens.red)
-                        Button("Повторить") {
+                        Button(GrafL10n.tr("common.retry")) {
                             if pendingRules.isEmpty { reloadSettings() } else { updateRules(pendingRules) }
                         }
                         .frame(minHeight: 40)
@@ -120,7 +122,7 @@ public struct MeetingDetectionSettingsView: View {
                             )
                         }
                         if !promptCapableTargets.isEmpty && bulkRuleBinding.wrappedValue == nil {
-                            Text("Для приложений выбраны разные правила.")
+                            Text(GrafL10n.tr("meetingDetection.settings.mixedRulesNote"))
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         } else if !promptCapableTargets.isEmpty,
@@ -133,9 +135,9 @@ public struct MeetingDetectionSettingsView: View {
                     }
 
                     HStack(spacing: 6) {
-                        TextField("Выберите приложение или начните вводить", text: $search)
+                        TextField(GrafL10n.tr("meetingDetection.settings.searchPlaceholder"), text: $search)
                             .textFieldStyle(.roundedBorder)
-                            .accessibilityLabel("Приложения")
+                            .accessibilityLabel(GrafL10n.tr("meetingDetection.settings.appsA11y"))
                         if !search.isEmpty {
                             Button {
                                 search = ""
@@ -146,21 +148,21 @@ public struct MeetingDetectionSettingsView: View {
                             .buttonStyle(.plain)
                             .frame(minWidth: 32, minHeight: 32)
                             .contentShape(Rectangle())
-                            .accessibilityLabel("Очистить поиск")
+                            .accessibilityLabel(GrafL10n.tr("meetingDetection.settings.clearSearchA11y"))
                         }
                     }
                     .frame(maxWidth: 380)
                     .frame(minHeight: 32)
                     Divider()
                     if promptCapableTargets.isEmpty {
-                        Text("Список приложений пока недоступен. Попробуйте открыть настройки позже.")
+                        Text(GrafL10n.tr("meetingDetection.settings.emptyTargets"))
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        Button("Повторить загрузку") { reloadRegistryTargets() }
+                        Button(GrafL10n.tr("meetingDetection.settings.reloadTargets")) { reloadRegistryTargets() }
                             .frame(minHeight: 40)
                     } else if filteredTargets.isEmpty {
-                        Text("Приложения не найдены. Измените поиск.").foregroundStyle(.secondary)
+                        Text(GrafL10n.tr("meetingDetection.settings.noMatches")).foregroundStyle(.secondary)
                     } else {
                         VStack(spacing: 0) {
                             ForEach(filteredTargets, id: \.id) { target in
@@ -225,14 +227,14 @@ public struct MeetingDetectionSettingsView: View {
             notificationCenter.post(name: .twoBrainRecMeetingDetectionSettingsDidChange, object: nil)
         } catch {
             pendingRules = changes
-            saveError = "Не сохранено. Повторите попытку."
+            saveError = GrafL10n.tr("meetingDetection.settings.saveFailed")
         }
     }
 
     private func reloadSettings() {
         guard let loaded = try? store.load() else {
             settingsAvailable = false
-            saveError = "Настройки временно недоступны"
+            saveError = GrafL10n.tr("meetingDetection.settings.unavailable")
             return
         }
         settings = loaded
@@ -307,7 +309,7 @@ private struct AutomaticRecordingRulePicker: View {
     var body: some View {
         Picker(title, selection: pickerSelection) {
             if selection == nil {
-                Text("Разные правила").tag(nil as AutomaticRecordingRule?)
+                Text(GrafL10n.tr("meetingDetection.settings.mixedRulesOption")).tag(nil as AutomaticRecordingRule?)
             }
             ForEach(AutomaticRecordingRule.allCases, id: \.self) { rule in
                 Text(rule.displayName).tag(Optional(rule))
@@ -329,11 +331,11 @@ public enum LocalSettingsSection: String, CaseIterable, Equatable, Sendable {
 
     public var title: String {
         switch self {
-        case .account: "Аккаунт"
-        case .recording: "Запись"
-        case .notifications: "Уведомления"
-        case .calendar: "Календарь"
-        case .billing: "Оплата"
+        case .account: GrafL10n.tr("localSettings.section.account")
+        case .recording: GrafL10n.tr("localSettings.section.recording")
+        case .notifications: GrafL10n.tr("localSettings.section.notifications")
+        case .calendar: GrafL10n.tr("localSettings.section.calendar")
+        case .billing: GrafL10n.tr("localSettings.section.billing")
         }
     }
 
@@ -354,11 +356,11 @@ public enum LocalSettingsSection: String, CaseIterable, Equatable, Sendable {
     public var unavailableMessage: String {
         switch self {
         case .account:
-            "Аккаунт, вход и устройства доступны в кабинете GRAF."
+            GrafL10n.tr("localSettings.unavailable.account")
         case .calendar:
-            "Календарь и подключение провайдеров доступны в кабинете GRAF."
+            GrafL10n.tr("localSettings.unavailable.calendar")
         case .billing:
-            "Тариф, оплата и история платежей доступны в кабинете GRAF."
+            GrafL10n.tr("localSettings.unavailable.billing")
         case .recording, .notifications:
             ""
         }
@@ -368,6 +370,7 @@ public enum LocalSettingsSection: String, CaseIterable, Equatable, Sendable {
 public struct LocalSettingsFallbackView: View {
     @State private var selected: LocalSettingsSection
     @ScaledMetric(relativeTo: .body) private var sidebarWidth: CGFloat = 208
+    @ObservedObject private var localeObserver = GrafLocaleObserver.shared
     private let onOpenAll: () -> Void
 
     public init(section: String, onOpenAll: @escaping () -> Void) {
@@ -376,15 +379,16 @@ public struct LocalSettingsFallbackView: View {
     }
 
     public var body: some View {
+        let _ = localeObserver.locale
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 Button(action: onOpenAll) {
-                    Label("Все настройки GRAF", systemImage: "chevron.left")
+                    Label(GrafL10n.tr("localSettings.allSettings"), systemImage: "chevron.left")
                 }
                 .buttonStyle(.plain)
                 .frame(minHeight: 40)
 
-                Text("На этом Mac")
+                Text(GrafL10n.tr("localSettings.onThisMac"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.top, 16)
@@ -408,7 +412,7 @@ public struct LocalSettingsFallbackView: View {
 
                 Spacer()
 
-                Text("Кабинет недоступен. Локальные настройки продолжают работать.")
+                Text(GrafL10n.tr("localSettings.offlineFooter"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -451,12 +455,12 @@ public struct LocalSettingsFallbackView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
             HStack(spacing: 12) {
-                Button("Повторить") {
+                Button(GrafL10n.tr("common.retry")) {
                     onOpenAll()
                 }
                 .buttonStyle(DesktopWebButtonStyle(.primary))
                 .frame(minHeight: 40)
-                Button("Локальные настройки") {
+                Button(GrafL10n.tr("localSettings.localSettingsButton")) {
                     selected = .recording
                 }
                 .buttonStyle(DesktopWebButtonStyle(.secondary))

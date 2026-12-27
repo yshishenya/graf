@@ -1,9 +1,9 @@
 {% import "cabinet/components/sections.html" as sections %}
 
 {{ sections.full_page_state(
-  "Встреча больше недоступна",
-  "Запись удалена или доступ закрыт.",
-  "К списку встреч",
+  _("Встреча больше недоступна", "Meeting is no longer available"),
+  _("Запись удалена или доступ закрыт.", "The recording was deleted or access was removed."),
+  _("К списку встреч", "Back to meetings"),
   meeting_list_href,
   heading_id="unavailable-page-title"
 ) }}

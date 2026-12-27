@@ -1,48 +1,48 @@
-{% import "cabinet/components/sections.html" as sections %}
+{% import "cabinet/components/sections.html" as sections with context %}
 <main id="cabinet-main" class="cabinet-main" tabindex="-1">
   <div class="cabinet-workspace settings-page settings-page--referrals">
     <div class="settings-page__content">
       <header class="cabinet-topbar settings-page__topbar">
-        <div class="page-title"><h1>Пригласить друзей</h1><p class="muted">Другу — 10% на первую оплату. Вам — 7 дней за месяц или 30 дней за год.</p></div>
+        <div class="page-title"><h1>{{ _("Пригласить друзей", "Invite friends") }}</h1><p class="muted">{{ _("Другу — 10% на первую оплату. Вам — 7 дней за месяц или 30 дней за год.", "Your friend gets 10% off their first payment. You get 7 bonus days for a monthly plan or 30 days for an annual plan.") }}</p></div>
       </header>
       <section class="settings-section cabinet-card" aria-labelledby="referral-link-title">
-        <h2 id="referral-link-title">Ваша ссылка</h2>
-        {% if referral_issue_result == "issued" %}<p class="notice notice--success" role="status" aria-live="polite">Ссылка активирована. Теперь приглашения будут учитываться.</p>{% elif referral_issue_result == "unavailable" %}<p class="notice notice--error" role="alert">Не удалось активировать ссылку. Попробуйте еще раз или обратитесь в поддержку.</p>{% endif %}
+        <h2 id="referral-link-title">{{ _("Ваша ссылка", "Your link") }}</h2>
+        {% if referral_issue_result == "issued" %}<p class="notice notice--success" role="status" aria-live="polite">{{ _("Ссылка активирована. Теперь приглашения будут учитываться.", "Your link is active. Invitations will now be tracked.") }}</p>{% elif referral_issue_result == "unavailable" %}<p class="notice notice--error" role="alert">{{ _("Не удалось активировать ссылку. Попробуйте еще раз или обратитесь в поддержку.", "Could not activate your referral link. Please try again or contact support.") }}</p>{% endif %}
         {% if referral_issued|default(False) %}
         <div class="referral-link-field">
-          <label class="field-label" for="referral-link">Ссылка для приглашения</label>
+          <label class="field-label" for="referral-link">{{ _("Ссылка для приглашения", "Invitation link") }}</label>
           <div class="referral-link-bar">
             <input id="referral-link" type="text" value="{{ referral_link }}" readonly aria-describedby="referral-link-help">
-            <button class="button primary" type="button" hidden data-copy-target="referral-link">Скопировать ссылку</button>
+            <button class="button primary" type="button" hidden data-copy-target="referral-link">{{ _("Скопировать ссылку", "Copy link") }}</button>
           </div>
-          <p id="referral-link-help" class="muted">Ссылка действует до {{ referral_expires_at_label or "обновления условий кампании" }}.</p>
+          <p id="referral-link-help" class="muted">{{ _("Ссылка действует до {until}.", "Link valid until {until}.", until=referral_expires_at_label or _("обновления условий кампании", "campaign terms are updated")) }}</p>
         </div>
         {% else %}
         <div class="referral-activate-row">
-          <p class="muted" role="status">Реферальная ссылка активируется автоматически для владельца личного аккаунта. Сейчас она недоступна — попробуйте обновить страницу или обратитесь в поддержку.</p>
+          <p class="muted" role="status">{{ _("Реферальная ссылка активируется автоматически для владельца личного аккаунта. Сейчас она недоступна — попробуйте обновить страницу или обратитесь в поддержку.", "A referral link activates automatically for the owner of a personal account. It is currently unavailable — try refreshing the page or contact support.") }}</p>
         </div>
         {% endif %}
       </section>
       <section class="settings-section cabinet-card" aria-labelledby="referral-safety-title">
-        <h2 id="referral-safety-title">Как это работает</h2>
-        <p class="settings-prose">Дни начисляются через 14 дней после подтвержденной оплаты друга; денежного вознаграждения нет.</p>
-        <details class="billing-coupon"><summary>Правила приглашений</summary><div class="settings-prose"><p>Скидка действует только на первую оплату. По ссылке можно пригласить несколько друзей. Максимум — 180 бонусных дней за скользящие 12 месяцев.</p><p class="muted">Статус приглашений виден без почты и платежных данных друзей.</p></div></details>
+        <h2 id="referral-safety-title">{{ _("Как это работает", "How it works") }}</h2>
+        <p class="settings-prose">{{ _("Дни начисляются через 14 дней после подтвержденной оплаты друга; денежного вознаграждения нет.", "Bonus days are credited 14 days after your friend's payment is confirmed; there is no cash payout.") }}</p>
+        <details class="billing-coupon"><summary>{{ _("Правила приглашений", "Referral rules") }}</summary><div class="settings-prose"><p>{{ _("Скидка действует только на первую оплату. По ссылке можно пригласить несколько друзей. Максимум — 180 бонусных дней за скользящие 12 месяцев.", "The discount applies to the first payment only. You can invite multiple friends with the same link, up to 180 bonus days per rolling 12-month period.") }}</p><p class="muted">{{ _("Статус приглашений виден без почты и платежных данных друзей.", "Invitation status is shown without revealing your friends' emails or payment details.") }}</p></div></details>
       </section>
       <section class="settings-section cabinet-card" aria-labelledby="referral-history-title">
         <div class="settings-action-row">
           <div class="settings-action-row__copy">
-            <h2 id="referral-history-title">Статус приглашений</h2>
-            {% if referral_history|default([]) %}<p class="muted">Начислено: <strong>{{ referral_credited_days|default(0) }} дней</strong> · В ожидании: <strong>{{ referral_pending_days|default(0) }} дней</strong></p>{% endif %}
+            <h2 id="referral-history-title">{{ _("Статус приглашений", "Invitation status") }}</h2>
+            {% if referral_history|default([]) %}<p class="muted">{{ _("Начислено:", "Credited:") }} <strong>{{ referral_credited_days|default(0) }} {{ t_plural(referral_credited_days|default(0), "день", "дня", "дней", "day", "days") }}</strong> · {{ _("В ожидании:", "Pending:") }} <strong>{{ referral_pending_days|default(0) }} {{ t_plural(referral_pending_days|default(0), "день", "дня", "дней", "day", "days") }}</strong></p>{% endif %}
           </div>
-          {% if support_mailto|default(None) %}<a class="button quiet" href="{{ support_mailto }}">Обратиться в поддержку</a>{% endif %}
+          {% if support_mailto|default(None) %}<a class="button quiet" href="{{ support_mailto }}">{{ _("Обратиться в поддержку", "Contact support") }}</a>{% endif %}
         </div>
         {% if referral_history|default([]) %}
-        <ol class="settings-list referral-history-list" aria-label="Статус приглашений">
+        <ol class="settings-list referral-history-list" aria-label="{{ _('Статус приглашений', 'Invitation status') }}">
           {% for item in referral_history %}
-          <li class="settings-list-item"><span class="settings-list-item__title">Приглашение №{{ item.number }} — {{ item.status_label }}</span><span class="muted">{{ item.updated_label }}{% if item.reward_days %} · {{ item.reward_days }} дней{% endif %}{% if item.risk_review %} · нужна дополнительная проверка{% endif %}</span></li>
+          <li class="settings-list-item"><span class="settings-list-item__title">{{ _("Приглашение №{num} — {status}", "Invitation #{num} — {status}", num=item.number, status=item.status_label) }}</span><span class="muted">{{ item.updated_label }}{% if item.reward_days %} · {{ item.reward_days }} {{ t_plural(item.reward_days, "день", "дня", "дней", "day", "days") }}{% endif %}{% if item.risk_review %} · {{ _("нужна дополнительная проверка", "additional review required") }}{% endif %}</span></li>
           {% endfor %}
         </ol>
-        {% else %}<p class="muted" role="status">Пока нет зарегистрированных приглашенных.</p>{% endif %}
+        {% else %}<p class="muted" role="status">{{ _("Пока нет зарегистрированных приглашенных.", "No invited friends have signed up yet.") }}</p>{% endif %}
       </section>
     </div>
   </div>

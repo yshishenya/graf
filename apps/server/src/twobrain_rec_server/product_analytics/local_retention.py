@@ -21,9 +21,9 @@ TABLES = LOCAL_CATEGORY_TABLES
 # Ten exact trigger rows from a fresh PG17 database at packaged head 0119.
 # Migrations 0107, 0109, 0111, 0113 and 0117 add these billing triggers, including ALWAYS modes.
 BILLING_TRIGGER_CATALOG_SHA256 = "46ec6d3b8907d2a7c5ed3ae57f883506a4c3f2a60d1a40fb682e1ad890683dc7"
-# Clean PG17/Alembic head 0119, not a fingerprint supplied by the checked server.
+# Clean PG17/Alembic head 0120, not a fingerprint supplied by the checked server.
 # A newer migration must deliberately re-pin the three hashes below (a unit test enforces it).
-PINNED_MIGRATION_HEAD = "0119_viral_summary_sharing"
+PINNED_MIGRATION_HEAD = "0120_bilingual_language_support"
 EXPECTED_ROUTINES_SHA256 = "d575332d4555c1b751b6698bcb1ac176b9d8f4bbe82b1c78d34a5a7abce1b438"
 ROUTINES_FROM = """FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace

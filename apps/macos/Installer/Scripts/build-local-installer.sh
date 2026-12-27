@@ -366,12 +366,29 @@ cp "$WORDMARK_DARK" "$APP_BUNDLE/Contents/Resources/GrafWordmarkDark.png"
 cp "$WORDMARK_DARK_2X" "$APP_BUNDLE/Contents/Resources/GrafWordmarkDark@2x.png"
 cp "$WORDMARK_LIGHT" "$APP_BUNDLE/Contents/Resources/GrafWordmarkLight.png"
 cp "$WORDMARK_LIGHT_2X" "$APP_BUNDLE/Contents/Resources/GrafWordmarkLight@2x.png"
-# Пустые ресурсы ru/en нужны, чтобы AppKit выбрал русские системные строки
-# (меню, окна выбора файла, «О программе») на русской macOS.
+# Локализованные ресурсы ru/en дают AppKit и TCC-диалогам macOS нативные строки
+# (меню, окна выбора файла, описания доступов) на выбранном языке системы.
 for localization in ru en; do
   mkdir -p "$APP_BUNDLE/Contents/Resources/$localization.lproj"
-  printf '/* GRAF: системные строки берутся из macOS на выбранном языке. */\n' \
-    > "$APP_BUNDLE/Contents/Resources/$localization.lproj/InfoPlist.strings"
+  if [ "$localization" = "en" ]; then
+    cat > "$APP_BUNDLE/Contents/Resources/$localization.lproj/InfoPlist.strings" <<'STRINGS_EOF'
+/* GRAF: localized system and permission prompts (English). */
+"CFBundleDisplayName" = "GRAF";
+"CFBundleName" = "GRAF";
+"NSMicrophoneUsageDescription" = "GRAF uses microphone access to check and record meeting audio.";
+"NSAudioCaptureUsageDescription" = "GRAF uses system audio access to save incoming meeting audio locally.";
+"NSScreenCaptureUsageDescription" = "GRAF uses Screen & System Audio Recording access to save incoming meeting audio locally.";
+STRINGS_EOF
+  else
+    cat > "$APP_BUNDLE/Contents/Resources/$localization.lproj/InfoPlist.strings" <<'STRINGS_EOF'
+/* GRAF: системные строки и запросы разрешений (русский). */
+"CFBundleDisplayName" = "GRAF";
+"CFBundleName" = "GRAF";
+"NSMicrophoneUsageDescription" = "GRAF использует доступ к микрофону, чтобы проверить и записать звук встречи.";
+"NSAudioCaptureUsageDescription" = "GRAF использует доступ к системному звуку, чтобы сохранить входящий звук встречи локально.";
+"NSScreenCaptureUsageDescription" = "GRAF использует доступ к записи экрана и системного звука, чтобы сохранить входящий звук встречи локально.";
+STRINGS_EOF
+  fi
 done
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF

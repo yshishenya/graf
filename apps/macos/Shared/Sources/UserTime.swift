@@ -9,8 +9,15 @@ public enum UserTime {
         showZone: Bool = false,
         timeZone: TimeZone = .autoupdatingCurrent
     ) -> String {
-        let format = dateOnly ? "dd.MM.yyyy" : timeOnly ? "HH:mm" : "dd.MM.yyyy, HH:mm"
-        let text = FormatterCache.shared.string(from: date, format: format, timeZone: timeZone)
+        let locale = GrafL10n.currentLocale
+        let format: String
+        switch locale {
+        case .ru:
+            format = dateOnly ? "dd.MM.yyyy" : timeOnly ? "HH:mm" : "dd.MM.yyyy, HH:mm"
+        case .en:
+            format = dateOnly ? "MMM d, yyyy" : timeOnly ? "h:mm a" : "MMM d, yyyy, h:mm a"
+        }
+        let text = FormatterCache.shared.string(from: date, format: format, timeZone: timeZone, locale: locale)
         guard showZone || ["UTC", "GMT", "Etc/UTC", "Etc/GMT"].contains(timeZone.identifier) else { return text }
         let offsetMinutes = timeZone.secondsFromGMT(for: date) / 60
         let offset = abs(offsetMinutes)
@@ -29,9 +36,13 @@ public enum UserTime {
         let hours = total / 3600
         let minutes = total / 60 % 60
         if hours > 0 {
-            return minutes > 0 ? "\(hours) ч \(minutes) мин" : "\(hours) ч"
+            return minutes > 0
+                ? GrafL10n.format("time.duration.hoursMinutes", ["hours": "\(hours)", "minutes": "\(minutes)"])
+                : GrafL10n.format("time.duration.hours", ["hours": "\(hours)"])
         }
-        return minutes > 0 ? "\(minutes) мин" : "\(total) с"
+        return minutes > 0
+            ? GrafL10n.format("time.duration.minutes", ["minutes": "\(minutes)"])
+            : GrafL10n.format("time.duration.seconds", ["seconds": "\(total)"])
     }
 }
 
@@ -40,16 +51,16 @@ private final class FormatterCache: @unchecked Sendable {
     private let lock = NSLock()
     private var formatters: [String: DateFormatter] = [:]
 
-    func string(from date: Date, format: String, timeZone: TimeZone) -> String {
-        let key = format + "|" + timeZone.identifier
+    func string(from date: Date, format: String, timeZone: TimeZone, locale: GrafLocale) -> String {
+        let key = locale.rawValue + "|" + format + "|" + timeZone.identifier
         lock.lock()
         defer { lock.unlock() }
         if let formatter = formatters[key] {
             return formatter.string(from: date)
         }
-        if formatters.count >= 8 { formatters.removeAll() }
+        if formatters.count >= 24 { formatters.removeAll() }
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "ru_RU")
+        formatter.locale = locale.foundationLocale
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = timeZone
         formatter.dateFormat = format
@@ -68,7 +79,7 @@ public extension RecordingDisplayMetadata {
               let suffix = title.range(of: #" - \d{4}-\d{2}-\d{2} \d{2}:\d{2}$"#, options: .regularExpression) else {
             return nil
         }
-        return titleSource == .generic ? "Запись " : "\(title[..<suffix.lowerBound]) — "
+        return titleSource == .generic ? GrafL10n.tr("time.generatedTitlePrefix") : "\(title[..<suffix.lowerBound]) — "
     }
 
     func displayTitle(timeZone: TimeZone = .autoupdatingCurrent) -> String {

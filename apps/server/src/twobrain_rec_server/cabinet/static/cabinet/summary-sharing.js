@@ -1,46 +1,57 @@
 /* Sharing owns the saved document and delivery result; search/preview never send. */
 (() => {
+  const tr = (key, fallback, vars) => (window.grafT ? window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
+  const isEn = () => Boolean(window.GRAF_I18N?.isEnglish?.());
+  const trPlural = (count, ruForms, enForms) => {
+    if (window.GRAF_I18N?.plural) return window.GRAF_I18N.plural(count, ruForms, enForms);
+    const n = Math.abs(Math.trunc(Number(count) || 0));
+    const mod100 = n % 100, mod10 = n % 10;
+    if (mod100 >= 11 && mod100 <= 14) return ruForms[2];
+    if (mod10 === 1) return ruForms[0];
+    if (mod10 >= 2 && mod10 <= 4) return ruForms[1];
+    return ruForms[2];
+  };
   function batchResult(batch) {
     const states = (batch.recipients || []).map(row => row.state);
-    if (states.some(state => state === 'pending' || state === 'sending')) return {title:'Отправляем…',complete:false};
-    if (states.length && states.every(state => state === 'accepted')) return {title:'Итоги отправлены',complete:true};
-    if (states.some(state => state === 'failed' || state === 'suppressed')) return {title:'Отправлено не всем',complete:true};
-    if (states.includes('unknown')) return {title:'Проверьте отправку',complete:true};
-    if (states.length && states.every(state => state === 'cancelled')) return {title:'Отправка отменена',complete:true};
-    return {title:'Проверьте отправку',complete:true};
+    if (states.some(state => state === 'pending' || state === 'sending')) return {title:tr('share.batch_sending','Отправляем…'),complete:false};
+    if (states.length && states.every(state => state === 'accepted')) return {title:tr('share.batch_sent','Итоги отправлены'),complete:true};
+    if (states.some(state => state === 'failed' || state === 'suppressed')) return {title:tr('share.batch_partial','Отправлено не всем'),complete:true};
+    if (states.includes('unknown')) return {title:tr('share.batch_check','Проверьте отправку'),complete:true};
+    if (states.length && states.every(state => state === 'cancelled')) return {title:tr('share.batch_cancelled','Отправка отменена'),complete:true};
+    return {title:tr('share.batch_check','Проверьте отправку'),complete:true};
   }
   window.GRAFSummarySharing = {batchResult};
   const confirmAction = options => window.GRAFConfirm ? window.GRAFConfirm.ask(options) : Promise.resolve(window.confirm([options.title, options.message].filter(Boolean).join(' ')));
   const meta = name => document.querySelector(`meta[name="${name}"]`)?.content || '';
   const actor = meta('graf-time-user'), currentWorkspace = meta('graf-workspace');
   const sameActor = () => meta('graf-time-user') === actor && meta('graf-workspace') === currentWorkspace;
-  const messages = {
-    share_links_disabled:'Ссылки пока недоступны. Отправьте итоги по почте.',
-    share_invitations_disabled:'Отправка по почте пока недоступна.',
-    summary_unavailable:'Итоги еще не готовы. Откройте окно после их готовности.',
-    summary_not_ready:'Итоги еще не готовы. Откройте окно после их готовности.',
-    auto_already_ready:'Для готовых итогов нажмите «Отправить». Автоотправку этой встречи можно включить до их готовности.',
-    auto_recipient_invalid:'Выберите подтвержденных участников.',
-    summary_batch_not_found:'Отправка пока не найдена. Повторите проверку.',
-    summary_default_missing:'Выбранные итоги еще не готовы.',
-    summary_email_unavailable:'Отправка по почте пока недоступна.',
-    summary_operation_conflict:'Эта отправка уже создана. Проверьте ее результат.',
-    summary_link_changed:'Настройки доступа изменились. Обновите состояние и повторите действие.',
-    summary_sharing_conflict:'Настройки изменились. Обновите состояние и повторите действие.',
-    share_workspace_audience_disabled:'Доступ для участников пространства сейчас отключен.',
-    conflict:'Настройки изменились. Обновите состояние и повторите действие.',
-    invalid_recipient:'Проверьте адрес электронной почты.',
-    invalid_invitation:'Проверьте адрес электронной почты.',
-    invalid_summary_recipients:'Укажите от 1 до 50 получателей.',
-    invalid_share_expiry:'Выберите срок ссылки: 7, 30 или 90 дней.',
-    summary_sharing_unavailable:'Не удалось открыть ссылку. Повторите позже.',
-    summary_owner_rate_limited:'Слишком много отправок. Попробуйте позже.',
-    meeting_not_found:'Доступ к встрече изменился. Обновите страницу.',
-    forbidden:'Доступ изменился. Обновите страницу.',
-    share_rate_limited:'Слишком много отправок. Попробуйте позже.',
-    unavailable:'Не удалось получить ответ. Проверьте соединение и повторите проверку.'
-  };
-  const errorText = error => messages[error.code] || (error.status === 409 ? messages.conflict : messages.unavailable);
+  const errorMessageFor = (code) => ({
+    share_links_disabled: tr('share.err.links_disabled', 'Ссылки пока недоступны. Отправьте итоги по почте.'),
+    share_invitations_disabled: tr('share.err.invitations_disabled', 'Отправка по почте пока недоступна.'),
+    summary_unavailable: tr('share.err.summary_unavailable', 'Итоги еще не готовы. Откройте окно после их готовности.'),
+    summary_not_ready: tr('share.err.summary_unavailable', 'Итоги еще не готовы. Откройте окно после их готовности.'),
+    auto_already_ready: tr('share.err.auto_already_ready', 'Для готовых итогов нажмите «Отправить». Автоотправку этой встречи можно включить до их готовности.'),
+    auto_recipient_invalid: tr('share.err.auto_recipient_invalid', 'Выберите подтвержденных участников.'),
+    summary_batch_not_found: tr('share.err.batch_not_found', 'Отправка пока не найдена. Повторите проверку.'),
+    summary_default_missing: tr('share.err.default_missing', 'Выбранные итоги еще не готовы.'),
+    summary_email_unavailable: tr('share.err.invitations_disabled', 'Отправка по почте пока недоступна.'),
+    summary_operation_conflict: tr('share.err.operation_conflict', 'Эта отправка уже создана. Проверьте ее результат.'),
+    summary_link_changed: tr('share.err.link_changed', 'Настройки доступа изменились. Обновите состояние и повторите действие.'),
+    summary_sharing_conflict: tr('share.err.conflict', 'Настройки изменились. Обновите состояние и повторите действие.'),
+    share_workspace_audience_disabled: tr('share.err.workspace_disabled', 'Доступ для участников пространства сейчас отключен.'),
+    conflict: tr('share.err.conflict', 'Настройки изменились. Обновите состояние и повторите действие.'),
+    invalid_recipient: tr('share.err.invalid_email', 'Проверьте адрес электронной почты.'),
+    invalid_invitation: tr('share.err.invalid_email', 'Проверьте адрес электронной почты.'),
+    invalid_summary_recipients: tr('share.err.recipients_range', 'Укажите от 1 до 50 получателей.'),
+    invalid_share_expiry: tr('share.err.invalid_expiry', 'Выберите срок ссылки: 7, 30 или 90 дней.'),
+    summary_sharing_unavailable: tr('share.err.link_open_failed', 'Не удалось открыть ссылку. Повторите позже.'),
+    summary_owner_rate_limited: tr('share.err.rate_limited', 'Слишком много отправок. Попробуйте позже.'),
+    meeting_not_found: tr('export.err.access_changed', 'Доступ к встрече изменился. Обновите страницу.'),
+    forbidden: tr('share.err.forbidden', 'Доступ изменился. Обновите страницу.'),
+    share_rate_limited: tr('share.err.rate_limited', 'Слишком много отправок. Попробуйте позже.'),
+    unavailable: tr('share.err.unavailable', 'Не удалось получить ответ. Проверьте соединение и повторите проверку.')
+  }[code]);
+  const errorText = error => errorMessageFor(error.code) || (error.status === 409 ? errorMessageFor('conflict') : errorMessageFor('unavailable'));
   async function request(path, {method='GET',body,workspace=''}={}) {
     if (!sameActor()) throw Object.assign(new Error(),{code:'forbidden'});
     const url = new URL(path, window.location.origin);
@@ -59,7 +70,7 @@
   function node(tag,text,className) {
     const element = document.createElement(tag); if(text)element.textContent=text;if(className)element.className=className;return element;
   }
-  const date = value => value ? new Intl.DateTimeFormat('ru',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(value)) : '';
+  const date = value => value ? new Intl.DateTimeFormat(isEn() ? 'en-US' : 'ru',{day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(value)) : '';
   const xIcon = '<svg class="ui-icon" data-icon="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>';
   const emailValid = value => /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(value) && value.length <= 254;
   let dialogEvents=null;
@@ -79,7 +90,7 @@
     const editor=find('[data-summary-share-editor]'), sendBlock=find('[data-sharing-send]'), outcome=find('[data-summary-share-result]');
     const formatControls=document.querySelector('[data-summary-format-controls]');
     const templateKey=()=>formatControls?.dataset.currentTemplateKey || formatControls?.dataset.currentSummaryFormatKey || 'graf-auto-v1';
-    find('[data-summary-share-format]').textContent=formatControls?.dataset.currentTemplateName || 'Выбранные итоги';
+    find('[data-summary-share-format]').textContent=formatControls?.dataset.currentTemplateName || tr('share.selected_summary','Выбранные итоги');
     let general=null;
     let link=null, batch=null, auto=null, selected=[], busy=false, pollTimer=null, searchTimer=null, searchRevision=0, closed=false;
     const storageKey=`graf-summary-send:${actor}:${workspace}:${meetingId}`;
@@ -111,71 +122,81 @@
       link=['active','expired','replacement_required'].includes(data.state)?data:null;
       find('[data-summary-link-controls]').hidden=!link;
       const full=data.content_scope==='full_meeting';
-      find('[data-sharing-link-label]').textContent=full?'Ссылка на встречу':'Ссылка на итоги';
+      find('[data-sharing-link-label]').textContent=full?tr('share.link_label_meeting','Ссылка на встречу'):tr('share.link_label_summary','Ссылка на итоги');
       find('[data-summary-link-action="update"]').hidden=full;
-      find('[data-sharing-update-description]').textContent=full?'По ссылке доступны текущие итоги, расшифровка и запись.':'Изменения итогов появятся по ссылке только после обновления.';
+      find('[data-sharing-update-description]').textContent=full
+        ? tr('share.link_desc_full','По ссылке доступны текущие итоги, расшифровка и запись.')
+        : tr('share.link_desc_summary','Изменения итогов появятся по ссылке только после обновления.');
       const field=find('[data-summary-share-url]');field.value=data.share_url||'';
       find('[data-summary-share-url-label]').hidden=true;
-      find('[data-summary-share-expiry-date]').textContent=data.expires_at?`До ${date(data.expires_at)}`:'';
+      find('[data-summary-share-expiry-date]').textContent=data.expires_at?tr('share.expires_until','До {date}',{date:date(data.expires_at)}):'';
       const publicAudience=general?.audience==='link';
-      find('[data-sharing-copy-label]').textContent=publicAudience&&data.state==='replacement_required'?'Заменить и скопировать ссылку':publicAudience&&data.state==='expired'?'Продлить и скопировать ссылку':'Скопировать ссылку';
-      if(publicAudience&&data.state==='expired')setStatus('Срок ссылки истёк. Продлите его, чтобы снова открыть доступ.');
-      if(publicAudience&&data.state==='replacement_required')setStatus('Чтобы скопировать прежнюю ссылку, нужен её адрес. Здесь можно явно заменить её.');
+      find('[data-sharing-copy-label]').textContent=publicAudience&&data.state==='replacement_required'
+        ? tr('share.copy_replace','Заменить и скопировать ссылку')
+        : publicAudience&&data.state==='expired'
+        ? tr('share.copy_extend','Продлить и скопировать ссылку')
+        : tr('share.copy_link','Скопировать ссылку');
+      if(publicAudience&&data.state==='expired')setStatus(tr('share.link_expired','Срок ссылки истёк. Продлите его, чтобы снова открыть доступ.'));
+      if(publicAudience&&data.state==='replacement_required')setStatus(tr('share.link_replacement_required','Чтобы скопировать прежнюю ссылку, нужен её адрес. Здесь можно явно заменить её.'));
     }
     async function loadLink(){try{renderLink(await api('/link'));}catch(error){setStatus(errorText(error),true);}}
     async function copyURL(value) {
       const shareURL=new URL(value,window.location.origin);
-      if(!['https:','http:'].includes(shareURL.protocol)){setStatus('Ссылка пока недоступна.',true);return;}
+      if(!['https:','http:'].includes(shareURL.protocol)){setStatus(tr('share.link_unavailable','Ссылка пока недоступна.'),true);return;}
       const field=find('[data-summary-share-url]');field.value=shareURL.href;
       const label=find('[data-summary-share-url-label]');
-      try{await navigator.clipboard.writeText(shareURL.href);label.hidden=true;setStatus('Ссылка скопирована');}
-      catch(_){label.hidden=false;field.focus();field.select();setStatus('Выделите и скопируйте ссылку.');}
+      try{await navigator.clipboard.writeText(shareURL.href);label.hidden=true;setStatus(tr('share.link_copied','Ссылка скопирована'));}
+      catch(_){label.hidden=false;field.focus();field.select();setStatus(tr('share.select_and_copy_link','Выделите и скопируйте ссылку.'));}
     }
     copy.addEventListener('click',()=>action(async()=>{
-      if(!general){setStatus('Обновите настройки доступа.',true);return;}
+      if(!general){setStatus(tr('share.refresh_access_settings','Обновите настройки доступа.'),true);return;}
       if(general.audience!=='link'){
         const shareURL=new URL(`/shared-meetings/${encodeURIComponent(meetingId)}`,window.location.origin);
         shareURL.searchParams.set('workspace_id',workspace);
-        find('[data-sharing-link-label]').textContent='Ссылка с проверкой доступа';
+        find('[data-sharing-link-label]').textContent=tr('share.link_label_restricted','Ссылка с проверкой доступа');
         await copyURL(shareURL.href);return;
       }
-      if(link?.state==='replacement_required'&&!await confirmAction({title:'Заменить ссылку?',message:'Прежняя ссылка перестанет работать.',confirmLabel:'Заменить',tone:'danger'}))return;
-      if(link?.state==='expired'&&!await confirmAction({title:'Продлить срок ссылки?',message:'Итоги снова станут доступны по прежнему адресу.',confirmLabel:'Продлить'}))return;
+      if(link?.state==='replacement_required'&&!await confirmAction({title:tr('share.confirm_replace_title','Заменить ссылку?'),message:tr('share.confirm_replace_msg','Прежняя ссылка перестанет работать.'),confirmLabel:tr('share.confirm_replace_btn','Заменить'),tone:'danger'}))return;
+      if(link?.state==='expired'&&!await confirmAction({title:tr('share.confirm_extend_title','Продлить срок ссылки?'),message:tr('share.confirm_extend_msg','Итоги снова станут доступны по прежнему адресу.'),confirmLabel:tr('share.confirm_extend_btn','Продлить')}))return;
       const options={template_key:templateKey(),content_scope:find('[data-sharing-scope]').value,expires_in_days:Number(find('[data-summary-share-expiry]').value)};
       const data=link&&link.state!=='active'?await api(link.state==='expired'?'/link/expiry':'/link/rotate',{method:'POST',body:{grant_id:link.grant_id,expected_version:link.version,...options}}):await api('/link',{method:'POST',body:options});
       renderLink(data);await loadGeneral();
-      if(data.state!=='active'||!data.share_url){setStatus('Ссылка пока недоступна. Проверьте её настройки.',true);return;}
+      if(data.state!=='active'||!data.share_url){setStatus(tr('share.link_unavailable_settings','Ссылка пока недоступна. Проверьте её настройки.'),true);return;}
       await copyURL(data.share_url);
     }));
     dialog.querySelectorAll('[data-summary-link-action]').forEach(button=>button.addEventListener('click',()=>action(async()=>{
       if(!link)return;const operation=button.dataset.summaryLinkAction;
-      const confirmation={rotate:{title:'Заменить ссылку?',message:'Прежняя ссылка перестанет работать.',confirmLabel:'Заменить',tone:'danger'},revoke:{title:'Отключить ссылку?',message:'Итоги по ней станут недоступны.',confirmLabel:'Отключить',tone:'danger'},update:{title:'Обновить итоги по ссылке?',message:'Получатели увидят выбранную редакцию.',confirmLabel:'Обновить'}};
+      const confirmation={
+        rotate:{title:tr('share.confirm_replace_title','Заменить ссылку?'),message:tr('share.confirm_replace_msg','Прежняя ссылка перестанет работать.'),confirmLabel:tr('share.confirm_replace_btn','Заменить'),tone:'danger'},
+        revoke:{title:tr('share.confirm_revoke_title','Отключить ссылку?'),message:tr('share.confirm_revoke_msg','Итоги по ней станут недоступны.'),confirmLabel:tr('share.confirm_revoke_btn','Отключить'),tone:'danger'},
+        update:{title:tr('share.confirm_update_title','Обновить итоги по ссылке?'),message:tr('share.confirm_update_msg','Получатели увидят выбранную редакцию.'),confirmLabel:tr('share.confirm_update_btn','Обновить')}
+      };
       if(confirmation[operation]&&!await confirmAction(confirmation[operation]))return;
       const data=await api(operation==='revoke'?'/link':`/link/${operation}`,{method:operation==='revoke'?'DELETE':'POST',body:{grant_id:link.grant_id,expected_version:link.version,template_key:templateKey(),expires_in_days:Number(find('[data-summary-share-expiry]').value)}});
-      renderLink(data);await loadGeneral();setStatus(operation==='revoke'?'Ссылка отключена':operation==='update'?'Итоги по ссылке обновлены':'Настройки ссылки сохранены');
+      renderLink(data);await loadGeneral();setStatus(operation==='revoke'?tr('share.link_disabled','Ссылка отключена'):operation==='update'?tr('share.link_summary_updated','Итоги по ссылке обновлены'):tr('share.link_settings_saved','Настройки ссылки сохранены'));
     })));
     find('[data-summary-share-preview]').addEventListener('click',()=>action(async()=>{
       const preview=find('[data-summary-share-preview-content]');if(!preview.hidden){preview.hidden=true;return;}
       const data=(link?.summary&&!sendBlock.open)?link.summary:await api(`/preview?template_key=${encodeURIComponent(templateKey())}`);
       preview.replaceChildren();
-      const summary=data.summary?.projection||data.summary||data.projection||data;preview.append(node('h3',summary.meeting_label||'Итоги'));
-      for(const section of summary.summary_sections||[]){preview.append(node('h4',section.label||({summary:'Кратко',decisions:'Решения',action_items:'Задачи',key_points:'Ключевое',followups:'Следующие шаги'}[section.category])||'Итоги'));if(section.text)preview.append(node('p',section.text));for(const item of section.items||[])preview.append(node('p',item.text||''));}
+      const summary=data.summary?.projection||data.summary||data.projection||data;preview.append(node('h3',summary.meeting_label||tr('share.preview.summary','Итоги')));
+      for(const section of summary.summary_sections||[]){preview.append(node('h4',section.label||({summary:tr('share.preview.brief','Кратко'),decisions:tr('share.preview.decisions','Решения'),action_items:tr('share.preview.tasks','Задачи'),key_points:tr('share.preview.key_points','Ключевое'),followups:tr('share.preview.next_steps','Следующие шаги')}[section.category])||tr('share.preview.summary','Итоги')));if(section.text)preview.append(node('p',section.text));for(const item of section.items||[])preview.append(node('p',item.text||''));}
       if(!summary.summary_sections?.length&&summary.protocol){
         const p=summary.protocol;
         const appendRows=(heading,rows)=>{if(!Array.isArray(rows)||!rows.length)return;preview.append(node('h4',heading));for(const row of rows){const text=typeof row==='string'?row:(row?.text||row?.task||'');if(!text)continue;const meta=[row?.owner_text,row?.due_date_text].filter(Boolean).join(' · ');preview.append(node('p',meta?`${text} (${meta})`:text));}};
-        appendRows('Ключевые итоги',p.executive_summary);
-        appendRows('Цели встречи',p.objectives);
+        appendRows(tr('share.preview.exec_summary','Ключевые итоги'),p.executive_summary);
+        appendRows(tr('share.preview.objectives','Цели встречи'),p.objectives);
         for(const topic of Array.isArray(p.topics)?p.topics:[]){if(!topic)continue;if(topic.title)preview.append(node('h4',topic.title));for(const key of ['context','discussion','proposals','outcome'])for(const item of topic[key]||[])if(item?.text)preview.append(node('p',item.text));}
-        appendRows('Принятые решения',p.decisions);
-        appendRows('Задачи',p.action_items);
-        appendRows('Открытые вопросы и следующие шаги',[...(p.open_questions||[]),...(p.next_steps||[])]);
-        appendRows('Примечания',p.notes);
+        appendRows(tr('share.preview.decisions_made','Принятые решения'),p.decisions);
+        appendRows(tr('share.preview.tasks','Задачи'),p.action_items);
+        appendRows(tr('share.preview.open_and_next','Открытые вопросы и следующие шаги'),[...(p.open_questions||[]),...(p.next_steps||[])]);
+        appendRows(tr('share.preview.notes','Примечания'),p.notes);
       }
       preview.hidden=false;preview.focus();
     }));
     function showSelected() {
       input.disabled=!!sendKey&&!!frozenPayload;find('[data-summary-share-add]').disabled=input.disabled;
-      recipients.replaceChildren();for(const email of selected){const row=node('li');row.append(node('span',email));const remove=node('button',null,'icon-button');remove.type='button';remove.innerHTML=xIcon;remove.setAttribute('aria-label',`Убрать ${email}`);remove.disabled=!!sendKey&&(!retryUnconfirmed||!!frozenPayload);remove.addEventListener('click',()=>{selected=selected.filter(value=>value!==email);showSelected();renderCalendarChips();input.focus();});row.append(remove);recipients.append(row);}
+      recipients.replaceChildren();for(const email of selected){const row=node('li');row.append(node('span',email));const remove=node('button',null,'icon-button');remove.type='button';remove.innerHTML=xIcon;remove.setAttribute('aria-label',tr('share.remove_recipient','Убрать {email}',{email}));remove.disabled=!!sendKey&&(!retryUnconfirmed||!!frozenPayload);remove.addEventListener('click',()=>{selected=selected.filter(value=>value!==email);showSelected();renderCalendarChips();input.focus();});row.append(remove);recipients.append(row);}
     }
     let calendarAttendees=[];
     function renderCalendarChips(){
@@ -183,7 +204,7 @@
       const available=calendarAttendees.filter(a=>a.email&&!selected.includes(a.email.toLowerCase()));
       wrap.replaceChildren();
       if(!available.length){wrap.hidden=true;return;}
-      wrap.append(node('small','Из календаря:','muted'));
+      wrap.append(node('small',tr('share.from_calendar','Из календаря:'),'muted'));
       for(const person of available.slice(0,8)){
         const chip=node('button',`+ ${person.display_name||person.email}`,'button quiet share-calendar-chip');
         chip.type='button';
@@ -196,9 +217,9 @@
       try{const data=await api('/attendees');calendarAttendees=data.attendees||[];renderCalendarChips();}catch(_){}
     }
     function add(email) {
-      if(sendKey&&(!retryUnconfirmed||frozenPayload)){setStatus('Сначала проверьте текущую отправку.',true);return;}
-      const address=email.trim().toLowerCase();if(!emailValid(address)){setStatus('Введите email или выберите человека из списка.',true);input.focus();return;}
-      if(!selected.includes(address)){if(selected.length>=50){setStatus('Можно выбрать до 50 получателей.',true);return;}selected.push(address);}
+      if(sendKey&&(!retryUnconfirmed||frozenPayload)){setStatus(tr('share.check_current_send_first','Сначала проверьте текущую отправку.'),true);return;}
+      const address=email.trim().toLowerCase();if(!emailValid(address)){setStatus(tr('share.enter_email_or_pick','Введите email или выберите человека из списка.'),true);input.focus();return;}
+      if(!selected.includes(address)){if(selected.length>=50){setStatus(tr('share.max_50_recipients','Можно выбрать до 50 получателей.'),true);return;}selected.push(address);}
       input.value='';results.replaceChildren();results.hidden=true;input.setAttribute('aria-expanded','false');showSelected();input.focus();setStatus('');
     }
     find('[data-summary-share-add]').addEventListener('click',()=>add(input.value));
@@ -220,10 +241,20 @@
       batch=data;retryUnconfirmed=false;editor.hidden=true;outcome.hidden=false;const state=batchResult(data);const changed=title.textContent!==state.title;title.textContent=state.title;if(changed)title.focus({preventScroll:true});
       find('[data-summary-share-result-title]').textContent=state.title;
       const list=find('[data-summary-share-result-recipients]');list.replaceChildren();
-      const labels={accepted:'Отправлено',failed:'Не отправлено',unknown:'Не удалось подтвердить',pending:'Ожидает отправки',sending:'Отправляем…',cancelled:'Отменено',suppressed:'Автоматические письма отключены'};
-      for(const recipient of data.recipients||[]){const row=node('li');row.append(node('span',recipient.email));if(state.title!=='Итоги отправлены')row.append(node('small',labels[recipient.state]||'Проверьте отправку'));if(recipient.can_retry){const retry=node('button','Повторить');retry.type='button';retry.addEventListener('click',()=>action(async()=>{renderBatch(await api(`/batches/${data.batch_id}/recipients/${recipient.recipient_id}/retry`,{method:'POST',body:{}}));schedulePoll();}));row.append(retry);}list.append(row);}
-      find('[data-summary-share-result-copy]').textContent=(data.recipients||[]).some(row=>row.state==='unknown')?'Не отправляйте повторно, пока результат не подтверждён.':'';
-      find('[data-summary-share-check]').hidden=state.title==='Итоги отправлены'||state.title==='Отправка отменена';
+      const sentTitle=tr('share.batch_sent','Итоги отправлены');
+      const cancelledTitle=tr('share.batch_cancelled','Отправка отменена');
+      const labels={
+        accepted:tr('share.recipient.accepted','Отправлено'),
+        failed:tr('share.recipient.failed','Не отправлено'),
+        unknown:tr('share.recipient.unknown','Не удалось подтвердить'),
+        pending:tr('share.recipient.pending','Ожидает отправки'),
+        sending:tr('share.batch_sending','Отправляем…'),
+        cancelled:tr('share.recipient.cancelled','Отменено'),
+        suppressed:tr('share.recipient.suppressed','Автоматические письма отключены')
+      };
+      for(const recipient of data.recipients||[]){const row=node('li');row.append(node('span',recipient.email));if(state.title!==sentTitle)row.append(node('small',labels[recipient.state]||tr('share.batch_check','Проверьте отправку')));if(recipient.can_retry){const retry=node('button',tr('common.retry','Повторить'));retry.type='button';retry.addEventListener('click',()=>action(async()=>{renderBatch(await api(`/batches/${data.batch_id}/recipients/${recipient.recipient_id}/retry`,{method:'POST',body:{}}));schedulePoll();}));row.append(retry);}list.append(row);}
+      find('[data-summary-share-result-copy]').textContent=(data.recipients||[]).some(row=>row.state==='unknown')?tr('share.unknown_do_not_resend','Не отправляйте повторно, пока результат не подтверждён.'):'';
+      find('[data-summary-share-check]').hidden=state.title===sentTitle||state.title===cancelledTitle;
       find('[data-summary-share-cancel]').hidden=!data.can_cancel;
       if(state.complete){clearTimeout(pollTimer);if(!(data.recipients||[]).some(row=>row.state==='unknown'))rememberKey(null);}
     }
@@ -236,8 +267,10 @@
       else if(sendKey){
         try{renderBatch(await api(`/batches?idempotency_key=${encodeURIComponent(sendKey)}`));}
         catch(error){if(error.code!=='summary_batch_not_found')throw error;
-          retryUnconfirmed=true;send.textContent='Повторить отправку';showSelected();
-          setStatus(frozenPayload?'Отправка пока не найдена. Можно повторить её с теми же получателями.':'Отправка пока не найдена. Укажите прежних получателей и повторите: уже созданная отправка не продублируется.');
+          retryUnconfirmed=true;send.textContent=tr('share.retry_send','Повторить отправку');showSelected();
+          setStatus(frozenPayload
+            ? tr('share.batch_not_found_frozen','Отправка пока не найдена. Можно повторить её с теми же получателями.')
+            : tr('share.batch_not_found_reenter','Отправка пока не найдена. Укажите прежних получателей и повторите: уже созданная отправка не продублируется.'));
         }
       }
       schedulePoll();
@@ -246,14 +279,27 @@
     find('[data-summary-share-cancel]').addEventListener('click',()=>action(async()=>{if(!batch)return;renderBatch(await api(`/batches/${batch.batch_id}/cancel`,{method:'POST',body:{}}));schedulePoll();}));
     find('[data-summary-share-email-form]').addEventListener('submit',event=>{event.preventDefault();action(async()=>{
       if(sendKey&&!retryUnconfirmed){await checkBatch();return;}if(!frozenPayload&&input.value.trim()){add(input.value);if(input.value.trim())return;}
-      if(!selected.length&&!frozenPayload){setStatus('Выберите получателей.',true);input.focus();return;}
+      if(!selected.length&&!frozenPayload){setStatus(tr('share.choose_recipients','Выберите получателей.'),true);input.focus();return;}
       if(!sendKey)rememberKey(crypto.randomUUID());
       frozenPayload=frozenPayload||{template_key:templateKey(),recipients:[...selected],idempotency_key:sendKey};
-      retryUnconfirmed=false;showSelected();send.textContent='Отправляем…';
+      retryUnconfirmed=false;showSelected();send.textContent=tr('share.batch_sending','Отправляем…');
       try{renderBatch(await api('/batches',{method:'POST',body:frozenPayload}));schedulePoll();}
-      catch(error){send.textContent='Проверить отправку';if(error.status&&error.status<500&&error.status!==409){rememberKey(null);frozenPayload=null;showSelected();send.textContent='Отправить итоги';}throw error;}
+      catch(error){send.textContent=tr('share.check_send','Проверить отправку');if(error.status&&error.status<500&&error.status!==409){rememberKey(null);frozenPayload=null;showSelected();send.textContent=tr('share.send_summary','Отправить итоги');}throw error;}
     });});
-    const autoStatusText={waiting_summary:'Отправим после готовности итогов.',scheduled:'Отправка запланирована',requires_review:'Состав участников нужно проверить. Отправьте итоги вручную.',paused:'Автоотправка приостановлена в настройках.',off:'Автоотправка выключена.',cancelled:'Отправка отменена.',sending:'Отправляем…',sent:'Итоги отправлены.',completed:'Отправка завершена.',partial:'Отправлено не всем.',unknown:'Проверьте отправку.',expired:'Срок автоотправки истёк. Отправьте итоги вручную.'};
+    const autoStatusText={
+      waiting_summary:tr('share.auto.waiting_summary','Отправим после готовности итогов.'),
+      scheduled:tr('share.auto.scheduled','Отправка запланирована'),
+      requires_review:tr('share.auto.requires_review','Состав участников нужно проверить. Отправьте итоги вручную.'),
+      paused:tr('share.auto.paused','Автоотправка приостановлена в настройках.'),
+      off:tr('share.auto.off','Автоотправка выключена.'),
+      cancelled:tr('share.auto.cancelled','Отправка отменена.'),
+      sending:tr('share.batch_sending','Отправляем…'),
+      sent:tr('share.auto.sent','Итоги отправлены.'),
+      completed:tr('share.auto.completed','Отправка завершена.'),
+      partial:tr('share.auto.partial','Отправлено не всем.'),
+      unknown:tr('share.auto.unknown','Проверьте отправку.'),
+      expired:tr('share.auto.expired','Срок автоотправки истёк. Отправьте итоги вручную.')
+    };
     function renderAuto(data) {
       auto=data;const controls=find('[data-summary-autosend-controls]');controls.hidden=false;
       const scope=find('[data-summary-auto-scope]');scope.querySelector('[value="series"]').disabled=!(data.available_scopes||[]).includes('series');
@@ -262,25 +308,27 @@
       const enabled=!!data.rules?.[scope.value]?.enabled;find('[data-summary-auto-enable]').hidden=enabled;find('[data-summary-auto-disable]').hidden=!enabled;
       find('[data-summary-auto-enable]').disabled=!data.eligible||!(data.roster||[]).some(person=>person.eligible)||data.paused;
       find('[data-summary-auto-cancel]').hidden=!data.batch?.can_cancel;
-      find('[data-summary-auto-status]').textContent=(autoStatusText[data.state]||'Автоотправка пока недоступна.')+(data.batch?.scheduled_at?` · ${date(data.batch.scheduled_at)}`:'');
+      find('[data-summary-auto-status]').textContent=(autoStatusText[data.state]||tr('share.auto.unavailable','Автоотправка пока недоступна.'))+(data.batch?.scheduled_at?` · ${date(data.batch.scheduled_at)}`:'');
     }
     async function loadAuto(){try{renderAuto(await api('/auto-send'));}catch(error){find('[data-summary-autosend-controls]').hidden=true;}}
     find('[data-summary-auto-scope]').addEventListener('change',()=>{const enabled=!!auto?.rules?.[find('[data-summary-auto-scope]').value]?.enabled;find('[data-summary-auto-enable]').hidden=enabled;find('[data-summary-auto-disable]').hidden=!enabled;});
     async function saveAuto(enabled) {
       const scope=find('[data-summary-auto-scope]').value;const ids=Array.from(find('[data-summary-auto-roster]').querySelectorAll('input:checked')).map(box=>box.value);
-      if(enabled&&!ids.length){setStatus('Выберите участников для автоотправки.',true);return;}
-      renderAuto(await api('/auto-send',{method:'POST',body:{scope,enabled,template_key:templateKey(),recipient_user_ids:ids,expected_version:auto?.rules?.[scope]?.version||0}}));setStatus(enabled?'Автоотправка включена':'Автоотправка выключена');
+      if(enabled&&!ids.length){setStatus(tr('share.auto.select_recipients','Выберите участников для автоотправки.'),true);return;}
+      renderAuto(await api('/auto-send',{method:'POST',body:{scope,enabled,template_key:templateKey(),recipient_user_ids:ids,expected_version:auto?.rules?.[scope]?.version||0}}));setStatus(enabled?tr('share.auto.enabled','Автоотправка включена'):tr('share.auto.disabled','Автоотправка выключена'));
     }
     find('[data-summary-auto-enable]').addEventListener('click',()=>action(()=>saveAuto(true)));
     find('[data-summary-auto-disable]').addEventListener('click',()=>action(()=>saveAuto(false)));
-    find('[data-summary-auto-cancel]').addEventListener('click',()=>action(async()=>{await api(`/batches/${auto.batch.batch_id}/cancel`,{method:'POST',body:{}});await loadAuto();setStatus('Отправка отменена');}));
+    find('[data-summary-auto-cancel]').addEventListener('click',()=>action(async()=>{await api(`/batches/${auto.batch.batch_id}/cancel`,{method:'POST',body:{}});await loadAuto();setStatus(tr('share.batch_cancelled','Отправка отменена'));}));
     const meetingBase=`/api/v1/cabinet/meetings/${meetingId}`;
     const meetingAPI=(path,options={})=>request(meetingBase+path,{workspace,...options});
     const audience=find('[data-sharing-audience]'), scope=find('[data-sharing-scope]');
     const audienceDescription=find('[data-sharing-audience-description]');
     function describeAudience(value) {
-      if(value==='invite_only')return 'Доступ по приглашению. Для просмотра нужен вход.';
-      return value==='workspace'?'Доступ участникам вашего пространства после входа.':'Вход не нужен. Ссылку можно пересылать.';
+      if(value==='invite_only')return tr('share.audience.invite_only','Доступ по приглашению. Для просмотра нужен вход.');
+      return value==='workspace'
+        ? tr('share.audience.workspace','Доступ участникам вашего пространства после входа.')
+        : tr('share.audience.link','Вход не нужен. Ссылку можно пересылать.');
     }
     function renderGeneral(data) {
       general=data;audience.value=data.audience;
@@ -302,41 +350,52 @@
     audience.addEventListener('change',()=>action(async()=>{
       const value=audience.value;
       if(!general)return;
-      const renewal=value==='link'&&general.link?.state==='expired'?' Ссылка снова будет действовать '+find('[data-summary-share-expiry]').value+' дней.':'';
-      if(value!==general.audience&&!await confirmAction({title:'Изменить общий доступ?',message:describeAudience(value)+' Материалы: '+scope.selectedOptions[0].textContent+'.'+renewal,confirmLabel:'Сохранить',tone:value==='invite_only'?'default':'danger'})){audience.value=general.audience;return;}
+      const renewal=value==='link'&&general.link?.state==='expired'
+        ? ' ' + tr('share.renewal_days','Ссылка снова будет действовать {days} дней.',{days:find('[data-summary-share-expiry]').value})
+        : '';
+      if(value!==general.audience&&!await confirmAction({title:tr('share.confirm_general_title','Изменить общий доступ?'),message:tr('share.confirm_general_msg','{description} Материалы: {materials}.{renewal}',{description:describeAudience(value),materials:scope.selectedOptions[0].textContent,renewal}),confirmLabel:tr('common.save','Сохранить'),tone:value==='invite_only'?'default':'danger'})){audience.value=general.audience;return;}
       renderGeneral(await meetingAPI('/sharing/general-access',{method:'POST',body:{audience:value,expected_fingerprint:general.fingerprint,content_scope:scope.value,template_key:templateKey(),expires_in_days:Number(find('[data-summary-share-expiry]').value)}}));
-      setStatus('Общий доступ сохранён');
+      setStatus(tr('share.general_saved','Общий доступ сохранён'));
     }));
     scope.addEventListener('change',()=>action(async()=>{
       const value=scope.value;
-      if(general?.audience==='invite_only'){setStatus('Этот состав будет опубликован после включения общего доступа.');return;}
-      if(!await confirmAction(value==='full_meeting'?{title:'Открыть получателям также расшифровку и запись?',message:'Получатели смогут читать расшифровку и слушать запись.',confirmLabel:'Открыть',tone:'danger'}:{title:'Оставить получателям только итоги?',message:'Расшифровка и запись перестанут быть им доступны.',confirmLabel:'Оставить'})){scope.value=general.content_scope;return;}
+      if(general?.audience==='invite_only'){setStatus(tr('share.scope_deferred','Этот состав будет опубликован после включения общего доступа.'));return;}
+      if(!await confirmAction(value==='full_meeting'
+        ? {title:tr('share.confirm_full_title','Открыть получателям также расшифровку и запись?'),message:tr('share.confirm_full_msg','Получатели смогут читать расшифровку и слушать запись.'),confirmLabel:tr('common.open','Открыть'),tone:'danger'}
+        : {title:tr('share.confirm_summary_only_title','Оставить получателям только итоги?'),message:tr('share.confirm_summary_only_msg','Расшифровка и запись перестанут быть им доступны.'),confirmLabel:tr('common.keep','Оставить')})){scope.value=general.content_scope;return;}
       if(general?.audience==='link'&&link){renderLink(await api('/link/scope',{method:'POST',body:{grant_id:link.grant_id,expected_version:link.version,content_scope:value,template_key:templateKey()}}));await loadGeneral();}
       else {renderGeneral(await meetingAPI('/sharing/general-access',{method:'POST',body:{audience:general.audience,expected_fingerprint:general.fingerprint,content_scope:value,template_key:templateKey()}}));}
-      setStatus('Состав материалов изменён');
+      setStatus(tr('share.scope_updated','Состав материалов изменён'));
     }));
     const accessList=find('[data-sharing-access-list]'),accessSummary=find('[data-sharing-access-summary]');
     async function loadAccess(){
       let data;
       try {data=await meetingAPI('/access');}
-      catch(error){accessSummary.textContent='Не удалось загрузить';throw error;}
+      catch(error){accessSummary.textContent=tr('common.load_failed','Не удалось загрузить');throw error;}
       const grants=data.share.active_grants||[],invitations=data.share.active_invitations||[];
-      accessSummary.textContent=grants.length||invitations.length?`Вы · Доступ: ${grants.length} · Приглашения: ${invitations.length}`:'Владелец: вы';
+      accessSummary.textContent=grants.length||invitations.length
+        ? tr('share.access_summary_counts','Вы · Доступ: {grants} · Приглашения: {invitations}',{grants:grants.length,invitations:invitations.length})
+        : tr('share.access_summary_owner_only','Владелец: вы');
       const restoreFocus=accessList.contains(document.activeElement);accessList.replaceChildren();
       for(const grant of grants){
-        const row=node('div',null,'share-viewer-row'), identity=node('span');identity.append(node('strong',grant.display_name),node('small',grant.content_scope==='full_meeting'?'Вся встреча':'Только итоги','muted'));row.append(identity);
-        const role=node('select');role.setAttribute('aria-label',`Права ${grant.display_name}`);
-        for(const [value,label] of [['summary','Только итоги'],['viewer','Просмотр встречи'],['commenter','Комментирование'],['editor','Редактирование']]){const option=node('option',label);option.value=value;role.append(option);}
+        const row=node('div',null,'share-viewer-row'), identity=node('span');identity.append(node('strong',grant.display_name),node('small',grant.content_scope==='full_meeting'?tr('share.scope.full_meeting','Вся встреча'):tr('share.scope.summary_only','Только итоги'),'muted'));row.append(identity);
+        const role=node('select');role.setAttribute('aria-label',tr('share.role_aria','Права {name}',{name:grant.display_name}));
+        for(const [value,label] of [
+          ['summary',tr('share.scope.summary_only','Только итоги')],
+          ['viewer',tr('share.role.viewer','Просмотр встречи')],
+          ['commenter',tr('share.role.commenter','Комментирование')],
+          ['editor',tr('share.role.editor','Редактирование')]
+        ]){const option=node('option',label);option.value=value;role.append(option);}
         role.value=grant.content_scope==='summary_only'?'summary':grant.can_edit?'editor':grant.can_comment?'commenter':'viewer';role.disabled=!data.share.can_manage_roles;
-        role.addEventListener('change',()=>action(async()=>{await meetingAPI(`/shares/${grant.grant_id}/permissions`,{method:'PATCH',body:{expected_version:grant.version,content_scope:role.value==='summary'?'summary_only':'full_meeting',can_comment:['commenter','editor'].includes(role.value),can_edit:role.value==='editor'}});await loadAccess();setStatus('Права изменены');}));
+        role.addEventListener('change',()=>action(async()=>{await meetingAPI(`/shares/${grant.grant_id}/permissions`,{method:'PATCH',body:{expected_version:grant.version,content_scope:role.value==='summary'?'summary_only':'full_meeting',can_comment:['commenter','editor'].includes(role.value),can_edit:role.value==='editor'}});await loadAccess();setStatus(tr('share.permissions_updated','Права изменены'));}));
         identity.append(role);
-        const revoke=node('button','Отозвать');revoke.type='button';revoke.setAttribute('aria-label',`Отозвать доступ у ${grant.display_name}`);revoke.addEventListener('click',()=>action(async()=>{await meetingAPI(`/shares/${grant.grant_id}?expected_version=${grant.version}`,{method:'DELETE'});await loadAccess();setStatus('Доступ отозван');}));row.append(revoke);accessList.append(row);
+        const revoke=node('button',tr('common.revoke','Отозвать'));revoke.type='button';revoke.setAttribute('aria-label',tr('share.revoke_aria','Отозвать доступ у {name}',{name:grant.display_name}));revoke.addEventListener('click',()=>action(async()=>{await meetingAPI(`/shares/${grant.grant_id}?expected_version=${grant.version}`,{method:'DELETE'});await loadAccess();setStatus(tr('share.access_revoked','Доступ отозван'));}));row.append(revoke);accessList.append(row);
       }
       for(const invitation of invitations){
         const row=node('div',null,'share-viewer-row'),identity=node('span');
-        const role=invitation.content_scope==='summary_only'?'Только итоги':invitation.can_edit?'Редактирование':invitation.can_comment?'Комментирование':'Просмотр встречи';
-        identity.append(node('span',invitation.display_label),node('small',role+' · '+(invitation.status==='outcome_unknown'?'Отправка не подтверждена':'Приглашение отправлено'),'muted'));row.append(identity);
-        const revoke=node('button','Отменить');revoke.type='button';revoke.setAttribute('aria-label',`Отменить приглашение для ${invitation.display_label}`);revoke.addEventListener('click',()=>action(async()=>{await meetingAPI(`/share-invitations/${invitation.invitation_id}`,{method:'DELETE'});await loadAccess();setStatus('Приглашение отменено');}));row.append(revoke);accessList.append(row);
+        const role=invitation.content_scope==='summary_only'?tr('share.scope.summary_only','Только итоги'):invitation.can_edit?tr('share.role.editor','Редактирование'):invitation.can_comment?tr('share.role.commenter','Комментирование'):tr('share.role.viewer','Просмотр встречи');
+        identity.append(node('span',invitation.display_label),node('small',role+' · '+(invitation.status==='outcome_unknown'?tr('share.invitation_unknown','Отправка не подтверждена'):tr('share.invitation_sent','Приглашение отправлено')),'muted'));row.append(identity);
+        const revoke=node('button',tr('upload.cancel','Отменить'));revoke.type='button';revoke.setAttribute('aria-label',tr('share.cancel_invite_aria','Отменить приглашение для {name}',{name:invitation.display_label}));revoke.addEventListener('click',()=>action(async()=>{await meetingAPI(`/share-invitations/${invitation.invitation_id}`,{method:'DELETE'});await loadAccess();setStatus(tr('share.invitation_cancelled','Приглашение отменено'));}));row.append(revoke);accessList.append(row);
       }
       if(restoreFocus)title.focus({preventScroll:true});
     }
@@ -353,15 +412,17 @@
     const inviteRole=find('[data-sharing-invite-role]'),exportCheck=find('[data-sharing-invite-export]');
     function renderInviteRole(){
       const summary=inviteRole.value==='summary';exportCheck.disabled=summary;if(summary)exportCheck.checked=false;
-      find('[data-sharing-invite-description]').textContent=(summary?'Только итоги, без расшифровки и записи. ':'Итоги, расшифровка и доступная запись. ')+'Вход по почте.';
+      find('[data-sharing-invite-description]').textContent=summary
+        ? tr('share.invite_desc_summary','Только итоги, без расшифровки и записи. Вход по почте.')
+        : tr('share.invite_desc_full','Итоги, расшифровка и доступная запись. Вход по почте.');
     }
     inviteRole.addEventListener('change',renderInviteRole);renderInviteRole();
     find('[data-sharing-invite-form]').addEventListener('submit',event=>{event.preventDefault();action(async()=>{
-      if(!emailValid(person.value.trim())){setStatus('Введите почту или выберите человека из списка.',true);return;}
+      if(!emailValid(person.value.trim())){setStatus(tr('share.enter_email_or_pick_alt','Введите почту или выберите человека из списка.'),true);return;}
       dismissPeople();
       const role=inviteRole.value,body={content_scope:role==='summary'?'summary_only':'full_meeting',can_comment:role==='commenter'||role==='editor',can_edit:role==='editor',can_download:exportCheck.checked,can_export:exportCheck.checked};
-      if(chosen?.user_id){await meetingAPI('/shares',{method:'POST',body:{...body,audience_type:'user',audience_id:chosen.user_id}});setStatus('Доступ предоставлен');}
-      else {try{await meetingAPI('/share-invitations',{method:'POST',body:{...body,address:person.value.trim()}});setStatus('Приглашение отправлено');}catch(error){await loadAccess();throw error;}}
+      if(chosen?.user_id){await meetingAPI('/shares',{method:'POST',body:{...body,audience_type:'user',audience_id:chosen.user_id}});setStatus(tr('share.access_granted','Доступ предоставлен'));}
+      else {try{await meetingAPI('/share-invitations',{method:'POST',body:{...body,address:person.value.trim()}});setStatus(tr('share.invitation_sent','Приглашение отправлено'));}catch(error){await loadAccess();throw error;}}
       chosen=null;person.value='';await loadAccess();
     });});
     // Export and files live in one place: the export dialog opened from the meeting menu.
@@ -397,7 +458,8 @@
     dialog.addEventListener('close',()=>placement.disconnect(),{once:true});
     eventSignal.addEventListener('abort',()=>placement.disconnect(),{once:true});
     async function open(mode='link') {
-      closed=false;find('[data-sharing-access-details]').open=false;accessSummary.textContent='Загрузка…';sendBlock.open=mode==='email';setStatus('');syncExportLink();setBusy(true);if(!dialog.open)dialog.show();place();title.focus({preventScroll:true});try{await loadGeneral();await loadAccess();}catch(error){if(accessSummary.textContent==='Загрузка…')accessSummary.textContent='Не удалось загрузить';setStatus(errorText(error),true);}finally{setBusy(false);}await Promise.all([loadAuto(),loadCalendarChips()]);place();
+      const loadingLabel=tr('common.loading','Загрузка…');
+      closed=false;find('[data-sharing-access-details]').open=false;accessSummary.textContent=loadingLabel;sendBlock.open=mode==='email';setStatus('');syncExportLink();setBusy(true);if(!dialog.open)dialog.show();place();title.focus({preventScroll:true});try{await loadGeneral();await loadAccess();}catch(error){if(accessSummary.textContent===loadingLabel)accessSummary.textContent=tr('common.load_failed','Не удалось загрузить');setStatus(errorText(error),true);}finally{setBusy(false);}await Promise.all([loadAuto(),loadCalendarChips()]);place();
       if(sendKey)try{await checkBatch();}catch(error){setStatus(errorText(error),true);}
     }
     const requestedMode=opener?.dataset.summaryShareMode||'link';
@@ -417,7 +479,7 @@
       const rulesHeading=section.querySelector('[data-summary-pref-rules-heading]');
       if(rules){
         const enabledRules=(data.rules||[]).filter(rule=>rule.enabled);
-        rules.replaceChildren();for(const rule of enabledRules){const row=node('li');row.append(node('span',rule.label||(rule.scope==='series'?'Серия встреч':'Встреча')));const disable=node('button','Выключить');disable.type='button';disable.addEventListener('click',()=>updateRule(rule));row.append(disable);rules.append(row);}
+        rules.replaceChildren();for(const rule of enabledRules){const row=node('li');row.append(node('span',rule.label||(rule.scope==='series'?tr('share.series_label','Серия встреч'):tr('common.meeting','Встреча'))));const disable=node('button',tr('common.disable','Выключить'));disable.type='button';disable.addEventListener('click',()=>updateRule(rule));row.append(disable);rules.append(row);}
         if(rulesHeading)rulesHeading.hidden=!enabledRules.length;
         rules.hidden=!enabledRules.length;
       }
@@ -425,19 +487,19 @@
       const queueHeading=section.querySelector('[data-summary-pref-queue-heading]');
       if(queue){
         const queuedItems=data.queue||[];
-        queue.replaceChildren();for(const item of queuedItems){const row=node('li');row.append(node('span',`Отправка ${date(item.scheduled_at)}`));if(item.can_cancel){const cancel=node('button','Отменить');cancel.type='button';cancel.addEventListener('click',async()=>{try{await request(`/api/v1/cabinet/meetings/${item.meeting_id}/summary-sharing/batches/${item.batch_id}/cancel`,{method:'POST',body:{}});render(await request('/api/v1/cabinet/summary-sharing/preferences'));if(status)status.textContent='Отправка отменена';}catch(error){if(status)status.textContent=errorText(error);}});row.append(cancel);}queue.append(row);}
+        queue.replaceChildren();for(const item of queuedItems){const row=node('li');row.append(node('span',tr('share.scheduled_send_at','Отправка {date}',{date:date(item.scheduled_at)})));if(item.can_cancel){const cancel=node('button',tr('upload.cancel','Отменить'));cancel.type='button';cancel.addEventListener('click',async()=>{try{await request(`/api/v1/cabinet/meetings/${item.meeting_id}/summary-sharing/batches/${item.batch_id}/cancel`,{method:'POST',body:{}});render(await request('/api/v1/cabinet/summary-sharing/preferences'));if(status)status.textContent=tr('share.batch_cancelled','Отправка отменена');}catch(error){if(status)status.textContent=errorText(error);}});row.append(cancel);}queue.append(row);}
         if(queueHeading)queueHeading.hidden=!queuedItems.length;
         queue.hidden=!queuedItems.length;
       }
     }
-    async function updateRule(rule){try{await request(`/api/v1/cabinet/summary-sharing/preferences/rules/${rule.id}/disable`,{method:'POST',body:{expected_version:rule.version}});render(await request('/api/v1/cabinet/summary-sharing/preferences'));if(status)status.textContent='Автоотправка выключена';}catch(error){if(status)status.textContent=errorText(error);}}
-    async function save(){if(busy||!confirmed)return;const focus=document.activeElement;busy=true;if(ask)ask.disabled=true;if(pause)pause.disabled=true;if(autoMode)autoMode.disabled=true;if(viralFooter)viralFooter.disabled=true;if(status){status.hidden=false;status.textContent='Сохраняем…';}
+    async function updateRule(rule){try{await request(`/api/v1/cabinet/summary-sharing/preferences/rules/${rule.id}/disable`,{method:'POST',body:{expected_version:rule.version}});render(await request('/api/v1/cabinet/summary-sharing/preferences'));if(status)status.textContent=tr('share.auto.disabled','Автоотправка выключена');}catch(error){if(status)status.textContent=errorText(error);}}
+    async function save(){if(busy||!confirmed)return;const focus=document.activeElement;busy=true;if(ask)ask.disabled=true;if(pause)pause.disabled=true;if(autoMode)autoMode.disabled=true;if(viralFooter)viralFooter.disabled=true;if(status){status.hidden=false;status.textContent=tr('common.saving','Сохраняем…');}
       const body={expected_version:confirmed.version};
       if(ask)body.ask_enabled=ask.checked;
       if(pause)body.paused=pause.checked;
       if(autoMode)body.auto_share_mode=autoMode.value;
       if(viralFooter)body.viral_copy_footer_enabled=viralFooter.checked;
-      try{render(await request('/api/v1/cabinet/summary-sharing/preferences',{method:'PATCH',body}));if(status){status.hidden=false;status.textContent='Сохранено';}}
+      try{render(await request('/api/v1/cabinet/summary-sharing/preferences',{method:'PATCH',body}));if(status){status.hidden=false;status.textContent=tr('common.saved','Сохранено');}}
       catch(error){if(status){status.hidden=false;status.textContent=errorText(error);}try{render(await request('/api/v1/cabinet/summary-sharing/preferences'));}catch(_){}}
       finally{busy=false;if(ask)ask.disabled=!confirmed;if(pause)pause.disabled=!confirmed;if(autoMode)autoMode.disabled=!confirmed;if(viralFooter)viralFooter.disabled=!confirmed;if([ask,pause,autoMode,viralFooter].includes(focus))focus?.focus({preventScroll:true});}
     }
@@ -472,17 +534,18 @@
       dismiss.addEventListener('click',()=>{if(countdownTimer)clearInterval(countdownTimer);banner.hidden=true;});
 
       // Processing state with active global auto-send: allow opt-out BEFORE summary finishes!
+      const participantUnit = count => trPlural(count, ['участнику', 'участникам', 'участникам'], ['participant', 'participants']);
       if(!summaryReady){
         if(['colleagues_only','all_attendees'].includes(data.auto_share_mode)&&attendees.length&&!data.auto_suppressed&&!data.already_sent){
-          label.textContent=`После обработки итоги автоматически отправятся ${attendees.length} участникам`;
+          label.textContent=tr('share.banner.auto_pending','После обработки итоги автоматически отправятся {count} {unit}',{count:attendees.length,unit:participantUnit(attendees.length)});
           btn.hidden=true;toggle.hidden=true;
           if(suppressBtn){
-            suppressBtn.hidden=false;suppressBtn.textContent='Не отправлять для этой встречи';
+            suppressBtn.hidden=false;suppressBtn.textContent=tr('share.banner.do_not_send_meeting','Не отправлять для этой встречи');
             suppressBtn.addEventListener('click',async()=>{
               suppressBtn.disabled=true;
               try{
                 await request(`/api/v1/cabinet/meetings/${meetingId}/summary-sharing/suppress-auto`,{method:'POST',workspace,body:{}});
-                label.textContent='Автоотправка для этой встречи отключена';
+                label.textContent=tr('share.banner.auto_disabled_meeting','Автоотправка для этой встречи отключена');
                 suppressBtn.hidden=true;
               }catch(err){suppressBtn.disabled=false;label.textContent=errorText(err);}
             });
@@ -501,14 +564,14 @@
         const opener=main.querySelector('[data-share-dialog-open]');
         if(!data.public_links_enabled){
           if(!opener||opener.disabled)return;
-          label.textContent='Поделитесь итогами встречи с участниками по почте без доступа к аудио и расшифровке';
-          btn.textContent='Отправить итоги по почте';
+          label.textContent=tr('share.banner.email_fallback','Поделитесь итогами встречи с участниками по почте без доступа к аудио и расшифровке');
+          btn.textContent=tr('share.banner.email_fallback_btn','Отправить итоги по почте');
           btn.addEventListener('click',()=>{opener.dataset.summaryShareMode='email';opener.click();});
           banner.hidden=false;
           return;
         }
-        label.textContent='Поделитесь итогами встречи одной ссылкой без доступа к аудио и расшифровке';
-        btn.textContent='Скопировать ссылку на итоги';
+        label.textContent=tr('share.banner.link_fallback','Поделитесь итогами встречи одной ссылкой без доступа к аудио и расшифровке');
+        btn.textContent=tr('share.banner.link_fallback_btn','Скопировать ссылку на итоги');
         btn.addEventListener('click',async()=>{
           btn.disabled=true;
           try{
@@ -529,8 +592,8 @@
             }
             if(linkData?.share_url&&linkData.content_scope==='summary_only'&&navigator.clipboard?.writeText){
               await navigator.clipboard.writeText(linkData.share_url);
-              label.textContent='✓ Ссылка на итоги скопирована в буфер обмена';
-              btn.textContent='Скопировать ещё раз';
+              label.textContent=tr('share.banner.link_copied','✓ Ссылка на итоги скопирована в буфер обмена');
+              btn.textContent=tr('share.banner.copy_again','Скопировать ещё раз');
             }
           }catch(err){label.textContent=errorText(err);}
           finally{btn.disabled=false;}
@@ -545,38 +608,44 @@
           const remSec=Math.max(0,Math.ceil((dueMs-Date.now())/1000));
           const mm=String(Math.floor(remSec/60)).padStart(1,'0');
           const ss=String(remSec%60).padStart(2,'0');
-          label.textContent=remSec>0?`Автоотправка итогов ${attendees.length} участникам через ${mm}:${ss}`:`Отправляем итоги ${attendees.length} участникам…`;
+          const unit=participantUnit(attendees.length);
+          label.textContent=remSec>0
+            ? tr('share.banner.auto_countdown','Автоотправка итогов {count} {unit} через {time}',{count:attendees.length,unit,time:`${mm}:${ss}`})
+            : tr('share.banner.sending_now','Отправляем итоги {count} {unit}…',{count:attendees.length,unit});
           if(remSec<=0&&countdownTimer){clearInterval(countdownTimer);countdownTimer=null;}
         };
         updateCountdown();
         countdownTimer=setInterval(updateCountdown,1000);
-        btn.textContent='Отправить сейчас';
+        btn.textContent=tr('share.banner.send_now','Отправить сейчас');
         if(suppressBtn){
-          suppressBtn.hidden=false;suppressBtn.textContent='Не отправлять';
+          suppressBtn.hidden=false;suppressBtn.textContent=tr('share.banner.do_not_send','Не отправлять');
           suppressBtn.addEventListener('click',async()=>{
             suppressBtn.disabled=true;
             try{
               await request(`/api/v1/cabinet/meetings/${meetingId}/summary-sharing/suppress-auto`,{method:'POST',workspace,body:{}});
               if(countdownTimer)clearInterval(countdownTimer);
-              label.textContent='Автоотправка отменена. Вы можете отправить итоги вручную.';
+              label.textContent=tr('share.banner.auto_cancelled','Автоотправка отменена. Вы можете отправить итоги вручную.');
               suppressBtn.hidden=true;
-              btn.textContent=`Отправить итоги всем (${attendees.length})`;
+              btn.textContent=tr('share.banner.send_all_count','Отправить итоги всем ({count})',{count:attendees.length});
             }catch(err){suppressBtn.disabled=false;label.textContent=errorText(err);}
           });
         }
       }else if(data.suppressed_by_sender_name){
-        label.textContent=`Итоги участникам уже отправил(а) ${data.suppressed_by_sender_name}`;
-        btn.textContent=`Отправить и мою версию (${attendees.length})`;
+        label.textContent=tr('share.banner.already_sent_by','Итоги участникам уже отправил(а) {name}',{name:data.suppressed_by_sender_name});
+        btn.textContent=tr('share.banner.send_mine_too','Отправить и мою версию ({count})',{count:attendees.length});
       }else{
-        label.textContent=`Участники из календаря: ${attendees.slice(0,2).map(a=>a.display_name||a.email).join(', ')}${attendees.length>2?` и ещё ${attendees.length-2}`:''}`;
-        btn.textContent=`Отправить итоги всем (${attendees.length})`;
+        const names=attendees.slice(0,2).map(a=>a.display_name||a.email).join(', ');
+        label.textContent=attendees.length>2
+          ? tr('share.banner.calendar_attendees_more','Участники из календаря: {names} и ещё {more}',{names,more:attendees.length-2})
+          : tr('share.banner.calendar_attendees','Участники из календаря: {names}',{names});
+        btn.textContent=tr('share.banner.send_all_count','Отправить итоги всем ({count})',{count:attendees.length});
       }
 
       roster.replaceChildren();
       for(const person of attendees){
         const row=node('label');const cb=node('input');cb.type='checkbox';cb.checked=true;cb.value=person.email;
         row.append(cb,node('span',person.display_name&&person.display_name!==person.email?`${person.display_name} (${person.email})`:person.email));
-        if(person.is_external)row.append(node('small',' внешний','muted'));
+        if(person.is_external)row.append(node('small',' '+tr('share.banner.external','внешний'),'muted'));
         roster.append(row);
       }
       toggle.hidden=attendees.length<=1;
@@ -590,7 +659,7 @@
           const tk=fc?.dataset.currentTemplateKey||fc?.dataset.currentSummaryFormatKey||'graf-auto-v1';
           await request(`/api/v1/cabinet/meetings/${meetingId}/summary-sharing/send-all`,{method:'POST',workspace,body:{template_key:tk,recipients:chosen,idempotency_key:crypto.randomUUID()}});
           if(countdownTimer)clearInterval(countdownTimer);
-          label.textContent=`✓ Итоги отправляются ${chosen.length} участникам`;
+          label.textContent=tr('share.banner.sending_started','✓ Итоги отправляются {count} {unit}',{count:chosen.length,unit:participantUnit(chosen.length)});
           btn.hidden=true;toggle.hidden=true;roster.hidden=true;
           if(suppressBtn)suppressBtn.hidden=true;
         }catch(err){btn.disabled=false;label.textContent=errorText(err);}
@@ -618,7 +687,7 @@
       button.disabled=true;
       try{
         await request(`/api/v1/cabinet/shared-with-me/opt-out-sender?sender_user_id=${encodeURIComponent(senderId)}&workspace_id=${encodeURIComponent(ws)}`,{method:'POST',body:{}});
-        button.textContent='Авто-письма отключены';
+        button.textContent=tr('share.auto_emails_disabled','Авто-письма отключены');
       }catch(_){button.disabled=false;}
     });
   }
@@ -631,10 +700,12 @@
       const statusEl=button.closest('[data-email-mismatch-banner]')?.querySelector('[data-share-request-access-status]');
       try{
         const res=await request(endpoint,{method:'POST',body:{}});
-        button.textContent='Запрос отправлен';
+        button.textContent=tr('share.request_sent','Запрос отправлен');
         if(statusEl){
           statusEl.hidden=false;
-          statusEl.textContent=res?.notified?'Отправили владельцу встречи письмо с запросом доступа для вашего аккаунта.':'Запрос доступа записан для владельца встречи.';
+          statusEl.textContent=res?.notified
+            ? tr('share.request_notified','Отправили владельцу встречи письмо с запросом доступа для вашего аккаунта.')
+            : tr('share.request_recorded','Запрос доступа записан для владельца встречи.');
         }
       }catch(err){
         button.disabled=false;
@@ -651,7 +722,7 @@
       try{
         const res=await request(endpoint,{method:'POST',body:{}});
         if(res?.redirect_url){window.location.assign(res.redirect_url);return;}
-        button.textContent='Сохранено в «Поделились со мной»';
+        button.textContent=tr('share.saved_to_shared_with_me','Сохранено в «Поделились со мной»');
       }catch(_){button.disabled=false;}
     });
   }

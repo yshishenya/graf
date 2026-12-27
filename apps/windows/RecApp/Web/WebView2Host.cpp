@@ -273,6 +273,15 @@ constexpr wchar_t kDesktopBridgeScript[] = LR"JS(
   // Presentation only. This script is installed after the host accepts the document.
   window.GRAFDesktopPlatform = 'windows';
   window.GRAFPlatform?.refresh();
+  const pageLocale = () => {
+    const metaLocale = document.querySelector('meta[name="graf-locale"]')?.getAttribute('content') || '';
+    const raw = (metaLocale || document.documentElement.dataset.locale || document.documentElement.lang || '').trim().toLowerCase().replace(/_/g, '-');
+    if (raw === 'en' || raw.startsWith('en-')) return 'en-US';
+    if (raw === 'ru' || raw.startsWith('ru-')) return 'ru-RU';
+    return '';
+  };
+  const isEn = () => pageLocale() === 'en-US';
+  const bridgeText = (ru, en) => isEn() ? en : ru;
   let nonce = null;
   let saveUrl = location.href;
   let saveRouteRevision = 0;
@@ -315,13 +324,21 @@ constexpr wchar_t kDesktopBridgeScript[] = LR"JS(
     }
     if (failureRevision <= clearedSaveFailure || shownRevision > failureRevision) return;
     const details = {
-      name_conflict: 'Файл с таким именем уже существует. Повторите экспорт и выберите другое имя.',
-      invalid_name: 'Это имя файла недопустимо. Повторите экспорт и выберите другое имя.',
-      incomplete_download: 'Скачивание не завершилось. Повторите экспорт.'
+      name_conflict: bridgeText(
+        'Файл с таким именем уже существует. Повторите экспорт и выберите другое имя.',
+        'A file with this name already exists. Try exporting again and choose another name.'),
+      invalid_name: bridgeText(
+        'Это имя файла недопустимо. Повторите экспорт и выберите другое имя.',
+        'This file name is invalid. Try exporting again and choose another name.'),
+      incomplete_download: bridgeText(
+        'Скачивание не завершилось. Повторите экспорт.',
+        'The download did not finish. Try exporting again.')
     };
     showSaveError(failureRevision, details[reason]);
   };
-  const showSaveError = (revision, text = 'Не удалось сохранить файл. Повторите экспорт и выберите другую папку.') => {
+  const showSaveError = (revision, text = bridgeText(
+    'Не удалось сохранить файл. Повторите экспорт и выберите другую папку.',
+    'Could not save the file. Try exporting again and choose another folder.')) => {
     const existing = document.querySelector('[data-desktop-save-error]');
     const surface = document.querySelector('dialog[open] [data-content-export-form]') ||
       document.querySelector('[data-meeting-detail-header]') || document.getElementById('cabinet-main');
@@ -378,7 +395,9 @@ constexpr wchar_t kDesktopBridgeScript[] = LR"JS(
       updateSaveRoute();
       if (exportSave !== request) return;
       forgetExportSave();
-      showSaveError(0, 'Не удалось начать сохранение. Повторите экспорт.');
+      showSaveError(0, bridgeText(
+        'Не удалось начать сохранение. Повторите экспорт.',
+        'Could not start saving. Try exporting again.'));
     };
     if (!exportAuthority || !send('export_download', {uri: request.uri, authority: exportAuthority})) { unavailable(); return; }
     request.unavailable = unavailable;
@@ -403,7 +422,9 @@ constexpr wchar_t kDesktopBridgeScript[] = LR"JS(
       window.GRAFDesktopExportAuthority(nonce, message.authority);
       if (exportSave !== request) return;
       forgetExportSave();
-      showSaveError(0, 'Не удалось начать сохранение. Повторите экспорт.');
+      showSaveError(0, bridgeText(
+        'Не удалось начать сохранение. Повторите экспорт.',
+        'Could not start saving. Try exporting again.'));
       return;
     }
     request.launched = true;
@@ -443,8 +464,13 @@ constexpr wchar_t kDesktopBridgeScript[] = LR"JS(
         status = document.createElement('span'); status.dataset.calendarJoinStatus = ''; button.after(status);
       }
       status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
-      const messages = {resolving:'Открываем…', opening:'Открываем…', handed_off:'Ссылка передана приложению',
-        failed:'Не удалось открыть. Повторите попытку.', cancelled:'Действие отменено. Повторите попытку.'};
+      const messages = {
+        resolving: bridgeText('Открываем…', 'Opening…'),
+        opening: bridgeText('Открываем…', 'Opening…'),
+        handed_off: bridgeText('Ссылка передана приложению', 'Link sent to the app'),
+        failed: bridgeText('Не удалось открыть. Повторите попытку.', 'Could not open. Try again.'),
+        cancelled: bridgeText('Действие отменено. Повторите попытку.', 'Action canceled. Try again.')
+      };
       if (status.textContent !== messages[state]) status.textContent = messages[state];
       if (busy && button.getAttribute('aria-disabled') !== 'true') {
         item.buttons.set(button, button.getAttribute('aria-disabled')); button.setAttribute('aria-disabled', 'true');
@@ -494,6 +520,38 @@ constexpr wchar_t kDesktopBridgeScript[] = LR"JS(
     attributes: true, attributeFilter: ['data-theme']
   });
   publishAppearance();
+  let rows = [];
+  const adaptLocalDates = () => {
+    document.querySelectorAll('[data-graf-local-recording-row]').forEach((element) => {
+      const row = rows.find((item) => item.id === element.dataset.grafLocalRecordingId);
+      if (!row) return;
+      if (!row.startedAt) {
+        const date = element.querySelector('.meeting-date');
+        if (date) date.textContent = bridgeText('На этом компьютере', 'On this computer');
+      }
+    });
+  };
+  document.addEventListener('htmx:afterSwap', adaptLocalDates);
+  let lastLanguageKey = '';
+  const publishLanguage = (force = false) => {
+    const locale = pageLocale();
+    if (!locale) return;
+    const rawMode = (document.querySelector('meta[name="graf-locale-mode"]')?.getAttribute('content') || '').trim().toLowerCase();
+    const mode = rawMode === 'manual' ? 'manual' : 'auto';
+    const key = locale + '|' + mode;
+    if (!force && key === lastLanguageKey) return;
+    if (send('app_language', {locale, mode})) lastLanguageKey = key;
+    adaptLocalDates();
+  };
+  new MutationObserver(() => publishLanguage(false)).observe(document.documentElement, {
+    attributes: true, attributeFilter: ['lang', 'data-locale']
+  });
+  if (document.head) {
+    new MutationObserver(() => publishLanguage(false)).observe(document.head, {
+      childList: true, subtree: true, attributes: true, attributeFilter: ['content']
+    });
+  }
+  publishLanguage(false);
   let updateAvailable = false;
   const paintUpdate = () => document.querySelectorAll('[data-graf-app-update]').forEach(button => {
     button.hidden = !updateAvailable;
@@ -526,18 +584,6 @@ constexpr wchar_t kDesktopBridgeScript[] = LR"JS(
     if (!event.detail) return;
     send('native_settings', event.detail);
   });
-  let rows = [];
-  const adaptLocalDates = () => {
-    document.querySelectorAll('[data-graf-local-recording-row]').forEach((element) => {
-      const row = rows.find((item) => item.id === element.dataset.grafLocalRecordingId);
-      if (!row) return;
-      if (!row.startedAt) {
-        const date = element.querySelector('.meeting-date');
-        if (date) date.textContent = 'На этом компьютере';
-      }
-    });
-  };
-  document.addEventListener('htmx:afterSwap', adaptLocalDates);
   window.chrome.webview.addEventListener('message', (event) => {
     const message = event.data;
     if (!message) return;
@@ -554,6 +600,8 @@ constexpr wchar_t kDesktopBridgeScript[] = LR"JS(
       // envelope needs the nonce, and before the handshake the app would drop it
       // as a message from a document it has not accepted yet.
       publishAppearance();
+      lastLanguageKey = '';
+      publishLanguage(true);
     } else if (message.command === 'export_download_ack' || message.command === 'export_download_started' ||
         message.command === 'export_download_failed') {
       acceptExportSave(message);
@@ -1859,6 +1907,50 @@ bool WebView2Host::isAllowedAppearance(std::string_view theme) noexcept {
     return theme == "light" || theme == "dark" || theme == "system";
 }
 
+bool WebView2Host::isAllowedLanguage(std::string_view locale) noexcept {
+    return AppStrings::ParseExplicitLocale(locale).has_value();
+}
+
+bool WebView2Host::isAllowedLanguageMode(std::string_view mode) noexcept {
+    return AppStrings::ParseLocaleMode(mode).has_value();
+}
+
+std::optional<WebView2Host::LanguageAnnouncement> WebView2Host::parseLanguagePayload(std::string_view payloadJson) {
+    if (payloadJson.empty() || payloadJson.size() > 512) return std::nullopt;
+    const auto fields = DesktopApiClient::jsonObjectFields(payloadJson);
+    if (!fields || fields->empty() || fields->size() > 2) return std::nullopt;
+    const auto localeIt = fields->find("locale");
+    if (localeIt == fields->end()) return std::nullopt;
+    std::string rawLocale;
+    if (!json_detail::decodeString(localeIt->second, 64, false, [&](char byte) { rawLocale += byte; })) {
+        return std::nullopt;
+    }
+    const auto parsedLocale = AppStrings::ParseExplicitLocale(rawLocale);
+    if (!parsedLocale) return std::nullopt;
+    AppLocaleMode parsedMode = AppLocaleMode::Auto;
+    if (fields->size() == 2) {
+        const auto modeIt = fields->find("mode");
+        if (modeIt == fields->end()) return std::nullopt;
+        std::string rawMode;
+        if (!json_detail::decodeString(modeIt->second, 32, false, [&](char byte) { rawMode += byte; })) {
+            return std::nullopt;
+        }
+        const auto mode = AppStrings::ParseLocaleMode(rawMode);
+        if (!mode) return std::nullopt;
+        parsedMode = *mode;
+    }
+    return LanguageAnnouncement{
+        std::string(AppStrings::LocaleTagUtf8(*parsedLocale)),
+        std::string(AppStrings::LocaleModeToken(parsedMode)),
+    };
+}
+
+void WebView2Host::republishLocalRecordings() {
+    if (runtimeState_ == WebRuntimeState::ready && nativePublishLocalRecordings_) {
+        nativePublishLocalRecordings_();
+    }
+}
+
 void WebView2Host::setNativeSettingsHandler(NativeSettingsHandler handler) {
     nativeSettingsHandler_ = std::move(handler);
     // A document that is already on screen was never handed the shim. The next
@@ -1962,23 +2054,24 @@ void WebView2Host::failProtectedLocalPublication() noexcept {
 }
 
 std::string_view WebView2Host::localRecordingStatus(const ProtectedUploadQueueValue::Item& item) noexcept {
-    if (isPreparedUnownedRecording(item)) return "Не назначена";
-    if (item.safeReason == calendarMatchRequired) return "Сохранена локально · ожидает календарного решения";
-    if (item.safeReason == calendarReplayRequired) return "Сохранена локально · ожидает подтверждения отправки";
+    if (isPreparedUnownedRecording(item)) return AppStrings::TextUtf8(StringId::LocalStatusUnowned);
+    if (item.safeReason == calendarMatchRequired) return AppStrings::TextUtf8(StringId::LocalStatusCalendarDecision);
+    if (item.safeReason == calendarReplayRequired) return AppStrings::TextUtf8(StringId::LocalStatusCalendarReplay);
     switch (item.status) {
-    case UploadQueueStatus::pending: return "Ожидает отправки";
-    case UploadQueueStatus::uploading: return "Отправляется";
+    case UploadQueueStatus::pending: return AppStrings::TextUtf8(StringId::LocalStatusPending);
+    case UploadQueueStatus::uploading: return AppStrings::TextUtf8(StringId::LocalStatusUploading);
     case UploadQueueStatus::retry: return item.safeReason == "retry_budget_exhausted"
-        ? "Автоматические повторы остановлены" : "Ожидает повторной отправки";
-    case UploadQueueStatus::needsAuth: return "Не удалось подтвердить аккаунт для отправки";
-    case UploadQueueStatus::uploaded: return "Отправлено";
-    case UploadQueueStatus::quarantined: return "Требует проверки · не отправлена";
+        ? AppStrings::TextUtf8(StringId::LocalStatusRetryStopped)
+        : AppStrings::TextUtf8(StringId::LocalStatusRetryWaiting);
+    case UploadQueueStatus::needsAuth: return AppStrings::TextUtf8(StringId::LocalStatusNeedsAuth);
+    case UploadQueueStatus::uploaded: return AppStrings::TextUtf8(StringId::LocalStatusUploaded);
+    case UploadQueueStatus::quarantined: return AppStrings::TextUtf8(StringId::LocalStatusQuarantined);
     case UploadQueueStatus::blocked: return DesktopUploadQueueService::isPermanentUploadReason(item.safeReason)
-        ? "Сервер отклонил запись без возможности повторной отправки"
-        : item.safeReason == "needs_admin" ? "Ожидает действия администратора рабочего пространства"
-        : "Отправка невозможна без исправления на этом компьютере";
+        ? AppStrings::TextUtf8(StringId::LocalStatusServerRejected)
+        : item.safeReason == "needs_admin" ? AppStrings::TextUtf8(StringId::LocalStatusNeedsAdmin)
+        : AppStrings::TextUtf8(StringId::LocalStatusBlockedLocal);
     }
-    return "Требует проверки";
+    return AppStrings::TextUtf8(StringId::LocalStatusNeedsReview);
 }
 
 CustodyString WebView2Host::protectedLocalRecordingsMessage() const {
@@ -2021,7 +2114,8 @@ CustodyString WebView2Host::protectedLocalRecordingsMessage() const {
         if (!claimable && (std::string_view(item.ownerUserId) != localAccount_.user || std::string_view(item.ownerWorkspaceId) != localAccount_.workspace)) continue;
         if (!first) append(",");
         first = false;
-        field("{\"id\":", item.localRecordingId); field(",\"title\":", "Запись");
+        field("{\"id\":", item.localRecordingId);
+        field(",\"title\":", AppStrings::TextUtf8(StringId::CommonRecording));
         field(",\"status\":", localRecordingStatus(item));
         bool playableDegraded = false;
         std::optional<std::uint64_t> durationSeconds;
@@ -2032,7 +2126,7 @@ CustodyString WebView2Host::protectedLocalRecordingsMessage() const {
             const auto startedAt = DesktopApiClient::formatUtcInstant<CustodyString>(timing.startedAtMs);
             if (!startedAt.empty()) {
                 field(",\"startedAt\":", startedAt);
-                field(",\"generatedTitlePrefix\":", "Запись ");
+                field(",\"generatedTitlePrefix\":", AppStrings::TextUtf8(StringId::CommonRecordingPrefix));
             }
             if (timing.durationMs > 0) {
                 durationSeconds = timing.durationMs / 1000;
@@ -2092,7 +2186,7 @@ void WebView2Host::applyLocalPackageTiming(WebViewLocalRecordingRow& row, std::u
     // The cabinet formats the date itself, so it receives a prefix and the
     // instant rather than a date this machine already rendered. A recording with
     // no readable start keeps the plain title instead of an empty date.
-    if (!row.startedAt.empty()) row.generatedTitlePrefix = "Запись ";
+    if (!row.startedAt.empty()) row.generatedTitlePrefix = std::string(AppStrings::TextUtf8(StringId::CommonRecordingPrefix));
     row.sessionDurationSeconds = row.durationSeconds;
     if (!row.startedAt.empty() && stoppedAtMs > startedAtMs) {
         const auto sessionMs = stoppedAtMs - startedAtMs;
@@ -2438,7 +2532,7 @@ void WebView2Host::openPaymentPopup(winrt::Microsoft::UI::Xaml::Controls::WebVie
         Grid::SetColumn(child, Grid::GetColumn(opener));
         Grid::SetRowSpan(child, Grid::GetRowSpan(opener));
         Grid::SetColumnSpan(child, Grid::GetColumnSpan(opener));
-        Automation::AutomationProperties::SetName(child, L"Оплата GRAF");
+        Automation::AutomationProperties::SetName(child, winrt::hstring(AppStrings::Text(StringId::WebPaymentPopupA11y)));
         window->panel.Children().Append(child);
         const std::weak_ptr<PaymentPopupWindow> weak = window;
         window->timer = dispatcher.CreateTimer();
@@ -2617,7 +2711,13 @@ void WebView2Host::openPaymentPopup(winrt::Microsoft::UI::Xaml::Controls::WebVie
                                     const auto url = utf8(request.Uri());
                                     if (paymentPopupChildCurrent(window->generation, window->childOrdinal, now) &&
                                         policy_.evaluate(url, false, AuthContinuation::none, payment_.live(now)).decision == RouteDecision::allow) {
-                                        if (policy_.sharesOrigin(url)) request.Headers().SetHeader(L"X-GRAF-Client", L"desktop");
+                                        if (policy_.sharesOrigin(url)) {
+                                            const auto systemLocale = winrt::hstring(
+                                                AppStrings::LocaleTag(AppStrings::DetectSystemLocale()));
+                                            request.Headers().SetHeader(L"X-GRAF-Client", L"desktop");
+                                            request.Headers().SetHeader(L"X-GRAF-Locale", systemLocale);
+                                            request.Headers().SetHeader(L"Accept-Language", systemLocale);
+                                        }
                                         return; // Preserve the browser's original request, including POST.
                                     }
                                 }
@@ -3058,8 +3158,13 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                             L"Content-Length: 0"));
                         return; // No competing POST reaches the server.
                     }
-                    if (policy_.evaluate(url).decision == RouteDecision::allow)
+                    if (policy_.evaluate(url).decision == RouteDecision::allow) {
+                        const auto systemLocale = winrt::hstring(
+                            AppStrings::LocaleTag(AppStrings::DetectSystemLocale()));
                         request.Headers().SetHeader(L"X-GRAF-Client", L"desktop");
+                        request.Headers().SetHeader(L"X-GRAF-Locale", systemLocale);
+                        request.Headers().SetHeader(L"Accept-Language", systemLocale);
+                    }
                     request.Headers().RemoveHeader(L"X-GRAF-Desktop-Navigation");
                     // Browser headers may be added after this event. Tag the
                     // own-origin Document request now; reject frames using the
@@ -3117,8 +3222,9 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                         dialog.Title(winrt::box_value(L"GRAF"));
                         const auto text = std::wstring(args.Message().c_str()).substr(0, 2048);
                         dialog.Content(winrt::box_value(text));
-                        dialog.CloseButtonText(args.Kind() == Kind::Alert ? L"Закрыть" : L"Отмена");
-                        if (args.Kind() == Kind::Confirm) dialog.PrimaryButtonText(L"Подтвердить");
+                        dialog.CloseButtonText(winrt::hstring(args.Kind() == Kind::Alert
+                            ? AppStrings::Text(StringId::CommonClose) : AppStrings::Text(StringId::CommonCancel)));
+                        if (args.Kind() == Kind::Confirm) dialog.PrimaryButtonText(winrt::hstring(AppStrings::Text(StringId::CommonConfirm)));
                         dialog.DefaultButton(ContentDialogButton::Close);
                         nativeCancelDialog_ = [dialog] { dialog.Hide(); };
                         dialog.ShowAsync().Completed([this, alive, dispatcher, args, deferral, generation](auto const& operation, auto const&) {
@@ -3475,7 +3581,7 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                         // the page is waiting for one and would otherwise report
                         // a failure fifteen seconds later.
                         const auto body = answer.empty()
-                            ? NativeSettingsBridge::failureReply("Настройку не удалось сохранить.")
+                            ? NativeSettingsBridge::failureReply(AppStrings::TextUtf8(StringId::NativeSettingsSaveRefused))
                             : answer;
                         using namespace winrt::Windows::Data::Json;
                         JsonObject reply;
@@ -3500,6 +3606,11 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                         if (!isAllowedAppearance(theme)) return;
                         logBridgeEvent("appearance " + theme);
                         if (appearanceHandler_) appearanceHandler_(theme);
+                    } else if (message->command == "app_language") {
+                        if (const auto parsed = parseLanguagePayload(message->payloadJson)) {
+                            logBridgeEvent("language " + parsed->locale + " " + parsed->mode);
+                            if (languageHandler_) languageHandler_(*parsed);
+                        }
                     } else if (message->command == "request_app_quit") {
                         if (isAllowedQuitPayload(message->payloadJson) && quitHandler_) quitHandler_();
                     } else if (message->command == "request_app_update") {
@@ -3616,6 +3727,32 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                             });
                     } catch (...) {
                         (void)reconcileAuthSessionForDocument(generation, nonce, source, {}, false);
+                    }
+                    if (authRecoveryDocument && policy_.sharesOrigin(currentUrl_)) {
+                        // Read-only locale observation on same-origin auth pages (/login, /sign-up)
+                        // without injecting any bridge or granting document capabilities.
+                        core.ExecuteScriptAsync(
+                            L"(() => {"
+                            L" const m = document.querySelector('meta[name=\"graf-locale\"]')?.getAttribute('content') || '';"
+                            L" const l = m || document.documentElement.dataset.locale || document.documentElement.lang || '';"
+                            L" const md = (document.querySelector('meta[name=\"graf-locale-mode\"]')?.getAttribute('content') || '').trim().toLowerCase();"
+                            L" return JSON.stringify({locale: l, mode: md === 'manual' ? 'manual' : 'auto'});"
+                            L"})()").Completed(
+                            [this, alive, dispatcher, core, generation](auto const& read, auto const&) {
+                                dispatcher.TryEnqueue([this, alive, core, generation, read] {
+                                    if (!alive->load() || generation != documentGeneration_ ||
+                                        runtimeState_ != WebRuntimeState::ready) return;
+                                    try {
+                                        if (utf8(core.Source()) != currentUrl_ ||
+                                            !policy_.sharesOrigin(currentUrl_)) return;
+                                        const auto payloadJson = utf8(
+                                            winrt::Windows::Data::Json::JsonValue::Parse(read.GetResults()).GetString());
+                                        if (const auto parsed = parseLanguagePayload(payloadJson); parsed && languageHandler_) {
+                                            languageHandler_(*parsed);
+                                        }
+                                    } catch (...) {}
+                                });
+                            });
                     }
                     if (publicDocument || authRecoveryDocument) return; // Own-session/auth-recovery observation grants no document capabilities.
                     nativeReplyCalendarJoin_ = [this, alive, core, generation](const CalendarJoinRequest& request, CalendarJoinResult result) {
@@ -3817,6 +3954,30 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
                                                 }
                                             });
                                         });
+                                    core.ExecuteScriptAsync(
+                                        L"(() => {"
+                                        L" const m = document.querySelector('meta[name=\"graf-locale\"]')?.getAttribute('content') || '';"
+                                        L" const l = m || document.documentElement.dataset.locale || document.documentElement.lang || '';"
+                                        L" const md = (document.querySelector('meta[name=\"graf-locale-mode\"]')?.getAttribute('content') || '').trim().toLowerCase();"
+                                        L" return JSON.stringify({locale: l, mode: md === 'manual' ? 'manual' : 'auto'});"
+                                        L"})()").Completed(
+                                        [this, alive, dispatcher, core, generation](auto const& read, auto const&) {
+                                            dispatcher.TryEnqueue([this, alive, core, generation, read] {
+                                                if (!alive->load() || generation != documentGeneration_ ||
+                                                    runtimeState_ != WebRuntimeState::ready) return;
+                                                try {
+                                                    if (utf8(core.Source()) != currentUrl_ ||
+                                                        !policy_.allowsNativeBridge(currentUrl_)) return;
+                                                    const auto payloadJson = utf8(
+                                                        winrt::Windows::Data::Json::JsonValue::Parse(read.GetResults()).GetString());
+                                                    if (const auto parsed = parseLanguagePayload(payloadJson); parsed && languageHandler_) {
+                                                        languageHandler_(*parsed);
+                                                    }
+                                                } catch (...) {
+                                                    // Unreadable locale metadata leaves the active locale unchanged.
+                                                }
+                                            });
+                                        });
                                     // The cabinet's deletion gate reads this version
                                     // at click time, so it is installed with the
                                     // page. It is installed only when something
@@ -3973,9 +4134,10 @@ void WebView2Host::attach(winrt::Microsoft::UI::Xaml::Controls::WebView2 control
             }
             const auto userData = webViewUserDataFolder();
             if (userData.empty()) { fail("profile", E_ACCESSDENIED); return; }
+            winrt::Microsoft::Web::WebView2::Core::CoreWebView2EnvironmentOptions options;
+            options.Language(winrt::hstring(AppStrings::EffectiveLocaleTag()));
             auto environment = winrt::Microsoft::Web::WebView2::Core::CoreWebView2Environment::CreateWithOptionsAsync(
-                winrt::hstring{}, winrt::hstring(userData.wstring()),
-                winrt::Microsoft::Web::WebView2::Core::CoreWebView2EnvironmentOptions{});
+                winrt::hstring{}, winrt::hstring(userData.wstring()), options);
             environment.Completed([this, alive, dispatcher, ensureControl](auto const& operation, auto const&) {
                 dispatcher.TryEnqueue([this, alive, ensureControl, operation] {
                     if (!alive->load()) return;

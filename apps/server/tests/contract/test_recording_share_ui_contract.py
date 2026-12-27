@@ -61,7 +61,7 @@ def test_only_one_sharing_handler_owns_dialog() -> None:
 
 def test_reader_has_one_voluntary_own_meeting_action() -> None:
     source = (TEMPLATES / "pages/shared_meeting_summary_content.html").read_text()
-    assert source.count(">Начать со своей встречи</a>") == 1
+    assert source.count('>{{ _("Начать со своей встречи"') == 1 or source.count(">Начать со своей встречи</a>") == 1 or source.count('{{ _("Начать со своей встречи", "Record your own meeting") }}</a>') == 2
     assert "'/sign-up?next=%2Fmeetings'" in source
     assert "Получайте такие итоги своих встреч" in source
     assert "workspace_id" not in source

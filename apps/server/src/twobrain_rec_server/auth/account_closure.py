@@ -23,6 +23,7 @@ from twobrain_rec_server.db.models import (
     WorkspaceMembership,
     WorkspaceSubscription,
 )
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.product_analytics.acquisition import delete_account_acquisition_attribute
 from twobrain_rec_server.product_analytics.milestones import delete_account_activation_decisions
 
@@ -83,7 +84,10 @@ async def account_close_content_workspace_ids(
         raise ProblemDetail(
             status=409,
             code="account_close_transfer_required",
-            title="Перед закрытием передайте другие пространства",
+            title=t(
+                "Перед закрытием передайте другие пространства",
+                "Transfer your other workspaces before closing your account",
+            ),
         )
     other_active_member = await db.scalar(
         select(WorkspaceMembership.workspace_id)
@@ -99,7 +103,10 @@ async def account_close_content_workspace_ids(
         raise ProblemDetail(
             status=409,
             code="account_close_transfer_required",
-            title="Перед закрытием передайте пространство участникам",
+            title=t(
+                "Перед закрытием передайте пространство участникам",
+                "Transfer workspace ownership to another member before closing your account",
+            ),
         )
     return content_workspace_ids
 
@@ -131,7 +138,7 @@ async def ensure_account_membership_activation_allowed(
         raise ProblemDetail(
             status=409,
             code="account_close_finalizing",
-            title="Закрытие аккаунта уже началось",
+            title=t("Закрытие аккаунта уже началось", "Account closure is already in progress"),
         )
     identity = await db.scalar(
         select(UserIdentity).where(UserIdentity.id == user_id).with_for_update()
@@ -140,7 +147,7 @@ async def ensure_account_membership_activation_allowed(
         raise ProblemDetail(
             status=409,
             code="account_membership_activation_unavailable",
-            title="Этот профиль больше нельзя активировать",
+            title=t("Этот профиль больше нельзя активировать", "This account can no longer be activated"),
         )
 
 
@@ -152,7 +159,10 @@ def _frozen_content_workspace_ids(request: AccountClosureRequest) -> tuple[UUID,
         raise ProblemDetail(
             status=409,
             code="account_close_scope_invalid",
-            title="Не удалось подтвердить состав закрываемых пространств",
+            title=t(
+                "Не удалось подтвердить состав закрываемых пространств",
+                "Could not verify the workspaces included in account closure",
+            ),
         )
     try:
         workspace_ids = tuple(sorted({UUID(value) for value in raw_ids}, key=str))
@@ -162,7 +172,10 @@ def _frozen_content_workspace_ids(request: AccountClosureRequest) -> tuple[UUID,
         raise ProblemDetail(
             status=409,
             code="account_close_scope_invalid",
-            title="Не удалось подтвердить состав закрываемых пространств",
+            title=t(
+                "Не удалось подтвердить состав закрываемых пространств",
+                "Could not verify the workspaces included in account closure",
+            ),
         )
     return workspace_ids
 
@@ -182,14 +195,18 @@ async def begin_account_close_finalization(
     )
     if request is None:
         raise ProblemDetail(
-            status=404, code="account_close_not_found", title="Запрос закрытия не найден"
+            status=404,
+            code="account_close_not_found",
+            title=t("Запрос закрытия не найден", "Account closure request not found"),
         )
     now_utc = _utc(now)
     if request.state in {"canceled", "completed"}:
         return close_view(request, now=now_utc), ()
     if now_utc < _utc(request.finalize_at):
         raise ProblemDetail(
-            status=409, code="account_close_cooling_active", title="Период отмены еще не завершен"
+            status=409,
+            code="account_close_cooling_active",
+            title=t("Период отмены еще не завершен", "Cancellation window is still active"),
         )
     content_workspace_ids = _frozen_content_workspace_ids(request)
     if not content_workspace_ids:
@@ -203,7 +220,7 @@ async def begin_account_close_finalization(
         raise ProblemDetail(
             status=409,
             code="account_close_identity_missing",
-            title="Не удалось подтвердить закрываемый профиль",
+            title=t("Не удалось подтвердить закрываемый профиль", "Could not verify the account being closed"),
         )
     identity.status = "closed"
     await db.execute(delete(StorageNotificationState).where(
@@ -259,7 +276,7 @@ async def _owner_workspace(
         raise ProblemDetail(
             status=403,
             code="account_close_owner_required",
-            title="Только владелец может закрыть аккаунт",
+            title=t("Только владелец может закрыть аккаунт", "Only the owner can close this account"),
         )
     active_members = await db.scalar(
         select(func.count())
@@ -273,7 +290,10 @@ async def _owner_workspace(
         raise ProblemDetail(
             status=409,
             code="account_close_transfer_required",
-            title="Перед закрытием передайте пространство участникам",
+            title=t(
+                "Перед закрытием передайте пространство участникам",
+                "Transfer workspace ownership to another member before closing your account",
+            ),
         )
     return workspace
 
@@ -366,12 +386,14 @@ async def cancel_account_close(
         raise ProblemDetail(
             status=404,
             code="account_close_not_scheduled",
-            title="Закрытие аккаунта не запланировано",
+            title=t("Закрытие аккаунта не запланировано", "Account closure is not scheduled"),
         )
     now_utc = _utc(now)
     if now_utc >= _utc(request.finalize_at):
         raise ProblemDetail(
-            status=409, code="account_close_cooling_expired", title="Период отмены уже завершен"
+            status=409,
+            code="account_close_cooling_expired",
+            title=t("Период отмены уже завершен", "Cancellation window has already ended"),
         )
     request.state = "canceled"
     request.canceled_at = now_utc

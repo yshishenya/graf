@@ -446,6 +446,7 @@ async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
         "0117_storage_cancel_history",
         "0118_drop_github_support_legacy",
         "0119_viral_summary_sharing",
+        "0120_bilingual_language_support",
     )
     if not installed:
         scripts = ScriptDirectory(str(Path(schema.__file__).resolve().parent.parent))
@@ -467,7 +468,8 @@ async def _restrict_fair_use_history(connection: asyncpg.Connection) -> None:
                                                '0116_retention_scan_maintenance',
                                                '0117_storage_cancel_history',
                                                '0118_drop_github_support_legacy',
-                                               '0119_viral_summary_sharing'))
+                                               '0119_viral_summary_sharing',
+                                               '0120_bilingual_language_support'))
         """)
         if installed or partial:
             raise RuntimeError("fair-use history schema is incomplete")
@@ -591,6 +593,7 @@ async def _verify_storage_cancel_history(connection: asyncpg.Connection) -> None
             schema.revision,
             "0118_drop_github_support_legacy",
             "0119_viral_summary_sharing",
+            "0120_bilingual_language_support",
         ):
             raise RuntimeError("storage cancel history guard is missing")
         return  # Bootstrap also runs before 0117 is installed.

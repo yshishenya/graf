@@ -3,57 +3,57 @@
 <main id="cabinet-main" class="cabinet-main" tabindex="-1">
   <div class="cabinet-workspace settings-page">
     <div class="settings-page__content">
-    {{ ui.settings_header("Пространства") }}
+    {{ ui.settings_header(_("Пространства", "Workspaces")) }}
     {% if workspace_switch_result %}<p class="settings-status" role="status" aria-live="polite">{{ workspace_switch_result }}</p>{% endif %}
     <section class="settings-section" id="active-workspace" aria-labelledby="active-workspace-title">
       <div class="settings-section__heading">
         <div>
-          <h2 id="active-workspace-title">Доступные пространства</h2>
-          <p class="muted">Переключение между личным кабинетом и рабочими пространствами команд.</p>
+          <h2 id="active-workspace-title">{{ _("Доступные пространства", "Available workspaces") }}</h2>
+          <p class="muted">{{ _("Переключение между личным кабинетом и рабочими пространствами команд.", "Switch between your personal workspace and team workspaces.") }}</p>
         </div>
       </div>
       {% if workspace_spaces %}
-      <ul class="settings-list" aria-label="Доступные пространства">
+      <ul class="settings-list" aria-label="{{ _('Доступные пространства', 'Available workspaces') }}">
         {% for space in workspace_spaces %}
         <li class="settings-list-item"{% if space.active %} aria-current="true"{% endif %}>
-          <div class="settings-list-item__content"><span class="settings-list-item__title">{{ space.name }}</span><span class="settings-list-item__desc">{{ "Личное" if space.kind == "personal" else "Рабочее пространство" }} · {{ space.role_label }}</span></div>
+          <div class="settings-list-item__content"><span class="settings-list-item__title">{{ space.name }}</span><span class="settings-list-item__desc">{{ _("Личное", "Personal") if space.kind == "personal" else _("Рабочее пространство", "Team workspace") }} · {{ space.role_label }}</span></div>
           {% if space.active %}
-          <span class="settings-status-badge">Текущее</span>
+          <span class="settings-status-badge">{{ _("Текущее", "Current") }}</span>
           {% elif workspace_switch_available %}
           <form action="{{ workspace_switch_action_base_path }}/{{ space.id }}/activate?return_to_settings=true" method="post">
             {{ sections.csrf_field(csrf_token) }}
-            <button class="button quiet" type="submit" aria-label="Выбрать {{ space.name }}">Выбрать</button>
+            <button class="button quiet" type="submit" aria-label="{{ _('Выбрать {name}', 'Switch to {name}', name=space.name) }}">{{ _("Выбрать", "Switch") }}</button>
           </form>
           {% endif %}
         </li>
         {% endfor %}
       </ul>
       {% else %}
-      <p class="settings-empty-state" role="status">Активные пространства пока недоступны.</p>
+      <p class="settings-empty-state" role="status">{{ _("Активные пространства пока недоступны.", "No active workspaces available yet.") }}</p>
       {% endif %}
     </section>
 
     <section class="settings-section" id="workspace-join-offers" aria-labelledby="workspace-join-offers-title">
       <div class="settings-section__heading">
         <div>
-          <h2 id="workspace-join-offers-title">Приглашения</h2>
-          <p class="muted">Новые предложения присоединиться к командам в GRAF.</p>
+          <h2 id="workspace-join-offers-title">{{ _("Приглашения", "Invitations") }}</h2>
+          <p class="muted">{{ _("Новые предложения присоединиться к командам в GRAF.", "Pending invitations to join teams in GRAF.") }}</p>
         </div>
       </div>
       {% if workspace_offer_result %}<p class="settings-status" role="status" aria-live="polite">{{ workspace_offer_result }}</p>{% endif %}
       {% if workspace_join_offers %}
-      <ul class="settings-list" aria-label="Доступные приглашения">
+      <ul class="settings-list" aria-label="{{ _('Доступные приглашения', 'Available invitations') }}">
         {% for offer in workspace_join_offers %}
-        <li class="settings-list-item"><div class="settings-list-item__content"><span class="settings-list-item__title">{{ offer.workspace_name }}</span><span class="settings-list-item__desc">Роль: {{ offer.invited_role_label }}</span></div>
+        <li class="settings-list-item"><div class="settings-list-item__content"><span class="settings-list-item__title">{{ offer.workspace_name }}</span><span class="settings-list-item__desc">{{ _("Роль:", "Role:") }} {{ offer.invited_role_label }}</span></div>
           <div class="settings-actions settings-list-item__actions">
-            <form action="{{ workspace_offer_action_base_path }}/{{ offer.id }}/accept?return_to_settings=true" method="post">{{ sections.csrf_field(csrf_token) }}<button class="button quiet" type="submit" aria-label="Присоединиться к {{ offer.workspace_name }}">Присоединиться</button></form>
-            <form action="{{ workspace_offer_action_base_path }}/{{ offer.id }}/reject?return_to_settings=true" method="post">{{ sections.csrf_field(csrf_token) }}<button class="button quiet" type="submit" aria-label="Отклонить приглашение в {{ offer.workspace_name }}">Отклонить</button></form>
+            <form action="{{ workspace_offer_action_base_path }}/{{ offer.id }}/accept?return_to_settings=true" method="post">{{ sections.csrf_field(csrf_token) }}<button class="button quiet" type="submit" aria-label="{{ _('Присоединиться к {name}', 'Join {name}', name=offer.workspace_name) }}">{{ _("Присоединиться", "Join") }}</button></form>
+            <form action="{{ workspace_offer_action_base_path }}/{{ offer.id }}/reject?return_to_settings=true" method="post">{{ sections.csrf_field(csrf_token) }}<button class="button quiet" type="submit" aria-label="{{ _('Отклонить приглашение в {name}', 'Decline invitation to {name}', name=offer.workspace_name) }}">{{ _("Отклонить", "Decline") }}</button></form>
           </div>
         </li>
         {% endfor %}
       </ul>
       {% else %}
-      <p class="settings-empty-state" role="status">Новых приглашений нет.</p>
+      <p class="settings-empty-state" role="status">{{ _("Новых приглашений нет.", "No pending invitations.") }}</p>
       {% endif %}
     </section>
     </div>

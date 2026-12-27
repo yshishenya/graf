@@ -1,5 +1,6 @@
 // Storage packages use server-rendered prices; this only previews the selected option.
 (() => {
+  const tr = (key, fallback, vars) => (window.grafT ? window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
   const setup = () => {
     document.querySelectorAll('[data-storage-packages]').forEach(root => {
       if (root.dataset.ready) return;
@@ -9,7 +10,7 @@
       const buttons = root.querySelectorAll('[data-package-step]');
       const render = () => {
         if (output) {
-          output.textContent = select.selectedOptions[0]?.dataset.summary || 'Цена временно недоступна.';
+          output.textContent = select.selectedOptions[0]?.dataset.summary || tr('billing.price_unavailable', 'Цена временно недоступна.');
           output.hidden = false;
         }
         buttons.forEach(button => {

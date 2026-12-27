@@ -16,6 +16,7 @@ from twobrain_rec_server.db.models import (
     ProcessingResult,
 )
 from twobrain_rec_server.domain.speaker_turns import legacy_speaker_name_key
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.processing.fences import (
     lock_meeting_fence,
     meeting_is_deleted_or_deleting,
@@ -46,11 +47,11 @@ def normalize_speaker_name(value: str) -> str:
     name = value.strip()
     if len(name) > 80 or any(unicodedata.category(char) in {"Cc", "Cf"} for char in name):
         raise ProblemDetail(
-            status=422, code="speaker_name_invalid", title="Некорректное имя спикера"
+            status=422, code="speaker_name_invalid", title=t("Некорректное имя спикера", "Invalid speaker name")
         )
     if "<" in name or ">" in name:
         raise ProblemDetail(
-            status=422, code="speaker_name_invalid", title="Некорректное имя спикера"
+            status=422, code="speaker_name_invalid", title=t("Некорректное имя спикера", "Invalid speaker name")
         )
     return name
 
@@ -76,10 +77,10 @@ async def save_speaker_name(
         raise ProblemDetail(
             status=409,
             code="meeting_deleting",
-            title="Встреча удаляется",
+            title=t("Встреча удаляется", "Meeting is being deleted"),
         )
     if speaker_key not in known_speaker_keys:
-        raise ProblemDetail(status=404, code="speaker_not_found", title="Спикер не найден")
+        raise ProblemDetail(status=404, code="speaker_not_found", title=t("Спикер не найден", "Speaker not found"))
     name = normalize_speaker_name(display_name)
     row = await db.scalar(
         select(MeetingSpeakerName).where(

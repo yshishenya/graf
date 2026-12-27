@@ -32,6 +32,7 @@ from twobrain_rec_server.db.tenant_context import (
     TenantDatabaseContext,
     apply_tenant_context,
 )
+from twobrain_rec_server.i18n import t
 from twobrain_rec_server.processing.fences import (
     lock_meeting_fence,
 )
@@ -344,6 +345,6 @@ async def update_comment_grant_permissions(
     )
     await db.commit()
     return JSONResponse(
-        grant_view(grant, display_name="Участник").model_dump(mode="json"),
+        grant_view(grant, display_name=t("Участник", "Participant")).model_dump(mode="json"),
         headers={"Cache-Control": "no-store"},
     )

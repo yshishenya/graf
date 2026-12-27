@@ -43,7 +43,9 @@ from twobrain_rec_server.db.tenant_context import (
     SharedWithMeLookupContext,
     apply_tenant_context,
 )
+from twobrain_rec_server.domain.languages import current_ui_lang
 from twobrain_rec_server.domain.statuses import DeletionState
+from twobrain_rec_server.i18n import t
 
 
 def _is_pg(db: AsyncSession) -> bool:
@@ -119,13 +121,16 @@ def is_bot_or_system_email(email: str) -> bool:
     return any(pattern.search(email) for pattern in _BOT_ADDRESS_PATTERNS)
 
 
-def format_duration_ru(seconds: int | None) -> str:
+def format_duration_ru(seconds: int | None, *, locale: str | None = None) -> str:
     total = max(0, int(seconds or 0))
     minutes = max(1, round(total / 60)) if total > 0 else 0
+    is_en = (locale or "").lower().startswith("en") if locale is not None else current_ui_lang() == "en"
     if minutes >= 60:
         hours, rem = divmod(minutes, 60)
+        if is_en:
+            return f"{hours} h {rem} min" if rem else f"{hours} h"
         return f"{hours} ч {rem} мин" if rem else f"{hours} ч"
-    return f"{minutes} мин"
+    return f"{minutes} min" if is_en else f"{minutes} мин"
 
 
 def extract_summary_teaser(projection: dict | None) -> dict[str, object]:
@@ -769,7 +774,7 @@ async def coordinate_autosend_dedup(
         return False
 
     names = await resolve_user_display_names(db, [winner.owner_user_id])
-    winner_name = names.get(winner.owner_user_id) or "коллега"
+    winner_name = names.get(winner.owner_user_id) or t("коллега", "a colleague")
     batch.state = "cancelled"
     batch.failure_code = "deduplicated_by_colleague"
     batch.cancelled_at = datetime.now(UTC)
@@ -866,7 +871,7 @@ async def preload_viewer_own_meetings_for_parallel_match(
                 {
                     "meeting_id": m.id,
                     "workspace_id": m.workspace_id,
-                    "title": m.title or "Моя запись",
+                    "title": m.title or t("Моя запись", "My recording"),
                     "duration_seconds": int(m.duration_seconds or 0),
                     "started_at": m.started_at,
                     "ended_at": m_end,
@@ -1056,7 +1061,11 @@ async def find_shared_parallel_meetings_for_owner_meeting(
         ).all()
         results: list[dict[str, object]] = []
         for r in rows:
-            scope_label = "полная запись" if r[3] == "full_meeting" else "только итоги"
+            scope_label = (
+                t("полная запись", "full recording")
+                if r[3] == "full_meeting"
+                else t("только итоги", "AI Notes only")
+            )
             results.append(
                 {
                     "grant_id": str(r[0]),
@@ -1067,7 +1076,7 @@ async def find_shared_parallel_meetings_for_owner_meeting(
                     "scope_label": scope_label,
                     "duration_seconds": int(r[4] or 0),
                     "duration_label": format_duration_ru(int(r[4] or 0)),
-                    "sender_name": str(r[5] or "Коллега"),
+                    "sender_name": str(r[5] or t("Коллега", "Colleague")),
                     "match_reason": str(r[6]),
                 }
             )

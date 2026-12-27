@@ -1,21 +1,25 @@
 {% import "cabinet/auth/_providers.html" as providers_ui %}
 <main class="auth-page">
-  <section class="auth-panel" aria-label="{% if invitation_flow %}Вход по приглашению{% else %}Вход в кабинет{% endif %}">
+  <section class="auth-panel" aria-label="{% if invitation_flow %}{{ _('Вход по приглашению', 'Invitation sign in') }}{% else %}{{ _('Вход в кабинет', 'Sign in to GRAF') }}{% endif %}">
     <div class="auth-brand-lockup">
       <picture class="brand-wordmark brand-wordmark--auth">
         <img class="brand-wordmark__image" src="{{ cabinet_static_url }}/graf-wordmark-dark.png" srcset="{{ cabinet_static_url }}/graf-wordmark-dark@2x.png 2x" alt="GRAF">
       </picture>
+      <form class="auth-locale-switch" method="post" action="/locale" aria-label="{{ _('Язык интерфейса', 'Interface language') }}">
+        <input type="hidden" name="return_to" value="{{ login_href or '/login' }}">
+        <button class="mini-link" type="submit" name="locale" value="{{ 'ru-RU' if current_lang() == 'en' else 'en-US' }}">{{ 'Русский' if current_lang() == 'en' else 'English' }}</button>
+      </form>
     </div>
     <div>
       {% if recovery_mode %}
-      <h1>Восстановить доступ</h1>
-      <div class="auth-subtitle">Вход по email остановлен, чтобы защитить данные ваших аккаунтов.</div>
+      <h1>{{ _("Восстановить доступ", "Recover access") }}</h1>
+      <div class="auth-subtitle">{{ _("Вход по email остановлен, чтобы защитить данные ваших аккаунтов.", "Email sign-in is paused to protect your account data.") }}</div>
       {% elif invitation_flow %}
-      <h1>Откройте итоги встречи</h1>
-      <div class="auth-subtitle">Введите email, на который пришло приглашение. Если аккаунта GRAF еще нет, он создастся автоматически.</div>
+      <h1>{{ _("Откройте итоги встречи", "Open meeting AI Notes") }}</h1>
+      <div class="auth-subtitle">{{ _("Введите email, на который пришло приглашение. Если аккаунта GRAF еще нет, он создастся автоматически.", "Enter the email where you received the invitation. If you don't have a GRAF account yet, we'll create one automatically.") }}</div>
       {% else %}
-      <h1>Войти в кабинет</h1>
-      <div class="auth-subtitle">Введите email и получите одноразовый код. Если аккаунта GRAF еще нет, он создастся автоматически.</div>
+      <h1>{{ _("Войти в кабинет", "Sign in to GRAF") }}</h1>
+      <div class="auth-subtitle">{{ _("Введите email и получите одноразовый код. Если аккаунта GRAF еще нет, он создастся автоматически.", "Enter your email to get a one-time code. If you don't have a GRAF account yet, we'll create one automatically.") }}</div>
       {% endif %}
     </div>
     {% if error_message %}
@@ -26,46 +30,46 @@
     {% endif %}
     {% if not workspace_configured or active_providers %}
     <div class="auth-methods">
-      <div class="auth-method-title">Способ входа</div>
+      <div class="auth-method-title">{{ _("Способ входа", "Sign-in method") }}</div>
       {% if not workspace_configured %}
-      <div class="truth-copy">Вход временно недоступен. Попробуйте позже.</div>
+      <div class="truth-copy">{{ _("Вход временно недоступен. Попробуйте позже.", "Sign-in is temporarily unavailable. Please try again later.") }}</div>
       {% else %}
       {{ providers_ui.active_list(active_providers, "auth-provider-grid--recovery" if recovery_mode else "") }}
       {{ providers_ui.planned_list(planned_providers) }}
       {% endif %}
     </div>
     {% elif recovery_mode %}
-    <p><a class="mini-link" href="{{ login_href or '/login' }}">Вернуться на экран обычного входа</a></p>
+    <p><a class="mini-link" href="{{ login_href or '/login' }}">{{ _("Вернуться на экран обычного входа", "Back to regular sign-in") }}</a></p>
     {% endif %}
     {% if not recovery_mode %}
     {% if workspace_configured and active_providers %}
-    <div class="auth-divider">или</div>
+    <div class="auth-divider">{{ _("или", "or") }}</div>
     {% endif %}
     <form class="auth-form" action="/login/email/start" method="post">
       <label>
-        {% if invitation_flow %}Почта из приглашения{% else %}Рабочая почта{% endif %}
-        <input name="email" type="email" value="{{ email_value }}" placeholder="name@company.ru" autocomplete="email" required>
+        {% if invitation_flow %}{{ _("Почта из приглашения", "Invited email") }}{% else %}{{ _("Рабочая почта", "Work email") }}{% endif %}
+        <input name="email" type="email" value="{{ email_value }}" placeholder="{{ 'name@company.com' if current_lang() == 'en' else 'name@company.ru' }}" autocomplete="email" required>
       </label>
       <input type="hidden" name="next" value="{{ next_path }}">
-      <button class="primary" type="submit">{% if invitation_flow %}Войти и открыть итоги{% else %}Войти{% endif %}</button>
+      <button class="primary" type="submit">{% if invitation_flow %}{{ _("Войти и открыть итоги", "Sign in and open AI Notes") }}{% else %}{{ _("Войти", "Sign in") }}{% endif %}</button>
     </form>
     {% endif %}
     {% if not recovery_mode %}
     <div class="auth-secondary">
       {% if invitation_flow %}
-      <div class="auth-signup">Новый аккаунт создастся автоматически после подтверждения email.</div>
+      <div class="auth-signup">{{ _("Новый аккаунт создастся автоматически после подтверждения email.", "A new account will be created automatically after verifying your email.") }}</div>
       {% else %}
       <div class="auth-signup">{{ login_methods_sentence }}</div>
       {% endif %}
     </div>
     {% endif %}
-    {% if billing_return_path %}<p><a class="mini-link" href="{{ billing_return_path }}">Вернуться к оплате</a></p>{% endif %}
+    {% if billing_return_path %}<p><a class="mini-link" href="{{ billing_return_path }}">{{ _("Вернуться к оплате", "Back to billing") }}</a></p>{% endif %}
   </section>
   {% if not embedded %}
-  <aside class="auth-download auth-download--browser" aria-label="Приложение GRAF">
-    <span>Записывайте встречи в приложении GRAF.</span>
-    <a href="/download">Скачать приложение GRAF</a>
+  <aside class="auth-download auth-download--browser" aria-label="{{ _('Приложение GRAF', 'GRAF app') }}">
+    <span>{{ _("Записывайте встречи в приложении GRAF.", "Record meetings in the GRAF desktop app.") }}</span>
+    <a href="/download">{{ _("Скачать приложение GRAF", "Download GRAF app") }}</a>
   </aside>
   {% endif %}
-  <p class="auth-legal">Перед входом ознакомьтесь с <a class="mini-link" href="/terms">Условиями использования</a> и <a class="mini-link" href="/privacy">Политикой обработки персональных данных</a>. Аудио и расшифровки доступны только после успешного входа.</p>
+  <p class="auth-legal">{% if current_lang() == 'en' %}Before signing in, review our <a class="mini-link" href="/terms">Terms of Service</a> and <a class="mini-link" href="/privacy">Privacy Policy</a>. Audio and transcripts are only accessible after signing in.{% else %}Перед входом ознакомьтесь с <a class="mini-link" href="/terms">Условиями использования</a> и <a class="mini-link" href="/privacy">Политикой обработки персональных данных</a>. Аудио и расшифровки доступны только после успешного входа.{% endif %}</p>
 </main>

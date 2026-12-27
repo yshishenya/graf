@@ -423,7 +423,7 @@ void testSelectedLocalRemovalSourceWiring() {
     // Source wiring only: an installed Click/dialog/focus test remains required.
     const auto app = source("AppMain.cpp");
     const auto panel = section(app, "    void refreshSelectedRecording()", "    bool calendarAuthCurrent(");
-    assert(panel.find("styledButton(L\"Удалить локальную копию…\")") != std::string::npos);
+    assert(panel.find("styledButton(tr(StringId::SelectedRecordingDeleteLocalButton))") != std::string::npos);
     assert(panel.find("selectedLocalRemovalButton_.Click(") != std::string::npos);
     assert(panel.find("removeSelectedLocalCopy(target, revision, localId)") != std::string::npos);
     assert(panel.find("selectedLocalRemovalButton_.IsEnabled(") != std::string::npos);
@@ -589,11 +589,11 @@ void testCloseSourceWiring() {
     expectBefore(confirmedSend, "localRecordingActionAllowed(\"send\", request.id)", "requestProtectedManualSend(");
     expectBefore(confirmedSend, "!current.complete || current.value != snapshot", "PendingLocalAction pending{request, epoch, 0}");
     assert(confirmedSend.find("requestProtectedManualSend(current.value, request.id, epoch, claim)") != std::string::npos &&
-        confirmedSend.find("Сохраняем запрос отправки") != std::string::npos);
+        confirmedSend.find("StringId::LocalSendSavingRequest") != std::string::npos);
     const auto claimAction = sendAction.substr(sendAction.find("                if (claim)"));
-    expectBefore(claimAction, "confirmLocalAction(L\"Назначить и отправить запись?\"", "std::move(send)");
+    expectBefore(claimAction, "confirmLocalAction(trH(StringId::LocalClaimDialogTitle)", "std::move(send)");
     assert(claimAction.find("} else send();") != std::string::npos);
-    assert(confirmation.find("dialog.CloseButtonText(L\"Отмена\")") != std::string::npos &&
+    assert(confirmation.find("dialog.CloseButtonText(trH(StringId::CommonCancel))") != std::string::npos &&
         confirmation.find("dialog.DefaultButton(ContentDialogButton::Close)") != std::string::npos);
     const auto sendPoll = section(app, "    void pollLocalRecordingSend()", "    void handleDeletionSelection(");
     expectBefore(sendPoll, "playbackDocumentCurrent(", "protectedManualSendTicket(");
@@ -601,7 +601,7 @@ void testCloseSourceWiring() {
     const auto staleSend = section(sendPoll, "if (!request || !playbackDocumentCurrent(", "        const auto ticket =");
     expectBefore(staleSend, "localActionNotice_ ==", "localActionNotice_.clear()");
     expectBefore(staleSend, "localActionNotice_.clear()", "pendingManualSend_.reset()");
-    assert(staleSend.find("Сохраняем запрос отправки… Запись остается на этом компьютере.") != std::string::npos);
+    assert(staleSend.find("StringId::LocalSendSavingRequest") != std::string::npos);
     for (const auto signature : {"    [[nodiscard]] std::optional<QueueMutationTicket> requestProtectedManualSend(",
                                 "    [[nodiscard]] std::optional<QueueMutationTicket> requestProtectedDeletionSelection("}) {
         const auto start = capture.find(signature);
@@ -622,8 +622,8 @@ void testCloseSourceWiring() {
     expectBefore(removalPoll, "takeProtectedDeletionCompletion(", "pendingLocalRemoval_.reset()");
     expectBefore(removalPoll, "pendingLocalRemoval_.reset()", "if (current) localActionNotice_");
     expectBefore(removalPoll, "result->unknown", "!result->saved");
-    expectBefore(removalPoll, "!result->saved", "Намерение сохранено");
-    expectBefore(removalPoll, "result->accepted == 1", "Локальная копия больше не хранится");
+    expectBefore(removalPoll, "!result->saved", "StringId::LocalDeletePending");
+    expectBefore(removalPoll, "result->accepted == 1", "StringId::LocalDeleteCompleted");
     assert(removalPoll.find("if (!current) return") == std::string::npos);
     assert(removalPoll.find("localActionNotice_.clear()") != std::string::npos);
     assert(app.find("std::is_nothrow_move_constructible_v<PendingLocalAction>") != std::string::npos);
@@ -715,10 +715,10 @@ void testTrayActionWiring() {
     assert(append.find("MSAA_MENU_SIG") != std::string::npos);
     assert(append.find("accessibility.pszWText = item->text.data()") != std::string::npos);
     expectBefore(append, "menuItems.push_back", "AppendMenuW("); // Allocation must precede submenu attachment.
-    assert(tray.find("L\"Начать запись\", kStartCommand") != std::string::npos);
-    assert(tray.find("L\"Настройки\", kSettingsCommand") != std::string::npos);
-    assert(tray.find("L\"Перейти к уведомлению\", kFocusNotificationCommand") != std::string::npos);
-    assert(tray.find("L\"История уведомлений\"") != std::string::npos);
+    assert(tray.find("StringId::CommonStartRecording)), kStartCommand") != std::string::npos);
+    assert(tray.find("StringId::CommonSettings)), kSettingsCommand") != std::string::npos);
+    assert(tray.find("StringId::TrayFocusNotification)), kFocusNotificationCommand") != std::string::npos);
+    assert(tray.find("StringId::TrayNotificationHistory") != std::string::npos);
     assert(tray.find("history.size() > 50") != std::string::npos);
     assert(tray.find("if (self->actions.start) handler = self->startHandler") != std::string::npos);
     assert(tray.find("if (self->actions.settings) handler = self->settingsHandler") != std::string::npos);
@@ -859,7 +859,7 @@ void testCalendarJoinOwnerSourceWiring() {
     assert(dialog.find("calendarJoin_.confirmRetry(ticket") != std::string::npos);
     assert(dialog.find("calendarFlight_->hideRequested") != std::string::npos);
     assert(dialog.find("calendarCalling_") != std::string::npos);
-    assert(dialog.find("Повторить подключение") != std::string::npos);
+    assert(dialog.find("StringId::CalendarDialogRetryPrimary") != std::string::npos);
     assert(dialog.find("calendarFlight_->retryOffered = true") != std::string::npos);
     const auto retry = section(poll, "                        if (calendarFlight_->retryDialog)",
         "                        } else if (applicable && calendarCurrent())");

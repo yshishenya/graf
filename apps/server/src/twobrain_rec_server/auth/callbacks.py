@@ -55,6 +55,7 @@ from twobrain_rec_server.db.tenant_context import (
     WorkspaceAuthContext,
     apply_tenant_context,
 )
+from twobrain_rec_server.domain.languages import current_ui_locale, current_ui_locale_mode
 
 
 @dataclass(frozen=True)
@@ -255,6 +256,8 @@ async def _create_scoped_user(
                 organization_id=organization_id,
                 external_subject=provider_subject,
                 display_name=profile.get("display_name"),
+                locale=current_ui_locale(),
+                locale_mode=current_ui_locale_mode(),
             )
             db.add(user)
             await db.flush()

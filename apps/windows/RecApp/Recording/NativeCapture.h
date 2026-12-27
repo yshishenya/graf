@@ -24,6 +24,7 @@
 #include "../Upload/DesktopUploadRecoveryScheduler.h"
 #include "../Upload/DesktopHttpTransport.h"
 #include "../Storage/Sha256.h"
+#include "../Support/AppStrings.h"
 #include "../Web/WebView2Host.h"
 #include "V5LocalRecordingWriter.h"
 #include "ProtectedLocalRecordingPlayback.h"
@@ -116,7 +117,7 @@ inline std::wstring deviceDisplayName(const std::string& name) {
     auto value = std::wstring(winrt::to_hstring(name).c_str());
     value.erase(std::remove_if(value.begin(), value.end(), [](wchar_t c) { return c < 32 || c == 127; }), value.end());
     if (value.size() > 96) value.resize(96);
-    return value.empty() ? L"Устройство Windows" : value;
+    return value.empty() ? std::wstring(AppStrings::Text(StringId::CaptureDefaultDeviceName)) : value;
 }
 
 inline float rmsLevel(const std::vector<float>& samples) noexcept {
@@ -982,9 +983,9 @@ public:
     [[nodiscard]] graf::windows::TransitionResult resume() { return controller_->resume(); }
     [[nodiscard]] bool privacyPending() const noexcept { return controller_->privacyPending(); }
     [[nodiscard]] std::wstring privacyActionSummary() const {
-        if (controller_->privacyPending()) return L"Сохраняем изменение записи микрофона…";
+        if (controller_->privacyPending()) return std::wstring(AppStrings::Text(StringId::CapturePrivacySaving));
         return controller_->privacyError() == ReasonCode::none ? L"" :
-            L"Не удалось изменить паузу микрофона. Проверьте состояние записи и повторите действие.";
+            std::wstring(AppStrings::Text(StringId::CapturePrivacyFailed));
     }
     [[nodiscard]] graf::windows::TransitionResult stop() { cancelUnstartedRecording(); return controller_->stop(); }
     [[nodiscard]] graf::windows::TransitionResult stop(graf::windows::RecordingStopReason reason) {
@@ -1895,8 +1896,8 @@ public:
 
     [[nodiscard]] std::wstring custodySummary() const {
         const auto observation = localObservation();
-        if (!observation.value) return L"Защищенное локальное хранилище недоступно. Записи не изменены.";
-        if (!observation.complete) return L"Проверяем состояние локальных записей. Записи не изменены.";
+        if (!observation.value) return std::wstring(AppStrings::Text(StringId::CustodyStorageUnavailable));
+        if (!observation.complete) return std::wstring(AppStrings::Text(StringId::CustodyCheckingState));
         std::size_t pending = 0;
         std::size_t needsAuth = 0;
         std::size_t uploaded = 0;
@@ -1925,15 +1926,16 @@ public:
                 break;
             }
         }
-        if (damaged != 0) return L"Требуют проверки: " + std::to_wstring(damaged) + L". Локальные записи не отправлены.";
-        if (blocked != 0) return L"Отправка приостановлена сервером: " + std::to_wstring(blocked) + L". Автоматические попытки остановлены.";
-        if (needsAuth != 0) return L"Нужен вход — локальные записи ждут отправки";
-        if (pending != 0 && authSessionToken_.empty()) return L"Локальные записи ждут входа в аккаунт.";
-        if (pending != 0 && !currentAccount_) return L"Не удалось подтвердить аккаунт для отправки. Записи остаются на компьютере.";
-        if (pending != 0) return L"В очереди: " + std::to_wstring(pending) +
-            (scheduler_.busy() ? L" · проверяем отправку" : L" · сохранены на компьютере");
-        if (uploaded != 0) return L"Все локальные записи отправлены";
-        return L"Локальная очередь пуста";
+        if (damaged != 0) return AppStrings::Format(StringId::CustodyDamaged, {std::to_wstring(damaged)});
+        if (blocked != 0) return AppStrings::Format(StringId::CustodyBlocked, {std::to_wstring(blocked)});
+        if (needsAuth != 0) return std::wstring(AppStrings::Text(StringId::CustodyNeedsAuth));
+        if (pending != 0 && authSessionToken_.empty()) return std::wstring(AppStrings::Text(StringId::CustodyWaitingSignIn));
+        if (pending != 0 && !currentAccount_) return std::wstring(AppStrings::Text(StringId::CustodyAccountUnconfirmed));
+        if (pending != 0) return AppStrings::Format(
+            scheduler_.busy() ? StringId::CustodyQueuedChecking : StringId::CustodyQueuedSaved,
+            {std::to_wstring(pending)});
+        if (uploaded != 0) return std::wstring(AppStrings::Text(StringId::CustodyAllUploaded));
+        return std::wstring(AppStrings::Text(StringId::CustodyQueueEmpty));
     }
 
     [[nodiscard]] std::size_t custodyAttentionCount() const {
@@ -1971,34 +1973,34 @@ public:
             pressure = storageStartup_->spacePressure;
             error = storageStartup_->spaceError; nativeError = storageStartup_->spaceNativeError;
         }
-        if (!observed) return L"Проверяем место на диске…";
+        if (!observed) return std::wstring(AppStrings::Text(StringId::StorageCheckingSpace));
         if (error != CustodyFileError::none) {
             if (nativeError == ERROR_DISK_FULL || nativeError == static_cast<std::uint32_t>(HRESULT_FROM_WIN32(ERROR_DISK_FULL)))
-                return L"При последней проверке было недостаточно места для сохранения. Проверьте свободное место на диске";
-            return L"Не удалось проверить место на диске";
+                return std::wstring(AppStrings::Text(StringId::StorageInsufficientSpace));
+            return std::wstring(AppStrings::Text(StringId::StorageCheckFailed));
         }
-        if (pressure && *pressure >= 80) return L"Мало места для локальных записей. Проверьте свободное место на диске";
+        if (pressure && *pressure >= 80) return std::wstring(AppStrings::Text(StringId::StorageLowSpace));
         return {};
     }
 
     [[nodiscard]] std::wstring readinessSummary() const {
         const auto inputs = readiness();
-        if (!inputs.storageWritable) return L"Защищенное локальное хранилище недоступно. Записи не изменены.";
+        if (!inputs.storageWritable) return std::wstring(AppStrings::Text(StringId::CustodyStorageUnavailable));
         const auto gate = graf::windows::WindowsReadinessGate::evaluate(inputs);
-        if (gate.recordingReady) return L"Микрофон и системный звук готовы";
+        if (gate.recordingReady) return std::wstring(AppStrings::Text(StringId::ReadinessReady));
         for (std::size_t index = 0; index < gate.blockerCount; ++index) {
             switch (gate.blockers[index]) {
-            case graf::windows::ReasonCode::microphonePermissionDenied: return L"Разрешите доступ к микрофону в настройках Windows";
-            case graf::windows::ReasonCode::microphoneEndpointUnavailable: return L"Микрофон не найден или недоступен";
-            case graf::windows::ReasonCode::renderEndpointUnavailable: return L"Устройство вывода не найдено";
-            case graf::windows::ReasonCode::formatNormalizationUnavailable: return L"Формат устройства пока не поддерживается";
-            case graf::windows::ReasonCode::aecUnavailable: return L"Обработка эха еще не установлена";
-            case graf::windows::ReasonCode::storageUnavailable: return L"Нет доступа к локальному хранилищу";
-            case graf::windows::ReasonCode::aacEncoderUnavailable: return L"Недоступен кодировщик AAC. Для Windows N установите Media Feature Pack и перезапустите GRAF.";
+            case graf::windows::ReasonCode::microphonePermissionDenied: return std::wstring(AppStrings::Text(StringId::ReadinessMicPermission));
+            case graf::windows::ReasonCode::microphoneEndpointUnavailable: return std::wstring(AppStrings::Text(StringId::ReadinessMicUnavailable));
+            case graf::windows::ReasonCode::renderEndpointUnavailable: return std::wstring(AppStrings::Text(StringId::ReadinessRenderUnavailable));
+            case graf::windows::ReasonCode::formatNormalizationUnavailable: return std::wstring(AppStrings::Text(StringId::ReadinessFormatUnsupported));
+            case graf::windows::ReasonCode::aecUnavailable: return std::wstring(AppStrings::Text(StringId::ReadinessAecUnavailable));
+            case graf::windows::ReasonCode::storageUnavailable: return std::wstring(AppStrings::Text(StringId::ReadinessStorageUnavailable));
+            case graf::windows::ReasonCode::aacEncoderUnavailable: return std::wstring(AppStrings::Text(StringId::ReadinessAacUnavailable));
             default: break;
             }
         }
-        return L"Проверяем готовность записи";
+        return std::wstring(AppStrings::Text(StringId::ReadinessChecking));
     }
 
 private:
@@ -3939,10 +3941,27 @@ public:
             supportsSampleRate(microphone.sampleRate) && render.channels > 0 && microphone.channels > 0;
         readiness_.microphonePermissionGranted = native_capture_detail::microphonePrivacyGranted();
         sourceSummary_ = microphone.stableId.empty()
-            ? L"Выбранный микрофон недоступен. Подключите его или выберите другой."
-            : L"Микрофон: " + native_capture_detail::deviceDisplayName(microphone.friendlyName);
-        sourceSummary_ += render.stableId.empty() ? L" · Вывод недоступен"
-            : L" · Системный звук: " + native_capture_detail::deviceDisplayName(render.friendlyName);
+            ? std::wstring(AppStrings::Text(StringId::SourceMicUnavailable))
+            : AppStrings::Format(StringId::SourceMicLabel, {native_capture_detail::deviceDisplayName(microphone.friendlyName)});
+        sourceSummary_ += render.stableId.empty()
+            ? std::wstring(AppStrings::Text(StringId::SourceOutputUnavailableSuffix))
+            : AppStrings::Format(StringId::SourceSystemAudioSuffix, {native_capture_detail::deviceDisplayName(render.friendlyName)});
+        lastMicAvailable_ = !microphone.stableId.empty();
+        lastMicFriendlyName_ = microphone.friendlyName;
+        lastRenderAvailable_ = !render.stableId.empty();
+        lastRenderFriendlyName_ = render.friendlyName;
+    }
+
+    void refreshLocalization() {
+        controller_->indicator_.refreshLocalization();
+        if (lastMicAvailable_ || lastRenderAvailable_ || !sourceSummary_.empty()) {
+            sourceSummary_ = !lastMicAvailable_
+                ? std::wstring(AppStrings::Text(StringId::SourceMicUnavailable))
+                : AppStrings::Format(StringId::SourceMicLabel, {native_capture_detail::deviceDisplayName(lastMicFriendlyName_)});
+            sourceSummary_ += !lastRenderAvailable_
+                ? std::wstring(AppStrings::Text(StringId::SourceOutputUnavailableSuffix))
+                : AppStrings::Format(StringId::SourceSystemAudioSuffix, {native_capture_detail::deviceDisplayName(lastRenderFriendlyName_)});
+        }
     }
 
 private:
@@ -3950,6 +3969,10 @@ private:
     std::vector<graf::windows::WasapiEndpointSnapshot> microphones_;
     std::string selectedMicrophone_;
     bool microphonePreferenceLoaded_ = false;
+    bool lastMicAvailable_ = false;
+    std::string lastMicFriendlyName_;
+    bool lastRenderAvailable_ = false;
+    std::string lastRenderFriendlyName_;
     std::wstring sourceSummary_;
     std::string currentEndpointIdentity_;
     std::string recordingEndpointIdentity_;

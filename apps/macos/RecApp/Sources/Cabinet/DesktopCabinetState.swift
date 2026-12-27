@@ -1,4 +1,5 @@
 import Foundation
+import TwoBrainRecShared
 
 public enum DesktopCabinetState: String, CaseIterable, Equatable, Sendable {
     case notConfigured
@@ -15,59 +16,60 @@ public enum DesktopCabinetState: String, CaseIterable, Equatable, Sendable {
     case malformedResponse
     case blockedRoute
 
-    private static let localRecordingBoundary = "Запись на этом Mac остается доступна."
+    private static var localRecordingBoundary: String { GrafL10n.tr("cabinet.localRecordingBoundary") }
 
     public var userMessage: String {
+        let boundary = Self.localRecordingBoundary
         switch self {
         case .notConfigured:
-            return "Подключите рабочее пространство GRAF, чтобы видеть встречи. \(Self.localRecordingBoundary)"
+            return GrafL10n.format("cabinet.state.notConfigured", ["boundary": boundary])
         case .loading:
-            return "Загружаем встречи. Управление записью остается в приложении."
+            return GrafL10n.tr("cabinet.state.loading")
         case .ready:
-            return "Встречи загружены."
+            return GrafL10n.tr("cabinet.state.ready")
         case .offline:
-            return "Не удалось загрузить встречи. Проверьте интернет-соединение. \(Self.localRecordingBoundary)"
+            return GrafL10n.format("cabinet.state.offline", ["boundary": boundary])
         case .timeout:
-            return "Загрузка встреч заняла слишком много времени. Проверьте интернет-соединение и повторите попытку. \(Self.localRecordingBoundary)"
+            return GrafL10n.format("cabinet.state.timeout", ["boundary": boundary])
         case .serverUnavailable:
-            return "Сервер GRAF сейчас не отвечает. Дело не в вашем интернете. Повторите попытку чуть позже. \(Self.localRecordingBoundary)"
+            return GrafL10n.format("cabinet.state.serverUnavailable", ["boundary": boundary])
         case .expiredSession:
-            return "Войдите снова, чтобы видеть встречи. \(Self.localRecordingBoundary)"
+            return GrafL10n.format("cabinet.state.expiredSession", ["boundary": boundary])
         case .workspaceReselectionRequired:
-            return "Доступ к выбранному пространству больше не подтвержден. Войдите снова и выберите доступное пространство. \(Self.localRecordingBoundary)"
+            return GrafL10n.format("cabinet.state.workspaceReselect", ["boundary": boundary])
         case .accessDenied:
-            return "Не удалось подтвердить доступ к встречам. Обратитесь к владельцу рабочего пространства. \(Self.localRecordingBoundary)"
+            return GrafL10n.format("cabinet.state.accessDenied", ["boundary": boundary])
         case .notFound:
-            return "Эта встреча не найдена или недоступна вам. Вернитесь к списку встреч. \(Self.localRecordingBoundary)"
+            return GrafL10n.format("cabinet.state.notFound", ["boundary": boundary])
         case .malformedResponse:
-            return "Не удалось загрузить встречи. Повторите попытку. \(Self.localRecordingBoundary)"
+            return GrafL10n.format("cabinet.state.malformedResponse", ["boundary": boundary])
         case .blockedRoute:
-            return "Эта функция недоступна внутри приложения. Вернитесь к списку встреч и продолжите работу. \(Self.localRecordingBoundary)"
+            return GrafL10n.format("cabinet.state.blockedRoute", ["boundary": boundary])
         }
     }
 
     public var unavailableTitle: String {
         switch self {
         case .expiredSession:
-            return "Нужно войти"
+            return GrafL10n.tr("cabinet.title.expiredSession")
         case .workspaceReselectionRequired:
-            return "Нужно выбрать пространство"
+            return GrafL10n.tr("cabinet.title.workspaceReselect")
         case .accessDenied:
-            return "Нет доступа к встречам"
+            return GrafL10n.tr("cabinet.title.accessDenied")
         case .notFound:
-            return "Встреча недоступна"
+            return GrafL10n.tr("cabinet.title.notFound")
         case .offline, .timeout:
-            return "Встречи временно недоступны"
+            return GrafL10n.tr("cabinet.title.offlineOrTimeout")
         case .serverUnavailable:
-            return "Сервер временно недоступен"
+            return GrafL10n.tr("cabinet.title.serverUnavailable")
         case .notConfigured:
-            return "Встречи не подключены"
+            return GrafL10n.tr("cabinet.title.notConfigured")
         case .blockedRoute:
-            return "Функция недоступна"
+            return GrafL10n.tr("cabinet.title.blockedRoute")
         case .malformedResponse:
-            return "Не удалось загрузить встречи"
+            return GrafL10n.tr("cabinet.title.malformedResponse")
         case .loading, .ready:
-            return "Встречи"
+            return GrafL10n.tr("cabinet.title.meetings")
         }
     }
 
@@ -97,13 +99,13 @@ public enum DesktopCabinetState: String, CaseIterable, Equatable, Sendable {
     public var recoveryActionTitle: String? {
         switch self {
         case .expiredSession:
-            return "Войти в кабинет"
+            return GrafL10n.tr("cabinet.action.signIn")
         case .workspaceReselectionRequired:
-            return "Войти и выбрать пространство"
+            return GrafL10n.tr("cabinet.action.signInAndSelect")
         case .offline, .timeout, .serverUnavailable, .malformedResponse:
-            return "Повторить"
+            return GrafL10n.tr("common.retry")
         case .accessDenied, .notFound, .blockedRoute:
-            return "К списку встреч"
+            return GrafL10n.tr("cabinet.action.backToMeetings")
         default:
             return nil
         }

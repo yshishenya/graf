@@ -32,10 +32,12 @@ from twobrain_rec_server.db.tenant_context import (
     WorkspaceAuthContext,
     apply_tenant_context,
 )
+from twobrain_rec_server.domain.languages import current_ui_lang
 
 PERSONAL_WORKSPACE_NAME = "Мое пространство"
+PERSONAL_WORKSPACE_NAME_EN = "My workspace"
 # Историческое написание сохранено для совместимости с уже созданными пространствами.
-LEGACY_PERSONAL_WORKSPACE_NAMES = frozenset({"Мое пространство", "Моё пространство"})
+LEGACY_PERSONAL_WORKSPACE_NAMES = frozenset({"Мое пространство", "Моё пространство", "My workspace"})
 
 @dataclass(frozen=True, slots=True)
 class WorkspaceJoinOfferView:
@@ -46,6 +48,10 @@ class WorkspaceJoinOfferView:
 
     @property
     def invited_role_label(self) -> str:
+        if current_ui_lang() == "en":
+            return {"owner": "Owner", "admin": "Admin", "member": "Member"}.get(
+                self.invited_role, "Member"
+            )
         return {
             "owner": "Владелец",
             "admin": "Администратор",
@@ -63,6 +69,10 @@ class WorkspaceAccessView:
 
     @property
     def role_label(self) -> str:
+        if current_ui_lang() == "en":
+            return {"owner": "Owner", "admin": "Admin", "member": "Member"}.get(
+                self.role, "Member"
+            )
         return {
             "owner": "Владелец",
             "admin": "Администратор",
@@ -100,7 +110,11 @@ async def ensure_personal_workspace(
                     owner_user_id=user_id,
                     kind="personal",
                     slug=f"personal-{user_id.hex}",
-                    name="Мое пространство",
+                    name=(
+                        PERSONAL_WORKSPACE_NAME_EN
+                        if current_ui_lang() == "en"
+                        else PERSONAL_WORKSPACE_NAME
+                    ),
                 )
                 db.add(candidate)
                 await db.flush()

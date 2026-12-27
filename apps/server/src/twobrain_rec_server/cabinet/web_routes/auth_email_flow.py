@@ -54,6 +54,7 @@ from twobrain_rec_server.db.tenant_context import (
     WorkspaceAuthContext,
     apply_tenant_context,
 )
+from twobrain_rec_server.domain.languages import current_ui_locale, current_ui_locale_mode
 from twobrain_rec_server.product_analytics.browser_context import (
     build_request_browser_provider_context,
 )
@@ -1110,6 +1111,8 @@ async def _ensure_email_registration_user(
         organization_id=workspace.organization_id,
         external_subject=f"email:{email}",
         display_name=display_name,
+        locale=current_ui_locale(),
+        locale_mode=current_ui_locale_mode(),
         status="active",
     )
     db.add(user)

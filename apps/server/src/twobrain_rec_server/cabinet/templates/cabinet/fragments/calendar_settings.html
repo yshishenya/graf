@@ -11,7 +11,7 @@
   {{ provider_logo(provider) }}
   <span class="calendar-provider-button__copy">
     <strong>{{ provider.label }}</strong>
-    <small>{% if provider.connected_source_count %}{{ provider.connected_source_count }} подключено · добавить еще{% else %}{{ provider.method_label }}{% endif %}</small>
+    <small>{% if provider.connected_source_count %}{{ _("{count} подключено · добавить еще", "{count} connected · add another", count=provider.connected_source_count) }}{% else %}{{ provider.method_label }}{% endif %}</small>
   </span>
 </button>
 {%- endmacro %}
@@ -33,14 +33,14 @@
     <header class="calendar-provider-modal__header">
       {{ provider_logo(provider) }}
       <div>
-        <h2 id="calendar-provider-dialog-{{ provider.provider_family }}-title">Подключить {{ provider.label }}</h2>
+        <h2 id="calendar-provider-dialog-{{ provider.provider_family }}-title">{{ _("Подключить {label}", "Connect {label}", label=provider.label) }}</h2>
         <p>{{ provider.explanation }}</p>
       </div>
-      <button type="button" class="icon-button" data-calendar-provider-close aria-label="Закрыть окно подключения">{{ icons.icon("x") }}</button>
+      <button type="button" class="icon-button" data-calendar-provider-close aria-label="{{ _('Закрыть окно подключения', 'Close connection dialog') }}">{{ icons.icon("x") }}</button>
     </header>
     <div class="calendar-provider-modal__body">
       {% if provider.method_category == "oauth" %}
-      <p class="calendar-provider-safe-hint">GRAF откроет страницу Google для выдачи доступа только на чтение. Пароль Google вводится только на стороне Google и не попадает в GRAF.</p>
+      <p class="calendar-provider-safe-hint">{{ _("GRAF откроет страницу Google для выдачи доступа только на чтение. Пароль Google вводится только на стороне Google и не попадает в GRAF.", "GRAF will open Google to grant read-only calendar access. Your Google password is entered only on Google and never shared with GRAF.") }}</p>
       {% elif provider.method_category in ["app_password", "manual_url"] %}
       {% if provider.method_category == "manual_url" %}
       <label>
@@ -49,7 +49,7 @@
       </label>
       {% endif %}
       <label>
-        <span>Логин</span>
+        <span>{{ _("Логин", "Username") }}</span>
         <input type="text" name="username" maxlength="240" autocomplete="username" spellcheck="false" required>
       </label>
       <label>
@@ -57,14 +57,14 @@
         <input type="password" name="credential_input" autocomplete="new-password" required spellcheck="false">
       </label>
       <details class="calendar-advanced-fields">
-        <summary>Название подключения</summary>
+        <summary>{{ _("Название подключения", "Connection label") }}</summary>
         <label>
-          <span>Название в GRAF</span>
+          <span>{{ _("Название в GRAF", "Label in GRAF") }}</span>
           <input type="text" name="account_label" maxlength="160" autocomplete="off" placeholder="{{ provider.label }}…" spellcheck="false">
         </label>
       </details>
       {% else %}
-      <p class="calendar-provider-safe-hint">Для этого подключения может понадобиться настройка организации. GRAF покажет безопасное следующее действие и не запросит лишние доступы.</p>
+      <p class="calendar-provider-safe-hint">{{ _("Для этого подключения может понадобиться настройка организации. GRAF покажет безопасное следующее действие и не запросит лишние доступы.", "This connection may require organization setup. GRAF will show the safe next step and will not request unnecessary permissions.") }}</p>
       {% endif %}
       {% if provider.limitation_copy %}
       <p class="calendar-provider-limitation">{{ provider.limitation_copy }}</p>
@@ -73,7 +73,7 @@
     </div>
     <footer class="calendar-provider-modal__footer">
       <div class="calendar-provider-modal__actions">
-        <button type="button" class="button quiet" data-calendar-provider-close>Отмена</button>
+        <button type="button" class="button quiet" data-calendar-provider-close>{{ _("Отмена", "Cancel") }}</button>
         <button type="submit" class="button primary" data-calendar-mutation-submit>{{ provider.action_label }}</button>
       </div>
     </footer>
@@ -88,7 +88,7 @@
     <div class="calendar-settings__content">
     {{ ui.settings_header(surface.title, "calendar-settings__topbar") }}
     {% if surface.notices %}
-    <div class="calendar-notice-list" aria-label="Состояние подключения календаря">
+    <div class="calendar-notice-list" aria-label="{{ _('Состояние подключения календаря', 'Calendar connection status') }}">
       {% for notice in surface.notices %}
       <section class="calendar-notice calendar-notice--{{ notice.tone }}" role="status" aria-live="polite" tabindex="-1" aria-labelledby="calendar-notice-{{ notice.code }}-title">
         <h2 id="calendar-notice-{{ notice.code }}-title">{{ notice.title }}</h2>
@@ -104,8 +104,8 @@
     <section class="settings-section calendar-settings-section calendar-settings-section--primary" aria-labelledby="calendar-sources-title">
       <div class="calendar-section-head">
         <div>
-          <h2 id="calendar-sources-title">Подключенные календари</h2>
-          <p class="muted">Используются для показа ближайших событий и быстрого входа во встречи из GRAF.</p>
+          <h2 id="calendar-sources-title">{{ _("Подключенные календари", "Connected calendars") }}</h2>
+          <p class="muted">{{ _("Используются для показа ближайших событий и быстрого входа во встречи из GRAF.", "Used to show upcoming events and join meetings quickly from GRAF.") }}</p>
         </div>
       </div>
 
@@ -120,7 +120,7 @@
                 <h3 id="source-{{ source.source_id }}-title">{{ source.provider_label }}</h3>
                 <div class="calendar-source-subline">
                   {% if source.safe_account_label != source.provider_label %}<span class="calendar-source-account">{{ source.safe_account_label }}</span><span class="calendar-meta-dot" aria-hidden="true">·</span>{% endif %}
-                  <span class="calendar-source-summary" data-calendar-live="summary-{{ source.source_id }}" aria-live="polite"><span>{{ source.selected_calendar_count }} из {{ source.readable_calendar_count }} выбрано</span> · <span>{{ source.last_successful_sync_label }}</span></span>
+                  <span class="calendar-source-summary" data-calendar-live="summary-{{ source.source_id }}" aria-live="polite"><span>{{ _("{selected} из {total} выбрано", "{selected} of {total} selected", selected=source.selected_calendar_count, total=source.readable_calendar_count) }}</span> · <span>{{ source.last_successful_sync_label }}</span></span>
                   <span class="calendar-meta-dot" aria-hidden="true">·</span>
                   <span class="calendar-source-card__states" data-calendar-live="states-{{ source.source_id }}" data-tone="{{ source_tone }}">{% if source.connection_state != "connected" %}<span>{{ source.connection_state_label }}</span> · {% endif %}<span>{{ source.sync_health_label }}</span></span>
                 </div>
@@ -133,9 +133,9 @@
                 <span class="settings-form-status" id="calendar-sync-{{ source.source_id }}-status" data-calendar-mutation-status role="status" aria-live="polite" hidden></span>
               </form>
               {% if source.reconnect_recommended and source.provider_family in available_provider_families %}
-              <button type="button" class="button quiet" data-calendar-provider-open="calendar-provider-dialog-{{ source.provider_family }}" aria-haspopup="dialog" aria-controls="calendar-provider-dialog-{{ source.provider_family }}">Переподключить</button>
+              <button type="button" class="button quiet" data-calendar-provider-open="calendar-provider-dialog-{{ source.provider_family }}" aria-haspopup="dialog" aria-controls="calendar-provider-dialog-{{ source.provider_family }}">{{ _("Переподключить", "Reconnect") }}</button>
               {% endif %}
-              <button type="button" class="button danger-button" data-calendar-provider-open="calendar-disconnect-dialog-{{ source.source_id }}" aria-haspopup="dialog" aria-controls="calendar-disconnect-dialog-{{ source.source_id }}">Отключить</button>
+              <button type="button" class="button danger-button" data-calendar-provider-open="calendar-disconnect-dialog-{{ source.source_id }}" aria-haspopup="dialog" aria-controls="calendar-disconnect-dialog-{{ source.source_id }}">{{ _("Отключить", "Disconnect") }}</button>
               <dialog class="calendar-provider-dialog calendar-disconnect-dialog" id="calendar-disconnect-dialog-{{ source.source_id }}" data-calendar-provider-dialog aria-labelledby="calendar-disconnect-dialog-{{ source.source_id }}-title">
                 <form class="calendar-provider-modal" action="{{ base_path }}/sources/{{ source.source_id }}/disconnect" method="post" data-calendar-mutation="disconnect" aria-describedby="calendar-disconnect-{{ source.source_id }}-status">
                   {{ sections.csrf_field(csrf_token) }}
@@ -145,7 +145,7 @@
                       <h2 id="calendar-disconnect-dialog-{{ source.source_id }}-title">{{ source.disconnect_confirmation.title }}</h2>
                       <p>{{ source.provider_label }}</p>
                     </div>
-                    <button type="button" class="icon-button" data-calendar-provider-close aria-label="Закрыть подтверждение отключения">{{ icons.icon("x") }}</button>
+                    <button type="button" class="icon-button" data-calendar-provider-close aria-label="{{ _('Закрыть подтверждение отключения', 'Close disconnect confirmation') }}">{{ icons.icon("x") }}</button>
                   </header>
                   <div class="calendar-provider-modal__body calendar-disconnect__body">
                     <p>{{ source.disconnect_confirmation.future_sync_copy }}</p>
@@ -171,11 +171,11 @@
           <div data-calendar-picker-region>
           {% if source.calendars %}
           <details class="calendar-source-details calendar-source-details--picker" {% if source.selected_calendar_count == 0 %}open{% endif %}>
-            <summary>Выбрать календари</summary>
+            <summary>{{ _("Выбрать календари", "Choose calendars") }}</summary>
             <form class="calendar-selection-form" action="{{ base_path }}/sources/{{ source.source_id }}/calendars" method="post" data-settings-autosave data-calendar-mutation="selection" data-calendar-selection-limit="20"><fieldset data-settings-inputs disabled>
               {{ sections.csrf_field(csrf_token) }}
               <fieldset class="calendar-picker">
-                <legend class="sr-only">Какие календари показывать</legend>
+                <legend class="sr-only">{{ _("Какие календари показывать", "Calendars to display") }}</legend>
                 <div class="calendar-picker-list">
                 {% for calendar in source.calendars %}
                 <label class="calendar-picker-row" data-state="{{ 'selected' if calendar.selected else calendar.visibility }}" {% if not calendar.selectable %}aria-disabled="true"{% endif %}>
@@ -195,7 +195,7 @@
             </fieldset></form>
           </details>
           {% else %}
-          <p class="calendar-empty-inline" role="status" aria-live="polite">{{ surface.no_readable_calendars_copy }} Проверьте подключение или запустите синхронизацию.</p>
+          <p class="calendar-empty-inline" role="status" aria-live="polite">{{ surface.no_readable_calendars_copy }} {{ _("Проверьте подключение или запустите синхронизацию.", "Check your connection or run sync.") }}</p>
           {% endif %}
           </div>
         </article>
@@ -206,7 +206,7 @@
 
     <section class="settings-section calendar-settings-section" aria-labelledby="calendar-providers-title">
       <details class="settings-disclosure" data-calendar-add-source{% if not surface.sources %} open{% endif %}>
-        <summary id="calendar-providers-title">{{ "Добавить календарь" if surface.sources else "Подключить календарь" }}</summary>
+        <summary id="calendar-providers-title">{{ _("Добавить календарь", "Add calendar") if surface.sources else _("Подключить календарь", "Connect calendar") }}</summary>
       <div class="calendar-provider-buttons" role="group" aria-labelledby="calendar-providers-title">
         {% for provider in surface.providers %}
         {% if provider.runtime_available %}
@@ -216,7 +216,7 @@
       </div>
       {% if surface.providers|selectattr("runtime_available", "equalto", false)|list %}
       <details class="calendar-unavailable-providers">
-        <summary>Сервисы, которые пока нельзя подключить</summary>
+        <summary>{{ _("Сервисы, которые пока нельзя подключить", "Unavailable calendar services") }}</summary>
         <div class="calendar-provider-buttons calendar-provider-buttons--unavailable">
           {% for provider in surface.providers %}
           {% if not provider.runtime_available %}
@@ -233,36 +233,36 @@
     <section class="settings-section calendar-settings-section" aria-labelledby="calendar-behavior-title">
       <div class="calendar-section-head">
         <div>
-          <h2 id="calendar-behavior-title">Отображение встреч</h2>
-          <p class="muted">Управление списком ближайших событий и системными напоминаниями.</p>
+          <h2 id="calendar-behavior-title">{{ _("Отображение встреч", "Meeting display") }}</h2>
+          <p class="muted">{{ _("Управление списком ближайших событий и системными напоминаниями.", "Control the upcoming events list and system reminders.") }}</p>
         </div>
-        <a class="button quiet" href="{{ '/desktop/meetings' if embedded else '/meetings' }}">Посмотреть ближайшие</a>
+        <a class="button quiet" href="{{ '/desktop/meetings' if embedded else '/meetings' }}">{{ _("Посмотреть ближайшие", "View upcoming") }}</a>
       </div>
       <form class="calendar-preferences-form" action="{{ base_path }}/preferences" method="post" data-settings-autosave><fieldset data-settings-inputs disabled>
         {{ sections.csrf_field(csrf_token) }}
         <div class="calendar-preference-groups">
           <section class="calendar-preference-group" aria-labelledby="calendar-upcoming-preferences-title">
-            <div><h3 id="calendar-upcoming-preferences-title">Ближайшие встречи</h3></div>
+            <div><h3 id="calendar-upcoming-preferences-title">{{ _("Ближайшие встречи", "Upcoming meetings") }}</h3></div>
             <div class="calendar-preference-list">
-              {{ ui.switch("show_upcoming_time", "Показывать время", checked=surface.preferences.show_upcoming_time) }}
-              {{ ui.switch("show_upcoming_title", "Показывать название", checked=surface.preferences.show_upcoming_title) }}
+              {{ ui.switch("show_upcoming_time", _("Показывать время", "Show time"), checked=surface.preferences.show_upcoming_time) }}
+              {{ ui.switch("show_upcoming_title", _("Показывать название", "Show title"), checked=surface.preferences.show_upcoming_title) }}
             </div>
           </section>
           <section class="calendar-preference-group" aria-labelledby="calendar-prompt-preferences-title">
-            <div><h3 id="calendar-prompt-preferences-title" data-platform-copy="Подсказки в Windows">Подсказки на Mac</h3></div>
+            <div><h3 id="calendar-prompt-preferences-title" data-platform-copy="{{ _('Подсказки в Windows', 'Prompts on Windows') }}">{{ _("Подсказки на Mac", "Prompts on Mac") }}</h3></div>
             <div class="calendar-preference-list">
-              {{ ui.switch("join_prompt_enabled", "Предлагать подключиться", checked=surface.preferences.join_prompt_enabled) }}
-              {{ ui.switch("record_prompt_enabled", "Предлагать запись", checked=surface.preferences.record_prompt_enabled) }}
+              {{ ui.switch("join_prompt_enabled", _("Предлагать подключиться", "Prompt to join"), checked=surface.preferences.join_prompt_enabled) }}
+              {{ ui.switch("record_prompt_enabled", _("Предлагать запись", "Prompt to record"), checked=surface.preferences.record_prompt_enabled) }}
             </div>
           </section>
         </div>
         <details class="calendar-preference-group calendar-advanced-filters">
-          <summary>Дополнительные фильтры</summary>
+          <summary>{{ _("Дополнительные фильтры", "Additional filters") }}</summary>
           <div class="calendar-preference-list">
-            {{ ui.switch("include_events_without_participants", "Без участников", checked=surface.preferences.include_events_without_participants) }}
-            {{ ui.switch("include_events_without_link_or_location", "Без ссылки или места", checked=surface.preferences.include_events_without_link_or_location) }}
-            {{ ui.switch("include_all_day_events", "На весь день", checked=surface.preferences.include_all_day_events) }}
-            {{ ui.switch("include_private_free_busy_prompt_candidates", "Только занятость", checked=surface.preferences.include_private_free_busy_prompt_candidates) }}
+            {{ ui.switch("include_events_without_participants", _("Без участников", "Without attendees"), checked=surface.preferences.include_events_without_participants) }}
+            {{ ui.switch("include_events_without_link_or_location", _("Без ссылки или места", "Without link or location"), checked=surface.preferences.include_events_without_link_or_location) }}
+            {{ ui.switch("include_all_day_events", _("На весь день", "All-day events"), checked=surface.preferences.include_all_day_events) }}
+            {{ ui.switch("include_private_free_busy_prompt_candidates", _("Только занятость", "Busy-only events"), checked=surface.preferences.include_private_free_busy_prompt_candidates) }}
           </div>
         </details>
         <p class="settings-form-status" data-settings-form-status role="status" aria-live="polite" hidden></p>
@@ -273,19 +273,19 @@
     <section class="settings-section calendar-settings-section summary-sharing-settings" data-summary-sharing-settings aria-labelledby="calendar-autosend-title">
       <div class="calendar-section-head">
         <div>
-          <h2 id="calendar-autosend-title">Рассылка итогов участникам</h2>
-          <p class="muted">Участники встречи из календаря получат только итоги без аудио и расшифровки. Перед отправкой действует окно отмены 5 минут.</p>
+          <h2 id="calendar-autosend-title">{{ _("Рассылка итогов участникам", "Send AI Notes to attendees") }}</h2>
+          <p class="muted">{{ _("Участники встречи из календаря получат только итоги без аудио и расшифровки. Перед отправкой действует окно отмены 5 минут.", "Calendar attendees receive AI Notes only, without audio or transcript. A 5-minute cancel window applies before sending.") }}</p>
         </div>
       </div>
       <div class="settings-control-row">
         <span class="settings-control-row__copy">
-          <label for="calendar-summary-auto-share-mode"><strong>Автоматическая отправка</strong></label>
-          <span class="settings-control-row__description">Закрытые события и встречи более чем на 15 человек остаются в ручном режиме.</span>
+          <label for="calendar-summary-auto-share-mode"><strong>{{ _("Автоматическая отправка", "Automatic sending") }}</strong></label>
+          <span class="settings-control-row__description">{{ _("Закрытые события и встречи более чем на 15 человек остаются в ручном режиме.", "Private events and meetings with more than 15 attendees remain manual.") }}</span>
         </span>
         <select id="calendar-summary-auto-share-mode" data-settings-combobox data-summary-pref-auto-mode disabled>
-          <option value="manual">Вручную одной кнопкой</option>
-          <option value="colleagues_only">Только коллегам</option>
-          <option value="all_attendees">Всем участникам из календаря</option>
+          <option value="manual">{{ _("Вручную одной кнопкой", "Manual (one click)") }}</option>
+          <option value="colleagues_only">{{ _("Только коллегам", "Colleagues only") }}</option>
+          <option value="all_attendees">{{ _("Всем участникам из календаря", "All calendar attendees") }}</option>
         </select>
       </div>
       <p class="settings-form-status" data-summary-pref-status role="status" aria-live="polite"></p>
