@@ -3,7 +3,7 @@ import importlib.util
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 from alembic import command
@@ -17,7 +17,6 @@ from tests.fakes.fake_minio import FakeMinioStorage
 from twobrain_rec_server.config import Settings, get_settings
 from twobrain_rec_server.db.models import (
     Organization,
-    PurgeJournal,
     RegisteredDevice,
     UserIdentity,
     Workspace,
