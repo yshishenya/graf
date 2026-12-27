@@ -21,6 +21,9 @@ KNOWN_VERIFIED_HOSTS: dict[str, str] = {
     "code.visualstudio.com": "VS Code",
     "visualstudio.com": "VS Code",
     "antigravity.google": "Antigravity",
+    "raycast.com": "Raycast",
+    "windsurf.com": "Windsurf",
+    "codeium.com": "Windsurf",
 }
 
 
@@ -54,6 +57,7 @@ class AgentProviderCard:
     manual_note: str | None = None
     verified_hosts: tuple[str, ...] = ()
     name_markers: tuple[str, ...] = ()
+    secondary: bool = False
 
 
 def build_cursor_deeplink(server_url: str) -> str:
@@ -83,6 +87,11 @@ def build_agent_providers(
     chatgpt_href = (chatgpt_directory_url or "https://chatgpt.com/plugins").strip()
     antigravity_snippet = json.dumps(
         {"mcpServers": {"graf": {"url": server_url}}},
+        indent=2,
+        ensure_ascii=False,
+    )
+    windsurf_snippet = json.dumps(
+        {"mcpServers": {"graf": {"serverUrl": server_url}}},
         indent=2,
         ensure_ascii=False,
     )
@@ -137,7 +146,6 @@ def build_agent_providers(
             action_label="Скопировать команду",
             desktop_action_label="Подключить",
             command=f"codex mcp add graf --url {server_url} && codex mcp login graf",
-            plugin_command=f"codex plugin marketplace add {plugin_repo_url}",
             verified_hosts=("chatgpt.com", "openai.com"),
             name_markers=("codex",),
         ),
@@ -173,7 +181,6 @@ def build_agent_providers(
             command=f"gemini mcp add --scope user --transport http graf {server_url}",
             followup_command="/mcp auth graf",
             followup_hint="После добавления откройте Gemini CLI и выполните команду входа:",
-            plugin_command=f"gemini extensions install {plugin_repo_url}",
             name_markers=("gemini",),
         ),
         AgentProviderCard(
@@ -188,6 +195,37 @@ def build_agent_providers(
             followup_hint="После добавления откройте Plugins → Installed → MCP Servers и нажмите Authenticate у GRAF.",
             verified_hosts=("antigravity.google",),
             name_markers=("antigravity",),
+        ),
+        AgentProviderCard(
+            id="raycast",
+            name="Raycast",
+            subtitle="Лаунчер на macOS с поддержкой удаленных MCP-серверов.",
+            kind="local_config",
+            action_label="Скопировать адрес",
+            desktop_action_label="Скопировать адрес",
+            manual_note=(
+                "Откройте Raycast → Manage Servers → Install Server (Remote MCP), "
+                "укажите название GRAF и адрес сервера ниже. Вход пройдет через браузер по OAuth."
+            ),
+            verified_hosts=("raycast.com",),
+            name_markers=("raycast",),
+            secondary=True,
+        ),
+        AgentProviderCard(
+            id="windsurf",
+            name="Windsurf",
+            subtitle="Редактор кода с поддержкой Streamable HTTP MCP.",
+            kind="local_config",
+            action_label="Скопировать конфиг",
+            desktop_action_label="Скопировать конфиг",
+            config_path="~/.codeium/windsurf/mcp_config.json",
+            config_snippet=windsurf_snippet,
+            followup_hint=(
+                "После сохранения откройте панель Cascade MCP, нажмите Refresh и подтвердите вход в браузере."
+            ),
+            verified_hosts=("windsurf.com", "codeium.com"),
+            name_markers=("windsurf", "codeium"),
+            secondary=True,
         ),
     )
 

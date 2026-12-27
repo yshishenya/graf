@@ -73,6 +73,7 @@ def test_cabinet_brand_assets_are_local_and_nonempty() -> None:
         "graf-icon.png",
         "graf-icon@2x.png",
         "favicon.ico",
+        "favicon.svg",
         "favicon-16.png",
         "favicon-32.png",
         "apple-touch-icon.png",

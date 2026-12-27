@@ -15,8 +15,10 @@
         </div>
       </div>
 
+      {% set primary_providers = providers | rejectattr('secondary') | list %}
+      {% set secondary_providers = providers | selectattr('secondary') | list %}
       <ul class="settings-list agent-providers-list" data-agent-providers-primary aria-label="Доступные программы">
-        {% for provider in providers %}
+        {% for provider in primary_providers %}
         {% set matched = connected_by_provider.get(provider.id, []) %}
         <li class="settings-list-item agent-provider-row" data-agent-provider="{{ provider.id }}" data-agent-kind="{{ provider.kind }}" data-agent-connected="{{ 'true' if matched else 'false' }}">
           <div class="settings-list-item__content">
@@ -102,6 +104,42 @@
       <details class="settings-disclosure agent-uninstalled-group" data-agent-uninstalled-group hidden>
         <summary>Другие программы (не найдены на этом компьютере)</summary>
         <ul class="settings-list agent-providers-list" data-agent-providers-secondary></ul>
+      </details>
+      {% endif %}
+
+      {% if secondary_providers %}
+      <details class="settings-disclosure agent-more-providers">
+        <summary>Еще программы ({{ secondary_providers | map(attribute='name') | join(', ') }})</summary>
+        <ul class="settings-list agent-providers-list" aria-label="Дополнительные программы">
+          {% for provider in secondary_providers %}
+          {% set matched = connected_by_provider.get(provider.id, []) %}
+          <li class="settings-list-item agent-provider-row" data-agent-secondary-provider="{{ provider.id }}" data-agent-kind="{{ provider.kind }}" data-agent-connected="{{ 'true' if matched else 'false' }}">
+            <div class="settings-list-item__content">
+              <div class="agent-provider-row__head">
+                <span class="settings-list-item__title">{{ provider.name }}</span>
+                <span class="agent-badge agent-badge--connected"{% if not matched %} hidden{% endif %}>Подключено</span>
+              </div>
+              <span class="settings-list-item__desc">{{ provider.subtitle }}</span>
+              {% if provider.config_snippet %}
+              <details class="settings-disclosure agent-provider-details">
+                <summary>Показать конфиг для <code>{{ provider.config_path }}</code></summary>
+                <pre class="agent-config-snippet"><code>{{ provider.config_snippet }}</code></pre>
+                <div class="agent-command-actions">
+                  <button class="button quiet agent-copy-btn" type="button" data-copy-value="{{ provider.config_snippet }}">Скопировать JSON</button>
+                </div>
+                {% if provider.followup_hint %}<p class="muted">{{ provider.followup_hint }}</p>{% endif %}
+              </details>
+              {% elif provider.manual_note %}
+              <p class="agent-provider-row__hint muted">{{ provider.manual_note }}</p>
+              <div class="agent-command-block">
+                <code class="agent-command-code">{{ server_url }}</code>
+                <button class="button quiet agent-copy-btn" type="button" data-copy-value="{{ server_url }}">Скопировать адрес</button>
+              </div>
+              {% endif %}
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
       </details>
       {% endif %}
     </section>

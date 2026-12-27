@@ -1,63 +1,39 @@
-# GRAF MCP Plugin
+# GRAF (ГРАФ)
 
-Official read-only MCP plugin for **GRAF** (`https://rec.2brain.pro/mcp`) — connect your AI agents to your meeting summaries, speaker-attributed transcripts, and full-text meeting search using OAuth 2.1 + PKCE.
+Official read-only MCP plugin for **GRAF**, a bot-free meeting capture and transcription workspace for macOS and Windows. Capture calls in Zoom, Google Meet, Microsoft Teams, Telegram, Yandex Telemost, or browser meetings via the separate GRAF desktop app (or upload recordings in your browser), then query summaries, action items, and speaker-attributed transcripts directly in Claude.
 
-## Capabilities (Read-Only)
+Get started at [rec.2brain.pro](https://rec.2brain.pro).
 
-- `graf_status` — verify connection and active workspace.
-- `graf_list_meetings` — list meetings by title or date range.
-- `graf_get_meeting` — read meeting metadata, speakers, and material states.
-- `graf_get_summary` — read published meeting summaries.
-- `graf_get_transcript` — read paginated transcripts with speakers and timestamps.
-- `graf_search` — search across accessible summaries and transcripts.
+## По-русски (ГРАФ)
 
-GRAF MCP access is strictly read-only: agents cannot record, modify, delete, or share meetings, and audio files are never exposed.
+Подключите ваши встречи GRAF к Claude. Отдельное настольное приложение GRAF для macOS и Windows записывает звонки в любом приложении без ботов в списке участников и готовит расшифровки по спикерам, итоги и задачи с таймкодами. Этот плагин даёт Claude безопасный доступ только на чтение по OAuth 2.1.
 
-## Install
+Подробности и установка приложения: [rec.2brain.pro](https://rec.2brain.pro).
 
-### Claude Code
+## Included Skills
 
-```bash
-claude plugin marketplace add yshishenya/graf-mcp-plugin
-claude plugin install graf@graf-mcp-plugin
-```
+- **Meeting Summary** — pull the published summary, key decisions, action items, owners, and direct GRAF meeting link by title or date.
+- **Search Decisions** — search across accessible transcripts and summaries to find exact speaker quotes, dates, and timestamps.
 
-Or add the remote MCP server directly:
+## Included Tools (Strictly Read-Only)
 
-```bash
-claude mcp add --transport http --scope user graf https://rec.2brain.pro/mcp
-claude mcp login graf
-```
+- `graf_status` — verify the connected GRAF workspace and available meeting materials.
+- `graf_list_meetings` — browse and filter accessible meetings by title or date range.
+- `graf_get_meeting` — inspect meeting metadata, speakers, and summary/transcript readiness.
+- `graf_get_summary` — read published meeting summaries with direct links back to GRAF.
+- `graf_get_transcript` — read paginated transcripts with speaker labels and timestamps.
+- `graf_search` — search across summaries and transcripts in English and Russian.
 
-### Gemini CLI
+## Participant Notice, Security & Privacy
 
-```bash
-gemini extensions install https://github.com/yshishenya/graf-mcp-plugin
-```
+- Meeting capture is performed solely by the separate GRAF desktop app when explicitly started by the user with a persistent visible recording indicator; before recording begins, GRAF Terms of Service (Section 5) and the in-app recording notice require informing all meeting participants and obtaining their consent.
+- All MCP tools in this plugin are strictly read-only. Raw audio files are never exposed over MCP, and the plugin cannot record, modify, share, or delete meetings.
+- Access requires explicit OAuth 2.1 authorization with PKCE and can be revoked immediately in GRAF Settings → AI Agents.
 
-Then run `/mcp auth graf` inside Gemini CLI.
+## Documentation & Support
 
-### Antigravity
-
-Install this plugin or add `https://rec.2brain.pro/mcp` under `mcpServers.graf.url` in `~/.gemini/config/mcp_config.json`.
-
-### ChatGPT / Codex (OpenAI Plugin Directory)
-
-Build the OpenAI submission archive locally:
-
-```bash
-./scripts/build-openai-zip.sh
-```
-
-Or add directly in Codex CLI:
-
-```bash
-codex mcp add graf --url https://rec.2brain.pro/mcp
-codex mcp login graf
-```
-
-## Documentation & Privacy
-
-- Setup guide: https://rec.2brain.pro/help/mcp
-- Privacy policy (AI agents & cross-border transfer): https://rec.2brain.pro/privacy#privacy-ai-agents
+- [GRAF Website](https://rec.2brain.pro)
+- [MCP Setup Guide](https://rec.2brain.pro/help/mcp)
+- [Privacy Policy](https://rec.2brain.pro/privacy#privacy-ai-agents)
+- [Terms of Service](https://rec.2brain.pro/terms)
 - Support: support@2brain.pro

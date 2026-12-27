@@ -287,11 +287,17 @@ def test_revoked_workspace_session_is_rejected_before_direct_auth_mutation(clien
 
 
 def test_browser_icon_probe_routes_do_not_pollute_cabinet_with_404(client) -> None:
-    for path in ("/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):
+    for path in (
+        "/favicon.ico",
+        "/favicon.svg",
+        "/apple-touch-icon.png",
+        "/apple-touch-icon-precomposed.png",
+    ):
         response = client.get(path)
 
         assert response.status_code == 200
         assert response.content
+        assert client.head(path).status_code == 200
 
 
 def test_meetings_page_accepts_owner_session_cookie_without_legacy_headers(client) -> None:

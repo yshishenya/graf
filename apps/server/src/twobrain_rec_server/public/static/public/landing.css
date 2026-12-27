@@ -168,6 +168,33 @@ img { display: block; max-width: 100%; }
 .product-shot picture { display: block; width: 100%; height: 100%; }
 .product-shot img { width: 100%; height: 100%; object-fit: cover; object-position: center top; }
 
+.mcp-showcase {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) auto;
+  align-items: center;
+  gap: 36px;
+  margin-top: 32px;
+  padding: 36px 40px;
+  border: 1px solid rgba(167, 128, 255, .28);
+  border-radius: 30px;
+  background: radial-gradient(circle at 85% 20%, rgba(140, 92, 255, .18), transparent 55%), var(--night-soft);
+}
+.mcp-showcase-copy .eyebrow { margin-bottom: 14px; color: var(--purple-bright); }
+.mcp-showcase-copy h3 { margin: 0; font-size: clamp(24px, 2.5vw, 32px); font-weight: 590; line-height: 1.15; letter-spacing: -.03em; }
+.mcp-showcase-copy p:not(.eyebrow) { max-width: 660px; margin: 14px 0 0; color: rgba(255,255,255,.72); font-size: 16px; line-height: 1.6; }
+.mcp-showcase-pills { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 0; padding: 0; list-style: none; }
+.mcp-showcase-pills li {
+  padding: 6px 12px;
+  border: 1px solid var(--night-line);
+  border-radius: 99px;
+  background: rgba(255,255,255,.04);
+  color: rgba(255,255,255,.86);
+  font-size: 13px;
+  font-weight: 550;
+}
+.mcp-showcase-actions { display: grid; gap: 12px; min-width: 240px; }
+.mcp-showcase-actions .button { width: 100%; font-size: 14px; }
+
 .audience-block { margin-top: 34px; }
 .audience-list { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .audience-item { min-width: 0; padding: 20px 30px 20px 0; }
@@ -316,6 +343,8 @@ img { display: block; max-width: 100%; }
   .hero-benefits-row { margin-top: 48px; }
   .walkthrough-panel { grid-template-columns: 1fr; }
   .walkthrough-copy { border-right: 0; border-bottom: 1px solid var(--night-line); }
+  .mcp-showcase { grid-template-columns: 1fr; padding: 28px; gap: 24px; }
+  .mcp-showcase-actions { min-width: 0; }
   .faq-grid { grid-template-columns: 1fr; gap: 48px; }
   .platform-download { grid-template-columns: minmax(160px, .8fr) minmax(0, 1.2fr); }
   .platform-download-actions { grid-column: 1 / -1; max-width: 360px; }

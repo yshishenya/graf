@@ -295,3 +295,63 @@ def test_hero_keeps_three_benefits_next_to_the_product_illustration() -> None:
 
     assert hero.index("data-hero-product") < hero.index('class="hero-benefits"')
     assert hero.count("<li><span>0") == 3
+
+
+def test_favicons_support_get_and_head_and_svg_asset() -> None:
+    app = create_app(Settings(public_base_url="https://rec.2brain.pro"))
+    with TestClient(app) as client:
+        for path, expected_ct in (
+            ("/favicon.ico", "image/x-icon"),
+            ("/favicon.svg", "image/svg+xml"),
+            ("/apple-touch-icon.png", "image/png"),
+            ("/apple-touch-icon-precomposed.png", "image/png"),
+        ):
+            get_resp = client.get(path)
+            assert get_resp.status_code == 200, path
+            assert expected_ct in get_resp.headers["content-type"]
+            assert get_resp.content
+
+            head_resp = client.head(path)
+            assert head_resp.status_code == 200, path
+            assert expected_ct in head_resp.headers["content-type"]
+            assert head_resp.content == b""
+
+
+def test_public_mcp_landing_block_bilingual_help_and_catalog_redirects() -> None:
+    app = create_app(Settings(public_base_url="https://rec.2brain.pro"))
+    with TestClient(app) as client:
+        landing = client.get("/")
+        assert landing.status_code == 200
+        assert 'id="mcp-showcase-title"' in landing.text
+        assert 'href="/help/mcp"' in landing.text
+
+        help_mcp = client.get("/help/mcp")
+        assert help_mcp.status_code == 200
+        assert "Подключение ИИ-агентов к встречам GRAF" in help_mcp.text
+        assert 'id="en" lang="en"' in help_mcp.text
+        assert "GRAF MCP Server — Connect Your Meetings to AI" in help_mcp.text
+        assert "https://rec.2brain.pro/mcp" in help_mcp.text
+        assert "cursor://anysphere.cursor-deeplink/mcp/install?name=graf&amp;config=" in help_mcp.text
+        assert "vscode:mcp/install?" in help_mcp.text
+        assert 'href="/download"' in help_mcp.text
+
+        sitemap = client.get("/sitemap.xml")
+        assert "https://rec.2brain.pro/help/mcp" in sitemap.text
+        llms = client.get("/llms.txt")
+        assert "https://rec.2brain.pro/help/mcp" in llms.text
+
+        redirect_default = client.get("/go/claude", follow_redirects=False)
+        assert redirect_default.status_code == 302
+        assert redirect_default.headers["location"] == "/?utm_source=claude_directory&utm_medium=mcp_directory&utm_campaign=graf_mcp"
+        assert redirect_default.headers["cache-control"] == "no-store"
+
+        redirect_download = client.get("/go/mcp-registry?to=download", follow_redirects=False)
+        assert redirect_download.status_code == 302
+        assert redirect_download.headers["location"] == "/download?utm_source=mcp_registry&utm_medium=mcp_directory&utm_campaign=graf_mcp"
+
+        redirect_mcp = client.get("/go/smithery?to=mcp", follow_redirects=False)
+        assert redirect_mcp.status_code == 302
+        assert redirect_mcp.headers["location"] == "/help/mcp?utm_source=smithery&utm_medium=mcp_directory&utm_campaign=graf_mcp"
+
+        assert client.get("/go/unknown-channel", follow_redirects=False).status_code == 404
+        assert client.get("/go/claude?to=https://evil.test", follow_redirects=False).status_code == 404

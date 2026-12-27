@@ -5,28 +5,41 @@
     "url": "https://rec.2brain.pro"
   },
   "metadata": {
-    "description": "Official GRAF MCP plugin marketplace for read-only meeting summaries, transcripts, and search.",
-    "version": "1.0.0"
+    "description": "Official read-only GRAF MCP plugin for meeting summaries, speaker-attributed transcripts, and cross-meeting search in English and Russian.",
+    "version": "1.0.5"
   },
   "plugins": [
     {
       "name": "graf",
       "source": "./",
-      "description": "Read-only access to your GRAF meeting summaries, transcripts, and full-text search via OAuth MCP.",
-      "version": "1.0.0",
+      "category": "productivity",
+      "description": "Connect Claude to your GRAF meeting summaries, speaker-attributed transcripts, and cross-meeting search over read-only OAuth 2.1 MCP. Works with meetings recorded in Zoom, Google Meet, Microsoft Teams, Telegram, and Yandex Telemost via the bot-free GRAF desktop app for macOS and Windows (or browser uploads at rec.2brain.pro). Includes meeting-summary and search-decisions skills. / Доступ к итогам, расшифровкам по спикерам и поиску цитат по встречам GRAF без ботов.",
+      "version": "1.0.5",
       "author": {
         "name": "GRAF",
         "url": "https://rec.2brain.pro"
       },
-      "homepage": "https://rec.2brain.pro/help/mcp",
+      "homepage": "https://rec.2brain.pro",
       "repository": "https://github.com/yshishenya/graf-mcp-plugin",
       "license": "MIT",
       "keywords": [
         "graf",
         "meetings",
+        "meeting-notes",
+        "transcription",
         "transcripts",
         "summaries",
-        "mcp"
+        "action-items",
+        "zoom",
+        "google-meet",
+        "teams",
+        "telegram",
+        "bot-free",
+        "mcp",
+        "встречи",
+        "расшифровка",
+        "итоги",
+        "транскрибация"
       ]
     }
   ]

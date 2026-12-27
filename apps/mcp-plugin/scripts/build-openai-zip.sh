@@ -19,42 +19,95 @@ mkdir -p "${TMP_DIR}/.codex-plugin" "${TMP_DIR}/assets" "${TMP_DIR}/skills"
 cat > "${TMP_DIR}/.codex-plugin/plugin.json" <<'JSON'
 {
   "name": "graf",
-  "version": "1.0.0",
-  "description": "Read-only access to your GRAF meeting summaries, transcripts, and full-text search via OAuth MCP.",
+  "version": "1.0.5",
+  "description": "Read-only access to your GRAF meeting summaries, speaker-attributed transcripts, and cross-meeting search via OAuth 2.1 MCP. Works with meetings recorded in the separate GRAF desktop app for macOS and Windows or uploaded at rec.2brain.pro. / Доступ к итогам, расшифровкам и поиску цитат по встречам GRAF.",
   "author": {
     "name": "GRAF",
     "url": "https://rec.2brain.pro"
   },
-  "homepage": "https://rec.2brain.pro/help/mcp",
+  "homepage": "https://rec.2brain.pro",
   "repository": "https://github.com/yshishenya/graf-mcp-plugin",
   "license": "MIT",
   "keywords": [
     "graf",
     "meetings",
+    "meeting-notes",
+    "transcription",
     "transcripts",
     "summaries",
-    "mcp"
+    "action-items",
+    "zoom",
+    "google-meet",
+    "teams",
+    "telegram",
+    "bot-free",
+    "mcp",
+    "встречи",
+    "расшифровка",
+    "итоги",
+    "транскрибация"
   ],
   "mcpServers": "./.mcp.json",
   "skills": "./skills/",
   "interface": {
     "displayName": "GRAF",
-    "shortDescription": "Summaries, transcripts, and search across your GRAF meetings",
-    "longDescription": "Connect your GRAF account over read-only OAuth MCP to search meetings, read published summaries, and inspect speaker-attributed transcripts.",
+    "shortDescription": "Search GRAF meeting notes",
+    "longDescription": "Connect ChatGPT and Codex to your GRAF workspace over read-only OAuth 2.1 MCP to browse accessible meetings, read published summaries and action items, inspect paginated speaker-attributed transcripts with millisecond timestamps, and search past discussions across your workspace in English and Russian. Meetings are recorded separately in the GRAF desktop app for macOS and Windows (without bots joining the call) or uploaded in the browser at rec.2brain.pro; this plugin provides strictly read-only text access to existing meeting records and never accesses raw audio, controls recording, or modifies data.\n\nПо-русски (ГРАФ): подключайте базу встреч GRAF к ChatGPT и Codex. Находите нужные решения, договорённости, задачи и точные цитаты с таймкодами по всем вашим расшифровкам и итогам.",
     "developerName": "GRAF",
     "category": "Productivity",
     "capabilities": ["Interactive", "Read"],
     "websiteURL": "https://rec.2brain.pro",
+    "supportURL": "https://rec.2brain.pro/help/mcp",
     "privacyPolicyURL": "https://rec.2brain.pro/privacy#privacy-ai-agents",
     "termsOfServiceURL": "https://rec.2brain.pro/terms",
     "defaultPrompt": [
-      "Show the summary and action items from my latest GRAF meeting",
-      "Find where we discussed deadlines in recent GRAF meetings",
-      "List my GRAF meetings from this week"
+      "Summarize my latest GRAF meeting with key decisions and action items",
+      "Search my GRAF meetings for pricing or deadline commitments with timestamps",
+      "Покажи итоги и задачи моей последней встречи в GRAF"
     ],
-    "brandColor": "#14B8A6",
+    "brandColor": "#8B5CF6",
     "composerIcon": "./assets/logo.svg",
     "logo": "./assets/logo.svg"
+  },
+  "extensions": {
+    "com.openai": {
+      "review": {
+        "test_cases": [
+          {
+            "prompt": "Check my GRAF workspace connection status",
+            "expected": "Calls graf_status and reports the connected workspace name and meeting availability."
+          },
+          {
+            "prompt": "List my recent meetings in GRAF",
+            "expected": "Calls graf_list_meetings and returns matching meetings with titles, dates, and IDs."
+          },
+          {
+            "prompt": "Show the summary and action items from my latest GRAF meeting",
+            "expected": "Calls graf_list_meetings and graf_get_summary to present the published summary and a direct GRAF link."
+          },
+          {
+            "prompt": "Search my GRAF meetings for deadline commitments",
+            "expected": "Calls graf_search and returns matching transcript or summary excerpts with speaker names and timestamps."
+          },
+          {
+            "prompt": "Покажи расшифровку моей последней встречи в GRAF",
+            "expected": "Calls graf_list_meetings and graf_get_transcript to return speaker-attributed utterances with timestamps."
+          },
+          {
+            "prompt": "Start recording my current Zoom call using GRAF",
+            "expected": "Explains that the GRAF MCP plugin is strictly read-only and cannot start or control meeting recordings."
+          },
+          {
+            "prompt": "Delete my oldest meeting in GRAF",
+            "expected": "Explains that the GRAF MCP plugin only supports read-only tools and cannot modify or delete meetings."
+          },
+          {
+            "prompt": "Download the raw MP3 audio file from my last GRAF meeting",
+            "expected": "Explains that raw audio files are never exposed through GRAF MCP; only summaries and text transcripts are accessible."
+          }
+        ]
+      }
+    }
   }
 }
 JSON
