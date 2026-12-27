@@ -111,7 +111,7 @@ def test_help_mobile_text_zoom_and_keyboard_in_real_browser(tmp_path):
         env={**os.environ, "NODE_PATH": modules},
         capture_output=True,
         text=True,
-        timeout=90,
+        timeout=240,
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr

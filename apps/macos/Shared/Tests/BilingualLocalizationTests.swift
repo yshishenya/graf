@@ -89,10 +89,12 @@ final class BilingualLocalizationTests: XCTestCase {
             GrafL10n.resolveEffectiveLocale(storedLocale: .en, storedMode: .manual, preferredLanguages: ["ru-RU"], isRunningTests: true),
             .en
         )
+        XCTAssertTrue(GrafL10n.isRunningTests)
         XCTAssertEqual(GrafL10n.currentLocale, .ru)
         GrafL10n.withLocale(.en) {
             XCTAssertEqual(GrafL10n.currentLocale, .en)
         }
+        XCTAssertTrue(GrafL10n.isRunningTests)
         XCTAssertEqual(GrafL10n.currentLocale, .ru)
     }
 
@@ -120,6 +122,7 @@ final class BilingualLocalizationTests: XCTestCase {
         )
 
         GrafL10n.syncServerPreference(locale: .ru, mode: .auto, defaults: defaults, persistToDefaults: true)
+        XCTAssertTrue(GrafL10n.isRunningTests)
         XCTAssertEqual(GrafL10n.currentLocale, .ru)
         XCTAssertEqual(GrafL10n.currentMode, .auto)
         XCTAssertEqual(
@@ -146,6 +149,7 @@ final class BilingualLocalizationTests: XCTestCase {
         XCTAssertFalse(context.update(from: ["locale": "en-US", "mode": "manual"], origin: foreignURL, routePolicy: policy, defaults: defaults))
         // Invalid mode must be rejected.
         XCTAssertFalse(context.update(from: ["locale": "en-US", "mode": "forced"], origin: meetingsURL, routePolicy: policy, defaults: defaults))
+        XCTAssertTrue(GrafL10n.isRunningTests)
         XCTAssertEqual(GrafL10n.currentLocale, .ru)
 
         // Valid server meta updates runtime locale & UserDefaults.

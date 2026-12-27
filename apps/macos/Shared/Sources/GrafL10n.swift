@@ -151,7 +151,14 @@ public enum GrafL10n {
     private static let state = State()
 
     public static var isRunningTests: Bool {
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        let env = ProcessInfo.processInfo.environment
+        if env["XCTestConfigurationFilePath"] != nil
+            || env["XCTestBundlePath"] != nil
+            || env["XCTestSessionIdentifier"] != nil {
+            return true
+        }
+        return NSClassFromString("XCTestCase") != nil
+            || ProcessInfo.processInfo.processName.hasPrefix("swiftpm-testing-helper")
     }
 
     /// Current effective locale taking `@TaskLocal` test overrides, persisted manual preference,
