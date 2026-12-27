@@ -5,21 +5,20 @@
     "url": "https://rec.2brain.pro"
   },
   "metadata": {
-    "description": "Official read-only GRAF MCP plugin for meeting summaries, speaker-attributed transcripts, and cross-meeting search in English and Russian.",
-    "version": "1.0.5"
+    "description": "Official GRAF MCP plugin marketplace for read-only meeting summaries, transcripts, and search.",
+    "version": "1.0.7"
   },
   "plugins": [
     {
       "name": "graf",
       "source": "./",
-      "category": "productivity",
-      "description": "Connect Claude to your GRAF meeting summaries, speaker-attributed transcripts, and cross-meeting search over read-only OAuth 2.1 MCP. Works with meetings recorded in Zoom, Google Meet, Microsoft Teams, Telegram, and Yandex Telemost via the bot-free GRAF desktop app for macOS and Windows (or browser uploads at rec.2brain.pro). Includes meeting-summary and search-decisions skills. / Доступ к итогам, расшифровкам по спикерам и поиску цитат по встречам GRAF без ботов.",
-      "version": "1.0.5",
+      "description": "Read-only OAuth 2.1 access to your GRAF meeting summaries, action items, speaker-attributed transcripts, and cross-meeting search in English and Russian. Before any call recording starts in the separate GRAF desktop app, an in-app recording notice and consent step requires the user to inform all meeting participants that the call is being recorded and obtain their consent, alongside a persistent visible recording indicator. Includes meeting-summary and search-decisions skills. / Итоги встреч, задачи и поиск цитат по расшифровкам GRAF.",
+      "version": "1.0.7",
       "author": {
         "name": "GRAF",
         "url": "https://rec.2brain.pro"
       },
-      "homepage": "https://rec.2brain.pro",
+      "homepage": "https://rec.2brain.pro/help/mcp",
       "repository": "https://github.com/yshishenya/graf-mcp-plugin",
       "license": "MIT",
       "keywords": [
@@ -34,7 +33,6 @@
         "google-meet",
         "teams",
         "telegram",
-        "bot-free",
         "mcp",
         "встречи",
         "расшифровка",

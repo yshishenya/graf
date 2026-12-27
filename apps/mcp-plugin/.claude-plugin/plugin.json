@@ -1,16 +1,13 @@
 {
   "name": "graf",
-  "version": "1.0.5",
-  "description": "Connect Claude to your GRAF meeting summaries, speaker-attributed transcripts, and cross-meeting search over read-only OAuth 2.1 MCP. Works with meetings recorded in Zoom, Google Meet, Microsoft Teams, Telegram, and Yandex Telemost via the bot-free GRAF desktop app for macOS and Windows (or browser uploads at rec.2brain.pro). Includes meeting-summary and search-decisions skills. / Доступ к итогам, расшифровкам по спикерам и поиску цитат по встречам GRAF без ботов.",
+  "version": "1.0.7",
+  "description": "Read-only OAuth 2.1 access to your GRAF meeting summaries, action items, speaker-attributed transcripts, and cross-meeting search in English and Russian. Before any call recording starts in the separate GRAF desktop app, an in-app recording notice and consent step requires the user to inform all meeting participants that the call is being recorded and obtain their consent, alongside a persistent visible recording indicator. Includes meeting-summary and search-decisions skills. / Итоги встреч, задачи и поиск цитат по расшифровкам GRAF.",
   "author": {
     "name": "GRAF",
     "url": "https://rec.2brain.pro"
   },
-  "homepage": "https://rec.2brain.pro",
-  "documentationUrl": "https://rec.2brain.pro/help/mcp",
-  "supportUrl": "https://rec.2brain.pro/help/mcp",
+  "homepage": "https://rec.2brain.pro/help/mcp",
   "privacyPolicyUrl": "https://rec.2brain.pro/privacy#privacy-ai-agents",
-  "termsOfServiceUrl": "https://rec.2brain.pro/terms",
   "repository": "https://github.com/yshishenya/graf-mcp-plugin",
   "license": "MIT",
   "keywords": [
@@ -25,12 +22,14 @@
     "google-meet",
     "teams",
     "telegram",
-    "bot-free",
     "mcp",
     "встречи",
     "расшифровка",
     "итоги",
     "транскрибация"
   ],
-  "displayName": "GRAF"
+  "displayName": "GRAF",
+  "documentationUrl": "https://rec.2brain.pro/help/mcp",
+  "supportUrl": "https://rec.2brain.pro/help/mcp",
+  "termsOfServiceUrl": "https://rec.2brain.pro/terms"
 }
