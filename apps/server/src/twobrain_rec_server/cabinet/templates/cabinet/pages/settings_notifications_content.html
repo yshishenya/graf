@@ -6,7 +6,7 @@
       {{ ui.settings_header(_("Уведомления", "Notifications")) }}
       <section class="settings-section" aria-labelledby="notification-mac-title">
         <div class="settings-section__heading">
-          <div><h2 id="notification-mac-title"{% if embedded %} data-platform-copy="{{ _('На этом компьютере', 'On this computer') }}"{% endif %}>{{ _("На этом Mac", "On this Mac") if embedded else _("В приложении на Mac", "In the Mac app") }}</h2></div>
+          <div><h2 id="notification-mac-title"{% if embedded %} data-platform-copy="{{ _('На этом компьютере', 'On this computer') }}"{% endif %}>{{ _("На этом Mac", "On this Mac") if embedded else _("В приложении GRAF", "In the GRAF app") }}</h2></div>
         </div>
         {% if embedded %}
         <div data-local-notification-settings>
@@ -30,7 +30,7 @@
           <noscript><p>{{ _("Откройте этот раздел в приложении GRAF, чтобы изменить уведомления Mac.", "Open this section in the GRAF desktop app to change Mac notifications.") }}</p></noscript>
         </div>
         {% else %}
-        <p class="muted">{{ _("Откройте приложение GRAF на нужном Mac: Настройки → Уведомления.", "Open the GRAF app on your Mac: Settings → Notifications.") }}</p>
+        <p class="muted">{{ _("Откройте приложение GRAF на вашем компьютере (Mac или Windows): Настройки → Уведомления.", "Open the GRAF app on your computer (Mac or Windows): Settings → Notifications.") }}</p>
         {% endif %}
       </section>
       {% if notification_result %}<p class="settings-status" role="status" aria-live="polite">{{ notification_result }}</p>{% endif %}

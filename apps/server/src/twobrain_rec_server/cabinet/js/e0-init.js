@@ -46,7 +46,6 @@
     initPlayback();
     initSpeakerTimelineResize();
     initMeetingDetailAuthorizationRecovery();
-    renderDetailLocalPlayback();
     initPlaybackRecoveryPolling();
     initSpeakerNameForms();
     initContentExport();
@@ -61,6 +60,9 @@
     initSettingsComboboxes();
     initSettingsConfirmations();
     initBillingCopyControls();
+    initOnboarding();
+    initAgentConnectors();
+    initAgentConsentForm();
   };
 
   // Keep meeting-list fencing listeners ahead of feature-specific HTMX listeners.
@@ -123,7 +125,6 @@
   });
 
   document.body.addEventListener("htmx:afterSwap", (event) => {
-    renderDetailLocalPlayback();
     const target = event.detail?.target;
     const copyRoot = event.detail?.elt || target;
     if (copyRoot instanceof Element) applyPlatformCopy(copyRoot);

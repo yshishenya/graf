@@ -287,11 +287,17 @@ def test_revoked_workspace_session_is_rejected_before_direct_auth_mutation(clien
 
 
 def test_browser_icon_probe_routes_do_not_pollute_cabinet_with_404(client) -> None:
-    for path in ("/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"):
+    for path in (
+        "/favicon.ico",
+        "/favicon.svg",
+        "/apple-touch-icon.png",
+        "/apple-touch-icon-precomposed.png",
+    ):
         response = client.get(path)
 
         assert response.status_code == 200
         assert response.content
+        assert client.head(path).status_code == 200
 
 
 def test_meetings_page_accepts_owner_session_cookie_without_legacy_headers(client) -> None:
@@ -518,9 +524,9 @@ def test_browser_signup_page_matches_email_choice_flow_without_workspace_field(c
     assert "Workspace ID" not in first_step.text
     assert 'name="workspace_id"' not in first_step.text
     assert email_step.status_code == 200
-    assert "Продолжить другим способом" in email_step.text
+    assert "Другие способы регистрации" in email_step.text
     assert 'action="/sign-up/email/start"' in email_step.text
-    assert "Зарегистрироваться" in email_step.text
+    assert "Получить код и продолжить" in email_step.text
     assert 'class="mini-link" href="/terms"' in email_step.text
     assert 'class="mini-link" href="/privacy"' in email_step.text
 

@@ -1568,6 +1568,17 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
         XCTAssertEqual(DesktopCabinetAccessibilityIdentifier.navigationHome, "desktop-cabinet-navigation-home")
     }
 
+    @MainActor
+    func testNativeNavigationControlsFitCompactMacTitlebarWithoutClipping() {
+        XCTAssertLessThanOrEqual(DesktopCabinetNavigationControls.preferredHeight, 28)
+        XCTAssertLessThanOrEqual(
+            DesktopCabinetNavigationControls.buttonHeight,
+            DesktopCabinetNavigationControls.preferredHeight - 4
+        )
+        XCTAssertGreaterThanOrEqual(DesktopCabinetNavigationControls.preferredWidth, 120)
+        XCTAssertLessThanOrEqual(DesktopCabinetNavigationControls.symbolSize, 14)
+    }
+
     func testNativeNavigationShortcutsAreHumanReadableAndUnique() {
         XCTAssertEqual(
             DesktopCabinetNavigationShortcut.allCases.map(\.hint),

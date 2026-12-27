@@ -258,9 +258,10 @@ public:
     // Private candidate only, never a durable success. The native caller must
     // bind index to the current adopted snapshot/account/document before use.
     [[nodiscard]] bool canManualSend(std::size_t index, std::string_view user, std::string_view workspace,
-        bool confirmUnowned) const noexcept;
+        bool confirmUnowned, bool allowPreparedPlayable = false) const noexcept;
     [[nodiscard]] bool prepareManualSend(std::size_t index, std::string_view user, std::string_view workspace,
-        bool confirmUnowned, std::uint64_t nowMs, const std::atomic<bool>* cancellation);
+        bool confirmUnowned, std::uint64_t nowMs, const std::atomic<bool>* cancellation,
+        bool allowPreparedPlayable = false);
     [[nodiscard]] bool canLocalRemoval(std::size_t index, std::string_view user, std::string_view workspace,
         bool resumeIntent = false) const noexcept;
     // Native-confirmed local copy only: never creates server requests or proof.
@@ -325,9 +326,15 @@ private:
 struct ProtectedLocalRecordingTiming {
     std::uint64_t durationMs = 0, startedAtMs = 0, stoppedAtMs = 0;
     int displayTimezoneOffsetMinutes = 0;
-    bool playableDegraded = false; // Display only; native open must obtain a fresh proof.
+    bool playableDegraded = false; // Display only; native save must obtain a fresh proof.
     bool assignableNormal = false; // Display only; manual claim must obtain another full native proof.
     bool playableCalendarNormal = false;
+    bool hasMedia = false;
+    std::array<char, 160> fileStem{};
+    std::uint8_t fileStemLength = 0;
+    [[nodiscard]] std::string_view fileStemView() const noexcept {
+        return {fileStem.data(), fileStemLength};
+    }
 };
 struct ProtectedLocalRecordingTimings {
     std::shared_ptr<const ProtectedUploadQueueValue> snapshot;
@@ -335,6 +342,10 @@ struct ProtectedLocalRecordingTimings {
     [[nodiscard]] bool playableQuarantined(const std::shared_ptr<const ProtectedUploadQueueValue>& value, std::size_t index) const noexcept {
         return snapshot == value && index < rows.size() && rows[index] &&
             (rows[index]->playableDegraded || rows[index]->playableCalendarNormal);
+    }
+    [[nodiscard]] bool playableSendableDegraded(const std::shared_ptr<const ProtectedUploadQueueValue>& value, std::size_t index) const noexcept {
+        return snapshot == value && index < rows.size() && rows[index] &&
+            rows[index]->playableDegraded && rows[index]->hasMedia;
     }
     [[nodiscard]] bool assignableNormal(const std::shared_ptr<const ProtectedUploadQueueValue>& value, std::size_t index) const noexcept {
         return snapshot == value && index < rows.size() && rows[index] && rows[index]->assignableNormal;

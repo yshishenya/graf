@@ -93,7 +93,7 @@ final class EmbeddedCabinetRecordingSettingsBridge: NSObject, @preconcurrency WK
     }
 
     func response(to request: Request) throws -> [String: Any] {
-        let targets = try targets().filter(\.isVerifiedNativePromptTarget)
+        let targets = try targets().filter(\.isConfigurablePromptTarget)
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
         var settings = try store.load()
         var errorMessage: String?

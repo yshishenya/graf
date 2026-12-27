@@ -25,7 +25,13 @@ final class SystemAudioRecordingPackageTests: XCTestCase {
         let manifest = try writer.stop(stoppedAt: Date(timeIntervalSince1970: 11))
         let packageNames = Set(try FileManager.default.contentsOfDirectory(atPath: directory.directoryURL.path))
 
-        XCTAssertEqual(packageNames, Set(["manifest.json", "meeting-transcription.wav", "meeting-review.m4a"]))
+        XCTAssertEqual(
+            packageNames,
+            Set(["manifest.json", directory.transcriptionAudioURL.lastPathComponent, directory.reviewAudioURL.lastPathComponent])
+        )
+        XCTAssertEqual(manifest.fileStem, directory.fileStem)
+        XCTAssertTrue(directory.transcriptionAudioURL.lastPathComponent.hasSuffix(".wav"))
+        XCTAssertTrue(directory.reviewAudioURL.lastPathComponent.hasSuffix(".m4a"))
         XCTAssertTrue(manifest.isV5Package)
         XCTAssertTrue(manifest.isComplete)
         XCTAssertEqual(manifest.mediaScribeSourceMode, "single_wav_v1")
@@ -79,7 +85,7 @@ final class SystemAudioRecordingPackageTests: XCTestCase {
         XCTAssertEqual(manifest.failureReason, .none)
         XCTAssertEqual(
             Set(try FileManager.default.contentsOfDirectory(atPath: directory.directoryURL.path)),
-            Set(["manifest.json", "meeting-transcription.wav", "meeting-review.m4a"])
+            Set(["manifest.json", directory.transcriptionAudioURL.lastPathComponent, directory.reviewAudioURL.lastPathComponent])
         )
     }
 
@@ -159,7 +165,7 @@ final class SystemAudioRecordingPackageTests: XCTestCase {
         XCTAssertEqual(second.finalizedAt, first.finalizedAt)
         XCTAssertEqual(
             Set(try FileManager.default.contentsOfDirectory(atPath: directory.directoryURL.path)),
-            Set(["manifest.json", "meeting-transcription.wav", "meeting-review.m4a"])
+            Set(["manifest.json", directory.transcriptionAudioURL.lastPathComponent, directory.reviewAudioURL.lastPathComponent])
         )
     }
 
@@ -257,9 +263,9 @@ final class SystemAudioRecordingPackageTests: XCTestCase {
             0.1
         )
         XCTAssertEqual(media.mediaScribeField, .mediaFile)
-        XCTAssertEqual(media.fileName, "meeting-transcription.wav")
+        XCTAssertEqual(media.fileName, directory.transcriptionAudioURL.lastPathComponent)
         XCTAssertEqual(playback.mediaScribeField, .playbackFile)
-        XCTAssertEqual(playback.fileName, "meeting-review.m4a")
+        XCTAssertEqual(playback.fileName, directory.reviewAudioURL.lastPathComponent)
         XCTAssertNotEqual(media.sha256, playback.sha256)
         XCTAssertEqual(
             playback.aacPresentationFrameDelta,
@@ -288,7 +294,7 @@ final class SystemAudioRecordingPackageTests: XCTestCase {
         XCTAssertTrue(manifest.isComplete)
         XCTAssertEqual(
             Set(try FileManager.default.contentsOfDirectory(atPath: directory.directoryURL.path)),
-            Set(["manifest.json", "meeting-transcription.wav", "meeting-review.m4a"])
+            Set(["manifest.json", directory.transcriptionAudioURL.lastPathComponent, directory.reviewAudioURL.lastPathComponent])
         )
     }
 

@@ -23,6 +23,8 @@ enum class TimelineFault {
 struct TimelineLimits {
     std::size_t maxBufferedFrames = 960'000;
     std::size_t clockRecoveryFrames = 48;
+    std::size_t continuityBridgeFrames = 96'000;
+    bool allowRouteRebase = false;
 };
 
 struct CanonicalAudioFrame {
@@ -53,6 +55,10 @@ public:
     // Dispatcher EOS after the last accepted microphone batch. B is its exact
     // verified end, while only real render samples can advance the output.
     [[nodiscard]] bool endMicrophone();
+    // Explicitly begin a system-audio-only timeline when no physical microphone
+    // is available and the user allowed system-audio-only capture.
+    void beginSystemAudioOnly() noexcept { microphoneEndPts_ = 0; }
+    void resetSystemAudioOnly() noexcept { if (commonStartPts_ < 0) microphoneEndPts_ = -1; }
     [[nodiscard]] std::vector<CanonicalAudioFrame> takeFrames();
     void setMicrophonePaused(bool paused) noexcept;
 

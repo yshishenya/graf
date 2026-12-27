@@ -1,6 +1,7 @@
 #include "LocalRecordingPackage.h"
 
 #include "../Storage/AtomicFileStore.h"
+#include "../Storage/RecordingFileNaming.h"
 #include "../Storage/Sha256.h"
 #include "../Contracts/JsonString.h"
 
@@ -138,9 +139,9 @@ public:
         token_.reserve(input.size()); // Charge capacity before decoded plaintext.
     }
     bool manifest(ProtectedManifest& value, bool unfinished = false, std::string_view* rawPrivacy = nullptr) {
-        constexpr std::array<std::string_view, 14> keys{"schema_version","canonical_mix_profile","source_kind",
+        constexpr std::array<std::string_view, 15> keys{"schema_version","canonical_mix_profile","source_kind",
             "media_scribe_source_mode","capture_status","capture_reason_code","duration_ms","started_at_ms",
-            "stopped_at_ms","display_timezone_offset_minutes","artifacts",kShortRecordingDiscardedField,"sessionId","privacySegments"};
+            "stopped_at_ms","display_timezone_offset_minutes","artifacts",kShortRecordingDiscardedField,"sessionId","privacySegments","file_stem"};
         unsigned fields = 0;
         if (!object(keys, fields, [&](std::size_t key) {
             switch (key) {
@@ -172,6 +173,13 @@ public:
                 whitespace(); const auto start=cursor_;
                 if (!privacy()) return false;
                 if (rawPrivacy) *rawPrivacy=input_.substr(start,cursor_-start);
+                return true;
+            }
+            case 14: {
+                const auto s = string();
+                if (!s || !RecordingFileNaming::isCanonicalFileStem(*s) || s->size() >= value.evidence.fileStem.size()) return false;
+                std::memcpy(value.evidence.fileStem.data(), s->data(), s->size());
+                value.evidence.fileStemLength = s->size();
                 return true;
             }
             }
@@ -695,13 +703,24 @@ CustodyFileResult<std::shared_ptr<const LocalRecordingPackage::ProtectedInspecti
 CustodyFileResult<bool> LocalRecordingPackage::recoverPreparedRecording(ProtectedCustodyStoreOwner& owner,
     ProtectedUploadQueueValue& candidate, const ProtectedUploadQueueValue& reservation, std::string_view session,
     const std::shared_ptr<const ProtectedInspection>& proof, std::uint64_t now,
-    std::shared_ptr<const std::atomic<bool>> cancellation, std::string_view claimUser, std::string_view claimWorkspace) {
+    std::shared_ptr<const std::atomic<bool>> cancellation, std::string_view claimUser, std::string_view claimWorkspace,
+    bool allowDegradedPlayable) {
+    const bool claimed = !claimUser.empty() || !claimWorkspace.empty();
     if (!proof || !cancellation || cancellation->load() || proof->cancellation_.get() != cancellation.get() ||
         std::string_view(reinterpret_cast<const char*>(proof->session_.data()), proof->session_.size()) != session ||
-        proof->evidence_.integrity != PackageIntegrity::valid || !proof->evidence_.manifestSessionMatched ||
-        !proof->evidence_.durationMs || !proof->pair_ || proof->pair_->current().phase != CustodyPackagePhase::sealedNormal)
+        !proof->evidence_.manifestSessionMatched || !proof->evidence_.durationMs || !proof->pair_)
         return {std::nullopt, CustodyFileError::invalidInput, 0};
-    return owner.recoverRecordingReservation(candidate, reservation, session, proof->pair_, now, std::move(cancellation), claimUser, claimWorkspace);
+    const bool normalPackage = proof->evidence_.integrity == PackageIntegrity::valid &&
+        proof->pair_->current().phase == CustodyPackagePhase::sealedNormal;
+    const bool playableDegraded = allowDegradedPlayable && !claimed &&
+        proof->evidence_.integrity == PackageIntegrity::degraded &&
+        proof->pair_->current().phase == CustodyPackagePhase::sealedDegraded &&
+        proof->evidence_.hasMedia &&
+        proof->evidence_.playback.decodedFrames != 0;
+    if (!normalPackage && !playableDegraded)
+        return {std::nullopt, CustodyFileError::invalidInput, 0};
+    return owner.recoverRecordingReservation(candidate, reservation, session, proof->pair_, now, std::move(cancellation),
+        claimUser, claimWorkspace, playableDegraded);
 }
 
 CustodyFileResult<ReasonCode> LocalRecordingPackage::classifyRecoveryManifest(
@@ -730,6 +749,8 @@ CustodyFileResult<ReasonCode> LocalRecordingPackage::classifyRecoveryManifest(
         if (!previous.evidence.manifestSessionMatched || oldPrivacy!=privacy ||
             previous.evidence.startedAtMs!=terminal.evidence.startedAtMs || previous.evidence.stoppedAtMs!=terminal.evidence.stoppedAtMs ||
             previous.evidence.displayTimezoneOffsetMinutes!=terminal.evidence.displayTimezoneOffsetMinutes ||
+            (previous.evidence.fileStemLength > 0 && terminal.evidence.fileStemLength > 0 &&
+                previous.evidence.fileStemView() != terminal.evidence.fileStemView()) ||
             (previous.degraded ? bytes!=selected : previous.hasArtifacts)) return reject();
     }
     return {terminal.reason,CustodyFileError::none,0};
@@ -913,6 +934,8 @@ CustodyFileResult<LocalRecordingPackage::ProtectedEvidence> LocalRecordingPackag
         if (!playback.ok()) return reject(playback.error,playback.nativeError);
         evidence.playback=*playback.value;
     }
+    evidence.hasMedia = ref(CustodyRole::manifest) != nullptr && ref(CustodyRole::media) != nullptr &&
+        ref(CustodyRole::playback) != nullptr;
     return {evidence,CustodyFileError::none,0};
 }
 
@@ -1053,15 +1076,23 @@ LocalRecordingPackageSnapshot LocalRecordingPackage::inspect(
     // The wall-clock bounds stay optional so a package written before they
     // existed is still readable and simply carries no time to report.
     static const std::regex shape(
-        R"manifest(\{"schema_version":"local-recording-manifest\.v5","canonical_mix_profile":"canonical-mix\.v1","source_kind":"initial_mixed_recording","media_scribe_source_mode":"single_wav_v1"(?:,"capture_status":"(normal|degraded)","capture_reason_code":"([a-z_]+)")?,"duration_ms":([0-9]+)(?:,"started_at_ms":([0-9]+),"stopped_at_ms":([0-9]+),"display_timezone_offset_minutes":(-?[0-9]+))?,"artifacts":\{"media":\{"bytes":([0-9]+),"sha256":"([0-9a-f]{64})"\},"playback":\{"bytes":([0-9]+),"sha256":"([0-9a-f]{64})"\}\}\})manifest");
+        R"manifest(\{"schema_version":"local-recording-manifest\.v5","canonical_mix_profile":"canonical-mix\.v1","source_kind":"initial_mixed_recording","media_scribe_source_mode":"single_wav_v1"(?:,"capture_status":"(normal|degraded)","capture_reason_code":"([a-z_]+)")?,"duration_ms":([0-9]+)(?:,"started_at_ms":([0-9]+),"stopped_at_ms":([0-9]+),"display_timezone_offset_minutes":(-?[0-9]+))?(?:,"file_stem":"([^"\\]+)")?,"artifacts":\{"media":\{"bytes":([0-9]+),"sha256":"([0-9a-f]{64})"\},"playback":\{"bytes":([0-9]+),"sha256":"([0-9a-f]{64})"\}\}\})manifest");
     std::smatch fields;
     std::uint64_t durationMs = 0, wavBytes = 0, playbackBytes = 0;
     if (!std::regex_match(json, fields, shape) ||
         !parseNumber(fields[3].str(), durationMs) || durationMs == 0 ||
-        !parseNumber(fields[7].str(), wavBytes) ||
-        !parseNumber(fields[9].str(), playbackBytes)) {
+        !parseNumber(fields[8].str(), wavBytes) ||
+        !parseNumber(fields[10].str(), playbackBytes)) {
         result.integrity = PackageIntegrity::malformed;
         return result;
+    }
+    if (fields[7].matched) {
+        const auto stem = fields[7].str();
+        if (!RecordingFileNaming::isCanonicalFileStem(stem)) {
+            result.integrity = PackageIntegrity::malformed;
+            return result;
+        }
+        result.fileStem = stem;
     }
     // An impossible bound is dropped instead of trusted; the duration stays
     // authoritative for the package itself, and no time is reported.
@@ -1083,12 +1114,22 @@ LocalRecordingPackageSnapshot LocalRecordingPackage::inspect(
     result.startedAtMs = startedAtMs;
     result.stoppedAtMs = stoppedAtMs;
     result.displayTimezoneOffsetMinutes = displayOffsetMinutes;
+    const auto resolveTrack = [&](std::string_view ext, const std::filesystem::path& legacyPath) {
+        if (!result.fileStem.empty()) {
+            const auto fileName = result.fileStem + std::string(ext);
+            const auto candidate = directory / std::filesystem::u8path(fileName.begin(), fileName.end());
+            if (confinedFile(directory, candidate)) return candidate;
+        }
+        return legacyPath;
+    };
+    const auto wavTrack = resolveTrack(".wav", wav);
+    const auto playbackTrack = resolveTrack(".m4a", playback);
     std::error_code wavExistErr;
-    const bool wavAbsent = !std::filesystem::exists(wav, wavExistErr) && !wavExistErr;
-    const bool mediaValid = matchesArtifact(directory, wav, wavBytes, fields[8].str()) &&
-        canonicalWav(wav, wavBytes, durationMs);
-    const bool playbackMatches = matchesArtifact(directory, playback, playbackBytes, fields[10].str());
-    const bool playbackValid = playbackMatches && canonicalPlayback(playback, durationMs);
+    const bool wavAbsent = !std::filesystem::exists(wavTrack, wavExistErr) && !wavExistErr;
+    const bool mediaValid = matchesArtifact(directory, wavTrack, wavBytes, fields[9].str()) &&
+        canonicalWav(wavTrack, wavBytes, durationMs);
+    const bool playbackMatches = matchesArtifact(directory, playbackTrack, playbackBytes, fields[11].str());
+    const bool playbackValid = playbackMatches && canonicalPlayback(playbackTrack, durationMs);
     const bool degraded = retained || fields[1].str() == "degraded" ||
         (fields[2].matched && fields[2].str() != "none");
     const bool partialValid = allowPartialWavCleared && wavAbsent && !degraded && playbackValid;

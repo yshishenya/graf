@@ -1470,8 +1470,11 @@ def test_embedded_shell_exposes_compact_rail_toggle_and_lucide_nav_icons() -> No
     assert 'aria-expanded="false"' in page
     assert 'data-icon="panel-left-open"' in page
     assert 'aria-current="page"' in page
+    assert 'class="cabinet-sidebar-header"' in page
+    assert 'class="cabinet-brand-link"' in page
     assert 'href="/desktop/meetings"' in page
     assert 'href="/desktop/settings"' in page
+    assert 'class="cabinet-sidebar-nav__item cabinet-sidebar-nav__item--utility"' in page
     for icon in ("search", "calendar-days", "users-round", "settings"):
         assert f'data-icon="{icon}"' in page
     for removed_icon in ("list-checks", "activity"):

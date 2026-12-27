@@ -1,0 +1,35 @@
+{
+  "name": "graf",
+  "version": "1.0.7",
+  "description": "Read-only OAuth 2.1 access to your GRAF meeting summaries, action items, speaker-attributed transcripts, and cross-meeting search in English and Russian. Before any call recording starts in the separate GRAF desktop app, an in-app recording notice and consent step requires the user to inform all meeting participants that the call is being recorded and obtain their consent, alongside a persistent visible recording indicator. Includes meeting-summary and search-decisions skills. / Итоги встреч, задачи и поиск цитат по расшифровкам GRAF.",
+  "author": {
+    "name": "GRAF",
+    "url": "https://rec.2brain.pro"
+  },
+  "homepage": "https://rec.2brain.pro/help/mcp",
+  "privacyPolicyUrl": "https://rec.2brain.pro/privacy#privacy-ai-agents",
+  "repository": "https://github.com/yshishenya/graf-mcp-plugin",
+  "license": "MIT",
+  "keywords": [
+    "graf",
+    "meetings",
+    "meeting-notes",
+    "transcription",
+    "transcripts",
+    "summaries",
+    "action-items",
+    "zoom",
+    "google-meet",
+    "teams",
+    "telegram",
+    "mcp",
+    "встречи",
+    "расшифровка",
+    "итоги",
+    "транскрибация"
+  ],
+  "displayName": "GRAF",
+  "documentationUrl": "https://rec.2brain.pro/help/mcp",
+  "supportUrl": "https://rec.2brain.pro/help/mcp",
+  "termsOfServiceUrl": "https://rec.2brain.pro/terms"
+}

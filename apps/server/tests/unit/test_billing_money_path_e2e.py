@@ -667,7 +667,10 @@ def test_subscription_page_names_the_real_charge_day(client, monkeypatch, tmp_pa
     assert first_attempt in next_charge.group(1)
     assert period_end not in next_charge.group(1)
     # FR-039/041: compact cutoff stays visible next to the exact time/zone line (F306: merged page).
-    paid_until = re.search(r"<p>Оплачено до <strong>(.*?)</strong></p>", page.text, re.S)
+    paid_until = re.search(
+        r'<p class="billing-plan-status">[^\n]*?Оплачено до <strong>([^<]+)</strong></p>',
+        page.text,
+    )
     assert paid_until is not None
     assert paid_until.group(1) == local_datetime(PAID_THROUGH).strftime("%d.%m.%Y")
     assert period_end not in paid_until.group(1)

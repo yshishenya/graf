@@ -199,6 +199,28 @@
     <Error Condition="'%(Content.GrafRequiredNotice)' == 'true' and !Exists('%(Content.FullPath)')"
            Text="Required third-party notice is missing: %(Content.Identity)" />
   </Target>
+  <Target Name="IncludeGrafBrowserBridgeHost" BeforeTargets="AssignTargetPaths"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(GrafBridgeHostIncluded)' != 'true'">
+    <MSBuild Projects="..\BrowserBridgeHost\GrafBrowserBridgeHost.vcxproj"
+             Targets="Build"
+             Properties="Configuration=$(Configuration);Platform=$(Platform)" />
+    <MSBuild Projects="..\BrowserBridgeHost\GrafBrowserBridgeHost.vcxproj"
+             Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration);Platform=$(Platform)">
+      <Output TaskParameter="TargetOutputs" PropertyName="GrafBridgeHostBinary" />
+    </MSBuild>
+    <Error Condition="'$(GrafBridgeHostBinary)' == '' or !Exists('$(GrafBridgeHostBinary)')"
+           Text="Missing graf-browser-bridge-host.exe at $(GrafBridgeHostBinary)." />
+    <PropertyGroup>
+      <GrafBridgeHostIncluded>true</GrafBridgeHostIncluded>
+    </PropertyGroup>
+    <ItemGroup>
+      <Content Include="$(GrafBridgeHostBinary)">
+        <Link>graf-browser-bridge-host.exe</Link>
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </Content>
+    </ItemGroup>
+  </Target>
   <Import Project="$(MSBuildExtensionsPath)\Microsoft\DesktopBridge\Microsoft.DesktopBridge.targets" Condition="Exists('$(MSBuildExtensionsPath)\Microsoft\DesktopBridge\Microsoft.DesktopBridge.targets')" />
   <!-- Import last so Microsoft.Common.targets cannot overwrite Appx packaging hooks. -->
   <Import Project="$(MSBuildExtensionsPath)\Microsoft\VisualStudio\v$(VisualStudioVersion)\AppxPackage\Microsoft.AppxPackage.Targets"

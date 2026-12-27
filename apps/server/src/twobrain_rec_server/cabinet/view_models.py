@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -2165,13 +2166,22 @@ class SettingsCategoryView:
     icon: str
 
 
+agent_access_nav_enabled_var: ContextVar[bool] = ContextVar(
+    "graf_agent_access_nav_enabled", default=False
+)
+
+
 def settings_category_navigation(
     *,
     embedded: bool = False,
     active: str = "overview",
+    include_agents: bool | None = None,
 ) -> tuple[SettingsCategoryView, ...]:
     base = "/desktop/settings" if embedded else "/settings"
-    definitions = (
+    show_agents = (
+        agent_access_nav_enabled_var.get() if include_agents is None else include_agents
+    )
+    definitions: list[tuple[str, str, str, str, str, str, str]] = [
         ("account", t("Аккаунт", "Account"), t("Профиль, интерфейс и безопасность.", "Profile, language, and security."), t("Личная настройка", "Personal"), "/account", t("Личное", "Personal"), "settings"),
         ("referrals", t("Пригласить друзей", "Invite friends"), t("Ссылка для друзей и бонусные дни.", "Referral link and bonus days."), t("Личная настройка", "Personal"), "/referrals", t("Личное", "Personal"), "bookmark"),
         ("billing", t("Тариф и оплата", "Plan & billing"), t("Тариф, хранилище и платежи.", "Plan, storage, and payments."), t("В этом пространстве", "This workspace"), "/billing", t("Рабочее пространство", "Workspace"), "activity"),
@@ -2179,9 +2189,15 @@ def settings_category_navigation(
         ("recording", t("Запись", "Recording"), t("Правила автозаписи встреч.", "Meeting auto-record rules."), t("На этом устройстве", "This device"), "/recording", t("Встречи", "Meetings"), "video"),
         ("summaries", t("Итоги", "AI Notes"), t("Форматы и структура итогов.", "AI Notes templates and structure."), t("В этом пространстве", "This workspace"), "/summaries", t("Встречи", "Meetings"), "transcript"),
         ("calendar", t("Календари", "Calendars"), t("Подключения, календари и подсказки.", "Connections, calendars, and prompts."), t("Личная настройка", "Personal"), "/integrations/calendar", t("Встречи", "Meetings"), "calendar-days"),
+    ]
+    if show_agents:
+        definitions.append(
+            ("agents", t("ИИ-агенты", "AI Agents"), t("Подключение Claude, ChatGPT, Codex и других программ.", "Connect Claude, ChatGPT, Codex, and other tools."), t("Личная настройка", "Personal"), "/agents", t("Встречи", "Meetings"), "sparkles")
+        )
+    definitions.extend([
         ("notifications", t("Уведомления", "Notifications"), t("Подсказки и системные сообщения.", "Prompts and system messages."), t("Личная настройка", "Personal"), "/notifications", t("Приложение", "App"), "bell"),
         ("fair-use", t("Лимиты и проверки", "Limits & reviews"), t("Проверки лимитов и апелляции.", "Usage limit checks and appeals."), t("В этом пространстве", "This workspace"), "/account/fair-use", t("Приложение", "App"), "check"),
-    )
+    ])
     # These pages live outside the settings tree; the sidebar still lists them as settings sections.
     standalone_hrefs = {
         "referrals": "/desktop/referrals" if embedded else "/referrals",
@@ -3043,6 +3059,9 @@ def calendar_context_summary(
     accepted_title_sources = {
         "user_confirmed",
         "calendar",
+        "browser_tab",
+        "window_title",
+        "ai_generated",
         "app_context",
         "generic",
         "upload_provided",

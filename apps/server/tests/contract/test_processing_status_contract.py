@@ -901,7 +901,8 @@ def test_shared_processing_status_scrubs_owner_controls_and_replacement_check(cl
     assert check.json()["code"] == "meeting_not_found"
 
 
-def test_initial_attempt_remains_available_to_workspace_member(client) -> None:
+@pytest.mark.parametrize("member_has_access", [False, True])
+def test_initial_attempt_is_owner_only(client, member_has_access) -> None:
     temporal = FakeTemporalClient()
     client.app.state.temporal_client = temporal
     finalized = create_finalized_meeting(client, "processing-initial-attempt-workspace-member")
@@ -926,10 +927,20 @@ def test_initial_attempt_remains_available_to_workspace_member(client) -> None:
 
     asyncio.run(seed_terminal_initial_attempt())
     add_workspace_user(client)
+    if member_has_access:
+        grant_meeting_to_user(client, meeting_id)
+
+    denied = client.post(
+        f"/api/v1/meetings/{meeting_id}/processing/attempt",
+        headers=auth_headers_for(),
+    )
+    assert denied.status_code == 404, denied.text
+    assert denied.json()["code"] == "meeting_not_found"
+    assert not temporal.starts
 
     response = client.post(
         f"/api/v1/meetings/{meeting_id}/processing/attempt",
-        headers=auth_headers_for(),
+        headers=auth_headers(),
     )
 
     assert response.status_code == 202
@@ -938,7 +949,8 @@ def test_initial_attempt_remains_available_to_workspace_member(client) -> None:
     assert len(temporal.starts) == 1
 
 
-def test_initial_check_remains_available_to_workspace_member(client, monkeypatch) -> None:
+@pytest.mark.parametrize("member_has_access", [False, True])
+def test_initial_check_is_owner_only(client, monkeypatch, member_has_access) -> None:
     finalized = create_finalized_meeting(client, "processing-initial-check-workspace-member")
     meeting_id = UUID(finalized["meeting"]["meeting_id"])
     media_revision_id = UUID(finalized["meeting"]["media_revision"]["media_revision_id"])
@@ -970,18 +982,34 @@ def test_initial_check_remains_available_to_workspace_member(client, monkeypatch
             )
             await db.commit()
 
-    async def dispatch_manual_check(**_kwargs):
+    dispatched = []
+
+    async def dispatch_manual_check(**kwargs):
+        dispatched.append(kwargs)
         return SimpleNamespace(dispatch="update")
 
     asyncio.run(seed_initial_retry())
     add_workspace_user(client)
+    if member_has_access:
+        grant_meeting_to_user(client, meeting_id)
     client.app.state.temporal_client = object()
     monkeypatch.setattr(processing_api, "request_processing_manual_check", dispatch_manual_check)
 
+    # A stale generation used to answer with the meeting's processing state.
+    for generation in (3, 2):
+        denied = client.post(
+            f"/api/v1/meetings/{meeting_id}/processing/check",
+            headers=auth_headers_for(),
+            json={"command_id": "shared-initial-check", "schedule_generation": generation},
+        )
+        assert denied.status_code == 404, denied.text
+        assert denied.json()["code"] == "meeting_not_found"
+    assert dispatched == []
+
     response = client.post(
         f"/api/v1/meetings/{meeting_id}/processing/check",
-        headers=auth_headers_for(),
-        json={"command_id": "shared-initial-check", "schedule_generation": 3},
+        headers=auth_headers(),
+        json={"command_id": "owner-initial-check", "schedule_generation": 3},
     )
 
     assert response.status_code == 200

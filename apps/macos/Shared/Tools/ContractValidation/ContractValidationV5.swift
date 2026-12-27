@@ -153,8 +153,20 @@ func validateV5ProductSurface() throws {
         "Canonical timeline must clean microphone before the unchanged canonical mix"
     )
     try require(
-        writer.contains("meeting-transcription.wav") && writer.contains("meeting-review.m4a"),
+        writer.contains("RecordingFileNaming.isSafeLocalBasename") ||
+            writer.contains("artifact.transcriptionAudioURL.lastPathComponent"),
         "Active v5 writer must publish the canonical WAV and review M4A artifacts"
+    )
+    let namingSource = try String(
+        contentsOf: repositoryRoot.appendingPathComponent(
+            "apps/macos/Shared/Sources/Models/RecordingFileNaming.swift"
+        ),
+        encoding: .utf8
+    )
+    try require(
+        namingSource.contains("meeting-transcription.wav") &&
+            namingSource.contains("meeting-review.m4a"),
+        "Canonical naming contract must preserve legacy fallback filenames"
     )
     for historicalArtifactName in [["mic", ".wav"].joined(), ["incoming", ".wav"].joined()] {
         try require(
@@ -435,18 +447,18 @@ func validateRecordingArtifactFormatFixture() throws {
     try require(
         fixture.package.manifestSchemaVersion == LocalRecordingManifest.schemaVersion &&
             fixture.package.manifestFileName == "manifest.json" &&
-            Set(fixture.package.requiredFiles) == Set(["meeting-transcription.wav", "meeting-review.m4a"]) &&
+            Set(fixture.package.requiredFiles) == Set(["<fileStem>.wav", "<fileStem>.m4a"]) &&
             Set(fixture.package.exactFinalMembers) == Set([
                 "manifest.json",
-                "meeting-transcription.wav",
-                "meeting-review.m4a"
+                "<fileStem>.wav",
+                "<fileStem>.m4a"
             ]) &&
             fixture.package.mediaScribeSourceMode == "single_wav_v1" &&
             fixture.package.serverSourceKind == "initial_mixed_recording" &&
             fixture.package.transportRoles == ["manifest", "media", "playback"] &&
             fixture.package.externalEgressStarted == false &&
             fixture.package.transcriptionStarted == false,
-        "Current recording package must define exactly the v5 manifest, canonical WAV, playback M4A, and no egress"
+        "Current recording package must define the v5 manifest, canonical WAV, exportable M4A, and no egress"
     )
     let tracksByRole = Dictionary(uniqueKeysWithValues: fixture.tracks.map { ($0.role, $0) })
     try require(
@@ -454,7 +466,7 @@ func validateRecordingArtifactFormatFixture() throws {
             tracksByRole[AudioTrackRole.mixedMeetingAudio.rawValue]?.transportRole == DesktopUploadTransportRole.media.rawValue &&
             tracksByRole[AudioTrackRole.mixedMeetingAudio.rawValue]?.mediaScribeField == MediaScribeTrackField.mediaFile.rawValue &&
             tracksByRole[AudioTrackRole.mixedMeetingAudio.rawValue]?.sourceKind == AudioCaptureSourceKind.canonicalMix.rawValue &&
-            tracksByRole[AudioTrackRole.mixedMeetingAudio.rawValue]?.fileName == "meeting-transcription.wav" &&
+            tracksByRole[AudioTrackRole.mixedMeetingAudio.rawValue]?.fileName == "<fileStem>.wav" &&
             tracksByRole[AudioTrackRole.mixedMeetingAudio.rawValue]?.asrInput == true,
         "Canonical WAV must be the one and only v5 ASR input"
     )
@@ -462,9 +474,9 @@ func validateRecordingArtifactFormatFixture() throws {
         tracksByRole[AudioTrackRole.reviewPlayback.rawValue]?.transportRole == DesktopUploadTransportRole.playback.rawValue &&
             tracksByRole[AudioTrackRole.reviewPlayback.rawValue]?.mediaScribeField == MediaScribeTrackField.playbackFile.rawValue &&
             tracksByRole[AudioTrackRole.reviewPlayback.rawValue]?.sourceKind == AudioCaptureSourceKind.canonicalMix.rawValue &&
-            tracksByRole[AudioTrackRole.reviewPlayback.rawValue]?.fileName == "meeting-review.m4a" &&
+            tracksByRole[AudioTrackRole.reviewPlayback.rawValue]?.fileName == "<fileStem>.m4a" &&
             tracksByRole[AudioTrackRole.reviewPlayback.rawValue]?.asrInput == false,
-        "Playback M4A must be required for v5 package playback and never be an ASR input"
+        "Export M4A must be required for v5 package and never be an ASR input"
     )
     let media = tracksByRole[AudioTrackRole.mixedMeetingAudio.rawValue]
     let playback = tracksByRole[AudioTrackRole.reviewPlayback.rawValue]

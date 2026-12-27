@@ -3,7 +3,7 @@ import importlib.util
 import re
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from tests.fakes.fake_minio import FakeMinioStorage
 from twobrain_rec_server.config import Settings, get_settings
 from twobrain_rec_server.db.models import (
-    Meeting,
     Organization,
     PurgeJournal,
     RegisteredDevice,
@@ -262,7 +261,7 @@ def test_production_share_head_upgrades_to_regeneration_merge(
         promotion_counter_function,
         promotion_counter_config,
     ) = asyncio.run(inspect_schema())
-    assert versions == ["0120_bilingual_language_support"]
+    assert versions == ["0126_bilingual_language_support"]
     assert "public.promotion_campaigns" in promotion_counter_function
     assert "search_path=pg_catalog, pg_temp" in promotion_counter_config
     assert {
@@ -273,7 +272,7 @@ def test_production_share_head_upgrades_to_regeneration_merge(
         "billing_registry_gaps",
     }.issubset(tables)
     required_columns = {
-        "meetings": {"deletion_epoch"},
+        "meetings": {"deletion_epoch", "canonical_file_stem"},
         "processing_workflows": {"purpose", "source_fingerprint", "deletion_epoch_at_start"},
         "processing_results": {"processing_workflow_id", "deletion_epoch_at_start"},
         "mediascribe_jobs": {
@@ -1052,17 +1051,23 @@ def test_strict_upload_journal_downgrade_preserves_used_attempt_namespace(
                 )
                 await conn.execute(
                     text(
-                        "INSERT INTO meetings (id, workspace_id, created_by_user_id, device_id, "
-                        "local_recording_id, duration_seconds, status, processing_status, "
-                        "title_source, deletion_epoch) "
-                        "VALUES (:meeting_id, :ws_id, :user_id, :device_id, 'test-journal', 1, "
-                        "'draft', 'not_submitted', 'generic', 0)"
+                        "INSERT INTO meetings ("
+                        "id, workspace_id, created_by_user_id, device_id, local_recording_id, "
+                        "title_source, duration_seconds, status, processing_status, visibility, "
+                        "share_policy_state, download_policy_state, deletion_state, deletion_epoch, "
+                        "retention_policy_state"
+                        ") VALUES ("
+                        ":id, :workspace_id, :created_by_user_id, :device_id, :local_recording_id, "
+                        "'legacy_unknown', 1, 'draft', 'not_submitted', 'owner_only', "
+                        "'not_available', 'not_available', 'none', 0, 'not_configured'"
+                        ")"
                     ),
                     {
-                        "meeting_id": meeting_id,
-                        "ws_id": WORKSPACE_ID,
-                        "user_id": USER_ID,
+                        "id": meeting_id,
+                        "workspace_id": WORKSPACE_ID,
+                        "created_by_user_id": USER_ID,
                         "device_id": DEVICE_ID,
+                        "local_recording_id": "test-journal",
                     },
                 )
                 await conn.execute(

@@ -192,7 +192,7 @@ bool WebViewBridge::isAllowedWebCommand(std::string_view command) noexcept {
            command == "request_app_quit" || command == "local_recording" || command == "app_appearance" ||
            command == "app_language" ||
            command == "native_settings" || command == "delete_selection" || command == "request_app_update" ||
-           command == "export_download" ||
+           command == "export_download" || command == "onboarding_action" ||
            (calendarJoinEnabled_ && (command == "calendar_join" || command == "calendar_join_cancel"));
 }
 

@@ -760,20 +760,28 @@ def render_billing_notification_email(
     locale: str | None = None,
 ) -> tuple[str, str, str]:
     """Render localized subject, plain-text body, and HTML body for a billing email."""
+    from twobrain_rec_server.auth.email_templates import (
+        render_brand_email,
+        render_plain_email,
+    )
+
     lang = _resolve_notification_lang(locale)
     title, body = notification_copy(event, support_email=support_email, locale=locale)
     action_label = "Open GRAF" if lang == "en" else "Открыть кабинет"
-    plain = body if action_url is None else f"{body}\n\n{action_label}: {action_url}"
-    html = (
-        f'<!doctype html><html lang="{lang}"><body>'
-        f"<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;"
-        f'max-width:560px;line-height:1.5"><h1>{escape(title)}</h1><p>{escape(body)}</p>'
-        + (
-            f'<p><a href="{escape(action_url, quote=True)}">{action_label}</a></p>'
-            if action_url
-            else ""
-        )
-        + "</div></body></html>"
+    eyebrow = "GRAF Notification" if lang == "en" else "Уведомление GRAF"
+    plain = render_plain_email(
+        heading=title,
+        lines=[body] if action_url is None else [body, "", f"{action_label}: {action_url}"],
+        lang=lang,
+    )
+    html = render_brand_email(
+        heading=title,
+        preheader=body[:140],
+        eyebrow=eyebrow,
+        intro_html=(escape(body),),
+        cta_label=action_label if action_url else None,
+        cta_url=action_url,
+        lang=lang,
     )
     return title, plain, html
 

@@ -29,6 +29,22 @@ final class SystemAudioPermissionUXTests: XCTestCase {
         XCTAssertTrue(DesktopPermissionOnboardingStatus.needsSettings(state: .unknown, attempted: true))
         XCTAssertTrue(DesktopPermissionOnboardingStatus.needsSettings(state: .denied, attempted: false))
         XCTAssertFalse(DesktopPermissionOnboardingStatus.needsSettings(state: .granted, attempted: true))
+        // Микрофон (.notDetermined / .unknown) никогда не должен прыгать в Системные настройки
+        // даже при сохраненном attempted=true (например, после tccutil reset): сначала нужен
+        // системный запрос AVCaptureDevice.requestAccess, иначе приложения не будет в списке.
+        XCTAssertFalse(DesktopPermissionOnboardingStatus.needsSettings(for: .microphone, state: .unknown, attempted: false))
+        XCTAssertFalse(DesktopPermissionOnboardingStatus.needsSettings(for: .microphone, state: .unknown, attempted: true))
+        XCTAssertTrue(DesktopPermissionOnboardingStatus.needsSettings(for: .microphone, state: .denied, attempted: false))
+        XCTAssertTrue(DesktopPermissionOnboardingStatus.needsSettings(for: .microphone, state: .denied, attempted: true))
+        XCTAssertFalse(DesktopPermissionOnboardingStatus.needsSettings(for: .microphone, state: .granted, attempted: true))
+        XCTAssertFalse(DesktopPermissionOnboardingStatus.needsSettings(for: .microphone, state: .restricted, attempted: true))
+        XCTAssertFalse(DesktopPermissionOnboardingStatus.needsSettings(for: .microphone, state: .stale, attempted: true))
+        XCTAssertFalse(DesktopPermissionOnboardingStatus.needsSettings(for: .systemAudio, state: .unknown, attempted: false))
+        XCTAssertTrue(DesktopPermissionOnboardingStatus.needsSettings(for: .systemAudio, state: .unknown, attempted: true))
+        XCTAssertTrue(DesktopPermissionOnboardingStatus.needsSettings(for: .systemAudio, state: .denied, attempted: false))
+        XCTAssertFalse(DesktopPermissionOnboardingStatus.needsSettings(for: .systemAudio, state: .granted, attempted: true))
+        XCTAssertFalse(DesktopPermissionOnboardingStatus.needsSettings(for: .systemAudio, state: .restricted, attempted: true))
+        XCTAssertFalse(DesktopPermissionOnboardingStatus.needsSettings(for: .systemAudio, state: .stale, attempted: true))
         state.systemAudio = .granted
         XCTAssertTrue(state.isReady)
         XCTAssertNil(state.nextPermission)

@@ -697,6 +697,109 @@ final class BilingualLocalizationTests: XCTestCase {
         XCTAssertEqual(meta?["mode"], "manual")
     }
 
+    // MARK: - 10. Newly Merged Surfaces (Onboarding v2.1, Companion, Hotkeys, Failure Codes, Browser Bridge, Agents)
+
+    @MainActor
+    func testMergedOnboardingCompanionHotkeysAgentsAndFailureDetailsAreFullyEnglishInEnLocale() async throws {
+        try await GrafL10n.withLocale(.en) {
+            // Onboarding v2.1 presets
+            for preset in DesktopOnboardingAutoRecordPreset.allCases {
+                assertNoCyrillic(preset.title, "OnboardingPreset.\(preset).title")
+                assertNoCyrillic(preset.detail, "OnboardingPreset.\(preset).detail")
+                if let badge = preset.badge {
+                    assertNoCyrillic(badge, "OnboardingPreset.\(preset).badge")
+                }
+            }
+
+            // Companion panel helper copy & layout fit in English
+            for appName in ["GRAF", "GRAF Dev"] {
+                let snapshots: [PermissionCompanionSnapshot] = [
+                    PermissionCompanionSnapshot(step: .microphone, state: .denied, applicationName: appName, restartAvailable: true, inApplicationsFolder: true),
+                    PermissionCompanionSnapshot(step: .microphone, state: .unknown, applicationName: appName, restartAvailable: true, inApplicationsFolder: true),
+                    PermissionCompanionSnapshot(step: .microphone, state: .granted, applicationName: appName, restartAvailable: true, inApplicationsFolder: true),
+                    PermissionCompanionSnapshot(step: .systemAudio, state: .denied, applicationName: appName, restartAvailable: true, inApplicationsFolder: true),
+                    PermissionCompanionSnapshot(step: .systemAudio, state: .denied, applicationName: appName, restartAvailable: true, inApplicationsFolder: false),
+                    PermissionCompanionSnapshot(step: .systemAudio, state: .stale, applicationName: appName, restartAvailable: true, inApplicationsFolder: true),
+                    PermissionCompanionSnapshot(step: .systemAudio, state: .granted, applicationName: appName, restartAvailable: true, inApplicationsFolder: true),
+                ]
+                for snap in snapshots {
+                    assertNoCyrillic(DesktopPermissionCompanionController.helperText(for: snap), "Companion.helperText")
+                    let measured = DesktopPermissionCompanionController.measuredCardHeight(for: snap)
+                    let allocated = DesktopPermissionCompanionController.panelHeight(for: snap)
+                    XCTAssertGreaterThanOrEqual(
+                        allocated,
+                        measured,
+                        "EN companion panelHeight (\(allocated)) smaller than fittingSize.height (\(measured)) for \(appName) step=\(snap.step) state=\(snap.state)"
+                    )
+                }
+            }
+
+            // Capture failure codes (including new master codes)
+            for code in [
+                "source_overflow", "stop_drain_limit_exceeded", "canonical_artifact_unavailable",
+                "render_reference_missing", "missing_required_source", "route_generation_changed",
+                "gap_exceeds_bound", "microphone_disconnected_continued_system_audio",
+                "microphone_gap_bridged_degraded", "aec_capture_failed", "aec_output_invalid",
+                "source_stopped", "unknown_code"
+            ] {
+                assertNoCyrillic(
+                    SystemAudioStatusLabels.captureFailureDetail(failureCode: code, hasPlayableFragment: true),
+                    "captureFailureDetail(\(code))"
+                )
+            }
+
+            // Global hotkey validation & idle status
+            for err: GlobalHotkeyValidationError in [.unsupportedKey, .missingModifier, .optionOnlyBreaksTyping, .reservedSystemShortcut] {
+                assertNoCyrillic(err.userMessage, "GlobalHotkeyValidationError.\(err)")
+            }
+            assertNoCyrillic(GlobalHotkeyCoordinator.shared.inspectStatus().message, "GlobalHotkeyCoordinator.inspectStatus")
+
+            // Route policy onboarding & demo routes
+            let origin = try XCTUnwrap(URL(string: "https://graf.example.test"))
+            let policy = DesktopCabinetRoutePolicy(baseURL: origin)
+            for path in ["desktop/onboarding/state", "desktop/meetings/demo", "locale"] {
+                let d = policy.decision(for: origin.appendingPathComponent(path))
+                XCTAssertEqual(d.decision, .allow)
+                assertNoCyrillic(d.userMessage, "RoutePolicy.\(path)")
+            }
+
+            // Browser extension bridge status
+            for kind in BrowserKind.allCases {
+                assertNoCyrillic(kind.displayName, "BrowserKind.\(kind)")
+            }
+            let bridgeStatuses: [BrowserExtensionBridgeStatus] = [
+                .init(detectedBrowsers: [], registeredBrowsers: [], externalExtensionPromptBrowsers: [], waitingForStoreIDs: false, helperPath: "/helper", appVersion: "1", error: nil),
+                .init(detectedBrowsers: [.chrome], registeredBrowsers: [], externalExtensionPromptBrowsers: [], waitingForStoreIDs: true, helperPath: "/helper", appVersion: "1", error: nil),
+                .init(detectedBrowsers: [.chrome, .firefox], registeredBrowsers: [.firefox], externalExtensionPromptBrowsers: [], waitingForStoreIDs: false, helperPath: "/helper", appVersion: "1", error: nil),
+            ]
+            for status in bridgeStatuses {
+                assertNoCyrillic(status.summaryText, "BrowserExtensionBridgeStatus.summaryText")
+            }
+
+            // Agent connectors bridge localized messages
+            let agentEnv = AgentConnectorEnvironment(
+                homeDirectory: URL(fileURLWithPath: "/tmp/nonexistent-graf-test-home"),
+                isExecutable: { _ in false },
+                fileExists: { _ in false },
+                directoryEntries: { _ in [] },
+                isAppInstalled: { _, _ in false },
+                openURL: { _ in true },
+                activateApp: {}
+            )
+            let bridge = EmbeddedCabinetAgentConnectorsBridge(routePolicy: policy, environment: agentEnv)
+            for req in [
+                EmbeddedCabinetAgentConnectorsBridge.Request(version: 1, nonce: "n", action: "cancel", provider: nil),
+                EmbeddedCabinetAgentConnectorsBridge.Request(version: 1, nonce: "n", action: "connect", provider: "claude_web"),
+                EmbeddedCabinetAgentConnectorsBridge.Request(version: 1, nonce: "n", action: "connect", provider: "claude_code"),
+                EmbeddedCabinetAgentConnectorsBridge.Request(version: 1, nonce: "n", action: "disconnect_local", provider: "claude_web"),
+            ] {
+                let reply = await bridge.handle(req)
+                let msg = try XCTUnwrap(reply["message"] as? String)
+                assertNoCyrillic(msg, "AgentBridge.\(req.action).\(req.provider ?? "")")
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     private static func readRepositoryFile(_ relativePath: String) throws -> String {

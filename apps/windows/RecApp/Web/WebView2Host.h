@@ -72,8 +72,9 @@ struct WebViewLocalRecordingRow {
     // only the confirmed prefix of an interrupted recording survived.
     std::optional<std::uint64_t> sessionDurationSeconds;
     bool showsPartialDuration = false;
-    bool canOpen = false;
+    bool canSave = false;
     bool canSend = false;
+    std::string fileStem;
     bool canDelete = false;
     bool uploadComplete = false;
     // Server meeting id once the server owns this recording. The cabinet uses it
@@ -149,6 +150,10 @@ public:
     // Answers one request with the JSON body the page validates. An empty answer
     // is a refusal and reaches the page as such.
     using NativeSettingsHandler = std::function<std::string(const NativeSettingsRequest&)>;
+    using AgentConnectorsReply = std::function<void(std::string)>;
+    using AgentConnectorsHandler = std::function<void(
+        const NativeSettingsBridge::AgentConnectorRequest&, AgentConnectorsReply)>;
+    using AgentConnectorsCancelHandler = std::function<void()>;
 
     // A deletion the cabinet asked for, together with the document that asked. The
     // answer is only delivered to the page it came from, so a slow deletion cannot
@@ -233,6 +238,31 @@ public:
     // they belong to. Without a handler nothing is installed at all, so a page
     // never asks a question this app cannot answer.
     void setNativeSettingsHandler(NativeSettingsHandler handler);
+    using OnboardingActionHandler = std::function<void(std::string)>;
+    void setOnboardingActionHandler(OnboardingActionHandler handler) {
+        onboardingActionHandler_ = std::move(handler);
+    }
+    void publishOnboardingState(std::string stateJson);
+
+    struct DesktopAuthRequest {
+        std::string action;
+        std::string provider;
+        std::string authProvider;
+        std::string manualCode;
+    };
+    using DesktopAuthHandler = std::function<void(const DesktopAuthRequest&)>;
+    void setDesktopAuthHandler(DesktopAuthHandler handler) {
+        desktopAuthHandler_ = std::move(handler);
+    }
+    void notifyDesktopAuthError(std::string message);
+    void hideDesktopAuthWaiting();
+    void installAuthSessionCookie(
+        std::string cookieName,
+        std::string token,
+        std::int64_t expiresAtUnixSeconds,
+        std::function<void()> onCompleted);
+    void setAgentConnectorsHandler(AgentConnectorsHandler handler,
+                                   AgentConnectorsCancelHandler cancelHandler = {});
     // Called when the app's own settings change while the cabinet is open, so the
     // page shows the state that is actually stored. macOS does the same from its
     // settings notifications.
@@ -395,8 +425,9 @@ private:
     bool protectedLocalPublicationPending_ = false;
     std::chrono::steady_clock::time_point protectedLocalRetryAt_{};
     [[nodiscard]] CustodyString protectedLocalRecordingsMessage() const;
-    [[nodiscard]] bool protectedLocalOpenAllowed(const ProtectedUploadQueueValue::Item&) const noexcept;
+    [[nodiscard]] bool protectedLocalSaveAllowed(const ProtectedUploadQueueValue::Item&) const noexcept;
     [[nodiscard]] bool protectedLocalClaimAllowed(std::size_t index) const noexcept;
+    [[nodiscard]] bool protectedLocalPreparedSendAllowed(std::size_t index) const noexcept;
     void failProtectedLocalPublication() noexcept;
     std::string userTimeZone_, userTimeSession_, userTimeCookieToken_;
     std::uint64_t userTimeRevision_ = 0, userTimeCookieGeneration_ = 0;
@@ -458,9 +489,19 @@ private:
     std::function<void()> nativeApplyZoom_;
     WorkspaceZoomPreference workspaceZoom_;
     NativeSettingsHandler nativeSettingsHandler_;
+    OnboardingActionHandler onboardingActionHandler_;
+    std::string latestOnboardingStateJson_;
+    DesktopAuthHandler desktopAuthHandler_;
+    std::string desktopAuthNonce_;
+    std::function<void()> nativeInstallLoginAuthBridge_;
+    std::function<void(std::string_view)> nativeRunLoginAuthScript_;
+    std::function<void(std::string, std::string, std::int64_t, std::function<void()>)> nativeInstallAuthCookie_;
+    AgentConnectorsHandler agentConnectorsHandler_;
+    AgentConnectorsCancelHandler agentConnectorsCancelHandler_;
     // The value the page had to echo back. Rotated with every document that may
     // use the bridge, so a request from an older page is not answered.
     std::string nativeSettingsNonce_;
+    void cancelAgentConnectors() noexcept;
     // The nonce of the document on screen, kept so an answer carries the same
     // envelope the page was handed when it loaded.
     std::string documentNonce_;

@@ -216,10 +216,11 @@ jobs:
         }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
-    # The bounded fast lane includes the relocated runner contracts that spawn
-    # real bash/pytest subprocesses; keep the generous ceiling while governance
-    # tests run in parallel in their own 4-shard matrix.
-    timeout-minutes: 90
+    # Governance tests run separately in their own 4-shard matrix and pytest
+    # aborts hangs via faulthandler_timeout=600, so 45 minutes leaves margin for
+    # legitimate 31m+ hosted fast-lane runs while halving the 90m stall ceiling
+    # and matching the 2640s (44m) text-reuse wait ceiling.
+    timeout-minutes: 45
     env:
       GRAF_CI_REQUESTED_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.event_name == 'merge_group' && github.event.merge_group.head_sha || inputs.requested_sha }}
       GRAF_CI_EVIDENCE_PATH: .dev/ci-evidence/github-${{ github.run_id }}.json

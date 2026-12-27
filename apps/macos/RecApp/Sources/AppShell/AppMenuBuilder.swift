@@ -74,6 +74,20 @@ enum AppMenuBuilder {
         )
         addItem(
             to: appMenu,
+            title: GrafL10n.tr("menu.onboardingWizard"),
+            action: #selector(AppLifecycleDelegate.openOnboardingWizard(_:)),
+            target: zoomTarget
+        )
+        let previewItem = appMenu.addItem(
+            withTitle: GrafL10n.tr("menu.onboardingPreview"),
+            action: #selector(AppLifecycleDelegate.openOnboardingPreview(_:)),
+            keyEquivalent: ""
+        )
+        previewItem.target = zoomTarget
+        previewItem.isAlternate = true
+        previewItem.keyEquivalentModifierMask = [.option]
+        addItem(
+            to: appMenu,
             title: GrafL10n.tr("menu.focusNotification"),
             action: #selector(AppLifecycleDelegate.focusNotification(_:)),
             target: zoomTarget,
@@ -132,9 +146,7 @@ enum AppMenuBuilder {
             to: recordingMenu,
             title: RecordingMenuState.muteTitle,
             action: #selector(AppLifecycleDelegate.toggleMicrophoneFromMenu(_:)),
-            target: zoomTarget,
-            keyEquivalent: "m",
-            modifiers: [.command, .shift]
+            target: zoomTarget
         )
 
         let editMenuItem = NSMenuItem()

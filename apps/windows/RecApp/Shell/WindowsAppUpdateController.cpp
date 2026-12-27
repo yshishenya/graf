@@ -33,6 +33,10 @@ public:
             }
             const auto info = package.GetAppInstallerInfo();
             if (!info || !info.Uri()) {
+                if (package.SignatureKind() == ApplicationModel::PackageSignatureKind::Store) {
+                    result_ = {AppUpdateState::unavailable, AppUpdateReason::storeManaged};
+                    return;
+                }
                 result_ = {AppUpdateState::unavailable, AppUpdateReason::noAssociation};
                 return;
             }
@@ -380,6 +384,7 @@ std::wstring appUpdateDetail(AppUpdateResult result, bool operationPending) {
     case AppUpdateReason::custodyUnhealthy: return std::wstring(AppStrings::Text(StringId::UpdateDetailCustodyUnhealthy));
     case AppUpdateReason::notReady: return std::wstring(AppStrings::Text(StringId::UpdateDetailNotReady));
     case AppUpdateReason::restartFailed: return std::wstring(AppStrings::Text(StringId::UpdateDetailRestartFailed));
+    case AppUpdateReason::storeManaged: return std::wstring(AppStrings::Text(StringId::UpdateDetailStoreManaged));
     case AppUpdateReason::none: break;
     }
     switch (result.state) {

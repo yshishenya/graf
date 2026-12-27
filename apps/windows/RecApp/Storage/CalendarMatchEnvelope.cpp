@@ -121,7 +121,7 @@ CustodyCodecResult<SealedCalendarMatchReplay> sealCalendarMatchReplay(const Cale
         return {std::nullopt, Error::invalidInput, 0};
     const auto request = DesktopApiClient::createMeetingRequest<CustodyString>(scope.recording.recordingId,
         scope.revisionId, input.durationSeconds, input.startedAtMs, input.stoppedAtMs,
-        input.displayTimezoneOffsetMinutes, input.attemptId);
+        input.displayTimezoneOffsetMinutes, input.attemptId, input.fileStem);
     if (!request || !request->hasTimeline() || request->title.empty() || request->titleSource.empty())
         return {std::nullopt, Error::invalidInput, 0};
     auto key = DesktopApiClient::idempotencyKey<CustodyString>(

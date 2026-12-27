@@ -19,6 +19,14 @@ from twobrain_rec_server.db.models import StorageReservation as StorageReservati
 
 CANONICAL_PLAYBACK_PROFILE = "review_m4a_aac_lc_48k_mono_64k_v1"
 CANONICAL_PLAYBACK_FILENAME = "meeting-review.m4a"
+CANONICAL_PLAYBACK_EXTENSION = ".m4a"
+
+
+def is_canonical_playback_object_key(storage_object_key: str) -> bool:
+    """Return whether an object key represents a finalized `.m4a` playback artifact."""
+
+    leaf = storage_object_key.rsplit("/", 1)[-1]
+    return leaf.endswith(CANONICAL_PLAYBACK_EXTENSION) and not leaf.startswith(".")
 
 
 @dataclass(slots=True)
@@ -80,7 +88,7 @@ def is_chargeable_playback_artifact(
         track_role == "playback"
         and status == "stored"
         and normalization_profile_version == CANONICAL_PLAYBACK_PROFILE
-        and storage_object_key.rsplit("/", 1)[-1] == CANONICAL_PLAYBACK_FILENAME
+        and is_canonical_playback_object_key(storage_object_key)
     )
 
 
@@ -143,7 +151,8 @@ async def project_active_playback_storage(
                 # no-archive revision's precedence over an older archive.
                 | ((TrackArtifact.status == "purged") & no_archive & published_before_purge)
             ),
-            TrackArtifact.storage_object_key.endswith("/meeting-review.m4a"),
+            TrackArtifact.storage_object_key.like(f"%{CANONICAL_PLAYBACK_EXTENSION}"),
+            ~TrackArtifact.storage_object_key.contains("/."),
         )
         .subquery()
     )
@@ -198,7 +207,7 @@ async def logically_release_playback_quota(
     )
     released = 0
     for artifact in artifacts:
-        if artifact.storage_object_key.rsplit("/", 1)[-1] != CANONICAL_PLAYBACK_FILENAME:
+        if not is_canonical_playback_object_key(artifact.storage_object_key):
             continue
         released += artifact.byte_length
         artifact.status = "deleted"

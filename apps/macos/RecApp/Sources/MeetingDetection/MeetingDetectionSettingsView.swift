@@ -24,6 +24,7 @@ public struct MeetingDetectionSettingsView: View {
 
     private let store: MeetingDetectionSettingsStore
     private let registryStore: MeetingTargetRegistryStore
+    private let bridgeInstaller: BrowserExtensionBridgeInstaller
     private let notificationCenter: NotificationCenter
 
     @State private var settings: MeetingDetectionSettings
@@ -33,6 +34,7 @@ public struct MeetingDetectionSettingsView: View {
     @State private var search = ""
     @State private var settingsAvailable: Bool
     @ObservedObject private var localeObserver = GrafLocaleObserver.shared
+    @State private var bridgeStatus: BrowserExtensionBridgeStatus
 
     public init(
         store: MeetingDetectionSettingsStore = MeetingDetectionSettingsStore(),
@@ -40,15 +42,18 @@ public struct MeetingDetectionSettingsView: View {
             cacheURL: MeetingDetectionAppModule.targetRegistryCacheURL(),
             bundledRegistryURL: MeetingDetectionAppModule.bundledTargetRegistryURL
         ),
+        bridgeInstaller: BrowserExtensionBridgeInstaller = BrowserExtensionBridgeInstaller(),
         notificationCenter: NotificationCenter = .default
     ) {
         self.store = store
         self.registryStore = registryStore
+        self.bridgeInstaller = bridgeInstaller
         self.notificationCenter = notificationCenter
         let loaded = try? store.load()
         _settings = State(initialValue: loaded ?? MeetingDetectionSettings())
         _settingsAvailable = State(initialValue: loaded != nil)
         _promptCapableTargets = State(initialValue: Self.loadPromptCapableTargets(from: registryStore))
+        _bridgeStatus = State(initialValue: bridgeInstaller.currentStatus())
     }
 
     public var body: some View {
@@ -60,6 +65,7 @@ public struct MeetingDetectionSettingsView: View {
         .onAppear {
             reloadSettings()
             reloadRegistryTargets()
+            bridgeStatus = bridgeInstaller.currentStatus()
         }
         .onReceive(notificationCenter.publisher(for: .twoBrainRecMeetingDetectionSettingsDidChange)) { _ in
             reloadSettings()
@@ -167,10 +173,17 @@ public struct MeetingDetectionSettingsView: View {
                         VStack(spacing: 0) {
                             ForEach(filteredTargets, id: \.id) { target in
                                 HStack(spacing: 12) {
-                                    Text(target.displayName)
-                                        .fontWeight(.medium)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(target.displayName)
+                                            .fontWeight(.medium)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        if target.isBrowserPromptTarget {
+                                            Text(GrafL10n.tr("meetingDetection.settings.inBrowser"))
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     AutomaticRecordingRulePicker(
                                         title: target.displayName,
                                         selection: ruleBinding(for: target.id),
@@ -184,6 +197,135 @@ public struct MeetingDetectionSettingsView: View {
                             }
                         }
                     }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(GrafL10n.tr("meetingDetection.settings.unknownSection"))
+                        .font(.headline)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(GrafL10n.tr("meetingDetection.settings.unknownRowTitle"))
+                                .fontWeight(.medium)
+                            Text(GrafL10n.tr("meetingDetection.settings.unknownRowSubtitle"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        AutomaticRecordingRulePicker(
+                            title: GrafL10n.tr("meetingDetection.settings.unknownSection"),
+                            selection: unknownTargetRuleBinding,
+                            isDisabled: !settingsAvailable
+                        )
+                    }
+
+                    if !settings.customTargetRules.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(GrafL10n.tr("meetingDetection.settings.rememberedSection"))
+                                .font(.subheadline.weight(.medium))
+                            ForEach(settings.customTargetRules.keys.sorted(), id: \.self) { id in
+                                HStack(spacing: 12) {
+                                    Text(settings.customTargetDisplayNames[id] ?? id)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    AutomaticRecordingRulePicker(
+                                        title: settings.customTargetDisplayNames[id] ?? id,
+                                        selection: ruleBinding(for: id),
+                                        isDisabled: !settingsAvailable
+                                    )
+                                    Button(GrafL10n.tr("meetingDetection.settings.removeButton")) {
+                                        removeCustomTarget(id: id)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(.secondary)
+                                }
+                                .frame(minHeight: 36)
+                            }
+                        }
+                    }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(GrafL10n.tr("meetingDetection.settings.browserTabsSection"))
+                        .font(.headline)
+                    Text(GrafL10n.tr("meetingDetection.settings.browserTabsSubtitle"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Toggle(GrafL10n.tr("meetingDetection.settings.accessibilityToggle"), isOn: browserAccessibilityBinding)
+                        .disabled(!settingsAvailable)
+                    if settings.browserAccessibilityEnabled && !MacOSBrowserAccessibilityProvider.isTrusted() {
+                        HStack(spacing: 12) {
+                            Text(GrafL10n.tr("meetingDetection.settings.accessibilityNeedPermission"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button(GrafL10n.tr("meetingDetection.settings.grantAccessButton")) {
+                                MacOSBrowserAccessibilityProvider.requestPermission()
+                            }
+                        }
+                    }
+                    Toggle(GrafL10n.tr("meetingDetection.settings.appleScriptToggle"), isOn: browserScriptingBinding)
+                        .disabled(!settingsAvailable)
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(GrafL10n.tr("meetingDetection.settings.extensionSection"))
+                        .font(.headline)
+                    Text(GrafL10n.tr("meetingDetection.settings.extensionSubtitle"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(bridgeStatus.summaryText)
+                        .font(.callout)
+                    if !bridgeStatus.detectedBrowsers.isEmpty {
+                        Text(GrafL10n.format(
+                            "meetingDetection.settings.detectedBrowsers",
+                            ["browsers": bridgeStatus.detectedBrowsers.map(\.displayName).joined(separator: ", ")]
+                        ))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 12) {
+                        Button(GrafL10n.tr("meetingDetection.settings.refreshBridgeButton")) {
+                            let installer = bridgeInstaller
+                            Task.detached(priority: .utility) {
+                                let updated = installer.provisionIfNeeded(force: true)
+                                await MainActor.run {
+                                    bridgeStatus = updated
+                                }
+                            }
+                        }
+                        if let storeURL = bridgeStatus.detectedBrowsers.compactMap({ bridgeInstaller.storeURL(for: $0) }).first {
+                            Button(GrafL10n.tr("meetingDetection.settings.installExtensionButton")) {
+                                NSWorkspace.shared.open(storeURL)
+                            }
+                        }
+                        if let privacyURL = URL(string: bridgeInstaller.currentConfig.privacyPolicyUrl),
+                           privacyURL.scheme == "https" {
+                            Button(GrafL10n.tr("meetingDetection.settings.extensionPrivacyButton")) {
+                                NSWorkspace.shared.open(privacyURL)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(GrafL10n.tr("meetingDetection.settings.telemetrySection"))
+                        .font(.headline)
+                    Toggle(GrafL10n.tr("meetingDetection.settings.telemetryToggle"), isOn: telemetryUploadBinding)
+                        .disabled(!settingsAvailable)
+                    Text(GrafL10n.tr("meetingDetection.settings.telemetryDetail"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(24)
@@ -213,6 +355,66 @@ public struct MeetingDetectionSettingsView: View {
                 updateRules([targetID: rule])
             }
         )
+    }
+
+    private var unknownTargetRuleBinding: Binding<AutomaticRecordingRule> {
+        Binding(
+            get: { settings.unknownTargetRule },
+            set: { rule in
+                updateSettings { $0.unknownTargetRule = rule }
+            }
+        )
+    }
+
+    private var browserAccessibilityBinding: Binding<Bool> {
+        Binding(
+            get: { settings.browserAccessibilityEnabled },
+            set: { enabled in
+                updateSettings { $0.browserAccessibilityEnabled = enabled }
+                if enabled && !MacOSBrowserAccessibilityProvider.isTrusted() {
+                    MacOSBrowserAccessibilityProvider.requestPermission()
+                }
+            }
+        )
+    }
+
+    private var browserScriptingBinding: Binding<Bool> {
+        Binding(
+            get: { settings.browserScriptingEnabled },
+            set: { enabled in
+                updateSettings { $0.browserScriptingEnabled = enabled }
+            }
+        )
+    }
+
+    private var telemetryUploadBinding: Binding<Bool> {
+        Binding(
+            get: {
+                settings.uploadMode == .automaticCandidateUpload &&
+                    settings.unknownIdentityUploadAllowed
+            },
+            set: { enabled in
+                updateSettings { draft in
+                    draft.unknownIdentityUploadAllowed = enabled
+                    draft.uploadMode = enabled ? .automaticCandidateUpload : .localOnly
+                }
+            }
+        )
+    }
+
+    private func removeCustomTarget(id: String) {
+        updateSettings { $0.removeCustomTarget(id: id) }
+    }
+
+    private func updateSettings(_ transform: (inout MeetingDetectionSettings) -> Void) {
+        do {
+            settings = try store.update(transform)
+            settingsAvailable = true
+            saveError = nil
+            notificationCenter.post(name: .twoBrainRecMeetingDetectionSettingsDidChange, object: nil)
+        } catch {
+            saveError = GrafL10n.tr("meetingDetection.settings.saveFailed")
+        }
     }
 
     private func updateRules(_ changes: [String: AutomaticRecordingRule]) {
@@ -263,7 +465,7 @@ public struct MeetingDetectionSettingsView: View {
         in registry: MeetingTargetRegistryDocument
     ) -> [MeetingTargetRegistryTarget] {
         return registry.targets
-            .filter(\.isVerifiedNativePromptTarget)
+            .filter(\.isConfigurablePromptTarget)
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
     }
 }

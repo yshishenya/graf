@@ -196,3 +196,75 @@ class MeetingDetectionTelemetryRateLimitBucket(Base):
     window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     blocked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class GlobalMeetingDetectionCandidate(Base):
+    __tablename__ = "global_meeting_detection_candidates"
+    __table_args__ = (
+        Index(
+            "uq_global_meeting_detection_candidates_key",
+            "platform",
+            "candidate_kind",
+            "candidate_key",
+            unique=True,
+        ),
+        Index(
+            "ix_global_meeting_detection_candidates_queue",
+            "state",
+            "user_remembered_count",
+            "reporting_installation_count",
+            "max_candidate_score",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    platform: Mapped[str] = mapped_column(String(40), nullable=False)
+    candidate_kind: Mapped[str] = mapped_column(String(80), nullable=False)
+    candidate_key: Mapped[str] = mapped_column(String(240), nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String(80))
+    signing_team_id: Mapped[str | None] = mapped_column(String(160))
+    publisher_cert_sha256: Mapped[str | None] = mapped_column(String(64))
+    executable_name: Mapped[str | None] = mapped_column(String(120))
+    state: Mapped[str] = mapped_column(String(60), nullable=False, default="new")
+    max_candidate_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    candidate_reasons_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    reporting_workspace_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reporting_installation_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_observation_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    manual_record_nearby_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    calendar_or_join_hint_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    user_remembered_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    first_seen_bucket: Mapped[date | None] = mapped_column(Date)
+    last_seen_bucket: Mapped[date | None] = mapped_column(Date)
+    promoted_target_id: Mapped[str | None] = mapped_column(String(80))
+    last_alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class GlobalMeetingDetectionCandidateReporter(Base):
+    __tablename__ = "global_meeting_detection_candidate_reporters"
+    __table_args__ = (
+        Index(
+            "uq_global_meeting_detection_candidate_reporter",
+            "candidate_id",
+            "workspace_id",
+            "device_id",
+            unique=True,
+        ),
+        Index(
+            "ix_global_meeting_detection_candidate_reporters_ws",
+            "candidate_id",
+            "workspace_id",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    candidate_id: Mapped[UUID] = mapped_column(
+        ForeignKey("global_meeting_detection_candidates.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"), nullable=False)
+    device_id: Mapped[UUID] = mapped_column(ForeignKey("registered_devices.id"), nullable=False)
+    remembered_reported: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

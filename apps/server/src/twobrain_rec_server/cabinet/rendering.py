@@ -436,10 +436,23 @@ def render_meeting_list_page(
     limit: int = MEETING_LIST_PAGE_SIZE,
     poll_step: int = 0,
     upload_limits: ManualUploadLimits | None = None,
+    onboarding_quickstart=None,
 ) -> str:
     query_value = " ".join((response.filters.q or "").split())
     sort_value = cabinet_view_models.normalize_meeting_list_sort(response.filters.sort)
     active_filter_count = int(bool(response.filters.status)) + int(bool(response.filters.access))
+    quickstart_html = (
+        trusted_component_html(
+            render_template(
+                "cabinet/fragments/onboarding_quickstart.html",
+                quickstart=onboarding_quickstart,
+                csrf_token=csrf_token,
+            ),
+            source="meeting_list.onboarding_quickstart",
+        )
+        if onboarding_quickstart is not None
+        else None
+    )
     return _page_shell(
         t("Мои встречи", "My meetings"),
         embedded=embedded,
@@ -449,6 +462,7 @@ def render_meeting_list_page(
         content_template="cabinet/pages/meeting_list_content.html",
         filter_action=_base_path(embedded),
         filter_reset_url=f"{_base_path(embedded)}?sort={sort_value}",
+        onboarding_quickstart=quickstart_html,
         list_region=trusted_component_html(
             _render_meeting_list_region(
                 response,
@@ -492,6 +506,25 @@ def render_meeting_list_page(
             ),
             source="meeting_list.upcoming_recurring",
         ),
+    )
+
+
+def render_demo_meeting_page(
+    demo: dict[str, object],
+    *,
+    embedded: bool = False,
+    csrf_token: str | None = None,
+    product_analytics_provider: dict[str, object] | None = None,
+    profile=None,
+) -> str:
+    return _page_shell(
+        str(demo.get("title") or t("Пример встречи", "Sample meeting")),
+        embedded=embedded,
+        csrf_token=csrf_token,
+        product_analytics_provider=product_analytics_provider,
+        profile=profile,
+        content_template="cabinet/pages/demo_meeting_content.html",
+        demo=demo,
     )
 
 
@@ -1275,21 +1308,28 @@ def _render_meeting_list_empty(*, embedded: bool) -> str:
     if embedded:
         copy = escape(
             t(
-                "Начните запись в приложении или загрузите готовую запись.",
-                "Start recording in the app or upload an existing recording.",
+                "Начните запись в приложении, посмотрите пример итогов или загрузите готовую запись.",
+                "Start recording in the app, view sample AI Notes, or upload an existing recording.",
             )
         )
-        actions = upload_button
+        actions = (
+            '<button class="button primary" type="button" data-onboarding-start-recording>'
+            f'<span>{escape(t("Начать запись", "Start recording"))}</span></button>'
+            '<button class="button" type="button" data-manual-upload-open>'
+            f'{render_icon("upload")}<span>{escape(t("Загрузить запись", "Upload recording"))}</span></button>'
+            f'<a class="button quiet" href="/desktop/meetings/demo">{escape(t("Открыть пример", "Open example"))}</a>'
+        )
     else:
         copy = escape(
             t(
-                "Загрузите готовую запись. Записывать встречи можно в приложении GRAF.",
-                "Upload an existing recording. You can record live meetings in the GRAF desktop app.",
+                "Загрузите готовую запись. Или откройте пример итогов.",
+                "Upload an existing recording or open sample AI Notes.",
             )
         )
         actions = (
             upload_button
             + f'<a class="button" href="/download">{escape(t("Скачать приложение", "Download app"))}</a>'
+            + f'<a class="button quiet" href="/meetings/demo">{escape(t("Открыть пример", "Open example"))}</a>'
         )
     return (
         f'<div class="empty-state"><strong>{escape(t("Пока нет встреч", "No meetings yet"))}</strong>'
@@ -1480,6 +1520,7 @@ def render_meeting_detail_page(
     viral_copy_footer_enabled: bool = True,
     viral_referral_url: str = "",
     shared_parallel_meetings: list[dict[str, object]] | None = None,
+    first_result_hint_dismissed: bool = False,
 ) -> str:
     content = _render_meeting_detail_content(
         review,
@@ -1492,6 +1533,7 @@ def render_meeting_detail_page(
         viral_copy_footer_enabled=viral_copy_footer_enabled,
         viral_referral_url=viral_referral_url,
         shared_parallel_meetings=shared_parallel_meetings,
+        first_result_hint_dismissed=first_result_hint_dismissed,
     )
     return _page_shell(
         review.meeting.title,
@@ -1516,6 +1558,7 @@ def render_meeting_detail_fragment(
     viral_copy_footer_enabled: bool = True,
     viral_referral_url: str = "",
     shared_parallel_meetings: list[dict[str, object]] | None = None,
+    first_result_hint_dismissed: bool = False,
 ) -> str:
     return render_template(
         "cabinet/fragments/meeting_detail.html",
@@ -1531,6 +1574,7 @@ def render_meeting_detail_fragment(
                 viral_copy_footer_enabled=viral_copy_footer_enabled,
                 viral_referral_url=viral_referral_url,
                 shared_parallel_meetings=shared_parallel_meetings,
+                first_result_hint_dismissed=first_result_hint_dismissed,
             ),
             source="meeting_detail.content",
         ),
@@ -1550,6 +1594,7 @@ def _render_meeting_detail_content(
     viral_copy_footer_enabled: bool = True,
     viral_referral_url: str = "",
     shared_parallel_meetings: list[dict[str, object]] | None = None,
+    first_result_hint_dismissed: bool = False,
 ) -> str:
     transcript_rows = rendered_transcript_rows(review)
     speaker_palette = _speaker_palette(review.speakers)
@@ -1653,6 +1698,7 @@ def _render_meeting_detail_content(
     )
     return render_template(
         "cabinet/pages/meeting_detail_content.html",
+        first_result_hint_dismissed=first_result_hint_dismissed,
         is_meeting_owner=bool(
             shared_workspace_id is None
             and review.access is not None
@@ -2630,25 +2676,42 @@ def _render_home_upcoming(
     today = local_datetime(datetime.now(UTC)).date()
     today_badge = _render_calendar_date_badge(today, today)
 
+    def _upcoming_notice_row(
+        title: str, detail: str, action_label: str | None = None
+    ) -> str:
+        resolved_action = action_label if action_label is not None else t("Настроить", "Configure")
+        return (
+            '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
+            f"{today_badge}"
+            f'<div class="calendar-home-upcoming__empty"><strong>{escape(title)}</strong>'
+            f"<p>{escape(detail)}</p></div>"
+            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">{escape(resolved_action)}</a>'
+            "</div>"
+        )
+
     if credential_issue and not preview:
         body = (
             '<div class="calendar-home-upcoming__list">'
-            '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
-            f"{today_badge}"
-            f'<div class="calendar-home-upcoming__empty"><strong>{escape(t("Календарь нужно переподключить", "Calendar needs reconnection"))}</strong>'
-            f'<p>{escape(t("Откройте настройки и восстановите доступ. Ручная запись по-прежнему доступна.", "Open settings to restore access. Manual recording remains available."))}</p></div>'
-            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">{escape(t("Настроить", "Configure"))}</a>'
-            "</div></div>"
+            + _upcoming_notice_row(
+                t("Нужно переподключить календарь", "Calendar needs reconnection"),
+                t(
+                    "Откройте настройки и восстановите доступ. Ручная запись по-прежнему доступна.",
+                    "Open settings to restore access. Manual recording remains available.",
+                ),
+            )
+            + "</div>"
         )
     elif provider_issue and not preview:
         body = (
             '<div class="calendar-home-upcoming__list">'
-            '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
-            f"{today_badge}"
-            f'<div class="calendar-home-upcoming__empty"><strong>{escape(t("Календарный сервис недоступен", "Calendar service unavailable"))}</strong>'
-            f'<p>{escape(t("Попробуйте позже. GRAF не показывает устаревшее событие как актуальное.", "Try again later. GRAF does not display stale events as current."))}</p></div>'
-            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">{escape(t("Настроить", "Configure"))}</a>'
-            "</div></div>"
+            + _upcoming_notice_row(
+                t("Календарный сервис недоступен", "Calendar service unavailable"),
+                t(
+                    "Попробуйте позже. GRAF не показывает устаревшее событие как актуальное.",
+                    "Try again later. GRAF does not display stale events as current.",
+                ),
+            )
+            + "</div>"
         )
     elif preview:
         def _upcoming_meta(item: cabinet_view_models.UpcomingPreviewItemView) -> str:
@@ -2691,13 +2754,21 @@ def _render_home_upcoming(
                 f'title="{escape(full_label)}" aria-label="{escape(full_label)}">{escape(label)}</time>'
             )
 
+        notice_row = (
+            _upcoming_notice_row(
+                "Нужно переподключить календарь",
+                "Откройте настройки и восстановите доступ. Ручная запись по-прежнему доступна.",
+            )
+            if credential_issue
+            else ""
+        )
         has_today = any(local_datetime(item.starts_at).date() == today for item in preview)
         today_empty_row = (
             '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--today-empty">'
             f"{today_badge}"
             f'<div class="calendar-home-upcoming__today-copy"><span class="muted">{escape(t("На сегодня встреч нет", "No meetings today"))}</span></div>'
             "</div>"
-            if not has_today
+            if not has_today and not notice_row
             else ""
         )
         rows = "".join(
@@ -2720,7 +2791,7 @@ def _render_home_upcoming(
             """
             for item in preview
         )
-        body = f'<div class="calendar-home-upcoming__list">{today_empty_row}{rows}</div>'
+        body = f'<div class="calendar-home-upcoming__list">{notice_row}{today_empty_row}{rows}</div>'
     elif not calendar_surface.sources:
         body = (
             '<div class="calendar-home-upcoming__list">'
@@ -2734,12 +2805,15 @@ def _render_home_upcoming(
     elif calendar_surface.selected_calendar_count_total == 0:
         body = (
             '<div class="calendar-home-upcoming__list">'
-            '<div class="calendar-home-upcoming__row calendar-home-upcoming__row--notice">'
-            f"{today_badge}"
-            f'<div class="calendar-home-upcoming__empty"><strong>{escape(t("Выберите календари внутри источника", "Select calendars to display"))}</strong>'
-            f'<p>{escape(t("До выбора календарей встречи и подсказки не появляются.", "Meetings and prompts will not appear until you select at least one calendar."))}</p></div>'
-            f'<a class="calendar-home-upcoming__settings" href="{settings_href}">{escape(t("Выбрать", "Select"))}</a>'
-            "</div></div>"
+            + _upcoming_notice_row(
+                t("Выберите календари внутри источника", "Select calendars to display"),
+                t(
+                    "До выбора календарей встречи и подсказки не появляются.",
+                    "Meetings and prompts will not appear until you select at least one calendar.",
+                ),
+                t("Выбрать", "Select"),
+            )
+            + "</div>"
         )
     else:
         body = (
@@ -3065,8 +3139,8 @@ def _calendar_participant_label(kind: str) -> str:
 
 def _render_list_delete_dialog() -> str:
     bounded_copy = t(
-        "Запись будет удалена везде, где ее контролирует GRAF. Уже скачанные или экспортированные копии могут оставаться вне контроля GRAF.",
-        "This recording will be deleted everywhere GRAF controls. Previously downloaded or exported copies remain outside GRAF control.",
+        "Запись будет удалена везде, где ее контролирует GRAF. Уже скачанные или экспортированные копии, а также тексты, прочитанные ИИ-агентами, могут оставаться вне контроля GRAF.",
+        "This recording will be deleted everywhere GRAF controls. Previously downloaded or exported copies, as well as text already read by AI agents, may remain outside GRAF control.",
     )
     title_one = escape(t("Удалить запись?", "Delete recording?"))
     title_many = escape(t("Удалить записи?", "Delete recordings?"))

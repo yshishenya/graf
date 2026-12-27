@@ -8,6 +8,10 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
     private var mainWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var calendarTrayController: CalendarTrayController?
+    private var floatingPillController: FloatingRecordingPillController?
+    private var microphoneHotkeyController: GlobalMicrophoneHotkeyController?
+    private var controlSnapshotSubscription: AnyCancellable?
+    private var activeGlobalHotkeyLabel: String?
     private var trayRecordingState: GrafTrayRecordingState = .idle
     private let workspaceZoomStore = WorkspaceZoomStore()
     private let interfacePreferences = InterfacePreferencesStore()
@@ -40,6 +44,7 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
     @objc private func handleLocaleDidChange() {
         AppMenuBuilder.install(on: NSApp, zoomTarget: self)
         calendarTrayController?.refreshLocale()
+        floatingPillController?.refreshLocale()
         NSApp.dockTile.badgeLabel = DockRecordingIndicator.badgeLabel(for: trayRecordingState)
         settingsWindow?.title = MeetingDetectionSettingsView.windowTitle
     }
@@ -83,8 +88,60 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             event: "app_launch_finished",
             detail: "activationPolicy=regular"
         )
+        SystemMicrophoneMuteController.shared.onLog = { event, detail in
+            AppLog.writeRaw(event: event, detail: detail)
+        }
+        _ = SystemMicrophoneMuteController.shared.recoverIfNeeded()
         NSApp.activate(ignoringOtherApps: true)
         presentMainWindow(reason: "launch")
+        floatingPillController = FloatingRecordingPillController(
+            preferences: interfacePreferences,
+            onToggleMicrophone: { [weak self] in self?.toggleMicrophoneFromFloatingSurface(source: "floating_pill") },
+            onStopRecording: { [weak self] in self?.stopRecordingFromMenu(nil) },
+            onOpenMainWindow: { [weak self] in self?.presentMainWindow(reason: "floating_pill") }
+        )
+        let hotkeyController = GlobalMicrophoneHotkeyController(
+            preference: interfacePreferences.micMuteHotkeyPreference
+        )
+        hotkeyController.onToggle = { [weak self] in
+            self?.toggleMicrophoneFromFloatingSurface(source: "global_hotkey")
+        }
+        hotkeyController.onStatusChanged = { [weak self] label in
+            guard let self else { return }
+            self.activeGlobalHotkeyLabel = label
+            AppLog.writeRaw(
+                event: "global_hotkey.mic_mute_state",
+                detail: "active=\(label != nil) binding=\(label ?? "none")"
+            )
+            self.floatingPillController?.updateGlobalHotkeyLabel(label)
+        }
+        hotkeyController.onDetailedStatusChanged = { status in
+            if status.conflict {
+                AppLog.writeRaw(
+                    event: "global_hotkey.mic_mute_conflict",
+                    detail: "mode=\(status.mode.rawValue) binding=\(status.conflictLabel ?? "none") fallback=\(status.fallbackUsed)"
+                )
+            }
+        }
+        microphoneHotkeyController = hotkeyController
+        GlobalHotkeyCoordinator.shared.attach(hotkeyController)
+        controlSnapshotSubscription = DesktopControlModel.shared.$snapshot
+            .sink { [weak self] snapshot in
+                guard let self else { return }
+                let recordingActive: Bool = {
+                    guard let state = snapshot.session?.state else { return false }
+                    return [.starting, .active, .paused, .degraded].contains(state)
+                }()
+                self.microphoneHotkeyController?.setRecordingActive(recordingActive)
+                var enriched = snapshot
+                if enriched.globalHotkeyLabel == nil {
+                    enriched.globalHotkeyLabel = self.activeGlobalHotkeyLabel
+                }
+                self.floatingPillController?.update(
+                    snapshot: enriched,
+                    canHideForSession: self.calendarTrayController?.isStatusItemVisible == true
+                )
+            }
         let trayModel = CalendarTrayModel {
             guard let client = DesktopUploadClient.configuredFromEnvironment() else {
                 throw DesktopUploadClientError.invalidBaseURL
@@ -147,9 +204,13 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         return true
     }
 
-    /// Ссылка со страницы загрузки: метки кампании попадают в приложение (FR-022).
+    /// Ссылка со страницы загрузки, входа из браузера или общей встречи.
     func application(_: NSApplication, open urls: [URL]) {
         for url in urls {
+            if DesktopBrowserAuthController.shared.handleIncomingURL(url) {
+                presentMainWindow(reason: "desktop_browser_auth")
+                continue
+            }
             if SharedMeetingHandoffInbox.shared.receive(url) {
                 presentMainWindow(reason: "shared_meeting_handoff")
                 NotificationCenter.default.post(name: .grafSharedMeetingHandoffDidArrive, object: nil)
@@ -183,9 +244,28 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             if allowed, let sender {
                 // Карточка не должна переживать закрытие окна GRAF: она принадлежит
                 // текущему процессу и не может оставаться самостоятельным баннером.
+                DesktopPermissionCompanionController.shared.dismiss()
                 DesktopNotificationPresenter.shared.dismissAllCards()
                 NotificationCenter.default.post(name: .twoBrainRecDismissMeetingDetectionPrompt, object: nil)
                 sender.close()
+                if sender === self?.mainWindow,
+                   !UserDefaults.standard.bool(forKey: "onboarding.firstCloseHintSeen.v1") {
+                    UserDefaults.standard.set(true, forKey: "onboarding.firstCloseHintSeen.v1")
+                    DesktopNotificationPresenter.shared.card.present(
+                        .preview(
+                            title: GrafL10n.tr("lifecycle.menuBarHint.title"),
+                            message: GrafL10n.tr("lifecycle.menuBarHint.message")
+                        ),
+                        onAction: { _ in
+                            DesktopNotificationPresenter.shared.card.dismiss()
+                        }
+                    )
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                        if DesktopNotificationPresenter.shared.card.presentedContent?.identifier == "graf.card.preview" {
+                            DesktopNotificationPresenter.shared.card.dismiss()
+                        }
+                    }
+                }
             }
         }
         return false
@@ -261,6 +341,7 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             }
             // Карточка живёт в отдельной панели и иначе остаётся поверх экрана,
             // пока асинхронное завершение приложения ещё не закончено.
+            DesktopPermissionCompanionController.shared.dismiss()
             DesktopNotificationPresenter.shared.dismissAllCards()
             NotificationCenter.default.post(name: .twoBrainRecDismissMeetingDetectionPrompt, object: nil)
             self.appUpdateController.updateProtectedWork(
@@ -280,6 +361,9 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
     }
 
     func applicationWillTerminate(_: Notification) {
+        microphoneHotkeyController?.deactivate()
+        floatingPillController?.tearDown()
+        SystemMicrophoneMuteController.shared.endMonitoringAndRestore(reason: "app_will_terminate")
         AppLog.flush()
         if relaunchAfterTermination {
             relaunchAfterTermination = false
@@ -361,6 +445,9 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
             defer: false
         )
         window.title = GrafAppChannel.current.displayName
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor = DesktopDesignTokens.backgroundNSColor
         window.minSize = NSSize(width: 1040, height: 680)
         window.isReleasedWhenClosed = false
         window.isRestorable = false
@@ -436,6 +523,28 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
 
     @objc func openSettings(_: Any?) { openSettingsSection("account") }
 
+    @objc func openOnboardingWizard(_: Any?) {
+        presentMainWindow(reason: "onboarding_menu")
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: .twoBrainRecOpenOnboardingWizard,
+                object: nil,
+                userInfo: ["preview": false]
+            )
+        }
+    }
+
+    @objc func openOnboardingPreview(_: Any?) {
+        presentMainWindow(reason: "onboarding_preview")
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: .twoBrainRecOpenOnboardingWizard,
+                object: nil,
+                userInfo: ["preview": true]
+            )
+        }
+    }
+
     private func openSettingsSection(_ section: String, retry: Bool = false) {
         presentMainWindow(reason: "settings")
         DispatchQueue.main.async {
@@ -467,6 +576,16 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         AppLog.writeRaw(
             event: "capture_control.action_dispatched",
             detail: "source=application_menu action=\(state.microphoneAction)"
+        )
+        _ = DesktopControlModel.shared.send(state.microphoneAction)
+    }
+
+    private func toggleMicrophoneFromFloatingSurface(source: String) {
+        let state = RecordingMenuState.resolve(DesktopControlModel.shared.snapshot)
+        guard state.canToggleMicrophone else { return }
+        AppLog.writeRaw(
+            event: "capture_control.action_dispatched",
+            detail: "source=\(source) action=\(state.microphoneAction)"
         )
         _ = DesktopControlModel.shared.send(state.microphoneAction)
     }
@@ -552,7 +671,16 @@ final class AppLifecycleDelegate: NSObject, NSApplicationDelegate, NSMenuItemVal
         }
         if menuItem.action == #selector(toggleMicrophoneFromMenu(_:)) {
             let state = RecordingMenuState.resolve(DesktopControlModel.shared.snapshot)
-            menuItem.title = state.microphoneTitle
+            let suffix: String
+            if let activeGlobalHotkeyLabel {
+                suffix = " (\(activeGlobalHotkeyLabel))"
+            } else if !state.canToggleMicrophone,
+                      let configured = GlobalHotkeyCoordinator.shared.preference.effectiveDisplayBinding {
+                suffix = " (\(configured.displayLabel))"
+            } else {
+                suffix = ""
+            }
+            menuItem.title = state.microphoneTitle + suffix
             return state.canToggleMicrophone
         }
         guard menuItem.action == #selector(checkForUpdates(_:)) else { return true }
@@ -621,4 +749,5 @@ extension Notification.Name {
     static let twoBrainRecOpenSettings = Notification.Name("pro.2brain.graf.openSettings")
     static let twoBrainRecOpenMeetingsFromTray = Notification.Name("pro.2brain.graf.openMeetingsFromTray")
     static let twoBrainRecOpenLocalCacheFromTray = Notification.Name("pro.2brain.graf.openLocalCacheFromTray")
+    static let twoBrainRecOpenOnboardingWizard = Notification.Name("pro.2brain.graf.openOnboardingWizard")
 }

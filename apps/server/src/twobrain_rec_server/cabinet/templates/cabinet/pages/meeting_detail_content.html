@@ -41,27 +41,34 @@
         {% endif %}
       </div>
     </div>
-    {% for shared_alt in shared_parallel_meetings or [] %}
-    <aside class="cabinet-banner cabinet-banner--subtle" data-parallel-shared-banner>
-      <span>{% if current_lang() == 'en' %}A recording from <strong>{{ shared_alt.sender_name }}</strong> is also available ({{ shared_alt.duration_label }}, {{ shared_alt.scope_label }}){% else %}Доступна также запись от <strong>{{ shared_alt.sender_name }}</strong> ({{ shared_alt.duration_label }}, {{ shared_alt.scope_label }}){% endif %}</span>
-      <div class="action-row">
-        <a class="button quiet" href="{{ shared_alt.href }}">{{ _("Открыть", "Open") }} →</a>
+    <div class="meeting-detail-banners">
+      {% for shared_alt in shared_parallel_meetings or [] %}
+      <aside class="cabinet-banner cabinet-banner--subtle" data-parallel-shared-banner>
+        <span>{% if current_lang() == 'en' %}A recording from <strong>{{ shared_alt.sender_name }}</strong> is also available ({{ shared_alt.duration_label }}, {{ shared_alt.scope_label }}){% else %}Доступна также запись от <strong>{{ shared_alt.sender_name }}</strong> ({{ shared_alt.duration_label }}, {{ shared_alt.scope_label }}){% endif %}</span>
+        <div class="action-row">
+          <a class="button quiet" href="{{ shared_alt.href }}">{{ _("Открыть", "Open") }} →</a>
+        </div>
+      </aside>
+      {% endfor %}
+      {% if is_meeting_owner %}
+      <aside class="cabinet-banner cabinet-banner--subtle" data-first-result-hint data-first-result-hint-dismissed="{{ 'true' if first_result_hint_dismissed|default(false) else 'false' }}" hidden>
+        <span>{{ _("Первые итоги готовы! Попробуйте другой формат, переименуйте спикеров или отправьте итоги участникам по почте.", "Your first AI Notes are ready! Try another template, rename speakers, or email the notes to participants.") }}</span>
+        <div class="action-row">
+          <button type="button" class="button quiet" data-first-result-hint-dismiss>{{ _("Понятно", "Got it") }}</button>
+        </div>
+      </aside>
+      <div class="cabinet-banner" data-summary-send-all-banner hidden>
+        <span data-summary-send-all-label></span>
+        <div class="action-row">
+          <button type="button" class="button primary" data-summary-send-all-btn>{{ _("Отправить всем", "Send to all") }}</button>
+          <button type="button" class="button quiet" data-summary-send-all-suppress hidden>{{ _("Не отправлять", "Don't send") }}</button>
+          <button type="button" class="button quiet" data-summary-send-all-toggle hidden>{{ _("Выбрать…", "Choose…") }}</button>
+          <button type="button" class="icon-button" aria-label="{{ _('Скрыть', 'Hide') }}" data-summary-send-all-dismiss>{{ icons.icon("x") }}</button>
+        </div>
+        <div data-summary-send-all-roster hidden></div>
       </div>
-    </aside>
-    {% endfor %}
-    {% if is_meeting_owner %}
-    <div class="cabinet-banner" data-summary-send-all-banner hidden>
-      <span data-summary-send-all-label></span>
-      <div class="action-row">
-        <button type="button" class="button primary" data-summary-send-all-btn>{{ _("Отправить итоги всем", "Send AI Notes to all") }}</button>
-        <button type="button" class="button quiet" data-summary-send-all-suppress hidden>{{ _("Не отправлять", "Don't send") }}</button>
-        <button type="button" class="button quiet" data-summary-send-all-toggle hidden>{{ _("Выбрать участников", "Choose recipients") }}</button>
-        <button type="button" class="icon-button" aria-label="{{ _('Скрыть', 'Hide') }}" data-summary-send-all-dismiss>{{ icons.icon("x") }}</button>
-      </div>
-      <div data-summary-send-all-roster hidden></div>
+      {% endif %}
     </div>
-    {% endif %}
-    <button type="button" class="button quiet" data-summary-share-ask hidden>{{ _("Отправить итоги", "Send AI Notes") }}</button>
     <div id="meeting-share-host" data-share-dialog-host></div>
     <div class="meeting-detail-navigation" data-meeting-detail-navigation>
     <div class="tabs meeting-detail-tabs" role="tablist" aria-label="{{ _('Содержимое встречи', 'Meeting content') }}">
@@ -103,7 +110,7 @@
             <p class="summary-format-help" id="summary-format-help">{% if current_outcome_set_id %}{{ _("Выбор другого формата создаст новую версию. Текущие итоги останутся доступны до полной проверки новой версии, после чего она заменит их автоматически.", "Choosing another format generates a new version. Your current AI Notes stay visible until the new version is verified and replaces them automatically.") }}{% elif summary_lifecycle.generation_state in ['preparing', 'updating', 'blocked'] %}{{ _("Готовим итоги. Они появятся здесь автоматически. Расшифровку и запись уже можно открыть.", "Generating AI Notes. They will appear here automatically. You can already view the transcript and recording.") }}{% else %}{{ _("Расшифровка готова. Выберите формат, чтобы подготовить итоги.", "The transcript is ready. Choose a format to generate AI Notes.") }}{% endif %}</p>
           </div>
         </details>
-        {% if current_outcome_set_id %}<button type="button" class="button quiet summary-refresh-button" data-summary-refresh-button data-summary-refresh-mode="update" aria-describedby="summary-format-help">{{ icons.icon("refresh") }}<span>{{ _("Обновить итоги", "Regenerate AI Notes") }}</span></button>{% endif %}
+        {% if current_outcome_set_id %}<button type="button" class="button quiet summary-refresh-button summary-refresh-button--icon" data-summary-refresh-button data-summary-refresh-mode="update" aria-label="{{ _('Обновить итоги', 'Regenerate AI Notes') }}" title="{{ _('Обновить итоги', 'Regenerate AI Notes') }}" aria-describedby="summary-format-help">{{ icons.icon("refresh") }}</button>{% endif %}
         {% if not current_outcome_set_id %}<button type="button" class="button primary summary-refresh-button summary-refresh-button--generate" data-summary-refresh-button data-summary-refresh-mode="generate" aria-describedby="summary-format-help">{{ icons.icon("sparkles") }}<span>{{ _("Создать итоги", "Generate AI Notes") }}</span></button>{% endif %}
       </div>
     {% endif %}
@@ -114,6 +121,9 @@
       {% if content_export_available %}
       <button type="button" class="meeting-detail-copy" data-detail-copy aria-describedby="detail-copy-status" hidden disabled><span class="meeting-detail-copy__icon" data-detail-copy-icon>{{ icons.icon("copy") }}</span><span class="meeting-detail-copy__icon meeting-detail-copy__icon--check" data-detail-copy-check hidden>{{ icons.icon("check") }}</span><span data-detail-copy-label>{{ _("Копировать", "Copy") }}</span></button>
       <p id="detail-copy-status" class="sr-only meeting-detail-copy-status" data-detail-copy-status role="status" aria-live="polite"></p>
+      {% endif %}
+      {% if is_meeting_owner and summary_rendered_state in ['ready', 'available'] %}
+      <button type="button" class="meeting-detail-send" data-summary-send-open aria-haspopup="dialog" aria-controls="meeting-send-dialog" aria-expanded="false" title="{{ _('Отправить итоги по почте', 'Send AI Notes by email') }}">{{ icons.icon("send") }}<span>{{ _("Отправить", "Send") }}</span></button>
       {% endif %}
     </div>
     </div>
@@ -134,6 +144,16 @@
           <p class="processing-recovery-copy" id="processing-recovery-copy" data-processing-recovery-copy>{% if replacement_failed %}{{ _("Текущая версия не изменилась.", "The current version was kept unchanged.") }}{% elif processing_reason_label %}{{ processing_reason_label }}{% elif transcript_degraded_reason == 'diarization_pending' %}{{ _("Мы еще определяем, кто говорит. Расшифровка появится, когда это закончится.", "We're still identifying speakers. The transcript will appear once that completes.") }}{% elif processing_state in ['processing', 'submitted'] %}{{ _("GRAF проверяет запись. Спикеры и итоги могут появиться по отдельности.", "GRAF is processing the recording. Speakers and AI Notes may appear separately.") }}{% elif processing_state == 'failed' %}{{ _("Проверьте статус обработки или начните новую попытку.", "Check processing status or start a new attempt.") }}{% elif processing_state == 'blocked' %}{{ _("Проверьте настройки и повторите обработку позже.", "Check your settings and try processing again later.") }}{% else %}{{ _("Проверяем статус обработки…", "Checking processing status…") }}{% endif %}</p>
         </div>
         <p class="processing-recovery-countdown" data-processing-countdown aria-live="off" hidden></p>
+      </div>
+      <ol class="processing-stepper" data-processing-stepper aria-label="{{ _('Ход обработки', 'Processing progress') }}">
+        <li data-processing-step="upload" class="is-ready"><span class="processing-stepper__dot" aria-hidden="true"></span><span>{{ _("Загружено", "Uploaded") }}</span></li>
+        <li data-processing-step="transcript" class="{% if transcript_available %}is-ready{% elif processing_state in ['failed', 'blocked', 'unavailable'] %}is-unavailable{% else %}is-active{% endif %}"><span class="processing-stepper__dot" aria-hidden="true"></span><span>{{ _("Расшифровка", "Transcript") }}</span></li>
+        <li data-processing-step="summary" class="{% if processing_state == 'ready' %}is-ready{% elif transcript_available %}is-active{% else %}is-pending{% endif %}"><span class="processing-stepper__dot" aria-hidden="true"></span><span>{{ _("Итоги", "AI Notes") }}</span></li>
+      </ol>
+      <div class="processing-skeleton" data-processing-skeleton aria-hidden="true"{% if processing_state in ['ready', 'failed', 'blocked', 'unavailable'] or transcript_available %} hidden{% endif %}>
+        <span style="width: 100%"></span>
+        <span style="width: 86%"></span>
+        <span style="width: 60%"></span>
       </div>
       <details class="processing-stage-details">
         <summary>{{ _("Этапы обработки", "Processing stages") }}</summary>
@@ -192,6 +212,9 @@
       <div class="transcript" data-playback-transcript{% if media_revision_id and not transcript_available %} hidden aria-hidden="true"{% endif %}>{{ transcript }}</div>
     </section>
   </section>
+  {% if is_meeting_owner and summary_rendered_state in ['ready', 'available'] %}
+    {% include "cabinet/fragments/meeting_send_summary.html" %}
+  {% endif %}
   {{ content_export_dialog }}
 
 </main>

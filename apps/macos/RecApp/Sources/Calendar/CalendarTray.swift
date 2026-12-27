@@ -127,6 +127,7 @@ public final class CalendarTrayController: NSObject, NSMenuDelegate {
     private var localMouseMonitor: Any?
     private var globalMouseMonitor: Any?
     var hasMouseMonitors: Bool { localMouseMonitor != nil || globalMouseMonitor != nil }
+    public var isStatusItemVisible: Bool { statusItem.isVisible && statusItem.button?.window?.isVisible == true }
     private let onOpenSettings: () -> Void
     private let onOpenMeetings: () -> Void
     private let onUpdate: () -> Void

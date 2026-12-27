@@ -1,12 +1,16 @@
 #include "../../RecApp/MeetingDetection/AutomaticRecordingPolicy.h"
 #include "../../RecApp/MeetingDetection/VerifiedTargetRegistry.h"
+#include "../../RecApp/MeetingDetection/WindowsBrowserExtensionBridge.h"
 #include "../../RecApp/Shell/AutomaticRecordingPrompt.h"
 #include "../../RecApp/Shell/MeetingReminderPresenter.h"
 #include "../../RecApp/Shell/RecordingIndicator.h"
 #include "../../RecApp/Shell/RecordingNoticePresenter.h"
 #include "../../RecApp/Shell/RecordingOutcomeText.h"
 #include "../../RecApp/Shell/WindowsAppUpdateController.h"
+#include "../../RecApp/Shell/WindowsOnboardingState.h"
 #include "../../RecApp/Support/AppStrings.h"
+#include "../../RecApp/Upload/DesktopHttpTransport.h"
+#include "../../RecApp/Web/AgentConnectorsService.h"
 #include "../../RecApp/Web/NativeSettingsBridge.h"
 #include "../../RecApp/Web/WebView2Host.h"
 #include "../../RecApp/Web/WebViewBridge.h"
@@ -493,11 +497,15 @@ void testEnglishRuntimeSurfaces() {
     assert(automaticRecordingPreferenceLabel(AutomaticRecordingPreference::ask) == "Ask");
     assert(automaticRecordingPreferenceLabel(AutomaticRecordingPreference::never) == "Never");
 
-    // 4. WindowsAppUpdateController detail
+    // 4. WindowsAppUpdateController detail (including Store-managed)
     AppUpdateResult updateResult;
     updateResult.state = AppUpdateState::available;
     const auto updateText = appUpdateDetail(updateResult, false);
     assert(!updateText.empty() && decodeWide(updateText, cps) && !hasCyrillic(cps));
+    const auto storeUpdateText = appUpdateDetail(
+        AppUpdateResult{AppUpdateState::unavailable, AppUpdateReason::storeManaged}, false);
+    assert(storeUpdateText.find(L"Microsoft Store") != std::wstring::npos);
+    assert(decodeWide(storeUpdateText, cps) && !hasCyrillic(cps));
 
     // 5. RecordingNoticePresenter
     assert(decodeWide(RecordingNoticePresenter::message(), cps) && !hasCyrillic(cps));
@@ -518,6 +526,49 @@ void testEnglishRuntimeSurfaces() {
     item.status = UploadQueueStatus::pending;
     const auto status = WebView2Host::localRecordingStatus(item);
     assert(!status.empty() && isValidUtf8AndDecode(status, cps) && !hasCyrillic(cps));
+
+    // 9. WindowsOnboardingState
+    const auto missingWv2 = WindowsOnboardingState::classifyWebViewFailure("environment:0x80070002");
+    assert(missingWv2.isMissingWebViewRuntime);
+    assert(isValidUtf8AndDecode(missingWv2.title, cps) && !hasCyrillic(cps));
+    assert(isValidUtf8AndDecode(missingWv2.detail, cps) && !hasCyrillic(cps));
+    assert(isValidUtf8AndDecode(missingWv2.actionLabel, cps) && !hasCyrillic(cps));
+    const auto genericWv2 = WindowsOnboardingState::classifyWebViewFailure("network_reset");
+    assert(isValidUtf8AndDecode(genericWv2.title, cps) && !hasCyrillic(cps));
+    assert(isValidUtf8AndDecode(genericWv2.detail, cps) && !hasCyrillic(cps));
+    const auto micGuide = WindowsOnboardingState::formatMicrophoneGuide("GRAF");
+    assert(micGuide.find("GRAF") != std::string::npos);
+    assert(isValidUtf8AndDecode(micGuide, cps) && !hasCyrillic(cps));
+
+    // 10. AgentConnectorsService
+    AgentConnectorsService::Hooks connectorHooks;
+    connectorHooks.openUrl = [](std::string_view) { return true; };
+    AgentConnectorsService connectors(
+        "https://rec.2brain.pro/mcp",
+        "https://claude.ai/directory",
+        "https://chatgpt.com/plugins",
+        connectorHooks);
+    for (const auto& reply : {
+             connectors.handle({NativeSettingsBridge::AgentConnectorAction::connect, "claude_web"}),
+             connectors.handle({NativeSettingsBridge::AgentConnectorAction::connect, "claude_code"}),
+             connectors.handle({NativeSettingsBridge::AgentConnectorAction::cancel, ""}),
+             connectors.handle({NativeSettingsBridge::AgentConnectorAction::disconnectLocal, "claude_web"}),
+             connectors.handle({NativeSettingsBridge::AgentConnectorAction::connect, "unknown_provider"})}) {
+        assert(!reply.empty() && isValidUtf8AndDecode(reply, cps) && !hasCyrillic(cps));
+    }
+
+    // 11. WindowsBrowserBridgeStatus & DesktopHttpTransport auth errors
+    WindowsBrowserBridgeStatus bridgeStatus;
+    assert(isValidUtf8AndDecode(bridgeStatus.summaryUtf8(), cps) && !hasCyrillic(cps));
+    bridgeStatus.detectedBrowsers = {WindowsBrowserKind::Chrome, WindowsBrowserKind::Edge};
+    bridgeStatus.waitingForStoreIds = true;
+    assert(isValidUtf8AndDecode(bridgeStatus.summaryUtf8(), cps) && !hasCyrillic(cps));
+    bridgeStatus.registeredBrowsers = {WindowsBrowserKind::Chrome};
+    bridgeStatus.waitingForStoreIds = false;
+    assert(isValidUtf8AndDecode(bridgeStatus.summaryUtf8(), cps) && !hasCyrillic(cps));
+    const auto authErr = DesktopHttpTransport::exchangeDesktopAuthCode("https://rec.2brain.pro", "", "short", "");
+    assert(!authErr.ok && !authErr.error.empty());
+    assert(isValidUtf8AndDecode(authErr.error, cps) && !hasCyrillic(cps));
 }
 
 void testBridgeScriptAndManifestContracts() {
@@ -558,11 +609,21 @@ void testBridgeScriptAndManifestContracts() {
     assert(manifest.find("Language=\"ru-RU\"") != std::string::npos);
     assert(manifest.find("Language=\"en-US\"") != std::string::npos);
 
-    // Check WebViewRoutePolicy admits same-origin POST /locale for auth language toggles.
+    // Check WebViewRoutePolicy admits same-origin POST /locale for auth language toggles,
+    // and WebView2Host preserves both OS locale headers, onboarding bridge, and authRecovery locale observation.
     const auto routePolicyCpp = readFile(root / "RecApp" / "Web" / "WebViewRoutePolicy.cpp");
     assert(routePolicyCpp.find("path == \"/locale\"") != std::string::npos);
     assert(hostCpp.find("L\"X-GRAF-Locale\"") != std::string::npos);
     assert(hostCpp.find("AppStrings::LocaleTag(AppStrings::DetectSystemLocale())") != std::string::npos);
+    assert(hostCpp.find("grafOnboarding") != std::string::npos);
+    assert(hostCpp.find("onboarding_action") != std::string::npos);
+    const auto authObs = hostCpp.find("if (authRecoveryDocument && policy_.sharesOrigin(currentUrl_))");
+    assert(authObs != std::string::npos);
+    const auto authObsEnd = hostCpp.find("if (publicDocument || authRecoveryDocument) return;", authObs);
+    assert(authObsEnd != std::string::npos);
+    const auto authObsBlock = std::string_view(hostCpp).substr(authObs, authObsEnd - authObs);
+    assert(authObsBlock.find("runtimeState_ != WebRuntimeState::authRequired") != std::string::npos);
+    assert(authObsBlock.find("runtimeState_ != WebRuntimeState::ready") == std::string::npos);
 }
 
 } // namespace

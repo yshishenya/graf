@@ -221,6 +221,8 @@ def _is_browser_auth_handoff_path(path: str) -> bool:
         "/desktop/account/fair-use",
         "/referrals",
         "/billing",
+        "/connect-agent",
+        "/settings/agents",
     } or path.startswith(("/billing/", "/referrals/", "/settings/provider-links/", "/shared-meetings/"))
 
 

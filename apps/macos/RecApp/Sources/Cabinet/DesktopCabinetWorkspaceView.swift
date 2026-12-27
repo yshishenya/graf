@@ -396,13 +396,12 @@ private final class DesktopCabinetNavigationTitlebarAccessoryAnchor: NSView {
 
         let rootView = DesktopCabinetNavigationControls(controller: controller)
         let host = hostingView ?? NSHostingView(rootView: rootView)
-        host.rootView = rootView
-        host.frame = NSRect(
-            x: 0,
-            y: 0,
+        let size = NSSize(
             width: DesktopCabinetNavigationControls.preferredWidth,
             height: DesktopCabinetNavigationControls.preferredHeight
         )
+        host.rootView = rootView
+        host.frame = NSRect(origin: .zero, size: size)
         hostingView = host
 
         if accessoryController == nil {
@@ -412,14 +411,21 @@ private final class DesktopCabinetNavigationTitlebarAccessoryAnchor: NSView {
             accessoryController = accessory
             installedWindow = window
             window.addTitlebarAccessoryViewController(accessory)
+            // AppKit may resize the accessory view on attach; pin it back to the
+            // compact titlebar height so glyphs stay centered beside traffic lights.
+            host.setFrameSize(size)
         }
     }
 }
 
 @MainActor
-private struct DesktopCabinetNavigationControls: View {
-    static let preferredWidth: CGFloat = 180
-    static let preferredHeight: CGFloat = 40
+struct DesktopCabinetNavigationControls: View {
+    // Fits cleanly inside the standard 28 pt compact macOS titlebar without clipping.
+    static let preferredWidth: CGFloat = 132
+    static let preferredHeight: CGFloat = 28
+    static let buttonWidth: CGFloat = 26
+    static let buttonHeight: CGFloat = 22
+    static let symbolSize: CGFloat = 12.5
 
     @ObservedObject var controller: EmbeddedCabinetNavigationController
     @ObservedObject private var localeObserver = GrafLocaleObserver.shared
@@ -427,41 +433,53 @@ private struct DesktopCabinetNavigationControls: View {
     var body: some View {
         let _ = localeObserver.locale
         HStack(spacing: 0) {
-            navigationButton(
-                title: GrafL10n.tr("cabinet.nav.home"),
-                hint: GrafL10n.tr("cabinet.nav.homeHint"),
-                symbol: "house",
-                enabled: controller.canGoHome && !controller.isLoading,
-                shortcut: .home,
-                action: controller.goHome
-            )
-            navigationButton(
-                title: GrafL10n.tr("cabinet.nav.back"),
-                hint: GrafL10n.tr("cabinet.nav.backHint"),
-                symbol: "chevron.left",
-                enabled: controller.canGoBack && !controller.isLoading,
-                shortcut: .back,
-                action: controller.goBack
-            )
-            navigationButton(
-                title: GrafL10n.tr("cabinet.nav.forward"),
-                hint: GrafL10n.tr("cabinet.nav.forwardHint"),
-                symbol: "chevron.right",
-                enabled: controller.canGoForward && !controller.isLoading,
-                shortcut: .forward,
-                action: controller.goForward
-            )
-            navigationButton(
-                title: GrafL10n.tr("cabinet.nav.reload"),
-                hint: GrafL10n.tr("cabinet.nav.reloadHint"),
-                symbol: "arrow.clockwise",
-                enabled: controller.canReload && !controller.isLoading,
-                shortcut: .reload,
-                action: controller.reload
-            )
+            HStack(spacing: 2) {
+                navigationButton(
+                    title: GrafL10n.tr("cabinet.nav.back"),
+                    hint: GrafL10n.tr("cabinet.nav.backHint"),
+                    symbol: "chevron.left",
+                    enabled: controller.canGoBack && !controller.isLoading,
+                    shortcut: .back,
+                    action: controller.goBack
+                )
+                navigationButton(
+                    title: GrafL10n.tr("cabinet.nav.forward"),
+                    hint: GrafL10n.tr("cabinet.nav.forwardHint"),
+                    symbol: "chevron.right",
+                    enabled: controller.canGoForward && !controller.isLoading,
+                    shortcut: .forward,
+                    action: controller.goForward
+                )
+            }
+
+            Rectangle()
+                .fill(DesktopDesignTokens.lineSoft)
+                .frame(width: 1, height: 14)
+                .padding(.horizontal, 6)
+                .accessibilityHidden(true)
+
+            HStack(spacing: 2) {
+                navigationButton(
+                    title: GrafL10n.tr("cabinet.nav.reload"),
+                    hint: GrafL10n.tr("cabinet.nav.reloadHint"),
+                    symbol: "arrow.clockwise",
+                    enabled: controller.canReload && !controller.isLoading,
+                    shortcut: .reload,
+                    action: controller.reload
+                )
+                navigationButton(
+                    title: GrafL10n.tr("cabinet.nav.home"),
+                    hint: GrafL10n.tr("cabinet.nav.homeHint"),
+                    symbol: "house",
+                    enabled: controller.canGoHome && !controller.isLoading,
+                    shortcut: .home,
+                    action: controller.goHome
+                )
+            }
         }
-        .padding(.horizontal, 4)
-        .frame(width: Self.preferredWidth, height: Self.preferredHeight)
+        .padding(.leading, 8)
+        .padding(.trailing, 4)
+        .frame(width: Self.preferredWidth, height: Self.preferredHeight, alignment: .center)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("desktop-cabinet-navigation-controls")
     }
@@ -476,15 +494,11 @@ private struct DesktopCabinetNavigationControls: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: DesktopDesignTokens.FontSize.subtitle, weight: .semibold))
-                .frame(
-                    width: DesktopMeetingShellChrome.minimumInteractiveTarget,
-                    height: DesktopMeetingShellChrome.minimumInteractiveTarget
-                )
-                .contentShape(Rectangle())
+                .font(.system(size: Self.symbolSize, weight: .medium))
+                .frame(width: Self.buttonWidth, height: Self.buttonHeight)
+                .contentShape(RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.xs, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(enabled ? DesktopDesignTokens.text : DesktopDesignTokens.muted.opacity(0.35))
+        .buttonStyle(TitlebarNavigationButtonStyle(enabled: enabled))
         .disabled(!enabled)
         .keyboardShortcut(shortcut.key, modifiers: shortcut.modifiers)
         .help(
@@ -513,5 +527,39 @@ private struct DesktopCabinetNavigationControls: View {
         case .reload:
             return DesktopCabinetAccessibilityIdentifier.navigationReload
         }
+    }
+}
+
+private struct TitlebarNavigationButtonStyle: ButtonStyle {
+    let enabled: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        TitlebarNavigationButtonContent(
+            label: configuration.label,
+            enabled: enabled,
+            isPressed: configuration.isPressed
+        )
+    }
+}
+
+private struct TitlebarNavigationButtonContent: View {
+    let label: ButtonStyleConfiguration.Label
+    let enabled: Bool
+    let isPressed: Bool
+    @State private var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.xs, style: .continuous)
+        let fillOpacity: Double = !enabled ? 0 : (isPressed ? 0.14 : (isHovered ? 0.08 : 0))
+        let foreground: Color = !enabled
+            ? DesktopDesignTokens.muted.opacity(0.32)
+            : (isHovered || isPressed ? DesktopDesignTokens.text : DesktopDesignTokens.muted)
+
+        label
+            .foregroundStyle(foreground)
+            .background(shape.fill(DesktopDesignTokens.text.opacity(fillOpacity)))
+            .onHover { hovering in
+                isHovered = hovering
+            }
     }
 }

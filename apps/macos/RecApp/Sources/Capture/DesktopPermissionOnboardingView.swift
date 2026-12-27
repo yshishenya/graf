@@ -19,8 +19,26 @@ public struct DesktopPermissionOnboardingStatus: Equatable, Sendable {
         return systemAudio == .granted ? nil : .systemAudio
     }
 
+    public static func needsSettings(
+        for step: DesktopPermissionStep,
+        state: CapturePermissionState,
+        attempted: Bool
+    ) -> Bool {
+        switch step {
+        case .microphone:
+            // AVFoundation различает .notDetermined (.unknown) и .denied.
+            // Пока статус .unknown, приложения еще нет в «Системные настройки → Микрофон»,
+            // и добавить его туда может только системный запрос AVCaptureDevice.requestAccess.
+            return state == .denied
+        case .systemAudio:
+            // CoreGraphics возвращает только Bool (granted vs unknown),
+            // поэтому после первой попытки переходим к подсказке для Системных настроек.
+            return state == .denied || (state == .unknown && attempted)
+        }
+    }
+
     public static func needsSettings(state: CapturePermissionState, attempted: Bool) -> Bool {
-        state == .denied || (state == .unknown && attempted)
+        needsSettings(for: .systemAudio, state: state, attempted: attempted)
     }
 }
 
@@ -142,6 +160,11 @@ public struct DesktopPermissionOnboardingView: View {
             helpExpanded = false
             settingsHelp = nil
         }
+        .onChange(of: currentState) { _, newState in
+            if newState == .unknown && status.nextPermission == .microphone {
+                settingsHelp = nil
+            }
+        }
     }
 
     private var supportingTextColor: Color { DesktopDesignTokens.muted }
@@ -161,7 +184,7 @@ public struct DesktopPermissionOnboardingView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Image(systemName: status.isReady ? "checkmark" : (status.nextPermission == .microphone ? "mic" : "speaker.wave.2"))
                     .font(.system(size: 28, weight: .medium))
-                    .foregroundStyle(status.isReady ? DesktopDesignTokens.green : DesktopMeetingShellChrome.shellAccentColor)
+                    .foregroundStyle(DesktopMeetingShellChrome.shellAccentColor)
                     .frame(width: 60, height: 60)
                     .background(DesktopMeetingShellChrome.shellAccentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
                     .accessibilityHidden(true)
@@ -187,6 +210,19 @@ public struct DesktopPermissionOnboardingView: View {
                 Text(Self.microphoneRestrictedDetail).font(.system(size: DesktopDesignTokens.FontSize.label)).foregroundStyle(supportingTextColor)
             } else if let step = visibleSettingsHelp {
                 settingsGuide(step)
+            } else if currentState == .stale && status.nextPermission == .systemAudio {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(GrafL10n.format("onboarding.staleGrantedTitle", ["app": applicationName]))
+                        .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .semibold))
+                    Text(GrafL10n.tr("onboarding.staleGrantedDetail"))
+                        .font(.system(size: DesktopDesignTokens.FontSize.label)).foregroundStyle(supportingTextColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !restartAvailable {
+                        Text(GrafL10n.tr("onboarding.waitForRecordingFinish"))
+                            .font(.system(size: DesktopDesignTokens.FontSize.helper))
+                            .foregroundStyle(DesktopDesignTokens.amber)
+                    }
+                }
             } else if currentState == .stale {
                 Text(GrafL10n.tr("onboarding.staleDetail"))
                     .font(.system(size: DesktopDesignTokens.FontSize.label)).foregroundStyle(supportingTextColor)
@@ -227,7 +263,7 @@ public struct DesktopPermissionOnboardingView: View {
                 }
                     .buttonStyle(DesktopWebButtonStyle(.primary))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(isRequesting)
+                    .disabled(isRequesting || (currentState == .stale && status.nextPermission == .systemAudio && !restartAvailable))
                     .accessibilityIdentifier(status.isReady ? DesktopPermissionOnboardingAccessibilityIdentifier.finishButton : (status.nextPermission == .microphone ? DesktopPermissionOnboardingAccessibilityIdentifier.microphoneButton : DesktopPermissionOnboardingAccessibilityIdentifier.systemAudioButton))
             }
             if !status.isReady {
@@ -244,6 +280,9 @@ public struct DesktopPermissionOnboardingView: View {
         if isRequesting { return isChecking ? GrafL10n.tr("onboarding.checkingAction") : GrafL10n.tr("onboarding.waitingAction") }
         if status.isReady { return GrafL10n.tr("common.done") }
         if currentState == .restricted { return GrafL10n.tr("onboarding.returnToGraf") }
+        if currentState == .stale && status.nextPermission == .systemAudio {
+            return GrafL10n.format("onboarding.restart", ["app": applicationName])
+        }
         if needsSettings { return Self.openSettingsTitle }
         return currentState == .unknown ? GrafL10n.tr("common.continue") : Self.retryTitle
     }
@@ -251,6 +290,7 @@ public struct DesktopPermissionOnboardingView: View {
     private func performPrimaryAction() {
         if status.isReady { onFinish() }
         else if currentState == .restricted { onDismiss() }
+        else if currentState == .stale && status.nextPermission == .systemAudio { onRestart() }
         else if needsSettings, let step = status.nextPermission { openSettings(step) }
         else if currentState == .unknown {
             if status.nextPermission == .microphone { onRequestMicrophone() } else { onRequestSystemAudio() }
@@ -261,7 +301,7 @@ public struct DesktopPermissionOnboardingView: View {
         let active = status.nextPermission == step
         return HStack(spacing: 8) {
             if state == .granted {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(DesktopDesignTokens.green)
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(DesktopDesignTokens.accent)
             } else {
                 Text(number).font(.system(size: DesktopDesignTokens.FontSize.caption, weight: .semibold))
                     .frame(width: 22, height: 22)
@@ -278,12 +318,20 @@ public struct DesktopPermissionOnboardingView: View {
     }
 
     private var needsSettings: Bool {
-        let attempted = status.nextPermission == .microphone ? microphoneAttempted : systemAudioAttempted
-        return DesktopPermissionOnboardingStatus.needsSettings(state: currentState, attempted: attempted)
+        guard let step = status.nextPermission else { return false }
+        let attempted = step == .microphone ? microphoneAttempted : systemAudioAttempted
+        return DesktopPermissionOnboardingStatus.needsSettings(
+            for: step,
+            state: currentState,
+            attempted: attempted
+        )
     }
 
     private var visibleSettingsHelp: DesktopPermissionStep? {
         guard let step = status.nextPermission else { return nil }
+        if step == .microphone && currentState == .unknown {
+            return nil
+        }
         return settingsHelp == step || needsSettings ? step : nil
     }
 
@@ -299,19 +347,12 @@ public struct DesktopPermissionOnboardingView: View {
                 .font(.system(size: DesktopDesignTokens.FontSize.label, weight: .medium))
             Text(step == .microphone ? GrafL10n.tr("onboarding.privacyPathMic") : GrafL10n.tr("onboarding.privacyPathScreen"))
                 .font(.system(size: DesktopDesignTokens.FontSize.helper)).foregroundStyle(supportingTextColor)
-            HStack(spacing: 10) {
-                Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 28, height: 28)
-                Text(applicationName).font(.system(size: DesktopDesignTokens.FontSize.helper, weight: .medium))
-                Spacer()
-                Circle().fill(.white).frame(width: 16, height: 16)
-                    .frame(width: 34, height: 22, alignment: .trailing).padding(.trailing, 3)
-                    .background(DesktopDesignTokens.green, in: Capsule())
-                Text(GrafL10n.tr("common.onShort")).font(.system(size: DesktopDesignTokens.FontSize.caption))
-            }
-            .padding(12).background(DesktopDesignTokens.surface2, in: RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.compact))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(GrafL10n.format("onboarding.exampleToggleA11y", ["app": applicationName]))
-            Text(GrafL10n.tr("onboarding.exampleCaption"))
+            DesktopPermissionVisualGuideView(
+                step: step,
+                applicationName: applicationName,
+                sourceLabel: GrafL10n.tr("onboarding.visualGuide.fromHint")
+            )
+            Text(GrafL10n.tr("onboarding.returnToCheckAutomatically"))
                 .font(.system(size: DesktopDesignTokens.FontSize.helper)).foregroundStyle(supportingTextColor)
             if step == .systemAudio {
                 Text(GrafL10n.tr("onboarding.quitAndReopenHint"))
@@ -328,7 +369,7 @@ public struct DesktopPermissionOnboardingView: View {
                 .buttonStyle(DesktopWebButtonStyle(.secondary))
                 .frame(minHeight: 40)
                 .disabled(isRequesting)
-            if !needsSettings && currentState != .restricted {
+            if !needsSettings && currentState != .restricted && (step == .systemAudio || currentState != .unknown) {
                 Button(Self.openSettingsTitle) { openSettings(step) }
                     .buttonStyle(DesktopWebButtonStyle(.secondary))
                     .frame(minHeight: 40)

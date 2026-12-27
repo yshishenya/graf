@@ -1,6 +1,7 @@
 import ipaddress
 import os
 import re
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -45,6 +46,19 @@ class Settings(BaseSettings):
     api_port: int = 8080
     log_level: str = "INFO"
     web_runtime_enabled: bool = True
+    agent_access_enabled: bool = False
+    # Ограничения на одновременные вызовы MCP-инструментов (делят пул БД с веб-кабинетом).
+    agent_access_calls_at_once: PositiveInt = Field(default=8, le=64)
+    agent_access_calls_per_user: PositiveInt = Field(default=4, le=32)
+    # Ссылки на официальные каталоги (заполняются после одобрения заявок) и репозиторий плагина.
+    agent_access_claude_directory_url: AnyUrl | None = None
+    agent_access_chatgpt_directory_url: AnyUrl | None = None
+    agent_access_plugin_repo_url: AnyUrl = Field(
+        default="https://github.com/yshishenya/graf-mcp-plugin"
+    )
+    # Необязательный HTTP/HTTPS-прокси только для загрузки CIMD-метаданных MCP-клиентов
+    # (например, claude.ai и chatgpt.com с российского сервера ru-gpu: http://172.17.0.1:18081).
+    agent_access_cimd_proxy_url: str | None = None
     calendar_allow_uncertified_yandex: bool = False
 
     database_url: str = (
@@ -97,6 +111,12 @@ class Settings(BaseSettings):
     email_login_delivery_enabled: bool = False
     local_http_auth_cookie_enabled: bool = False
     local_email_login_code: str | None = None
+    # Временный фиксированный 6-значный код только для одного изолированного демо-аккаунта
+    # модераторов каталогов (Anthropic / OpenAI / Store). По умолчанию выключен;
+    # без срока действия или после истечения review_demo_expires_at не работает.
+    review_demo_email: str | None = None
+    review_demo_code_hash: str | None = None
+    review_demo_expires_at: datetime | None = None
     email_login_from_address: str | None = None
     email_login_from_name: str = "GRAF"
     postal_api_url: AnyUrl | None = None
@@ -300,6 +320,26 @@ class Settings(BaseSettings):
     google_calendar_client_id: str | None = None
     google_calendar_client_secret_file: Path | None = None
     google_calendar_redirect_uri: str | None = None
+    # --- Уведомления владельцу о новых сервисах ВКС и права глобального модератора ---
+    # Путь к файлу с токеном отдельного Telegram-бота (сам токен в .env и git не кладём).
+    # Если не задан — уведомления в Telegram просто отключены.
+    meeting_detection_alert_telegram_bot_token_file: Path | None = None
+    # ID чата или личный Telegram ID владельца, куда слать сообщения о новых кандидатах ВКС.
+    # Например, личный ID пользователя или ID рабочей группы вида -100...
+    meeting_detection_alert_telegram_chat_id: str | None = None
+    # Необязательный HTTP/HTTPS-прокси только для запросов к api.telegram.org.
+    meeting_detection_alert_telegram_proxy_url: str | None = None
+    # С какого числа разных установок GRAF слать уведомление о новом домене или программе.
+    meeting_detection_alert_min_installations: int = 2
+    # С какой оценки «похожести на звонок» слать уведомление сразу (даже если установок мало).
+    meeting_detection_alert_min_score: int = 6
+    # Публичный https://-адрес сервера (например https://rec.2brain.pro).
+    # К нему автоматически добавляется /admin/meeting-detection для кнопки-ссылки в уведомлении.
+    meeting_detection_admin_base_url: str | None = None
+    # Список UUID пользователей (внутренних ID аккаунта в таблице user_identities) через запятую.
+    # Только эти аккаунты могут добавлять/выключать сервисы ВКС сразу для ВСЕХ клиентов GRAF.
+    # Если пусто — глобальная модерация выключена (обычные админы компаний её не видят).
+    meeting_detection_global_operator_user_ids: str = ""
 
     redact_headers: tuple[str, ...] = (
         "authorization",
@@ -335,6 +375,8 @@ class Settings(BaseSettings):
         "product_analytics_posthog_project_key_file",
         "product_analytics_yandex_counter_id",
         "product_analytics_yandex_oauth_token_file",
+        "meeting_detection_alert_telegram_proxy_url",
+        "agent_access_cimd_proxy_url",
         mode="before",
     )
     @classmethod
@@ -342,6 +384,16 @@ class Settings(BaseSettings):
         if isinstance(value, str) and value.strip() == "":
             return None
         return value
+
+    @field_validator("agent_access_cimd_proxy_url")
+    @classmethod
+    def agent_access_cimd_proxy_url_requires_http_or_https(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parsed = urlsplit(value.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("agent_access_cimd_proxy_url must use http:// or https:// with a host")
+        return value.strip()
 
     @field_validator("database_url")
     @classmethod
@@ -1040,6 +1092,39 @@ class Settings(BaseSettings):
             raise ValueError(
                 "production smoke identity/device must not reuse local development seed identifiers"
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_review_demo_settings(self) -> "Settings":
+        fields = (self.review_demo_email, self.review_demo_code_hash, self.review_demo_expires_at)
+        if not any(fields):
+            return self
+        if not all(fields):
+            raise ValueError(
+                "review_demo_email, review_demo_code_hash, and review_demo_expires_at must all be set together"
+            )
+        email = (self.review_demo_email or "").strip().lower()
+        local_part, sep, domain_part = email.partition("@")
+        if (
+            not sep
+            or "@" in domain_part
+            or not local_part
+            or "." not in domain_part
+            or any(ch.isspace() for ch in email)
+            or len(email) > 240
+        ):
+            raise ValueError("review_demo_email must be a valid email address")
+        code_hash = (self.review_demo_code_hash or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", code_hash):
+            raise ValueError("review_demo_code_hash must be a 64-character hex SHA-256 digest")
+        expires_at = self.review_demo_expires_at
+        if expires_at is None or expires_at.tzinfo is None:
+            raise ValueError("review_demo_expires_at must be timezone-aware (UTC)")
+        # Жёсткий верхний предел 14 дней, чтобы временный демо-код нельзя было задать «навсегда».
+        if expires_at - datetime.now(UTC) > timedelta(days=14, minutes=5):
+            raise ValueError("review_demo_expires_at must not exceed 14 days from startup")
+        self.review_demo_email = email
+        self.review_demo_code_hash = code_hash
         return self
 
     def product_analytics_local_only_configuration_valid(self) -> bool:

@@ -31,72 +31,25 @@ const fs = require('node:fs');
       return refreshPlaybackRecovery();
     };
 ${hook}`)});
-    const row={id:'local-a',meetingId:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',canOpen:true};
+    const row={id:'local-a',meetingId:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',canSave:true};
     const publish=rows=>page.evaluate(rows=>window.GRAFLocalRecordings.update(rows),rows);
-    const button=page.locator('[data-graf-local-recording-action="open"]');
-    assert.equal(await button.count(),0,'ordinary browser has no local action');
+    const obsoleteButton=page.locator('[data-graf-local-recording-action="open"], [data-detail-local-playback]');
+    assert.equal(await obsoleteButton.count(),0,'ordinary browser has no detail local playback action');
     await publish([row]);
-    assert.equal(await button.count(),1,'authorized local copy is available from detail');
-    assert.equal(await button.textContent(),'Слушать запись с этого Mac');
-    await button.focus();
-    await publish([row]);
-    assert.equal(await button.evaluate(e=>e===document.activeElement),true,'polling retains keyboard focus');
-    await page.evaluate(()=>{document.querySelector('[data-playback-state]').dataset.playbackReason='access_denied';});
-    await publish([row]);
-    assert.equal(await button.count(),0,'server access denial hides stale native row');
-    await page.evaluate(()=>{document.querySelector('[data-playback-state]').dataset.playbackReason='storage_capacity_exceeded';});
-    await publish([row]);
-    assert.equal(await button.count(),1,'authorized quota fallback returns');
-    await publish([{...row,canOpen:false}]);
-    assert.equal(await button.count(),0,'access loss removes action');
-    await publish([{...row,meetingId:'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'}]);
-    assert.equal(await button.count(),0,'another meeting cannot be opened');
-    await publish([row]);
-    await page.evaluate(()=>{document.querySelector('main').dataset.meetingId='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; document.body.dispatchEvent(new CustomEvent('htmx:afterSwap'));});
-    assert.equal(await button.count(),0,'navigation removes stale action');
-    await page.evaluate(()=>{document.querySelector('main').dataset.meetingId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; document.body.dispatchEvent(new CustomEvent('htmx:afterSwap'));});
-    assert.equal(await button.count(),1,'fragment navigation reconciles local row');
-    // Poll the real recovery function without emitting an htmx swap or a native update.
+    assert.equal(await obsoleteButton.count(),0,'matching local row does not inject removed detail local playback button');
     nextHtml = html('preparing');
     await page.evaluate(() => window.refreshLocalPlaybackTest());
     assert.equal(await page.locator('.detail-playback').getAttribute('data-playback-state'), 'preparing');
-    assert.equal(await button.count(),1,'preparing replacement retains the authorized local action');
     nextHtml = html('unavailable', 'storage_capacity_exceeded');
     await page.evaluate(() => window.refreshLocalPlaybackTest());
     assert.equal(await page.locator('.detail-playback').getAttribute('data-playback-reason'), 'storage_capacity_exceeded');
-    assert.equal(await button.count(),1,'direct preparing-to-quota polling restores local playback');
-    await button.focus();
-    await page.evaluate(() => { window.savedLocalButton = document.querySelector('[data-detail-local-playback]'); window.savedLocalPlayback = document.querySelector('.detail-playback'); });
+    await page.evaluate(() => { window.savedLocalPlayback = document.querySelector('.detail-playback'); });
     await page.evaluate(() => window.refreshLocalPlaybackTest());
-    assert.equal(await button.evaluate(e=>e===window.savedLocalButton && e===document.activeElement),true,'unchanged server polling retains the same local button and keyboard focus');
-    assert.equal(await page.evaluate(() => window.savedLocalPlayback === document.querySelector('.detail-playback')),true,'native-only action is excluded from server change detection');
-    // The reason can change while the state and visible text remain identical.
-    nextHtml = html('unavailable', 'access_denied');
-    await page.evaluate(() => window.refreshLocalPlaybackTest());
-    assert.equal(await button.count(),0,'unchanged-state polling removes a stale local action on access denial');
-    nextHtml = html('unavailable', 'storage_capacity_exceeded');
-    await page.evaluate(() => window.refreshLocalPlaybackTest());
-    assert.equal(await button.count(),1,'unchanged-state polling restores an authorized local action');
-    nextHtml = html('unavailable', 'access_denied', meetingId, 'Доступ закрыт');
-    await page.evaluate(() => window.refreshLocalPlaybackTest());
-    assert.equal(await button.count(),0,'replacement polling also removes local action on access denial');
-    nextHtml = html('unavailable', 'storage_capacity_exceeded');
-    await page.evaluate(() => window.refreshLocalPlaybackTest());
-    assert.equal(await button.count(),1,'authorized replacement restores local action');
+    assert.equal(await page.evaluate(() => window.savedLocalPlayback === document.querySelector('.detail-playback')),true,'unchanged server polling retains the playback section');
     nextHtml = html('unavailable', 'access_denied', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb');
     await page.evaluate(() => window.refreshLocalPlaybackTest());
     assert.equal(await page.locator('.detail-playback').getAttribute('data-playback-reason'), 'storage_capacity_exceeded','a response for another route cannot replace current playback');
-    assert.equal(await button.count(),1,'another meeting response cannot remove current meeting local action');
-    for (const state of ['deleting', 'deleted']) {
-      nextHtml = html(state);
-      await page.evaluate(() => window.refreshLocalPlaybackTest());
-      assert.equal(await button.count(),0,`${state} polling removes a stale local action`);
-    }
-    nextHtml = html('unavailable', 'storage_capacity_exceeded');
-    await page.evaluate(() => window.refreshLocalPlaybackTest());
-    assert.equal(await button.count(),1,'authorized current meeting action returns before native deletion update');
     await publish([]);
-    assert.equal(await button.count(),0,'deletion or account change removes action');
     // A 403 may finish decoding after fragment navigation has installed another meeting.
     const recoveryTemplate = '<template data-meeting-detail-recovery-template><main tabindex="-1"><section data-cabinet-state><h1 id="recovery-title"></h1><p class="cabinet-state__description"></p><div class="cabinet-state__action"><a></a></div></section></main></template>';
     const nextMeetingId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
@@ -155,8 +108,6 @@ ${hook}`)});
         document.title = 'Synthetic new meeting';
         window.GRAFLocalRecordings.update([{...row,id:'local-b',meetingId:nextMeetingId}]);
         window.newPollDetail = currentDetail;
-        window.newPollButton = document.querySelector('[data-graf-local-recording-action="open"]');
-        window.newPollButton.focus();
         window.newPollMarkup = document.body.innerHTML;
       }, {markup:html('unavailable', 'storage_capacity_exceeded', nextMeetingId, 'New meeting'), nextMeetingId, row});
       if (bodyDelay) await page.evaluate(() => window.releasePollBody());
@@ -172,9 +123,7 @@ ${hook}`)});
         window.originalPollDetail === window.newPollDetail,
         window.newPollDetail === document.querySelector('main') && window.newPollDetail.isConnected,
         document.body.innerHTML === window.newPollMarkup,
-        window.newPollButton === document.querySelector('[data-graf-local-recording-action="open"]'),
-        window.newPollButton === document.activeElement,
-      ]), [true,true,true,true,true], `${mode}: reused main, new contents, local action and keyboard focus stay intact`);
+      ]), [true,true,true], `${mode}: reused main and new contents stay intact`);
       assert.equal(await page.locator('[data-playback-recovery-copy]').count(),0,`${mode}: stale response cannot add an error to the new meeting`);
     }
     for (const {mode, reuseDetail} of [

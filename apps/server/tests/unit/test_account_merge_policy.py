@@ -13,6 +13,8 @@ from twobrain_rec_server.db.models import AccountMergeIntent, Workspace
 
 USER_IDENTITY_FK_DISPOSITIONS = {
     ("account_closure_requests", "requested_by_user_id"): "blocking",
+    ("agent_connections", "user_id"): "revoked",
+    ("agent_secrets", "user_id"): "revoked",
     ("account_merge_intents", "source_user_id"): "historical_only",
     ("account_merge_intents", "survivor_user_id"): "historical_only",
     ("account_merge_journals", "source_user_id"): "historical_only",

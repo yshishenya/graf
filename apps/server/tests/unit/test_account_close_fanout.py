@@ -15,6 +15,9 @@ class _EmptyDb:
     async def scalars(self, *_args, **_kwargs):
         return ()
 
+    async def scalar(self, *_args, **_kwargs):
+        return None
+
 
 @pytest.mark.asyncio
 async def test_account_close_fanout_requires_storage_when_content_exists() -> None:

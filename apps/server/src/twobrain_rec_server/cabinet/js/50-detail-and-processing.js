@@ -284,6 +284,40 @@
     if (status) status.textContent = label;
   };
 
+  const updateProcessingStepper = (recovery, { transcriptReady, summaryState, copyState }) => {
+    if (!recovery) return;
+    const setStep = (name, stepState) => {
+      const step = recovery.querySelector(`[data-processing-step="${name}"]`);
+      if (!step) return;
+      step.classList.toggle("is-ready", stepState === "ready");
+      step.classList.toggle("is-active", stepState === "active");
+      step.classList.toggle("is-paused", stepState === "paused");
+      step.classList.toggle("is-pending", stepState === "pending");
+      step.classList.toggle("is-unavailable", stepState === "unavailable");
+    };
+    setStep("upload", "ready");
+    const transcriptState = transcriptReady
+      ? "ready"
+      : copyState === "terminal"
+      ? "unavailable"
+      : copyState === "retryable" || copyState === "unknown"
+      ? "paused"
+      : "active";
+    setStep("transcript", transcriptState);
+    const summaryStepState = ["available", "partial"].includes(summaryState)
+      ? "ready"
+      : ["failed", "unavailable"].includes(summaryState)
+      ? "unavailable"
+      : transcriptReady && processingSummaryPending(summaryState)
+      ? "active"
+      : "pending";
+    setStep("summary", summaryStepState);
+    const skeleton = recovery.querySelector("[data-processing-skeleton]");
+    if (skeleton) {
+      skeleton.hidden = !(copyState === "active" && !transcriptReady);
+    }
+  };
+
   const processingSummaryCopy = (state, hasStoredOutput = false, transcriptReady = false) => {
     const tr = (key, fallback, vars) => (globalThis.window?.grafT ? globalThis.window.grafT(key, vars || null, fallback) : (vars ? fallback.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? "")) : fallback));
     const pendingCopy = tr("processing.summary_pending", "Итоги готовятся отдельно. Расшифровка может быть доступна раньше.");
@@ -1044,6 +1078,11 @@
     const showSurface = copy !== null;
     recovery.hidden = !showSurface;
     recovery.dataset.state = copy?.state || "ready";
+    updateProcessingStepper(recovery, {
+      transcriptReady,
+      summaryState,
+      copyState: copy?.state || "ready",
+    });
     const title = recovery.querySelector("[data-processing-recovery-title]");
     const message = recovery.querySelector("[data-processing-recovery-copy]");
     if (title) title.textContent = copy?.title || tr("processing.complete_title", "Обработка завершена");
@@ -1807,7 +1846,18 @@
       ? tr("processing.list_needs_attention", "Требует внимания")
       : transcriptReady
       ? tr("processing.list_transcript_ready", "Расшифровка готова · {summary}", { summary: summaryListLabel })
-      : tr("processing.list_diarizing_transcript", "Спикеры определяются · расшифровка готовится");
+      : tr("processing.list_transcribing", "Расшифровка…");
+    const liveState = replacement && !processingTerminalFailure(projection)
+      ? "active"
+      : retryClass === "retryable"
+      ? "retryable"
+      : retryClass === "unknown_outcome"
+      ? "retryable"
+      : retryClass === "terminal"
+      ? "terminal"
+      : !transcriptReady || processingSummaryPending(summaryState)
+      ? "active"
+      : "";
     const node = row.querySelector(".meeting-content-readiness");
     if (node) node.dataset.processingListStatus = "true";
     if (!node) return;
@@ -1815,6 +1865,7 @@
     const previous = processingListProjectionStates.get(row.dataset.meetingId || "")?.signature;
     node.textContent = text;
     node.dataset.processingRetryClass = retryClass;
+    node.dataset.processingLiveState = liveState;
     row.dataset.processingTranscriptVisible = transcriptReady ? "true" : "false";
     processingListProjectionStates.set(row.dataset.meetingId || "", { signature, projection });
     if (previous && previous !== signature) {
@@ -1834,7 +1885,7 @@
       existing.controller?.abort();
       processingListProjectionRequests.delete(meetingId);
     }
-    if (now - (processingListProjectionLastFetchedAt.get(meetingId) || 0) < 15000) return;
+    if (now - (processingListProjectionLastFetchedAt.get(meetingId) || 0) < 5000) return;
     processingListProjectionLastFetchedAt.set(meetingId, now);
     const controller = typeof AbortController === "function" ? new AbortController() : null;
     const request = fetch(`/api/v1/meetings/${encodeURIComponent(meetingId)}/processing`, {
@@ -1885,7 +1936,7 @@
       processingListProjectionPollTimer = window.setTimeout(() => {
         processingListProjectionPollTimer = null;
         initProcessingListProjection();
-      }, 15000);
+      }, 5000);
     }
   };
 

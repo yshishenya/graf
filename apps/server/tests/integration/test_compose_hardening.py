@@ -86,7 +86,7 @@ def _media_minio_policy(compose: dict) -> dict:
 def test_production_compose_api_has_healthcheck_and_localhost_bind_policy() -> None:
     api = _compose()["services"]["rec-api"]
 
-    assert api["ports"] == ["127.0.0.1:18081:8080"]
+    assert api["ports"] == ["127.0.0.1:${TWOBRAIN_API_HOST_PORT:-18081}:8080"]
     assert api["environment"]["TWOBRAIN_PRODUCT_ANALYTICS_INTERNAL_HOSTS"] == (
         "${TWOBRAIN_PRODUCT_ANALYTICS_INTERNAL_HOSTS:-}"
     )
@@ -717,7 +717,7 @@ def test_media_worker_minio_policy_is_prefix_scoped_without_bucket_listing() -> 
         }
         normalization_resource = (
             "arn:aws:s3:::twobrain-rec-ingest/organizations/*/workspaces/*/meetings/*/"
-            "artifacts/playback-normalization/revisions/*/attempts/*/meeting-review.m4a"
+            "artifacts/playback-normalization/revisions/*/attempts/*/*.m4a"
         )
         assert "s3:ListBucket" not in actions
         assert resources_by_action["s3:GetBucketLocation"] == {bucket_resource}
@@ -761,6 +761,7 @@ def test_ordinary_storage_roles_keep_independent_strict_upload_denial() -> None:
     for ordinary in (
         f"{base}/ordinary", f"{revision}/tracks/media",
         f"{meeting}/artifacts/playback-normalization/revisions/revision/attempts/id/meeting-review.m4a",
+        f"{meeting}/artifacts/playback-normalization/revisions/revision/attempts/id/2026-12-21_19-00_Жылдык_жыйын_ңөү_a1b2c3.m4a",
     ):
         assert not any(fnmatchcase(ordinary, glob) for glob in objects["Resource"])
 

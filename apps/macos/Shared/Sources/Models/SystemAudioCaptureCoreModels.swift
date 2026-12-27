@@ -772,7 +772,17 @@ public enum SystemAudioStatusLabels {
             reason = GrafL10n.tr("capture.failure.canonicalUnavailable")
         case "render_reference_missing":
             reason = GrafL10n.tr("capture.failure.renderReferenceMissing")
-        case "aec_capture_failed":
+        case "missing_required_source":
+            reason = GrafL10n.tr("capture.failure.missingRequiredSource")
+        case "route_generation_changed":
+            reason = GrafL10n.tr("capture.failure.routeGenerationChanged")
+        case "gap_exceeds_bound":
+            reason = GrafL10n.tr("capture.failure.gapExceedsBound")
+        case "microphone_disconnected_continued_system_audio":
+            reason = GrafL10n.tr("capture.failure.micDisconnectedContinued")
+        case "microphone_gap_bridged_degraded":
+            reason = GrafL10n.tr("capture.failure.micGapBridged")
+        case "aec_capture_failed", "aec_output_invalid":
             reason = GrafL10n.tr("capture.failure.aecFailed")
         case "source_stopped":
             reason = GrafL10n.tr("capture.failure.sourceStopped")

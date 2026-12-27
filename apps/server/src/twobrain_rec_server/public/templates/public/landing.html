@@ -1,5 +1,6 @@
 <!doctype html>
 {% set show_windows = windows_available if windows_available is defined else true %}
+{% set store = windows_store | default(none) %}
 <html lang="ru">
   <head>
     <meta charset="utf-8">
@@ -21,6 +22,7 @@
     >
     <meta name="theme-color" content="#090b12">
     <link rel="icon" href="{{ cabinet_static_asset_url('favicon.ico') }}" sizes="any">
+    <link rel="icon" href="{{ cabinet_static_asset_url('favicon.svg') }}" type="image/svg+xml">
     <link rel="preload" href="{{ public_static_asset_url('fonts/onest-cyrillic.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="{{ public_static_asset_url('fonts/onest-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ public_static_asset_url('landing.css') }}">
@@ -28,18 +30,36 @@
       {
         "@context": "https://schema.org",
         "@type": "WebSite",
+        "@id": {{ (canonical_url ~ "#website") | tojson }},
+        "publisher": {"@id": {{ (canonical_url ~ "#organization") | tojson }}},
         "name": "GRAF",
+        "alternateName": "ГРАФ",
         "url": {{ canonical_url | tojson }}
       }
     </script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
-        "@type": "SoftwareApplication",
+        "@type": "Organization",
+        "@id": {{ (canonical_url ~ "#organization") | tojson }},
         "name": "GRAF",
+        "alternateName": "ГРАФ",
+        "url": {{ canonical_url | tojson }},
+        "logo": {{ (canonical_url.rstrip('/') ~ public_static_asset_url('graf-app-icon-dark-512.png')) | tojson }}
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "@id": {{ (canonical_url ~ "#app") | tojson }},
+        "publisher": {"@id": {{ (canonical_url ~ "#organization") | tojson }}},
+        "name": "GRAF",
+        "alternateName": ["ГРАФ"{% if store %}, "GRAF.REC"{% endif %}],
+        {% if store %}"sameAs": {{ store.store_url | tojson }},{% endif %}
         "applicationCategory": "BusinessApplication",
         "operatingSystem": "{% if show_windows %}macOS 14.5+, Windows 10/11{% else %}macOS 14.5+{% endif %}",
-        "description": "Приложение для записи звонков в любом сервисе, расшифровки со спикерами и таймкодами, саммари и следующих действий.",
+        "description": "GRAF записывает встречи без бота, готовит расшифровку по спикерам с таймкодами и выделяет решения и следующие действия.",
         "url": "{{ canonical_url }}",
         "downloadUrl": "{{ canonical_url }}download"{% if public_offer.sale_ready %},
         "offers": [
@@ -76,7 +96,7 @@
             "name": "На каких системах работает GRAF?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "{% if show_windows %}GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel), а также доступна бета-версия для Windows 10 и 11 (64-бит) через Microsoft Store.{% else %}GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel).{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства."
+              "text": "GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel).{% if show_windows %} Для Windows 10 и 11 (64-бит) доступна бета-версия.{% if store %} В Microsoft Store она называется GRAF.REC.{% endif %}{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства."
             }
           },
           {
@@ -143,7 +163,7 @@
         <div class="shell hero-grid">
           <div class="hero-copy reveal">
             <p class="eyebrow"><span class="eyebrow-dot"></span> GRAF · приложение для записи и расшифровки встреч</p>
-            <h1>Записывайте звонки<br /><span>в любом приложении</span></h1>
+            <h1>Записывайте звонки <br /><span>в любом приложении</span></h1>
             <p class="hero-lead">
               GRAF сохранит разговор, разберет его по спикерам и подготовит
               краткий итог со следующими действиями
@@ -198,7 +218,7 @@
         <div class="shell">
           <div class="section-heading for-whom-heading reveal">
             <p class="eyebrow eyebrow-dark">Для кого</p>
-            <h2>Много встреч<br /><span>Важно не упустить главное</span></h2>
+            <h2>Много встреч <br /><span>Важно не упустить главное</span></h2>
           </div>
 
           <div class="problem-band">
@@ -245,7 +265,7 @@
         <div class="shell">
           <div class="section-heading reveal">
             <p class="eyebrow">Как работает</p>
-            <h2>GRAF встраивается<br /><span>в ваш рабочий ритм</span></h2>
+            <h2>GRAF встраивается <br /><span>в ваш рабочий ритм</span></h2>
             <p>От первой фразы в разговоре — до письма с планом действий по итогам</p>
           </div>
 
@@ -316,6 +336,28 @@
               </div>
             </div>
           </div>
+
+          <aside class="mcp-showcase reveal" aria-labelledby="mcp-showcase-title">
+            <div class="mcp-showcase-copy">
+              <p class="eyebrow">MCP · ИИ-агенты</p>
+              <h3 id="mcp-showcase-title">Работайте со встречами в Claude, ChatGPT, Codex и Cursor</h3>
+              <p>Подключите GRAF по MCP через OAuth за пару кликов — ИИ-агент найдет решения, цитаты и задачи по всем вашим звонкам без ручного копирования. Доступ только на чтение, аудиофайлы не передаются.</p>
+              <ul class="mcp-showcase-pills" aria-label="Поддерживаемые программы">
+                <li>Claude</li>
+                <li>ChatGPT</li>
+                <li>Claude Code</li>
+                <li>Codex</li>
+                <li>Cursor</li>
+                <li>VS Code</li>
+                <li>Raycast</li>
+                <li>Windsurf</li>
+              </ul>
+            </div>
+            <div class="mcp-showcase-actions">
+              <a class="button button-primary" href="/help/mcp">Как подключить MCP</a>
+              <a class="button button-ghost" href="/download">Попробовать 7 дней бесплатно</a>
+            </div>
+          </aside>
         </div>
       </section>
 
@@ -324,7 +366,7 @@
         <div class="shell pricing-grid">
           <div class="section-heading reveal">
             <p class="eyebrow eyebrow-violet">Подписка</p>
-            <h2>Записи и расшифровки<br />до 4 часов на встречу</h2>
+            <h2>Записи и расшифровки <br />до 4 часов на встречу</h2>
             <p>Попробуйте GRAF в своей работе — карта для пробного периода не нужна</p>
             <div class="billing-toggle" role="group" aria-label="Период оплаты">
               <button type="button" aria-pressed="false" data-period="month" data-price="{{ public_offer.monthly_label }}" data-price-period="в месяц" data-price-note="Оплата раз в месяц">1 месяц</button>
@@ -370,9 +412,9 @@
             <details data-faq-id="calling_apps"><summary>С какими сервисами звонков работает GRAF?<span>+</span></summary><p>GRAF записывает системный звук и ваш микрофон {% if show_windows %}на Mac и в бета-версии для Windows{% else %}на Mac{% endif %}, поэтому отдельные интеграции и бот в звонке не нужны. Совместимость конкретного приложения зависит от того, разрешает ли система захват его системного звука.</p></details>
             <details data-faq-id="upload"><summary>Можно ли загрузить готовую запись?<span>+</span></summary><p>Да. Загрузите готовое аудио или видео — GRAF подготовит расшифровку и обработает встречу так же, как запись из приложения.</p></details>
             <details data-faq-id="results"><summary>Что можно сделать с результатами встречи?<span>+</span></summary><p>GRAF подготовит расшифровку по спикерам с таймкодами, краткий итог, принятые решения и следующие действия. Запись и результаты можно экспортировать и открыть для совместной работы.</p></details>
-            <details data-faq-id="platforms"><summary>На каких системах работает GRAF?<span>+</span></summary><p>{% if show_windows %}GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel), а также доступна бета-версия для Windows 10 и 11 (64-бит) через Microsoft Store.{% else %}GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel).{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства.</p></details>
+            <details data-faq-id="platforms"><summary>На каких системах работает GRAF?<span>+</span></summary><p>GRAF работает на macOS 14.5 и новее (Apple Silicon и Intel).{% if show_windows %} Для Windows 10 и 11 (64-бит) доступна бета-версия.{% if store %} В <a href="{{ store.store_url }}" rel="noopener">Microsoft Store</a> она называется GRAF.REC.{% endif %}{% endif %} Готовые аудио- и видеозаписи можно загрузить прямо в браузере с любого устройства.</p></details>
             <details data-faq-id="offline"><summary>Нужен ли интернет во время звонка?<span>+</span></summary><p>Нет. Запись работает без интернета. Когда соединение появится, сохраненный разговор можно отправить на транскрибацию.</p></details>
-            <details data-faq-id="storage"><summary>Где хранятся записи?<span>+</span></summary><p>Записи хранятся в инфраструктуре GRAF в пределах места, включенного в ваш план. Актуальный объем виден в приложении; доступные объемы и точная доплата показываются до покупки в разделе «Тариф и оплата».</p></details>
+            <details data-faq-id="storage"><summary>Где хранятся записи?<span>+</span></summary><p>Записи хранятся на серверах GRAF. В платной подписке 5 ГБ хранения, в пробном периоде 500 МБ. Занятый объем виден в приложении, а дополнительное место можно докупить в разделе «Тариф и оплата».</p></details>
             <details data-faq-id="google_calendar"><summary>Как GRAF использует Google Calendar?<span>+</span></summary><p>GRAF читает события только в тех календарях, которые вы выбрали, чтобы показывать ближайшие встречи, напоминать о них и предлагать контекст для записи. Доступ только для чтения: GRAF не создает, не изменяет и не удаляет события.</p><p>Вы можете отключить календарь от GRAF в настройках. Подключение не начинает запись и не подключает GRAF к звонку. Доступ для всех пользователей откроется после проверки Google. <a href="/privacy">Подробнее о работе с данными</a>.</p></details>
           </div>
         </div>
@@ -382,7 +424,7 @@
         <div class="shell closing-inner reveal">
           <img src="{{ cabinet_static_asset_url('graf-icon@2x.png') }}" alt="">
           <p class="eyebrow">Попробуйте на своей следующей встрече</p>
-          <h2>Будьте в разговоре<br /><span>GRAF сделает остальное</span></h2>
+          <h2>Будьте в разговоре <br /><span>GRAF сделает остальное</span></h2>
           <p>Установите GRAF и начните проводить звонки без заметок и ручной сборки итогов</p>
           <a class="button button-primary button-large" href="/download" data-analytics-cta="final_download" data-analytics-target="download_page">Скачать — 7 дней бесплатно</a>
           <small>macOS 14.5+{% if show_windows %} · Windows 10/11 (бета){% endif %} · работает без VPN</small>
@@ -396,6 +438,7 @@
         <p>Запись и расшифровка встреч<br />в любом сервисе звонков.</p>
         <div class="footer-links">
           <a href="/guides">Руководства</a>
+          <a href="/help/mcp">ИИ-агенты (MCP)</a>
           <a href="/transcription">Расшифровка аудио и видео</a>
           <a href="/meeting-minutes">Протокол встречи</a>
           <a href="/record-without-bot">Запись без бота</a>
@@ -405,7 +448,6 @@
           <a href="/terms">Условия</a>
           <a href="/offer">Оплата и возврат</a>
           <a href="/analytics-consent">Об аналитике</a>
-          <a href="/download#code-signing-policy">Политика подписи кода</a>
           {% if public_analytics.get('automatic_enabled', false) %}
             <button id="analytics-settings" class="cookie-settings-link" type="button" data-metrica-toggle>
               Отключить Метрику и Вебвизор

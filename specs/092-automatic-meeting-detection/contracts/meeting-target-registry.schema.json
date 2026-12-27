@@ -108,6 +108,67 @@
           },
           "uniqueItems": true
         },
+        "nativeBundleIdPrefixes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.\\-]{1,200}$"
+          },
+          "uniqueItems": true
+        },
+        "signingTeamIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9]{4,20}$"
+          },
+          "uniqueItems": true
+        },
+        "windowsPublishers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 200
+          },
+          "uniqueItems": true
+        },
+        "hostDomains": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.\\-]{1,200}$"
+          },
+          "uniqueItems": true
+        },
+        "roomPathPatterns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^/[A-Za-z0-9_./\\-#]*$"
+          },
+          "uniqueItems": true
+        },
+        "excludePathPatterns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^/[A-Za-z0-9_./\\-#]*$"
+          },
+          "uniqueItems": true
+        },
+        "titleCleanupSuffixes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120
+          },
+          "uniqueItems": true
+        },
+        "supportsCustomDomains": {
+          "type": "boolean"
+        },
         "browserServicePatterns": {
           "type": "array",
           "items": {

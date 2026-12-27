@@ -25,6 +25,7 @@
 #include "../Upload/DesktopHttpTransport.h"
 #include "../Storage/Sha256.h"
 #include "../Support/AppStrings.h"
+#include "../Web/ExportSaveCommit.h"
 #include "../Web/WebView2Host.h"
 #include "V5LocalRecordingWriter.h"
 #include "ProtectedLocalRecordingPlayback.h"
@@ -207,6 +208,12 @@ public:
         bool saved = false, unknown = false;
         std::size_t accepted = 0, pending = 0, rejected = 0;
     };
+    enum class AudioExportStatus { idle, inProgress, saved, invalidPackage, nameConflict, unavailableLocation, ioError, cancelled };
+    struct AudioExportObservation {
+        std::uint64_t id = 0;
+        AudioExportStatus status = AudioExportStatus::idle;
+        std::filesystem::path destination;
+    };
 private:
     struct DeletionFlight {
         enum class Phase { intent, network, result, answer, purge, purgeAnswer, retire,
@@ -344,6 +351,21 @@ private:
         Phase phase = Phase::requestProof;
         bool proceed = false;
     };
+    struct AudioExportWork {
+        std::shared_ptr<const ProtectedUploadQueueValue> snapshot;
+        std::size_t index = 0;
+        std::uint64_t id = 0, epoch = 0;
+        std::filesystem::path destination;
+        std::shared_ptr<std::atomic<bool>> cancelled = std::allocate_shared<std::atomic<bool>>(
+            CustodyAllocator<std::atomic<bool>>{}, false);
+        ExportCommitPermission permission{};
+        AudioExportStatus status = AudioExportStatus::inProgress;
+        bool started = false, terminal = false;
+        void cancel() noexcept {
+            cancelled->store(true);
+            permission.revoke();
+        }
+    };
     struct StorageStartupWork {
         explicit StorageStartupWork(const std::filesystem::path& value) : root(value) {}
         const std::filesystem::path root;
@@ -372,8 +394,10 @@ private:
         std::shared_ptr<DesktopUploadRecoveryScheduler::ProtectedFlight> upload;
         std::shared_ptr<DisplayWork> display;
         std::shared_ptr<PlaybackWork> playback;
+        std::shared_ptr<AudioExportWork> audioExport;
         DesktopHttpTransport::ProtectedUploadSend uploadWire;
         std::uint64_t nextTicket = 0;
+        std::uint64_t nextExportId = 0;
         std::uint32_t retryAfterSeconds = 0;
         std::optional<std::int64_t> authExpiresAt;
         bool commandReady = false, inFlight = false, resultReady = false, resultAdopted = false, queueFailed = false;
@@ -541,6 +565,7 @@ private:
         if (storageStartup_) {
             std::lock_guard<std::mutex> lock(storageStartup_->mutex);
             if (storageStartup_->display) storageStartup_->display->cancelled->store(true);
+            if (storageStartup_->audioExport) storageStartup_->audioExport->cancel();
             if (storageStartup_->deletion) storageStartup_->deletion->cancelled->store(true);
             if (storageStartup_->upload) storageStartup_->upload->cancelled->store(true);
             cancelUnstartedRecording(*storageStartup_);
@@ -903,6 +928,13 @@ public:
     [[nodiscard]] const auto& currentAccount() const noexcept { return currentAccount_; }
     [[nodiscard]] auto authGeneration() const noexcept { return authGeneration_; }
     [[nodiscard]] bool microphonePermissionGranted() const noexcept { return readiness_.microphonePermissionGranted; }
+    [[nodiscard]] bool hasPhysicalMicrophone() const noexcept { return !microphones_.empty(); }
+    [[nodiscard]] bool allowSystemAudioOnly() const noexcept { return readiness_.allowSystemAudioOnly; }
+    void setAllowSystemAudioOnly(bool allow) {
+        if (readiness_.allowSystemAudioOnly == allow) return;
+        readiness_.allowSystemAudioOnly = allow;
+        refreshReadiness();
+    }
     [[nodiscard]] bool recordingReady() const noexcept {
         return graf::windows::WindowsReadinessGate::evaluate(readiness()).recordingReady;
     }
@@ -1177,6 +1209,62 @@ public:
             current ? display->result : nullptr, context};
     }
 
+    [[nodiscard]] AudioExportObservation audioExportObservation() const {
+        if (!storageStartup_) return {};
+        std::lock_guard<std::mutex> lock(storageStartup_->mutex);
+        const auto op = storageStartup_->audioExport;
+        return op ? AudioExportObservation{op->id, op->status, op->destination} : AudioExportObservation{};
+    }
+    [[nodiscard]] std::optional<std::uint64_t> requestProtectedAudioExport(
+        const std::shared_ptr<const ProtectedUploadQueueValue>& snapshot,
+        std::string_view id, std::uint64_t epoch, std::filesystem::path destination) try {
+        if (shuttingDown_ || exitAdmissionBlocked_ || updateAdmissionBlocked_ || epoch != authGeneration_ ||
+            !snapshot || id.empty() || id.size() > 300 || destination.empty() || !storageStartup_) return std::nullopt;
+        const auto context = localContentContext();
+        if (context.owner.empty() || context.workspace.empty() || restrictiveLifecyclePending()) return std::nullopt;
+        const auto observation = localObservation();
+        if (!observation.complete || observation.value != snapshot) return std::nullopt;
+        const auto& rows = snapshot->items();
+        const auto found = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
+            return std::string_view(row.localRecordingId) == id && std::string_view(row.ownerUserId) == context.owner &&
+                std::string_view(row.ownerWorkspaceId) == context.workspace;
+        });
+        if (found == rows.end() || !playbackRowCurrent(*snapshot, *found)) return std::nullopt;
+        const auto rowIndex = static_cast<std::size_t>(found - rows.begin());
+        if (found->status == UploadQueueStatus::quarantined &&
+            (std::string_view(found->sessionId) == activeRecordingSession() || !observation.timings ||
+             !observation.timings->playableQuarantined(snapshot, rowIndex))) return std::nullopt;
+        std::lock_guard<std::mutex> lock(storageStartup_->mutex);
+        auto& work = *storageStartup_;
+        if (work.stop || work.queueFailed || work.inFlight || !work.adopted ||
+            work.nextExportId == (std::numeric_limits<std::uint64_t>::max)() ||
+            (work.audioExport && !work.audioExport->terminal)) return std::nullopt;
+        auto op = std::allocate_shared<AudioExportWork>(CustodyAllocator<AudioExportWork>{});
+        op->snapshot = snapshot;
+        op->index = rowIndex;
+        op->id = ++work.nextExportId;
+        op->epoch = authGeneration_;
+        op->destination = std::move(destination);
+        work.audioExport = op;
+        work.wake.notify_all();
+        return op->id;
+    } catch (...) { return std::nullopt; }
+    void cancelAudioExport(std::uint64_t id) noexcept {
+        if (!storageStartup_) return;
+        std::lock_guard<std::mutex> lock(storageStartup_->mutex);
+        if (storageStartup_->audioExport && storageStartup_->audioExport->id == id) {
+            storageStartup_->audioExport->cancel();
+            storageStartup_->wake.notify_all();
+        }
+    }
+    void clearAudioExportObservation(std::uint64_t id) noexcept {
+        if (!storageStartup_) return;
+        std::lock_guard<std::mutex> lock(storageStartup_->mutex);
+        if (storageStartup_->audioExport && storageStartup_->audioExport->terminal &&
+            storageStartup_->audioExport->id == id) {
+            storageStartup_->audioExport.reset();
+        }
+    }
     [[nodiscard]] const auto& localItems() const noexcept { return queue_.items(); }
     [[nodiscard]] std::optional<QueueMutationTicket> requestProtectedManualSend(
         const std::shared_ptr<const ProtectedUploadQueueValue>& snapshot, std::string_view id,
@@ -1186,8 +1274,13 @@ public:
         const auto observation = localObservation();
         if (!observation.complete || observation.value != snapshot) return std::nullopt;
         for (std::size_t index = 0; index != snapshot->items().size(); ++index) {
-            if (std::string_view(snapshot->items()[index].localRecordingId) != id) continue;
-            if (!snapshot->canManualSend(index, currentAccount_->userId, currentAccount_->workspaceId, confirmUnowned)) return std::nullopt;
+            const auto& row = snapshot->items()[index];
+            if (std::string_view(row.localRecordingId) != id) continue;
+            const bool preparedPlayableDegraded = !confirmUnowned && isPreparedOwnedRecording(row) &&
+                !requiresCalendarMatch(row) && observation.timings &&
+                observation.timings->playableSendableDegraded(snapshot, index);
+            if (!snapshot->canManualSend(index, currentAccount_->userId, currentAccount_->workspaceId,
+                    confirmUnowned, preparedPlayableDegraded)) return std::nullopt;
             return requestProtectedUpload(snapshot, index, confirmUnowned);
         }
         return std::nullopt;
@@ -1740,9 +1833,11 @@ private:
         if (kind == QueueMutationKind::deletionPurge) {
             if (work.display) work.display->cancelled->store(true);
             if (work.playback) work.playback->cancelled->store(true);
+            if (work.audioExport) work.audioExport->cancel();
             work.wake.notify_all();
             if (work.recoveryCancellation || (work.display && !work.display->done.load(std::memory_order_acquire)) ||
-                (work.playback && !work.playback->terminal)) return std::nullopt;
+                (work.playback && !work.playback->terminal) ||
+                (work.audioExport && !work.audioExport->terminal)) return std::nullopt;
         }
         if (!work.adopted || !work.startupValue || work.stop || work.terminal || work.queueFailed ||
             work.reconciliationPending || work.error != CustodyFileError::none || work.inFlight || work.recording || work.upload ||
@@ -1873,6 +1968,7 @@ public:
             if (!storageStartup_->terminal && !storageStartup_->adopted) return false;
             if (!storageStartup_->terminal && storageStartup_->inFlight) return false;
             if (storageStartup_->playback && !storageStartup_->playback->terminal) return false;
+            if (storageStartup_->audioExport && !storageStartup_->audioExport->terminal) return false;
         }
         return !graf::windows::isCaptureState(indicator().state) && !scheduler_.busy() &&
             !protectedRecordingPending() && synchronousMutations_ == 0;
@@ -1987,7 +2083,11 @@ public:
         const auto inputs = readiness();
         if (!inputs.storageWritable) return std::wstring(AppStrings::Text(StringId::CustodyStorageUnavailable));
         const auto gate = graf::windows::WindowsReadinessGate::evaluate(inputs);
-        if (gate.recordingReady) return std::wstring(AppStrings::Text(StringId::ReadinessReady));
+        if (gate.recordingReady) {
+            return std::wstring(AppStrings::Text(inputs.microphoneEndpointReady
+                ? StringId::ReadinessReady
+                : StringId::ReadinessSystemAudioOnly));
+        }
         for (std::size_t index = 0; index < gate.blockerCount; ++index) {
             switch (gate.blockers[index]) {
             case graf::windows::ReasonCode::microphonePermissionDenied: return std::wstring(AppStrings::Text(StringId::ReadinessMicPermission));
@@ -2190,6 +2290,119 @@ private:
         return ticket;
     } catch (...) { return std::nullopt; } // Admission refusal never claims a durable success.
 
+    static void runAudioExport(const StorageWorkReference& work, const std::shared_ptr<AudioExportWork>& op,
+        std::shared_ptr<const ProtectedCustodyPackagePair> pair) noexcept {
+        AudioExportStatus status = AudioExportStatus::ioError;
+        std::filesystem::path tempPath;
+        try {
+            const auto& row = op->snapshot->items()[op->index];
+            auto inspected = LocalRecordingPackage::inspectProtected(work->root, std::move(pair),
+                row.sessionId, op->cancelled);
+            if (!inspected.ok() || !inspected.value || !*inspected.value || !(*inspected.value)->pair_) {
+                status = op->cancelled->load() ? AudioExportStatus::cancelled :
+                    (inspected.error == CustodyFileError::invalidContent || inspected.error == CustodyFileError::identityMismatch)
+                        ? AudioExportStatus::invalidPackage : AudioExportStatus::ioError;
+            } else {
+                const auto& proof = **inspected.value;
+                const auto& package = proof.pair_->current();
+                std::size_t playbackIndex = package.refCount;
+                for (std::size_t i = 0; i < package.refCount; ++i) {
+                    if (package.refs[i].role == CustodyRole::playback) { playbackIndex = i; break; }
+                }
+                if (playbackIndex == package.refCount || !package.refs[playbackIndex].sealed ||
+                    !package.refs[playbackIndex].length || *package.refs[playbackIndex].length == 0 ||
+                    !package.refs[playbackIndex].sha256 || !proof.evidence_.playback.decodedFrames) {
+                    status = AudioExportStatus::invalidPackage;
+                } else {
+                    auto* stream = proof.readers_[proof.pair_->selectedSlot()][playbackIndex].stream.Get();
+                    const auto expectedLength = *package.refs[playbackIndex].length;
+                    const auto expectedHash = *package.refs[playbackIndex].sha256;
+                    LARGE_INTEGER zero{};
+                    if (!stream || FAILED(stream->Seek(zero, STREAM_SEEK_SET, nullptr))) {
+                        status = AudioExportStatus::ioError;
+                    } else {
+                        const auto digest = sha256ProtectedStream(stream, expectedLength, op->cancelled);
+                        if (!digest.ok() || *digest.value != expectedHash ||
+                            FAILED(stream->Seek(zero, STREAM_SEEK_SET, nullptr))) {
+                            status = op->cancelled->load() ? AudioExportStatus::cancelled : AudioExportStatus::invalidPackage;
+                        } else {
+                            const auto parent = op->destination.parent_path();
+                            HANDLE fileHandle = INVALID_HANDLE_VALUE;
+                            DWORD openErr = ERROR_SUCCESS;
+                            for (unsigned attempt = 0; attempt < 16; ++attempt) {
+                                auto candidateTmp = parent / (L".graf-export-" + std::to_wstring(GetCurrentProcessId()) +
+                                    L"-" + std::to_wstring(op->id) + L"-" + std::to_wstring(attempt) + L".tmp");
+                                fileHandle = CreateFileW(candidateTmp.c_str(), GENERIC_WRITE, 0, nullptr,
+                                    CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+                                if (fileHandle != INVALID_HANDLE_VALUE) {
+                                    tempPath = std::move(candidateTmp);
+                                    break;
+                                }
+                                openErr = GetLastError();
+                                if (openErr != ERROR_FILE_EXISTS && openErr != ERROR_ALREADY_EXISTS) break;
+                            }
+                            if (fileHandle == INVALID_HANDLE_VALUE) {
+                                status = (openErr == ERROR_PATH_NOT_FOUND || openErr == ERROR_ACCESS_DENIED ||
+                                          openErr == ERROR_WRITE_PROTECT || openErr == ERROR_SHARING_VIOLATION)
+                                    ? AudioExportStatus::unavailableLocation : AudioExportStatus::ioError;
+                                tempPath.clear();
+                            } else {
+                                CustodyBytes buffer(65536);
+                                std::uint64_t remaining = expectedLength;
+                                bool writeOk = true;
+                                while (remaining > 0) {
+                                    if (op->cancelled->load()) { writeOk = false; status = AudioExportStatus::cancelled; break; }
+                                    const auto chunk = static_cast<ULONG>((std::min<std::uint64_t>)(buffer.size(), remaining));
+                                    ULONG got = 0;
+                                    const HRESULT readHr = stream->Read(buffer.data(), chunk, &got);
+                                    if (FAILED(readHr) || got != chunk) { writeOk = false; status = AudioExportStatus::ioError; break; }
+                                    DWORD written = 0;
+                                    if (!WriteFile(fileHandle, buffer.data(), got, &written, nullptr) || written != got) {
+                                        writeOk = false;
+                                        status = op->cancelled->load() ? AudioExportStatus::cancelled : AudioExportStatus::ioError;
+                                        break;
+                                    }
+                                    remaining -= got;
+                                }
+                                if (writeOk && !FlushFileBuffers(fileHandle)) {
+                                    writeOk = false;
+                                    status = op->cancelled->load() ? AudioExportStatus::cancelled : AudioExportStatus::ioError;
+                                }
+                                CloseHandle(fileHandle);
+                                if (writeOk) {
+                                    // Fence destination publication against late invalidation/deletion after the last copy chunk.
+                                    if (!op->permission.beginCommit()) {
+                                        status = AudioExportStatus::cancelled;
+                                    } else if (MoveFileExW(tempPath.c_str(), op->destination.c_str(), 0)) {
+                                        tempPath.clear();
+                                        status = AudioExportStatus::saved;
+                                    } else {
+                                        const auto err = GetLastError();
+                                        status = (err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS)
+                                            ? AudioExportStatus::nameConflict
+                                            : (err == ERROR_ACCESS_DENIED || err == ERROR_PATH_NOT_FOUND ||
+                                               err == ERROR_WRITE_PROTECT || err == ERROR_SHARING_VIOLATION)
+                                            ? AudioExportStatus::unavailableLocation : AudioExportStatus::ioError;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (...) {
+            status = AudioExportStatus::ioError;
+        }
+        if (!tempPath.empty()) {
+            std::error_code ec;
+            std::filesystem::remove(tempPath, ec);
+        }
+        pair.reset();
+        std::lock_guard<std::mutex> lock(work->mutex);
+        op->status = status;
+        op->terminal = true;
+        work->wake.notify_all();
+    }
     static void inspectDisplay(const StorageWorkReference& work, const std::shared_ptr<ProtectedNetworkWork>& network) noexcept {
         const auto display = network->display;
         try {
@@ -2215,14 +2428,26 @@ private:
                     if (inspected.error == CustodyFileError::allocationFailed) throw std::bad_alloc{};
                     if (inspected.ok()) {
                         const auto& evidence = (*inspected.value)->evidence();
-                        timing = ProtectedLocalRecordingTiming{evidence.durationMs, evidence.startedAtMs, evidence.stoppedAtMs,
-                            evidence.displayTimezoneOffsetMinutes, evidence.integrity == PackageIntegrity::degraded &&
-                            evidence.playback.decodedFrames != 0,
-                            isPreparedUnownedRecording(row) && evidence.integrity == PackageIntegrity::valid &&
-                            pair->current().phase == CustodyPackagePhase::sealedNormal,
-                            isSealedCalendarHold(row) && evidence.integrity == PackageIntegrity::valid &&
+                        ProtectedLocalRecordingTiming itemTiming{};
+                        itemTiming.durationMs = evidence.durationMs;
+                        itemTiming.startedAtMs = evidence.startedAtMs;
+                        itemTiming.stoppedAtMs = evidence.stoppedAtMs;
+                        itemTiming.displayTimezoneOffsetMinutes = evidence.displayTimezoneOffsetMinutes;
+                        itemTiming.playableDegraded = evidence.integrity == PackageIntegrity::degraded &&
+                            evidence.playback.decodedFrames != 0;
+                        itemTiming.assignableNormal = isPreparedUnownedRecording(row) &&
+                            evidence.integrity == PackageIntegrity::valid &&
+                            pair->current().phase == CustodyPackagePhase::sealedNormal;
+                        itemTiming.playableCalendarNormal = isSealedCalendarHold(row) &&
+                            evidence.integrity == PackageIntegrity::valid &&
                             evidence.playback.decodedFrames != 0 &&
-                            pair->current().phase == CustodyPackagePhase::sealedNormal};
+                            pair->current().phase == CustodyPackagePhase::sealedNormal;
+                        itemTiming.hasMedia = evidence.hasMedia;
+                        if (evidence.fileStemLength > 0 && evidence.fileStemLength < itemTiming.fileStem.size()) {
+                            std::copy_n(evidence.fileStem.data(), evidence.fileStemLength, itemTiming.fileStem.data());
+                            itemTiming.fileStemLength = static_cast<std::uint8_t>(evidence.fileStemLength);
+                        }
+                        timing = itemTiming;
                     }
                 }
                 pair.reset(); // Inspection/readers/pair all release here before value publication.
@@ -2457,7 +2682,7 @@ private:
                 return {std::nullopt, CustodyFileError::invalidContent, 0};
             if (journal.commitReplay(scope, {resolved->id, resolved->expiresAt,
                     static_cast<std::uint32_t>((timing.durationMs + 999) / 1000), timing.startedAtMs,
-                    timing.stoppedAtMs, timing.displayTimezoneOffsetMinutes}) != CalendarJournalState::committed)
+                    timing.stoppedAtMs, timing.displayTimezoneOffsetMinutes, timing.fileStemView()}) != CalendarJournalState::committed)
                 return {std::nullopt, CustodyFileError::conflict, 0};
         } else if (!journal.readReplay(scope).value) {
             return {std::nullopt, CustodyFileError::conflict, 0};
@@ -2742,7 +2967,10 @@ private:
                     const bool stopping = work->stop || work->queueFailed || work->commandReconciliation;
                     bool current = false;
                     lock.unlock(); // Shared alias policy normalizes paths: no filesystem IO under the value mutex.
-                    if (!stopping) try { current = value && recoveryRowCurrent(*value, network->recoverySnapshot->items()[network->index], network->claimTicket.has_value()); }
+                    const bool unownedRecovery = network->recoverySnapshot &&
+                        network->index < network->recoverySnapshot->items().size() &&
+                        isPreparedUnownedRecording(network->recoverySnapshot->items()[network->index]);
+                    if (!stopping) try { current = value && recoveryRowCurrent(*value, network->recoverySnapshot->items()[network->index], unownedRecovery); }
                     catch (...) {} // A refused allocation/path check cancels, never grants recovery.
                     lock.lock();
                     if (!current) network->recoveryCancellation->store(true);
@@ -2750,15 +2978,20 @@ private:
                 if (work->playback && (work->stop || work->queueFailed || !value ||
                     !playbackRowCurrent(*value, work->playback->snapshot->items()[work->playback->index])))
                     work->playback->cancelled->store(true);
+                if (work->audioExport && (work->stop || work->queueFailed || !value ||
+                    !playbackRowCurrent(*value, work->audioExport->snapshot->items()[work->audioExport->index])))
+                    work->audioExport->cancel();
                 if (work->display && (work->display->snapshot != value || work->stop || work->queueFailed)) work->display->cancelled->store(true);
                 work->wake.wait(lock, [&] {
                     return work->commandReady || spaceQueryReady() || (work->stop && !work->commandReconciliation && !work->recording && !work->upload &&
                             (!work->playback || work->playback->terminal) &&
+                            (!work->audioExport || work->audioExport->terminal) &&
                             (!work->display || work->display->done.load(std::memory_order_acquire)) && !work->recoveryCancellation) ||
                         (!work->stop && !work->queueFailed && !work->inFlight && !work->recording && !work->upload && !network &&
                             restartSnapshot && restartIndex < restartSnapshot->items().size()) ||
                         (network && network->recoverySnapshot && network->recoveryDone) ||
                         (work->playback && !work->playback->started) ||
+                        (work->audioExport && !work->audioExport->started) ||
                         (playbackExchange && (playbackExchange->operation->executorDone ||
                             playbackExchange->phase == PlaybackExchange::Phase::requestProof ||
                             playbackExchange->phase == PlaybackExchange::Phase::requestValidation)) ||
@@ -2812,6 +3045,46 @@ private:
                     (network->display && network->display->done.load(std::memory_order_acquire)))) ||
                     (work->upload && work->upload->done.load(std::memory_order_acquire) && !work->recording &&
                         (!work->reconciliationPending || work->reconcileRequested));
+                if (!work->commandReady && !networkPending && work->audioExport && !work->audioExport->started) {
+                    const auto op = work->audioExport;
+                    op->started = true;
+                    if (work->stop || work->queueFailed || op->cancelled->load()) {
+                        op->status = AudioExportStatus::cancelled; op->terminal = true; continue;
+                    }
+                    const auto& expected = op->snapshot->items()[op->index];
+                    std::shared_ptr<const ProtectedCustodyPackagePair> exportPair;
+                    bool accepted = !work->recording || work->recording->session != expected.sessionId;
+                    lock.unlock();
+                    try {
+                        if (accepted) {
+                            auto current = owner->readQueueValue(op->cancelled);
+                            accepted = current.ok() && playbackRowCurrent(**current.value, expected);
+                        }
+                        if (accepted) {
+                            auto pair = owner->readPackage(expected.directoryId, op->cancelled);
+                            accepted = pair.ok() && ((*pair.value)->current().phase == CustodyPackagePhase::sealedNormal ||
+                                (*pair.value)->current().phase == CustodyPackagePhase::sealedDegraded);
+                            if (accepted) exportPair = std::move(*pair.value);
+                        }
+                    } catch (...) { accepted = false; }
+                    if (accepted && exportPair) {
+                        try {
+                            std::thread([work, op, exportPair = std::move(exportPair)]() mutable {
+                                runAudioExport(work, op, std::move(exportPair));
+                            }).detach();
+                            lock.lock();
+                            continue;
+                        } catch (...) {
+                            exportPair.reset();
+                        }
+                    } else {
+                        exportPair.reset();
+                    }
+                    lock.lock();
+                    op->status = op->cancelled->load() ? AudioExportStatus::cancelled : AudioExportStatus::ioError;
+                    op->terminal = true;
+                    continue;
+                }
                 if (!work->commandReady && !networkPending && work->playback && !work->playback->started) {
                     const auto operation = work->playback;
                     operation->started = true;
@@ -2979,17 +3252,21 @@ private:
                     if (network->recoverySnapshot) {
                         const auto& row = network->recoverySnapshot->items()[network->index];
                         const auto cancellation = network->recoveryCancellation;
+                        const bool unownedRecovery = isPreparedUnownedRecording(row);
                         const bool current = !work->stop && !work->queueFailed && !cancellation->load();
                         lock.unlock();
                         if (current) try {
                             auto queue = owner->readQueueValue(cancellation);
-                            if (queue.ok() && recoveryRowCurrent(**queue.value, row, network->claimTicket.has_value()) &&
+                            if (queue.ok() && recoveryRowCurrent(**queue.value, row, unownedRecovery) &&
                                 std::string_view(row.packageDirectory) == (work->root / std::string_view(row.directoryId)).u8string()) {
                                 auto pair = owner->readPackage(row.directoryId, cancellation);
                                 if (pair.ok()) {
                                     const auto phase = (*pair.value)->current().phase;
-                                    if (phase == CustodyPackagePhase::sealedNormal) network->pair = std::move(*pair.value);
-                                    else if (!network->claimTicket && (phase == CustodyPackagePhase::capturing || phase == CustodyPackagePhase::finalizing)) {
+                                    if (phase == CustodyPackagePhase::sealedNormal ||
+                                        (network->claimTicket && !unownedRecovery && row.safeReason == "capture_prepared" &&
+                                            phase == CustodyPackagePhase::sealedDegraded)) {
+                                        network->pair = std::move(*pair.value);
+                                    } else if (!network->claimTicket && (phase == CustodyPackagePhase::capturing || phase == CustodyPackagePhase::finalizing)) {
                                         pair.value.reset(); // Retire isolated readonly state lease before writable acquisition.
                                         auto prepared = V5LocalRecordingWriter::prepareRecovery(owner, row.sessionId, cancellation);
 #ifdef GRAF_WINDOWS_TEST_COLD_RECOVERY
@@ -3043,7 +3320,10 @@ private:
                             if (found != rows.end() && protectedLocalContentAllowed(**current.value, *found,
                                 std::string_view(expected.ownerUserId), std::string_view(expected.ownerWorkspaceId))) {
                                 auto pair = owner->readPackage(expected.directoryId, flight->cancelled);
-                                const bool invalidPackage = pair.ok() && (*pair.value)->current().phase != CustodyPackagePhase::sealedNormal;
+                                const bool invalidPackage = pair.ok() &&
+                                    (*pair.value)->current().phase != CustodyPackagePhase::sealedNormal &&
+                                    ((*pair.value)->current().phase != CustodyPackagePhase::sealedDegraded ||
+                                        requiresCalendarMatch(expected));
                                 if (pair.ok() && !invalidPackage) network->pair = std::move(*pair.value);
                                 if (!network->pair) {
                                     if (invalidPackage) {
@@ -3152,7 +3432,9 @@ private:
                 }
                 if (!work->commandReady) continue; // A deferred inspection/playback wake is never a command admission.
                 if (work->command == StorageCommand::prepareUpload && !network && work->upload && work->upload->manualIndex &&
-                    isPreparedUnownedRecording(work->upload->snapshot->items()[*work->upload->manualIndex])) {
+                    (isPreparedUnownedRecording(work->upload->snapshot->items()[*work->upload->manualIndex]) ||
+                     (isPreparedOwnedRecording(work->upload->snapshot->items()[*work->upload->manualIndex]) &&
+                      !requiresCalendarMatch(work->upload->snapshot->items()[*work->upload->manualIndex])))) {
                     try {
                         network = std::allocate_shared<ProtectedNetworkWork>(CustodyAllocator<ProtectedNetworkWork>{});
                         network->flight = work->upload;
@@ -3310,9 +3592,12 @@ private:
                                 bool prepared = false;
                                 if (flight.config.confirmedIdentity && network && network->claimTicket) {
                                     const auto& expected = network->recoverySnapshot->items()[network->index];
+                                    const bool claim = isPreparedUnownedRecording(expected);
                                     const auto claimed = LocalRecordingPackage::recoverPreparedRecording(*owner, *copy,
                                         *network->recoverySnapshot, expected.sessionId, network->recoveryProof, now, cancellation,
-                                        flight.config.confirmedIdentity->userId, flight.config.confirmedIdentity->workspaceId);
+                                        claim ? std::string_view(flight.config.confirmedIdentity->userId) : std::string_view{},
+                                        claim ? std::string_view(flight.config.confirmedIdentity->workspaceId) : std::string_view{},
+                                        !claim);
                                     ticket.error = claimed.error; ticket.nativeError = claimed.nativeError;
                                     prepared = claimed.ok() && *claimed.value;
                                     if (prepared) flight.manualIndex = static_cast<std::size_t>(std::find_if(copy->items().begin(), copy->items().end(),
@@ -3710,6 +3995,7 @@ private:
         if (storageStartup_->upload) storageStartup_->upload->cancelled->store(true);
         if (storageStartup_->display) storageStartup_->display->cancelled->store(true);
         if (storageStartup_->playback) storageStartup_->playback->cancelled->store(true);
+        if (storageStartup_->audioExport) storageStartup_->audioExport->cancel();
         if (storageStartup_->deletion) storageStartup_->deletion->cancelled->store(true);
         if (storageStartup_->recoveryCancellation) storageStartup_->recoveryCancellation->store(true);
         storageStartup_->reconcileRequested = true;
@@ -3825,7 +4111,9 @@ private:
     void createRecordingPipeline() {
         controller_.reset();
         sessionId_ = native_capture_detail::newSessionId();
-        timeline_ = std::make_shared<RecordingAudioTimeline>(*aecSelection_.processor);
+        TimelineLimits timelineLimits;
+        timelineLimits.allowRouteRebase = true;
+        timeline_ = std::make_shared<RecordingAudioTimeline>(*aecSelection_.processor, timelineLimits);
         recordingWork_.reset();
         pendingStartReadiness_.reset();
         controller_ = std::make_unique<WindowsCaptureSessionController>(
@@ -3928,47 +4216,58 @@ public:
                 }
             }
         }
-        if (!render.stableId.empty() && !microphone.stableId.empty()) {
-            controller_->setEndpoints(render, microphone, !selectedMicrophone_.empty());
+        readiness_.microphonePermissionGranted = native_capture_detail::microphonePrivacyGranted();
+        const bool systemOnlyActive = readiness_.allowSystemAudioOnly &&
+            (!readiness_.microphonePermissionGranted || microphone.stableId.empty());
+        if (!render.stableId.empty() && (systemOnlyActive || !microphone.stableId.empty())) {
+            if (systemOnlyActive) {
+                controller_->setEndpoints(render, graf::windows::WasapiEndpointSnapshot{}, false, true);
+                if (timeline_) timeline_->beginSystemAudioOnly();
+            } else {
+                controller_->setEndpoints(render, microphone, !selectedMicrophone_.empty(), true);
+                if (timeline_) timeline_->resetSystemAudioOnly();
+            }
         }
         const auto supportsSampleRate = [](std::uint32_t sampleRate) {
             return sampleRate >= 8'000 && sampleRate <= 192'000;
         };
         readiness_.microphoneEndpointReady = !microphone.stableId.empty();
-        currentEndpointIdentity_ = microphone.stableId;
+        currentEndpointIdentity_ = systemOnlyActive ? std::string{} : microphone.stableId;
         readiness_.renderEndpointReady = !render.stableId.empty();
-        readiness_.formatNormalizationReady = supportsSampleRate(render.sampleRate) &&
-            supportsSampleRate(microphone.sampleRate) && render.channels > 0 && microphone.channels > 0;
-        readiness_.microphonePermissionGranted = native_capture_detail::microphonePrivacyGranted();
-        sourceSummary_ = microphone.stableId.empty()
-            ? std::wstring(AppStrings::Text(StringId::SourceMicUnavailable))
-            : AppStrings::Format(StringId::SourceMicLabel, {native_capture_detail::deviceDisplayName(microphone.friendlyName)});
-        sourceSummary_ += render.stableId.empty()
-            ? std::wstring(AppStrings::Text(StringId::SourceOutputUnavailableSuffix))
-            : AppStrings::Format(StringId::SourceSystemAudioSuffix, {native_capture_detail::deviceDisplayName(render.friendlyName)});
+        readiness_.formatNormalizationReady = supportsSampleRate(render.sampleRate) && render.channels > 0 &&
+            (systemOnlyActive || (supportsSampleRate(microphone.sampleRate) && microphone.channels > 0));
+        lastSystemOnlyActive_ = systemOnlyActive;
         lastMicAvailable_ = !microphone.stableId.empty();
         lastMicFriendlyName_ = microphone.friendlyName;
         lastRenderAvailable_ = !render.stableId.empty();
         lastRenderFriendlyName_ = render.friendlyName;
+        rebuildSourceSummary();
     }
 
     void refreshLocalization() {
         controller_->indicator_.refreshLocalization();
-        if (lastMicAvailable_ || lastRenderAvailable_ || !sourceSummary_.empty()) {
-            sourceSummary_ = !lastMicAvailable_
-                ? std::wstring(AppStrings::Text(StringId::SourceMicUnavailable))
-                : AppStrings::Format(StringId::SourceMicLabel, {native_capture_detail::deviceDisplayName(lastMicFriendlyName_)});
-            sourceSummary_ += !lastRenderAvailable_
-                ? std::wstring(AppStrings::Text(StringId::SourceOutputUnavailableSuffix))
-                : AppStrings::Format(StringId::SourceSystemAudioSuffix, {native_capture_detail::deviceDisplayName(lastRenderFriendlyName_)});
+        if (lastSystemOnlyActive_ || lastMicAvailable_ || lastRenderAvailable_ || !sourceSummary_.empty()) {
+            rebuildSourceSummary();
         }
     }
 
 private:
+    void rebuildSourceSummary() {
+        sourceSummary_ = lastSystemOnlyActive_
+            ? std::wstring(AppStrings::Text(StringId::SourceSystemAudioOnlyMode))
+            : !lastMicAvailable_
+                ? std::wstring(AppStrings::Text(StringId::SourceMicUnavailable))
+                : AppStrings::Format(StringId::SourceMicLabel, {native_capture_detail::deviceDisplayName(lastMicFriendlyName_)});
+        sourceSummary_ += !lastRenderAvailable_
+            ? std::wstring(AppStrings::Text(StringId::SourceOutputUnavailableSuffix))
+            : AppStrings::Format(StringId::SourceSystemAudioSuffix, {native_capture_detail::deviceDisplayName(lastRenderFriendlyName_)});
+    }
+
     graf::windows::WasapiEndpointEnumerator enumerator_;
     std::vector<graf::windows::WasapiEndpointSnapshot> microphones_;
     std::string selectedMicrophone_;
     bool microphonePreferenceLoaded_ = false;
+    bool lastSystemOnlyActive_ = false;
     bool lastMicAvailable_ = false;
     std::string lastMicFriendlyName_;
     bool lastRenderAvailable_ = false;

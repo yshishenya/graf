@@ -47,6 +47,12 @@ UpdateWindowViews buildUpdateWindowViews(bool isDark) {
         std::wstring(AppStrings::Text(StringId::UpdateInstallHelp)));
     views.content.Children().Append(views.installButton);
 
+    views.storeButton = styledButton(std::wstring(AppStrings::Text(StringId::UpdateOpenStoreButton)), true);
+    setAccessible(views.storeButton, std::wstring(AppStrings::Text(StringId::UpdateOpenStoreA11y)),
+        std::wstring(AppStrings::Text(StringId::UpdateOpenStoreHelp)));
+    views.storeButton.Visibility(Visibility::Collapsed);
+    views.content.Children().Append(views.storeButton);
+
     views.cancelButton = styledButton(std::wstring(AppStrings::Text(StringId::UpdateCancelButton)));
     setAccessible(views.cancelButton, std::wstring(AppStrings::Text(StringId::UpdateCancelA11y)),
         std::wstring(AppStrings::Text(StringId::UpdateCancelHelp)));

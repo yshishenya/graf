@@ -13,7 +13,8 @@ namespace graf::windows {
 enum class AppUpdateState { idle, checking, current, available, required, unknown, unavailable, error,
                             preparing, installing, installed, cancelled };
 enum class AppUpdateReason { none, noPackage, noAssociation, invalidSource, unsupported, timeout,
-                             noApprovedRelease, captureActive, custodyUnhealthy, notReady, restartFailed };
+                             noApprovedRelease, captureActive, custodyUnhealthy, notReady, restartFailed,
+                             storeManaged };
 struct AppUpdateResult {
     AppUpdateState state = AppUpdateState::idle;
     AppUpdateReason reason = AppUpdateReason::none;
@@ -81,6 +82,9 @@ public:
     [[nodiscard]] bool canInstall() const noexcept { return available() && !busy() && approvedRelease_.has_value(); }
     [[nodiscard]] bool available() const noexcept {
         return result_.state == AppUpdateState::available || result_.state == AppUpdateState::required;
+    }
+    [[nodiscard]] bool storeManaged() const noexcept {
+        return result_.reason == AppUpdateReason::storeManaged;
     }
 private:
     void cancel() noexcept;

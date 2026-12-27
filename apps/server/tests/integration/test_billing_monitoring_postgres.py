@@ -820,7 +820,7 @@ def test_reconciliation_journal_actual_activity_commit_unknown_and_privileged_gu
     monkeypatch.setattr(observation, "get_settings", lambda: settings(database))
     calls = []
 
-    async def financial(payload):
+    async def financial(payload, *, sessionmaker=None):
         calls.append(payload)
         return {"processed": 3}
 
@@ -939,13 +939,35 @@ def legacy_fair_use_rows(isolated_database, monkeypatch):
         finally:
             command.upgrade(config, "head")
             get_settings.cache_clear()
-        assert asyncio.run(fingerprint(database)) == before
+        post_0112_defaults = {
+            "canonical_file_stem": None,
+            "locale_mode": "manual",
+            "transcription_language": "ru-en",
+            "summary_output_language": "auto",
+            "requested_language": None,
+            "detected_languages_json": None,
+        }
+        after = [json.loads(table_json) for table_json in asyncio.run(fingerprint(database))]
+        assert [
+            [
+                {k: v for k, v in row.items() if k not in post_0112_defaults}
+                for row in rows
+            ]
+            for rows in after
+        ] == [json.loads(table_json) for table_json in before]
+        assert all(
+            row[key] == expected
+            for rows in after
+            for row in rows
+            for key, expected in post_0112_defaults.items()
+            if key in row
+        )
 
         async def protected():
             engine = create_async_engine(database)
             try:
                 async with engine.connect() as conn:
-                    assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == "0120_bilingual_language_support"
+                    assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == "0126_bilingual_language_support"
                     assert (await conn.execute(text("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid='public.fair_use_reviews'::regclass"))).one() == (True, True)
                     assert (await conn.execute(text("SELECT tgname,tgenabled::text FROM pg_trigger WHERE tgrelid='public.fair_use_reviews'::regclass AND NOT tgisinternal ORDER BY tgname"))).all() == [
                         ("fair_use_audit_append", "A"), ("fair_use_review_guard", "A"), ("fair_use_review_truncate_guard", "A"),

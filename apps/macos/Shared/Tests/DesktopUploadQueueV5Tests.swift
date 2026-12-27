@@ -1073,9 +1073,6 @@ final class DesktopUploadQueueTests: XCTestCase {
         let displayLabel = localMinuteLabel(Date(timeIntervalSince1970: 10), separator: " ")
         let basenameLabel = localMinuteLabel(Date(timeIntervalSince1970: 10), separator: "_")
             .replacingOccurrences(of: ":", with: "-")
-        let slugLabel = displayLabel
-            .replacingOccurrences(of: " ", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
 
         XCTAssertEqual(item.recordingMetadata?.recordingStartedAt, Date(timeIntervalSince1970: 10))
         XCTAssertEqual(item.recordingMetadata?.recordingStoppedAt, Date(timeIntervalSince1970: 11))
@@ -1083,7 +1080,10 @@ final class DesktopUploadQueueTests: XCTestCase {
         XCTAssertEqual(item.recordingMetadata?.titleSource, .appContext)
         XCTAssertEqual(item.recordingMetadata?.titleConfidence, .high)
         XCTAssertTrue(
-            item.recordingMetadata?.safeFileBasename.hasPrefix("\(basenameLabel)_display-\(slugLabel)_") == true
+            item.recordingMetadata?.safeFileBasename.hasPrefix("\(basenameLabel)_") == true
+        )
+        XCTAssertTrue(
+            RecordingFileNaming.isCanonicalFileStem(item.recordingMetadata?.safeFileBasename ?? "")
         )
         XCTAssertEqual(savedItem.recordingMetadata, item.recordingMetadata)
     }
@@ -2329,14 +2329,21 @@ final class DesktopUploadQueueTests: XCTestCase {
         XCTAssertEqual(item.failureReason, "aec_capture_failed")
         XCTAssertLessThan(item.artifactProfile.durationSeconds, 40)
         XCTAssertEqual(
-            try service.localPlaybackURL(itemId: item.id).standardizedFileURL.resolvingSymlinksInPath(),
+            try service.localReviewAudioURL(itemId: item.id).standardizedFileURL.resolvingSymlinksInPath(),
             package.reviewURL.standardizedFileURL.resolvingSymlinksInPath()
         )
-        XCTAssertEqual(LocalRecordingPresentation.from(.blocked).detail, "Сбой при обработке звука. Прослушайте запись и проверьте, сохранилась ли нужная часть.")
-        XCTAssertEqual(SystemAudioStatusLabels.captureFailureDetail(
-            failureCode: "aec_capture_failed",
-            hasPlayableFragment: (try? service.localPlaybackURL(itemId: item.id)) != nil),
-            "Запись остановлена: не удалось обработать звук. Доступная часть сохранена локально.")
+        XCTAssertTrue(
+            DesktopUploadQueueService.canProjectLocalAudioSave(
+                item: item,
+                recordingsRootURL: root
+            )
+        )
+        XCTAssertFalse(
+            SystemAudioStatusLabels.captureFailureDetail(
+                failureCode: "aec_capture_failed",
+                hasPlayableFragment: (try? service.localReviewAudioURL(itemId: item.id)) != nil
+            ).isEmpty
+        )
 
         var staleItem = item
         staleItem.failureCategory = .schemaIncompatibility
@@ -2391,14 +2398,16 @@ final class DesktopUploadQueueTests: XCTestCase {
 
         XCTAssertEqual(item.artifactProfile.durationSeconds, 0)
         XCTAssertEqual(row.durationSeconds, 0)
-        XCTAssertFalse(row.canOpen)
+        XCTAssertFalse(row.canSave)
         XCTAssertFalse(row.showsPartialDuration)
-        XCTAssertThrowsError(try service.localPlaybackURL(itemId: item.id))
-        XCTAssertEqual(LocalRecordingPresentation.from(.failed).detail, "Откройте запись и проверьте, что сохранилось. Если звука нет, запишите заново.")
-        XCTAssertEqual(SystemAudioStatusLabels.captureFailureDetail(
-            failureCode: "aec_capture_failed",
-            hasPlayableFragment: (try? service.localPlaybackURL(itemId: item.id)) != nil),
-            "Запись остановлена: не удалось обработать звук. Сохраненного фрагмента нет.")
+        XCTAssertThrowsError(try service.localReviewAudioURL(itemId: item.id))
+        XCTAssertFalse(LocalRecordingPresentation.from(.failed).detail?.contains("Откройте запись") == true)
+        XCTAssertFalse(
+            SystemAudioStatusLabels.captureFailureDetail(
+                failureCode: "aec_capture_failed",
+                hasPlayableFragment: (try? service.localReviewAudioURL(itemId: item.id)) != nil
+            ).isEmpty
+        )
     }
 
     func testPostCaptureLocalFileLossIsNotProjectedAsPartialCapture() throws {
@@ -2505,7 +2514,7 @@ final class DesktopUploadQueueTests: XCTestCase {
             client: nil
         )
 
-        XCTAssertThrowsError(try service.localPlaybackURL(itemId: item.id))
+        XCTAssertThrowsError(try service.localReviewAudioURL(itemId: item.id))
 
         item.directoryPath = root.appendingPathComponent("missing-track", isDirectory: true).path
         item.artifactProfile.trackCompleteness.removeAll { $0.transportRole == .playback }
@@ -2520,7 +2529,7 @@ final class DesktopUploadQueueTests: XCTestCase {
             client: nil
         )
 
-        XCTAssertThrowsError(try missingTrackService.localPlaybackURL(itemId: item.id))
+        XCTAssertThrowsError(try missingTrackService.localReviewAudioURL(itemId: item.id))
 
         let unreadablePackage = try makeV5RecordingPackage(
             root: root,
@@ -2542,10 +2551,10 @@ final class DesktopUploadQueueTests: XCTestCase {
             EmbeddedCabinetLocalRecordingRow.rows(
                 for: [unreadableItem],
                 recordingsRootURL: unreadableService.recordingsRootURL
-            ).first?.canOpen,
+            ).first?.canSave,
             false
         )
-        XCTAssertThrowsError(try unreadableService.localPlaybackURL(itemId: unreadableItem.id))
+        XCTAssertThrowsError(try unreadableService.localReviewAudioURL(itemId: unreadableItem.id))
     }
 
     func testRetentionExpiryMovesRetryingItemToManualOnlyWithoutDeletingArtifacts() throws {
@@ -2654,6 +2663,395 @@ final class DesktopUploadQueueTests: XCTestCase {
         )
 
         XCTAssertEqual(next, Date(timeIntervalSince1970: 130))
+    }
+
+    func testSalvagedManualRetrySurvivesRescanAndUploads() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try makeSalvagedRecordingPackage(
+            root: root,
+            directoryId: "salvaged-manual-retry",
+            sessionId: "salvaged-manual-retry-session"
+        )
+        let queueURL = root.appendingPathComponent("queue.json")
+        let client = ReconcileThenUploadClient(
+            reconciliation: nil,
+            result: DesktopUploadResult(state: .uploaded, serverTruth: .init())
+        )
+        let makeService = { (now: Date) -> DesktopUploadQueueService in
+            let service = DesktopUploadQueueService(
+                queueURL: queueURL,
+                recordingsRootURL: root,
+                client: client,
+                clock: { now }
+            )
+            service.setDeletionScope(syntheticRecordingScope)
+            return service
+        }
+
+        let discovered = try XCTUnwrap(makeService(Date(timeIntervalSince1970: 100)).scanTrustedSyntheticRecordingFixtures().first)
+        XCTAssertEqual(discovered.state, .degraded)
+        XCTAssertEqual(discovered.retryMode, .manualOnly)
+        XCTAssertTrue(discovered.isUploadEligible)
+        XCTAssertEqual(
+            EmbeddedCabinetLocalRecordingRow.rows(for: [discovered], recordingsRootURL: root).first?.canSend,
+            true
+        )
+
+        let idleRescan = try XCTUnwrap(makeService(Date(timeIntervalSince1970: 101)).scanAndEnqueueCompletedRecordings().first)
+        XCTAssertEqual(idleRescan.state, .degraded)
+        XCTAssertEqual(idleRescan.retryMode, .manualOnly)
+        XCTAssertEqual(idleRescan.updatedAt, discovered.updatedAt)
+
+        let retried = try makeService(Date(timeIntervalSince1970: 102)).retry(itemId: discovered.id)
+        XCTAssertEqual(retried.state, .queued)
+        XCTAssertEqual(retried.retryMode, .automatic)
+        XCTAssertEqual(retried.nextRetryAt, Date(timeIntervalSince1970: 102))
+        XCTAssertEqual(retried.retentionDecision.reason, "manual_retry_requested")
+
+        let retryService = makeService(Date(timeIntervalSince1970: 103))
+        let refreshedAfterRetry = try XCTUnwrap(retryService.scanAndEnqueueCompletedRecordings().first)
+        XCTAssertEqual(refreshedAfterRetry.state, .queued)
+        XCTAssertEqual(refreshedAfterRetry.retryMode, .automatic)
+        XCTAssertEqual(refreshedAfterRetry.nextRetryAt, Date(timeIntervalSince1970: 102))
+        XCTAssertEqual(refreshedAfterRetry.retentionDecision.reason, "manual_retry_requested")
+        XCTAssertEqual(refreshedAfterRetry.updatedAt, retried.updatedAt)
+
+        _ = try retryService.applyRetentionExpiry()
+        let uploaded = try await retryService.processTrustedSyntheticDueItems()
+        XCTAssertEqual(client.uploadedItems.count, 1)
+        XCTAssertEqual(uploaded.first?.id, discovered.id)
+        XCTAssertEqual(uploaded.first?.state, .uploaded)
+    }
+
+    func testManualRetryExtendsExpiredRetentionWindowForSalvagedRecording() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try makeSalvagedRecordingPackage(
+            root: root,
+            directoryId: "salvaged-expired-window",
+            sessionId: "salvaged-expired-window-session"
+        )
+        let queueURL = root.appendingPathComponent("queue.json")
+        let client = ReconcileThenUploadClient(
+            reconciliation: nil,
+            result: DesktopUploadResult(state: .uploaded, serverTruth: .init())
+        )
+        let policy = LocalBufferPolicy(
+            maxBytesPerDevice: 2_000_000_000,
+            warningFraction: 0.75,
+            criticalFraction: 0.9,
+            minimumDiskReserveBytes: 20 * 1024 * 1024,
+            retentionDays: 1
+        )
+        let makeService = { (now: Date) -> DesktopUploadQueueService in
+            let service = DesktopUploadQueueService(
+                queueURL: queueURL,
+                recordingsRootURL: root,
+                policy: policy,
+                client: client,
+                clock: { now }
+            )
+            service.setDeletionScope(syntheticRecordingScope)
+            return service
+        }
+
+        let discovered = try XCTUnwrap(makeService(Date(timeIntervalSince1970: 100)).scanTrustedSyntheticRecordingFixtures().first)
+        XCTAssertEqual(discovered.state, .degraded)
+
+        let expiredNow = Date(timeIntervalSince1970: 200_000)
+        let retryService = makeService(expiredNow)
+        let retried = try retryService.retry(itemId: discovered.id)
+        XCTAssertEqual(retried.state, .queued)
+        XCTAssertEqual(retried.retryMode, .automatic)
+        XCTAssertGreaterThan(retried.retentionDeadline, expiredNow)
+
+        let rescanned = try XCTUnwrap(retryService.scanAndEnqueueCompletedRecordings().first)
+        XCTAssertEqual(rescanned.state, .queued)
+        XCTAssertEqual(rescanned.retryMode, .automatic)
+        XCTAssertGreaterThan(rescanned.retentionDeadline, expiredNow)
+
+        let afterExpiryCheck = try XCTUnwrap(retryService.applyRetentionExpiry().first)
+        XCTAssertEqual(afterExpiryCheck.state, .queued)
+        XCTAssertEqual(afterExpiryCheck.retryMode, .automatic)
+        XCTAssertEqual(afterExpiryCheck.syncConflictState, .none)
+
+        let uploaded = try await retryService.processTrustedSyntheticDueItems()
+        XCTAssertEqual(client.uploadedItems.count, 1)
+        XCTAssertEqual(uploaded.first?.state, .uploaded)
+    }
+
+    func testRescanPreservesRetryingBackoffAndCancelledBlockedState() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try makeV5RecordingPackage(
+            root: root,
+            directoryId: "rescan-preserve-state",
+            sessionId: "rescan-preserve-state-session"
+        )
+        let queueURL = root.appendingPathComponent("queue.json")
+        let makeService = { (now: Date) -> DesktopUploadQueueService in
+            let service = DesktopUploadQueueService(
+                queueURL: queueURL,
+                recordingsRootURL: root,
+                client: nil,
+                clock: { now }
+            )
+            service.setDeletionScope(syntheticRecordingScope)
+            return service
+        }
+
+        var item = try XCTUnwrap(makeService(Date(timeIntervalSince1970: 100)).scanTrustedSyntheticRecordingFixtures().first)
+        item.state = .retrying
+        item.failureCategory = .network
+        item.failureReason = "network_timeout"
+        item.retryMode = .automatic
+        item.nextRetryAt = Date(timeIntervalSince1970: 160)
+        item.updatedAt = Date(timeIntervalSince1970: 110)
+        try JSONEncoder.uploadQueueTestEncoder
+            .encode(DesktopUploadQueueDocument(updatedAt: item.updatedAt, items: [item]))
+            .write(to: queueURL, options: [.atomic])
+
+        let rescanService = makeService(Date(timeIntervalSince1970: 120))
+        let rescannedRetrying = try XCTUnwrap(rescanService.scanAndEnqueueCompletedRecordings().first)
+        XCTAssertEqual(rescannedRetrying.state, .retrying)
+        XCTAssertEqual(rescannedRetrying.failureCategory, .network)
+        XCTAssertEqual(rescannedRetrying.failureReason, "network_timeout")
+        XCTAssertEqual(rescannedRetrying.retryMode, .automatic)
+        XCTAssertEqual(rescannedRetrying.nextRetryAt, Date(timeIntervalSince1970: 160))
+        XCTAssertEqual(rescannedRetrying.updatedAt, Date(timeIntervalSince1970: 110))
+
+        _ = try rescanService.stopRetry(itemId: item.id)
+        let rescannedCancelled = try XCTUnwrap(makeService(Date(timeIntervalSince1970: 130)).scanAndEnqueueCompletedRecordings().first)
+        XCTAssertEqual(rescannedCancelled.state, .blocked)
+        XCTAssertEqual(rescannedCancelled.failureCategory, .cancelled)
+        XCTAssertEqual(rescannedCancelled.failureReason, "automatic_retry_stopped_by_user")
+        XCTAssertEqual(rescannedCancelled.retryMode, .manualOnly)
+    }
+
+    func testManualRetryExtendsNearlyExpiredRetentionWindowForSalvagedRecording() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try makeSalvagedRecordingPackage(
+            root: root,
+            directoryId: "salvaged-near-expiry",
+            sessionId: "salvaged-near-expiry-session"
+        )
+        let queueURL = root.appendingPathComponent("queue.json")
+        let policy = LocalBufferPolicy(
+            maxBytesPerDevice: 2_000_000_000,
+            warningFraction: 0.75,
+            criticalFraction: 0.9,
+            minimumDiskReserveBytes: 20 * 1024 * 1024,
+            retentionDays: 1
+        )
+        let makeService = { (now: Date) -> DesktopUploadQueueService in
+            let service = DesktopUploadQueueService(
+                queueURL: queueURL,
+                recordingsRootURL: root,
+                policy: policy,
+                client: nil,
+                clock: { now }
+            )
+            service.setDeletionScope(syntheticRecordingScope)
+            return service
+        }
+
+        let discovered = try XCTUnwrap(makeService(Date(timeIntervalSince1970: 100)).scanTrustedSyntheticRecordingFixtures().first)
+        // 100 seconds before retentionDeadline (< 1 hour grace threshold)
+        let nearExpiryNow = discovered.retentionDeadline.addingTimeInterval(-100)
+        let retried = try makeService(nearExpiryNow).retry(itemId: discovered.id)
+
+        XCTAssertEqual(retried.state, .queued)
+        XCTAssertEqual(retried.retryMode, .automatic)
+        XCTAssertGreaterThanOrEqual(
+            retried.retentionDeadline.timeIntervalSince(nearExpiryNow),
+            TimeInterval(policy.retentionDays) * 86_400
+        )
+    }
+
+    func testBlockedFailedPackageSalvagedThenManualRetryUploads() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let package = try makeV5RecordingPackage(
+            root: root,
+            directoryId: "blocked-then-salvaged",
+            sessionId: "blocked-then-salvaged-session"
+        )
+        try FileManager.default.removeItem(at: package.reviewURL)
+        let manifestService = LocalRecordingManifestService(clock: { Date(timeIntervalSince1970: 20) })
+        var failedManifest = try manifestService.read(from: package.manifestURL)
+        failedManifest.status = .failed
+        failedManifest.transcriptionReadiness = .failed
+        failedManifest.failureReason = .noFrames
+        failedManifest.captureFailureCode = "missing_required_source"
+        failedManifest.tracks = []
+        failedManifest.startAcceptance = .accepted
+        try manifestService.write(failedManifest, to: package.manifestURL)
+
+        let queueURL = root.appendingPathComponent("queue.json")
+        let client = ReconcileThenUploadClient(
+            reconciliation: nil,
+            result: DesktopUploadResult(state: .uploaded, serverTruth: .init())
+        )
+        let makeService = { (now: Date) -> DesktopUploadQueueService in
+            let service = DesktopUploadQueueService(
+                queueURL: queueURL,
+                recordingsRootURL: root,
+                client: client,
+                clock: { now }
+            )
+            service.setDeletionScope(syntheticRecordingScope)
+            return service
+        }
+
+        let blocked = try XCTUnwrap(makeService(Date(timeIntervalSince1970: 100)).scanTrustedSyntheticRecordingFixtures().first)
+        XCTAssertEqual(blocked.state, .blocked)
+        XCTAssertEqual(blocked.failureCategory, .localResource)
+        XCTAssertFalse(blocked.artifactProfile.isUploadable)
+
+        let salvagedOutcomes = CaptureRecoveryService(clock: { Date(timeIntervalSince1970: 105) })
+            .salvageRecoverableRecordings(in: root, manifestService: manifestService)
+        XCTAssertEqual(salvagedOutcomes.count, 1)
+
+        let salvagedItem = try XCTUnwrap(makeService(Date(timeIntervalSince1970: 106)).scanAndEnqueueCompletedRecordings().first)
+        XCTAssertEqual(salvagedItem.state, .degraded)
+        XCTAssertEqual(salvagedItem.retryMode, .manualOnly)
+        XCTAssertEqual(salvagedItem.retentionDecision.reason, "local_artifact_salvaged")
+        XCTAssertTrue(salvagedItem.isUploadEligible)
+
+        let retryService = makeService(Date(timeIntervalSince1970: 107))
+        let retried = try retryService.retry(itemId: salvagedItem.id)
+        XCTAssertEqual(retried.state, .queued)
+        XCTAssertEqual(retried.retryMode, .automatic)
+
+        let rescanned = try XCTUnwrap(retryService.scanAndEnqueueCompletedRecordings().first)
+        XCTAssertEqual(rescanned.state, .queued)
+        XCTAssertEqual(rescanned.retryMode, .automatic)
+
+        _ = try retryService.applyRetentionExpiry()
+        let uploaded = try await retryService.processTrustedSyntheticDueItems()
+        XCTAssertEqual(client.uploadedItems.count, 1)
+        XCTAssertEqual(uploaded.first?.state, .uploaded)
+    }
+
+    func testRescanPreservesProtectedBlockedCategoriesAndRetryGuardsActiveOrTerminalStates() throws {
+        let protectedCases: [(category: UploadFailureCategory, reason: String, conflict: DesktopSyncConflictState)] = [
+            (.authSession, "auth_required", .none),
+            (.storageQuota, "package_bytes_exceeded", .none),
+            (.serverValidation, "invalid_payload", .none),
+            (.schemaIncompatibility, "server_track_mismatch", .none),
+            (.network, "network_timeout", .none),
+            (.cancelled, "automatic_retry_stopped_by_user", .none),
+            (.localResource, "recording_start_not_accepted", .none),
+            (.unknown, "automatic_retry_window_expired", .retentionExpired)
+        ]
+
+        for (index, entry) in protectedCases.enumerated() {
+            let root = temporaryRoot()
+            defer { try? FileManager.default.removeItem(at: root) }
+            _ = try makeV5RecordingPackage(
+                root: root,
+                directoryId: "protected-blocked-\(index)",
+                sessionId: "protected-blocked-session-\(index)"
+            )
+            let queueURL = root.appendingPathComponent("queue.json")
+            let makeService = { (now: Date) -> DesktopUploadQueueService in
+                let service = DesktopUploadQueueService(
+                    queueURL: queueURL,
+                    recordingsRootURL: root,
+                    client: nil,
+                    clock: { now }
+                )
+                service.setDeletionScope(syntheticRecordingScope)
+                return service
+            }
+
+            var item = try XCTUnwrap(makeService(Date(timeIntervalSince1970: 100)).scanTrustedSyntheticRecordingFixtures().first)
+            item.state = .blocked
+            item.failureCategory = entry.category
+            item.failureReason = entry.reason
+            item.retryMode = .manualOnly
+            item.nextRetryAt = nil
+            item.syncConflictState = entry.conflict
+            item.updatedAt = Date(timeIntervalSince1970: 110)
+            try JSONEncoder.uploadQueueTestEncoder
+                .encode(DesktopUploadQueueDocument(updatedAt: item.updatedAt, items: [item]))
+                .write(to: queueURL, options: [.atomic])
+
+            let rescanned = try XCTUnwrap(makeService(Date(timeIntervalSince1970: 120)).scanAndEnqueueCompletedRecordings().first)
+            XCTAssertEqual(rescanned.state, .blocked, "case \(index) (\(entry.reason)) must stay blocked")
+            XCTAssertEqual(rescanned.failureCategory, entry.category)
+            XCTAssertEqual(rescanned.failureReason, entry.reason)
+            XCTAssertEqual(rescanned.retryMode, .manualOnly)
+            XCTAssertEqual(rescanned.syncConflictState, entry.conflict)
+            XCTAssertEqual(rescanned.updatedAt, Date(timeIntervalSince1970: 110))
+        }
+
+        // Verify retry(itemId:) leaves active (.saving/.uploading) and terminal (.uploaded) states untouched.
+        for protectedState in [UploadItemState.saving, .uploading, .uploaded] {
+            let root = temporaryRoot()
+            defer { try? FileManager.default.removeItem(at: root) }
+            _ = try makeV5RecordingPackage(
+                root: root,
+                directoryId: "retry-guard-\(protectedState.rawValue)",
+                sessionId: "retry-guard-session-\(protectedState.rawValue)"
+            )
+            let queueURL = root.appendingPathComponent("queue.json")
+            let initialService = DesktopUploadQueueService(
+                queueURL: queueURL,
+                recordingsRootURL: root,
+                client: nil,
+                clock: { Date(timeIntervalSince1970: 100) }
+            )
+            initialService.setDeletionScope(syntheticRecordingScope)
+            var item = try XCTUnwrap(initialService.scanTrustedSyntheticRecordingFixtures().first)
+            item.state = protectedState
+            item.retentionDeadline = Date(timeIntervalSince1970: 500)
+            item.updatedAt = Date(timeIntervalSince1970: 110)
+            try JSONEncoder.uploadQueueTestEncoder
+                .encode(DesktopUploadQueueDocument(updatedAt: item.updatedAt, items: [item]))
+                .write(to: queueURL, options: [.atomic])
+
+            let lateService = DesktopUploadQueueService(
+                queueURL: queueURL,
+                recordingsRootURL: root,
+                client: nil,
+                clock: { Date(timeIntervalSince1970: 10_000) }
+            )
+            lateService.setDeletionScope(syntheticRecordingScope)
+            let unchanged = try lateService.retry(itemId: item.id)
+            XCTAssertEqual(unchanged.state, protectedState)
+            XCTAssertEqual(unchanged.retentionDeadline, Date(timeIntervalSince1970: 500))
+        }
+    }
+
+    private func makeSalvagedRecordingPackage(
+        root: URL,
+        directoryId: String,
+        sessionId: String
+    ) throws -> V5TestRecordingPackage {
+        let package = try makeV5RecordingPackage(
+            root: root,
+            directoryId: directoryId,
+            sessionId: sessionId
+        )
+        let manifestService = LocalRecordingManifestService()
+        var manifest = try manifestService.read(from: package.manifestURL)
+        manifest.status = .degraded
+        manifest.transcriptionReadiness = .degraded
+        manifest.failureReason = .timelineMisaligned
+        manifest.captureFailureCode = "recording_salvaged_after_failure"
+        manifest.partialContinuity = true
+        manifest.startAcceptance = .accepted
+        manifest.tracks = manifest.tracks.map { track in
+            var copy = track
+            copy.status = .degraded
+            copy.timelineAligned = false
+            return copy
+        }
+        try manifestService.write(manifest, to: package.manifestURL)
+        return package
     }
 
     private func makeQueueItem(

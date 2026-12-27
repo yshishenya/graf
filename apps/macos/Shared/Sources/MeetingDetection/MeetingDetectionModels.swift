@@ -118,7 +118,10 @@ public enum MeetingDetectionEvidence: String, Codable, Sendable {
 
 public enum MeetingDetectionSignal: String, Codable, Sendable {
     case macOSAudioHALAssertion = "macos_audio_hal_assertion"
+    case macOSAudioOutputAssertion = "macos_audio_output_assertion"
+    case windowMetadata = "window_metadata"
     case browserMetadata = "browser_metadata"
+    case browserExtension = "browser_extension"
     case calendarOrJoinIntent = "calendar_or_join_intent"
     case windowsFutureAdapter = "windows_future_adapter"
     case calendarOverlap = "calendar_overlap"
@@ -147,20 +150,10 @@ public enum BrowserMeetingServiceFamilyResolver {
         guard let host = url.host?.lowercased() else {
             return nil
         }
-        if host == "telemost.yandex.ru" || host.hasSuffix(".telemost.yandex.ru") {
-            return "yandex_telemost"
-        }
-        if host == "meet.google.com" {
-            return "google_meet"
-        }
-        if host == "zoom.us" || host.hasSuffix(".zoom.us") {
-            return "zoom"
-        }
-        if host == "teams.microsoft.com" || host.hasSuffix(".teams.microsoft.com") {
-            return "microsoft_teams"
-        }
-        if host == "pruffme.com" || host.hasSuffix(".pruffme.com") {
-            return "pruffme"
+        if let entry = MeetingServiceCatalog.builtInBrowserHostFamilies.first(where: {
+            host == $0.domain || host.hasSuffix("." + $0.domain)
+        }) {
+            return entry.family
         }
         return nil
     }
@@ -358,8 +351,16 @@ public struct MeetingTargetRegistryTarget: Codable, Equatable, Sendable {
     public let evidence: MeetingDetectionEvidence
     public let requiredSignals: [MeetingDetectionSignal]
     public let nativeBundleIds: [String]
+    public let nativeBundleIdPrefixes: [String]
+    public let signingTeamIds: [String]
     public let windowsProcessNames: [String]
+    public let windowsPublishers: [String]
     public let browserServicePatterns: [MeetingTargetBrowserServicePattern]
+    public let hostDomains: [String]
+    public let roomPathPatterns: [String]
+    public let excludePathPatterns: [String]
+    public let titleCleanupSuffixes: [String]
+    public let supportsCustomDomains: Bool
     public let comments: String?
 
     public var isVerifiedNativePromptTarget: Bool {
@@ -369,6 +370,16 @@ public struct MeetingTargetRegistryTarget: Codable, Equatable, Sendable {
             !nativeBundleIds.isEmpty &&
             evidence != .verifyRequired &&
             evidence != .futureWindows
+    }
+
+    public var isBrowserPromptTarget: Bool {
+        targetFamily == .browserMeeting &&
+            (mode == .promptEnabled || mode == .manualOrBrowserOnly) &&
+            !browserServicePatterns.isEmpty
+    }
+
+    public var isConfigurablePromptTarget: Bool {
+        isVerifiedNativePromptTarget || isBrowserPromptTarget
     }
 
     public init(
@@ -381,8 +392,16 @@ public struct MeetingTargetRegistryTarget: Codable, Equatable, Sendable {
         evidence: MeetingDetectionEvidence,
         requiredSignals: [MeetingDetectionSignal],
         nativeBundleIds: [String] = [],
+        nativeBundleIdPrefixes: [String] = [],
+        signingTeamIds: [String] = [],
         windowsProcessNames: [String] = [],
+        windowsPublishers: [String] = [],
         browserServicePatterns: [MeetingTargetBrowserServicePattern] = [],
+        hostDomains: [String] = [],
+        roomPathPatterns: [String] = [],
+        excludePathPatterns: [String] = [],
+        titleCleanupSuffixes: [String] = [],
+        supportsCustomDomains: Bool = false,
         comments: String? = nil
     ) {
         self.id = id
@@ -394,8 +413,16 @@ public struct MeetingTargetRegistryTarget: Codable, Equatable, Sendable {
         self.evidence = evidence
         self.requiredSignals = requiredSignals
         self.nativeBundleIds = nativeBundleIds
+        self.nativeBundleIdPrefixes = nativeBundleIdPrefixes
+        self.signingTeamIds = signingTeamIds
         self.windowsProcessNames = windowsProcessNames
+        self.windowsPublishers = windowsPublishers
         self.browserServicePatterns = browserServicePatterns
+        self.hostDomains = hostDomains
+        self.roomPathPatterns = roomPathPatterns
+        self.excludePathPatterns = excludePathPatterns
+        self.titleCleanupSuffixes = titleCleanupSuffixes
+        self.supportsCustomDomains = supportsCustomDomains
         self.comments = comments
     }
 
@@ -409,8 +436,16 @@ public struct MeetingTargetRegistryTarget: Codable, Equatable, Sendable {
         case evidence
         case requiredSignals
         case nativeBundleIds
+        case nativeBundleIdPrefixes
+        case signingTeamIds
         case windowsProcessNames
+        case windowsPublishers
         case browserServicePatterns
+        case hostDomains
+        case roomPathPatterns
+        case excludePathPatterns
+        case titleCleanupSuffixes
+        case supportsCustomDomains
         case comments
     }
 
@@ -425,11 +460,19 @@ public struct MeetingTargetRegistryTarget: Codable, Equatable, Sendable {
         evidence = try container.decode(MeetingDetectionEvidence.self, forKey: .evidence)
         requiredSignals = try container.decode([MeetingDetectionSignal].self, forKey: .requiredSignals)
         nativeBundleIds = try container.decodeIfPresent([String].self, forKey: .nativeBundleIds) ?? []
+        nativeBundleIdPrefixes = try container.decodeIfPresent([String].self, forKey: .nativeBundleIdPrefixes) ?? []
+        signingTeamIds = try container.decodeIfPresent([String].self, forKey: .signingTeamIds) ?? []
         windowsProcessNames = try container.decodeIfPresent([String].self, forKey: .windowsProcessNames) ?? []
+        windowsPublishers = try container.decodeIfPresent([String].self, forKey: .windowsPublishers) ?? []
         browserServicePatterns = try container.decodeIfPresent(
             [MeetingTargetBrowserServicePattern].self,
             forKey: .browserServicePatterns
         ) ?? []
+        hostDomains = try container.decodeIfPresent([String].self, forKey: .hostDomains) ?? []
+        roomPathPatterns = try container.decodeIfPresent([String].self, forKey: .roomPathPatterns) ?? []
+        excludePathPatterns = try container.decodeIfPresent([String].self, forKey: .excludePathPatterns) ?? []
+        titleCleanupSuffixes = try container.decodeIfPresent([String].self, forKey: .titleCleanupSuffixes) ?? []
+        supportsCustomDomains = try container.decodeIfPresent(Bool.self, forKey: .supportsCustomDomains) ?? false
         comments = try container.decodeIfPresent(String.self, forKey: .comments)
     }
 }
@@ -534,8 +577,15 @@ public struct MeetingTargetRegistryDocument: Codable, Equatable, Sendable {
 
     public func target(forBundleID bundleID: String) -> MeetingTargetRegistryTarget? {
         let normalizedBundleID = bundleID.lowercased()
-        return targets.first { target in
+        if let exact = targets.first(where: { target in
             target.nativeBundleIds.contains { $0.lowercased() == normalizedBundleID }
+        }) {
+            return exact
+        }
+        return targets.first { target in
+            target.nativeBundleIdPrefixes.contains { prefix in
+                normalizedBundleID.hasPrefix(prefix.lowercased())
+            }
         }
     }
 }
@@ -680,6 +730,7 @@ public struct MeetingDetectionUnknownNativeAppRollup: Codable, Equatable, Sendab
     public let durationBuckets: MeetingDetectionDurationBuckets
     public let manualRecordNearbyCount: Int
     public let calendarOrJoinHintCount: Int
+    public let userRememberedCount: Int
 
     public init(
         identityMode: String,
@@ -694,7 +745,8 @@ public struct MeetingDetectionUnknownNativeAppRollup: Codable, Equatable, Sendab
         stableObservationCount: Int,
         durationBuckets: MeetingDetectionDurationBuckets,
         manualRecordNearbyCount: Int,
-        calendarOrJoinHintCount: Int
+        calendarOrJoinHintCount: Int,
+        userRememberedCount: Int = 0
     ) {
         self.identityMode = identityMode
         self.uploadEligibility = uploadEligibility
@@ -709,6 +761,87 @@ public struct MeetingDetectionUnknownNativeAppRollup: Codable, Equatable, Sendab
         self.durationBuckets = durationBuckets
         self.manualRecordNearbyCount = manualRecordNearbyCount
         self.calendarOrJoinHintCount = calendarOrJoinHintCount
+        self.userRememberedCount = userRememberedCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case identityMode, uploadEligibility, candidateScore, candidateReasons, suppressionReasons
+        case bundleId, displayName, signingTeamId, version, stableObservationCount
+        case durationBuckets, manualRecordNearbyCount, calendarOrJoinHintCount, userRememberedCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        identityMode = try c.decode(String.self, forKey: .identityMode)
+        uploadEligibility = try c.decode(String.self, forKey: .uploadEligibility)
+        candidateScore = try c.decode(Int.self, forKey: .candidateScore)
+        candidateReasons = try c.decode([MeetingDetectionCandidateReason].self, forKey: .candidateReasons)
+        suppressionReasons = try c.decodeIfPresent([MeetingDetectionSuppressionReason].self, forKey: .suppressionReasons) ?? []
+        bundleId = try c.decodeIfPresent(String.self, forKey: .bundleId)
+        displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+        signingTeamId = try c.decodeIfPresent(String.self, forKey: .signingTeamId)
+        version = try c.decodeIfPresent(String.self, forKey: .version)
+        stableObservationCount = try c.decode(Int.self, forKey: .stableObservationCount)
+        durationBuckets = try c.decode(MeetingDetectionDurationBuckets.self, forKey: .durationBuckets)
+        manualRecordNearbyCount = try c.decode(Int.self, forKey: .manualRecordNearbyCount)
+        calendarOrJoinHintCount = try c.decode(Int.self, forKey: .calendarOrJoinHintCount)
+        userRememberedCount = try c.decodeIfPresent(Int.self, forKey: .userRememberedCount) ?? 0
+    }
+}
+
+public struct MeetingDetectionUnknownBrowserDomainRollup: Codable, Equatable, Sendable {
+    public let identityMode: String
+    public let uploadEligibility: String
+    public let candidateScore: Int
+    public let candidateReasons: [MeetingDetectionCandidateReason]
+    public let suppressionReasons: [MeetingDetectionSuppressionReason]
+    public let domain: String?
+    public let stableObservationCount: Int
+    public let manualRecordNearbyCount: Int
+    public let calendarOrJoinHintCount: Int
+    public let userRememberedCount: Int
+
+    public init(
+        identityMode: String,
+        uploadEligibility: String,
+        candidateScore: Int,
+        candidateReasons: [MeetingDetectionCandidateReason],
+        suppressionReasons: [MeetingDetectionSuppressionReason] = [],
+        domain: String?,
+        stableObservationCount: Int = 1,
+        manualRecordNearbyCount: Int = 0,
+        calendarOrJoinHintCount: Int = 0,
+        userRememberedCount: Int = 0
+    ) {
+        self.identityMode = identityMode
+        self.uploadEligibility = uploadEligibility
+        self.candidateScore = candidateScore
+        self.candidateReasons = candidateReasons
+        self.suppressionReasons = suppressionReasons
+        self.domain = domain
+        self.stableObservationCount = stableObservationCount
+        self.manualRecordNearbyCount = manualRecordNearbyCount
+        self.calendarOrJoinHintCount = calendarOrJoinHintCount
+        self.userRememberedCount = userRememberedCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case identityMode, uploadEligibility, candidateScore, candidateReasons, suppressionReasons
+        case domain, stableObservationCount, manualRecordNearbyCount, calendarOrJoinHintCount, userRememberedCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        identityMode = try c.decode(String.self, forKey: .identityMode)
+        uploadEligibility = try c.decode(String.self, forKey: .uploadEligibility)
+        candidateScore = try c.decode(Int.self, forKey: .candidateScore)
+        candidateReasons = try c.decode([MeetingDetectionCandidateReason].self, forKey: .candidateReasons)
+        suppressionReasons = try c.decodeIfPresent([MeetingDetectionSuppressionReason].self, forKey: .suppressionReasons) ?? []
+        domain = try c.decodeIfPresent(String.self, forKey: .domain)
+        stableObservationCount = try c.decode(Int.self, forKey: .stableObservationCount)
+        manualRecordNearbyCount = try c.decodeIfPresent(Int.self, forKey: .manualRecordNearbyCount) ?? 0
+        calendarOrJoinHintCount = try c.decodeIfPresent(Int.self, forKey: .calendarOrJoinHintCount) ?? 0
+        userRememberedCount = try c.decodeIfPresent(Int.self, forKey: .userRememberedCount) ?? 0
     }
 }
 
@@ -749,7 +882,14 @@ public struct MeetingDetectionTelemetryDocument: Codable, Equatable, Sendable {
     public let policy: MeetingDetectionPolicySummary
     public var targetRollups: [String]
     public var unknownNativeAppRollups: [MeetingDetectionUnknownNativeAppRollup]
+    public var unknownBrowserDomainRollups: [MeetingDetectionUnknownBrowserDomainRollup]
     public var resourceRollup: MeetingDetectionResourceRollup
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, clientVersion, platform, osVersionMajor, registryVersion
+        case candidateFilterVersion, createdAt, rollupWindow, policy
+        case targetRollups, unknownNativeAppRollups, unknownBrowserDomainRollups, resourceRollup
+    }
 
     public init(
         schemaVersion: Int = 1,
@@ -763,6 +903,7 @@ public struct MeetingDetectionTelemetryDocument: Codable, Equatable, Sendable {
         policy: MeetingDetectionPolicySummary,
         targetRollups: [String] = [],
         unknownNativeAppRollups: [MeetingDetectionUnknownNativeAppRollup] = [],
+        unknownBrowserDomainRollups: [MeetingDetectionUnknownBrowserDomainRollup] = [],
         resourceRollup: MeetingDetectionResourceRollup = MeetingDetectionResourceRollup()
     ) {
         self.schemaVersion = schemaVersion
@@ -776,7 +917,25 @@ public struct MeetingDetectionTelemetryDocument: Codable, Equatable, Sendable {
         self.policy = policy
         self.targetRollups = targetRollups
         self.unknownNativeAppRollups = unknownNativeAppRollups
+        self.unknownBrowserDomainRollups = unknownBrowserDomainRollups
         self.resourceRollup = resourceRollup
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
+        clientVersion = try c.decode(String.self, forKey: .clientVersion)
+        platform = try c.decode(String.self, forKey: .platform)
+        osVersionMajor = try c.decode(String.self, forKey: .osVersionMajor)
+        registryVersion = try c.decode(String.self, forKey: .registryVersion)
+        candidateFilterVersion = try c.decode(String.self, forKey: .candidateFilterVersion)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        rollupWindow = try c.decode(MeetingDetectionRollupWindow.self, forKey: .rollupWindow)
+        policy = try c.decode(MeetingDetectionPolicySummary.self, forKey: .policy)
+        targetRollups = try c.decodeIfPresent([String].self, forKey: .targetRollups) ?? []
+        unknownNativeAppRollups = try c.decodeIfPresent([MeetingDetectionUnknownNativeAppRollup].self, forKey: .unknownNativeAppRollups) ?? []
+        unknownBrowserDomainRollups = try c.decodeIfPresent([MeetingDetectionUnknownBrowserDomainRollup].self, forKey: .unknownBrowserDomainRollups) ?? []
+        resourceRollup = try c.decode(MeetingDetectionResourceRollup.self, forKey: .resourceRollup)
     }
 }
 

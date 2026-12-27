@@ -48,17 +48,20 @@ public struct DesktopCalendarContextResolveRequest: Encodable, Equatable, Sendab
     public let recordingStartedAt: Date
     public let decisionIntent: DesktopCalendarMatchDecisionIntent
     public let eventId: String?
+    public let detectedProviderFamily: String?
     public let contractVersion: String
 
     public init(
         recordingStartedAt: Date,
         decisionIntent: DesktopCalendarMatchDecisionIntent,
         eventId: String? = nil,
+        detectedProviderFamily: String? = nil,
         contractVersion: String = "calendar_auto_context_v1"
     ) {
         self.recordingStartedAt = recordingStartedAt
         self.decisionIntent = decisionIntent
         self.eventId = decisionIntent == .userSelected ? eventId : nil
+        self.detectedProviderFamily = detectedProviderFamily
         self.contractVersion = contractVersion
     }
 
@@ -66,6 +69,7 @@ public struct DesktopCalendarContextResolveRequest: Encodable, Equatable, Sendab
         case recordingStartedAt = "recording_started_at"
         case decisionIntent = "decision_intent"
         case eventId = "event_id"
+        case detectedProviderFamily = "detected_provider_family"
         case contractVersion = "contract_version"
     }
 }

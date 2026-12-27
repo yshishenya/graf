@@ -990,13 +990,13 @@ def test_missing_revision_callback_cannot_select_newer_revision_workflow(
         {
             "meeting_id": str(meeting_id),
             "processing_status": ProcessingStatus.CANCELED.value,
-            "reason_code": "processing_source_revision_stale",
+            "reason_code": "processing_source_revision_unavailable",
         },
-        ProcessingStatus.CANCELED.value,
+        ProcessingStatus.WORKFLOW_STARTED.value,
     )
 
 
-def test_unmarked_null_lineage_is_terminalized_when_new_revision_is_accepted(client, monkeypatch) -> None:
+def test_callback_without_revision_leaves_unmarked_null_lineage_untouched(client, monkeypatch) -> None:
     finalized = create_finalized_meeting(client, "failure-stale-unmarked-null-lineage")
     meeting_id = UUID(finalized["meeting"]["meeting_id"])
     workspace_id = UUID(finalized["meeting"]["workspace_id"])
@@ -1054,9 +1054,9 @@ def test_unmarked_null_lineage_is_terminalized_when_new_revision_is_accepted(cli
         {
             "meeting_id": str(meeting_id),
             "processing_status": ProcessingStatus.CANCELED.value,
-            "reason_code": "processing_source_revision_stale",
+            "reason_code": "processing_source_revision_unavailable",
         },
-        ProcessingStatus.CANCELED.value,
+        ProcessingStatus.WORKFLOW_STARTED.value,
     )
 
 

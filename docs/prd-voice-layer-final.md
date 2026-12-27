@@ -359,6 +359,9 @@ MVP excludes:
 - No bot is required for audio recording.
 - Every transcript segment links back to the corresponding audio time when audio is retained.
 - Admins control retention, sharing, downloads, external egress, device policy, and auditability.
+  Accepted deviation (owner decision, 2026-12-24, F308): a user may connect their
+  own AI agent to everything they can read in the cabinet, including meetings
+  shared with them without download rights; workspace admins do not control this.
 
 ## 6. Core Modules
 

@@ -24,6 +24,10 @@ let package = Package(
             name: "ContractValidation",
             targets: ["ContractValidation"]
         ),
+        .executable(
+            name: "GrafBrowserBridgeHost",
+            targets: ["GrafBrowserBridgeHost"]
+        ),
     ],
     dependencies: [
         .package(
@@ -51,6 +55,8 @@ let package = Package(
             ],
             linkerSettings: [
                 .linkedFramework("CoreFoundation"),
+                .linkedFramework("Carbon"),
+                .linkedFramework("AVFAudio"),
                 .linkedLibrary("c++")
             ]
         ),
@@ -67,6 +73,10 @@ let package = Package(
             name: "ContractValidation",
             dependencies: ["TwoBrainRecShared", "TwoBrainRecAppCore"],
             path: "Shared/Tools/ContractValidation"
+        ),
+        .executableTarget(
+            name: "GrafBrowserBridgeHost",
+            path: "BrowserBridgeHost"
         ),
         .testTarget(
             name: "TwoBrainRecSharedTests",

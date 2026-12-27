@@ -1,7 +1,12 @@
 {% macro active_list(active, extra_class="") -%}
 <div class="auth-actions auth-provider-grid{% if extra_class %} {{ extra_class }}{% endif %}">
   {% for provider in active %}
-  <a class="auth-provider" href="{{ provider.href }}">
+  <a
+    class="auth-provider"
+    href="{{ provider.href }}"
+    data-desktop-oauth-provider="{{ provider.oauth_provider or provider.provider }}"
+    {% if provider.oauth_auth_provider %}data-desktop-oauth-auth-provider="{{ provider.oauth_auth_provider }}"{% endif %}
+  >
     <span class="provider-mark">{{ provider.mark }}</span>
     <span>{{ provider.label }}</span>
   </a>

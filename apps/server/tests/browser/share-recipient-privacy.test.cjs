@@ -19,7 +19,7 @@ const { chromium, webkit } = require(require.resolve('playwright', { paths: [pro
         '<meta charset="utf-8"><meta name="graf-time-user" content="synthetic-owner"><meta name="graf-workspace" content="synthetic-workspace">' + fs.readFileSync(process.argv[2], 'utf8') });
       if (url.pathname === base.replace('/summary-sharing','') + '/sharing/general-access') return route.fulfill({json:{audience:'invite_only',fingerprint:'a'.repeat(64),content_scope:'summary_only',link:{state:'absent'}}});
       if (url.pathname === base.replace('/summary-sharing','') + '/access') return route.fulfill({json:{share:{active_grants:[],active_invitations:[]}}});
-      if (url.pathname === base + '/auto-send') return route.fulfill({ json: { state: 'off', roster: [], rules: {} } });
+      if (url.pathname === base + '/attendees') return route.fulfill({ json: { attendees: [] } });
       if (url.pathname === base + '/recipients') return route.fulfill({ json: { recipients: url.searchParams.get('query') === 'teammate' ? [
         { email: 'teammate@example.test', display_label: 'Synthetic Teammate', source: 'workspace' }
       ] : [] } });
@@ -34,7 +34,7 @@ const { chromium, webkit } = require(require.resolve('playwright', { paths: [pro
       window.webkit = { messageHandlers: new Proxy({}, { get: () => ({ postMessage: forbidden }) }) };
     });
     await page.addScriptTag({ path: path.join(__dirname, '../../src/twobrain_rec_server/cabinet/static/cabinet/summary-sharing.js') });
-    await page.getByText('Отправить итоги по почте', { exact: true }).click();
+    await page.locator('[data-summary-send-open]').click();
     const input = page.getByRole('combobox', { name: 'Кому отправить' });
     await input.fill('teammate');
     await page.getByRole('option', { name: /Synthetic Teammate/ }).click();
@@ -50,10 +50,10 @@ const { chromium, webkit } = require(require.resolve('playwright', { paths: [pro
     assert.equal(await input.inputValue(), '');
     assert.deepEqual(await page.evaluate(() => contactCalls), []);
     assert.deepEqual(errors, []);
-    assert.equal(requests.length, 6, JSON.stringify(requests));
+    assert.equal(requests.length, 4, JSON.stringify(requests));
     assert(requests.every(r => r.origin === 'https://graf.test' && r.method === 'GET' &&
-      ['/share', base.replace('/summary-sharing','') + '/sharing/general-access', base.replace('/summary-sharing','') + '/access', base + '/auto-send', base + '/recipients'].includes(r.path)), JSON.stringify(requests));
+      ['/share', base + '/attendees', base + '/recipients'].includes(r.path)), JSON.stringify(requests));
     assert.deepEqual(requests.filter(r => r.path === base + '/recipients').map(r => r.query), ['teammate', 'unknown@example.test']);
-    console.log('PASS: real share fragment and script; suggestion and typed email stay local; no Contacts, permission, bridge, provider, grant or delivery request');
+    console.log('PASS: real send-summary dialog and script; suggestion and typed email stay local; no Contacts, permission, bridge, provider, grant or delivery request');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

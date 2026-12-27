@@ -9,6 +9,7 @@ VISIBLE_TEMPLATES = (
     CABINET_ROOT / "templates/cabinet/pages/meeting_detail_content.html",
     CABINET_ROOT / "templates/cabinet/fragments/meeting_governance.html",
     CABINET_ROOT / "templates/cabinet/fragments/meeting_share.html",
+    CABINET_ROOT / "templates/cabinet/fragments/meeting_send_summary.html",
 )
 CAPTURE_CONTROL = (
     REPO_ROOT / "apps/macos/RecApp/Sources/Capture/CaptureControlViewCore.swift"
