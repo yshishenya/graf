@@ -147,7 +147,7 @@ def test_validate_cimd_payload_enforces_exact_id_public_auth_and_cache_clamp() -
 def test_provider_registry_builds_exact_cursor_and_vscode_deeplinks() -> None:
     server_url = "https://rec.2brain.pro/mcp"
     providers = build_agent_providers(server_url)
-    assert [p.id for p in providers] == [
+    assert [p.id for p in providers if not p.secondary] == [
         "claude_web",
         "chatgpt_web",
         "claude_code",
@@ -157,6 +157,17 @@ def test_provider_registry_builds_exact_cursor_and_vscode_deeplinks() -> None:
         "gemini_cli",
         "antigravity",
     ]
+    assert [p.id for p in providers if p.secondary] == ["raycast", "windsurf"]
+
+    claude_code = next(p for p in providers if p.id == "claude_code")
+    codex = next(p for p in providers if p.id == "codex")
+    gemini_cli = next(p for p in providers if p.id == "gemini_cli")
+    assert claude_code.plugin_command == "claude plugin marketplace add https://github.com/yshishenya/graf-mcp-plugin"
+    assert codex.plugin_command is None
+    assert (
+        gemini_cli.plugin_command
+        == "gemini extensions install https://github.com/yshishenya/graf-gemini-extension"
+    )
 
     cursor_link = build_cursor_deeplink(server_url)
     parsed_cursor = urlsplit(cursor_link)
@@ -176,12 +187,20 @@ def test_provider_registry_builds_exact_cursor_and_vscode_deeplinks() -> None:
     assert antigravity.config_path == "~/.gemini/config/mcp_config.json"
     assert json.loads(antigravity.config_snippet or "") == {"mcpServers": {"graf": {"url": server_url}}}
 
+    windsurf = next(p for p in providers if p.id == "windsurf")
+    assert windsurf.config_path == "~/.codeium/windsurf/mcp_config.json"
+    assert json.loads(windsurf.config_snippet or "") == {"mcpServers": {"graf": {"serverUrl": server_url}}}
+
     assert known_verified_host_label("claude.ai") == "Claude"
     assert known_verified_host_label("auth.openai.com") == "OpenAI"
+    assert known_verified_host_label("raycast.com") == "Raycast"
+    assert known_verified_host_label("windsurf.com") == "Windsurf"
     assert known_verified_host_label("unknown.example") is None
     assert match_connection_provider_id(client_name="Claude Code", verified_host="claude.ai", providers=providers) == "claude_code"
     assert match_connection_provider_id(client_name="Codex", verified_host="chatgpt.com", providers=providers) == "codex"
     assert match_connection_provider_id(client_name="Custom", verified_host="claude.ai", providers=providers) == "claude_web"
+    assert match_connection_provider_id(client_name="Raycast", verified_host="raycast.com", providers=providers) == "raycast"
+    assert match_connection_provider_id(client_name="Windsurf", verified_host="windsurf.com", providers=providers) == "windsurf"
     # Foreign CIMD domain spoofing "Claude" must NEVER hijack the official Claude card.
     assert match_connection_provider_id(client_name="Claude", verified_host="evil.example", providers=providers) is None
     # DCR client without verified_host falls back to best-effort name match.

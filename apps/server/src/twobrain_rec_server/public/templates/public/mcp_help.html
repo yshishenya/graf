@@ -1,4 +1,5 @@
 <!doctype html>
+{% set show_windows = windows_available if windows_available is defined else true %}
 <html lang="ru" class="article-document">
 <head>
   <meta charset="utf-8">
@@ -6,7 +7,8 @@
   <title>{{ page_title }}</title>
   {% include "public/_meta.html" %}
   <meta name="description" content="{{ social_description }}">
-  <link rel="icon" href="{{ cabinet_static_asset_url('favicon.ico') }}">
+  <link rel="icon" href="{{ cabinet_static_asset_url('favicon.ico') }}" sizes="any">
+  <link rel="icon" href="{{ cabinet_static_asset_url('favicon.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ public_static_asset_url('landing.css') }}">
   <link rel="stylesheet" href="{{ public_static_asset_url('content.css') }}">
   <link rel="stylesheet" href="{{ public_static_asset_url('article.css') }}">
@@ -17,17 +19,29 @@
   {% include "public/_content_header.html" %}
   <main id="main">
     <section class="guides-intro section-dark"><div class="quality-width">
-      <p class="eyebrow">Помощь · GRAF MCP</p>
+      <p class="eyebrow">Помощь · GRAF MCP · <a href="#en" style="color: #d4bdff; text-decoration: underline;">English quick start ↓</a></p>
       <h1>Подключение ИИ-агентов к встречам GRAF</h1>
-      <p class="guides-lead">Читайте итоги, ищите договоренности и работайте с расшифровками встреч прямо из Claude, ChatGPT, Codex, Gemini CLI, Cursor, VS Code и Antigravity.</p>
+      <p class="guides-lead">Читайте итоги, ищите договоренности и цитаты с таймкодами прямо из Claude, ChatGPT, Codex, Cursor, VS Code, Gemini CLI, Antigravity, Raycast и Windsurf.</p>
     </div></section>
     <section class="quality-body section-light" aria-label="Справка по подключению MCP"><div class="quality-width">
+      <div class="offer" id="quick-start-ru">
+        <h2>Нет аккаунта GRAF?</h2>
+        <p>GRAF записывает звонки в Zoom, Google Meet, Microsoft Teams, Telegram и Яндекс Телемосте без ботов в списке участников {% if show_windows %}на macOS и Windows{% else %}на macOS{% endif %}, а готовое аудио или видео можно загрузить прямо в браузере. Пробный период — 7 дней бесплатно, без карты.</p>
+        <p>
+          <a class="button button-primary" href="/download">Скачать GRAF — 7 дней бесплатно</a>
+          <a class="cta" href="/login?next=/meetings">Загрузить запись в браузере</a>
+        </p>
+      </div>
+
       <h2>Как подключить за пару кликов</h2>
-      <p>Откройте в приложении или веб-кабинете GRAF раздел <a href="/settings/agents">Настройки → ИИ-агенты</a> и выберите нужную программу:</p>
+      <p>Откройте в приложении или веб-кабинете GRAF раздел <a href="/settings/agents">Настройки → ИИ-агенты</a> или воспользуйтесь прямыми ссылками ниже:</p>
       <ul>
-        <li><strong>Claude (сайт, приложение и мобильный)</strong> и <strong>ChatGPT</strong> — подключение через официальные каталоги коннекторов и плагинов.</li>
-        <li><strong>Cursor</strong> и <strong>VS Code</strong> — установка по прямой ссылке в один клик.</li>
-        <li><strong>Claude Code, Codex CLI, Gemini CLI и Antigravity</strong> — кнопка «Подключить» прямо внутри настольного приложения GRAF на Mac и Windows либо через публичный плагин <a href="{{ plugin_repo_url }}">yshishenya/graf-mcp-plugin</a>.</li>
+        <li><strong>Claude (сайт, приложение и мобильный)</strong> — <a href="{{ claude_directory_url }}" target="_blank" rel="noopener noreferrer">открыть GRAF в каталоге коннекторов Claude</a> и нажать Connect.</li>
+        <li><strong>ChatGPT и Codex</strong> — подключение через официальный каталог плагинов OpenAI (после одобрения публикации) или через команду <code>codex mcp add graf --url {{ server_url }} &amp;&amp; codex mcp login graf</code>.</li>
+        <li><strong>Cursor</strong> — <a href="{{ cursor_deeplink }}">установить GRAF в Cursor в один клик</a>.</li>
+        <li><strong>VS Code</strong> — <a href="{{ vscode_deeplink }}">установить GRAF в VS Code в один клик</a>.</li>
+        <li><strong>Claude Code</strong> — команда <code>claude mcp add --transport http --scope user graf {{ server_url }}</code> или плагин <a href="{{ plugin_repo_url }}" target="_blank" rel="noopener noreferrer">yshishenya/graf-mcp-plugin</a>.</li>
+        <li><strong>Gemini CLI, Antigravity, Raycast и Windsurf</strong> — готовые команды и JSON-конфиги доступны в разделе <a href="/settings/agents">Настройки → ИИ-агенты</a>.</li>
         <li><strong>Другая программа</strong> — укажите адрес сервера <code>{{ server_url }}</code> (Streamable HTTP, вход через OAuth 2.1 с PKCE, без паролей и ключей API).</li>
       </ul>
 
@@ -47,10 +61,52 @@
       <p>Прочитанные тексты передаются в выбранный вами внешний ИИ-сервис; GRAF не контролирует регион и срок их хранения на стороне этого сервиса. Подробнее — в <a href="/privacy#privacy-ai-agents">Политике обработки персональных данных</a>.</p>
       <p>Отключить любую программу можно мгновенно в разделе <a href="/settings/agents">Настройки → ИИ-агенты</a>. Доступ также автоматически отзывается при завершении других входов, закрытии учетной записи или потере доступа к пространству.</p>
 
-      <h2>Поддержка</h2>
+      <section id="en" lang="en" class="quality-box" aria-labelledby="en-heading">
+        <p class="eyebrow eyebrow-dark">English · Quick Start</p>
+        <h2 id="en-heading">GRAF MCP Server — Connect Your Meetings to AI</h2>
+        <p><strong>GRAF</strong> is a bot-free meeting recorder and transcription workspace for {% if show_windows %}macOS and Windows{% else %}macOS{% endif %} (plus browser audio/video uploads). Record calls in Zoom, Google Meet, Microsoft Teams, Telegram, or any desktop app without bots joining your call, then search transcripts and summaries directly from your AI assistant.</p>
+        <p>
+          <a class="cta" href="/download">Download GRAF (7-Day Free Trial)</a>
+          &nbsp;
+          <a href="/settings/agents">Open GRAF AI Agents Settings</a>
+        </p>
+
+        <h3>Remote MCP Endpoint</h3>
+        <pre><code>{{ server_url }}</code></pre>
+        <ul>
+          <li><strong>Transport:</strong> Streamable HTTP</li>
+          <li><strong>Authentication:</strong> OAuth 2.1 with PKCE (Dynamic Client Registration &amp; Client ID Metadata Documents supported; no API keys required)</li>
+          <li><strong>Access level:</strong> Strictly read-only — summaries, speaker-attributed transcripts, and cross-meeting search. No audio files, no recording control, no edits or deletions.</li>
+        </ul>
+
+        <h3>1-Click Setup</h3>
+        <ul>
+          <li><strong>Claude (Web, Desktop, Mobile):</strong> <a href="{{ claude_directory_url }}" target="_blank" rel="noopener noreferrer">Connect GRAF in the Claude Directory</a>.</li>
+          <li><strong>Claude Code:</strong> <code>claude mcp add --transport http --scope user graf {{ server_url }}</code> (or install the <a href="{{ plugin_repo_url }}" target="_blank" rel="noopener noreferrer">official GRAF plugin</a>).</li>
+          <li><strong>Cursor:</strong> <a href="{{ cursor_deeplink }}">Install in Cursor</a>.</li>
+          <li><strong>VS Code:</strong> <a href="{{ vscode_deeplink }}">Install in VS Code</a>.</li>
+          <li><strong>Codex CLI:</strong> <code>codex mcp add graf --url {{ server_url }} &amp;&amp; codex mcp login graf</code>.</li>
+          <li><strong>Raycast / Windsurf / Other MCP clients:</strong> add remote Streamable HTTP URL <code>{{ server_url }}</code> and sign in with OAuth.</li>
+        </ul>
+
+        <h3>Participant Notice &amp; Privacy</h3>
+        <p>GRAF records only when explicitly started by the user with a persistent visible indicator. Under GRAF Terms of Service (Section 5), users must inform all meeting participants before recording begins. Revoke any AI agent immediately at <a href="/settings/agents">Settings → AI Agents</a>. See our <a href="/privacy#privacy-ai-agents">Privacy Policy</a> and <a href="/terms">Terms of Service</a>.</p>
+
+        <h3>Official Directories &amp; Registries</h3>
+        <ul>
+          <li><strong>Official MCP Registry:</strong> <code>pro.2brain.rec/graf</code> (<a href="https://registry.modelcontextprotocol.io/v0/servers?search=pro.2brain.rec/graf" target="_blank" rel="noopener noreferrer">registry entry</a>)</li>
+          <li><strong>Glama Connector:</strong> <a href="https://glama.ai/mcp/connectors/pro.2brain.rec/graf" target="_blank" rel="noopener noreferrer">glama.ai/mcp/connectors/pro.2brain.rec/graf</a></li>
+          <li><strong>Claude Directory:</strong> <a href="{{ claude_directory_url }}" target="_blank" rel="noopener noreferrer">claude.ai/directory/graf</a></li>
+          <li><strong>LobeHub MCP Marketplace:</strong> <a href="https://lobehub.com/mcp/yshishenya-graf-mcp" target="_blank" rel="noopener noreferrer">lobehub.com/mcp/yshishenya-graf-mcp</a></li>
+          <li><strong>Grok Build / Cursor Directory:</strong> <a href="https://grok-build.directory/plugins/graf" target="_blank" rel="noopener noreferrer">grok-build.directory/plugins/graf</a></li>
+          <li><strong>Gemini CLI Extension &amp; Antigravity Plugin:</strong> <a href="https://github.com/yshishenya/graf-gemini-extension" target="_blank" rel="noopener noreferrer">graf-gemini-extension</a> · <a href="https://github.com/yshishenya/graf-antigravity-plugin" target="_blank" rel="noopener noreferrer">graf-antigravity-plugin</a></li>
+        </ul>
+      </section>
+
+      <h2>Поддержка / Support</h2>
       <p>Если подключение не работает или нужен разбор ошибки, напишите в поддержку: <a href="mailto:{{ support_email }}">{{ support_email }}</a>.</p>
     </div></section>
   </main>
-  <footer class="guides-footer"><div class="shell"><p>GRAF · Запись и итоги встреч</p><nav aria-label="Служебные ссылки"><a href="/help">Помощь</a><a href="/guides">Все руководства</a><a href="/privacy">Политика конфиденциальности</a></nav></div></footer>
+  <footer class="guides-footer"><div class="shell"><p>GRAF · Запись и итоги встреч</p><nav aria-label="Служебные ссылки"><a href="/download">Скачать</a><a href="/help">Помощь</a><a href="/guides">Все руководства</a><a href="/privacy">Политика конфиденциальности</a></nav></div></footer>
 </body>
 </html>

@@ -7,10 +7,10 @@ from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote_from_bytes, urlparse
+from urllib.parse import quote_from_bytes, urlencode, urlparse
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
@@ -22,6 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
+from twobrain_rec_server.agent_access.providers import (
+    build_cursor_deeplink,
+    build_vscode_deeplink,
+)
 from twobrain_rec_server.config import Settings
 from twobrain_rec_server.db.tenant_context import TenantDatabaseContext, apply_tenant_context
 from twobrain_rec_server.public.analytics import (
@@ -136,6 +140,7 @@ PUBLIC_SEARCH_PAGES = {
 }
 PUBLIC_SITEMAP_PATHS = (
     "/download",
+    "/help/mcp",
     "/privacy",
     "/cookies",
     "/terms",
@@ -144,6 +149,27 @@ PUBLIC_SITEMAP_PATHS = (
     *PUBLISHED_CONTENT_PATHS,
     *PUBLIC_SEARCH_PAGES,
 )
+
+# Закрытый список коротких ссылок из внешних MCP-каталогов.
+# Передают только безопасные UTM-метки на разрешенные публичные страницы GRAF
+# и автоматически учитываются в анонимной воронке и атрибуции регистрации.
+PUBLIC_CATALOG_REDIRECT_SOURCES: dict[str, str] = {
+    "claude": "claude_directory",
+    "claude-plugin": "claude_plugin",
+    "chatgpt": "openai_directory",
+    "mcp-registry": "mcp_registry",
+    "cursor": "cursor_directory",
+    "smithery": "smithery",
+    "glama": "glama",
+    "pulsemcp": "pulsemcp",
+    "awesome": "awesome_mcp",
+    "github": "github_mcp_plugin",
+}
+PUBLIC_CATALOG_REDIRECT_TARGETS: dict[str, str] = {
+    "landing": "/",
+    "download": "/download",
+    "mcp": "/help/mcp",
+}
 
 
 @asynccontextmanager
@@ -392,18 +418,50 @@ async def public_help(request: Request) -> HTMLResponse:
     )
 
 
+@router.get("/go/{channel}", include_in_schema=False)
+async def public_catalog_redirect(
+    channel: str,
+    to: str = Query(default="landing"),
+) -> RedirectResponse:
+    source = PUBLIC_CATALOG_REDIRECT_SOURCES.get(channel.strip().lower())
+    target_path = PUBLIC_CATALOG_REDIRECT_TARGETS.get(to.strip().lower())
+    if source is None or target_path is None:
+        raise HTTPException(status_code=404, detail="Not Found")
+    query = urlencode(
+        {
+            "utm_source": source,
+            "utm_medium": "mcp_directory",
+            "utm_campaign": "graf_mcp",
+        }
+    )
+    return RedirectResponse(
+        url=f"{target_path}?{query}",
+        status_code=302,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.get("/help/mcp", response_class=HTMLResponse, include_in_schema=False)
 async def public_mcp_help(request: Request) -> HTMLResponse:
     settings = request.app.state.settings
     base = str(settings.public_base_url or request.base_url).rstrip("/")
+    server_url = f"{base}/mcp"
     support_email = settings.billing_support_email or "support@2brain.pro"
+    claude_directory_url = str(
+        settings.agent_access_claude_directory_url or "https://claude.ai/directory/graf"
+    ).strip()
+    windows_available = bool(load_windows_release() or load_windows_store_release())
     return public_template_response(
         request,
         "public/mcp_help.html",
-        page_title="Подключение ИИ-агентов (MCP) — GRAF",
-        social_description="Как подключить GRAF к Claude, ChatGPT, Codex, Gemini CLI, Cursor, VS Code и Antigravity по протоколу MCP с входом через OAuth.",
-        server_url=f"{base}/mcp",
+        page_title="Подключение ИИ-агентов (MCP) / GRAF MCP Setup — GRAF",
+        social_description="Как подключить GRAF к Claude, ChatGPT, Codex, Cursor, VS Code, Raycast и Windsurf по протоколу MCP с входом через OAuth 2.1.",
+        server_url=server_url,
         plugin_repo_url=str(settings.agent_access_plugin_repo_url),
+        claude_directory_url=claude_directory_url,
+        cursor_deeplink=build_cursor_deeplink(server_url),
+        vscode_deeplink=build_vscode_deeplink(server_url),
+        windows_available=windows_available,
         support_email=support_email,
     )
 
@@ -676,6 +734,7 @@ async def public_llms_txt(request: Request) -> PlainTextResponse:
     pages = [
         ("Официальный сайт GRAF", "/"),
         ("Скачать GRAF", "/download"),
+        ("Подключение ИИ-агентов (MCP)", "/help/mcp"),
         ("Расшифровка аудио и видео", "/transcription"),
         ("Протокол встречи из записи", "/meeting-minutes"),
         ("Запись онлайн-встреч без бота", "/record-without-bot"),

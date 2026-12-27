@@ -1,63 +1,37 @@
-# GRAF MCP Plugin
+# GRAF
 
-Official read-only MCP plugin for **GRAF** (`https://rec.2brain.pro/mcp`) — connect your AI agents to your meeting summaries, speaker-attributed transcripts, and full-text meeting search using OAuth 2.1 + PKCE.
+Official read-only plugin for **GRAF**, a meeting capture and transcription workspace for macOS and Windows that turns calls in Zoom, Google Meet, Microsoft Teams, and Telegram into structured summaries and speaker-attributed transcripts.
 
-## Capabilities (Read-Only)
+## По-русски (ГРАФ)
 
-- `graf_status` — verify connection and active workspace.
-- `graf_list_meetings` — list meetings by title or date range.
-- `graf_get_meeting` — read meeting metadata, speakers, and material states.
-- `graf_get_summary` — read published meeting summaries.
-- `graf_get_transcript` — read paginated transcripts with speakers and timestamps.
-- `graf_search` — search across accessible summaries and transcripts.
+Официальный плагин GRAF с доступом только на чтение по OAuth 2.1: читайте итоги встреч, задачи и расшифровки по спикерам с таймкодами прямо в Claude.
 
-GRAF MCP access is strictly read-only: agents cannot record, modify, delete, or share meetings, and audio files are never exposed.
+## Participant Notice & Consent
 
-## Install
+Before recording begins in the separate GRAF desktop app, a built-in recording notice and consent step (and GRAF Terms of Service, Section 5) requires the user to clearly inform all meeting participants that the call is being recorded and obtain their consent. Recording starts only on explicit user action and displays a persistent visible recording indicator for the entire duration of the call.
 
-### Claude Code
+## Included Tools (Read-Only)
 
-```bash
-claude plugin marketplace add yshishenya/graf-mcp-plugin
-claude plugin install graf@graf-mcp-plugin
-```
+- `graf_status` — verify your connected workspace and available capabilities.
+- `graf_list_meetings` — browse and filter meetings by title or date range.
+- `graf_get_meeting` — inspect meeting metadata, speakers, and summary/transcript readiness.
+- `graf_get_summary` — read published meeting summaries with direct links back to GRAF.
+- `graf_get_transcript` — read paginated transcripts with speaker labels and millisecond timestamps.
+- `graf_search` — search across accessible summaries and transcripts for specific topics, quotes, or decisions.
 
-Or add the remote MCP server directly:
+## Included Skills
 
-```bash
-claude mcp add --transport http --scope user graf https://rec.2brain.pro/mcp
-claude mcp login graf
-```
+- **Meeting Summary** — fetch a published meeting summary with key decisions, action items, owners, and a direct meeting link.
+- **Search Decisions** — locate where a topic, agreement, or decision was discussed across meetings with speaker quotes and timestamps.
 
-### Gemini CLI
+## Security & Privacy
 
-```bash
-gemini extensions install https://github.com/yshishenya/graf-mcp-plugin
-```
+- All tools are strictly read-only. GRAF never modifies, deletes, records, or shares meetings through this integration, and raw audio files are never exposed.
+- Access requires explicit OAuth 2.1 sign-in and user consent. Connections can be revoked at any time in GRAF Settings → AI Agents.
 
-Then run `/mcp auth graf` inside Gemini CLI.
+## Documentation & Support
 
-### Antigravity
-
-Install this plugin or add `https://rec.2brain.pro/mcp` under `mcpServers.graf.url` in `~/.gemini/config/mcp_config.json`.
-
-### ChatGPT / Codex (OpenAI Plugin Directory)
-
-Build the OpenAI submission archive locally:
-
-```bash
-./scripts/build-openai-zip.sh
-```
-
-Or add directly in Codex CLI:
-
-```bash
-codex mcp add graf --url https://rec.2brain.pro/mcp
-codex mcp login graf
-```
-
-## Documentation & Privacy
-
-- Setup guide: https://rec.2brain.pro/help/mcp
-- Privacy policy (AI agents & cross-border transfer): https://rec.2brain.pro/privacy#privacy-ai-agents
+- [Documentation](https://rec.2brain.pro/help/mcp)
+- [Privacy Policy](https://rec.2brain.pro/privacy#privacy-ai-agents)
+- [Terms of Service](https://rec.2brain.pro/terms)
 - Support: support@2brain.pro
