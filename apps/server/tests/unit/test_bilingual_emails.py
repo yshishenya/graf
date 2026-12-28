@@ -1095,7 +1095,8 @@ def test_worker_passes_recipient_locale_to_billing_and_share_email_builders() ->
     assert "locale=recipient_locale" in billing_src
 
     invite_src = inspect.getsource(worker.deliver_meeting_invitation_activity)
-    assert "locale=inviter.locale if inviter is not None else None" in invite_src
+    assert "invitee_identity" in invite_src
+    assert "locale=invitee_locale or (inviter.locale if inviter is not None else None)" in invite_src
 
     acct_src = inspect.getsource(worker.send_account_created_email_activity)
     assert "UserIdentity.locale" in acct_src

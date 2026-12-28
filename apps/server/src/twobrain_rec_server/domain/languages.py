@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from contextvars import ContextVar, Token
 from typing import Final
 
-_CURRENT_UI_LOCALE: ContextVar[str] = ContextVar("graf_ui_locale", default="ru-RU")
+_CURRENT_UI_LOCALE: ContextVar[str | None] = ContextVar("graf_ui_locale", default=None)
 _CURRENT_UI_LOCALE_MODE: ContextVar[str] = ContextVar("graf_ui_locale_mode", default="manual")
 
 # --- Interface (UI) Locales ---
@@ -223,11 +223,15 @@ def locale_to_lang(locale: str | None) -> str:
 
 
 def current_ui_locale() -> str:
-    return _CURRENT_UI_LOCALE.get()
+    return _CURRENT_UI_LOCALE.get() or DEFAULT_UI_LOCALE
+
+
+def has_ui_locale_context() -> bool:
+    return _CURRENT_UI_LOCALE.get() is not None
 
 
 def current_ui_lang() -> str:
-    return locale_to_lang(_CURRENT_UI_LOCALE.get())
+    return locale_to_lang(current_ui_locale())
 
 
 def current_ui_locale_mode() -> str:
@@ -238,7 +242,7 @@ def set_ui_locale_context(
     locale: str | None,
     *,
     mode: str | None = None,
-) -> tuple[Token[str], Token[str]]:
+) -> tuple[Token[str | None], Token[str]]:
     normalized_locale = normalize_ui_locale(locale)
     normalized_mode = (
         normalize_ui_locale_mode(mode) if mode is not None else _CURRENT_UI_LOCALE_MODE.get()
@@ -249,7 +253,7 @@ def set_ui_locale_context(
     )
 
 
-def reset_ui_locale_context(tokens: tuple[Token[str], Token[str]]) -> None:
+def reset_ui_locale_context(tokens: tuple[Token[str | None], Token[str]]) -> None:
     locale_token, mode_token = tokens
     _CURRENT_UI_LOCALE.reset(locale_token)
     _CURRENT_UI_LOCALE_MODE.reset(mode_token)

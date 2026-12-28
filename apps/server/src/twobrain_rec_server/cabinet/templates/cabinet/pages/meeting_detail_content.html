@@ -100,8 +100,9 @@
           </div>
         </div>
         <select class="summary-language-select" data-summary-output-language aria-label="{{ _('Язык AI-итогов', 'AI Notes language') }}">
+          {% set selected_summary_language = default_summary_output_language or 'auto' %}
           {% for option in summary_language_options(locale=current_locale()) %}
-          <option value="{{ option.value }}">{{ option.label }}</option>
+          <option value="{{ option.value }}"{% if option.value == selected_summary_language %} selected{% endif %}>{{ option.label }}</option>
           {% endfor %}
         </select>
         <details class="summary-format-info">

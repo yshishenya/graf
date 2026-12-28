@@ -2730,6 +2730,7 @@ async def deliver_meeting_invitation_activity(
                 return {"invitation_id": str(invitation_id), "status": "meeting_unavailable"}
             workspace = await db.get(Workspace, workspace_id)
             inviter = None
+            invitee_locale: str | None = None
             if workspace is not None:
                 try:
                     await apply_tenant_context(
@@ -2742,6 +2743,36 @@ async def deliver_meeting_invitation_activity(
                         ),
                     )
                     inviter = await db.get(UserIdentity, invitation.invited_by_user_id)
+                    normalized_recipient = address.strip().lower()
+                    if normalized_recipient:
+                        await apply_tenant_context(
+                            db,
+                            WorkspaceAuthContext(
+                                workspace_id=workspace_id,
+                                organization_id=workspace.organization_id,
+                                context_kind="auth_bootstrap",
+                            ),
+                        )
+                        invitee_identity = await db.scalar(
+                            select(ExternalIdentity).where(
+                                func.lower(ExternalIdentity.email) == normalized_recipient,
+                                ExternalIdentity.is_active.is_(True),
+                                ExternalIdentity.is_verified.is_(True),
+                            )
+                        )
+                        if invitee_identity is not None:
+                            await apply_tenant_context(
+                                db,
+                                WorkspaceAuthContext(
+                                    workspace_id=workspace_id,
+                                    organization_id=workspace.organization_id,
+                                    user_id=invitee_identity.user_id,
+                                    context_kind="auth_bootstrap",
+                                ),
+                            )
+                            invitee = await db.get(UserIdentity, invitee_identity.user_id)
+                            if invitee is not None and invitee.locale:
+                                invitee_locale = invitee.locale
                 finally:
                     await apply_tenant_context(db, tenant_context)
             try:
@@ -2756,7 +2787,7 @@ async def deliver_meeting_invitation_activity(
                     occurred_at=meeting.started_at or meeting.created_at,
                     duration_seconds=meeting.duration_seconds,
                     expires_at=invitation.expires_at,
-                    locale=inviter.locale if inviter is not None else None,
+                    locale=invitee_locale or (inviter.locale if inviter is not None else None),
                 )
             except EmailLoginDeliveryError as exc:
                 invitation.status, invitation.failure_code = invitation_delivery_failure_state(exc)

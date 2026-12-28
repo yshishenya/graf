@@ -244,7 +244,13 @@ async def list_active_workspaces(
     return tuple(
         WorkspaceAccessView(
             id=workspace.id,
-            name="Мое пространство" if workspace.kind == "personal" else workspace.name,
+            name=(
+                PERSONAL_WORKSPACE_NAME_EN
+                if current_ui_lang() == "en"
+                else PERSONAL_WORKSPACE_NAME
+            )
+            if workspace.kind == "personal"
+            else workspace.name,
             kind=workspace.kind,
             role=membership.role,
             active=workspace.id == current_workspace_id,

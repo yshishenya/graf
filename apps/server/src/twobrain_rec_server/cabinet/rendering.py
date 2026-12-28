@@ -1534,6 +1534,9 @@ def render_meeting_detail_page(
         viral_referral_url=viral_referral_url,
         shared_parallel_meetings=shared_parallel_meetings,
         first_result_hint_dismissed=first_result_hint_dismissed,
+        default_summary_output_language=(
+            getattr(profile, "summary_output_language", None) or "auto"
+        ),
     )
     return _page_shell(
         review.meeting.title,
@@ -1553,6 +1556,7 @@ def render_meeting_detail_fragment(
     csrf_token: str | None = None,
     focus_calendar_context: bool = False,
     poll_url: str | None = None,
+    profile=None,
     shared_workspace_id: UUID | None = None,
     result_view_proofs: Mapping[str, str] | None = None,
     viral_copy_footer_enabled: bool = True,
@@ -1575,6 +1579,9 @@ def render_meeting_detail_fragment(
                 viral_referral_url=viral_referral_url,
                 shared_parallel_meetings=shared_parallel_meetings,
                 first_result_hint_dismissed=first_result_hint_dismissed,
+                default_summary_output_language=(
+                    getattr(profile, "summary_output_language", None) or "auto"
+                ),
             ),
             source="meeting_detail.content",
         ),
@@ -1595,6 +1602,7 @@ def _render_meeting_detail_content(
     viral_referral_url: str = "",
     shared_parallel_meetings: list[dict[str, object]] | None = None,
     first_result_hint_dismissed: bool = False,
+    default_summary_output_language: str = "auto",
 ) -> str:
     transcript_rows = rendered_transcript_rows(review)
     speaker_palette = _speaker_palette(review.speakers)
@@ -1698,6 +1706,7 @@ def _render_meeting_detail_content(
     )
     return render_template(
         "cabinet/pages/meeting_detail_content.html",
+        default_summary_output_language=default_summary_output_language,
         first_result_hint_dismissed=first_result_hint_dismissed,
         is_meeting_owner=bool(
             shared_workspace_id is None

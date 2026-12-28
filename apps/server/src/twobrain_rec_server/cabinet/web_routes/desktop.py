@@ -319,6 +319,7 @@ async def embedded_meeting_detail_page(
         if owner_meeting_row is not None
         else []
     )
+    profile = await get_account_profile_view(db, tenant_scope)
     if _is_hx_request(request):
         return cabinet_html_response(
             render_meeting_detail_fragment(
@@ -327,6 +328,7 @@ async def embedded_meeting_detail_page(
                 embedded=True,
                 csrf_token=_csrf_token_for_principal(request, principal),
                 poll_url=_request_path_with_query(request),
+                profile=profile,
                 viral_copy_footer_enabled=viral_copy_footer_enabled,
                 viral_referral_url=viral_referral_url,
                 shared_parallel_meetings=shared_parallel_meetings,
@@ -343,7 +345,7 @@ async def embedded_meeting_detail_page(
             embedded=True,
             csrf_token=_csrf_token_for_principal(request, principal),
             poll_url=_request_path_with_query(request),
-            profile=await get_account_profile_view(db, tenant_scope),
+            profile=profile,
             viral_copy_footer_enabled=viral_copy_footer_enabled,
             viral_referral_url=viral_referral_url,
             shared_parallel_meetings=shared_parallel_meetings,

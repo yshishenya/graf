@@ -38,7 +38,11 @@ from twobrain_rec_server.db.tenant_context import (
     WorkspaceAuthContext,
     apply_tenant_context,
 )
-from twobrain_rec_server.domain.languages import resolve_summary_output_language
+from twobrain_rec_server.domain.languages import (
+    current_ui_locale,
+    has_ui_locale_context,
+    resolve_summary_output_language,
+)
 from twobrain_rec_server.domain.speaker_turns import canonical_speech_available
 from twobrain_rec_server.ingest.media_revisions import source_fingerprint_for_revision
 from twobrain_rec_server.observability.langfuse import (
@@ -372,7 +376,11 @@ async def create_summary_candidate(
         meeting_id=meeting_id,
     )
     owner = await db.get(UserIdentity, requested_by_user_id)
-    owner_locale = owner.locale if owner is not None else None
+    owner_locale = (
+        current_ui_locale()
+        if owner is not None and owner.locale_mode == "auto" and has_ui_locale_context()
+        else (owner.locale if owner is not None else None)
+    )
     owner_summary_lang = owner.summary_output_language if owner is not None else "auto"
     template: SummaryTemplate | None = None
     if template_id is not None:
@@ -845,6 +853,7 @@ async def create_summary_candidate(
         retryable_failed_attempt.model_route = None
         retryable_failed_attempt.model_parameters = None
         retryable_failed_attempt.generator_config_hash = generator_config_hash
+        retryable_failed_attempt.output_language = output_language
         retryable_failed_attempt.expires_at = now + timedelta(hours=24)
         retryable_failed_attempt.request_intent = request_intent
         retryable_failed_attempt.idempotency_key = f"{base_idempotency_key}:retry:{uuid4().hex}"
