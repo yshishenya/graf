@@ -790,8 +790,10 @@ public enum SystemAudioStatusLabels {
     public static let defaultMicrophoneName = "Микрофон по умолчанию"
     public static let legacyEnglishDefaultMicrophoneName = "Default Microphone"
     public static let recordButtonTitle = "Начать запись"
+    public static let compactRecordButtonTitle = "Запись"
     public static let recordButtonAccessibilityLabel = "Начать запись системного звука"
     public static let stopButtonTitle = "Остановить запись"
+    public static let compactStopButtonTitle = "Остановить"
     public static let stopButtonAccessibilityLabel = "Остановить запись"
     public static let pauseButtonTitle = "Выключить микрофон"
     public static let pauseButtonAccessibilityLabel = "Выключить микрофон в записи GRAF. Системный звук продолжает записываться."
@@ -815,18 +817,6 @@ public enum SystemAudioStatusLabels {
     public static let silentState = "Тихо"
     public static let waitingForRecordingAudio = "Ожидаем старт записи"
     public static let calendarGenericMeetingTitle = "Встреча из календаря"
-    public static let calendarJoinPromptMessage =
-        "Скоро начало. Можно открыть встречу; запись начнется только вручную."
-    public static let calendarJoinOverlapPromptMessage =
-        "Сейчас несколько встреч из календаря. Выберите, какую открыть."
-    public static let calendarRecordPromptMessage =
-        "Встреча началась. Нажмите «Начать запись», когда будете готовы."
-    public static let calendarOverlapPromptMessage =
-        "Сейчас несколько событий календаря. Выберите событие или начните запись без календарного контекста."
-    public static let calendarPromptJoinActionTitle = "Войти во встречу"
-    public static let calendarPromptRecordActionTitle = "Начать запись"
-    public static let calendarPromptRecordWithoutContextActionTitle = "Начать запись без календаря"
-    public static let calendarPromptDismissActionTitle = "Скрыть"
     public static let meetingDetectionSettingsTitle = "Запись встреч"
     public static let recordingMeterFreshnessWindowSeconds: TimeInterval = 1.5
 
@@ -876,10 +866,6 @@ public enum SystemAudioStatusLabels {
         "\(recordingSourceTitle): \(source)"
     }
 
-    public static func calendarPromptAccessibilityLabel(title: String, action: String) -> String {
-        "\(title). \(action). Запись не начинается автоматически."
-    }
-
     public static func meetingDetectionAccessibilityLabel(status: String, health: String?) -> String {
         [
             meetingDetectionSettingsTitle,
@@ -907,9 +893,6 @@ public enum SystemAudioAccessibilityIdentifier {
     public static let recordingMicrophoneRecovery = "systemAudio.recordingMicrophone.recovery"
     public static let muteTruthWarning = "systemAudio.muteTruth.warning"
     public static let storageWarning = "systemAudio.storage.warning"
-    public static let calendarPrompt = "systemAudio.calendar.prompt"
-    public static let calendarPromptPrimaryButton = "systemAudio.calendar.prompt.primary"
-    public static let calendarPromptDismissButton = "systemAudio.calendar.prompt.dismiss"
     public static let meetingDetectionStatus = "systemAudio.meetingDetection.status"
     public static let meetingDetectionSettingsButton = "systemAudio.meetingDetection.settingsButton"
     public static let meters = "systemAudio.meters"

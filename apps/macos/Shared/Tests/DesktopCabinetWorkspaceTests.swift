@@ -2038,18 +2038,6 @@ final class DesktopCabinetWorkspaceTests: XCTestCase {
         }
     }
 
-    func testProductWorkspaceLayoutKeepsMeetingsBeforeDiagnostics() {
-        let order = DesktopCabinetLayoutPolicy.defaultSectionOrder
-
-        XCTAssertEqual(order.first, .meetings)
-        XCTAssertTrue(order.contains(.capture))
-        XCTAssertTrue(order.contains(.localAudioReadiness))
-        XCTAssertLessThan(
-            try XCTUnwrap(order.firstIndex(of: .meetings)),
-            try XCTUnwrap(order.firstIndex(of: .localAudioReadiness))
-        )
-    }
-
     func testInstalledRuntimeEvidenceUsesApplicationsBundlePath() {
         let acceptedRuntimePath = "/Applications/GRAF.app"
 

@@ -112,11 +112,15 @@ void testContrastOfTextOnItsOwnSurface() {
             // Приглушённый текст — только там, где он крупнее или вспомогательный.
             assert(ratio(findColor(L"GrafMutedTextBrush", isDark), background) >= 3.0);
         }
-        // Текст на полосе записи и на акцентной кнопке — белый в обеих темах.
+        // Текст на полосе записи, акцентной и красной кнопке «Остановить» — белый в обеих темах.
         assert(ratio(findColor(L"GrafAccentForegroundBrush", isDark),
                      findColor(L"GrafRecordingStripBrush", isDark)) >= 4.5);
         assert(ratio(findColor(L"GrafAccentForegroundBrush", isDark),
                      findColor(L"GrafAccentSolidBrush", isDark)) >= 4.5);
+        assert(ratio(findColor(L"GrafAccentForegroundBrush", isDark),
+                     findColor(L"GrafDangerSolidBrush", isDark)) >= 4.5);
+        assert(ratio(findColor(L"GrafAccentForegroundBrush", isDark),
+                     findColor(L"GrafDangerHoverBrush", isDark)) >= 4.5);
     }
 }
 

@@ -343,7 +343,12 @@ public:
         } catch (...) {
             trayFailureText_.Text(L"Значок GRAF недоступен. Управляйте записью в этом окне; кнопка «Остановить» остается доступной.");
             trayFailureText_.Visibility(Visibility::Visible);
-            inspectorExpanded_ = true;
+            if (trayExitButton_) {
+                trayExitButton_.Visibility(Visibility::Visible);
+                trayExitButton_.IsEnabled(!exitRequested_);
+            }
+            problemBannerDismissed_ = false;
+            updateProblemBannerVisibility();
             window_.Activate();
         }
         refreshNativeState();
@@ -485,17 +490,21 @@ private:
 
     void openAccountSettings() {
         if (shuttingDown_ || exitRequested_) return;
+        if (recordingFlyout_) recordingFlyout_.Hide();
         cancelPendingSharedActivation();
         openMainWindow();
         initializeWebView();
         if (!cabinet_) return;
         const auto url = cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/account";
         if (!webCabinetReachable()) {
-            if (!inspectorExpanded_) {
-                inspectorExpanded_ = true;
-                updateInspectorVisibility();
+            const std::wstring notice = L"Кабинет пока недоступен. Используйте «Локальные настройки» или войдите в кабинет.";
+            localActionNotice_ = notice;
+            problemBannerDismissed_ = false;
+            if (runtimeText_) {
+                runtimeText_.Text(notice);
+                runtimeText_.Visibility(Visibility::Visible);
             }
-            if (runtimeText_) runtimeText_.Text(L"Кабинет пока недоступен. Используйте «Локальные настройки» или войдите в кабинет.");
+            refreshNativeState();
         }
         (void)cabinet_->open(url);
     }
@@ -534,16 +543,16 @@ private:
         if (indicatorWindow_) protectWindow(nativeWindowHandle(indicatorWindow_));
         if (mainWindowHandle_ && IsWindowVisible(mainWindowHandle_) && !IsIconic(mainWindowHandle_)) {
             try {
-                const auto point = recordingStripStop_.TransformToVisual(root_).TransformPoint({0, 0});
+                const auto point = recordingCapsule_.TransformToVisual(root_).TransformPoint({0, 0});
                 POINT client{};
                 const auto scale = static_cast<double>(GetDpiForWindow(mainWindowHandle_)) / 96.0;
                 if (!ClientToScreen(mainWindowHandle_, &client) || scale <= 0 ||
-                    recordingStripStop_.ActualWidth() <= 0 || recordingStripStop_.ActualHeight() <= 0) {
+                    recordingCapsule_.ActualWidth() <= 0 || recordingCapsule_.ActualHeight() <= 0) {
                     protectWindow(mainWindowHandle_);
                 } else frames.push_back({client.x + static_cast<int>(std::floor(point.X * scale)),
                     client.y + static_cast<int>(std::floor(point.Y * scale)),
-                    static_cast<int>(std::ceil(recordingStripStop_.ActualWidth() * scale)),
-                    static_cast<int>(std::ceil(recordingStripStop_.ActualHeight() * scale))});
+                    static_cast<int>(std::ceil(recordingCapsule_.ActualWidth() * scale)),
+                    static_cast<int>(std::ceil(recordingCapsule_.ActualHeight() * scale))});
             } catch (...) { protectWindow(mainWindowHandle_); }
         }
         return frames;
@@ -562,8 +571,8 @@ private:
             trayExitButton_.IsEnabled(!exitRequested_);
         }
         if (!available) {
-            inspectorExpanded_ = true;
-            updateInspectorVisibility();
+            problemBannerDismissed_ = false;
+            updateProblemBannerVisibility();
             // Explorer can disappear after the window has already been hidden.
             // Restore a reachable shell without stealing the meeting's focus.
             if (!window_.AppWindow().IsVisible()) window_.AppWindow().Show(false);
@@ -577,28 +586,21 @@ private:
         auto titleBarRow = RowDefinition();
         titleBarRow.Height(GridLengthHelper::Auto());
         root_.RowDefinitions().Append(titleBarRow);
-        recordingStripRow_ = RowDefinition();
-        recordingStripRow_.Height(GridLengthHelper::FromValueAndType(0.0, GridUnitType::Pixel));
-        root_.RowDefinitions().Append(recordingStripRow_);
+        auto bannerRow = RowDefinition();
+        bannerRow.Height(GridLengthHelper::Auto());
+        root_.RowDefinitions().Append(bannerRow);
         auto contentRow = RowDefinition();
         contentRow.Height(GridLengthHelper::FromValueAndType(1.0, GridUnitType::Star));
         root_.RowDefinitions().Append(contentRow);
         buildTitleBar();
-        buildRecordingStrip();
+        buildProblemBanner();
+        buildRecordingFlyout();
         content_ = Grid();
-        auto mainColumn = ColumnDefinition();
-        mainColumn.Width(GridLengthHelper::FromValueAndType(1.0, GridUnitType::Star));
-        auto inspectorColumn = ColumnDefinition();
-        inspectorColumn_ = inspectorColumn;
-        inspectorColumn_.Width(GridLengthHelper::FromValueAndType(52.0, GridUnitType::Pixel));
-        content_.ColumnDefinitions().Append(mainColumn);
-        content_.ColumnDefinitions().Append(inspectorColumn_);
         buildMeetingsSurface();
-        buildInspector();
-        Grid::SetRow(recordingStrip_, 1);
+        Grid::SetRow(problemBanner_, 1);
         Grid::SetRow(content_, 2);
         root_.Children().Append(titleBar_);
-        root_.Children().Append(recordingStrip_);
+        root_.Children().Append(problemBanner_);
         root_.Children().Append(content_);
         installKeyboardShortcuts();
         window_.Content(root_);
@@ -610,10 +612,10 @@ private:
         titleBar_.Height(42);
         titleBar_.Background(themeBrush(L"GrafPanelBrush"));
         titleBar_.Padding(Thickness{12, 4, 8, 4});
-        for (int col = 0; col < 4; ++col) {
+        for (int col = 0; col < 5; ++col) {
             auto definition = ColumnDefinition();
             if (col == 2) definition.Width(GridLengthHelper::FromValueAndType(1.0, GridUnitType::Star));
-            else if (col == 3) {
+            else if (col == 4) {
                 titleBarRightInset_ = definition;
                 titleBarRightInset_.Width(GridLengthHelper::FromValueAndType(138.0, GridUnitType::Pixel));
             } else {
@@ -664,11 +666,6 @@ private:
             cancelPendingSharedActivation();
             if (cabinet_) cabinet_->webView().reload();
         });
-        auto meetings = compactText(L"Встречи", L"Встречи");
-        meetings.Click([this](auto const&, auto const&) {
-            cancelPendingSharedActivation();
-            if (cabinet_) (void)cabinet_->openCabinet();
-        });
 
         auto divider = Border();
         divider.Width(1);
@@ -697,7 +694,6 @@ private:
         controls.Children().Append(backButton_);
         controls.Children().Append(forwardButton_);
         controls.Children().Append(reload);
-        controls.Children().Append(meetings);
         controls.Children().Append(divider);
         controls.Children().Append(zoomOutButton_);
         controls.Children().Append(zoomResetButton_);
@@ -711,6 +707,130 @@ private:
         titleBarDrag_.VerticalAlignment(VerticalAlignment::Stretch);
         Grid::SetColumn(titleBarDrag_, 2);
         titleBar_.Children().Append(titleBarDrag_);
+
+        // Единый центр управления записью справа в шапке (без правой панели).
+        auto recordingCenter = StackPanel();
+        recordingCenter.Orientation(Orientation::Horizontal);
+        recordingCenter.Spacing(6);
+        recordingCenter.VerticalAlignment(VerticalAlignment::Center);
+        recordingCenter.Margin(Thickness{8, 0, 8, 0});
+
+        problemAttentionButton_ = iconButton(Symbol::Important, L"Требуется внимание");
+        problemAttentionButton_.MinHeight(30);
+        problemAttentionButton_.Width(30);
+        problemAttentionButton_.Height(30);
+        problemAttentionButton_.Padding(Thickness{0, 0, 0, 0});
+        ToolTipService::SetToolTip(problemAttentionButton_, box_value(L"Показать предупреждение"));
+        problemAttentionButton_.Click([this](auto const&, auto const&) {
+            problemBannerDismissed_ = false;
+            updateProblemBannerVisibility();
+        });
+        problemAttentionButton_.Visibility(Visibility::Collapsed);
+        recordingCenter.Children().Append(problemAttentionButton_);
+
+        idleRecordingControls_ = StackPanel();
+        idleRecordingControls_.Orientation(Orientation::Horizontal);
+        idleRecordingControls_.Spacing(2);
+        idleRecordingControls_.VerticalAlignment(VerticalAlignment::Center);
+
+        recordButton_ = styledButton(L"Запись", true);
+        recordButton_.MinHeight(30);
+        recordButton_.Height(30);
+        recordButton_.Padding(Thickness{12, 0, 12, 0});
+        recordButton_.CornerRadius(CornerRadius{8, 0, 0, 8});
+        ToolTipService::SetToolTip(recordButton_, box_value(L"Начать запись (Ctrl+Shift+R)"));
+        setAccessible(recordButton_, L"Начать запись системного звука");
+        recordButton_.Click([this](auto const&, auto const&) { recordCapture(); });
+        idleRecordingControls_.Children().Append(recordButton_);
+
+        recordingOptionsButton_ = styledButton(L"▾", true);
+        recordingOptionsButton_.MinHeight(30);
+        recordingOptionsButton_.Height(30);
+        recordingOptionsButton_.Width(28);
+        recordingOptionsButton_.Padding(Thickness{0, 0, 0, 0});
+        recordingOptionsButton_.CornerRadius(CornerRadius{0, 8, 8, 0});
+        ToolTipService::SetToolTip(recordingOptionsButton_, box_value(L"Параметры записи и микрофон"));
+        setAccessible(recordingOptionsButton_, L"Параметры записи");
+        recordingOptionsButton_.Click([this](auto const&, auto const&) {
+            showRecordingFlyout(recordingOptionsButton_);
+        });
+        idleRecordingControls_.Children().Append(recordingOptionsButton_);
+        recordingCenter.Children().Append(idleRecordingControls_);
+
+        recordingCapsule_ = Border();
+        recordingCapsule_.Height(30);
+        recordingCapsule_.CornerRadius(CornerRadius{8, 8, 8, 8});
+        recordingCapsule_.Padding(Thickness{4, 0, 3, 0});
+        recordingCapsule_.Background(themeBrush(L"GrafSurfaceBrush"));
+        recordingCapsule_.BorderBrush(themeBrush(L"GrafDangerSolidBrush"));
+        recordingCapsule_.BorderThickness(Thickness{1, 1, 1, 1});
+        recordingCapsule_.Visibility(Visibility::Collapsed);
+
+        auto capsuleRow = StackPanel();
+        capsuleRow.Orientation(Orientation::Horizontal);
+        capsuleRow.Spacing(6);
+        capsuleRow.VerticalAlignment(VerticalAlignment::Center);
+
+        recordingCapsuleStatusButton_ = Button();
+        recordingCapsuleStatusButton_.MinHeight(24);
+        recordingCapsuleStatusButton_.Height(24);
+        recordingCapsuleStatusButton_.Padding(Thickness{6, 0, 6, 0});
+        recordingCapsuleStatusButton_.BorderThickness(Thickness{0, 0, 0, 0});
+        recordingCapsuleStatusButton_.Background(SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
+        setAccessible(recordingCapsuleStatusButton_, L"Параметры и уровни записи");
+        recordingCapsuleStatusButton_.Click([this](auto const&, auto const&) {
+            showRecordingFlyout(recordingCapsuleStatusButton_);
+        });
+        auto statusContent = StackPanel();
+        statusContent.Orientation(Orientation::Horizontal);
+        statusContent.Spacing(6);
+        statusContent.VerticalAlignment(VerticalAlignment::Center);
+        recordingStatusDot_ = Border();
+        recordingStatusDot_.Width(8);
+        recordingStatusDot_.Height(8);
+        recordingStatusDot_.CornerRadius(CornerRadius{4, 4, 4, 4});
+        recordingStatusDot_.Background(themeBrush(L"GrafDangerSolidBrush"));
+        recordingStatusDot_.VerticalAlignment(VerticalAlignment::Center);
+        statusContent.Children().Append(recordingStatusDot_);
+        recordingStripText_ = TextBlock();
+        styleText(recordingStripText_, 12, FontWeights::SemiBold());
+        recordingStripText_.TextWrapping(TextWrapping::NoWrap);
+        recordingStripText_.VerticalAlignment(VerticalAlignment::Center);
+        setAccessible(recordingStripText_, L"Идет запись", L"Нативный индикатор записи GRAF");
+        statusContent.Children().Append(recordingStripText_);
+        auto capsuleChevron = TextBlock();
+        capsuleChevron.Text(L"▾");
+        styleText(capsuleChevron, 10, FontWeights::Normal(), true);
+        capsuleChevron.VerticalAlignment(VerticalAlignment::Center);
+        statusContent.Children().Append(capsuleChevron);
+        recordingCapsuleStatusButton_.Content(statusContent);
+        capsuleRow.Children().Append(recordingCapsuleStatusButton_);
+
+        pauseButton_ = iconButton(Symbol::Microphone, L"Выключить микрофон");
+        pauseButton_.MinHeight(24);
+        pauseButton_.Width(28);
+        pauseButton_.Height(24);
+        pauseButton_.CornerRadius(CornerRadius{6, 6, 6, 6});
+        ToolTipService::SetToolTip(pauseButton_, box_value(L"Выключить микрофон"));
+        pauseButton_.Click([this](auto const&, auto const&) {
+            pauseResumeCapture();
+        });
+        capsuleRow.Children().Append(pauseButton_);
+
+        stopButton_ = dangerButton(L"Остановить");
+        stopButton_.MinHeight(24);
+        stopButton_.Height(24);
+        stopButton_.Padding(Thickness{10, 0, 10, 0});
+        stopButton_.CornerRadius(CornerRadius{6, 6, 6, 6});
+        setAccessible(stopButton_, L"Остановить запись");
+        ToolTipService::SetToolTip(stopButton_, box_value(L"Остановить запись"));
+        stopButton_.Click([this](auto const&, auto const&) { stopCapture(); });
+        capsuleRow.Children().Append(stopButton_);
+
+        recordingCapsule_.Child(capsuleRow);
+        recordingCenter.Children().Append(recordingCapsule_);
+        Grid::SetColumn(recordingCenter, 3);
+        titleBar_.Children().Append(recordingCenter);
 
         updateZoomControls();
     }
@@ -765,6 +885,17 @@ private:
         bindZoom(static_cast<VirtualKey>(189), graf::windows::WorkspaceZoomCommand::decrease);
         bindZoom(VirtualKey::Number0, graf::windows::WorkspaceZoomCommand::reset);
         bindZoom(VirtualKey::NumberPad0, graf::windows::WorkspaceZoomCommand::reset);
+
+        KeyboardAccelerator recordShortcut;
+        recordShortcut.Modifiers(VirtualKeyModifiers::Control | VirtualKeyModifiers::Shift);
+        recordShortcut.Key(VirtualKey::R);
+        recordShortcut.Invoked([this](auto const&, auto const& args) {
+            if (canStartRecording()) {
+                recordCapture();
+                args.Handled(true);
+            }
+        });
+        root_.KeyboardAccelerators().Append(recordShortcut);
     }
 
     void updateZoomControls() {
@@ -783,41 +914,262 @@ private:
         updateZoomControls();
     }
 
-    void buildRecordingStrip() {
-        recordingStrip_ = Border();
-        recordingStrip_.Background(themeBrush(L"GrafRecordingStripBrush"));
-        recordingStrip_.Padding(Thickness{16, 4, 12, 4});
+    void buildProblemBanner() {
+        problemBanner_ = Border();
+        problemBanner_.Background(themeBrush(L"GrafSurfaceBrush"));
+        problemBanner_.BorderBrush(themeBrush(L"GrafLineSoftBrush"));
+        problemBanner_.BorderThickness(Thickness{0, 0, 0, 1});
+        problemBanner_.Padding(Thickness{14, 6, 10, 6});
+        problemBanner_.Visibility(Visibility::Collapsed);
+
+        auto container = StackPanel();
+        container.Spacing(6);
+
         auto row = Grid();
         auto textColumn = ColumnDefinition();
         textColumn.Width(GridLengthHelper::FromValueAndType(1.0, GridUnitType::Star));
         row.ColumnDefinitions().Append(textColumn);
-        auto pauseColumn = ColumnDefinition();
-        pauseColumn.Width(GridLengthHelper::Auto());
-        row.ColumnDefinitions().Append(pauseColumn);
-        auto actionColumn = ColumnDefinition();
-        actionColumn.Width(GridLengthHelper::Auto());
-        row.ColumnDefinitions().Append(actionColumn);
-        recordingStripText_ = TextBlock();
-        styleText(recordingStripText_, 13, FontWeights::SemiBold());
-        recordingStripText_.Foreground(themeBrush(L"GrafAccentForegroundBrush"));
-        recordingStripText_.VerticalAlignment(VerticalAlignment::Center);
-        setAccessible(recordingStripText_, L"Идет запись", L"Нативный индикатор записи GRAF");
-        row.Children().Append(recordingStripText_);
-        recordingStripPause_ = styledButton(L"Выключить микрофон");
-        recordingStripPause_.MinHeight(32);
-        recordingStripPause_.Margin(Thickness{0, 0, 8, 0});
-        recordingStripPause_.Click([this](auto const&, auto const&) { pauseResumeCapture(); });
-        setAccessible(recordingStripPause_, L"Выключить микрофон");
-        Grid::SetColumn(recordingStripPause_, 1);
-        row.Children().Append(recordingStripPause_);
-        recordingStripStop_ = styledButton(L"Остановить");
-        recordingStripStop_.MinHeight(32);
-        recordingStripStop_.Click([this](auto const&, auto const&) { stopCapture(); });
-        setAccessible(recordingStripStop_, L"Остановить запись");
-        Grid::SetColumn(recordingStripStop_, 2);
-        row.Children().Append(recordingStripStop_);
-        recordingStrip_.Child(row);
-        recordingStrip_.Visibility(Visibility::Collapsed);
+        for (int col = 0; col < 3; ++col) {
+            auto actionColumn = ColumnDefinition();
+            actionColumn.Width(GridLengthHelper::Auto());
+            row.ColumnDefinitions().Append(actionColumn);
+        }
+
+        auto messages = StackPanel();
+        messages.Spacing(2);
+        messages.VerticalAlignment(VerticalAlignment::Center);
+        readinessText_ = TextBlock();
+        styleText(readinessText_, 12);
+        messages.Children().Append(readinessText_);
+        captureOutcomeText_ = TextBlock();
+        styleText(captureOutcomeText_, 12);
+        captureOutcomeText_.Visibility(Visibility::Collapsed);
+        messages.Children().Append(captureOutcomeText_);
+        trayFailureText_ = TextBlock();
+        styleText(trayFailureText_, 12);
+        trayFailureText_.Visibility(Visibility::Collapsed);
+        messages.Children().Append(trayFailureText_);
+        row.Children().Append(messages);
+
+        permissionButton_ = styledButton(L"Разрешить микрофон");
+        permissionButton_.MinHeight(28);
+        permissionButton_.Margin(Thickness{8, 0, 0, 0});
+        setAccessible(permissionButton_, L"Разрешить доступ к микрофону",
+                      L"Открывает настройки конфиденциальности Windows");
+        permissionButton_.Click([this](auto const&, auto const&) {
+            showPermissionOnboarding();
+        });
+        permissionButton_.Visibility(Visibility::Collapsed);
+        Grid::SetColumn(permissionButton_, 1);
+        row.Children().Append(permissionButton_);
+
+        trayExitButton_ = styledButton(L"Закрыть GRAF");
+        trayExitButton_.MinHeight(28);
+        trayExitButton_.Margin(Thickness{8, 0, 0, 0});
+        trayExitButton_.Visibility(Visibility::Collapsed);
+        trayExitButton_.Click([this](auto const&, auto const&) { confirmQuitDuringRecording(); });
+        setAccessible(trayExitButton_, L"Закрыть GRAF после сохранения записи");
+        Grid::SetColumn(trayExitButton_, 2);
+        row.Children().Append(trayExitButton_);
+
+        problemBannerDismissButton_ = iconButton(Symbol::Cancel, L"Скрыть предупреждение");
+        problemBannerDismissButton_.MinHeight(28);
+        problemBannerDismissButton_.Width(28);
+        problemBannerDismissButton_.Height(28);
+        problemBannerDismissButton_.Margin(Thickness{8, 0, 0, 0});
+        problemBannerDismissButton_.Visibility(Visibility::Collapsed);
+        problemBannerDismissButton_.Click([this](auto const&, auto const&) { dismissProblemBanner(); });
+        Grid::SetColumn(problemBannerDismissButton_, 3);
+        row.Children().Append(problemBannerDismissButton_);
+
+        container.Children().Append(row);
+
+        selectedRecordingPanel_ = ContentControl();
+        selectedRecordingPanel_.IsTabStop(true);
+        selectedRecordingPanel_.HorizontalContentAlignment(HorizontalAlignment::Stretch);
+        selectedRecordingPanel_.Visibility(Visibility::Collapsed);
+        container.Children().Append(selectedRecordingPanel_);
+
+        problemBanner_.Child(container);
+    }
+
+    void buildRecordingFlyout() {
+        recordingFlyout_ = Flyout();
+        recordingFlyout_.Placement(winrt::Microsoft::UI::Xaml::Controls::Primitives::FlyoutPlacementMode::BottomEdgeAlignedRight);
+        auto scroll = ScrollViewer();
+        scroll.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);
+        scroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Disabled);
+        scroll.MaxHeight(460);
+
+        auto body = StackPanel();
+        body.Width(316);
+        body.Padding(Thickness{4, 4, 4, 4});
+        body.Spacing(12);
+        body.RequestedTheme(shellIsDark_ ? ElementTheme::Dark : ElementTheme::Light);
+        recordingFlyoutContent_ = body;
+
+        auto header = Grid();
+        header.ColumnDefinitions().Append(ColumnDefinition());
+        auto headerActionColumn = ColumnDefinition();
+        headerActionColumn.Width(GridLengthHelper::FromValueAndType(32.0, GridUnitType::Pixel));
+        header.ColumnDefinitions().Append(headerActionColumn);
+        auto headerText = TextBlock();
+        headerText.Text(L"Запись");
+        styleText(headerText, 15, FontWeights::SemiBold());
+        headerText.VerticalAlignment(VerticalAlignment::Center);
+        header.Children().Append(headerText);
+        auto settingsButton = iconButton(Symbol::Setting, L"Настройки");
+        settingsButton.MinHeight(32);
+        settingsButton.Width(32);
+        settingsButton.Height(32);
+        settingsButton.Padding(Thickness{0, 0, 0, 0});
+        settingsButton.Click([this](auto const&, auto const&) { openAccountSettings(); });
+        setAccessible(settingsButton, L"Настройки");
+        Grid::SetColumn(settingsButton, 1);
+        header.Children().Append(settingsButton);
+        body.Children().Append(header);
+
+        captureStatus_ = TextBlock();
+        styleText(captureStatus_, 13, FontWeights::SemiBold());
+        setAccessible(captureStatus_, L"Статус записи", L"Текущее состояние нативной записи GRAF");
+        body.Children().Append(captureStatus_);
+
+        auto meters = StackPanel();
+        meters.Spacing(6);
+        auto metersTitle = TextBlock();
+        metersTitle.Text(L"Уровни записи");
+        styleText(metersTitle, 12, FontWeights::SemiBold());
+        meters.Children().Append(metersTitle);
+        auto microphoneMeterLabel = TextBlock();
+        microphoneMeterLabel.Text(L"Микрофон");
+        styleText(microphoneMeterLabel, 11, FontWeights::Normal(), true);
+        meters.Children().Append(microphoneMeterLabel);
+        microphoneMeter_ = Grid();
+        microphoneMeter_.Height(6);
+        microphoneMeter_.Background(themeBrush(L"ControlFillColorSecondaryBrush"));
+        microphoneMeterFill_ = Border();
+        microphoneMeterFill_.HorizontalAlignment(HorizontalAlignment::Left);
+        microphoneMeterFill_.Height(6);
+        microphoneMeterFill_.Width(0);
+        microphoneMeterFill_.Background(themeBrush(L"AccentFillColorDefaultBrush"));
+        microphoneMeter_.Children().Append(microphoneMeterFill_);
+        setAccessible(microphoneMeter_, L"Уровень микрофона");
+        meters.Children().Append(microphoneMeter_);
+        auto systemMeterLabel = TextBlock();
+        systemMeterLabel.Text(L"Системный звук");
+        styleText(systemMeterLabel, 11, FontWeights::Normal(), true);
+        meters.Children().Append(systemMeterLabel);
+        systemRenderMeter_ = Grid();
+        systemRenderMeter_.Height(6);
+        systemRenderMeter_.Background(themeBrush(L"ControlFillColorSecondaryBrush"));
+        systemRenderMeterFill_ = Border();
+        systemRenderMeterFill_.HorizontalAlignment(HorizontalAlignment::Left);
+        systemRenderMeterFill_.Height(6);
+        systemRenderMeterFill_.Width(0);
+        systemRenderMeterFill_.Background(themeBrush(L"AccentFillColorDefaultBrush"));
+        systemRenderMeter_.Children().Append(systemRenderMeterFill_);
+        setAccessible(systemRenderMeter_, L"Уровень системного звука");
+        meters.Children().Append(systemRenderMeter_);
+        meters.Visibility(Visibility::Collapsed);
+        meters_ = meters;
+        body.Children().Append(meters_);
+
+        privacyNotice_ = TextBlock();
+        privacyNotice_.Text(L"GRAF не видит статус микрофона во встрече. Используйте «Выключить микрофон» или «Остановить».");
+        styleText(privacyNotice_, 11, FontWeights::Normal(), true);
+        privacyNotice_.Visibility(Visibility::Collapsed);
+        body.Children().Append(privacyNotice_);
+
+        microphonePicker_ = ComboBox();
+        microphonePicker_.Header(box_value(L"Микрофон"));
+        microphonePicker_.HorizontalAlignment(HorizontalAlignment::Stretch);
+        setAccessible(microphonePicker_, L"Выбрать микрофон записи", L"Источник можно изменить до начала записи");
+        microphonePicker_.SelectionChanged([this](auto const&, auto const&) {
+            if (updatingMicrophonePicker_ || !capture_) return;
+            const auto item = microphonePicker_.SelectedItem().try_as<ComboBoxItem>();
+            if (!item) return;
+            const auto identity = winrt::to_string(unbox_value<hstring>(item.Tag()));
+            microphoneSettingError_ = capture_->selectMicrophone(identity) ? L"" : L"Не удалось сохранить выбор микрофона";
+            // The state timer refreshes the picker after SelectionChanged returns.
+            // Clearing its items inside this callback invalidates WinUI selection.
+            microphoneChoicesKey_.clear();
+            if (cabinet_) cabinet_->webView().refreshNativeSettings();
+        });
+        body.Children().Append(microphonePicker_);
+        microphoneSourceText_ = TextBlock();
+        styleText(microphoneSourceText_, 11, FontWeights::Normal(), true);
+        body.Children().Append(microphoneSourceText_);
+
+        auto autoRecordCard = StackPanel();
+        autoRecordCard.Spacing(6);
+        auto autoRecord = TextBlock();
+        autoRecord.Text(L"Автозапись");
+        styleText(autoRecord, 12, FontWeights::SemiBold());
+        autoRecordCard.Children().Append(autoRecord);
+        autoRecordDetail_ = TextBlock();
+        autoRecordDetail_.Text(L"Проверка приложений недоступна");
+        styleText(autoRecordDetail_, 12, FontWeights::Normal(), true);
+        autoRecordCard.Children().Append(autoRecordDetail_);
+        auto automaticSettings = styledButton(L"Настроить автозапись");
+        automaticSettings.MinHeight(32);
+        automaticSettings.Click([this](auto const&, auto const&) {
+            if (recordingFlyout_) recordingFlyout_.Hide();
+            cancelPendingSharedActivation();
+            if (webCabinetReachable() && cabinet_ &&
+                cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/recording").decision == graf::windows::RouteDecision::allow) {
+                openMainWindow();
+                return;
+            }
+            openNativeSettings();
+        });
+        autoRecordCard.Children().Append(automaticSettings);
+        body.Children().Append(card(autoRecordCard, 10));
+
+        auto custody = StackPanel();
+        custody.Spacing(6);
+        auto custodyHeader = TextBlock();
+        custodyHeader.Text(L"Локальные копии");
+        styleText(custodyHeader, 12, FontWeights::SemiBold());
+        custody.Children().Append(custodyHeader);
+        custodyStatus_ = TextBlock();
+        custodyStatus_.Text(L"Локальная очередь загружается…");
+        styleText(custodyStatus_, 12, FontWeights::Normal(), true);
+        custody.Children().Append(custodyStatus_);
+        auto localSettingsButton = styledButton(L"Локальные настройки");
+        localSettingsButton.MinHeight(32);
+        localSettingsButton.Click([this](auto const&, auto const&) {
+            if (recordingFlyout_) recordingFlyout_.Hide();
+            openNativeSettings();
+        });
+        setAccessible(localSettingsButton, L"Локальные настройки");
+        custody.Children().Append(localSettingsButton);
+        body.Children().Append(card(custody, 10));
+
+        diagnosticsButton_ = styledButton(L"Скопировать диагностику");
+        diagnosticsButton_.MinHeight(32);
+        setAccessible(diagnosticsButton_, L"Скопировать диагностику последней завершенной записи",
+            L"Только технические состояния и счетчики, без аудио, текста встреч, путей и токенов");
+        diagnosticsButton_.Visibility(Visibility::Collapsed);
+        diagnosticsButton_.Click([this](auto const&, auto const&) {
+            if (!capture_ || capture_->diagnostics().empty()) return;
+            try {
+                winrt::Windows::ApplicationModel::DataTransfer::DataPackage package;
+                package.SetText(winrt::to_hstring(capture_->diagnostics()));
+                winrt::Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
+                winrt::Windows::ApplicationModel::DataTransfer::Clipboard::Flush();
+                localActionNotice_ = L"Диагностика последней завершенной записи скопирована. Аудио и текст встреч в нее не входят.";
+            } catch (...) { localActionNotice_ = L"Не удалось скопировать диагностику. Повторите действие."; }
+            refreshNativeState();
+        });
+        body.Children().Append(diagnosticsButton_);
+
+        runtimeText_ = TextBlock();
+        runtimeText_.Text(L"Подключаемся к кабинету…");
+        styleText(runtimeText_, 11, FontWeights::Normal(), true);
+        body.Children().Append(runtimeText_);
+
+        scroll.Content(body);
+        recordingFlyout_.Content(scroll);
     }
 
     void buildMeetingsSurface() {
@@ -872,7 +1224,6 @@ private:
         localFallback_.Child(fallback);
         localFallback_.Visibility(Visibility::Visible);
         meetingsSurface_.Children().Append(localFallback_);
-        Grid::SetColumn(meetingsSurface_, 0);
         content_.Children().Append(meetingsSurface_);
     }
 
@@ -885,252 +1236,6 @@ private:
         } catch (...) {
             showCabinetFallback(L"Не удалось открыть кабинет", L"Повторите загрузку. Нативная запись остается доступной.");
         }
-    }
-
-    void buildInspector() {
-        expandedInspector_ = Border();
-        expandedInspector_.Background(themeBrush(L"LayerFillColorDefaultBrush"));
-        auto scroll = ScrollViewer();
-        auto body = StackPanel();
-        body.Padding(Thickness{16, 12, 16, 16});
-        body.Spacing(12);
-
-        expandedInspectorToggle_ = iconButton(Symbol::Forward, L"Скрыть панель управления");
-        expandedInspectorToggle_.HorizontalAlignment(HorizontalAlignment::Right);
-        expandedInspectorToggle_.Click([this](auto const&, auto const&) { toggleInspector(); });
-        body.Children().Append(expandedInspectorToggle_);
-
-        auto header = Grid();
-        header.ColumnDefinitions().Append(ColumnDefinition());
-        auto headerActionColumn = ColumnDefinition();
-        headerActionColumn.Width(GridLengthHelper::FromValueAndType(36.0, GridUnitType::Pixel));
-        header.ColumnDefinitions().Append(headerActionColumn);
-        auto headerText = TextBlock();
-        headerText.Text(L"Запись");
-        styleText(headerText, 15, FontWeights::SemiBold());
-        header.Children().Append(headerText);
-        auto settingsButton = iconButton(Symbol::Setting, L"Настройки");
-        settingsButton.Width(36);
-        settingsButton.Padding(Thickness{0, 0, 0, 0});
-        settingsButton.Click([this](auto const&, auto const&) { openAccountSettings(); });
-        setAccessible(settingsButton, L"Настройки");
-        Grid::SetColumn(settingsButton, 1);
-        header.Children().Append(settingsButton);
-        body.Children().Append(header);
-        auto captureCard = StackPanel();
-        captureCard.Spacing(10);
-        captureStatus_ = TextBlock();
-        styleText(captureStatus_, 13, FontWeights::SemiBold());
-        setAccessible(captureStatus_, L"Статус записи", L"Текущее состояние нативной записи GRAF");
-        captureCard.Children().Append(captureStatus_);
-        captureOutcomeText_ = TextBlock();
-        styleText(captureOutcomeText_, 12);
-        captureCard.Children().Append(captureOutcomeText_);
-        recordButton_ = styledButton(L"Начать запись", true);
-        setAccessible(recordButton_, L"Начать запись системного звука");
-        recordButton_.Click([this](auto const&, auto const&) { recordCapture(); });
-        captureCard.Children().Append(recordButton_);
-        pauseButton_ = styledButton(L"Выключить микрофон");
-        setAccessible(pauseButton_, L"Выключить микрофон");
-        pauseButton_.Click([this](auto const&, auto const&) {
-            pauseResumeCapture();
-        });
-        stopButton_ = styledButton(L"Остановить");
-        setAccessible(stopButton_, L"Остановить запись");
-        stopButton_.Click([this](auto const&, auto const&) { stopCapture(); });
-        auto controls = StackPanel();
-        controls.Orientation(Orientation::Vertical);
-        controls.Spacing(8);
-        controls.Children().Append(pauseButton_);
-        controls.Children().Append(stopButton_);
-        captureCard.Children().Append(controls);
-        readinessText_ = TextBlock();
-        styleText(readinessText_, 12);
-        captureCard.Children().Append(readinessText_);
-        diagnosticsButton_ = styledButton(L"Скопировать диагностику");
-        setAccessible(diagnosticsButton_, L"Скопировать диагностику последней завершенной записи",
-            L"Только технические состояния и счетчики, без аудио, текста встреч, путей и токенов");
-        diagnosticsButton_.Visibility(Visibility::Collapsed);
-        diagnosticsButton_.Click([this](auto const&, auto const&) {
-            if (!capture_ || capture_->diagnostics().empty()) return;
-            try {
-                winrt::Windows::ApplicationModel::DataTransfer::DataPackage package;
-                package.SetText(winrt::to_hstring(capture_->diagnostics()));
-                winrt::Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
-                winrt::Windows::ApplicationModel::DataTransfer::Clipboard::Flush();
-                localActionNotice_ = L"Диагностика последней завершенной записи скопирована. Аудио и текст встреч в нее не входят.";
-            } catch (...) { localActionNotice_ = L"Не удалось скопировать диагностику. Повторите действие."; }
-            refreshNativeState();
-        });
-        captureCard.Children().Append(diagnosticsButton_);
-        microphonePicker_ = ComboBox();
-        microphonePicker_.Header(box_value(L"Микрофон записи"));
-        microphonePicker_.HorizontalAlignment(HorizontalAlignment::Stretch);
-        setAccessible(microphonePicker_, L"Выбрать микрофон записи", L"Источник можно изменить до начала записи");
-        microphonePicker_.SelectionChanged([this](auto const&, auto const&) {
-            if (updatingMicrophonePicker_ || !capture_) return;
-            const auto item = microphonePicker_.SelectedItem().try_as<ComboBoxItem>();
-            if (!item) return;
-            const auto identity = winrt::to_string(unbox_value<hstring>(item.Tag()));
-            microphoneSettingError_ = capture_->selectMicrophone(identity) ? L"" : L"Не удалось сохранить выбор микрофона";
-            // The state timer refreshes the picker after SelectionChanged returns.
-            // Clearing its items inside this callback invalidates WinUI selection.
-            microphoneChoicesKey_.clear();
-        });
-        captureCard.Children().Append(microphonePicker_);
-        microphoneSourceText_ = TextBlock();
-        styleText(microphoneSourceText_, 12);
-        captureCard.Children().Append(microphoneSourceText_);
-        privacyNotice_ = TextBlock();
-        privacyNotice_.Text(L"GRAF не видит статус микрофона во встрече. Используйте «Выключить микрофон» или «Остановить».");
-        styleText(privacyNotice_, 12);
-        captureCard.Children().Append(privacyNotice_);
-        auto meters = StackPanel();
-        meters.Spacing(6);
-        auto metersTitle = TextBlock();
-        metersTitle.Text(L"Уровни записи");
-        styleText(metersTitle, 12, FontWeights::SemiBold());
-        meters.Children().Append(metersTitle);
-        auto microphoneMeterLabel = TextBlock();
-        microphoneMeterLabel.Text(L"Микрофон");
-        styleText(microphoneMeterLabel, 11);
-        meters.Children().Append(microphoneMeterLabel);
-        microphoneMeter_ = Grid();
-        microphoneMeter_.Height(6);
-        microphoneMeter_.Background(themeBrush(L"ControlFillColorSecondaryBrush"));
-        microphoneMeterFill_ = Border();
-        microphoneMeterFill_.HorizontalAlignment(HorizontalAlignment::Left);
-        microphoneMeterFill_.Height(6);
-        microphoneMeterFill_.Width(0);
-        microphoneMeterFill_.Background(themeBrush(L"AccentFillColorDefaultBrush"));
-        microphoneMeter_.Children().Append(microphoneMeterFill_);
-        setAccessible(microphoneMeter_, L"Уровень микрофона");
-        meters.Children().Append(microphoneMeter_);
-        auto systemMeterLabel = TextBlock();
-        systemMeterLabel.Text(L"Системный звук");
-        styleText(systemMeterLabel, 11);
-        meters.Children().Append(systemMeterLabel);
-        systemRenderMeter_ = Grid();
-        systemRenderMeter_.Height(6);
-        systemRenderMeter_.Background(themeBrush(L"ControlFillColorSecondaryBrush"));
-        systemRenderMeterFill_ = Border();
-        systemRenderMeterFill_.HorizontalAlignment(HorizontalAlignment::Left);
-        systemRenderMeterFill_.Height(6);
-        systemRenderMeterFill_.Width(0);
-        systemRenderMeterFill_.Background(themeBrush(L"AccentFillColorDefaultBrush"));
-        systemRenderMeter_.Children().Append(systemRenderMeterFill_);
-        setAccessible(systemRenderMeter_, L"Уровень системного звука");
-        meters.Children().Append(systemRenderMeter_);
-        meters.Visibility(Visibility::Collapsed);
-        meters_ = meters;
-        captureCard.Children().Append(meters_);
-        permissionButton_ = styledButton(L"Разрешить микрофон");
-        setAccessible(permissionButton_, L"Разрешить доступ к микрофону",
-                      L"Открывает настройки конфиденциальности Windows");
-        permissionButton_.Click([this](auto const&, auto const&) {
-            showPermissionOnboarding();
-        });
-        permissionButton_.Visibility(Visibility::Collapsed);
-        captureCard.Children().Append(permissionButton_);
-        auto autoRecord = TextBlock();
-        autoRecord.Text(L"Автозапись");
-        styleText(autoRecord, 12, FontWeights::SemiBold());
-        autoRecord.Margin(Thickness{0, 4, 0, 0});
-        captureCard.Children().Append(autoRecord);
-        autoRecordDetail_ = TextBlock();
-        autoRecordDetail_.Text(L"Проверка приложений недоступна");
-        styleText(autoRecordDetail_, 12);
-        captureCard.Children().Append(autoRecordDetail_);
-        auto automaticSettings = styledButton(L"Настроить автозапись");
-        automaticSettings.Click([this](auto const&, auto const&) {
-            cancelPendingSharedActivation();
-            if (webCabinetReachable() && cabinet_ &&
-                cabinet_->open(cabinet_->webView().routePolicy().trustedOrigin() + "/desktop/settings/recording").decision == graf::windows::RouteDecision::allow) {
-                openMainWindow();
-                return;
-            }
-            openNativeSettings();
-        });
-        captureCard.Children().Append(automaticSettings);
-        body.Children().Append(card(captureCard, 12));
-        auto custody = StackPanel();
-        custody.Spacing(6);
-        auto custodyHeader = TextBlock();
-        custodyHeader.Text(L"Локальные копии");
-        styleText(custodyHeader, 13, FontWeights::SemiBold());
-        custody.Children().Append(custodyHeader);
-        auto custodyBody = StackPanel();
-        custodyBody.Spacing(6);
-        auto custodyDetail = TextBlock();
-        custodyDetail.Text(L"Запись сохраняется здесь и отправляется сама, когда есть сеть и вход.");
-        styleText(custodyDetail, 12);
-        custodyStatus_ = TextBlock();
-        custodyStatus_.Text(L"Локальная очередь загружается…");
-        styleText(custodyStatus_, 12, FontWeights::SemiBold());
-        custodyBody.Children().Append(custodyDetail);
-        custodyBody.Children().Append(custodyStatus_);
-        selectedRecordingPanel_ = ContentControl();
-        selectedRecordingPanel_.IsTabStop(true);
-        selectedRecordingPanel_.HorizontalContentAlignment(HorizontalAlignment::Stretch);
-        selectedRecordingPanel_.Visibility(Visibility::Collapsed);
-        custodyBody.Children().Append(selectedRecordingPanel_);
-        custody.Children().Append(custodyBody);
-        body.Children().Append(card(custody, 12));
-
-        runtimeText_ = TextBlock();
-        runtimeText_.Text(L"Подключаемся к кабинету…");
-        styleText(runtimeText_, 11);
-        body.Children().Append(runtimeText_);
-        trayFailureText_ = TextBlock();
-        styleText(trayFailureText_, 12);
-        trayFailureText_.Visibility(Visibility::Collapsed);
-        body.Children().Append(trayFailureText_);
-        trayExitButton_ = styledButton(L"Закрыть GRAF");
-        trayExitButton_.Visibility(Visibility::Collapsed);
-        trayExitButton_.Click([this](auto const&, auto const&) { confirmQuitDuringRecording(); });
-        setAccessible(trayExitButton_, L"Закрыть GRAF после сохранения записи");
-        body.Children().Append(trayExitButton_);
-        scroll.Content(body);
-        expandedInspector_.Child(scroll);
-        Grid::SetColumn(expandedInspector_, 1);
-        content_.Children().Append(expandedInspector_);
-
-        compactInspector_ = Border();
-        compactInspector_.Background(themeBrush(L"LayerFillColorDefaultBrush"));
-        auto compact = StackPanel();
-        compact.HorizontalAlignment(HorizontalAlignment::Center);
-        compact.Spacing(8);
-        inspectorToggle_ = iconButton(Symbol::Back, L"Показать панель управления");
-        inspectorToggle_.Width(40);
-        inspectorToggle_.Height(40);
-        setAccessible(inspectorToggle_, L"Показать панель управления", L"Раскрывает правую панель GRAF");
-        inspectorToggle_.Click([this](auto const&, auto const&) { toggleInspector(); });
-        compact.Children().Append(inspectorToggle_);
-        compactStatus_ = SymbolIcon(Symbol::Microphone);
-        setAccessible(compactStatus_, L"Статус записи");
-        compact.Children().Append(compactStatus_);
-        compactRecordButton_ = iconButton(Symbol::Microphone, L"Начать запись");
-        compactRecordButton_.Width(40);
-        compactRecordButton_.Height(40);
-        setAccessible(compactRecordButton_, L"Начать запись");
-        compactRecordButton_.Click([this](auto const&, auto const&) { recordCapture(); });
-        compact.Children().Append(compactRecordButton_);
-        compactAttentionButton_ = iconButton(Symbol::Important, L"Локальная сохранность: требуется внимание");
-        compactAttentionButton_.Width(40);
-        compactAttentionButton_.Height(32);
-        compactAttentionButton_.Padding(Thickness{0, 0, 0, 0});
-        setAccessible(compactAttentionButton_, L"Локальная сохранность: требуется внимание");
-        compactAttentionButton_.Click([this](auto const&, auto const&) {
-            attentionExpansionDismissed_ = false;
-            inspectorExpanded_ = true;
-            updateInspectorVisibility();
-        });
-        compactAttentionButton_.Visibility(Visibility::Collapsed);
-        compact.Children().Append(compactAttentionButton_);
-        compactInspector_.Child(compact);
-        Grid::SetColumn(compactInspector_, 1);
-        content_.Children().Append(compactInspector_);
-        updateInspectorVisibility();
     }
 
     void handleCabinetNavigation(graf::windows::RouteEvaluation evaluation) {
@@ -1166,10 +1271,12 @@ private:
                 const auto detail = cabinet_->webView().failureDetail();
                 showCabinetFallback(L"Не удалось открыть кабинет", L"Запись доступна отдельно. Повторите загрузку. " + std::wstring(winrt::to_hstring(detail).c_str()));
                 runtimeText_.Text(L"Кабинет недоступен · локальная запись сохраняется на компьютере");
+                runtimeText_.Visibility(Visibility::Visible);
             } else if (state == graf::windows::WebRuntimeState::initializing) {
                 showCabinetFallback(L"Загружаем кабинет…", L"Нативные управление записью и локальная очередь работают независимо.");
                 fallbackCabinetAction_.IsEnabled(false);
                 runtimeText_.Text(L"Загружаем кабинет…");
+                runtimeText_.Visibility(Visibility::Visible);
             } else if (state == graf::windows::WebRuntimeState::authRequired) {
                 const auto recovery = cabinet_->webView().pendingAuthRecovery();
                 if (recovery != graf::windows::WebResponseDecision::ignore) {
@@ -1188,13 +1295,16 @@ private:
                     hideCabinetFallback();
                     runtimeText_.Text(L"Вход в кабинет");
                 }
+                runtimeText_.Visibility(Visibility::Visible);
             } else if (state == graf::windows::WebRuntimeState::unprivileged) {
                 hideCabinetFallback();
                 runtimeText_.Text(L"Открыта веб-страница · локальная запись работает отдельно");
+                runtimeText_.Visibility(Visibility::Visible);
             } else if (state == graf::windows::WebRuntimeState::ready) {
                 if (capture_) (void)capture_->recover(graf::windows::RecoveryTrigger::authRecovered);
                 hideCabinetFallback();
                 runtimeText_.Text(L"Кабинет GRAF открыт");
+                runtimeText_.Visibility(Visibility::Collapsed);
             }
         });
         host.setQuitHandler([this, alive = alive_]() {
@@ -1320,7 +1430,8 @@ private:
         }
         if (indicatorWindow_) applyWindowChrome(nativeWindowHandle(indicatorWindow_), isDark);
         if (root_) root_.RequestedTheme(requested);
-        // Собственные окна приложения следуют той же теме, что и главное.
+        // Собственные окна и всплывающие панели приложения следуют той же теме.
+        if (recordingFlyoutContent_) recordingFlyoutContent_.RequestedTheme(requested);
         if (settingsContent_) settingsContent_.RequestedTheme(requested);
         if (indicatorPanel_) indicatorPanel_.RequestedTheme(requested);
     }
@@ -1875,10 +1986,15 @@ private:
                 if (settingsWindow_) settingsWindow_.Close();
                 window_.Activate();
             } else {
-                inspectorExpanded_ = true;
-                updateInspectorVisibility();
+                const std::wstring notice = L"Кабинет пока не готов. Откройте настройки в главном окне.";
+                localActionNotice_ = notice;
+                problemBannerDismissed_ = false;
                 openMainWindow();
-                if (runtimeText_) runtimeText_.Text(L"Кабинет пока не готов. Откройте настройки в главном окне.");
+                if (runtimeText_) {
+                    runtimeText_.Text(notice);
+                    runtimeText_.Visibility(Visibility::Visible);
+                }
+                refreshNativeState();
             }
         });
         setAccessible(account, L"Открыть настройки аккаунта");
@@ -2031,9 +2147,9 @@ private:
         return picker;
     }
 
-    // The cabinet's automatic-recording page asks this app what it stores, and
-    // saves through it. One store, two surfaces: the native page and the cabinet
-    // page cannot disagree about what an application's rule is.
+    // The cabinet's recording settings page asks this app what it stores, and
+    // saves through it. One store, two surfaces: the native menu and the cabinet
+    // page stay in sync for auto-record rules, microphone, and local copies.
     std::string recordingSettingsAnswer() const {
         const auto settings = automaticPolicy_.settings();
         std::vector<graf::windows::NativeSettingsBridge::Target> targets;
@@ -2044,7 +2160,39 @@ private:
                 application.target.displayName,
                 std::string(graf::windows::automaticRecordingPreferenceToken(application.preference))});
         }
-        return graf::windows::NativeSettingsBridge::settingsReply(targets);
+        std::optional<graf::windows::NativeSettingsBridge::MicrophoneSnapshot> microphone;
+        std::optional<graf::windows::NativeSettingsBridge::LocalCacheSnapshot> localCache;
+        if (capture_) {
+            graf::windows::NativeSettingsBridge::MicrophoneSnapshot mic;
+            mic.selectedId = capture_->selectedMicrophone();
+            mic.defaultLabel = "По умолчанию Windows";
+            bool selectedFound = mic.selectedId.empty();
+            for (const auto& input : capture_->microphones()) {
+                mic.inputs.push_back({input.stableId, input.friendlyName});
+                if (input.stableId == mic.selectedId) selectedFound = true;
+            }
+            const auto statusWide = microphoneSettingError_.empty() ? capture_->sourceSummary() : microphoneSettingError_;
+            mic.status = winrt::to_string(winrt::hstring(statusWide));
+            const bool activeCapture = capture_->indicator().visible;
+            std::string note;
+            if (activeCapture) {
+                note = "Микрофон можно изменить только до начала записи.";
+            }
+            if (!selectedFound) {
+                if (!note.empty()) note += " ";
+                note += "Выбранный микрофон сейчас недоступен. Выберите другое устройство или вернитесь к настройке по умолчанию.";
+            }
+            mic.note = std::move(note);
+            mic.disabled = activeCapture;
+            microphone = std::move(mic);
+
+            graf::windows::NativeSettingsBridge::LocalCacheSnapshot cache;
+            cache.summary = winrt::to_string(winrt::hstring(capture_->custodySummary()));
+            cache.warning = winrt::to_string(winrt::hstring(capture_->storageWarningText()));
+            cache.canOpenManager = true;
+            localCache = std::move(cache);
+        }
+        return graf::windows::NativeSettingsBridge::settingsReply(targets, microphone, localCache);
     }
 
     std::string answerNativeSettings(const graf::windows::WebView2Host::NativeSettingsRequest& request) {
@@ -2073,6 +2221,34 @@ private:
         const auto action = graf::windows::NativeSettingsBridge::actionFromToken(request.action);
         if (!action) return graf::windows::NativeSettingsBridge::failureReply("Неизвестное действие.");
         if (*action == Action::read) return recordingSettingsAnswer();
+        if (*action == Action::openLocalCache) {
+            openNativeSettings();
+            return recordingSettingsAnswer();
+        }
+        if (*action == Action::setMicrophone) {
+            if (!capture_) {
+                return graf::windows::NativeSettingsBridge::failureReply("Настройки микрофона сейчас недоступны.");
+            }
+            if (capture_->indicator().visible) {
+                return graf::windows::NativeSettingsBridge::failureReply("Микрофон можно изменить только до начала записи.");
+            }
+            if (!request.microphoneId.empty()) {
+                const auto& inputs = capture_->microphones();
+                const bool exists = std::any_of(inputs.begin(), inputs.end(), [&](const auto& input) {
+                    return input.stableId == request.microphoneId;
+                });
+                if (!exists) {
+                    return graf::windows::NativeSettingsBridge::failureReply("Выбранный микрофон недоступен. Обновите список устройств.");
+                }
+            }
+            if (!capture_->selectMicrophone(request.microphoneId)) {
+                return graf::windows::NativeSettingsBridge::failureReply("Не удалось сохранить выбор микрофона.");
+            }
+            microphoneSettingError_.clear();
+            microphoneChoicesKey_.clear();
+            updateMicrophoneChoices(false);
+            return recordingSettingsAnswer();
+        }
         const auto preference = graf::windows::automaticRecordingPreferenceFromToken(request.rule);
         if (!preference) {
             return graf::windows::NativeSettingsBridge::failureReply("Неизвестное значение автозаписи.");
@@ -2214,9 +2390,9 @@ private:
         case graf::windows::TargetDetectionStatus::ready:
             autoRecordDetail_.Text(automaticPolicy_.state() == graf::windows::AutomaticPromptState::countdown
                 ? L"Обнаружена встреча — ожидаем ваш выбор"
-                : capture_->indicator().visible ? L"Идет запись. Остановить ее можно в панели записи."
+                : capture_->indicator().visible ? L"Идет запись. Остановить ее можно в верхней панели."
                 : automaticPrerequisites().allowsStart() ? L"Ожидаем встречу. Действует выбранный режим автозаписи."
-                : L"Автозапись приостановлена. Проверьте готовность записи в панели управления.");
+                : L"Автозапись приостановлена. Проверьте готовность записи.");
             break;
         default:
             autoRecordDetail_.Text(L"Не удалось проверить приложения. Автозапись приостановлена.");
@@ -2685,41 +2861,57 @@ private:
         refreshNativeState();
     }
 
-    void toggleInspector() {
-        if (shouldShowExpandedInspector()) {
-            inspectorExpanded_ = false;
-            attentionExpansionDismissed_ = hasInspectorAttention();
-        } else {
-            inspectorExpanded_ = true;
-            attentionExpansionDismissed_ = false;
-        }
-        updateInspectorVisibility();
+    void dismissProblemBanner() {
+        if (!hasProblemBannerAttention()) return;
+        problemBannerDismissed_ = true;
+        updateProblemBannerVisibility();
     }
 
-    bool hasInspectorAttention() const {
-        if (!capture_) return false;
+    void showRecordingFlyout(FrameworkElement const& anchor) {
+        if (!recordingFlyout_ || !anchor) return;
+        if (recordingFlyoutContent_) {
+            recordingFlyoutContent_.RequestedTheme(shellIsDark_ ? ElementTheme::Dark : ElementTheme::Light);
+        }
+        recordingFlyout_.ShowAt(anchor);
+    }
+
+    bool hasTrayUnavailableNotice() const {
+        return (tray_ && !tray_->available()) ||
+            (trayFailureText_ && trayFailureText_.Visibility() == Visibility::Visible) ||
+            (trayExitButton_ && trayExitButton_.Visibility() == Visibility::Visible);
+    }
+
+    bool hasProblemBannerAttention() const {
+        if (!capture_) return hasTrayUnavailableNotice();
         const auto state = capture_->indicator().state;
         return state == graf::windows::SessionState::failed ||
             state == graf::windows::SessionState::degraded ||
             !capture_->microphonePermissionGranted() ||
+            !capture_->privacyActionSummary().empty() ||
             capture_->waitingAfterDrainTimeout() ||
-            capture_->custodyAttentionCount() != 0 || !localActionNotice_.empty() || storageWarningAttention_;
+            capture_->custodyAttentionCount() != 0 ||
+            !localActionNotice_.empty() ||
+            storageWarningAttention_ ||
+            hasTrayUnavailableNotice() ||
+            (selectedRecordingPanel_ && selectedRecordingPanel_.Visibility() == Visibility::Visible);
     }
 
-    bool shouldShowExpandedInspector() const {
-        return inspectorExpanded_ || (hasInspectorAttention() && !attentionExpansionDismissed_);
+    bool shouldShowProblemBanner() const {
+        return hasProblemBannerAttention() && !problemBannerDismissed_;
     }
 
-    void updateInspectorVisibility() {
-        if (!inspectorColumn_ || !expandedInspector_ || !compactInspector_) return;
-        const auto expanded = shouldShowExpandedInspector();
-        inspectorColumn_.Width(GridLengthHelper::FromValueAndType(
-            expanded ? 308.0 : 52.0, GridUnitType::Pixel));
-        expandedInspector_.Visibility(expanded ? Visibility::Visible : Visibility::Collapsed);
-        compactInspector_.Visibility(expanded ? Visibility::Collapsed : Visibility::Visible);
-        if (inspectorToggle_) {
-            inspectorToggle_.Content(SymbolIcon(Symbol::Back));
-            setAccessible(inspectorToggle_, expanded ? L"Скрыть панель управления" : L"Показать панель управления");
+    void updateProblemBannerVisibility() {
+        if (!problemBanner_) return;
+        const bool attention = hasProblemBannerAttention();
+        const bool visible = shouldShowProblemBanner();
+        problemBanner_.Visibility(visible ? Visibility::Visible : Visibility::Collapsed);
+        if (problemBannerDismissButton_) {
+            const bool critical = hasTrayUnavailableNotice() ||
+                (selectedRecordingPanel_ && selectedRecordingPanel_.Visibility() == Visibility::Visible);
+            problemBannerDismissButton_.Visibility(visible && !critical ? Visibility::Visible : Visibility::Collapsed);
+        }
+        if (problemAttentionButton_) {
+            problemAttentionButton_.Visibility(attention && !visible ? Visibility::Visible : Visibility::Collapsed);
         }
     }
 
@@ -2786,10 +2978,9 @@ private:
         ++selectedRecordingRevision_; // Every explicit choice, including the same recording, revokes older UI results.
         selectedRecording_ = target;
         selectedRecordingDisplayKey_.clear();
-        inspectorExpanded_ = true;
-        attentionExpansionDismissed_ = false;
+        problemBannerDismissed_ = false;
         refreshSelectedRecording();
-        updateInspectorVisibility();
+        updateProblemBannerVisibility();
         openMainWindow();
         const auto alive = alive_;
         // Layout follows expansion; the queued focus must still name the same
@@ -3624,35 +3815,65 @@ private:
         const bool active = snapshot.visible;
         const bool degraded = snapshot.state == graf::windows::SessionState::degraded;
         const bool paused = snapshot.state == graf::windows::SessionState::paused;
+        const bool starting = snapshot.state == graf::windows::SessionState::starting;
+        const bool stopping = snapshot.state == graf::windows::SessionState::stopping ||
+            snapshot.state == graf::windows::SessionState::finalizing;
         const bool microphoneLost = degraded &&
             snapshot.reason == graf::windows::ReasonCode::microphoneEndpointUnavailable;
         captureStatus_.Text(winrt::to_hstring(snapshot.statusText));
-        recordingStripText_.Text(winrt::to_hstring(snapshot.statusText +
-            (microphoneLost ? " · Микрофон отключен · Только системный звук" : paused ? " · Системный звук записывается"
-                    : " · Системный звук и микрофон")));
+        std::wstring timer;
         if (active && recordingStartedAt_ != 0) {
             const auto seconds = (GetTickCount64() - recordingStartedAt_) / 1000;
-            const auto timer = std::to_wstring(seconds / 60) + L":" + (seconds % 60 < 10 ? L"0" : L"") + std::to_wstring(seconds % 60);
-            recordingStripText_.Text(std::wstring(recordingStripText_.Text().c_str()) + L" · " + timer);
+            timer = std::to_wstring(seconds / 60) + L":" + (seconds % 60 < 10 ? L"0" : L"") + std::to_wstring(seconds % 60);
         }
-        setAccessible(recordingStripText_, std::wstring(recordingStripText_.Text().c_str()));
+        std::wstring fullIndicatorText(winrt::to_hstring(snapshot.statusText +
+            (microphoneLost ? " · Микрофон отключен · Только системный звук" : paused ? " · Системный звук записывается"
+                    : " · Системный звук и микрофон")).c_str());
+        if (!timer.empty()) fullIndicatorText += L" · " + timer;
+        std::wstring compactLabel = starting ? L"Запуск…" :
+            stopping ? L"Сохранение…" :
+            degraded ? L"Только системный" :
+            paused ? L"Микрофон выкл." : L"Идет запись";
+        if (!timer.empty() && !starting && !stopping) compactLabel += L" · " + timer;
+        recordingStripText_.Text(compactLabel);
+        setAccessible(recordingStripText_, fullIndicatorText);
+        if (recordingCapsuleStatusButton_) {
+            setAccessible(recordingCapsuleStatusButton_, fullIndicatorText, L"Открыть параметры и уровни записи");
+        }
+        if (recordingStatusDot_ && recordingCapsule_) {
+            const auto accentBrush = (paused || degraded) ? themeBrush(L"GrafWarningBrush")
+                : (starting || stopping) ? themeBrush(L"GrafAccentBrush")
+                : themeBrush(L"GrafDangerSolidBrush");
+            recordingStatusDot_.Background(accentBrush);
+            recordingCapsule_.BorderBrush(accentBrush);
+        }
         if (indicatorWindow_) {
             indicatorStop_.IsEnabled(snapshot.stopAvailable);
-            indicatorText_.Text(recordingStripText_.Text());
-            setAccessible(indicatorText_, std::wstring(recordingStripText_.Text().c_str()));
+            indicatorText_.Text(fullIndicatorText);
+            setAccessible(indicatorText_, fullIndicatorText);
         }
         setAccessible(captureStatus_, std::wstring(captureStatus_.Text().c_str()));
-        setAccessible(compactStatus_, L"Статус записи: " + std::wstring(captureStatus_.Text().c_str()));
-        compactStatus_.Symbol(paused ? Symbol::Pause : snapshot.state == graf::windows::SessionState::degraded ? Symbol::Important : Symbol::Microphone);
-        if (recordingStripPause_) {
+        if (pauseButton_) {
             const bool pendingPrivacy = capture_->privacyPending();
-            const wchar_t* label = pendingPrivacy ? L"Подождите…" : paused ? L"Включить микрофон" : L"Выключить микрофон";
-            recordingStripPause_.Content(box_value(label));
-            setAccessible(recordingStripPause_, label);
-            recordingStripPause_.IsEnabled(!pendingPrivacy && !degraded && (snapshot.state == graf::windows::SessionState::recording || paused));
-            recordingStripPause_.Visibility(degraded ? Visibility::Collapsed : Visibility::Visible);
+            if (!lastPauseVisualInitialized_ || lastPauseVisualPaused_ != paused || lastPauseVisualPending_ != pendingPrivacy) {
+                lastPauseVisualInitialized_ = true;
+                lastPauseVisualPaused_ = paused;
+                lastPauseVisualPending_ = pendingPrivacy;
+                const wchar_t* label = pendingPrivacy ? L"Подождите…" : paused ? L"Включить микрофон" : L"Выключить микрофон";
+                if (paused) {
+                    FontIcon micOff;
+                    micOff.Glyph(L"\uEC54");
+                    micOff.FontSize(14);
+                    pauseButton_.Content(micOff);
+                } else {
+                    pauseButton_.Content(SymbolIcon(Symbol::Microphone));
+                }
+                ToolTipService::SetToolTip(pauseButton_, box_value(label));
+                setAccessible(pauseButton_, label);
+            }
+            pauseButton_.IsEnabled(!pendingPrivacy && !degraded && (snapshot.state == graf::windows::SessionState::recording || paused));
+            pauseButton_.Visibility(active && !degraded ? Visibility::Visible : Visibility::Collapsed);
         }
-        recordingStripStop_.IsEnabled(snapshot.stopAvailable);
         stopButton_.IsEnabled(snapshot.stopAvailable);
         if (tray_) tray_->setState(snapshot, canStartRecording(), exitRequested_, capture_->privacyPending());
     }
@@ -3737,12 +3958,12 @@ private:
         storageWarningAttention_ = !storageWarning.empty();
         if (localActionNotice_ != previousLocalActionNotice_) {
             previousLocalActionNotice_ = localActionNotice_;
-            attentionExpansionDismissed_ = false;
+            problemBannerDismissed_ = false;
         }
         const bool drainTimeout = capture_->waitingAfterDrainTimeout();
-        if (drainTimeout && !lastDrainTimeout_) attentionExpansionDismissed_ = false;
+        if (drainTimeout && !lastDrainTimeout_) problemBannerDismissed_ = false;
         lastDrainTimeout_ = drainTimeout;
-        if (!hasInspectorAttention()) attentionExpansionDismissed_ = false;
+        if (!hasProblemBannerAttention()) problemBannerDismissed_ = false;
         const auto& snapshot = capture_->indicator();
         const bool active = snapshot.visible;
         const auto& finalization = capture_->finalization();
@@ -3768,10 +3989,6 @@ private:
         microphonePicker_.IsEnabled(!active);
         microphoneSourceText_.Text(microphoneSettingError_.empty() ? capture_->sourceSummary() : microphoneSettingError_);
         privacyNotice_.Visibility(active ? Visibility::Visible : Visibility::Collapsed);
-        if (recordingStripRow_) {
-            recordingStripRow_.Height(GridLengthHelper::FromValueAndType(
-                active ? 44.0 : 0.0, GridUnitType::Pixel));
-        }
         const bool permissionMissing = !capture_->microphonePermissionGranted();
         const bool degraded = snapshot.state == graf::windows::SessionState::degraded;
         const bool paused = snapshot.state == graf::windows::SessionState::paused;
@@ -3793,11 +4010,13 @@ private:
         }
         readinessText_.Text(readinessText);
         setAccessible(readinessText_, readinessText);
+        if (idleRecordingControls_) idleRecordingControls_.Visibility(active ? Visibility::Collapsed : Visibility::Visible);
+        if (recordingCapsule_) recordingCapsule_.Visibility(active ? Visibility::Visible : Visibility::Collapsed);
         recordButton_.Visibility(active ? Visibility::Collapsed : Visibility::Visible);
         recordButton_.IsEnabled(canStartRecording());
         permissionButton_.Visibility(!active && permissionMissing ? Visibility::Visible : Visibility::Collapsed);
-        custodyStatus_.Text(capture_->custodySummary());
-        recordingStrip_.Visibility(active ? Visibility::Visible : Visibility::Collapsed);
+        const auto custodySummary = capture_->custodySummary();
+        custodyStatus_.Text(custodySummary);
         if (active && !recordingIndicatorAvailable() && !ensureRecordingIndicator()) {
             // A failed background surface must not hide the remaining native
             // Stop. Do not stop capture or activate the meeting's foreground.
@@ -3832,7 +4051,6 @@ private:
             lastTrayAvailabilityCheck_ = now;
             refreshTrayAvailability();
         }
-        pauseButton_.Visibility(active ? Visibility::Visible : Visibility::Collapsed);
         stopButton_.Visibility(active ? Visibility::Visible : Visibility::Collapsed);
         if (meters_) {
             meters_.Visibility(active ? Visibility::Visible : Visibility::Collapsed);
@@ -3845,18 +4063,17 @@ private:
                 updateMeter(systemRenderMeter_, systemRenderMeterFill_, 0.0F);
             }
         }
-        const bool pendingPrivacy = capture_->privacyPending();
-        const wchar_t* pauseLabel = pendingPrivacy ? L"Подождите…" :
-            snapshot.state == graf::windows::SessionState::paused ? L"Включить микрофон" : L"Выключить микрофон";
-        if (active) pauseButton_.Content(box_value(pauseLabel));
-        pauseButton_.IsEnabled(!pendingPrivacy && (snapshot.state == graf::windows::SessionState::recording || paused));
-        setAccessible(pauseButton_, pauseLabel);
-        if (compactRecordButton_) compactRecordButton_.IsEnabled(canStartRecording());
-        if (compactRecordButton_) compactRecordButton_.Visibility(active ? Visibility::Collapsed : Visibility::Visible);
-        if (compactAttentionButton_) {
-            compactAttentionButton_.Visibility(hasInspectorAttention() ? Visibility::Visible : Visibility::Collapsed);
+        updateProblemBannerVisibility();
+        if (!lastSettingsRefreshInitialized_ || lastSettingsRefreshActive_ != active ||
+            lastSettingsRefreshStorageWarning_ != storageWarning ||
+            lastSettingsRefreshCustodySummary_ != custodySummary) {
+            const bool wasInitialized = lastSettingsRefreshInitialized_;
+            lastSettingsRefreshInitialized_ = true;
+            lastSettingsRefreshActive_ = active;
+            lastSettingsRefreshStorageWarning_ = storageWarning;
+            lastSettingsRefreshCustodySummary_ = custodySummary;
+            if (wasInitialized && cabinet_) cabinet_->webView().refreshNativeSettings();
         }
-        updateInspectorVisibility();
     }
 
     static void updateMeter(Grid const& track, Border const& fill, float level) {
@@ -3865,7 +4082,7 @@ private:
         fill.Width(track.ActualWidth() * bounded);
     }
 
-    void updateMicrophoneChoices() {
+    void updateMicrophoneChoices(bool notifyWeb = true) {
         std::string key = capture_->selectedMicrophone();
         for (const auto& input : capture_->microphones()) key += "\n" + input.stableId + "\n" + input.friendlyName;
         if (key == microphoneChoicesKey_ && microphonePicker_.Items().Size() != 0) return;
@@ -3890,6 +4107,7 @@ private:
         microphonePicker_.SelectedIndex(selected);
         microphoneChoicesKey_ = std::move(key);
         updatingMicrophonePicker_ = false;
+        if (notifyWeb && cabinet_) cabinet_->webView().refreshNativeSettings();
     }
 
     Window window_{nullptr};
@@ -3901,7 +4119,17 @@ private:
     Grid titleBar_{nullptr};
     Border titleBarDrag_{nullptr};
     ColumnDefinition titleBarRightInset_{nullptr};
-    RowDefinition recordingStripRow_{nullptr};
+    Border problemBanner_{nullptr};
+    Button problemBannerDismissButton_{nullptr};
+    Button problemAttentionButton_{nullptr};
+    StackPanel idleRecordingControls_{nullptr};
+    Button recordingOptionsButton_{nullptr};
+    Border recordingCapsule_{nullptr};
+    Button recordingCapsuleStatusButton_{nullptr};
+    Border recordingStatusDot_{nullptr};
+    TextBlock recordingStripText_{nullptr};
+    Flyout recordingFlyout_{nullptr};
+    StackPanel recordingFlyoutContent_{nullptr};
     Grid content_{nullptr};
     Grid meetingsSurface_{nullptr};
     WebView2 webView_{nullptr};
@@ -3911,18 +4139,6 @@ private:
     Button zoomResetButton_{nullptr};
     Button zoomInButton_{nullptr};
     graf::windows::WorkspaceZoomStore zoomStore_;
-    Border expandedInspector_{nullptr};
-    Border compactInspector_{nullptr};
-    ColumnDefinition inspectorColumn_{nullptr};
-    Button inspectorToggle_{nullptr};
-    Button expandedInspectorToggle_{nullptr};
-    SymbolIcon compactStatus_{nullptr};
-    Button compactRecordButton_{nullptr};
-    Button compactAttentionButton_{nullptr};
-    Border recordingStrip_{nullptr};
-    TextBlock recordingStripText_{nullptr};
-    Button recordingStripPause_{nullptr};
-    Button recordingStripStop_{nullptr};
     TextBlock custodyStatus_{nullptr};
     ContentControl selectedRecordingPanel_{nullptr};
     TextBlock selectedRecordingStatus_{nullptr};
@@ -3967,9 +4183,15 @@ private:
     HWND mainWindowHandle_ = nullptr;
     std::shared_ptr<std::atomic_bool> permissionDialogOpen_ = std::make_shared<std::atomic_bool>(false);
     std::shared_ptr<std::atomic_bool> quitDialogOpen_ = std::make_shared<std::atomic_bool>(false);
-    bool inspectorExpanded_ = false;
-    bool attentionExpansionDismissed_ = false;
+    bool problemBannerDismissed_ = false;
     bool storageWarningAttention_ = false;
+    bool lastPauseVisualInitialized_ = false;
+    bool lastPauseVisualPaused_ = false;
+    bool lastPauseVisualPending_ = false;
+    bool lastSettingsRefreshInitialized_ = false;
+    bool lastSettingsRefreshActive_ = false;
+    std::wstring lastSettingsRefreshStorageWarning_;
+    std::wstring lastSettingsRefreshCustodySummary_;
     Border localFallback_{nullptr};
     bool webViewAttached_ = false;
     TextBlock captureStatus_{nullptr};

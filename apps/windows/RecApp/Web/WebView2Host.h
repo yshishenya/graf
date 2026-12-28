@@ -134,6 +134,8 @@ public:
         std::string targetId;
         // `set` and `setAll` carry the rule; empty for `read`.
         std::string rule;
+        // `setMicrophone` carries the device stable ID, or empty for Windows default.
+        std::string microphoneId;
         std::optional<NativeSettingsBridge::NotificationRequest> notification = std::nullopt;
     };
     // Answers one request with the JSON body the page validates. An empty answer

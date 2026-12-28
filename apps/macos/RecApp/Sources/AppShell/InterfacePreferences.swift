@@ -2,9 +2,8 @@ import AppKit
 import Foundation
 
 public final class InterfacePreferencesStore {
-    public static let minimumWindowSize = NSSize(width: 1040, height: 680)
+    public static let minimumWindowSize = NSSize(width: 860, height: 620)
     public static let windowFrameKey = "pro.2brain.graf.windowFrame"
-    public static let inspectorExpandedKey = "pro.2brain.graf.inspectorExpanded"
     public static let selectedMicrophoneKey = "pro.2brain.graf.selectedMicrophoneDeviceID"
 
     private let defaults: UserDefaults
@@ -46,14 +45,6 @@ public final class InterfacePreferencesStore {
         result.origin.x = min(max(frame.origin.x, visibleFrame.minX), visibleFrame.maxX - result.width)
         result.origin.y = min(max(frame.origin.y, visibleFrame.minY), visibleFrame.maxY - result.height)
         return result
-    }
-
-    public var inspectorExpanded: Bool {
-        defaults.bool(forKey: Self.inspectorExpandedKey)
-    }
-
-    public func saveInspectorExpanded(_ value: Bool) {
-        defaults.set(value, forKey: Self.inspectorExpandedKey)
     }
 
     public var selectedMicrophoneDeviceID: String? {

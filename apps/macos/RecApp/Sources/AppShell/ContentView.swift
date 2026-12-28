@@ -46,19 +46,11 @@ struct ContentView: View {
     @ObservedObject private var userTimeContext = DesktopUserTimeContext.shared
     @State private var localRecordingRows: [EmbeddedCabinetLocalRecordingRow] = []
     @State private var localCacheEvictionScheduler: LocalCacheEvictionScheduler?
-    @State private var desktopCalendarReminderService = DesktopCalendarReminderService()
-    @State private var desktopCalendarPrompt: DesktopCalendarPrompt?
-    @State private var desktopCalendarJoinInProgress = false
-    @State private var desktopCalendarPendingPromptID: String?
-    @State private var desktopCalendarPendingGeneration: UInt64?
-    @State private var desktopCalendarPendingSince: Date?
-    @State private var desktopCalendarJoinFailedID: String?
-    @State private var desktopCalendarJoinFailedAt: Date?
-    @State private var desktopCalendarJoinFailedGeneration: UInt64?
-    @State private var desktopCalendarRefreshInProgress = false
+    @State private var cachedLocalCacheStatus: LocalCacheStatusPresentation?
     @State private var activeCalendarContextEventId: String?
     @State private var activeCalendarMatchAttemptId: String?
     @State private var activeCalendarMatchLocalRecordingId: String?
+    @StateObject private var cabinetNavigationController = EmbeddedCabinetNavigationController()
     @State private var meetingDetectionSettingsStore = MeetingDetectionSettingsStore()
     @State private var meetingDetectionSettings = MeetingDetectionSettings()
     @State private var openingSettings: String?
@@ -127,27 +119,28 @@ struct ContentView: View {
         self.workspaceZoom = workspaceZoom
     }
 
-    private var cabinetSettingsVisible: Bool {
-        guard let configuration = desktopCabinetConfiguration, let url = selectedCabinetRoute else { return false }
-        let route = DesktopCabinetRoutePolicy(baseURL: configuration.baseURL).decision(for: url)
-        return route.decision == .allow && [.settings, .calendarSettings, .meetingDetectionSettings, .billing].contains(route.route.kind)
-    }
-
     private var meetingsShell: some View {
         DesktopMeetingShellView(
             session: captureSession,
             uploadQueueItems: uploadQueueItems,
             cabinetConfigured: desktopCabinetConfiguration != nil,
             cabinetState: desktopCabinetState,
-            isSettingsSurface: cabinetSettingsVisible,
-            startRecordingAvailable: CaptureControlView.shouldShowDirectRecordButton(
-                for: captureSession,
-                calendarPrompt: desktopCalendarPrompt
-            ) && !recordingStartInProgress && !recordingStopInProgress,
+            navigationController: cabinetNavigationController,
+            blockedReason: recordingBlocker,
+            localRecordingStatus: localRecordingPresentation,
+            muteTruthWarning: meetingMuteTruthWarningText,
+            storageWarning: storageWarning,
+            recordingMicrophoneSelection: recordingMicrophoneSelection,
+            recordingMicrophoneInputs: recordingMicrophoneInputs,
+            selectedRecordingMicrophoneDeviceId: selectedRecordingMicrophoneDeviceId,
+            meetingDetectionStatus: meetingDetectionStatus,
+            readinessStatus: effectivePermissionOnboardingStatus,
+            metersModel: recordingMetersModel,
+            startRecordingAvailable: CaptureControlView.shouldShowRecordButton(for: captureSession)
+                && !recordingStartInProgress
+                && !recordingStopInProgress
+                && !(permissionOperationInProgress && effectivePermissionOnboardingStatus.isReady),
             recordingTransitionInProgress: recordingStartInProgress || recordingStopInProgress,
-            hasActionableCaptureProblem: CaptureControlView.hasActionableProblem(
-                blockedReason: recordingBlocker
-            ) || !effectivePermissionOnboardingStatus.isReady || desktopCalendarPrompt?.kind == .record,
             showsAppUpdateBadge: appUpdateController.presentation.showsSidebarBadge,
             onStartRecording: {
                 Task { await startManualRecording() }
@@ -161,8 +154,14 @@ struct ContentView: View {
             onResumeRecording: {
                 Task { await resumeManualRecording() }
             },
-            onOpenSettings: {
-                (NSApp.delegate as? AppLifecycleDelegate)?.openSettings(nil)
+            onSelectRecordingMicrophone: { inputDeviceId in
+                selectRecordingMicrophone(inputDeviceId)
+            },
+            onOpenMeetingDetectionSettings: {
+                (NSApp.delegate as? AppLifecycleDelegate)?.openLocalRecordingSettings()
+            },
+            onPermissionRecovery: {
+                presentPermissionSetup()
             },
             onCheckForUpdates: {
                 (NSApp.delegate as? AppLifecycleDelegate)?.checkForUpdates(nil)
@@ -178,72 +177,14 @@ struct ContentView: View {
             },
             onProbeLocalCacheCleanupAvailability: { items in
                 await probeLocalCacheCleanupAvailability(items: items)
-            },
-            initialInspectorExpanded: interfacePreferences.inspectorExpanded,
-            onInspectorExpandedChange: { value in
-                interfacePreferences.saveInspectorExpanded(value)
             }
         ) {
-            CaptureControlView(
-                session: captureSession,
-                blockedReason: recordingBlocker,
-                localRecordingStatus: localRecordingPresentation,
-                muteTruthWarning: meetingMuteTruthWarningText,
-                storageWarning: storageWarning,
-                recordingMicrophoneSelection: recordingMicrophoneSelection,
-                recordingMicrophoneInputs: recordingMicrophoneInputs,
-                selectedRecordingMicrophoneDeviceId: selectedRecordingMicrophoneDeviceId,
-                calendarPrompt: desktopCalendarPrompt,
-                meetingDetectionStatus: meetingDetectionStatus,
-                readinessStatus: effectivePermissionOnboardingStatus,
-                metersModel: recordingMetersModel,
-                recordDisabled: recordingStartInProgress || recordingStopInProgress || (permissionOperationInProgress && effectivePermissionOnboardingStatus.isReady),
-                stopDisabled: recordingStartInProgress || recordingStopInProgress,
-                pauseDisabled: recordingStartInProgress || recordingStopInProgress,
-                onRecord: {
-                    Task { await startManualRecording() }
-                },
-                onStop: {
-                    Task { await stopManualRecording() }
-                },
-                onPause: {
-                    Task { await pauseManualRecording() }
-                },
-                onResume: {
-                    Task { await resumeManualRecording() }
-                },
-                onSelectRecordingMicrophone: { inputDeviceId in
-                    selectedRecordingMicrophoneDeviceId = inputDeviceId
-                    interfacePreferences.saveSelectedMicrophoneDeviceID(inputDeviceId)
-                    let selection = microphoneCaptureService.resolveRecordingMicrophoneSelection(
-                        selectedInputDeviceId: inputDeviceId
-                    )
-                    recordingMicrophoneSelection = selection
-                    if !selection.isAccepted, selection.rejectionReason == .deviceUnavailable {
-                        interfacePreferences.saveSelectedMicrophoneDeviceID(nil)
-                    }
-                },
-                onCalendarPromptPrimary: { prompt in
-                    handleCalendarPromptPrimary(prompt)
-                },
-                onCalendarPromptDismiss: { prompt in
-                    dismissCalendarPrompt(prompt)
-                },
-                onMeetingDetectionSettings: {
-                    (NSApp.delegate as? AppLifecycleDelegate)?.openLocalRecordingSettings()
-                },
-                onPermissionRecovery: {
-                    presentPermissionSetup()
-                }
-            )
-            .accessibilitySortPriority(2)
-            .accessibilityIdentifier(DesktopCabinetAccessibilityIdentifier.captureRegion)
-        } meetingsWorkspace: {
             DesktopCabinetWorkspaceView(
                 configuration: desktopCabinetConfiguration,
                 initialRoute: selectedCabinetRoute,
                 currentRoute: $selectedCabinetRoute,
                 cabinetState: $desktopCabinetState,
+                navigationController: cabinetNavigationController,
                 reloadToken: cabinetReloadToken,
                 workspaceZoom: workspaceZoom,
                 navigationEventLogger: { event, detail in
@@ -255,6 +196,18 @@ struct ContentView: View {
                 },
                 onOpenMeetingDetectionSettings: {
                     (NSApp.delegate as? AppLifecycleDelegate)?.openLocalRecordingSettings()
+                },
+                recordingMicrophoneSettingsProvider: {
+                    recordingMicrophoneSettingsSnapshot()
+                },
+                onSelectRecordingMicrophone: { inputDeviceId in
+                    selectRecordingMicrophone(inputDeviceId, notifyWeb: false)
+                },
+                recordingLocalCacheSettingsProvider: {
+                    recordingLocalCacheSettingsSnapshot()
+                },
+                onOpenLocalCache: {
+                    NotificationCenter.default.post(name: .twoBrainRecOpenLocalCacheFromTray, object: nil)
                 },
                 localRecordingRows: localRecordingRows,
                 deletionOperations: recordingDeletionOperations,
@@ -350,7 +303,6 @@ struct ContentView: View {
             Task { await refreshPermissionOnboardingWithFunctionalProbe(reason: "app_became_active") }
             Task { await synchronizeRecordingDeletions() }
             refreshUploadQueueAndProcess(reason: "app_became_active")
-            Task { await refreshCalendarReminder(reason: "app_became_active") }
             Task { await refreshMeetingDetectionRegistry(reason: "app_became_active") }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in
@@ -365,7 +317,6 @@ struct ContentView: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             Task { await synchronizeRecordingDeletions() }
             refreshUploadQueueAndProcess(reason: "system_wake")
-            Task { await refreshCalendarReminder(reason: "system_wake") }
             Task { await refreshMeetingDetectionRegistry(reason: "system_wake") }
             Task { await uploadMeetingDetectionTelemetry(reason: "system_wake") }
             restartMeetingDetectionObservation(reason: "system_wake")
@@ -377,7 +328,6 @@ struct ContentView: View {
     private var backgroundLifecycleView: some View {
         appearanceLifecycleView
         .task { await synchronizeRecordingDeletionsLoop() }
-        .task { await refreshCalendarReminderLoop() }
         .task { await refreshMeetingDetectionRegistryLoop() }
         .task { await runLocalCacheEviction(trigger: .launch) }
         .task(id: meetingDetectionRegistryRequiresRemoteRefresh) {
@@ -407,7 +357,6 @@ struct ContentView: View {
             recordingDeletionOperations = []
             Task { await synchronizeRecordingDeletions() }
             refreshUploadQueueAndProcess(reason: "desktop_auth_session_changed")
-            Task { await refreshCalendarReminder(reason: "desktop_auth_session_changed") }
             Task { await refreshMeetingDetectionRegistry(reason: "desktop_auth_session_changed") }
         }
         .onChange(of: desktopCabinetState) { _, state in
@@ -417,13 +366,6 @@ struct ContentView: View {
                 (NSApp.delegate as? AppLifecycleDelegate)?.closeSettingsFallback()
             } else {
                 (NSApp.delegate as? AppLifecycleDelegate)?.presentSettingsFallback(section: section)
-            }
-        }
-        .onReceive(DesktopNotificationPresenter.shared.$preferences.dropFirst()) { prefs in
-            if !prefs.reminders || prefs.quiet {
-                desktopCalendarPrompt = nil
-            } else if desktopCalendarPrompt != nil {
-                Task { await refreshCalendarReminder(reason: "notification_preferences_changed") }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .twoBrainRecOpenSettings)) { event in
@@ -466,6 +408,10 @@ struct ContentView: View {
         }
         .onChange(of: trayRecordingState, initial: true) { _, state in
             (NSApp.delegate as? AppLifecycleDelegate)?.updateTrayRecordingState(state)
+            NotificationCenter.default.post(name: .twoBrainRecRecordingSettingsDidChange, object: nil)
+        }
+        .onChange(of: storageWarning) { _, _ in
+            NotificationCenter.default.post(name: .twoBrainRecRecordingSettingsDidChange, object: nil)
         }
         .onChange(of: uploadQueueItems) { _, items in
             refreshLocalRecordingRows(for: items)
@@ -544,6 +490,72 @@ struct ContentView: View {
     }
 
     @MainActor
+    private func selectRecordingMicrophone(_ inputDeviceId: String?, notifyWeb: Bool = true) {
+        selectedRecordingMicrophoneDeviceId = inputDeviceId
+        interfacePreferences.saveSelectedMicrophoneDeviceID(inputDeviceId)
+        let selection = microphoneCaptureService.resolveRecordingMicrophoneSelection(
+            selectedInputDeviceId: inputDeviceId
+        )
+        recordingMicrophoneSelection = selection
+        if !selection.isAccepted, selection.rejectionReason == .deviceUnavailable {
+            interfacePreferences.saveSelectedMicrophoneDeviceID(nil)
+        }
+        if notifyWeb {
+            NotificationCenter.default.post(name: .twoBrainRecRecordingSettingsDidChange, object: nil)
+        }
+    }
+
+    @MainActor
+    private func recordingMicrophoneSettingsSnapshot() -> EmbeddedCabinetMicrophoneSettingsSnapshot {
+        let inputs = recordingMicrophoneInputs.map {
+            EmbeddedCabinetMicrophoneInputSnapshot(id: $0.id, name: $0.displayName)
+        }
+        let status = CaptureControlView.recordingMicrophoneStatus(for: recordingMicrophoneSelection)
+            ?? "Используется при ручной и автоматической записи."
+        var noteParts: [String] = []
+        if isRecordingOrTransitioning {
+            noteParts.append("Новый выбор применится со следующей записи.")
+        }
+        if let recovery = CaptureControlView.recordingMicrophoneRecoveryCopy(for: recordingMicrophoneSelection) {
+            noteParts.append(recovery)
+        }
+        return EmbeddedCabinetMicrophoneSettingsSnapshot(
+            selectedID: selectedRecordingMicrophoneDeviceId ?? "",
+            defaultLabel: "По умолчанию macOS",
+            inputs: inputs,
+            status: status,
+            note: noteParts.isEmpty ? nil : noteParts.joined(separator: " "),
+            disabled: false
+        )
+    }
+
+    @MainActor
+    private func recordingLocalCacheSettingsSnapshot() -> EmbeddedCabinetLocalCacheSettingsSnapshot {
+        let summary: String
+        if let cached = cachedLocalCacheStatus {
+            summary = LocalCacheCleanupCopy.statusLine(
+                used: LocalCacheByteFormat.string(from: cached.usedBytes),
+                budget: LocalCacheByteFormat.string(from: cached.budgetBytes)
+            )
+        } else {
+            summary = "Временные аудиокопии хранятся локально до подтверждения сервером."
+        }
+        var freeSpace: String?
+        let homeURL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        if let values = try? homeURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
+           let bytes = values.volumeAvailableCapacityForImportantUsage,
+           bytes > 0 {
+            freeSpace = "Свободно на Mac: \(LocalCacheByteFormat.string(from: bytes))"
+        }
+        return EmbeddedCabinetLocalCacheSettingsSnapshot(
+            summary: summary,
+            freeSpace: freeSpace,
+            warning: storageWarning,
+            canOpenManager: true
+        )
+    }
+
+    @MainActor
     private func refreshRecordingMicrophoneInputs() async {
         microphoneInputsGeneration += 1
         let generation = microphoneInputsGeneration
@@ -553,6 +565,7 @@ struct ContentView: View {
         }.value
         guard generation == microphoneInputsGeneration else { return }
         recordingMicrophoneInputs = inputs
+        NotificationCenter.default.post(name: .twoBrainRecRecordingSettingsDidChange, object: nil)
     }
 
     @MainActor
@@ -615,13 +628,6 @@ struct ContentView: View {
         }
     }
 
-    private func refreshCalendarReminderLoop() async {
-        while !Task.isCancelled {
-            if appIsActive { await refreshCalendarReminder(reason: "calendar_poll") }
-            try? await Task.sleep(for: .seconds(30))
-        }
-    }
-
     private func refreshMeetingDetectionRegistryLoop() async {
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(3600))
@@ -656,15 +662,6 @@ struct ContentView: View {
     private func applyAccountSwitchReset() {
         selectedCabinetRoute = desktopCabinetConfiguration?.meetingsURL()
         desktopCabinetState = desktopCabinetConfiguration == nil ? .notConfigured : .loading
-        desktopCalendarPrompt = nil
-        desktopCalendarReminderService = DesktopCalendarReminderService()
-        desktopCalendarJoinInProgress = false
-        desktopCalendarPendingPromptID = nil
-        desktopCalendarPendingGeneration = nil
-        desktopCalendarPendingSince = nil
-        desktopCalendarJoinFailedID = nil
-        desktopCalendarJoinFailedAt = nil
-        desktopCalendarJoinFailedGeneration = nil
         activeCalendarContextEventId = nil
         activeCalendarMatchAttemptId = nil
         activeCalendarMatchLocalRecordingId = nil
@@ -951,137 +948,7 @@ struct ContentView: View {
         appDelegate.requestRelaunch()
     }
 
-    @MainActor
-    private func refreshCalendarReminder(reason: String) async {
-        guard !desktopCalendarRefreshInProgress else { return }
-        guard let client = DesktopUploadClient.configuredFromEnvironment() else {
-            desktopCalendarPrompt = nil
-            return
-        }
-
-        desktopCalendarRefreshInProgress = true
-        let generation = DesktopCabinetSessionBridge.generation
-        defer { desktopCalendarRefreshInProgress = false }
-
-        do {
-            let response = try await client.listDesktopCalendarUpcoming()
-            guard DesktopCabinetSessionBridge.isCurrentSession(generation) else { return }
-            let notificationPreferences = DesktopNotificationPresenter.shared.preferences
-            guard notificationPreferences.reminders && !notificationPreferences.quiet else {
-                desktopCalendarPrompt = nil
-                return
-            }
-            desktopCalendarPrompt = desktopCalendarReminderService.activePrompt(
-                from: response.events,
-                now: Date(),
-                isRecordingActive: calendarPromptRecordingIsActive,
-                showTitles: notificationPreferences.showTitles
-            )
-            if let prompt = desktopCalendarPrompt, prompt.id == desktopCalendarPendingPromptID,
-               desktopCalendarPendingGeneration == generation {
-                desktopCalendarPrompt = DesktopCalendarReminderService.pendingJoinPrompt(prompt)
-            } else if let prompt = desktopCalendarPrompt, prompt.id == desktopCalendarJoinFailedID,
-               desktopCalendarJoinFailedGeneration == generation {
-                showCalendarJoinFailure(prompt, renewRetryWindow: false)
-            }
-        } catch {
-            let keepRetry = DesktopCalendarReminderService.shouldRetainFailedJoin(
-                prompt: desktopCalendarPrompt, failedPromptID: desktopCalendarJoinFailedID,
-                failedAt: desktopCalendarJoinFailedAt,
-                isCurrentSession: DesktopCabinetSessionBridge.isCurrentSession(generation)
-                    && desktopCalendarJoinFailedGeneration == generation,
-                error: error)
-            let keepPending = DesktopCalendarReminderService.shouldRetainFailedJoin(
-                prompt: desktopCalendarPrompt, failedPromptID: desktopCalendarPendingPromptID,
-                failedAt: desktopCalendarPendingSince,
-                isCurrentSession: DesktopCabinetSessionBridge.isCurrentSession(generation)
-                    && desktopCalendarPendingGeneration == generation, error: error)
-            if !keepRetry && !keepPending { desktopCalendarPrompt = nil }
-            AppLog.writeRaw(
-                event: "calendar.prompt_unavailable",
-                detail: "reason=\(reason) error=calendar_unavailable"
-            )
-        }
-    }
-
-    @MainActor
-    private func handleCalendarPromptPrimary(_ prompt: DesktopCalendarPrompt) {
-        guard !desktopCalendarJoinInProgress else { return }
-        desktopCalendarJoinInProgress = true
-        let generation = DesktopCabinetSessionBridge.generation
-        let displayedPrompt = desktopCalendarPrompt
-        if prompt.kind == .join, let displayedPrompt {
-            desktopCalendarPendingPromptID = prompt.id
-            desktopCalendarPendingGeneration = generation
-            desktopCalendarPendingSince = Date()
-            desktopCalendarPrompt = DesktopCalendarReminderService.pendingJoinPrompt(displayedPrompt)
-        }
-        let isCurrent = {
-            DesktopCabinetSessionBridge.isCurrentSession(generation)
-                && desktopCalendarPrompt?.id == displayedPrompt?.id
-                && desktopCalendarPrompt?.eventId == displayedPrompt?.eventId
-                && desktopCalendarPrompt != nil
-        }
-        let actions = DesktopCalendarPromptActions(
-            openURL: { _ in
-                guard isCurrent(), let eventID = prompt.eventId else { return false }
-                return await CalendarMeetingOpener.openEvent(eventID, isCurrent: isCurrent)
-            },
-            startRecording: { decisionIntent, eventId in
-                Task {
-                    await startManualRecording(
-                        calendarContextEventId: eventId,
-                        calendarMatchDecisionIntent: decisionIntent
-                    )
-                }
-            },
-            dismiss: { dismissed in
-                guard isCurrent() else { return }
-                dismissCalendarPrompt(dismissed)
-            }
-        )
-        Task {
-            defer {
-                if !isCurrent(), desktopCalendarPrompt?.id == displayedPrompt?.id,
-                   desktopCalendarPrompt?.primaryActionTitle == "Открываем…" {
-                    desktopCalendarPrompt = nil
-                }
-                desktopCalendarJoinInProgress = false
-                desktopCalendarPendingPromptID = nil
-                desktopCalendarPendingGeneration = nil
-                desktopCalendarPendingSince = nil
-            }
-            if !(await actions.performPrimaryAction(for: prompt)), isCurrent() {
-                showCalendarJoinFailure(prompt)
-            }
-        }
-    }
-
-    @MainActor
-    private func showCalendarJoinFailure(_ prompt: DesktopCalendarPrompt, renewRetryWindow: Bool = true) {
-        guard desktopCalendarPrompt?.id == prompt.id else { return }
-        if renewRetryWindow {
-            desktopCalendarJoinFailedAt = Date()
-        }
-        desktopCalendarJoinFailedID = prompt.id
-        desktopCalendarJoinFailedGeneration = DesktopCabinetSessionBridge.generation
-        desktopCalendarPrompt?.message = "Не удалось открыть встречу. Проверьте подключение и повторите попытку. Если событие изменилось, обновите календарь."
-        desktopCalendarPrompt?.primaryActionTitle = "Повторить подключение"
-        desktopCalendarPrompt?.accessibilityLabel = "Не удалось открыть встречу. Повторить подключение."
-    }
-
-    @MainActor
-    private func dismissCalendarPrompt(_ prompt: DesktopCalendarPrompt) {
-        desktopCalendarJoinFailedID = nil
-        desktopCalendarJoinFailedAt = nil
-        desktopCalendarJoinFailedGeneration = nil
-        desktopCalendarReminderService.dismiss(prompt)
-        if desktopCalendarPrompt?.id == prompt.id {
-            desktopCalendarPrompt = nil
-        }
-    }
-
-    private var calendarPromptRecordingIsActive: Bool {
+    private var isRecordingOrTransitioning: Bool {
         localRecordingActive ||
             recordingStartInProgress ||
             recordingStopInProgress ||
@@ -1469,7 +1336,7 @@ struct ContentView: View {
                       !didHandleRecordingTrigger,
                       meetingDetectionPrompt == nil,
                       !meetingDetectionTriggerInProgress,
-                      !calendarPromptRecordingIsActive
+                      !isRecordingOrTransitioning
                 else {
                     recordMeetingDetectionConsumerOutcome(
                         bundleID: bundleID,
@@ -1506,7 +1373,7 @@ struct ContentView: View {
                       !didHandleRecordingTrigger,
                       meetingDetectionPrompt == nil,
                       !meetingDetectionTriggerInProgress,
-                      !calendarPromptRecordingIsActive
+                      !isRecordingOrTransitioning
                 else {
                     recordMeetingDetectionConsumerOutcome(
                         bundleID: bundleID,
@@ -1711,7 +1578,7 @@ struct ContentView: View {
             permissions: permissionGate.snapshot
         )
         return MeetingDetectionCapturePrerequisites(
-            recordingAlreadyActive: calendarPromptRecordingIsActive,
+            recordingAlreadyActive: isRecordingOrTransitioning,
             visibleRecordingStateAvailable: prerequisite.indicatorAvailable,
             oneActionStopAvailable: meetingDetectionOneActionStopAvailable,
             captureRouteReady: DesktopNotificationPresenter.shared.isPresentationAvailable && !permissionSetupBlocksRecording && !recordingStartInProgress && !recordingStopInProgress,
@@ -1881,7 +1748,10 @@ struct ContentView: View {
 
     @MainActor
     private func localCacheStatus() async -> LocalCacheStatusPresentation? {
-        await localCacheScheduler().status()
+        let status = await localCacheScheduler().status()
+        cachedLocalCacheStatus = status
+        NotificationCenter.default.post(name: .twoBrainRecRecordingSettingsDidChange, object: nil)
+        return status
     }
 
     @MainActor

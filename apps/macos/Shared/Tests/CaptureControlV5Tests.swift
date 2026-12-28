@@ -268,43 +268,6 @@ final class CaptureControlTests: XCTestCase {
             localRecordingStatus: nil
         ).title, "Нужно разрешение")
         XCTAssertTrue(CaptureControlView.hasActionableProblem(blockedReason: permissionBlocker))
-        XCTAssertFalse(CaptureControlView.shouldShowIdleStatus(
-            blockedReason: permissionBlocker,
-            localRecordingStatus: nil,
-            calendarPrompt: nil
-        ))
-        XCTAssertFalse(CaptureControlView.shouldShowIdleStatus(
-            blockedReason: nil,
-            localRecordingStatus: .from(.saved),
-            calendarPrompt: nil
-        ))
-        XCTAssertTrue(CaptureControlView.shouldShowIdleStatus(
-            blockedReason: nil,
-            localRecordingStatus: nil,
-            calendarPrompt: nil
-        ))
-        let recordPrompt = DesktopCalendarPrompt(
-            id: "record-prompt",
-            kind: .record,
-            eventId: "event",
-            title: "Встреча обнаружена",
-            message: "Начать запись?",
-            primaryActionTitle: "Начать запись",
-            accessibilityLabel: "Обнаружена встреча"
-        )
-        XCTAssertFalse(CaptureControlView.shouldShowIdleStatus(
-            blockedReason: nil,
-            localRecordingStatus: nil,
-            calendarPrompt: recordPrompt
-        ))
-        XCTAssertFalse(CaptureControlView.shouldShowDirectRecordButton(
-            for: nil,
-            calendarPrompt: recordPrompt
-        ))
-        XCTAssertTrue(CaptureControlView.shouldShowDirectRecordButton(
-            for: nil,
-            calendarPrompt: nil
-        ))
         let activeSession = makePresentationSession(
             state: .active,
             indicator: .active,
@@ -446,33 +409,26 @@ final class CaptureControlTests: XCTestCase {
                 .appendingPathComponent("apps/macos/RecApp/Sources/Capture/CaptureControlViewCore.swift"),
             encoding: .utf8
         )
-        XCTAssertTrue(source.contains("if Self.shouldShowMeters(for: recordingLevels)"))
+        XCTAssertTrue(source.contains("if CaptureControlView.shouldShowMeters(for: meters.levels)"))
     }
 
     func testOrdinaryCaptureSurfaceDoesNotRenderDebugOrReportInputs() throws {
         let source = try String(
             contentsOf: repositoryRootForCaptureTests()
-                .appendingPathComponent("apps/macos/RecApp/Sources/Capture/CaptureControlViewCore.swift"),
+                .appendingPathComponent("apps/macos/RecApp/Sources/Cabinet/DesktopMeetingShellView.swift"),
             encoding: .utf8
         )
-        let bodyStart = try XCTUnwrap(source.range(of: "public var body: some View"))
-        let helpersStart = try XCTUnwrap(source.range(of: "public static func shouldShowRecordButton"))
-        let ordinaryBody = source[bodyStart.lowerBound..<helpersStart.lowerBound]
 
         for forbidden in [
             "meetingDetectionHealth",
             "localRecordingLocation",
-            "UploadQueueStatusView"
+            "UploadQueueStatusView",
+            "CalendarPromptView",
+            "compactInspector",
+            "InspectorDisclosureButton"
         ] {
-            XCTAssertFalse(ordinaryBody.contains(forbidden), forbidden)
+            XCTAssertFalse(source.contains(forbidden), forbidden)
         }
-        XCTAssertFalse(ordinaryBody.contains("HStack(alignment: .top, spacing: 18)"))
-        XCTAssertTrue(
-            ordinaryBody.contains(
-                ".frame(maxWidth: .infinity, minHeight: DesktopMeetingShellChrome.controlHeight)"
-            )
-        )
-        XCTAssertFalse(ordinaryBody.contains("Spacer(minLength: 0)"))
     }
 
     func testMeetingDetectionControlsExposeStatusAndSettingsAccessibility() throws {
@@ -512,10 +468,6 @@ final class CaptureControlTests: XCTestCase {
         XCTAssertTrue(settingsSource.contains("twoBrainRecMeetingTargetRegistryDidChange"))
         XCTAssertFalse(settingsSource.contains("meetingDetectionRecordingToggle"))
 
-        let controlsSource = try String(
-            contentsOf: root.appendingPathComponent("apps/macos/RecApp/Sources/Capture/CaptureControlViewCore.swift"),
-            encoding: .utf8
-        )
         let shellSource = try String(
             contentsOf: root.appendingPathComponent("apps/macos/RecApp/Sources/Cabinet/DesktopMeetingShellView.swift"),
             encoding: .utf8
@@ -524,14 +476,11 @@ final class CaptureControlTests: XCTestCase {
             contentsOf: root.appendingPathComponent("apps/macos/RecApp/Sources/AppShell/ContentView.swift"),
             encoding: .utf8
         )
-        XCTAssertTrue(controlsSource.contains("onMeetingDetectionSettings"))
-        XCTAssertTrue(controlsSource.contains("Image(systemName: \"gearshape\")"))
-        XCTAssertTrue(controlsSource.contains(".frame(width: 40, height: 40)"))
-        XCTAssertTrue(controlsSource.contains("meetingDetectionSettingsButton"))
-        XCTAssertTrue(shellSource.contains("settingsRailLabel = \"Настройки\""))
+        XCTAssertTrue(shellSource.contains("onOpenMeetingDetectionSettings"))
+        XCTAssertTrue(shellSource.contains("meetingDetectionSettingsButton"))
         XCTAssertFalse(shellSource.contains("desktop-meeting-shell-settings-button"))
-        XCTAssertTrue(shellSource.contains("desktop-meeting-shell-expanded-settings-button"))
-        XCTAssertTrue(appSource.contains("(NSApp.delegate as? AppLifecycleDelegate)?.openSettings(nil)"))
+        XCTAssertFalse(shellSource.contains("desktop-meeting-shell-expanded-settings-button"))
+        XCTAssertTrue(appSource.contains("(NSApp.delegate as? AppLifecycleDelegate)?.openLocalRecordingSettings()"))
     }
 
     func testMeetingDetectionPrerequisiteDoesNotUseStopInProgressAsIndicatorAvailability() throws {
@@ -679,23 +628,6 @@ final class CaptureControlTests: XCTestCase {
         XCTAssertFalse(source.contains("twoBrainRecStopRecordingFromTray"))
         XCTAssertFalse(source.contains("twoBrainRecMuteMicrophoneFromTray"))
         XCTAssertFalse(source.contains("twoBrainRecUnmuteMicrophoneFromTray"))
-    }
-
-    func testCalendarPromptUIWiresManualPrimaryAndDismissActions() throws {
-        let source = try String(
-            contentsOf: repositoryRootForCaptureTests()
-                .appendingPathComponent("apps/macos/RecApp/Sources/Capture/CaptureControlViewCore.swift"),
-            encoding: .utf8
-        )
-
-        XCTAssertTrue(source.contains("CalendarPromptView("))
-        XCTAssertTrue(source.contains("onCalendarPromptPrimary"))
-        XCTAssertTrue(source.contains("onCalendarPromptDismiss"))
-        XCTAssertTrue(source.contains("ForEach(prompt.choices)"))
-        XCTAssertTrue(source.contains("selectedPrompt.eventId = choice.eventId"))
-        XCTAssertTrue(source.contains("SystemAudioAccessibilityIdentifier.calendarPromptPrimaryButton"))
-        XCTAssertTrue(source.contains("SystemAudioAccessibilityIdentifier.calendarPromptDismissButton"))
-        XCTAssertFalse(source.contains("calendarPrompt") && source.contains(".task { await startManualRecording() }"))
     }
 
     func testCalendarPromptSelectionProducesResolveCommandWithEventID() throws {

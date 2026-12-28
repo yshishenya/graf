@@ -14,12 +14,14 @@ final class AppControlAccessibilityTests: XCTestCase {
         )
         XCTAssertFalse(source.contains(".focusable()"), "Informational recording groups have no keyboard action")
         XCTAssertTrue(source.contains("@AccessibilityFocusState private var focusedRecordingSessionID"))
-        XCTAssertEqual(source.components(separatedBy: ".accessibilityFocused($focusedRecordingSessionID").count - 1, 2)
+        XCTAssertTrue(source.contains(".accessibilityFocused($focusedRecordingSessionID"))
         XCTAssertTrue(source.contains("proxy.scrollTo(target, anchor: .center)"))
         XCTAssertTrue(source.contains("focusedRecordingSessionID = target"))
         XCTAssertTrue(source.contains(".task(id: controlModel.recordingNavigationRequest)"))
         XCTAssertTrue(source.contains("desktop-meeting-shell-stop-recording-button"))
         XCTAssertTrue(source.contains("desktop-meeting-shell-start-recording-button"))
+        XCTAssertTrue(source.contains("desktop-meeting-shell-recording-options-button"))
+        XCTAssertTrue(source.contains("desktop-window-titlebar"))
     }
 
     func testDesktopCabinetWorkspaceUsesProductLabelsNotImplementationLabels() {
@@ -32,98 +34,74 @@ final class AppControlAccessibilityTests: XCTestCase {
         XCTAssertFalse(DesktopCabinetWorkspaceView.workspaceAccessibilityLabel.localizedCaseInsensitiveContains("api"))
     }
 
-    func testDesktopCabinetLayoutStartsWithNativeCaptureThenMeetings() {
-        XCTAssertEqual(
-            DesktopCabinetLayoutPolicy.defaultSectionOrder,
-            [.meetings, .capture, .localAudioReadiness]
-        )
+    func testDesktopCabinetLayoutUsesTwoColumnTitlebarChromeWithoutRightInspector() {
         XCTAssertGreaterThanOrEqual(DesktopCabinetWorkspaceView.shellEmbeddedSurfaceMinHeight, 520)
-        XCTAssertEqual(DesktopMeetingShellChrome.collapsedInspectorWidth, 52)
-        XCTAssertEqual(DesktopMeetingShellChrome.expandedInspectorWidth, 308)
+        XCTAssertEqual(DesktopMeetingShellChrome.titlebarHeight, 40)
+        XCTAssertEqual(DesktopMeetingShellChrome.titlebarControlHeight, 30)
+        XCTAssertEqual(DesktopMeetingShellChrome.problemBannerHeight, 36)
         XCTAssertEqual(DesktopMeetingShellChrome.webButtonHeight, 32)
         XCTAssertEqual(DesktopMeetingShellChrome.webButtonCornerRadius, 8)
         XCTAssertEqual(DesktopMeetingShellChrome.webButtonHorizontalPadding, 12)
-        XCTAssertEqual(DesktopMeetingShellChrome.compactRailLabels, ["Статус записи", "Локальная сохранность"])
-        XCTAssertEqual(DesktopMeetingShellChrome.recordingStripHeight, 44)
-        XCTAssertGreaterThanOrEqual(
-            DesktopMeetingShellChrome.recordingStripHeight,
-            DesktopMeetingShellChrome.inspectorToggleHitSize
-        )
-        XCTAssertEqual(DesktopMeetingShellChrome.inspectorToggleHitSize, 44)
-        XCTAssertGreaterThanOrEqual(DesktopMeetingShellChrome.inspectorToggleHitSize, 40)
-        XCTAssertEqual(DesktopMeetingShellChrome.inspectorToggleCornerRadius, 12)
-        XCTAssertEqual(DesktopMeetingShellChrome.inspectorToggleTopInset, 10)
-        XCTAssertEqual(DesktopMeetingShellChrome.inspectorToggleTrailingInset, 4)
-        XCTAssertEqual(DesktopMeetingShellChrome.inspectorToggleCollapsedSymbol, "chevron.left.2")
-        XCTAssertEqual(DesktopMeetingShellChrome.inspectorToggleExpandedSymbol, "chevron.right.2")
-        XCTAssertEqual(DesktopMeetingShellChrome.inspectorToggleCollapsedLabel, "Показать панель управления")
-        XCTAssertEqual(DesktopMeetingShellChrome.inspectorToggleExpandedLabel, "Скрыть панель управления")
-        XCTAssertEqual(DesktopMeetingShellChrome.compactRailStartLabel, "Начать запись")
-        XCTAssertEqual(DesktopMeetingShellChrome.compactRailStopLabel, "Остановить запись")
-        XCTAssertEqual(DesktopMeetingShellChrome.compactRailActionHitSize, 40)
-        XCTAssertGreaterThanOrEqual(DesktopMeetingShellChrome.compactRailActionHitSize, 40)
+        XCTAssertEqual(DesktopMeetingShellChrome.titlebarStartLabel, "Запись")
+        XCTAssertEqual(DesktopMeetingShellChrome.titlebarStopLabel, "Остановить")
     }
 
-    func testInspectorDisclosureKeepsAccessibilityContract() {
-        XCTAssertEqual(
-            DesktopMeetingShellChrome.inspectorToggleLabel(isExpanded: false),
-            "Показать панель управления"
-        )
-        XCTAssertEqual(
-            DesktopMeetingShellChrome.inspectorToggleHint(isExpanded: false),
-            "Раскрывает правую панель"
-        )
-        XCTAssertEqual(
-            DesktopMeetingShellChrome.inspectorToggleLabel(isExpanded: true),
-            "Скрыть панель управления"
-        )
-        XCTAssertEqual(
-            DesktopMeetingShellChrome.inspectorToggleHint(isExpanded: true),
-            "Сворачивает правую панель"
-        )
-    }
+    func testContextualProblemBannerRemainsHiddenWhenHealthyAndPrioritizesActionableStates() {
+        let ready = DesktopPermissionOnboardingStatus(microphone: .granted, systemAudio: .granted)
+        let missing = DesktopPermissionOnboardingStatus(microphone: .granted, systemAudio: .denied)
+        let blocker = RecordingBlockerPresentation(kind: .capture, message: "Не удалось начать запись.")
 
-    func testDesktopInspectorExpansionStaysStableAndOpensOnlyForIntentOrActionableProblem() {
-        XCTAssertFalse(
-            DesktopMeetingShellChrome.shouldShowExpandedInspector(
-                manualExpanded: false,
-                hasActionableProblem: false
+        XCTAssertNil(
+            DesktopMeetingShellProblemBanner.resolve(
+                session: nil,
+                blockedReason: nil,
+                readinessStatus: ready,
+                storageWarning: nil
             )
         )
-        XCTAssertTrue(
-            DesktopMeetingShellChrome.shouldShowExpandedInspector(
-                manualExpanded: true,
-                hasActionableProblem: false
-            )
+        XCTAssertEqual(
+            DesktopMeetingShellProblemBanner.resolve(
+                session: nil,
+                blockedReason: blocker,
+                readinessStatus: missing,
+                storageWarning: "Мало места"
+            ),
+            .blocker(title: blocker.title, message: blocker.message, isPermission: false)
         )
-        XCTAssertTrue(
-            DesktopMeetingShellChrome.shouldShowExpandedInspector(
-                manualExpanded: false,
-                hasActionableProblem: true
-            )
+        XCTAssertEqual(
+            DesktopMeetingShellProblemBanner.resolve(
+                session: nil,
+                blockedReason: nil,
+                readinessStatus: missing,
+                storageWarning: "Мало места"
+            ),
+            .permissionsMissing(message: "Нужен доступ к системному звуку")
         )
-        XCTAssertTrue(
-            DesktopMeetingShellChrome.shouldShowExpandedInspector(
-                manualExpanded: true,
-                hasActionableProblem: true
-            )
+        XCTAssertEqual(
+            DesktopMeetingShellProblemBanner.resolve(
+                session: nil,
+                blockedReason: nil,
+                readinessStatus: ready,
+                storageWarning: "Мало места"
+            ),
+            .storageWarning(message: "Мало места")
         )
     }
 
-    func testDesktopCaptureRailUsesDirectAccessibleActionsAndHonorsReduceMotion() throws {
+    func testDesktopTitlebarUsesDirectAccessibleActionsWithoutLegacyRightRail() throws {
         let source = try String(
             contentsOf: Self.repositoryRoot()
                 .appendingPathComponent("apps/macos/RecApp/Sources/Cabinet/DesktopMeetingShellView.swift"),
             encoding: .utf8
         )
 
-        XCTAssertTrue(source.contains("@Environment(\\.accessibilityReduceMotion)"))
-        XCTAssertTrue(source.contains("accessibilityReduceMotion ? nil : .easeInOut"))
-        XCTAssertTrue(source.contains("DesktopMeetingShellChrome.compactRailActionHitSize"))
+        XCTAssertTrue(source.contains("DesktopMeetingShellChrome.titlebarHeight"))
         XCTAssertTrue(source.contains("desktop-meeting-shell-start-recording-button"))
         XCTAssertTrue(source.contains("desktop-meeting-shell-stop-recording-button"))
-        XCTAssertTrue(source.contains("DesktopMeetingShellChrome.compactRailStartLabel"))
-        XCTAssertTrue(source.contains("DesktopMeetingShellChrome.compactRailStopLabel"))
+        XCTAssertTrue(source.contains("DesktopMeetingShellChrome.titlebarStartLabel"))
+        XCTAssertTrue(source.contains("DesktopMeetingShellChrome.titlebarStopLabel"))
+        XCTAssertFalse(source.contains("compactInspector"))
+        XCTAssertFalse(source.contains("InspectorDisclosureButton"))
     }
 
     func testCaptureStatusKeepsPauseResumeAndStopAsSeparateAccessibilityActions() throws {
@@ -137,21 +115,6 @@ final class AppControlAccessibilityTests: XCTestCase {
                 .appendingPathComponent("apps/macos/RecApp/Sources/Cabinet/DesktopMeetingShellView.swift"),
             encoding: .utf8
         )
-
-        XCTAssertTrue(source.contains(".accessibilityElement(children: .contain)"))
-        XCTAssertTrue(source.contains(".accessibilityElement(children: .combine)"))
-        XCTAssertTrue(source.contains(".accessibilityIdentifier(SystemAudioAccessibilityIdentifier.statusSurface)"))
-        XCTAssertFalse(source.contains(".lineLimit(1)"), "Capture actions must not truncate in the narrow widget")
-        XCTAssertTrue(source.contains(".fixedSize(horizontal: false, vertical: true)"))
-        XCTAssertTrue(source.contains(".accessibilityRemoveTraits(.isSelected)"))
-        XCTAssertTrue(source.contains("VStack(alignment: .leading, spacing: 8)"))
-        XCTAssertGreaterThanOrEqual(
-            source.components(
-                separatedBy: ".frame(maxWidth: .infinity, minHeight: DesktopMeetingShellChrome.controlHeight)"
-            ).count - 1,
-            3
-        )
-        // Значок остановки теперь берется из CaptureStatusPresentation (У1).
         let presentationSource = try String(
             contentsOf: Self.repositoryRoot()
                 .appendingPathComponent("apps/macos/RecApp/Sources/Capture/CaptureStatusPresentation.swift"),
@@ -161,14 +124,15 @@ final class AppControlAccessibilityTests: XCTestCase {
         XCTAssertTrue(source.contains("CaptureStatusPresentation.indicatorSystemImage(for: session)"))
         XCTAssertFalse(source.contains("checkmark.circle.fill"), "Остановка не доказывает сохранение")
         XCTAssertFalse(presentationSource.contains("checkmark.circle.fill"), "Остановка не доказывает сохранение")
-        XCTAssertFalse(source.contains("SystemAudioAccessibilityIdentifier.recordingSource"))
-        XCTAssertTrue(shellSource.contains("CaptureStatusItem.sourceIndicatorLabel(for: session)"))
+        XCTAssertTrue(shellSource.contains("CaptureStatusItem.sourceIndicatorLabel(for: activeSession)"))
         XCTAssertTrue(shellSource.contains("SystemAudioAccessibilityIdentifier.recordingSource"))
-        XCTAssertTrue(shellSource.contains("CaptureStatusItem.sourceAccessibilityLabel(for: session)"))
-        XCTAssertTrue(shellSource.contains(".help(CaptureStatusItem.sourceAccessibilityLabel(for: session)"))
+        XCTAssertTrue(shellSource.contains("CaptureStatusItem.sourceAccessibilityLabel(for: activeSession)"))
+        XCTAssertTrue(shellSource.contains(".help(CaptureStatusItem.sourceAccessibilityLabel(for: activeSession)"))
         XCTAssertTrue(shellSource.contains(".truncationMode(.tail)"))
-        XCTAssertTrue(shellSource.contains("maxWidth: 180, alignment: .leading"))
-        XCTAssertFalse(source.contains(".keyboardShortcut(.escape, modifiers: [])"))
+        XCTAssertTrue(shellSource.contains("SystemAudioAccessibilityIdentifier.pauseButton"))
+        XCTAssertTrue(shellSource.contains("SystemAudioAccessibilityIdentifier.resumeButton"))
+        XCTAssertTrue(shellSource.contains("desktop-meeting-shell-stop-recording-button"))
+        XCTAssertFalse(shellSource.contains(".keyboardShortcut(.escape, modifiers: [])"))
     }
 
     func testRecordingSourceUsesSharedAccessibilityContract() {
@@ -205,12 +169,9 @@ final class AppControlAccessibilityTests: XCTestCase {
         )
 
         XCTAssertTrue(shellSource.contains("@Environment(\\.colorSchemeContrast)"))
-        XCTAssertTrue(captureSource.contains("@Environment(\\.colorSchemeContrast)"))
         XCTAssertTrue(shellSource.contains("colorSchemeContrast == .increased"))
-        XCTAssertTrue(captureSource.contains("colorSchemeContrast == .increased"))
         XCTAssertTrue(shellSource.contains("DesktopMeetingShellChrome.spacingSmall"))
         XCTAssertTrue(shellSource.contains("DesktopMeetingShellChrome.spacingMedium"))
-        XCTAssertTrue(captureSource.contains("DesktopMeetingShellChrome.spacingMedium"))
         XCTAssertTrue(shellSource.contains(".contentShape(Rectangle())"))
         XCTAssertTrue(shellSource.contains("DesktopWebButtonStyle"))
         XCTAssertTrue(shellSource.contains(".tint(DesktopMeetingShellChrome.shellAccentColor)"))
@@ -224,7 +185,6 @@ final class AppControlAccessibilityTests: XCTestCase {
         let paths = [
             "apps/macos/RecApp/Sources/Cabinet/DesktopMeetingShellView.swift",
             "apps/macos/RecApp/Sources/Capture/CaptureStatusItem.swift",
-            "apps/macos/RecApp/Sources/Capture/CaptureControlViewCore.swift",
         ]
 
         for path in paths {
@@ -252,41 +212,14 @@ final class AppControlAccessibilityTests: XCTestCase {
             encoding: .utf8
         )
 
-        XCTAssertLessThan(
-            DesktopMeetingShellChrome.collapsedInspectorWidth,
-            DesktopMeetingShellChrome.expandedInspectorWidth
-        )
-        XCTAssertGreaterThanOrEqual(
-            DesktopMeetingShellChrome.compactRailActionHitSize,
-            DesktopMeetingShellChrome.minimumInteractiveTarget
-        )
+        XCTAssertEqual(InterfacePreferencesStore.minimumWindowSize, NSSize(width: 860, height: 620))
         XCTAssertTrue(shellSource.contains(".frame(maxWidth: .infinity, maxHeight: .infinity"))
-        XCTAssertTrue(shellSource.contains("compactInspector"))
         XCTAssertTrue(shellSource.contains(".keyboardShortcut(\"r\", modifiers: [.command, .shift])"))
-        XCTAssertTrue(captureSource.contains(".keyboardShortcut(\"r\", modifiers: [.command, .shift])"))
         XCTAssertFalse(shellSource.contains(".keyboardShortcut(.escape, modifiers: [])"))
         XCTAssertFalse(captureSource.contains(".keyboardShortcut(.escape, modifiers: [])"))
-        XCTAssertTrue(shellSource.contains("@Environment(\\.accessibilityReduceMotion)"))
-        XCTAssertTrue(shellSource.contains("accessibilityReduceMotion ? nil : .easeInOut"))
+        XCTAssertTrue(captureSource.contains("@Environment(\\.accessibilityReduceMotion)"))
         XCTAssertTrue(shellSource.contains("@Environment(\\.colorSchemeContrast)"))
-        XCTAssertTrue(captureSource.contains("@Environment(\\.colorSchemeContrast)"))
         XCTAssertTrue(shellSource.contains("colorSchemeContrast == .increased"))
-        XCTAssertTrue(captureSource.contains("colorSchemeContrast == .increased"))
-        let joinPrompt = DesktopCalendarPrompt(
-            id: "join-prompt",
-            kind: .join,
-            eventId: "event",
-            title: "Встреча началась",
-            message: "Открыть встречу?",
-            primaryActionTitle: "Открыть встречу",
-            accessibilityLabel: "Встреча началась"
-        )
-        XCTAssertTrue(
-            CaptureControlView.shouldShowDirectRecordButton(
-                for: nil,
-                calendarPrompt: joinPrompt
-            )
-        )
     }
 
     func testDesktopCabinetCopyStaysCleanRoomAndProductFacing() {
@@ -295,8 +228,8 @@ final class AppControlAccessibilityTests: XCTestCase {
             DesktopCabinetWorkspaceView.workspaceAccessibilityLabel,
             DesktopCabinetState.offline.unavailableTitle,
             DesktopCabinetState.offline.userMessage,
-            DesktopMeetingShellChrome.compactRailStartLabel,
-            DesktopMeetingShellChrome.compactRailStopLabel
+            DesktopMeetingShellChrome.titlebarStartLabel,
+            DesktopMeetingShellChrome.titlebarStopLabel
         ]
 
         for text in copy {
@@ -408,7 +341,7 @@ final class AppControlAccessibilityTests: XCTestCase {
         XCTAssertLessThan(preflight.lowerBound, preparing.lowerBound)
         XCTAssertTrue(start.contains("guard !permissionSetupBlocksRecording"))
         XCTAssertTrue(source.contains("permissionOperationInProgress && effectivePermissionOnboardingStatus.isReady"), "Pending permission work must block Record, but leave the separate setup entry available")
-        let restart = try block("    private func restartGRAFAfterPermissionChange()", "    private func refreshCalendarReminder(")
+        let restart = try block("    private func restartGRAFAfterPermissionChange()", "    private var isRecordingOrTransitioning")
         XCTAssertTrue(restart.contains("guard !protectedUpdateWork.isProtected, !permissionOperationInProgress"))
         XCTAssertFalse(source.contains("systemAudioPermissionTransitionRequiresRestart"))
         XCTAssertFalse(source.contains("requestPermissionForSettings()"))
@@ -436,7 +369,7 @@ final class AppControlAccessibilityTests: XCTestCase {
         let cleanupEnd = try XCTUnwrap(content[cleanupStart.upperBound...].range(of: ".onReceive("))
         XCTAssertFalse(content[cleanupStart.lowerBound..<cleanupEnd.lowerBound].contains("permissionOnboardingPresented = false"))
         let restartStart = try XCTUnwrap(content.range(of: "private func restartGRAFAfterPermissionChange()"))
-        let restartEnd = try XCTUnwrap(content[restartStart.upperBound...].range(of: "private func refreshCalendarReminder"))
+        let restartEnd = try XCTUnwrap(content[restartStart.upperBound...].range(of: "private var isRecordingOrTransitioning"))
         XCTAssertFalse(content[restartStart.lowerBound..<restartEnd.lowerBound].contains("permissionOnboardingPresented = false"))
         XCTAssertTrue(content.contains("permissionOnboardingRequestInProgress = false"))
         XCTAssertTrue(content.contains("dismissMeetingDetectionPrompt()"))
@@ -467,20 +400,6 @@ final class AppControlAccessibilityTests: XCTestCase {
         XCTAssertFalse(block.contains("requestStartupSystemAudioPermission"))
         XCTAssertFalse(block.contains("openPermissionSettings"))
         XCTAssertTrue(block.contains("releaseCaptureResourcesForAppExit()"))
-    }
-
-    func testCalendarPromptAccessibilityCopyPreservesManualRecordingBoundary() {
-        let label = SystemAudioStatusLabels.calendarPromptAccessibilityLabel(
-            title: SystemAudioStatusLabels.calendarGenericMeetingTitle,
-            action: SystemAudioStatusLabels.calendarPromptRecordActionTitle
-        )
-
-        XCTAssertEqual(SystemAudioAccessibilityIdentifier.calendarPrompt, "systemAudio.calendar.prompt")
-        XCTAssertEqual(SystemAudioAccessibilityIdentifier.calendarPromptPrimaryButton, "systemAudio.calendar.prompt.primary")
-        XCTAssertEqual(SystemAudioAccessibilityIdentifier.calendarPromptDismissButton, "systemAudio.calendar.prompt.dismiss")
-        XCTAssertTrue(label.contains("Запись не начинается автоматически"))
-        XCTAssertFalse(label.localizedCaseInsensitiveContains("@"))
-        XCTAssertFalse(label.localizedCaseInsensitiveContains("http"))
     }
 
     func testMeetingDetectionAccessibilityCopyDoesNotMentionRawLogsOrSecrets() {
@@ -607,12 +526,11 @@ final class AppControlAccessibilityTests: XCTestCase {
         }
         XCTAssertFalse(actions.contains("permissionOnboardingPresented = true"))
 
-        // These live capture controls own settings/permission recovery after T018.
-        let capture = try section(app, from: "CaptureControlView(",
-                                  to: ".accessibilityIdentifier(DesktopCabinetAccessibilityIdentifier.captureRegion)")
-        let settingsRoute = try section(capture, from: "onMeetingDetectionSettings: {", to: "onPermissionRecovery: {")
+        // Titlebar & popover own settings/permission recovery directly inside DesktopMeetingShellView.
+        let shellCall = try section(app, from: "DesktopMeetingShellView(", to: "DesktopCabinetWorkspaceView(")
+        let settingsRoute = try section(shellCall, from: "onOpenMeetingDetectionSettings: {", to: "onPermissionRecovery: {")
         XCTAssertTrue(settingsRoute.contains("(NSApp.delegate as? AppLifecycleDelegate)?.openLocalRecordingSettings()"))
-        let permissionRoute = try section(capture, from: "onPermissionRecovery: {", to: "}")
+        let permissionRoute = try section(shellCall, from: "onPermissionRecovery: {", to: "}")
         XCTAssertTrue(permissionRoute.contains("presentPermissionSetup()"))
         XCTAssertFalse(permissionRoute.contains("permissionOnboardingPresented = true"), "Recovery must use the guarded entry point")
         let delegate = try String(contentsOf: root.appendingPathComponent("apps/macos/RecApp/Sources/AppShell/AppLifecycleDelegate.swift"), encoding: .utf8)
@@ -621,10 +539,10 @@ final class AppControlAccessibilityTests: XCTestCase {
         XCTAssertTrue(permissionSetup.contains("guard !protectedUpdateWork.isProtected else { return }"))
         XCTAssertTrue(permissionSetup.contains("refreshPermissionOnboardingWithFunctionalProbe"))
 
-        let captureView = try String(contentsOf: root.appendingPathComponent("apps/macos/RecApp/Sources/Capture/CaptureControlViewCore.swift"), encoding: .utf8)
-        XCTAssertTrue(captureView.contains("Button(action: onMeetingDetectionSettings)"))
-        XCTAssertTrue(captureView.contains("Button(action: readinessStatus.isReady ? onRecord : onPermissionRecovery)"))
-        XCTAssertTrue(captureView.contains("Button(\"Настроить доступы\", action: onPermissionRecovery)"))
+        let shellView = try String(contentsOf: root.appendingPathComponent("apps/macos/RecApp/Sources/Cabinet/DesktopMeetingShellView.swift"), encoding: .utf8)
+        XCTAssertTrue(shellView.contains("onOpenMeetingDetectionSettings()"))
+        XCTAssertTrue(shellView.contains("Button(action: needsPermissions ? onPermissionRecovery : onStartRecording)"))
+        XCTAssertTrue(shellView.contains("actionTitle: \"Настроить доступ\""))
         let settings = try String(contentsOf: root.appendingPathComponent("apps/macos/RecApp/Sources/MeetingDetection/MeetingDetectionSettingsView.swift"), encoding: .utf8)
         XCTAssertFalse(settings.contains(".frame(width: Self.windowSize.width, height: Self.windowSize.height)"))
     }

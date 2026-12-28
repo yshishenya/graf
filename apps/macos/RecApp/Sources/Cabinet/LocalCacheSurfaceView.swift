@@ -10,6 +10,7 @@ struct LocalCacheCleanupPrompt: Identifiable, Equatable {
 
 struct LocalCacheStatusCardView: View {
     let status: LocalCacheStatusPresentation?
+    var isLoading: Bool = false
     let onSetAutoEvictionEnabled: (Bool) -> Void
     let onRefresh: () -> Void
 
@@ -121,6 +122,14 @@ struct LocalCacheStatusCardView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("local-cache-last-freed")
+                }
+            } else if isLoading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Загружаем состояние локальных копий…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             } else {
                 Text("Состояние локальных копий пока недоступно.")
@@ -278,6 +287,7 @@ struct LocalCachePanelView: View {
                     }
                     LocalCacheStatusCardView(
                         status: status,
+                        isLoading: refreshInProgress && status == nil,
                         onSetAutoEvictionEnabled: { enabled in
                             onSetAutoEvictionEnabled(enabled)
                             Task { await refresh() }

@@ -11084,3 +11084,44 @@ html[data-theme="light"] .account-close-card .settings-disclosure > summary::aft
     justify-content: center;
   }
 }
+
+.recording-microphone-section[hidden],
+.recording-local-cache-section[hidden] {
+  display: none;
+}
+
+.settings-page .recording-microphone-row {
+  max-width: none;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) 240px;
+}
+
+.recording-microphone-note {
+  margin: 8px 0 0;
+  color: var(--amber);
+  font-size: var(--font-size-helper);
+  line-height: var(--line-height-helper);
+}
+
+.recording-local-cache-summary,
+.recording-local-cache-free,
+.recording-local-cache-warning {
+  margin: 0;
+  font-size: var(--font-size-helper);
+  line-height: var(--line-height-helper);
+}
+
+.recording-local-cache-summary {
+  color: var(--text);
+}
+
+.recording-local-cache-warning {
+  color: var(--amber);
+}
+
+@media (max-width: 640px) {
+  .settings-page .recording-microphone-row {
+    grid-template-columns: 1fr;
+  }
+}
+

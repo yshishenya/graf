@@ -8,31 +8,14 @@ import XCTest
 
 @MainActor
 final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
-    func testSettingsEntryCompactsOnlyIdleInspector() {
-        XCTAssertFalse(DesktopMeetingShellChrome.shouldCompactInspectorOnEntry(isSettingsSurface: true, recordingActive: false, hasCaptureProblem: true))
-        XCTAssertTrue(DesktopMeetingShellChrome.shouldCompactInspectorOnEntry(isSettingsSurface: true, recordingActive: false))
-        XCTAssertFalse(DesktopMeetingShellChrome.shouldCompactInspectorOnEntry(isSettingsSurface: true, recordingActive: true))
-        XCTAssertFalse(DesktopMeetingShellChrome.shouldCompactInspectorOnEntry(isSettingsSurface: false, recordingActive: false))
-        XCTAssertTrue(DesktopMeetingShellChrome.shouldShowExpandedInspector(manualExpanded: true, hasActionableProblem: false))
-        XCTAssertTrue(DesktopMeetingShellChrome.shouldShowExpandedInspector(manualExpanded: false, hasActionableProblem: true))
-    }
-
-    func testOnlineProductSidebarIsWebOwnedWhileNativeCaptureChromeRemainsNative() {
-        XCTAssertEqual(DesktopMeetingShellChrome.compactRailLabels, ["Статус записи", "Локальная сохранность"])
-        XCTAssertGreaterThan(DesktopMeetingShellChrome.recordingStripHeight, 0)
-        XCTAssertGreaterThanOrEqual(DesktopMeetingShellChrome.inspectorToggleHitSize, 40)
-        XCTAssertFalse(DesktopMeetingShellChrome.shouldShowExpandedInspector(
-            manualExpanded: false,
-            hasActionableProblem: false
-        ))
-        XCTAssertTrue(DesktopMeetingShellChrome.shouldShowExpandedInspector(
-            manualExpanded: false,
-            hasActionableProblem: true
-        ))
+    func testOnlineProductSidebarIsWebOwnedWhileNativeTitlebarOwnsCaptureChrome() {
+        XCTAssertEqual(DesktopMeetingShellChrome.titlebarHeight, 40)
+        XCTAssertEqual(DesktopMeetingShellChrome.titlebarStartLabel, "Запись")
+        XCTAssertEqual(DesktopMeetingShellChrome.titlebarStopLabel, "Остановить")
         XCTAssertTrue(CaptureStatusItem.showsStopButton(for: makeActiveSession()))
     }
 
-    func testNativeShellOwnsDirectStartStopAndRecordingDoesNotAutoExpandInspector() throws {
+    func testNativeShellOwnsDirectStartStopInUnifiedTitlebarWithoutRightInspector() throws {
         let root = try repositoryRootForMeetingShellBoundaryTests()
         let shellSource = try String(
             contentsOf: root.appendingPathComponent("apps/macos/RecApp/Sources/Cabinet/DesktopMeetingShellView.swift"),
@@ -45,38 +28,22 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
 
         XCTAssertTrue(shellSource.contains("startRecordingAvailable"))
         XCTAssertTrue(shellSource.contains("onStartRecording"))
-        XCTAssertTrue(shellSource.contains("hasActionableCaptureProblem"))
+        XCTAssertTrue(shellSource.contains("desktop-window-titlebar"))
         XCTAssertTrue(shellSource.contains("desktop-meeting-shell-start-recording-button"))
         XCTAssertTrue(shellSource.contains("desktop-meeting-shell-stop-recording-button"))
-        XCTAssertTrue(shellSource.contains("RecordingTitlebarHUD("))
-        XCTAssertTrue(shellSource.contains("Label(SystemAudioStatusLabels.stopButtonTitle, systemImage: \"stop.fill\")"))
-        XCTAssertFalse(shellSource.contains("hasActiveRecording: recordingStripSession != nil"))
-        XCTAssertTrue(appSource.contains("startRecordingAvailable: CaptureControlView.shouldShowDirectRecordButton"))
-        XCTAssertTrue(appSource.contains("calendarPrompt: desktopCalendarPrompt"))
-        XCTAssertTrue(appSource.contains("|| desktopCalendarPrompt?.kind == .record"))
+        XCTAssertTrue(shellSource.contains("desktop-meeting-shell-recording-options-button"))
+        XCTAssertTrue(shellSource.contains("DesktopMeetingShellChrome.titlebarStopLabel"))
+        XCTAssertTrue(shellSource.contains("DesktopNotificationProtectedRegion(card: notificationCard)"))
+        XCTAssertFalse(shellSource.contains("compactInspector"))
+        XCTAssertFalse(shellSource.contains("expandedInspectorWidth"))
+        XCTAssertFalse(shellSource.contains("NSTitlebarAccessoryViewController"))
+        XCTAssertTrue(appSource.contains("startRecordingAvailable: CaptureControlView.shouldShowRecordButton"))
+        XCTAssertFalse(appSource.contains("desktopCalendarPrompt"))
+        XCTAssertFalse(appSource.contains("inspectorExpanded"))
         XCTAssertTrue(appSource.contains("onStartRecording:"))
     }
 
-    func testNativeShellWidthAndInteractiveTargetsStayStableAtSupportedSizes() {
-        XCTAssertEqual(DesktopMeetingShellChrome.collapsedInspectorWidth, 52)
-        XCTAssertTrue((304...312).contains(DesktopMeetingShellChrome.expandedInspectorWidth))
-        XCTAssertGreaterThanOrEqual(
-            DesktopMeetingShellChrome.compactRailActionHitSize,
-            DesktopMeetingShellChrome.minimumInteractiveTarget
-        )
-        XCTAssertGreaterThanOrEqual(
-            DesktopMeetingShellChrome.inspectorToggleHitSize,
-            DesktopMeetingShellChrome.minimumInteractiveTarget
-        )
-        XCTAssertFalse(
-            DesktopMeetingShellChrome.shouldShowExpandedInspector(
-                manualExpanded: false,
-                hasActionableProblem: false
-            )
-        )
-    }
-
-    func testOrdinaryNativeInspectorOmitsPermanentTrustDiagnosticsAndGenericReports() throws {
+    func testOrdinaryNativePopoverOmitsPermanentTrustDiagnosticsAndGenericReports() throws {
         let root = try repositoryRootForMeetingShellBoundaryTests()
         let shellSource = try String(
             contentsOf: root.appendingPathComponent("apps/macos/RecApp/Sources/Cabinet/DesktopMeetingShellView.swift"),
@@ -94,9 +61,7 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
         XCTAssertTrue(shellSource.contains("if attentionCustodyItemCount > 0"))
         XCTAssertTrue(shellSource.contains("attentionCustodySummaries"))
         XCTAssertTrue(shellSource.contains("primaryProjection.requiresUserAttention"))
-        XCTAssertTrue(shellSource.contains(".onChange(of: attentionCustodySignature)"))
         XCTAssertTrue(shellSource.contains("summary.stableIdentity"))
-        XCTAssertTrue(shellSource.contains("Требуется внимание"))
         XCTAssertFalse(shellSource.contains("Требуется действие"))
         XCTAssertFalse(shellSource.contains("DesktopSupportIncidentActionStrip"))
     }
@@ -382,7 +347,7 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
         XCTAssertNil(DesktopCabinetState.notConfigured.recoveryActionTitle)
     }
 
-    func testRightNativeCustodyPanelUsesCombinedAccessibilityWithoutSupportIncidentStrip() throws {
+    func testNativeTitlebarUsesCombinedAccessibilityAndNoSupportIncidentStrip() throws {
         let root = try repositoryRootForMeetingShellBoundaryTests()
         let shellSource = try String(
             contentsOf: root.appendingPathComponent("apps/macos/RecApp/Sources/Cabinet/DesktopMeetingShellView.swift"),
@@ -391,11 +356,9 @@ final class DesktopMeetingShellWebViewBoundaryTests: XCTestCase {
 
         XCTAssertFalse(shellSource.contains("DesktopSupportIncidentActionStrip"))
         XCTAssertTrue(shellSource.contains("ScrollView(.vertical, showsIndicators: true)"))
-        XCTAssertTrue(shellSource.contains(".clipShape(RoundedRectangle(cornerRadius: DesktopDesignTokens.Radius.card, style: .continuous))"))
-        XCTAssertTrue(shellSource.contains("NSTitlebarAccessoryViewController()"))
-        XCTAssertTrue(shellSource.contains("controller.layoutAttribute = .bottom"))
-        XCTAssertTrue(shellSource.contains("controller.fullScreenMinHeight = DesktopMeetingShellChrome.recordingStripHeight"))
-        XCTAssertTrue(shellSource.contains("RecordingTitlebarHUD("))
+        XCTAssertTrue(shellSource.contains("WindowTitlebarDragArea"))
+        XCTAssertTrue(shellSource.contains("systemAudio.titlebarRecordingHUD"))
+        XCTAssertFalse(shellSource.contains("NSTitlebarAccessoryViewController()"))
         XCTAssertFalse(shellSource.contains("recordingStrip(for:"))
         XCTAssertTrue(shellSource.contains(".accessibilityElement(children: .combine)"))
     }

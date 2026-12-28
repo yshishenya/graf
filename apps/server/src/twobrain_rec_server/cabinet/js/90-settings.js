@@ -218,9 +218,10 @@
     sync();
     return api;
   };
-  // Close on viewport movement, but keep keyboard scrolling inside the menu.
+  // Close on viewport movement, but keep keyboard scrolling inside the menu and text scrolling inside its input.
   const closeMovedSettingsComboboxes = event => {
     document.querySelectorAll('.settings-combobox__popup:not([hidden])').forEach(popup => {
+      if (event.type === 'scroll' && event.target instanceof HTMLInputElement && popup.parentElement?.contains(event.target)) return;
       if (!(event.target instanceof Node) || !popup.contains(event.target)) popup.dispatchEvent(new Event('settings:close'));
     });
   };
@@ -250,6 +251,9 @@
         const value=await Promise.race([bridge.postMessage({version:1,nonce:identity,action,...fields}),
           new Promise((_,reject)=>timer=setTimeout(()=>reject(new Error('timeout')),15000))]);
         if(!root.isConnected||nonce()!==identity||value?.version!==1)throw new Error('scope');
+        if(typeof value.error==='string'&&value.error.trim()&&!Array.isArray(value.targets)&&!value.preferences){
+          const error=new Error('native_error');error.nativeMessage=value.error.trim();throw error;
+        }
         snapshotValues(value); // Validate the native payload before showing it.
         snapshot=value;return value;
       }finally{clearTimeout(timer);}
@@ -260,7 +264,8 @@
       if(queueIdentity!==owner){disconnect();queueIdentity=owner;}
       if(loading)return;
       if(queue?.pending()){if(await queue.flush())return load();return;}
-      const editing=root.querySelector('input[role="combobox"][aria-expanded="true"]:focus');
+      const editingScope=(typeof root.closest==='function'&&root.closest('.settings-page'))||root;
+      const editing=editingScope.querySelector('input[role="combobox"][aria-expanded="true"]:focus');
       if(editing){editing.addEventListener('blur',load,{once:true});return;}
       loading=(async()=>{
         try {
@@ -296,10 +301,10 @@
       })();await loading;
     };
     retry.addEventListener('click',()=>queue?.pending()?queue.retry(root.dataset.state==='conflict'):load());
-    return {load,disconnect,edit:values=>queue?.edit(values),async action(action){
+    return {load,disconnect,edit:values=>queue?.edit(values),async action(action,fields={}){
       if(queue?.pending()&&!await queue.flush())return;
-      try{const current=await post(action);render(current);status.textContent=current.error||current.message||'';}
-      catch(_){status.textContent='Не удалось выполнить действие. Повторите попытку.';}
+      try{const current=await post(action,fields);render(current);status.textContent=current.error||current.message||'';}
+      catch(error){if(snapshot)render(snapshot);status.textContent=error?.nativeMessage||'Не удалось выполнить действие. Повторите попытку.';}
     }};
   };
 
@@ -310,6 +315,15 @@
     const controls=root.querySelector('[data-recording-settings-controls]'),list=root.querySelector('[data-recording-settings-targets]');
     const all=root.querySelector('[data-recording-settings-all]'),search=root.querySelector('[data-recording-settings-search]');
     const status=root.querySelector('[data-recording-settings-status]'),retry=root.querySelector('[data-recording-settings-retry]');
+    const micSection=document.querySelector('[data-recording-microphone-section]');
+    const micSelect=document.querySelector('[data-recording-microphone-select]');
+    const micStatus=document.querySelector('[data-recording-microphone-status]');
+    const micNote=document.querySelector('[data-recording-microphone-note]');
+    const cacheSection=document.querySelector('[data-recording-local-cache-section]');
+    const cacheSummary=document.querySelector('[data-recording-local-cache-summary]');
+    const cacheFree=document.querySelector('[data-recording-local-cache-free]');
+    const cacheWarning=document.querySelector('[data-recording-local-cache-warning]');
+    const cacheOpen=document.querySelector('[data-recording-local-cache-open]');
     const rows=new Map();let targets=[];
     const filter=()=>{const query=normalizeSettingSearch(search.value);let visible=0;for(const row of rows.values()){row.hidden=!normalizeSettingSearch(row.firstElementChild.textContent).includes(query);if(!row.hidden)visible++;}root.querySelector('[data-recording-settings-empty]').hidden=visible>0||!rows.size;};
     const appCombo=createSettingsCombobox(search,
@@ -318,6 +332,37 @@
     const values=snapshot=>{
       if(!Array.isArray(snapshot.targets)||snapshot.targets.some(t=>typeof t.id!=='string'||typeof t.name!=='string'||!['always','ask','never'].includes(t.rule)))throw new Error('unsupported');
       return Object.fromEntries(snapshot.targets.map(t=>[t.id,t.rule]));
+    };
+    const renderMicrophone=microphone=>{
+      if(!micSection||!micSelect)return;
+      if(!microphone||typeof microphone!=='object'||!Array.isArray(microphone.inputs)){micSection.hidden=true;return;}
+      const selected=typeof microphone.selectedID==='string'?microphone.selectedID:'';
+      const defaultLabel=typeof microphone.defaultLabel==='string'&&microphone.defaultLabel?microphone.defaultLabel:platformText('По умолчанию macOS','По умолчанию Windows');
+      const items=[{id:'',name:defaultLabel},...microphone.inputs.filter(item=>item&&typeof item.id==='string'&&typeof item.name==='string')];
+      if(selected&&!items.some(item=>item.id===selected))items.push({id:selected,name:'Выбранный микрофон недоступен'});
+      const signature=items.map(item=>`${item.id}\u0000${item.name}`).join('\u0001');
+      if(micSelect.dataset.optionsSignature!==signature){
+        micSelect.replaceChildren(...items.map(item=>{const option=document.createElement('option');option.value=item.id;option.textContent=item.name;return option;}));
+        micSelect.dataset.optionsSignature=signature;
+      }
+      micSelect.value=selected;
+      micSelect.disabled=microphone.disabled===true;
+      micSelect.dispatchEvent(new Event('settings:sync'));
+      if(micStatus)micStatus.textContent=typeof microphone.status==='string'&&microphone.status?microphone.status:'Используется при ручной и автоматической записи.';
+      if(micNote){const note=typeof microphone.note==='string'?microphone.note.trim():'';micNote.textContent=note;micNote.hidden=!note;}
+      micSection.hidden=false;
+    };
+    const renderLocalCache=localCache=>{
+      if(!cacheSection)return;
+      if(!localCache||typeof localCache!=='object'){cacheSection.hidden=true;return;}
+      const summary=typeof localCache.summary==='string'?localCache.summary.trim():'';
+      const freeSpace=typeof localCache.freeSpace==='string'?localCache.freeSpace.trim():'';
+      const warning=typeof localCache.warning==='string'?localCache.warning.trim():'';
+      if(cacheSummary)cacheSummary.textContent=summary||'Временные аудиокопии хранятся локально до подтверждения сервером.';
+      if(cacheFree){cacheFree.textContent=freeSpace;cacheFree.hidden=!freeSpace;}
+      if(cacheWarning){cacheWarning.textContent=warning;cacheWarning.hidden=!warning;}
+      if(cacheOpen)cacheOpen.hidden=localCache.canOpenManager!==true;
+      cacheSection.hidden=false;
     };
     const render=snapshot=>{
       targets=snapshot.targets;
@@ -330,11 +375,16 @@
         const appTitle=row.firstElementChild;appTitle.textContent=target.name;appTitle.dataset.appInitial=([...target.name.trim()][0]||'•').toUpperCase();
         const select=row.querySelector('select');select.setAttribute('aria-label',`Автозапись: ${target.name}`);select.value=target.rule;
       }
+      renderMicrophone(snapshot.microphone);
+      renderLocalCache(snapshot.localCache);
       const rules=new Set(targets.map(t=>t.rule));all.value=rules.size===1?targets[0].rule:'';all.disabled=!targets.length;controls.hidden=false;filter();appCombo.sync();initSettingsComboboxes();
+      micSelect?.dispatchEvent(new Event('settings:sync'));
     };
     const controller=nativeSettingsQueue(root,'grafRecordingSettings',()=>recordingSettingsNonce,values,render,status,retry);
     search.addEventListener('input',filter);
     root.addEventListener('change',event=>{if(event.target===all)controller.edit(Object.fromEntries(targets.map(t=>[t.id,all.value])));else if(event.target.dataset.recordingTarget)controller.edit({[event.target.dataset.recordingTarget]:event.target.value});});
+    micSelect?.addEventListener('change',()=>{void controller.action('setMicrophone',{microphoneID:micSelect.value});});
+    cacheOpen?.addEventListener('click',()=>{void controller.action('openLocalCache');});
     root.addEventListener('graf:recording-settings-refresh',controller.load);controller.load();
   };
   window.GRAFRecordingSettings={connect(nonce){recordingSettingsNonce=nonce;initRecordingSettings();this.refresh();},refresh(){document.querySelector('[data-recording-settings]')?.dispatchEvent(new Event('graf:recording-settings-refresh'));}};
@@ -398,7 +448,8 @@
       if(identity!==notificationSettingsNonce){disconnect();identity=notificationSettingsNonce;}
       if(loading){refreshPending=true;return loading;}
       if(queue?.pending()){if(await queue.flush())return load();return;}
-      const editing=root.querySelector('input[role="combobox"][aria-expanded="true"]:focus');
+      const editingScope=(typeof root.closest==='function'&&root.closest('.settings-page'))||root;
+      const editing=editingScope.querySelector('input[role="combobox"][aria-expanded="true"]:focus');
       if(editing){editing.addEventListener('blur',load,{once:true});return;}
       const owner=notificationSettingsNonce,epoch=generation;
       loading=(async()=>{

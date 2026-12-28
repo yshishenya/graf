@@ -8,7 +8,7 @@ window_ = Window(); window_.Title(L"GRAF — isolated native settings check");
 root_ = Grid(); root_.RequestedTheme(ElementTheme::Light);
 buildShell();
 // This fixture cannot start recording; capture readiness is deliberately false.
-recordButton_.IsEnabled(false); compactRecordButton_.IsEnabled(false);
+recordButton_.IsEnabled(false);
 problemStore_ = NotificationPreferenceStore{};
 capture_ = std::make_unique<NativeCapture>(state->root, AecSelection{std::make_shared<ProblemUiAec>(), false},
     [state](const auto& config, const auto& request) { return state->account(config, request); },

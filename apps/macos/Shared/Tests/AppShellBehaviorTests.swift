@@ -33,8 +33,7 @@ final class AppShellBehaviorTests: XCTestCase {
         store.saveWindowFrame(NSRect(x: 0, y: 0, width: 320, height: 240))
         XCTAssertNotEqual(store.windowFrame, NSRect(x: 0, y: 0, width: 320, height: 240))
 
-        store.saveInspectorExpanded(true)
-        XCTAssertTrue(store.inspectorExpanded)
+        XCTAssertEqual(InterfacePreferencesStore.minimumWindowSize, NSSize(width: 860, height: 620))
         store.saveSelectedMicrophoneDeviceID("mic-1")
         XCTAssertEqual(store.selectedMicrophoneDeviceID, "mic-1")
         store.saveSelectedMicrophoneDeviceID(nil)

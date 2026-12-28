@@ -7,7 +7,7 @@ shellIsDark_ = false; refreshShellPalette(false);
 window_ = Window(); window_.Title(L"GRAF — sequential synthetic account check");
 root_ = Controls::Grid(); root_.RequestedTheme(ElementTheme::Light);
 buildShell();
-recordButton_.IsEnabled(false); compactRecordButton_.IsEnabled(false);
+recordButton_.IsEnabled(false);
 problemStore_ = NotificationPreferenceStore{};
 capture_ = std::make_unique<NativeCapture>(state->root, AecSelection{std::make_shared<ProblemUiAec>(), false},
     [state](const auto& config, const auto& request) { return state->account(config, request); },

@@ -4,6 +4,19 @@
     <div class="settings-page__content">
     {{ ui.settings_header("Запись встреч") }}
     {% if embedded %}
+    <section class="settings-section recording-microphone-section" aria-labelledby="recording-microphone-title" data-recording-microphone-section hidden>
+      <div class="settings-section__heading">
+        <div class="settings-heading-label"><h2 id="recording-microphone-title">Микрофон</h2></div>
+      </div>
+      <label class="settings-control-row recording-microphone-row">
+        <span class="settings-control-row__copy">
+          <span class="settings-control-row__title">Микрофон для записи</span>
+          <span class="settings-control-row__description" data-recording-microphone-status>Используется при ручной и автоматической записи.</span>
+        </span>
+        <select data-settings-combobox class="recording-microphone-select" data-recording-microphone-select aria-label="Микрофон для записи"></select>
+      </label>
+      <p class="recording-microphone-note" data-recording-microphone-note hidden role="status" aria-live="polite"></p>
+    </section>
     <section class="settings-section recording-rules-section" aria-labelledby="recording-rules-title" data-recording-settings>
       <div class="settings-section__heading">
         <div class="recording-rules-intro">
@@ -32,6 +45,19 @@
       <template data-recording-settings-select><select data-settings-combobox><option value="always">Всегда</option><option value="ask">Спрашивать</option><option value="never">Никогда</option></select></template>
       <p class="muted" role="status" aria-live="polite" data-recording-settings-status><span data-platform-copy="Загрузка настроек этого компьютера…">Загрузка настроек этого Mac…</span></p>
       <button type="button" class="button quiet" data-recording-settings-retry hidden>Повторить загрузку</button>
+    </section>
+    <section class="settings-section recording-local-cache-section" aria-labelledby="recording-local-cache-title" data-recording-local-cache-section hidden>
+      <div class="settings-section__heading">
+        <div class="settings-heading-label"><h2 id="recording-local-cache-title">Локальные копии</h2></div>
+      </div>
+      <div class="settings-action-row recording-local-cache-row">
+        <div class="settings-action-row__copy">
+          <p class="recording-local-cache-summary" data-recording-local-cache-summary></p>
+          <p class="muted recording-local-cache-free" data-recording-local-cache-free hidden></p>
+          <p class="recording-local-cache-warning" data-recording-local-cache-warning hidden></p>
+        </div>
+        <button type="button" class="button quiet" data-recording-local-cache-open hidden>Управлять копиями…</button>
+      </div>
     </section>
     {% else %}
     <section class="settings-section settings-action-row" aria-labelledby="recording-handoff-title" data-recording-handoff>

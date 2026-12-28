@@ -160,5 +160,70 @@ final class EmbeddedCabinetRecordingSettingsBridgeTests: XCTestCase {
         XCTAssertFalse(accepts(body))
         body["version"] = 2
         XCTAssertFalse(accepts(body))
+
+        XCTAssertTrue(accepts(["version": 1, "nonce": "current", "action": "setMicrophone", "microphoneID": "usb-mic"]))
+        XCTAssertTrue(accepts(["version": 1, "nonce": "current", "action": "setMicrophone", "microphoneID": ""]))
+        XCTAssertFalse(accepts(["version": 1, "nonce": "current", "action": "setMicrophone"]))
+        XCTAssertFalse(accepts(["version": 1, "nonce": "current", "action": "setMicrophone", "microphoneID": NSNull()]))
+        XCTAssertFalse(accepts(["version": 1, "nonce": "current", "action": "setMicrophone", "microphoneID": "   "]))
+        XCTAssertFalse(accepts(["version": 1, "nonce": "current", "action": "setMicrophone", "microphoneID": " usb-mic "]))
+        XCTAssertFalse(accepts(["version": 1, "nonce": "current", "action": "setMicrophone", "microphoneID": String(repeating: "a", count: 513)]))
+        XCTAssertFalse(accepts(["version": 1, "nonce": "current", "action": "setMicrophone", "microphoneID": "usb-mic", "extra": 1]))
+        XCTAssertTrue(accepts(["version": 1, "nonce": "current", "action": "openLocalCache"]))
+        XCTAssertFalse(accepts(["version": 1, "nonce": "current", "action": "openLocalCache", "extra": true]))
+        XCTAssertFalse(accepts(["version": 1, "nonce": "current", "action": "start"]))
+        XCTAssertFalse(accepts(["version": 1, "nonce": "current", "action": "stop"]))
+    }
+
+    func testMicrophoneSelectionAndLocalCacheActionsStayBoundedToLocalPreferences() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MeetingDetectionSettingsStore(settingsURL: root.appendingPathComponent("settings.json"))
+        let targets = [target("one")]
+        var selectedMic: String?
+        var openedLocalCache = 0
+        let bridge = EmbeddedCabinetRecordingSettingsBridge(
+            routePolicy: .init(baseURL: URL(string: "https://graf.test")!),
+            store: store,
+            targets: { targets },
+            microphoneSettingsProvider: {
+                EmbeddedCabinetMicrophoneSettingsSnapshot(
+                    selectedID: selectedMic ?? "",
+                    inputs: [.init(id: "usb-mic", name: "USB Mic")],
+                    status: selectedMic == nil ? "По умолчанию" : "USB Mic"
+                )
+            },
+            onSelectMicrophone: { selectedMic = $0 },
+            localCacheSettingsProvider: {
+                EmbeddedCabinetLocalCacheSettingsSnapshot(
+                    summary: "Занято 42 МБ из 5 ГБ",
+                    freeSpace: "Свободно на Mac: 120 ГБ",
+                    warning: nil,
+                    canOpenManager: true
+                )
+            },
+            onOpenLocalCache: { openedLocalCache += 1 }
+        )
+
+        let updated = try bridge.response(to: .init(version: 1, nonce: "n", action: "setMicrophone", microphoneID: "usb-mic"))
+        XCTAssertEqual(selectedMic, "usb-mic")
+        XCTAssertEqual((updated["microphone"] as? [String: Any])?["selectedID"] as? String, "usb-mic")
+        XCTAssertEqual((updated["localCache"] as? [String: Any])?["canOpenManager"] as? Bool, true)
+
+        _ = try bridge.response(to: .init(version: 1, nonce: "n", action: "setMicrophone", microphoneID: ""))
+        XCTAssertNil(selectedMic)
+
+        XCTAssertThrowsError(try bridge.response(to: .init(version: 1, nonce: "n", action: "setMicrophone", microphoneID: "unknown-mic")))
+        XCTAssertThrowsError(try bridge.response(to: .init(version: 1, nonce: "n", action: "setMicrophone", microphoneID: "   ")))
+
+        let bridgeWithoutProvider = EmbeddedCabinetRecordingSettingsBridge(
+            routePolicy: .init(baseURL: URL(string: "https://graf.test")!),
+            store: store,
+            targets: { targets }
+        )
+        XCTAssertThrowsError(try bridgeWithoutProvider.response(to: .init(version: 1, nonce: "n", action: "setMicrophone", microphoneID: "usb-mic")))
+
+        _ = try bridge.response(to: .init(version: 1, nonce: "n", action: "openLocalCache"))
+        XCTAssertEqual(openedLocalCache, 1)
     }
 }

@@ -71,10 +71,10 @@ final class AppLifecycleWindowRegressionTests: XCTestCase {
             return String(source[range]).replacingOccurrences(of: "private func", with: "func")
         }
         let activation = try method("applicationDidBecomeActive", required: false)
-        let captureStart = try XCTUnwrap(source.range(of: "CaptureControlView("))
-        let callbackExpression = try NSRegularExpression(pattern: "onMeetingDetectionSettings: (\\{[\\s\\S]*?\\n                \\})")
+        let shellStart = try XCTUnwrap(source.range(of: "DesktopMeetingShellView("))
+        let callbackExpression = try NSRegularExpression(pattern: "onOpenMeetingDetectionSettings: (\\{[\\s\\S]*?\\n            \\})")
         let callbackMatch = try XCTUnwrap(callbackExpression.firstMatch(in: source,
-            range: NSRange(captureStart.upperBound..<source.endIndex, in: source)))
+            range: NSRange(shellStart.upperBound..<source.endIndex, in: source)))
         let callbackRange = try XCTUnwrap(Range(callbackMatch.range(at: 1), in: source))
         let settingsCallback = String(source[callbackRange])
         let script = """

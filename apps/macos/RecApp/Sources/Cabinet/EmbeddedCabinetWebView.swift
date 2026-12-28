@@ -1264,6 +1264,10 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
     private let onVisibleRecordings: VisibleRecordingsAction
     private let fallbackRequest: URLRequest
     private let navigationController: EmbeddedCabinetNavigationController
+    private let recordingMicrophoneSettingsProvider: (() -> EmbeddedCabinetMicrophoneSettingsSnapshot?)?
+    private let onSelectRecordingMicrophone: ((String?) -> Void)?
+    private let recordingLocalCacheSettingsProvider: (() -> EmbeddedCabinetLocalCacheSettingsSnapshot?)?
+    private let onOpenLocalCache: (() -> Void)?
     @Binding private var cabinetState: DesktopCabinetState
     @Binding private var currentRoute: URL?
 
@@ -1277,6 +1281,10 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         showsAppUpdateBadge: Bool = false,
         onCheckForUpdates: @escaping CheckForUpdatesAction = {},
         onOpenMeetingDetectionSettings: @escaping OpenMeetingDetectionSettingsAction = {},
+        recordingMicrophoneSettingsProvider: (() -> EmbeddedCabinetMicrophoneSettingsSnapshot?)? = nil,
+        onSelectRecordingMicrophone: ((String?) -> Void)? = nil,
+        recordingLocalCacheSettingsProvider: (() -> EmbeddedCabinetLocalCacheSettingsSnapshot?)? = nil,
+        onOpenLocalCache: (() -> Void)? = nil,
         localRecordingRows: [EmbeddedCabinetLocalRecordingRow] = [],
         deletionOperations: [RecordingDeletionOperation] = [],
         recoveryRequired: Bool = false,
@@ -1295,6 +1303,10 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         self.showsAppUpdateBadge = showsAppUpdateBadge
         self.onCheckForUpdates = onCheckForUpdates
         self.onOpenMeetingDetectionSettings = onOpenMeetingDetectionSettings
+        self.recordingMicrophoneSettingsProvider = recordingMicrophoneSettingsProvider
+        self.onSelectRecordingMicrophone = onSelectRecordingMicrophone
+        self.recordingLocalCacheSettingsProvider = recordingLocalCacheSettingsProvider
+        self.onOpenLocalCache = onOpenLocalCache
         self.localRecordingRows = localRecordingRows
         self.deletionOperations = deletionOperations
         self.recoveryRequired = recoveryRequired
@@ -1578,6 +1590,10 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         context.coordinator.update(
             showsAppUpdateBadge: showsAppUpdateBadge,
             onCheckForUpdates: onCheckForUpdates,
+            recordingMicrophoneSettingsProvider: recordingMicrophoneSettingsProvider,
+            onSelectRecordingMicrophone: onSelectRecordingMicrophone,
+            recordingLocalCacheSettingsProvider: recordingLocalCacheSettingsProvider,
+            onOpenLocalCache: onOpenLocalCache,
             localRecordingRows: localRecordingRows,
             deletionOperations: deletionOperations,
             recoveryRequired: recoveryRequired,
@@ -1602,6 +1618,10 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         context.coordinator.update(
             showsAppUpdateBadge: showsAppUpdateBadge,
             onCheckForUpdates: onCheckForUpdates,
+            recordingMicrophoneSettingsProvider: recordingMicrophoneSettingsProvider,
+            onSelectRecordingMicrophone: onSelectRecordingMicrophone,
+            recordingLocalCacheSettingsProvider: recordingLocalCacheSettingsProvider,
+            onOpenLocalCache: onOpenLocalCache,
             localRecordingRows: localRecordingRows,
             deletionOperations: deletionOperations,
             recoveryRequired: recoveryRequired,
@@ -1772,6 +1792,10 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         public func update(
             showsAppUpdateBadge: Bool,
             onCheckForUpdates: @escaping CheckForUpdatesAction,
+            recordingMicrophoneSettingsProvider: (() -> EmbeddedCabinetMicrophoneSettingsSnapshot?)? = nil,
+            onSelectRecordingMicrophone: ((String?) -> Void)? = nil,
+            recordingLocalCacheSettingsProvider: (() -> EmbeddedCabinetLocalCacheSettingsSnapshot?)? = nil,
+            onOpenLocalCache: (() -> Void)? = nil,
             localRecordingRows: [EmbeddedCabinetLocalRecordingRow],
             deletionOperations: [RecordingDeletionOperation],
             recoveryRequired: Bool,
@@ -1781,6 +1805,10 @@ public struct EmbeddedCabinetWebView: NSViewRepresentable {
         ) {
             self.showsAppUpdateBadge = showsAppUpdateBadge
             self.onCheckForUpdates = onCheckForUpdates
+            recordingSettingsBridge.microphoneSettingsProvider = recordingMicrophoneSettingsProvider
+            recordingSettingsBridge.onSelectMicrophone = onSelectRecordingMicrophone
+            recordingSettingsBridge.localCacheSettingsProvider = recordingLocalCacheSettingsProvider
+            recordingSettingsBridge.onOpenLocalCache = onOpenLocalCache
             self.localRecordingRows = localRecordingRows
             self.deletionOperations = deletionOperations
             self.recoveryRequired = recoveryRequired

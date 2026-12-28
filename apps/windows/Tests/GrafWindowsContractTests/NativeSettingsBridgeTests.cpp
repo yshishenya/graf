@@ -1231,13 +1231,20 @@ void testTheRequestVocabularyIsThePagesOwn() {
     assert(actionFromToken("read") == Action::read);
     assert(actionFromToken("set") == Action::set);
     assert(actionFromToken("setAll") == Action::setAll);
-    // Unknown, differently cased and empty actions are not actions.
+    assert(actionFromToken("setMicrophone") == Action::setMicrophone);
+    assert(actionFromToken("openLocalCache") == Action::openLocalCache);
+    // Unknown, differently cased, capture and empty actions are not actions.
     assert(!actionFromToken("write"));
     assert(!actionFromToken("SET"));
+    assert(!actionFromToken("startRecording"));
+    assert(!actionFromToken("stopRecording"));
+    assert(!actionFromToken("pause"));
     assert(!actionFromToken(""));
     assert(actionToken(Action::read) == "read");
     assert(actionToken(Action::set) == "set");
     assert(actionToken(Action::setAll) == "setAll");
+    assert(actionToken(Action::setMicrophone) == "setMicrophone");
+    assert(actionToken(Action::openLocalCache) == "openLocalCache");
 
     // The stored preference and the page's select share these three words.
     assert(isRule("always"));
@@ -1261,6 +1268,65 @@ void testTheReplyCarriesWhatThePageValidates() {
     assert(reply.find("{\"id\":\"zoom\",\"name\":\"Zoom Workplace\",\"rule\":\"never\"}") != std::string::npos);
     // Russian text is sent as UTF-8; it is not escaped into something else.
     assert(reply.find("Яндекс") != std::string::npos);
+
+    MicrophoneSnapshot mic;
+    mic.selectedId = "";
+    mic.defaultLabel = "По умолчанию Windows";
+    mic.inputs = {{"", "Пропущенный"}, {"usb-1", "USB \"Микрофон\""}};
+    mic.status = "Готов к записи";
+    mic.note = "";
+    mic.disabled = false;
+    LocalCacheSnapshot cache{"Локальных копий нет", "Свободно: 120 ГБ", "", true};
+    const auto extended = settingsReply(targets, mic, cache);
+    assert(extended.find("\"microphone\":{\"selectedID\":\"\"") != std::string::npos);
+    assert(extended.find("\"defaultLabel\":\"По умолчанию Windows\"") != std::string::npos);
+    assert(extended.find("Пропущенный") == std::string::npos);
+    assert(extended.find("{\"id\":\"usb-1\",\"name\":\"USB \\\"Микрофон\\\"\"}") != std::string::npos);
+    assert(extended.find("\"status\":\"Готов к записи\",\"note\":null,\"disabled\":false") != std::string::npos);
+    assert(extended.find("\"localCache\":{\"summary\":\"Локальных копий нет\",\"freeSpace\":\"Свободно: 120 ГБ\",\"warning\":null,\"canOpenManager\":true}") != std::string::npos);
+
+    mic.selectedId = "usb-1";
+    mic.note = "Устройство отключено";
+    mic.disabled = true;
+    cache.freeSpace = "";
+    cache.warning = "Мало места на диске";
+    const auto activeExtended = settingsReply(targets, mic, cache);
+    assert(activeExtended.find("\"selectedID\":\"usb-1\"") != std::string::npos);
+    assert(activeExtended.find("\"note\":\"Устройство отключено\",\"disabled\":true") != std::string::npos);
+    assert(activeExtended.find("\"freeSpace\":null,\"warning\":\"Мало места на диске\",\"canOpenManager\":true") != std::string::npos);
+
+    // Strict raw-JSON parser rejects duplicate keys, null microphoneID, whitespace padding, >512 bytes, and capture actions.
+    const auto parseRec = [](std::string fields) {
+        return parseRecordingRequest("{\"version\":1,\"nonce\":\"current\"," + fields + "}", "current");
+    };
+    const auto readReq = parseRec("\"action\":\"read\"");
+    assert(readReq && readReq->action == Action::read);
+    const auto openReq = parseRec("\"action\":\"openLocalCache\"");
+    assert(openReq && openReq->action == Action::openLocalCache);
+    const auto micDefaultReq = parseRec("\"action\":\"setMicrophone\",\"microphoneID\":\"\"");
+    assert(micDefaultReq && micDefaultReq->action == Action::setMicrophone && micDefaultReq->microphoneId.empty());
+    const auto micSetReq = parseRec("\"action\":\"setMicrophone\",\"microphoneID\":\"usb-1\"");
+    assert(micSetReq && micSetReq->action == Action::setMicrophone && micSetReq->microphoneId == "usb-1");
+    assert(!parseRec("\"action\":\"setMicrophone\",\"microphoneID\":null"));
+    assert(!parseRec("\"action\":\"setMicrophone\",\"microphoneID\":123"));
+    assert(!parseRec("\"action\":\"setMicrophone\",\"microphoneID\":\"   \""));
+    assert(!parseRec("\"action\":\"setMicrophone\",\"microphoneID\":\" usb-1 \""));
+    assert(!parseRec("\"action\":\"setMicrophone\",\"microphoneID\":\"" + std::string(513, 'a') + "\""));
+    assert(!parseRec("\"action\":\"setMicrophone\",\"microphoneID\":\"a\\nb\""));
+    assert(!parseRec("\"action\":\"setMicrophone\",\"microphoneID\":\"a\",\"microphoneID\":\"b\""));
+    assert(!parseRec("\"action\":\"setMicrophone\",\"microphoneID\":\"usb-1\",\"extra\":true"));
+    assert(!parseRec("\"action\":\"openLocalCache\",\"extra\":1"));
+    assert(!parseRec("\"action\":\"startRecording\""));
+    assert(!parseRec("\"action\":\"stopRecording\""));
+    assert(parseRecordingPayload(
+        R"({"handler":"grafRecordingSettings","requestId":1,"request":{"version":1,"nonce":"current","action":"setMicrophone","microphoneID":"usb-1"}})",
+        "current").has_value());
+    assert(!parseRecordingPayload(
+        R"({"handler":"grafRecordingSettings","requestId":1.0,"request":{"version":1,"nonce":"current","action":"read"}})",
+        "current").has_value());
+    assert(!parseRecordingPayload(
+        R"({"handler":"grafRecordingSettings","requestId":1,"requestId":2,"request":{"version":1,"nonce":"current","action":"read"}})",
+        "current").has_value());
 }
 
 void testATargetThatWouldBreakTheReplyIsLeftOut() {

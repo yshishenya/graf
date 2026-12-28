@@ -128,30 +128,6 @@ public enum DesktopCalendarPromptState: String, Codable, Sendable {
     }
 }
 
-public enum DesktopCalendarPromptKind: String, Codable, Sendable {
-    case join
-    case record
-}
-
-public struct DesktopCalendarPromptChoice: Equatable, Identifiable, Sendable {
-    public var id: String
-    public var eventId: String?
-    public var title: String
-    public var openMeetingURL: URL?
-
-    public init(
-        id: String,
-        eventId: String?,
-        title: String,
-        openMeetingURL: URL? = nil
-    ) {
-        self.id = id
-        self.eventId = eventId
-        self.title = title
-        self.openMeetingURL = openMeetingURL
-    }
-}
-
 public struct DesktopCalendarPromptResponse: Codable, Equatable, Sendable {
     public var notificationOwnerID: String?
     public var notificationWorkspaceID: String?
@@ -270,47 +246,5 @@ public struct DesktopCalendarPromptEvent: Codable, Equatable, Identifiable, Send
 
     public func overlaps(_ date: Date) -> Bool {
         startsAt <= date && date < endsAt
-    }
-}
-
-public struct DesktopCalendarPrompt: Equatable, Identifiable, Sendable {
-    public var id: String
-    public var kind: DesktopCalendarPromptKind
-    public var eventId: String?
-    public var title: String
-    public var message: String
-    public var primaryActionTitle: String
-    public var dismissActionTitle: String
-    public var accessibilityLabel: String
-    public var openMeetingURL: URL?
-    public var choices: [DesktopCalendarPromptChoice]
-
-    public var requiresExplicitCalendarChoice: Bool {
-        choices.contains { $0.eventId != nil } &&
-            choices.contains { $0.eventId == nil }
-    }
-
-    public init(
-        id: String,
-        kind: DesktopCalendarPromptKind,
-        eventId: String?,
-        title: String,
-        message: String,
-        primaryActionTitle: String,
-        dismissActionTitle: String = SystemAudioStatusLabels.calendarPromptDismissActionTitle,
-        accessibilityLabel: String,
-        openMeetingURL: URL? = nil,
-        choices: [DesktopCalendarPromptChoice] = []
-    ) {
-        self.id = id
-        self.kind = kind
-        self.eventId = eventId
-        self.title = title
-        self.message = message
-        self.primaryActionTitle = primaryActionTitle
-        self.dismissActionTitle = dismissActionTitle
-        self.accessibilityLabel = accessibilityLabel
-        self.openMeetingURL = openMeetingURL
-        self.choices = choices
     }
 }

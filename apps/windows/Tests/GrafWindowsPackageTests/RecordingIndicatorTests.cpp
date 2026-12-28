@@ -692,8 +692,17 @@ void testBackgroundSurfaceWiring() {
                  "if (!show)");
     const auto refresh = section(app, "    void refreshNativeState()", "    TextBlock privacyNotice_");
     const auto projection = section(app, "    void publishCaptureState()", "    void refreshNativeState()");
-    for (const auto button : {"stopButton_", "recordingStripStop_", "indicatorStop_"})
+    for (const auto button : {"stopButton_", "indicatorStop_"})
         assert(projection.find(std::string(button) + ".IsEnabled(snapshot.stopAvailable)") != std::string::npos);
+    for (const auto removed : {"expandedInspector_", "compactInspector_", "inspectorColumn_",
+                               "recordingStripStop_", "compactRecordButton_", "toggleInspector"})
+        assert(app.find(removed) == std::string::npos);
+    assert(app.find("styledButton(L\"Запись\", true)") != std::string::npos);
+    assert(app.find("dangerButton(L\"Остановить\")") != std::string::npos);
+    assert(app.find("recordingFlyout_") != std::string::npos);
+    assert(app.find("recordingCapsule_") != std::string::npos);
+    assert(app.find("problemBanner_") != std::string::npos);
+    assert(app.find("VirtualKey::R") != std::string::npos);
     const auto ordinary = refresh.substr(refresh.find("        const CustodyMutationScope"));
     expectBefore(ordinary, "!ensureRecordingIndicator()", "publishCaptureState()");
     const auto exiting = section(refresh, "        if (exitRequested_)", "        const CustodyMutationScope");
